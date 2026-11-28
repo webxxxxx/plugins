@@ -151,6 +151,25 @@ run_meow_none() {
         sh "$_plugin/1.3.0/payload/bin/meow.sh" "$@" 2>&1
 }
 
+# 解析器后备：假 getent 只认 node.example.com，假 nslookup 永远失败——这样
+# 「只靠 getent」「getent 不行时走 meow-cfg」两条路都能在 CI 里离线复现。
+RESOLVBIN="$WORK/resolvbin"
+mkdir -p "$RESOLVBIN"
+cat > "$RESOLVBIN/getent" <<'GETENT'
+#!/bin/sh
+case "$1 $2" in
+    "ahostsv4 node.example.com"|"hosts node.example.com")
+        echo "203.0.113.7 STREAM node.example.com" ;;
+    *) exit 1 ;;
+esac
+GETENT
+printf '#!/bin/sh\nexit 1\n' > "$RESOLVBIN/nslookup"
+chmod +x "$RESOLVBIN/getent" "$RESOLVBIN/nslookup"
+run_meow_resolv() {
+    PATH="$RESOLVBIN:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+        sh "$_plugin/1.3.0/payload/bin/meow.sh" "$@" 2>&1
+}
+
 state_of() {
     sed -n 's/^proxy-mode:[[:space:]]*//p' "$_plugin/state" 2>/dev/null | head -n 1
 }
@@ -231,6 +250,78 @@ if [ "$(uname -s)" = Linux ]; then
         fail 'pc-none: 没有降成 off'
     grep -qE '^tproxy-port:[ \t]*[0-9]' "$_plugin/config" &&
         fail 'pc-none: 降成 off 之后还留着 tproxy-port'
+
+    # ---- 上游放行名单：OpenWrt / BusyBox / Android 没有 getent，不能因此得到空名单 ----
+    # 空名单会让 catch-all REDIRECT 把 meow 连上游代理的流量也抓回来（节点全超时、外网全断）。
+    fixture "$WORK/pc-bypass"
+    mkdir -p "$_plugin/data"
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: node-domain
+    type: ss
+    server: node.example.com
+    port: 443
+  - name: node-ip
+    type: ss
+    server: 198.51.100.9
+    port: 443
+  - {name: node-flow, type: ss, server: 203.0.113.9, port: 443}
+BYP
+    if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: 解析上游地址失败：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -qx '203.0.113.7' ||
+        fail "pc-bypass: 没用 getent 解析出域名地址：$_out"
+    printf '%s\n' "$_out" | grep -qx '198.51.100.9' ||
+        fail "pc-bypass: IP 字面量没进名单：$_out"
+    printf '%s\n' "$_out" | grep -qx '203.0.113.9' ||
+        fail "pc-bypass: 行内写法的节点没进名单：$_out"
+
+    # getent 不认这个域名时走 meow-cfg resolve（和 meow 同一个系统解析器）。
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: node-local
+    type: ss
+    server: localhost
+    port: 443
+BYP
+    if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: meow-cfg 后备没生效：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -qx '127.0.0.1' ||
+        fail "pc-bypass: meow-cfg 没解析出 localhost：$_out"
+
+    # 有域名解析不出来：整体失败，绝不装一套必然打环的规则。
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: node-bad
+    type: ss
+    server: no-such-host.invalid
+    port: 443
+BYP
+    _realcfg="$_plugin/1.3.0/payload/bin/meow-cfg"
+    cp "$_realcfg" "$WORK/meow-cfg.real"
+    printf '#!/bin/sh\nexit 1\n' > "$_realcfg"
+    if _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: 解析不出来时应该失败，实际成功了：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -q '解析不出 IPv4' ||
+        fail "pc-bypass: 没说明是上游解析失败：$_out"
+    mv "$WORK/meow-cfg.real" "$_realcfg"
+
+    # provider 里的节点在远端，核对不到地址：同样拒绝装规则。
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxy-providers:
+  sub:
+    type: http
+    url: https://example.com/sub.yaml
+proxies: []
+BYP
+    if _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: proxy-providers 应该拒绝，实际成功了：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -q 'proxy-providers' ||
+        fail "pc-bypass: 没说明是 provider 拿不到地址：$_out"
 fi
 
 # 用户改 mixed-port，跟着走（配置是 meow 的，端口以它为准）

@@ -351,6 +351,11 @@ dns-port: 1053          # 劫持 LAN DNS 用的端口
   （`listen: 127.0.0.1`、`firewall: false`），由 `meow-pc-fw.sh` 管理本机
   iptables nat `OUTPUT` 链。上游代理的 IPv4 地址会从运行时配置的
   `proxies[].server` 解析后逐条放行，避免 meow 连代理时又被抓回 tproxy。
+  解析依次试 `getent` → 自带的 `meow-cfg resolve` → `nslookup`：OpenWrt / BusyBox /
+  Android 没有 `getent` 也能拿到名单。**只要有一个上游解析不出来，这次就不装规则**
+  （`started` 失败 → 宿主降成 `off`）——放行名单缺一条，抓回来的流量就会自己连自己，
+  表现是所有节点测速失败、整机断网，比不接管更糟。排查时跑
+  `payload/bin/meow.sh pc-bypass`：正常会逐行打印放行 IP，失败会说清是哪个地址解析不了。
 - **两个都没有**：`prepare` 会报错并把代理类型降成 `off`，不会留下一个页面显示
   “运行中”、实际没接管流量的 `tun`。
 

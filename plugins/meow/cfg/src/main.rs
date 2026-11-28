@@ -27,6 +27,7 @@
 
 use std::env;
 use std::fs;
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -41,9 +42,12 @@ const PRE_RULES: &str = "pre-rules";
 const USAGE: &str = "用法:
   meow-cfg render --config <我们自己的 config> --runtime <data/config.yaml> --data <数据目录>
   meow-cfg import --config <…> --runtime <…> --data <…> (--from <旧的 config.yaml> | --json)
+  meow-cfg resolve <主机名>...
 
 `import` 只取旧配置里的 proxies / proxy-groups / rules 三块，合进运行时那份（我们自己的
-config 不动、订阅列表也不动）。`--json` 表示从 stdin 读宿主送来的 arguments（{\"yaml\": \"…\"}）。";
+config 不动、订阅列表也不动）。`--json` 表示从 stdin 读宿主送来的 arguments（{\"yaml\": \"…\"}）。
+`resolve` 打印主机名解析出来的 IPv4（每行一个），给本机 iptables 形态拼上游放行名单用；
+没有 getent 的 BusyBox / Android 也靠它。";
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
@@ -80,8 +84,50 @@ fn main() -> ExitCode {
             },
             Err(message) => usage_error(&message),
         },
+        // 给 shell 用的解析器：OpenWrt / BusyBox / Android 上没有 getent，
+        // 靠系统 bin 解析会得到空名单，而空名单会让 iptables 把 meow 自己连上游代理的
+        // 流量也抓回 tproxy（整机断网）。这里用和 meow 同一个系统解析器。
+        Some("resolve") => {
+            let hosts: Vec<String> = args.collect();
+            if hosts.is_empty() {
+                return usage_error("resolve 后面至少给一个主机名");
+            }
+            let mut failed = false;
+            for host in &hosts {
+                match resolve_v4(host) {
+                    Ok(ips) if !ips.is_empty() => {
+                        for ip in ips {
+                            println!("{ip}");
+                        }
+                    }
+                    _ => {
+                        eprintln!("meow-cfg: 解析不出 IPv4 地址：{host}");
+                        failed = true;
+                    }
+                }
+            }
+            if failed {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
         _ => usage_error("缺子命令"),
     }
+}
+
+/// 域名 / IP 字面量 → IPv4 地址，去重保序。
+/// 用 `ToSocketAddrs`（就是 meow 自己用的系统解析器），不依赖 getent / nslookup。
+fn resolve_v4(host: &str) -> std::io::Result<Vec<Ipv4Addr>> {
+    let mut out = Vec::new();
+    for addr in (host, 0u16).to_socket_addrs()? {
+        if let SocketAddr::V4(v4) = addr {
+            if !out.contains(v4.ip()) {
+                out.push(*v4.ip());
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn usage_error(message: &str) -> ExitCode {
@@ -824,6 +870,19 @@ subscriptions:
             json_string(frame, "yaml").unwrap(),
             "a: 1\nb: \"x\"\nc: \\中"
         );
+    }
+
+    #[test]
+    fn resolve_v4_handles_literals_and_bad_hosts() {
+        // IP 字面量不查 DNS，直接命中。
+        assert_eq!(
+            resolve_v4("203.0.113.7").unwrap(),
+            vec![Ipv4Addr::new(203, 0, 113, 7)]
+        );
+        // IPv6 字面量不是 v4 iptables 规则的目标：返回空，让调用方按「没解析出 v4」处理。
+        assert!(resolve_v4("::1").unwrap().is_empty());
+        // 不是合法地址、也解析不出来：必须是错误，不能被当成「解析成功但没地址」。
+        assert!(resolve_v4("256.1.1.1").is_err());
     }
 
     #[test]

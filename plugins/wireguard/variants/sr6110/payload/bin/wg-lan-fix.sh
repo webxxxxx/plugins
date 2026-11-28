@@ -18,6 +18,13 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 load_settings || exit 1
 
+# WG_LAN_IF 的默认值是 auto，而解析只发生在 wireguard.sh 的进程里；这个脚本是
+# 看守 fork 出来的独立进程，拿不到那个结果。不自己再解析一次，detect_port 就会
+# 拿字面量 "auto" 去拼 /sys/class/net/auto/brif，永远选不到端口，整拍自愈静默
+# 跳过（PASS 返回 0）。
+resolve_lan_if
+[ -n "$WG_LAN_IF" ] || { log "解析不出 LAN 接口"; exit 1; }
+
 port_of_if() {
     cat "/sys/class/net/$1/brport/port_no" 2>/dev/null
 }

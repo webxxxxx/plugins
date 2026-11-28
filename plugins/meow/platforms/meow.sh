@@ -217,6 +217,7 @@ clean_pc_firewall() {
 
 # 订阅里上游代理的地址 → 可放进 iptables -d 的 IPv4 列表。
 # 只解析 proxies 段的 server；域名用系统解析器（此时 meow 还没开始抓流量）。
+# 块写法（meow 自己序列化出来的）和行内写法（导入进来的旧配置常这么写）都认。
 pc_proxy_servers() {
     [ -f "$RUNTIME" ] || return 0
     awk '
@@ -227,15 +228,24 @@ pc_proxy_servers() {
         gsub(/\047/, "", s)
         return s
     }
+    # 行内写法：- {name: n, type: ss, server: 1.2.3.4, port: 443}
+    function flow(s,   rest) {
+        if (!match(s, /[{,][ \t]*server[ \t]*:/)) return
+        rest = substr(s, RSTART + RLENGTH)
+        sub(/[,}].*$/, "", rest)
+        rest = clean(rest)
+        if (rest != "") print rest
+    }
     # proxies 的条目通常是顶格 "- name:"，不能把它当成新的顶层键；只有非列表的
     # 顶格行才结束这一段。
     /^[^ \t#]/ {
         if ($0 ~ /^proxies:[ \t]*$/) { inblock = 1; next }
-        if ($0 ~ /^-/) { if (inblock) next }
+        if (inblock && $0 ~ /^-/) { flow($0); next }
         inblock = 0
         next
     }
     !inblock { next }
+    /^[ \t]*-[ \t]*\{/ { flow($0); next }
     /^[ \t]+server:[ \t]*/ {
         v = $0
         sub(/^[ \t]+server:[ \t]*/, "", v)
@@ -252,34 +262,110 @@ is_ipv4() {
         awk -F. 'NF == 4 { for (i = 1; i <= 4; i++) if ($i < 0 || $i > 255) exit 1; exit 0 } { exit 1 }'
 }
 
-_resolve_v4() {
+# 有 timeout 就套 5 秒；没有就直接跑（Android 的 toybox 也带 timeout）。
+_limited() {
     if command -v timeout >/dev/null 2>&1; then
-        { timeout 2 getent ahostsv4 "$1" 2>/dev/null ||
-            timeout 2 getent hosts "$1" 2>/dev/null; } |
-            awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }'
+        timeout 5 "$@"
     else
-        { getent ahostsv4 "$1" 2>/dev/null || getent hosts "$1" 2>/dev/null; } |
-            awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }'
+        "$@"
     fi
 }
 
+# 上游代理地址 → IPv4，每行一个。三级后备：
+#   1. getent（glibc、musl-utils 都有）；
+#   2. 插件自带的 meow-cfg resolve（和 meow 用同一个系统解析器，BusyBox / Android 也能用）；
+#   3. nslookup（OpenWrt 的 BusyBox 一般带这个）。
+# 只留 v4：本机形态只装 iptables v4 规则，v6 地址根本不会被 REDIRECT，不需要放行。
+_resolve_v4() {
+    _host=$1
+    _raw=''
+    if command -v getent >/dev/null 2>&1; then
+        _raw=$(_limited getent ahostsv4 "$_host" 2>/dev/null) || _raw=''
+        if [ -z "$_raw" ]; then
+            _raw=$(_limited getent hosts "$_host" 2>/dev/null) || _raw=''
+        fi
+    fi
+    if [ -z "$_raw" ] && [ -x "$HELPER" ]; then
+        _raw=$(_limited "$HELPER" resolve "$_host" 2>/dev/null) || _raw=''
+    fi
+    if [ -z "$_raw" ] && command -v nslookup >/dev/null 2>&1; then
+        _raw=$(_nslookup_v4 "$_host")
+    fi
+    printf '%s\n' "$_raw" |
+        awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }' |
+        awk '!seen[$0]++'
+}
+
+# nslookup 的两种输出都认：
+#   glibc    Name: example.com / Address: 203.0.113.7
+#   BusyBox  Name: example.com / Address 1: 203.0.113.7
+# 只看 Name: 之后的行——前面的 Address 是 DNS 服务器自己。
+_nslookup_v4() {
+    _limited nslookup "$1" 2>/dev/null | awk '
+        /^[ \t]*Name[ \t]*:/ { named = 1; next }
+        named && /^[ \t]*Address[ \t0-9]*:/ {
+            for (i = 2; i <= NF; i++)
+                if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) print $i
+        }
+    '
+}
+
+# 配置里用了 proxy-providers 吗？provider 里的节点在远端，shell 这边核对不到地址。
+pc_has_providers() {
+    [ -f "$RUNTIME" ] || return 1
+    awk '
+    /^proxy-providers:[ \t]*$/ { inb = 1; next }
+    /^proxy-providers:[ \t]*[^ \t#]/ {
+        # 行内写法 proxy-providers: {p: {...}}；null / ~ / [] / {} 是「没设」。
+        v = $0
+        sub(/^proxy-providers:[ \t]*/, "", v)
+        if (v !~ /^(null|~|\[\]|\{\})[ \t]*(#.*)?$/) found = 1
+        inb = 0
+        next
+    }
+    /^[^ \t#]/ { inb = 0 }
+    inb && /^[ \t]+[A-Za-z0-9_.-]+[ \t]*:/ { found = 1 }
+    END { exit(found ? 0 : 1) }
+    ' "$RUNTIME"
+}
+
+# 上游代理地址 → 可放进 iptables -d 的 IPv4 列表。
+# 只要有一个域名解析不出来就整体失败：放行名单缺一条，meow 连那台上游的连接就会被
+# nat OUTPUT 再抓回 tproxy，meow 自己连自己（表现就是所有节点测速失败、外网全断）。
+# 宁可这次不装规则、让宿主按 started 失败降成 off，也不能装一套必然打环的规则。
 pc_proxy_ips() {
-    for _server in $(pc_proxy_servers); do
+    _servers=$(pc_proxy_servers)
+    if pc_has_providers; then
+        echo "meow: 配置里有 proxy-providers；本机 iptables 形态拿不到 provider 里的上游地址，" >&2
+        echo "meow: 不装规则（装漏了会把 meow 连代理的流量抓回 tproxy）。把节点直接写在 config 里，或先选 off" >&2
+        return 1
+    fi
+    _ips=''
+    _bad=''
+    for _server in $_servers; do
         # IPv6 字面量不归 iptables v4 管；meow 的 tproxy 本身也只绑 v4。
         case "$_server" in
             *:*) continue ;;
         esac
         if is_ipv4 "$_server"; then
-            printf '%s\n' "$_server"
+            _ips="$_ips $_server"
             continue
         fi
         _resolved=$(_resolve_v4 "$_server")
         if [ -z "$_resolved" ]; then
-            echo "meow: 无法解析上游代理 $_server；请确认系统 DNS 可用，否则它会绕回 tproxy" >&2
+            _bad="$_bad $_server"
             continue
         fi
-        printf '%s\n' "$_resolved"
-    done | awk 'NF && !seen[$0]++'
+        for _ip in $_resolved; do
+            _ips="$_ips $_ip"
+        done
+    done
+    if [ -n "$_bad" ]; then
+        echo "meow: 这些上游代理解析不出 IPv4：$_bad" >&2
+        echo "meow: 放行名单不完整时，iptables 会把 meow 自己连代理的流量抓回 tproxy（整机断网）；这次不装规则" >&2
+        return 1
+    fi
+    printf '%s\n' $_ips | awk 'NF && !seen[$0]++'
 }
 
 # ---- meow 配置的小编辑 ----
@@ -1357,16 +1443,23 @@ do_started() {
                 return 1
             }
             _mark=$(yaml_number routing-mark 9527)
+            # 放行名单必须完整：缺一条，meow 连那台上游就会被下面的 catch-all 抓回来。
+            if ! _bypass=$(pc_proxy_ips); then
+                echo "meow: 上游代理地址没核对全；不装本机 iptables 规则（装了会打环、整机断网）" >&2
+                return 1
+            fi
             set -- --port "$_port" --mark "$_mark"
-            for _ip in $(pc_proxy_ips); do
+            _bypass_n=0
+            for _ip in $_bypass; do
                 set -- "$@" --bypass "$_ip"
+                _bypass_n=$((_bypass_n + 1))
             done
             if ! sh "$PCFW" up "$@"; then
                 echo "meow: 装本机 iptables OUTPUT 规则失败（stop 会撤干净）" >&2
                 sh "$PCFW" down >/dev/null 2>&1 || true
                 return 1
             fi
-            echo "meow pc ready: engine=iptables port=$_port mark=$_mark" >&2
+            echo "meow pc ready: engine=iptables port=$_port mark=$_mark bypass=$_bypass_n ip=${_bypass:-none}" >&2
             return 0
         fi
 
@@ -1544,7 +1637,16 @@ case "${1:-}" in
     status)   do_status ;;
     hook)     shift; do_hook "$@" ;;
     mode)     do_mode ;;
+    # 调试：只打印本机 iptables 形态要放行的上游代理 IP（不读配置、不动状态）。
+    # 起不来时先跑它：空输出 + 非零退出就是「解析不出上游地址」。
+    pc-bypass)
+        [ -f "$RUNTIME" ] || {
+            echo "meow: 还没有 $RUNTIME；先让插件 start 一次再跑 pc-bypass" >&2
+            exit 1
+        }
+        pc_proxy_ips
+        ;;
     set-mode) shift; do_set_mode "${1:-}" ;;
     fw)       shift; do_fw "$@" ;;
-    *)        echo "usage: $0 run|prepare|started|stop|status|hook <capability>|mode|set-mode off|tun|tproxy|fw [up|down|status]" >&2; exit 2 ;;
+    *)        echo "usage: $0 run|prepare|started|stop|status|hook <capability>|mode|pc-bypass|set-mode off|tun|tproxy|fw [up|down|status]" >&2; exit 2 ;;
 esac
