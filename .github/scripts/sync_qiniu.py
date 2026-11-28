@@ -826,7 +826,7 @@ def main(argv: list[str] | None = None) -> int:
     # A changed icon is a new content-addressed file; the old one is no longer
     # referenced by the catalog. Prune those keys after the new icons landed so
     # a failed upload can never leave the index pointing at a deleted file.
-    if args.icons is not None:
+    if args.icons is not None and args.icons.is_dir():
         existing_icons = [
             str(item.get("key") or "") for item in kodo.list_prefix(ICONS_PREFIX)
         ]
