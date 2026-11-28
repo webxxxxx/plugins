@@ -409,8 +409,8 @@ dns:
 
 - 宿主进程要以管理员运行（Wintun 适配器要提权）。没提权或 Wintun 不可用时，meow
   可能不退出、只在内存里把 `tun.enable` 回滚成 false；插件会等 `meow-tun*` 上的
-  `0.0.0.0/1` 和 `128.0.0.0/1` 路由真的出现（最多 10 秒），没出现就停掉它并降回
-  `off`，页面会显示“未能切到 tun，已退回 off”，不再谎报接管成功。
+  fake-ip 网段路由（默认 `198.18.0.0/16`）真的出现（最多 10 秒），没出现就停掉它
+  并降回 `off`，页面会显示“未能切到 tun，已退回 off”，不再谎报接管成功。
 - 选 `off` 就把 `tun.enable` 关掉：不建 TUN 适配器、不动路由和 DNS，只有 `mixed-port` 能代理。
 - `mixed-port` 以 `config` 里的为准，没写时插件补 `7890`。
 - 订阅里带进来的 `tproxy-port` / `routing-mark` 会被删掉：那是 Linux nftables / pf 的路。
@@ -421,8 +421,8 @@ dns:
   的网卡 DNS 恢复回去（`start` 前先存一份真实 DNS，恢复时先重置回 DHCP 再按备份写回）。
 - 只捕获 fake-ip 网段（域名流量）；直连 IP 字面量不走 TUN，这是 meow 在 Windows
   上的既有边界（见 `vendor/meow-rs/docs/tun.md`）。
-- 验证：`Get-NetRoute -InterfaceAlias 'meow-tun'` 能看到 `0.0.0.0/1` 和
-  `128.0.0.0/1`，`curl.exe -x http://127.0.0.1:7890 -I https://www.google.com` 能通。
+- 验证：`Get-NetRoute -InterfaceAlias 'meow-tun'` 能看到 `198.18.0.0/16`（或
+  `config` 里自定义的 fake-ip 网段），`curl.exe -x http://127.0.0.1:7890 -I https://www.google.com` 能通。
 
 ### WSL2
 

@@ -713,16 +713,42 @@ function Quote-Arg([string]$Value) {
     return $Value
 }
 
+# meow-rs 的 Windows TUN v1 是 fake-ip 模式：auto-route 装的是 dns.fake-ip-range
+# 那条网段路由（默认 198.18.0.0/16），不是 mihomo 的 0/1 + 128/1 分流默认路由。
+# 把配置里的 fake-ip-range 正规化成网段，才能判断数据面真的起来了。
+function Get-FakeIpPrefix {
+    $range = Get-BlockScalar $CONFIG 'dns' 'fake-ip-range'
+    if ($range -notmatch '^([0-9.]+)/([0-9]+)$') { return '' }
+    try {
+        $ip = [System.Net.IPAddress]::Parse($Matches[1])
+        $bits = [int]$Matches[2]
+        if ($bits -lt 0 -or $bits -gt 32) { return '' }
+        $bytes = $ip.GetAddressBytes()
+        $net = New-Object byte[] 4
+        for ($i = 0; $i -lt 4; $i++) {
+            $take = [Math]::Max(0, [Math]::Min(8, $bits - ($i * 8)))
+            $mask = if ($take -eq 0) { 0 } elseif ($take -eq 8) { 255 } else { 256 - [int][Math]::Pow(2, 8 - $take) }
+            $net[$i] = [byte]($bytes[$i] -band $mask)
+        }
+        return ([System.Net.IPAddress]::new($net).ToString() + '/' + $bits)
+    } catch {
+        return ''
+    }
+}
+
 # Windows 上 meow 的 TUN 起不来时进程不一定退出：它会记一条 TUN listener error，
 # 把 tun.enable 在内存里回滚成 false，然后继续跑 mixed-port。只看进程活着会把
-# 「没接管」误报成 tun。auto-route 成功时一定会在 meow-tun* 上装 0/1 + 128/1
-# 两条路由，用这两条判断数据面真的起来了。
+# 「没接管」误报成 tun。fake-ip 网段路由出现，才说明 TUN 真的接管了。
 function Test-TunReady {
     try {
+        $fake = Get-FakeIpPrefix
         $routes = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue |
             Where-Object {
-                ($_.DestinationPrefix -eq '0.0.0.0/1' -or $_.DestinationPrefix -eq '128.0.0.0/1') -and
-                $_.InterfaceAlias -like 'meow-tun*'
+                if ($_.InterfaceAlias -notlike 'meow-tun*') { return $false }
+                # mihomo 的 0/1 + 128/1 也接受，兼容以后切到全局路由。
+                if ($_.DestinationPrefix -eq '0.0.0.0/1' -or $_.DestinationPrefix -eq '128.0.0.0/1') { return $true }
+                if ($fake) { return ($_.DestinationPrefix -eq $fake) }
+                return ($_.DestinationPrefix -match '/16$')
             }
         return [bool]$routes
     } catch {

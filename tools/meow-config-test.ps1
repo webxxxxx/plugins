@@ -119,6 +119,31 @@ try {
     Fail "native-stderr: stderr 逃逸成了异常：$($_.Exception.Message)"
 }
 
+# ---- TUN 就绪判断：meow-rs 的 auto-route 装的是 fake-ip 网段路由，不是 0/1 ----
+$script:CONFIG = Join-Path $Work 'fake-route.yaml'
+Write-Text $CONFIG (@('dns:', '  fake-ip-range: 198.18.0.1/16') -join "`n")
+if ((Get-FakeIpPrefix) -ne '198.18.0.0/16') {
+    Fail "fake-ip-prefix: 198.18.0.1/16 没有正规化成 198.18.0.0/16（实际 '$(Get-FakeIpPrefix)'）"
+}
+Write-Text $CONFIG (@('dns:', '  fake-ip-range: 10.99.0.7/24') -join "`n")
+if ((Get-FakeIpPrefix) -ne '10.99.0.0/24') {
+    Fail "fake-ip-prefix: 10.99.0.7/24 没有正规化成 10.99.0.0/24"
+}
+
+# TUN 就绪要认 fake-ip 网段，不是只看进程。用假 Get-NetRoute 模拟真实路由表。
+function Get-NetRoute {
+    param([string]$AddressFamily)
+    return @([pscustomobject]@{
+        DestinationPrefix = '198.18.0.0/16'
+        InterfaceAlias    = 'meow-tun'
+    })
+}
+Write-Text $CONFIG (@('dns:', '  fake-ip-range: 198.18.0.1/16') -join "`n")
+if (-not (Test-TunReady)) { Fail 'tun-ready: 198.18.0.0/16 路由没被认成 TUN 就绪' }
+Write-Text $CONFIG (@('dns:', '  fake-ip-range: 10.99.0.7/24') -join "`n")
+if (Test-TunReady) { Fail 'tun-ready: 非 fake-ip 路由不该被认成 TUN 就绪' }
+Remove-Item Function:\Get-NetRoute -ErrorAction SilentlyContinue
+
 # ---- 缺省 off：刚装好不接管流量，tun 关掉、tproxy 不开 ----
 # 缺省要是 pc（tun），没有订阅、没有可用出口时整机流量会被导进一个转不出去的内核，
 # 表现就是断网。
