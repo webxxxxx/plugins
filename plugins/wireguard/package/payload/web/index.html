@@ -2,226 +2,554 @@
 <html lang="zh">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WireGuard</title>
+<title>WireGuard 隧道</title>
 <style>
   :root {
     color-scheme: light;
-    --bg: #f5f6f8;
-    --card: #ffffff;
-    --fg: #1f2328;
-    --muted: #6b7280;
-    --line: #e3e6ea;
-    --accent: #2563eb;
-    --accent-fg: #ffffff;
-    --danger: #dc2626;
-    --ok: #16a34a;
-    --warn: #b45309;
-    --input: #ffffff;
+    --bg: #f2f5fa;
+    --surface: #ffffff;
+    --surface-2: #f7f9fc;
+    --surface-3: #eef3fa;
+    --ink: #101828;
+    --muted: #667085;
+    --line: #e1e7f0;
+    --line-strong: #cfd8e6;
+    --accent: #2059c9;
+    --accent-2: #4f8cff;
+    --accent-soft: #eaf1ff;
+    --accent-ink: #ffffff;
+    --brand: #b42318;
+    --brand-2: #e5484d;
+    --ok: #12805c;
+    --ok-soft: #e7f7f0;
+    --warn: #a35c00;
+    --warn-soft: #fff5e5;
+    --danger: #c0322f;
+    --danger-soft: #fdecec;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 12px 30px rgba(16, 24, 40, .06);
   }
   @media (prefers-color-scheme: dark) {
     :root[data-theme="dark"], :root:not([data-theme="light"]) {
       color-scheme: dark;
-      --bg: #111318;
-      --card: #1a1d24;
-      --fg: #e6e8eb;
-      --muted: #9aa1ab;
-      --line: #2a2f38;
-      --accent: #4f8cff;
-      --accent-fg: #0b1220;
-      --danger: #f87171;
-      --ok: #4ade80;
-      --warn: #fbbf24;
-      --input: #14171d;
+      --bg: #080c13;
+      --surface: #101722;
+      --surface-2: #0c121b;
+      --surface-3: #172235;
+      --ink: #e8eef7;
+      --muted: #98a6bb;
+      --line: #223043;
+      --line-strong: #2e4059;
+      --accent: #6ea8ff;
+      --accent-2: #8bbaff;
+      --accent-soft: #16294a;
+      --accent-ink: #08111f;
+      --brand: #e5484d;
+      --brand-2: #ff7b74;
+      --ok: #4bd0a0;
+      --ok-soft: #102a25;
+      --warn: #f3b75e;
+      --warn-soft: #2a2112;
+      --danger: #ff7b74;
+      --danger-soft: #2b1718;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 18px 40px rgba(0, 0, 0, .25);
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--fg);
+    margin: 0; min-height: 100vh;
+    background:
+      radial-gradient(900px 360px at 12% -10%, color-mix(in srgb, var(--brand) 10%, transparent), transparent 68%),
+      radial-gradient(760px 320px at 100% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+      var(--bg);
+    color: var(--ink);
     font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
   }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 20px 16px 48px; }
-  header { display: flex; align-items: flex-start; gap: 16px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  h2 { font-size: 15px; margin: 0 0 12px; }
-  .muted { color: var(--muted); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-  .grid { display: grid; gap: 12px; }
-  .cards { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
-  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
-  .stat .label { font-size: 12px; color: var(--muted); }
-  .stat .value { font-size: 15px; margin-top: 3px; word-break: break-all; }
-  .pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 10px; font-size: 12px; border: 1px solid var(--line); background: var(--card); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-  .dot.ok { background: var(--ok); }
-  .dot.warn { background: var(--warn); }
-  .dot.bad { background: var(--danger); }
-  .form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  input, select, button, textarea { font: inherit; }
+  button, input, select { font: inherit; }
+  button { cursor: pointer; }
+  svg { display: block; }
+  .wrap { width: min(100%, 1120px); margin: 0 auto; padding: 24px 18px 56px; }
+
+  /* 页头：品牌、运行状态与刷新。 */
+  .hero {
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 22px 24px; margin-bottom: 16px;
+    border: 1px solid var(--line); border-radius: 20px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--surface) 92%, var(--brand) 8%), var(--surface) 58%);
+    box-shadow: var(--shadow);
+  }
+  .hero::after {
+    content: ""; position: absolute; width: 280px; height: 280px; right: -100px; top: -160px;
+    border-radius: 50%; border: 1px solid color-mix(in srgb, var(--brand) 16%, transparent);
+    box-shadow: 0 0 0 42px color-mix(in srgb, var(--brand) 5%, transparent), 0 0 0 88px color-mix(in srgb, var(--brand) 3%, transparent);
+    pointer-events: none;
+  }
+  .brand { display: flex; align-items: center; gap: 15px; min-width: 0; }
+  .brand-mark {
+    display: grid; place-items: center; flex: 0 0 54px;
+    width: 54px; height: 54px; border-radius: 16px;
+    color: #fff;
+    background: linear-gradient(145deg, var(--brand-2), #8e1c22);
+    box-shadow: 0 8px 20px color-mix(in srgb, var(--brand) 28%, transparent), inset 0 1px 0 rgba(255, 255, 255, .24);
+  }
+  .brand-mark svg { width: 29px; height: 29px; }
+  .eyebrow { color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .16em; text-transform: uppercase; }
+  h1 { margin: 3px 0 3px; font-size: 23px; line-height: 1.15; letter-spacing: -.025em; }
+  .lede { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .hero-actions { display: flex; align-items: center; gap: 9px; margin-left: auto; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    color: var(--muted); font-size: 12px; font-weight: 550;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 45%, transparent);
+  }
+  #status-text { white-space: nowrap; }
+  .dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 15%, transparent); }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 16%, transparent); }
+  .dot.bad { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent); }
+  .status-pill[data-kind="ok"] { border-color: color-mix(in srgb, var(--ok) 28%, var(--line)); background: var(--ok-soft); color: var(--ok); }
+  .status-pill[data-kind="warn"] { border-color: color-mix(in srgb, var(--warn) 28%, var(--line)); background: var(--warn-soft); color: var(--warn); }
+  .status-pill[data-kind="bad"] { border-color: color-mix(in srgb, var(--danger) 28%, var(--line)); background: var(--danger-soft); color: var(--danger); }
+  .icon-btn {
+    display: grid; place-items: center; flex: 0 0 36px;
+    width: 36px; height: 36px; padding: 0;
+    border: 1px solid var(--line); border-radius: 10px;
+    background: var(--surface); color: var(--muted);
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .icon-btn:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-2); color: var(--ink); }
+  .icon-btn:disabled { opacity: .5; cursor: default; }
+  .icon-btn svg { width: 17px; height: 17px; }
+  .icon-btn.spin svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .warnbar {
+    display: flex; align-items: flex-start; gap: 9px;
+    margin-bottom: 14px; padding: 10px 13px;
+    border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--line)); border-radius: 11px;
+    background: var(--warn-soft); color: var(--warn); font-size: 12.5px; line-height: 1.55;
+  }
+  .warnbar::before { content: "!"; display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: var(--warn); color: var(--warn-soft); font-size: 11px; font-weight: 800; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .stat {
+    display: flex; align-items: center; gap: 11px; min-width: 0;
+    padding: 13px 14px; border: 1px solid var(--line); border-radius: 14px;
+    background: var(--surface); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
+  }
+  .stat-icon { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+  .stat:nth-child(2) .stat-icon { background: var(--ok-soft); color: var(--ok); }
+  .stat:nth-child(3) .stat-icon { background: var(--warn-soft); color: var(--warn); }
+  .stat:nth-child(4) .stat-icon { background: var(--danger-soft); color: var(--danger); }
+  .stat-icon svg { width: 17px; height: 17px; }
+  .stat-body { min-width: 0; }
+  .stat-label { color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .06em; }
+  .stat-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; font-size: 14px; font-weight: 700; }
+  .stat-value.mono { font-size: 11px; font-weight: 550; }
+  .stat.pub { cursor: copy; }
+  .stat.pub:hover { border-color: color-mix(in srgb, var(--danger) 26%, var(--line)); }
+  .stat-hint { margin-left: auto; color: var(--muted); font-size: 9px; white-space: nowrap; opacity: .7; }
+
+  .workspace { display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(330px, .9fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+  .card {
+    padding: 20px; margin-bottom: 16px;
+    border: 1px solid var(--line); border-radius: 18px;
+    background: var(--surface); box-shadow: var(--shadow);
+  }
+  .workspace .card { margin-bottom: 0; }
+  .workspace .peer-add { flex-direction: column; align-items: stretch; }
+  .workspace .peer-add button { width: 100%; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
+  .card-head h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 16px; letter-spacing: -.01em; }
+  .card-head p { margin: 0; color: var(--muted); font-size: 12px; }
+  .count-badge {
+    display: inline-flex; align-items: center; min-width: 21px; height: 21px; padding: 0 7px;
+    border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+    font-size: 10.5px; font-weight: 700;
+  }
+  .save-state { flex: 0 0 auto; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
+  .save-state::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+  .save-state.dirty { color: var(--warn); }
+  .save-state.dirty::before { background: var(--warn); }
+
+  fieldset { min-width: 0; margin: 0 0 19px; padding: 0; border: 0; }
+  legend { width: 100%; margin-bottom: 11px; padding: 0 0 8px; border-bottom: 1px dashed var(--line); color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+  .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+  .form-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .field { min-width: 0; }
+  label { display: block; margin: 0 0 5px 2px; color: var(--muted); font-size: 10.5px; font-weight: 650; letter-spacing: .035em; }
   input, select {
-    width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);
-    background: var(--input); color: var(--fg);
+    width: 100%; height: 38px; padding: 0 10px;
+    border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface-2); color: var(--ink);
+    font-size: 13px; outline: 0;
+    transition: border-color .15s, box-shadow .15s, background .15s;
   }
-  input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); }
-  button {
-    border: 1px solid var(--line); background: var(--card); color: var(--fg);
-    border-radius: 7px; padding: 7px 12px; cursor: pointer;
+  input::placeholder { color: color-mix(in srgb, var(--muted) 72%, transparent); }
+  input:focus, select:focus { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
+  input:disabled { background: var(--surface-3); color: var(--muted); cursor: not-allowed; }
+  .hint { margin: 5px 0 0 1px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .actionbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 2px; padding-top: 15px; border-top: 1px solid var(--line); }
+  .actionbar .hint { max-width: 600px; margin: 0; }
+
+  button.primary, button.danger, button.ghost, .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    height: 38px; padding: 0 14px;
+    border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface); color: var(--ink);
+    font-size: 12.5px; font-weight: 650; white-space: nowrap;
+    transition: border-color .15s, background .15s, transform .12s, box-shadow .15s;
   }
-  button:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-  button.danger { color: var(--danger); }
-  button:disabled { opacity: .55; cursor: default; }
-  .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
-  .row > .grow { flex: 1 1 220px; }
-  .actions { margin-top: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
-  .warnbar { border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--fg); border-radius: 8px; padding: 9px 12px; font-size: 13px; margin-bottom: 12px; }
-  .warnbar[hidden] { display: none; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 9px 8px; border-top: 1px solid var(--line); vertical-align: middle; }
-  th { font-size: 12px; color: var(--muted); font-weight: 500; border-top: 0; }
-  td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-  .clip { color: var(--muted); word-break: break-all; }
-  .empty { padding: 18px 8px; color: var(--muted); text-align: center; }
-  .table-wrap { overflow-x: auto; }
-  dialog { border: 0; padding: 0; background: transparent; color: var(--fg); max-width: min(92vw, 560px); width: 100%; }
-  dialog::backdrop { background: rgba(0, 0, 0, .45); }
-  .sheet { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-  .sheet h3 { margin: 0 0 4px; font-size: 15px; }
-  .qrbox { background: #fff; border-radius: 10px; padding: 10px; display: flex; justify-content: center; margin: 12px 0; }
-  .qrbox svg { width: min(320px, 70vw); height: auto; }
+  .btn:hover:not(:disabled), button.ghost:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-2); }
+  button.primary, .btn.primary {
+    border-color: var(--accent); color: var(--accent-ink);
+    background: linear-gradient(180deg, var(--accent-2), var(--accent));
+    box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  button.primary:hover:not(:disabled), .btn.primary:hover:not(:disabled) { border-color: var(--accent-2); background: linear-gradient(180deg, var(--accent-2), var(--accent-2)); }
+  button.danger, .btn.danger { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); background: var(--danger); color: #fff; }
+  button.danger:hover:not(:disabled), .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, #000); border-color: var(--danger); }
+  button:active:not(:disabled), .btn:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled, .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn svg, button.primary svg, button.danger svg, button.ghost svg { width: 15px; height: 15px; }
+  .btn.small { height: 30px; padding: 0 9px; font-size: 11px; border-radius: 8px; }
+
+  .peer-add {
+    display: flex; align-items: flex-end; gap: 10px;
+    margin-bottom: 14px; padding: 12px;
+    border: 1px dashed var(--line-strong); border-radius: 12px;
+    background: var(--surface-2);
+  }
+  .peer-add .field { flex: 1; }
+  .peer-add label { margin-bottom: 4px; }
+  .peer-list { display: flex; flex-direction: column; gap: 8px; }
+  .peer {
+    display: flex; align-items: center; gap: 12px;
+    padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--surface-2);
+    transition: border-color .15s, background .15s;
+  }
+  .peer:hover { border-color: var(--line-strong); background: var(--surface); }
+  .peer-avatar {
+    display: grid; place-items: center; flex: 0 0 36px;
+    width: 36px; height: 36px; border-radius: 50%;
+    color: #fff; font-size: 13px; font-weight: 750; text-transform: uppercase;
+    background: linear-gradient(145deg, var(--accent-2), var(--accent));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+  }
+  .peer-main { flex: 1 1 auto; min-width: 0; }
+  .peer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; }
+  .peer-meta { display: flex; align-items: center; gap: 3px 8px; flex-wrap: wrap; margin-top: 2px; }
+  .peer-address { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 5px; background: var(--surface-3); color: var(--muted); font: 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .peer-key { flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; color: var(--muted); font: 9.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; opacity: .82; }
+  .peer-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+  .peer-actions .icon-btn { width: 30px; height: 30px; flex-basis: 30px; border-radius: 8px; }
+  .icon-btn.danger {
+    width: 30px; height: 30px; padding: 0; flex-basis: 30px;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--surface); color: var(--danger);
+    box-shadow: none;
+  }
+  .icon-btn.danger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); background: var(--danger-soft); color: var(--danger); }
+  .icon-btn.danger svg { width: 15px; height: 15px; }
+  button:focus-visible, .icon-btn:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .modal-head .icon-btn { border-color: transparent; background: transparent; box-shadow: none; }
+  .modal-head .icon-btn:hover { border-color: var(--line); background: var(--surface-2); }
+  .empty { padding: 24px 10px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); text-align: center; font-size: 12px; }
+  .empty strong { display: block; margin-bottom: 3px; color: var(--ink); font-size: 13px; }
+
+  dialog { width: min(92vw, 760px); max-height: 90vh; padding: 0; border: 0; background: transparent; color: var(--ink); }
+  dialog::backdrop { background: rgba(5, 11, 23, .6); backdrop-filter: blur(4px); }
+  dialog[open] { animation: dialog-in .17s ease-out; }
+  @keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+  .modal-card { display: flex; flex-direction: column; max-height: 90vh; overflow: hidden; border: 1px solid var(--line); border-radius: 19px; background: var(--surface); box-shadow: 0 30px 90px rgba(4, 10, 24, .4); }
+  .modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--line); }
+  .modal-head h3 { margin: 1px 0 3px; font-size: 16px; letter-spacing: -.01em; }
+  .modal-head p { margin: 0; color: var(--muted); font-size: 12px; }
+  .modal-head .icon-btn { margin-left: auto; }
+  .modal-body { display: grid; grid-template-columns: minmax(220px, .8fr) minmax(0, 1.2fr); gap: 18px; padding: 18px 20px; overflow: auto; }
+  .qr-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .qrbox { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+  .qrbox svg { width: 100%; max-width: 300px; height: auto; margin: 0 auto; }
+  .qrbox p { margin: 8px; color: #667085; font-size: 11px; text-align: center; }
+  .qr-hint { margin: 8px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
+  .config-panel { display: flex; flex-direction: column; min-width: 0; }
+  .config-label { margin-bottom: 6px; color: var(--muted); font-size: 10.5px; font-weight: 650; letter-spacing: .04em; }
   pre.config {
-    margin: 0; padding: 10px; border-radius: 8px; border: 1px solid var(--line);
-    background: var(--input); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all;
-    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    flex: 1; margin: 0; padding: 11px; min-height: 180px; max-height: 320px; overflow: auto;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2);
+    color: var(--ink); white-space: pre-wrap; word-break: break-all;
+    font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
+  .modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 13px 20px; border-top: 1px solid var(--line); background: var(--surface-2); }
+  #confirm-dialog { width: min(92vw, 420px); }
+  .confirm-card { padding: 19px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); box-shadow: 0 26px 70px rgba(4, 10, 24, .38); }
+  .confirm-icon { display: grid; place-items: center; width: 38px; height: 38px; margin-bottom: 11px; border-radius: 11px; background: var(--danger-soft); color: var(--danger); }
+  .confirm-icon svg { width: 19px; height: 19px; }
+  .confirm-card h3 { margin: 0 0 4px; font-size: 15px; }
+  .confirm-card p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+  .confirm-card p strong { color: var(--ink); }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 17px; }
+
   .toast {
-    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
-    background: var(--fg); color: var(--bg); border-radius: 8px; padding: 9px 14px;
-    font-size: 13px; max-width: 90vw; z-index: 20; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+    position: fixed; left: 50%; bottom: 22px; z-index: 30;
+    max-width: min(90vw, 520px);
+    transform: translateX(-50%);
+    padding: 10px 15px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--surface); color: var(--ink);
+    box-shadow: 0 14px 36px rgba(4, 10, 24, .22);
+    font-size: 12.5px; text-align: center;
+    animation: toast-in .16s ease-out;
   }
-  .toast[data-kind="error"] { background: var(--danger); color: #fff; }
+  @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  .toast::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+  .toast[data-kind="error"] { border-color: color-mix(in srgb, var(--danger) 28%, var(--line)); background: var(--danger-soft); color: var(--danger); }
+  .toast[data-kind="error"]::before { background: var(--danger); }
   .toast[hidden] { display: none; }
-  @media (max-width: 640px) {
-    th.pub, td.pub { display: none; }
+
+  @media (max-width: 980px) {
+    .workspace { grid-template-columns: 1fr; }
+    .workspace .peer-add { flex-direction: row; align-items: flex-end; }
+    .workspace .peer-add button { width: auto; }
+  }
+  @media (max-width: 900px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 720px) {
+    .wrap { padding: 16px 12px 36px; }
+    .hero { padding: 18px; border-radius: 17px; }
+    .brand-mark { flex-basis: 46px; width: 46px; height: 46px; border-radius: 13px; }
+    .brand-mark svg { width: 25px; height: 25px; }
+    h1 { font-size: 20px; }
+    .hero-actions { margin-left: 0; width: 100%; justify-content: space-between; }
+    .status-pill { max-width: calc(100% - 46px); }
+    #status-text { overflow: hidden; text-overflow: ellipsis; }
+    .card { padding: 16px; border-radius: 15px; }
+    .card-head { flex-direction: column; gap: 5px; }
+    .save-state { margin-top: 0; }
+    .form-grid, .form-grid.cols-2 { grid-template-columns: 1fr; }
+    .peer-add { flex-direction: column; align-items: stretch; }
+    .peer-add button { width: 100%; }
+    .peer-key { max-width: 180px; }
+    .modal-body { grid-template-columns: 1fr; }
+    .qrbox { max-width: 320px; margin: 0 auto; }
+    .peer-actions .btn.small { padding: 0 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 </style>
 
 <div class="wrap">
-  <header>
-    <div>
-      <h1>WireGuard 隧道</h1>
-      <div class="muted">配置、多个 peer 和客户端二维码都在这里管理。</div>
+  <header class="hero">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M12 3 20 6v5.6c0 4.6-3.2 7.8-8 9.4-4.8-1.6-8-4.8-8-9.4V6l8-3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8.4 12.2 11 14.8l4.7-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <div>
+        <div class="eyebrow">WireGuard</div>
+        <h1>隧道控制台</h1>
+        <p class="lede">配置隧道、管理 Peer，并给客户端生成可扫描的二维码。</p>
+      </div>
     </div>
-    <div class="pill"><span id="status-dot" class="dot"></span><span id="status-text">连接中…</span></div>
+    <div class="hero-actions">
+      <div class="status-pill" id="status-pill" data-kind="warn">
+        <span id="status-dot" class="dot warn"></span>
+        <span id="status-text">连接中…</span>
+      </div>
+      <button class="icon-btn" id="refresh" type="button" title="立即刷新" aria-label="立即刷新">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2.3 6.1M20 4v7h-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
   </header>
 
   <div id="endpoint-warning" class="warnbar" hidden>
     还没填“客户端连接地址”。填好并保存后才能生成可用的客户端配置。
   </div>
 
-  <div class="grid cards" style="margin-bottom:16px">
-    <div class="stat"><div class="label">接口</div><div class="value" id="stat-iface">—</div></div>
-    <div class="stat"><div class="label">监听端口</div><div class="value mono" id="stat-port">—</div></div>
-    <div class="stat"><div class="label">Peer 数</div><div class="value" id="stat-peers">—</div></div>
-    <div class="stat"><div class="label">服务端公钥</div><div class="value mono clip" id="stat-pub">—</div></div>
-  </div>
-
-  <section class="card">
-    <h2>隧道设置</h2>
-    <form id="settings-form" autocomplete="off">
-      <div class="form-grid">
-        <div>
-          <label for="lan_interface">内网接口</label>
-          <input id="lan_interface" name="lan_interface" placeholder="br0" required>
-        </div>
-        <div>
-          <label for="port">监听端口（UDP）</label>
-          <input id="port" name="port" type="number" min="1" max="65535" required>
-        </div>
-        <div>
-          <label for="network">隧道网段（/24）</label>
-          <input id="network" name="network" placeholder="10.99.0.0/24" required>
-        </div>
-        <div>
-          <label for="address">服务端隧道地址</label>
-          <input id="address" name="address" placeholder="10.99.0.1" required>
-        </div>
-        <div>
-          <label for="mtu">MTU</label>
-          <input id="mtu" name="mtu" type="number" min="576" max="1500" required>
-        </div>
-        <div>
-          <label for="table">策略路由表号</label>
-          <input id="table" name="table" type="number" min="1" max="65535" required>
-        </div>
-        <div>
-          <label for="endpoint">客户端连接地址</label>
-          <input id="endpoint" name="endpoint" placeholder="vpn.example.com 或 1.2.3.4:51820">
-          <p class="hint">客户端二维码里的 Endpoint。写 host 时自动补监听端口。</p>
-        </div>
-        <div>
-          <label for="dns">客户端 DNS（可选）</label>
-          <input id="dns" name="dns" placeholder="1.1.1.1,8.8.8.8">
-        </div>
-        <div>
-          <label for="allowed_ips_mode">客户端 AllowedIPs</label>
-          <select id="allowed_ips_mode">
-            <option value="all">全部流量（0.0.0.0/0, ::/0）</option>
-            <option value="custom">自定义</option>
-          </select>
-          <input id="allowed_ips" name="allowed_ips" class="mono" style="margin-top:6px" placeholder="10.99.0.0/24,192.168.5.0/24">
-        </div>
-        <div>
-          <label for="keepalive">PersistentKeepalive（秒）</label>
-          <input id="keepalive" name="keepalive" type="number" min="0" max="65535">
-        </div>
+  <section class="stats" aria-label="隧道概览">
+    <div class="stat">
+      <span class="stat-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M9.5 14.5 14.5 9.5M7.8 16.2l-1.4 1.4a3.5 3.5 0 0 1-5-5l2.8-2.8a3.5 3.5 0 0 1 5 0M16.2 7.8l1.4-1.4a3.5 3.5 0 0 1 5 5l-2.8 2.8a3.5 3.5 0 0 1-5 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <div class="stat-body"><div class="stat-label">接口</div><div class="stat-value" id="stat-iface">—</div></div>
+    </div>
+    <div class="stat">
+      <span class="stat-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M12 21v-8M7 13h10v3H7zM9 13V7h6v6M12 3v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <div class="stat-body"><div class="stat-label">监听端口</div><div class="stat-value mono" id="stat-port">—</div></div>
+    </div>
+    <div class="stat">
+      <span class="stat-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM20 19v-1.4a3.5 3.5 0 0 0-2.6-3.4M15.5 3.3a4 4 0 0 1 0 7.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <div class="stat-body"><div class="stat-label">Peer 活动 / 总数</div><div class="stat-value" id="stat-peers">—</div></div>
+    </div>
+    <div class="stat pub" id="pub-card" title="点按复制服务端公钥">
+      <span class="stat-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><circle cx="8" cy="15" r="4" stroke="currentColor" stroke-width="1.7"/><path d="m11 12 8-8M16 7l2 2M18 5l2 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <div class="stat-body" style="min-width:0">
+        <div class="stat-label">服务端公钥</div>
+        <div class="stat-value mono clip" id="stat-pub">—</div>
       </div>
-      <div class="actions">
+      <span class="stat-hint">复制</span>
+    </div>
+  </section>
+
+  <div class="workspace">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>隧道设置</h2>
+        <p>改接口、端口或网段会重建 wg0，现有连接会短暂断开。</p>
+      </div>
+      <span class="save-state" id="settings-state" aria-live="polite">已同步</span>
+    </div>
+    <form id="settings-form" autocomplete="off">
+      <fieldset>
+        <legend>接口与网络</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label for="lan_interface">内网接口</label>
+            <input id="lan_interface" name="lan_interface" placeholder="br0" required>
+          </div>
+          <div class="field">
+            <label for="port">监听端口（UDP）</label>
+            <input id="port" name="port" type="number" min="1" max="65535" required>
+          </div>
+          <div class="field">
+            <label for="network">隧道网段（/24）</label>
+            <input id="network" name="network" placeholder="10.99.0.0/24" required>
+          </div>
+          <div class="field">
+            <label for="address">服务端隧道地址</label>
+            <input id="address" name="address" placeholder="10.99.0.1" required>
+          </div>
+          <div class="field">
+            <label for="mtu">MTU</label>
+            <input id="mtu" name="mtu" type="number" min="576" max="1500" required>
+          </div>
+          <div class="field">
+            <label for="table">策略路由表号</label>
+            <input id="table" name="table" type="number" min="1" max="65535" required>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>客户端配置</legend>
+        <div class="form-grid cols-2">
+          <div class="field">
+            <label for="endpoint">客户端连接地址</label>
+            <input id="endpoint" name="endpoint" placeholder="vpn.example.com 或 1.2.3.4:51820">
+            <p class="hint">二维码里的 Endpoint。只写 host 时自动补监听端口。</p>
+          </div>
+          <div class="field">
+            <label for="dns">客户端 DNS（可选）</label>
+            <input id="dns" name="dns" placeholder="1.1.1.1, 8.8.8.8">
+          </div>
+          <div class="field">
+            <label for="allowed_ips_mode">客户端 AllowedIPs</label>
+            <select id="allowed_ips_mode">
+              <option value="all">全部流量（0.0.0.0/0, ::/0）</option>
+              <option value="custom">自定义</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="allowed_ips">AllowedIPs 明细</label>
+            <input id="allowed_ips" name="allowed_ips" class="mono" placeholder="10.99.0.0/24, 192.168.5.0/24">
+            <p class="hint">选“全部流量”时会自动填好并禁用这一项。</p>
+          </div>
+          <div class="field">
+            <label for="keepalive">PersistentKeepalive（秒）</label>
+            <input id="keepalive" name="keepalive" type="number" min="0" max="65535">
+            <p class="hint">0 表示关闭；NAT 后的客户端通常保留 25。</p>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="actionbar">
+        <span class="hint" id="save-hint">保存后立即生效；涉及接口 / 端口 / 网段时会自动重启插件。</span>
         <button class="primary" id="save" type="submit">保存设置</button>
-        <span class="hint" id="save-hint">改接口 / 端口 / 网段 / 地址 / MTU 会重建 wg0，现有连接会短暂断开。</span>
       </div>
     </form>
   </section>
 
   <section class="card">
-    <h2>Peers <span class="muted" id="peer-count" style="font-weight:400"></span></h2>
-    <form id="add-form" class="row" autocomplete="off">
-      <div class="grow">
-        <label for="peer-name">新增 peer</label>
+    <div class="card-head">
+      <div>
+        <h2>客户端 Peers <span class="count-badge" id="peer-count"></span></h2>
+        <p>每个 Peer 会自动分配隧道地址和密钥；添加后可直接扫码导入。</p>
+      </div>
+    </div>
+    <form id="add-form" class="peer-add" autocomplete="off">
+      <div class="field">
+        <label for="peer-name">新设备名称</label>
         <input id="peer-name" placeholder="手机 / 笔记本 / 名字" maxlength="64" required>
       </div>
       <button class="primary" id="add" type="submit">添加并生成二维码</button>
     </form>
-    <p class="hint">每个 peer 会自动分配隧道地址、生成客户端密钥；添加后立即出现二维码，扫码即可导入 WireGuard 客户端。</p>
-    <div class="table-wrap" style="margin-top:10px">
-      <table>
-        <thead>
-          <tr><th>名称</th><th>隧道地址</th><th class="pub">公钥</th><th style="width:1%"></th></tr>
-        </thead>
-        <tbody id="peers"></tbody>
-      </table>
-    </div>
+    <div id="peers" class="peer-list"></div>
   </section>
+  </div>
 </div>
 
 <dialog id="peer-dialog">
-  <div class="sheet">
-    <h3 id="dialog-title">客户端配置</h3>
-    <div class="muted" id="dialog-sub"></div>
-    <div class="qrbox" id="qr"></div>
-    <pre class="config" id="config-text"></pre>
-    <div class="actions">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h3 id="dialog-title">客户端配置</h3>
+        <p id="dialog-sub">用 WireGuard 客户端扫码，或复制 / 下载配置。</p>
+      </div>
+      <button class="icon-btn" id="close-dialog" type="button" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="qr-panel">
+        <div class="qrbox" id="qr"></div>
+        <p class="qr-hint">二维码里包含客户端私钥，请只发给这台设备。</p>
+      </div>
+      <div class="config-panel">
+        <div class="config-label">客户端配置文本</div>
+        <pre class="config" id="config-text"></pre>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="ghost" id="download-config" type="button">下载 .conf</button>
       <button class="primary" id="copy-config" type="button">复制配置</button>
-      <button id="download-config" type="button">下载 .conf</button>
-      <button id="close-dialog" type="button">关闭</button>
     </div>
   </div>
 </dialog>
 
-<div id="toast" class="toast" hidden></div>
+<dialog id="confirm-dialog">
+  <div class="confirm-card">
+    <span class="confirm-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M5 7h14M10 7V5h4v2M8 7l.7 12h6.6L16 7M10.5 10.5v5M13.5 10.5v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </span>
+    <h3>删除 Peer</h3>
+    <p id="confirm-text">删除后这个客户端会立即断开，且不能恢复。</p>
+    <div class="confirm-actions">
+      <button class="ghost" id="confirm-cancel" type="button">取消</button>
+      <button class="danger" id="confirm-ok" type="button">删除</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="qrcode.js"></script>
 <script type="module" src="app.js"></script>
