@@ -2,7 +2,7 @@
 # meow 的配置层：
 #   <插件目录>/config            我们自己那份（端口/DNS/规则集/监听器），唯一真源，允许占位符
 #   <插件目录>/data/config.yaml  meow 实际启动用的那份：config 渲染 + 订阅那几块
-#   <插件目录>/state             我们自己的，只缓存代理类型（off / pc / router）
+#   <插件目录>/state             我们自己的，缓存代理类型（off / pc / router）和 pc 的防火墙引擎
 #
 # 用一个假布局（伪 meow / 伪规则脚本）跑 meow.sh 的配置相关子命令，检查三件事：
 # 受管键按形态写进了 meow 的配置、代理类型落在 state、迁移把老布局收拾干净。
@@ -36,6 +36,21 @@ esac
 CFG_BIN="$REPO/plugins/meow/cfg/target/release/$CFG_BIN"
 [ -f "$CFG_BIN" ] || fail "找不到编出来的 meow-cfg（$CFG_BIN）"
 
+# 引擎探测走 PATH 里的 nft / iptables。测试环境（CI 容器、开发机）不一定两个都装，
+# 所以默认塞两个成功的假命令；需要测“只有 iptables”或“两个都没有”时换一个 PATH。
+FAKEBIN="$WORK/fakebin"
+mkdir -p "$FAKEBIN"
+for _cmd in nft iptables; do
+    if [ "$_cmd" = iptables ]; then
+        # -D 必须失败，否则 meow-pc-fw.sh 的 detach 循环会一直删下去。
+        printf '#!/bin/sh\ncase " $* " in *" -D "*) exit 1;; esac\nexit 0\n' > "$FAKEBIN/$_cmd"
+    else
+        printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/$_cmd"
+    fi
+    chmod +x "$FAKEBIN/$_cmd"
+done
+export PATH="$FAKEBIN:$PATH"
+
 meow_config() {
     cat <<'YAML'
 # 订阅配置（示例）
@@ -64,6 +79,7 @@ fixture() {
     _bin="$_plugin/1.3.0/payload/bin"
     mkdir -p "$_bin" "$_plugin/1.3.0/payload/yacd" "$_plugin/1.3.0/payload/lib"
     cp "$REPO/plugins/meow/platforms/meow.sh" "$_bin/meow.sh"
+    cp "$REPO/plugins/meow/platforms/meow-pc-fw.sh" "$_bin/meow-pc-fw.sh"
     cp "$REPO/plugins/meow/platforms/lib/svcd-plugin.sh" "$_plugin/1.3.0/payload/lib/svcd-plugin.sh"
     cp "$REPO/plugins/meow/package/payload/config.yaml" "$_plugin/1.3.0/payload/config.yaml"
     cp "$REPO/plugins/meow/package/payload/Country.mmdb" "$_plugin/1.3.0/payload/Country.mmdb"
@@ -105,11 +121,34 @@ fi
 while :; do sleep 1; done
 FAKE
     printf '#!/bin/sh\necho "fw-stub: $*"\n' > "$_bin/meow-fw.sh"
-    chmod +x "$_bin/meow" "$_bin/meow.sh" "$_bin/meow-fw.sh"
+    chmod +x "$_bin/meow" "$_bin/meow.sh" "$_bin/meow-fw.sh" "$_bin/meow-pc-fw.sh"
 }
 
 run_meow() {
-    SVCD_PLUGIN_DIR="$_plugin" sh "$_plugin/1.3.0/payload/bin/meow.sh" "$@" 2>&1
+    PATH="$FAKEBIN:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+        sh "$_plugin/1.3.0/payload/bin/meow.sh" "$@" 2>&1
+}
+
+# 只有 iptables 的内核：nft 存在但执行失败，iptables 成功。
+IPTBIN="$WORK/iptbin"
+mkdir -p "$IPTBIN"
+printf '#!/bin/sh\nexit 1\n' > "$IPTBIN/nft"
+printf '#!/bin/sh\ncase " $* " in *" -D "*) exit 1;; esac\nexit 0\n' > "$IPTBIN/iptables"
+chmod +x "$IPTBIN/nft" "$IPTBIN/iptables"
+run_meow_ipt() {
+    PATH="$IPTBIN:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+        sh "$_plugin/1.3.0/payload/bin/meow.sh" "$@" 2>&1
+}
+
+# 两个都没有：pc 必须明确失败并降成 off，不能起一个不接管流量的 tun。
+NONEBIN="$WORK/nonebin"
+mkdir -p "$NONEBIN"
+printf '#!/bin/sh\nexit 1\n' > "$NONEBIN/nft"
+printf '#!/bin/sh\nexit 1\n' > "$NONEBIN/iptables"
+chmod +x "$NONEBIN/nft" "$NONEBIN/iptables"
+run_meow_none() {
+    PATH="$NONEBIN:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+        sh "$_plugin/1.3.0/payload/bin/meow.sh" "$@" 2>&1
 }
 
 state_of() {
@@ -146,7 +185,53 @@ grep -qx 'routing-mark: 9527' "$_plugin/config" || fail 'pc: routing-mark 没写
 grep -A1 -x 'tun:' "$_plugin/config" | grep -qx '  enable: false' || fail 'pc: tun 没关掉'
 grep -q 'node-1' "$_plugin/config" || fail 'pc: 订阅内容被弄丢了'
 grep -qx 'proxy-mode: pc' "$_plugin/state" || fail 'pc: state 里没有 proxy-mode'
+if [ "$(uname -s)" = Linux ]; then
+    grep -qx 'pc-firewall: nft' "$_plugin/state" || fail 'pc: state 没记 nft 引擎'
+else
+    grep -qx 'pc-firewall: managed' "$_plugin/state" ||
+        fail 'pc: state 没记托管引擎'
+fi
 cmp -s "$WORK/config.before" "$_plugin/state" && fail 'pc: state 跟配置混在一起了'
+
+# ---- 没有 nft、只有 iptables：入口改到 listeners，交给 meow-pc-fw.sh ----
+if [ "$(uname -s)" = Linux ]; then
+    fixture "$WORK/pc-iptables"
+    run_meow_ipt set-mode tun >/dev/null
+    run_meow_ipt mode >/dev/null
+    grep -qx 'pc-firewall: iptables' "$_plugin/state" ||
+        fail 'pc-iptables: state 没记 iptables 引擎'
+    grep -qE '^tproxy-port:[ \t]*[0-9]' "$_plugin/config" &&
+        fail 'pc-iptables: 顶层 tproxy-port 会和 listeners 里的入口抢端口'
+    grep -qx '  - name: tproxy-pc' "$_plugin/config" ||
+        fail 'pc-iptables: 没补 tproxy-pc 入口'
+    grep -qx '    type: tproxy' "$_plugin/config" ||
+        fail 'pc-iptables: tproxy-pc 没有 type: tproxy'
+    grep -qx '    listen: 127.0.0.1' "$_plugin/config" ||
+        fail 'pc-iptables: tproxy-pc 没绑 127.0.0.1'
+    grep -qx '    firewall: false' "$_plugin/config" ||
+        fail 'pc-iptables: tproxy-pc 没写 firewall: false'
+    grep -qx 'routing-mark: 9527' "$_plugin/config" ||
+        fail 'pc-iptables: routing-mark 没写进去'
+    run_meow_ipt set-mode off >/dev/null
+    run_meow_ipt mode >/dev/null
+    grep -q 'name: tproxy-pc' "$_plugin/config" &&
+        fail 'pc-iptables: 切到 off 之后 tproxy-pc 入口还在'
+    grep -q '^pc-firewall:' "$_plugin/state" &&
+        fail 'pc-iptables: 切到 off 之后 state 里还留着 pc-firewall'
+
+    # ---- 两个引擎都没有：prepare 明确降成 off，而不是留一个假的 tun ----
+    fixture "$WORK/pc-none"
+    printf 'proxy-mode: pc\n' > "$_plugin/state"
+    if ! _out=$(run_meow_none prepare 2>&1); then
+        fail "pc-none: prepare 应该降级成功，而不是失败：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -q '需要 nft 或 iptables' ||
+        fail "pc-none: 没有说明缺少 nft/iptables：$_out"
+    grep -qx 'proxy-mode: off' "$_plugin/state" ||
+        fail 'pc-none: 没有降成 off'
+    grep -qE '^tproxy-port:[ \t]*[0-9]' "$_plugin/config" &&
+        fail 'pc-none: 降成 off 之后还留着 tproxy-port'
+fi
 
 # 用户改 mixed-port，跟着走（配置是 meow 的，端口以它为准）
 sed -i 's/^mixed-port: 7891/mixed-port: 1080/' "$_plugin/config"
@@ -892,8 +977,8 @@ fi
 [ "$(state_of)" = off ] || fail 'prepare: 缺省没落成 off'
 grep -qx 'tproxy-port:.*' "$_plugin/config" && fail 'prepare: off 形态不该有 tproxy-port'
 
-# 页面上切到 tun 之后，下一次 prepare 就该按 pc 写受管键（Linux 的「tun」是
-# tproxy-port + routing-mark，tun 段保持关着）。
+# 页面上切到 tun 之后，下一次 prepare 就该按 pc 写受管键（Linux 有 nft 时是
+# tproxy-port + routing-mark；只有 iptables 时是 listeners 里的 tproxy-pc）。
 hook_mode '{"mode":"tun"}' >/dev/null 2>&1
 SVCD_PLUGIN_DIR="$_plugin" sh "$MEOW_SH" prepare > "$WORK/prepare-pc.out" 2> "$WORK/prepare-pc.err" ||
     fail "prepare: pc 形态没准备好（$(cat "$WORK/prepare-pc.err")）"

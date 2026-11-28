@@ -42,7 +42,7 @@
   "capabilities": [
     {
       "name": "mode",
-      "desc": "读取或切换代理类型：off 不接管、tun 本机 TUN（proxy-mode: pc）、tproxy 网关（proxy-mode: router）。切换只写 state，然后由页面调宿主的 restart 按新形态重建；Windows 上 tproxy 会被拒绝。",
+      "desc": "读取或切换代理类型：off 不接管、tun 本机透明代理（proxy-mode: pc；Linux 用 nft 或 iptables）、tproxy 网关（proxy-mode: router）。切换只写 state，然后由页面调宿主的 restart 按新形态重建；Windows 上 tproxy 会被拒绝。",
       "inputSchema": {
         "type": "object",
         "properties": {

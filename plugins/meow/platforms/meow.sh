@@ -21,8 +21,9 @@
 # 接管流量，选择记在 state 里，升级和重启都还认。
 # 三种形态：
 #   off    不接管流量：只开 mixed-port 当普通 HTTP/SOCKS 代理，tproxy / tun 都不开。
-#   pc     本机透明代理。Linux：tproxy-port + routing-mark（meow 自己装 nft 规则）；
-#          Windows：tun + fake-ip（见 meow.ps1）。页面上的「tun」就是它。
+#   pc     本机透明代理。Linux：优先 tproxy-port + routing-mark（meow 自己装 nft 规则）；
+#          内核没有 nft 时改走 listeners 里的 tproxy-pc + meow-pc-fw.sh 的 iptables
+#          nat OUTPUT 规则。Windows：tun + fake-ip（见 meow.ps1）。页面上的「tun」就是它。
 #   router 网关：iptables 规则由 meow-fw.sh 成对管理，meow 只在 0.0.0.0:<tproxy-port>
 #          上开 tproxy 入口（需要 root + iptables；没有 nf_tables 的内核也能用）。
 #          页面上的「tproxy」就是它。
@@ -31,7 +32,8 @@
 # shell，`ps` 里只有 meow 一个进程。宿主的三段生命周期各管一段：
 #   start    每次 spawn 之前跑一次、必须退出：迁移/播 geo 库/生成 config/按形态写受管键，
 #            再用 `meow -t` 校验；选中的形态起不来就先降成 off（插件照常起，页面才打得开）。
-#   started  就绪之后、Running 之前跑一次：router 形态等 tproxy 端口监听，再挂 iptables。
+#   started  就绪之后、Running 之前跑一次：router 等端口监听再挂 LAN 的 iptables；
+#            Linux 的 pc 确认 tproxy 真在监听，没 nft 时再挂本机 iptables OUTPUT。
 #   stop     进程消失之后收尾：撤规则、删 pidfile；秒退（<10s）的崩溃顺手降成 off。
 # 清单里 exec.ready 是 exec：宿主 spawn 完就算启动，stdout 只进日志，没有协议通道（#342）。
 # 页面 A 的代理类型选择器走能力钩子（meow.sh hook mode）：宿主每次调用起一个短命进程，
@@ -58,7 +60,8 @@ HELPER="$HERE/meow-cfg"                          # 配置层的实现（Rust，W
 LEGACY_CONFIG="$PLUGIN_ROOT/meow.yaml"           # 1.2/1.3 的布局：meow 的配置曾放这里
 TEMPLATE="$ROOT/config.yaml"                     # 包里的出厂模板
 STATE="$PLUGIN_ROOT/state"                       # 我们自己的：只缓存代理类型（+ router 的可选覆盖）
-FW="$HERE/meow-fw.sh"
+FW="$HERE/meow-fw.sh"                            # router 形态：iptables PREROUTING
+PCFW="$HERE/meow-pc-fw.sh"                       # pc 形态没有 nft 时：iptables OUTPUT
 SDK="$ROOT/lib/svcd-plugin.sh"                   # 宿主 SDK：通道循环与能力分发
 
 # meow 的 geo 库和 rule-provider 的表都只在它的「家目录」（-d，也就是 <插件目录>/data）
@@ -181,6 +184,104 @@ is_port() {
     [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
+# 本机 tproxy 的防火墙引擎：有 nft 就用 meow 自带的托管规则；没有就退回 iptables
+# nat OUTPUT（很多路由器/老内核只有 iptables）。两者都没有时宁可报错降成 off，
+# 也不要起一个看着在跑、实际没接管流量的「tun」。
+nft_available() {
+    command -v nft >/dev/null 2>&1 && nft list tables >/dev/null 2>&1
+}
+
+iptables_available() {
+    command -v iptables >/dev/null 2>&1 &&
+        iptables -t nat -L OUTPUT -n >/dev/null 2>&1
+}
+
+pc_engine() {
+    if nft_available; then
+        printf 'nft'
+    elif iptables_available; then
+        printf 'iptables'
+    else
+        printf 'none'
+    fi
+}
+
+# 上一次启动用的是 iptables 本机规则的话，先把旧规则摘掉。prepare 在每次 spawn
+# 前都会跑，正好顺手清掉崩溃/强杀留下的黑洞。
+clean_pc_firewall() {
+    [ -f "$PCFW" ] || return 0
+    [ "$(our pc-firewall 2>/dev/null)" = iptables ] || return 0
+    sh "$PCFW" down >/dev/null 2>&1 || true
+    return 0
+}
+
+# 订阅里上游代理的地址 → 可放进 iptables -d 的 IPv4 列表。
+# 只解析 proxies 段的 server；域名用系统解析器（此时 meow 还没开始抓流量）。
+pc_proxy_servers() {
+    [ -f "$RUNTIME" ] || return 0
+    awk '
+    function clean(s) {
+        sub(/[ \t]*#.*$/, "", s)
+        gsub(/^[ \t]+|[ \t]+$/, "", s)
+        gsub(/"/, "", s)
+        gsub(/\047/, "", s)
+        return s
+    }
+    # proxies 的条目通常是顶格 "- name:"，不能把它当成新的顶层键；只有非列表的
+    # 顶格行才结束这一段。
+    /^[^ \t#]/ {
+        if ($0 ~ /^proxies:[ \t]*$/) { inblock = 1; next }
+        if ($0 ~ /^-/) { if (inblock) next }
+        inblock = 0
+        next
+    }
+    !inblock { next }
+    /^[ \t]+server:[ \t]*/ {
+        v = $0
+        sub(/^[ \t]+server:[ \t]*/, "", v)
+        v = clean(v)
+        if (v != "") print v
+    }' "$RUNTIME"
+}
+
+is_ipv4() {
+    case "${1:-}" in
+        ''|*[!0-9.]*) return 1 ;;
+    esac
+    printf '%s\n' "$1" |
+        awk -F. 'NF == 4 { for (i = 1; i <= 4; i++) if ($i < 0 || $i > 255) exit 1; exit 0 } { exit 1 }'
+}
+
+_resolve_v4() {
+    if command -v timeout >/dev/null 2>&1; then
+        { timeout 2 getent ahostsv4 "$1" 2>/dev/null ||
+            timeout 2 getent hosts "$1" 2>/dev/null; } |
+            awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }'
+    else
+        { getent ahostsv4 "$1" 2>/dev/null || getent hosts "$1" 2>/dev/null; } |
+            awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }'
+    fi
+}
+
+pc_proxy_ips() {
+    for _server in $(pc_proxy_servers); do
+        # IPv6 字面量不归 iptables v4 管；meow 的 tproxy 本身也只绑 v4。
+        case "$_server" in
+            *:*) continue ;;
+        esac
+        if is_ipv4 "$_server"; then
+            printf '%s\n' "$_server"
+            continue
+        fi
+        _resolved=$(_resolve_v4 "$_server")
+        if [ -z "$_resolved" ]; then
+            echo "meow: 无法解析上游代理 $_server；请确认系统 DNS 可用，否则它会绕回 tproxy" >&2
+            continue
+        fi
+        printf '%s\n' "$_resolved"
+    done | awk 'NF && !seen[$0]++'
+}
+
 # ---- meow 配置的小编辑 ----
 # 只做三件事：改顶层标量、删顶层键、改块内的标量。注释、顺序和缩进都原样保留，
 # 因为这份文件里还有订阅和规则，不能被重新序列化。
@@ -285,7 +386,7 @@ set_block_key() {
 # 我们的全部状态就这一份：代理类型。配置在 <插件目录>/config（meow 自己的那份）。
 write_state() {
     {
-        echo "# meow 插件的状态：只记代理类型，页面上的 off / tun / tproxy 就是它。"
+        echo "# meow 插件的状态：代理类型（off / tun / tproxy）和本机 tproxy 用哪套防火墙。"
         echo "# meow 的配置在 <插件目录>/config（订阅、代理组、规则、端口都在那里）。"
         echo "proxy-mode: ${1:-off}"
     } > "$STATE"
@@ -542,21 +643,24 @@ prepare_config() {
     return 0
 }
 
-# router 形态要一个 tproxy 入口：有就沿用（端口以它为准），没有就往 listeners 块尾补一条。
+# 要一个 tproxy 入口：有就沿用（端口以它为准），没有就往 listeners 块尾补一条。
 #   - 块里的条目顶格写（"listeners:" 下面直接 "- name: …"）还是缩进写都行，按它现有的缩进
 #     补——混着写 YAML 会报错；
 #   - "listeners: null / ~ / []" 是 meow 对「这个段没设过」的序列化，先换成真块头再补；
 #   - 连 listeners 都没有才整块追加。
+# router 用默认的 tproxy / 0.0.0.0；pc 走 iptables 时传 tproxy-pc / 127.0.0.1。
 ensure_tproxy_listener() {
     _port=$1
+    _name=${2:-tproxy}
+    _listen=${3:-0.0.0.0}
     [ -n "$(tproxy_entry)" ] && return 0
     _tmp="$CONFIG.tmp.$$"
-    awk -v port="$_port" '
+    awk -v port="$_port" -v name="$_name" -v listen="$_listen" '
         function item(   pre_) {
-            print pre_ "- name: tproxy"
+            print pre_ "- name: " name
             print pre_ "  type: tproxy"
             print pre_ "  port: " port
-            print pre_ "  listen: 0.0.0.0"
+            print pre_ "  listen: " listen
             print pre_ "  firewall: false"
             # 监听器自己的缺省上限是 256，几个家庭设备就能打满；网关形态给到 4096。
             print pre_ "  max-connections: 4096"
@@ -584,10 +688,10 @@ ensure_tproxy_listener() {
             if (!seen) {
                 print ""
                 print "listeners:"
-                print "  - name: tproxy"
+                print "  - name: " name
                 print "    type: tproxy"
                 print "    port: " port
-                print "    listen: 0.0.0.0"
+                print "    listen: " listen
                 print "    firewall: false"
                 print "    max-connections: 4096"
             }
@@ -705,25 +809,47 @@ apply_settings() {
     case "$_mode" in
     off)
         # 不接管：只留 mixed-port。tproxy-port 一去掉，meow 就不装 nft 规则。
+        clean_pc_firewall
         clear_router_leftovers
         del_key "$CONFIG" tproxy-port
         del_key "$CONFIG" routing-mark
+        del_key "$STATE" pc-firewall
         ;;
     pc)
         _tproxy=$(tproxy_port)
         is_port "$_tproxy" || { echo "meow: tproxy-port 不是端口：'$_tproxy'" >&2; return 1; }
-        clear_router_leftovers
-        set_key "$CONFIG" tproxy-port "$_tproxy"
         _mark=$(yaml_number routing-mark 9527)
         case "$_mark" in
             *[!0-9]*) echo "meow: routing-mark 只能是数字：'$_mark'" >&2; return 1 ;;
         esac
+        # Linux 优先用 meow 自带的 nft 托管；没有 nft 就换成 iptables nat OUTPUT，
+        # 这时入口必须写在 listeners 里并声明 firewall: false，顶层 tproxy-port
+        # 会再生成一个托管入口、和它抢端口。
+        _engine=managed
+        if is_linux; then
+            _engine=$(pc_engine)
+            if [ "$_engine" = none ]; then
+                echo "meow: 本机 tun 需要 nft 或 iptables（nat OUTPUT）；两者都不可用" >&2
+                return 1
+            fi
+        fi
+        clean_pc_firewall
+        clear_router_leftovers
+        if [ "$_engine" = iptables ]; then
+            del_key "$CONFIG" tproxy-port
+            ensure_tproxy_listener "$_tproxy" tproxy-pc 127.0.0.1
+        else
+            set_key "$CONFIG" tproxy-port "$_tproxy"
+        fi
         set_key "$CONFIG" routing-mark "$_mark"
+        set_key "$STATE" pc-firewall "$_engine"
         ;;
     router)
         # 入口是 listeners 里的 tproxy 项：顶层 tproxy-port 会让 meow 再开一个入口、和它
         # 抢同一个端口，所以置空（不删行）；routing-mark 必须留着——meow 的出向靠它打
         # SO_MARK，meow-fw.sh 的 "-m mark --mark … -j RETURN" 也认这个值。
+        clean_pc_firewall
+        del_key "$STATE" pc-firewall
         set_key "$CONFIG" tproxy-port null
         # meow 面板上"添加订阅"时，它把整份配置按内存里的 raw 重写一遍：文件里原本没有的
         # 键会被写成 "routing-mark: null"（注释、顺序也一起没了）。meow 没有 mark 就不给
@@ -1109,6 +1235,9 @@ do_hook() {
 # 所以这里写的每一样东西都必须是幂等的。
 do_prepare() {
     prepare_config || return 1
+    # 上次是 iptables 本机形态的话，先把 OUTPUT 里的旧跳转摘掉；否则新进程还没
+    # 把监听拉起来之前，本机 TCP 会继续打到一个已经不存在的端口上。
+    clean_pc_firewall
     MODE=$(mode_of) || return 1
     # 选中的形态起不来就退回 off 再试一轮：插件得起来，页面才打得开。已经是 off 还不行
     # 就是真错误（配置坏了、二进制跑不起来），交给宿主报启动失败。
@@ -1181,6 +1310,84 @@ do_run() {
 # 端口没开，客户端会拿到 connection refused。非零即本次启动失败，宿主会停整组、跑 stop。
 do_started() {
     _mode=$(mode_of) || return 1
+
+    if [ "$_mode" = pc ] && is_linux; then
+        _engine=$(our pc-firewall)
+        case "$_engine" in
+            nft|iptables) ;;
+            *)
+                echo "meow: state 里没有有效的 pc-firewall（'${_engine:-}'），tun 形态起不来" >&2
+                return 1
+                ;;
+        esac
+        _port=$(tproxy_port)
+        is_port "$_port" || {
+            echo "meow: tproxy 端口无效：'$_port'" >&2
+            return 1
+        }
+
+        n=0
+        while [ "$n" -lt 50 ] && ! running; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+        if ! running; then
+            echo "meow: 起来之后 5 秒还没看到 meow 进程（exec 没成功？）" >&2
+            return 1
+        fi
+
+        n=0
+        while [ "$n" -lt 50 ]; do
+            port_listening "$_port" && break
+            if ! running; then
+                echo "meow: 进程在监听 :$_port 前退出（端口被占或 listener 配置有问题）" >&2
+                return 1
+            fi
+            sleep 0.1
+            n=$((n + 1))
+        done
+        if [ "$n" -ge 50 ]; then
+            echo "meow: 5s 内 :$_port 没有监听；tproxy 没起来（看上面的 listener setup failed）" >&2
+            return 1
+        fi
+
+        if [ "$_engine" = iptables ]; then
+            [ -f "$PCFW" ] || {
+                echo "meow: 缺少 $PCFW（打包时没把 meow-pc-fw.sh 放进 payload/bin？）" >&2
+                return 1
+            }
+            _mark=$(yaml_number routing-mark 9527)
+            set -- --port "$_port" --mark "$_mark"
+            for _ip in $(pc_proxy_ips); do
+                set -- "$@" --bypass "$_ip"
+            done
+            if ! sh "$PCFW" up "$@"; then
+                echo "meow: 装本机 iptables OUTPUT 规则失败（stop 会撤干净）" >&2
+                sh "$PCFW" down >/dev/null 2>&1 || true
+                return 1
+            fi
+            echo "meow pc ready: engine=iptables port=$_port mark=$_mark" >&2
+            return 0
+        fi
+
+        # nft 托管：meow 会在 listener ready 后建表；表没出来说明 setup 失败，不能
+        # 把「进程还在」当成「流量被接管」。
+        n=0
+        while [ "$n" -lt 50 ]; do
+            if nft_available && nft list tables 2>/dev/null | grep -q 'meow_tproxy'; then
+                echo "meow pc ready: engine=nft port=$_port" >&2
+                return 0
+            fi
+            if ! running; then
+                break
+            fi
+            sleep 0.1
+            n=$((n + 1))
+        done
+        echo "meow: nft 表 meow_tproxy_* 没有出现；tun 形态没有接管流量" >&2
+        return 1
+    fi
+
     [ "$_mode" = router ] || return 0
     load_router_params
     validate_router || return 1
@@ -1224,8 +1431,9 @@ do_started() {
 # 跑到这里时看护进程和 meow 都已经不在了：它只收尾，不杀进程。宿主强杀或断电之后
 # pidfile 会留下来，而那个 pid 可能已经被复用给别的进程，所以只删不按它发信号。
 do_stop() {
-    # 先撤规则：撤完 LAN 立刻回到直连，不会打到一个没人监听的端口。
-    # 不看 proxy-mode：从 router 切回 pc 之后也要能把旧规则清掉。
+    # 先撤规则：撤完立刻回到直连，不会打到一个没人监听的端口。
+    # 不看 proxy-mode：从 pc 切回 router / off 之后也要能把旧规则清掉。
+    clean_pc_firewall
     if [ -f "$FW" ] && [ "$(firewall_state 2>/dev/null)" = up ]; then
         LAN_IF=$(our_or lan-interface br0)
         sh "$FW" down --lan "$LAN_IF" >/dev/null 2>&1
@@ -1265,6 +1473,15 @@ do_status() {
             echo "meow: running but nat rules are down (sh $0 fw up 或重跑 start)" >&2
         elif ! running && [ "$state" = up ]; then
             echo "meow: not running but nat rules are still up (sh $0 fw down)" >&2
+        fi
+    elif [ "$mode" = pc ] && is_linux && [ "$(our pc-firewall 2>/dev/null)" = iptables ]; then
+        state=down
+        [ -f "$PCFW" ] && sh "$PCFW" check >/dev/null 2>&1 && state=up
+        fw=$(printf ',"firewall":"%s"' "$state")
+        if running && [ "$state" != up ]; then
+            echo "meow: running but pc iptables rules are down (sh $0 stop && sh $0 prepare)" >&2
+        elif ! running && [ "$state" = up ]; then
+            echo "meow: not running but pc iptables rules are still up (sh $0 stop)" >&2
         fi
     fi
     ports=''
@@ -1306,7 +1523,9 @@ do_mode() {
     echo "state : $STATE"
     _mode=$(mode_of) || return 1
     echo "mode  : $_mode"
+    echo "pc-fw : $(our pc-firewall 2>/dev/null || true)"
     apply_settings "$_mode" || return 1
+    echo "pc-fw : $(our pc-firewall 2>/dev/null || true)"
     render_runtime || return 1
     # 只有网关形态才需要这些参数；pc 形态去读 lan-interface 只会多一条告警。
     [ "$_mode" = router ] || return 0

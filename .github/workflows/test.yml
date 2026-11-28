@@ -216,6 +216,13 @@ jobs:
         shell: bash
         run: sh tools/meow-config-test.sh
 
+      # 没有 nft 时 pc 形态走的 iptables OUTPUT 规则：用假 iptables 断言放行顺序、
+      # up/down 幂等，不碰真实防火墙。
+      - name: meow 本机 iptables 规则（shell）
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sh tools/meow-pc-fw-test.sh
+
       # 生命周期脚本的收尾契约（svcd #323）：stop 在进程消失之后才跑，只收尾、不杀进程；
       # 强杀/断电留下的 pidfile 里那个 pid 可能已经被复用，status 不能把它当成自己。
       - name: 生命周期脚本（收尾）

@@ -15,13 +15,14 @@ Windows 用 `meow.ps1`（PowerShell），打包时合并进清单，见下面的
 
 | 平台 | `off`：不接管 | `pc`：本机透明代理 | `router`：网关（LAN） |
 | --- | --- | --- | --- |
-| Linux | 只开 `mixed-port`（HTTP/SOCKS） | `tproxy-port` → meow 自己装 nft `output` 链（root + nftables） | 插件用 iptables nat `prerouting` 劫持 LAN 转发（root + iptables，**只有 iptables 的内核也能用**） |
+| Linux | 只开 `mixed-port`（HTTP/SOCKS） | 有 nft 时用 `tproxy-port` + 托管 `output` 链；没有 nft 时用 `tproxy-pc` + `meow-pc-fw.sh` 的 iptables `output` 链（root；nftables 或 iptables） | 插件用 iptables nat `prerouting` 劫持 LAN 转发（root + iptables） |
 | Windows 11 | 只开 `mixed-port`，`tun.enable` 关掉 | `tun:` → Wintun 适配器 + fake-ip（管理员权限） | 不支持（没有 iptables） |
 | macOS | 只开 `mixed-port` | `tproxy-port` → pf（实验性，只拦 loopback） | 不支持（插件不装 pf 网关规则） |
 
 `proxy-mode` 是插件自己的键，meow 不认识它、也不会用它。路由器那类固件内核常常
 `# CONFIG_NF_TABLES is not set`、也没有 `nft` 和 `addrtype` 匹配，meow 内置防火墙
-在 listener 启动阶段就会失败，所以网关只能走 `router`；Windows 上反过来，本机
+在 listener 启动阶段就会失败，所以网关只能走 `router`；本机 `pc` 没有 nft 时会
+自动退到 iptables nat `OUTPUT`，不再要求机器必须有 nft。Windows 上反过来，本机
 透明代理只有 TUN 一条路。
 
 `off` 不启动 tun、也不开 tproxy：需要代理的软件自己指到 `mixed-port` 就行，系统流量
@@ -79,6 +80,7 @@ cfg/                                    配置层的小工具 meow-cfg（Rust，
 platforms/meow.sh                       unix 生命周期（构建时进 payload/bin/）
 platforms/meow.ps1                      windows 生命周期（构建时进 payload\bin\）
 platforms/meow-fw.sh                    router 形态的 iptables 规则（unix）
+platforms/meow-pc-fw.sh                 pc 形态没有 nft 时的 iptables OUTPUT 规则（unix）
 platforms/unix.json                     unix 家族的清单差异（sh + meow.sh）
 platforms/windows.json                  windows 家族的清单差异（powershell + meow.ps1）
 build.json                              cargo 构建配方
@@ -154,7 +156,8 @@ pid 就是 meow 本身**，`ps` 里只有一个进程（不再有看护 shell）
   config、按形态写受管键，再跑 `meow -t` 校验；选中的形态起不来就先降成 off，别让插件起不来
   （页面打不开就什么也改不了）。
 - `lifecycle.started`（就绪之后、Running 之前跑一次）：router 形态等 tproxy 端口监听、再挂
-  iptables；失败即本次启动失败，宿主会停整组、跑 `stop`。
+  LAN 的 iptables；Linux 的 pc 形态确认 tproxy 真的在监听（nft 或 iptables 引擎），无 nft
+  时再挂本机 `OUTPUT` 规则；失败即本次启动失败，宿主会停整组、跑 `stop`。
 - `lifecycle.stop`（进程消失之后）：撤规则、删 pidfile；秒退（<10s）的崩溃顺手降成 off。
 
 页面顶部的代理类型是一个能力（`mode`），挂的是短命钩子（`capabilities[].hook`，svcd #342）：
@@ -282,7 +285,7 @@ Windows 上 pwsh 不能 `exec`，那边仍是 `ready: notify` + 协议 1 通道 
 | 页面上的代理类型 | `proxy-mode` | 含义 |
 | --- | --- | --- |
 | `off` | `off` | 不启动 tun，也不开 tproxy：meow 只当普通 HTTP/SOCKS 代理（`mixed-port`） |
-| `tun` | `pc` | 本机透明代理：Windows 走 TUN + fake-ip，Linux/macOS 走 `tproxy-port` |
+| `tun` | `pc` | 本机透明代理：Windows 走 TUN + fake-ip；Linux/macOS 走 tproxy（Linux 有 nft 用 nft，否则 iptables） |
 | `tproxy` | `router` | 网关：iptables 劫持 LAN，只有 Linux 有（Windows 上页面会把这个选项标成「仅 Linux」） |
 
 `<插件目录>/state` 里只有一行：
@@ -337,22 +340,29 @@ dns-port: 1053          # 劫持 LAN DNS 用的端口
 
 ## 本机透明代理（proxy-mode: pc）
 
-### Linux / macOS
+### Linux
 
-不需要 `meow-fw.sh`：meow 见到 `tproxy-port` 就自己装 nft `output` 链（macOS 是
-pf），退出时自己拆（RAII，崩溃残留的表下次启动会被清掉）。插件会自动把
-`tproxy-port` / `routing-mark` 写进 `config`，要换端口就改 `config`：
+`pc` 形态按机器上可用的防火墙自动选引擎：
+
+- **有 nft**：meow 见到顶层 `tproxy-port` 就自己装 nft `output` 链，退出时自己拆
+  （RAII，崩溃残留的表下次启动会被清掉）。插件把 `tproxy-port` / `routing-mark`
+  写进 `config`。
+- **没有 nft、只有 iptables**：插件改写在 `listeners:` 里补一条 `tproxy-pc`
+  （`listen: 127.0.0.1`、`firewall: false`），由 `meow-pc-fw.sh` 管理本机
+  iptables nat `OUTPUT` 链。上游代理的 IPv4 地址会从运行时配置的
+  `proxies[].server` 解析后逐条放行，避免 meow 连代理时又被抓回 tproxy。
+- **两个都没有**：`prepare` 会报错并把代理类型降成 `off`，不会留下一个页面显示
+  “运行中”、实际没接管流量的 `tun`。
 
 ```yaml
 # <插件目录>/config
-tproxy-port: 7893
-routing-mark: 9527     # meow 自己出向的 SO_MARK，避免被自己的规则再抓一次
+tproxy-port: 7893      # 有 nft 时用；没有 nft 时插件会把它摘掉，改写成 listeners
+routing-mark: 9527     # meow 自己出向的 SO_MARK，以及 iptables 的放行标记
 ```
 
-- 进程要以 root 跑（nft/pf 需要）。权限不够时 `meow` 会直接以错误退出，事件日志里
-  能看到它给出的 `firewall: false` 建议。
+- 进程要以 root 跑（nft/iptables 需要）。权限不够或内核没有 `nf_tables` 时，
+  插件会自动走 iptables；两者都不可用才降成 `off`。
 - 只劫持**本机 TCP**。UDP 不劫持；要全量接管 UDP/IPv6 用 `tun:`。
-- 上游代理服务器的 IP 由 meow 自动放行，不用手写 bypass。
 - TProxy 只把 IP 交给规则引擎，按域名分流要靠 `sniffer`：
 
   ```yaml
@@ -365,10 +375,19 @@ routing-mark: 9527     # meow 自己出向的 SO_MARK，避免被自己的规则
 
   要用 fake-ip 的话，meow **不会**替你劫持本机 `:53`：把 `dns.enhanced-mode`
   设成 `fake-ip`，再把系统 DNS 指到 `dns.listen`（默认 `127.0.0.1:5353`）。
-- 验证：`nft list tables | grep meow_tproxy` 有表、`curl -sS https://example.com`
-  能通，就说明规则和数据面都在。
-- 只有 iptables 的内核（很多路由器）走不了这条路——那种机器用 `router` 形态；
-  `pc` 形态依赖 meow 自带的 nft/pf 托管。
+- 验证：
+  - 有 nft：`nft list tables | grep meow_tproxy` 有表。
+  - 无 nft：`iptables -t nat -L MEOW_PC -n -v` 能看到 mark / 上游代理放行和
+    `REDIRECT --to-ports 7893`。
+  - 两种情况都用 `curl -sS https://example.com` 确认数据面。
+- 切形态或停止时插件先撤规则再停进程；崩溃/强杀留下的规则会在下一次 `prepare`
+  或 `stop` 清掉，不会一直把本机流量打到死端口。
+
+### macOS
+
+不需要 `meow-fw.sh`：meow 见到 `tproxy-port` 就自己装 pf（实验性，只拦 loopback），
+退出时自己拆。插件会自动把 `tproxy-port` / `routing-mark` 写进 `config`，要换端口
+就改 `config`。进程要以 root 跑（pf 需要）。
 
 ### Windows 11
 
