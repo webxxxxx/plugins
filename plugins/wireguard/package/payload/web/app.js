@@ -29,6 +29,60 @@ function toast(message, kind = 'ok') {
   }, kind === 'error' ? 6000 : 3000);
 }
 
+// 插件页可能被宿主套在 iframe 里，或跑在不被视作安全上下文的地址上，
+// navigator.clipboard 会直接拒绝。先用同步的 execCommand 保住用户手势，
+// 失败后再退到 Clipboard API。
+function legacyCopy(text) {
+  if (typeof document.execCommand !== 'function') return false;
+  const active = document.activeElement;
+  const selection = document.getSelection();
+  const previous = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.setAttribute('aria-hidden', 'true');
+  area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;';
+  document.body.append(area);
+  area.focus({ preventScroll: true });
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {
+    copied = false;
+  }
+  area.remove();
+  if (previous && selection) {
+    try {
+      selection.removeAllRanges();
+      selection.addRange(previous);
+    } catch {}
+  }
+  if (active instanceof HTMLElement && active.isConnected) {
+    active.focus({ preventScroll: true });
+  }
+  return copied;
+}
+
+async function copyText(text) {
+  if (!text) return false;
+  if (legacyCopy(text)) return true;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function copyWithToast(text, message) {
+  const ok = await copyText(text);
+  toast(ok ? message : '复制失败，请长按文本手动复制', ok ? 'ok' : 'error');
+  return ok;
+}
+
 function setBusy(busy) {
   for (const id of ['save', 'add', 'refresh']) $(id).disabled = busy;
 }
@@ -405,19 +459,8 @@ $('refresh').addEventListener('click', async () => {
   button.disabled = false;
 });
 
-$('copy-config').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(currentConfig);
-    toast('配置已复制');
-  } catch {
-    const area = document.createElement('textarea');
-    area.value = currentConfig;
-    document.body.append(area);
-    area.select();
-    document.execCommand('copy');
-    area.remove();
-    toast('配置已复制');
-  }
+$('copy-config').addEventListener('click', () => {
+  copyWithToast(currentConfig, '配置已复制');
 });
 
 $('download-config').addEventListener('click', () => {
@@ -431,14 +474,20 @@ $('download-config').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 });
 
-$('pub-card').addEventListener('click', async () => {
-  const pub = $('stat-pub').textContent;
-  if (!pub || pub === '尚未生成') return;
-  try {
-    await navigator.clipboard.writeText(pub);
-    toast('服务端公钥已复制');
-  } catch {
-    toast('复制失败', 'error');
+async function copyServerKey() {
+  const pub = $('stat-pub').textContent.trim();
+  if (!pub || pub === '尚未生成') {
+    toast('服务端公钥还未生成', 'error');
+    return;
+  }
+  await copyWithToast(pub, '服务端公钥已复制');
+}
+
+$('pub-card').addEventListener('click', copyServerKey);
+$('pub-card').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    copyServerKey();
   }
 });
 
