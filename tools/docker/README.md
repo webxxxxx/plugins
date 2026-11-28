@@ -76,6 +76,12 @@ JOBS=2 sh tools/pack.sh meow aarch64-unknown-linux-musl       # 少几个并行 
 SVCD_DOCKER_MEMORY=6g sh tools/pack.sh meow aarch64-unknown-linux-musl   # 给得多一点
 ```
 
+被 OOM / 强杀打断的编译会在 `target/` 里留下**全零的 rlib**：cargo 看文件还在，就认为那个
+crate 已经编好，下一步 rustc 报 `found invalid metadata files for crate …` /
+`failed to parse rlib '…': Unsupported archive identifier`——看着像工具链坏了，其实是上次的
+残骸。`docker-build.sh` 每次开编前扫一遍（合法 ar 归档开头是 `!<arch>\n`，前 8 字节全是 NUL
+的一定是坏的），发现就直接删掉让 cargo 重编。
+
 真正该调的是虚拟机本身：`%UserProfile%\.wslconfig` 里 `[wsl2] memory=4GB` 那行。宿主
 16 GB 的话给 `8GB`、`processors=4` 比 `4GB`/`8 核`稳得多（并行 rustc 多、每个又不小，
 4 GB / 8 核是最容易 OOM 的组合）。改完要 `wsl --shutdown` 才生效（会中断正在跑的构建）。

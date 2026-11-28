@@ -179,6 +179,32 @@ if [ -d /usr/soft ]; then SOFT="-v /usr/soft:/usr/soft"; fi
 
 CONTAINER_PATH="/rustbin:$WORKSPACE/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+# ---- 上次编译被 OOM / 强杀留下的坏 rlib ----
+# 被强杀时可能留下一个全零的 rlib；cargo 看它还在，就认为这个 crate「已经编好」，
+# 下一步 rustc 报
+#   found invalid metadata files for crate `…`
+#   failed to parse rlib '…': Unsupported archive identifier
+# 谁会想到是上次编译的残骸。合法的 ar 归档开头是 "!<arch>\n"（或者 thin "!<thin>\n"），
+# 前 8 个字节全是 NUL 的一定是坏的——删掉它，cargo 会重编这个 crate。
+sweep_corrupt_rlibs() {
+    [ -d "$WORKSPACE/$NAME/target" ] || return 0
+    _zero=$(mktemp 2>/dev/null || echo "/tmp/svcd-zero8.$$")
+    if ! dd if=/dev/zero of="$_zero" bs=8 count=1 2>/dev/null; then
+        rm -f "$_zero"
+        return 0
+    fi
+    # 注意 while 的退出码：cmp 不匹配返回 1，别让它把整个赋值带成失败（set -e）。
+    _bad=$(find "$WORKSPACE/$NAME/target" -name '*.rlib' -type f 2>/dev/null |
+        while IFS= read -r _f; do
+            if cmp -s -n 8 "$_zero" "$_f"; then printf '%s\n' "$_f"; fi
+        done) || true
+    rm -f "$_zero"
+    [ -n "$_bad" ] || return 0
+    printf '%s\n' "$_bad" | while IFS= read -r _f; do rm -f "$_f"; done
+    echo "docker-build: 删掉 $(printf '%s\n' "$_bad" | wc -l | tr -d ' ') 个写坏的 rlib（上次编译被强杀留下的），这些 crate 会重编" >&2
+}
+sweep_corrupt_rlibs
+
 # ---- 资源上限：不设的话容器能吃掉整个虚拟机 ----
 # 上限只管住这个容器：真 OOM 时是这次编译失败（一两行错误），而不是 WSL 整个重启、
 # 把宿主机上的东西一起带走。默认按虚拟机内存的 3/4 封顶，swap 再给 1/4；
