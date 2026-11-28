@@ -424,6 +424,36 @@ dns:
 - 验证：`Get-NetRoute -InterfaceAlias 'meow-tun'` 能看到 `0.0.0.0/1` 和
   `128.0.0.0/1`，`curl.exe -x http://127.0.0.1:7890 -I https://www.google.com` 能通。
 
+### WSL2
+
+Windows TUN 只接管 **Windows 自己的网络栈**。WSL2 是独立 VM，有自己的路由表和
+TCP/IP 栈，WSL 里的 TCP 不会自动进入 Windows 的 `meow-tun`；即使 Windows 上
+Google 正常，WSL 里仍然可能不通。WSL 里要用 meow，直接走 Windows 侧
+`mixed-port` 是最稳的方式（meow 的 mixed-port 同时支持 HTTP CONNECT 和 SOCKS5，
+默认监听 `0.0.0.0:7890`）：
+
+```bash
+# WSL2 mirrored 网络（Windows 11 的 networkingMode=mirrored）：
+export http_proxy=http://127.0.0.1:7890
+export https_proxy=$http_proxy
+export all_proxy=socks5://127.0.0.1:7890
+export no_proxy=localhost,127.0.0.1,::1,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+
+curl -x http://127.0.0.1:7890 -I https://www.google.com
+```
+
+- mirrored 模式下 WSL 和 Windows 共用回环，`127.0.0.1:7890` 能到 Windows 侧
+  监听 `0.0.0.0` 的 meow。已经实测 WSL 能连上 Windows 的 mixed-port。
+- **NAT 模式**下 WSL 的 `127.0.0.1` 是 WSL 自己，不能直接用；把地址换成 WSL 的
+  默认网关（通常就是 Windows 宿主）：
+  `export http_proxy=http://$(ip route show default | awk '{print $3}'):7890`。
+- 写进 `~/.bashrc` 或 `/etc/profile.d/meow-proxy.sh` 只对走环境变量的程序生效
+  （curl / git / pip / npm 等）。WSL 里的浏览器或 systemd 服务要在它自己的设置里
+  配代理；需要“整机透明”的话，应该在 WSL 里另外跑 Linux 侧 meow/TUN，而不是
+  指望 Windows 的 `meow-tun` 接管 WSL 的协议栈。
+- 如果 WSL 连不上 `7890`，先在 Windows 上确认 meow 的 mixed listener 是
+  `0.0.0.0:7890`，再检查 Windows 防火墙是否放行 WSL 虚拟网卡。
+
 ## 网关形态（proxy-mode: router，仅 Linux）
 
 设备本身是网关：插件按「先等监听、再挂规则 / 先撤规则、再停进程」的顺序管理

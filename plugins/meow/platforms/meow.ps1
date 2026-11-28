@@ -909,6 +909,21 @@ function Switch-Mode([string]$Label) {
         $null = Restore-DnsState
         $null = Save-DnsState
         return [bool](Start-WithFallback)
+    } catch {
+        # 切形态时任何一步抛异常都不能让服务直接退出：先尽量回到 off，保住
+        # meow 进程和页面通道。真正的失败原因留在日志里，页面按回退结果展示。
+        Write-Note "切换代理类型失败：$($_.Exception.Message)"
+        $fallback = $false
+        try {
+            $null = Stop-Meow
+            Set-ModeCache 'off'
+            if (Apply-Settings 'off') {
+                $fallback = [bool](Start-MeowChild)
+            }
+        } catch {
+            Write-Note "回退 off 也失败：$($_.Exception.Message)"
+        }
+        return $fallback
     } finally {
         Remove-Item -LiteralPath $hold -ErrorAction SilentlyContinue
     }
@@ -973,20 +988,27 @@ function Import-Config($Arguments) {
 }
 
 function Invoke-Capability($Name, $Arguments) {
-    if ($Name -eq 'import') { return (Import-Config $Arguments) }
-    if ($Name -ne 'mode') { return @{ Text = "unknown tool: $Name"; Error = $true } }
-    $label = ''
-    # 宿主给的是 ConvertFrom-Json 的 PSCustomObject，测试里给的是 hashtable，两种都认。
-    if ($Arguments) {
-        if ($Arguments -is [System.Collections.IDictionary]) {
-            if ($Arguments.Contains('mode')) { $label = [string]$Arguments['mode'] }
-        } elseif ($Arguments.PSObject.Properties['mode']) {
-            $label = [string]$Arguments.mode
+    try {
+        if ($Name -eq 'import') { return (Import-Config $Arguments) }
+        if ($Name -ne 'mode') { return @{ Text = "unknown tool: $Name"; Error = $true } }
+        $label = ''
+        # 宿主给的是 ConvertFrom-Json 的 PSCustomObject，测试里给的是 hashtable，两种都认。
+        if ($Arguments) {
+            if ($Arguments -is [System.Collections.IDictionary]) {
+                if ($Arguments.Contains('mode')) { $label = [string]$Arguments['mode'] }
+            } elseif ($Arguments.PSObject.Properties['mode']) {
+                $label = [string]$Arguments.mode
+            }
         }
+        if (-not $label) { return (Get-ModeJson) }
+        if (-not (Switch-Mode $label)) { return @{ Text = '切换代理类型失败（原因见日志）'; Error = $true } }
+        return (Get-ModeJson)
+    } catch {
+        # 能力钩子是服务里的一个调用，不能因为一次切换/导入把整个服务带走。
+        Write-Note "能力 $Name 失败：$($_.Exception.Message)"
+        $why = $_.Exception.Message.Replace('"', "'").Replace("`r", ' ').Replace("`n", ' ')
+        return @{ Text = ('{"ok":false,"error":"' + $why + '"}'); Error = $true }
     }
-    if (-not $label) { return (Get-ModeJson) }
-    if (-not (Switch-Mode $label)) { return @{ Text = '切换代理类型失败（原因见日志）'; Error = $true } }
-    return (Get-ModeJson)
 }
 
 # 收尾：进程已经不在时要做的事。强杀和断电都会留下这些东西（pidfile、auto-route 装的
@@ -994,10 +1016,19 @@ function Invoke-Capability($Name, $Arguments) {
 # 这里不发任何信号：宿主负责终止，pidfile 里的 pid 可能早就被复用了。
 function Stop-Cleanup {
     Remove-Item -LiteralPath $PIDFILE -ErrorAction SilentlyContinue
-    # 不留半套路由：宁可直连，也别把整机流量导进死网卡。
-    Clear-TunRoutes
-    # 强杀时 meow 的 DnsGuard 来不及恢复，网卡 DNS 会停在 loopback，整机就没法解析域名了。
-    Restore-DnsState
+    # 清理是收尾动作，任何一条 cmdlet 失败都不该把服务/页面一起带走。
+    try {
+        # 不留半套路由：宁可直连，也别把整机流量导进死网卡。
+        Clear-TunRoutes
+    } catch {
+        Write-Note "清理 TUN 路由失败：$($_.Exception.Message)"
+    }
+    try {
+        # 强杀时 meow 的 DnsGuard 来不及恢复，网卡 DNS 会停在 loopback，整机就没法解析域名了。
+        Restore-DnsState
+    } catch {
+        Write-Note "恢复网卡 DNS 失败：$($_.Exception.Message)"
+    }
 }
 
 # 结束孩子进程：只给「我们自己要重启它」的路径用（切代理类型、通道结束）。宿主停止
@@ -1068,11 +1099,12 @@ switch ($Action) {
             exit 1
         }
         # 上一次被强杀留下的路由和 loopback DNS 先清掉，否则新的 tun 起来也接管不了，
-        # 而且残留的 DNS 会让这台机器看起来“彻底断网”。
-        $null = Clear-TunRoutes
-        $null = Restore-DnsState
+        # 而且残留的 DNS 会让这台机器看起来“彻底断网”。清理是 best-effort：单个网卡/
+        # 路由删不掉时不能把服务带崩。
+        try { $null = Clear-TunRoutes } catch { Write-Note "清理 TUN 路由失败：$($_.Exception.Message)" }
+        try { $null = Restore-DnsState } catch { Write-Note "恢复网卡 DNS 失败：$($_.Exception.Message)" }
         # 记下启动前真实的 DNS，停止（或崩溃）后用它恢复。必须在 meow 改 DNS 之前。
-        $null = Save-DnsState
+        try { $null = Save-DnsState } catch { Write-Note "备份网卡 DNS 失败：$($_.Exception.Message)" }
         Remove-Item -LiteralPath (Join-Path $DATA 'switching') -ErrorAction SilentlyContinue
         if (-not (Start-WithFallback)) { exit 1 }
         Start-Watchdog
