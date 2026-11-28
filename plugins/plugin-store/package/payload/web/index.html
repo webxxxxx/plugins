@@ -1177,9 +1177,11 @@
     return await placePlan(plan, id, size);
   }
 
-  // An upgrade needs room for the new copy while the old one still exists; if
-  // only the new copy fits, the old version has to go first. `plugin.bytes` is
-  // what the installed copy occupies, `freeBytes` what the root's volume has.
+  // An upgrade keeps the old copy for rollback, but that copy is already
+  // counted as used: the new copy only needs `free >= size`. When even that
+  // fails, uninstalling the old copy is the only way; `free + installed >= size`
+  // is the point at which that dialog is worth asking. `plugin.bytes` is what
+  // the installed copy occupies, `freeBytes` what the root's volume has.
   async function spacePlan(id, size) {
     if (!size) return { proceed: true };
     let facts;
@@ -1212,9 +1214,10 @@
       );
     }
 
-    // An upgrade stays on the root the plugin lives on. The old copy is still
-    // there while the new one is staged, so both have to fit; if they do not,
-    // uninstalling the old copy frees `installed`, and the question becomes
+    // An upgrade stays on the root the plugin lives on. The old copy is already
+    // part of the used bytes, so the new copy only needs `free >= size`; the
+    // host moves the old version aside while the staged copy is committed.
+    // Below that, uninstalling frees `installed`, and the question becomes
     // whether the new copy fits after that (#19).
     const free = freeOf(holder);
     if (!free) {
@@ -1222,7 +1225,7 @@
       return fit;
     }
     const installed = Number(holder.plugin.bytes || 0);
-    if (free >= size + installed) {
+    if (free >= size) {
       requireTransferRoom(facts, size, holder, false);
       return fit;
     }
@@ -1231,7 +1234,7 @@
       // (`startInstall`), so the volume its bytes sit on gets them back for the
       // transfer. The copy into temp still happens before the POST.
       requireTransferRoom(facts, size, holder, id);
-      return askToUninstall(id, size, free);
+      return askToUninstall(id, size, free, installed);
     }
     throw new Error(
       '空间不够：安装需要 ' + fmtBytes(size) + '，卸载旧版也只能空出 ' + fmtBytes(installed) +
@@ -1337,8 +1340,10 @@
   // The dialog copy is the operator's: cancel, export a backup, or uninstall
   // the old version first. Export streams from the host, so it costs the device
   // no extra disk; the browser saves it wherever the operator wants.
-  function askToUninstall(id, size, free) {
-    modalText.textContent = '安装需要 ' + fmtBytes(size) + '，现在空闲 ' + fmtBytes(free) + '， 建议先导出备份，如果升级失败，重新上传安装。';
+  function askToUninstall(id, size, free, installed) {
+    modalText.textContent = '升级时旧版还在，新版 ' + fmtBytes(size) + ' 放不进来：现在空闲 ' +
+      fmtBytes(free) + '，旧版还占 ' + fmtBytes(installed) + '，卸载旧版后可用空间约 ' +
+      fmtBytes(free + installed) + '，再安装新版；建议先导出备份，如果升级失败，重新上传安装。';
     modal.classList.remove('hidden');
     return new Promise((resolve) => {
       const close = (answer) => {

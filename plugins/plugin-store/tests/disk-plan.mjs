@@ -10,8 +10,9 @@
 // Two decisions, in order:
 //
 //   space (#19) — a fresh install proceeds when *any* root fits (the host picks
-//   the smallest that fits); an upgrade needs room for the old and the new copy,
-//   so `free < new + old` asks the operator. The dialog is worth asking only
+//   the smallest that fits); an upgrade only needs room for the new copy (the
+//   old copy is already counted as used), so `free >= new` proceeds. Below
+//   that, uninstalling frees the old copy, so the dialog is worth asking only
 //   while `free + old >= new`; anything below that is a plain refusal.
 //
 //   transfer — the package is downloaded into the store's own root and then
@@ -61,8 +62,8 @@ const factory = new Function(
   fmtBytes[0].replace(/^  /gm, '') + '\n' + decisionSource + '\nreturn { diskPlan, rootRows };',
 );
 const { diskPlan, ...rest } = factory(
-  async (id, size, free) => {
-    pageHooks.uninstall.push({ id, size, free });
+  async (id, size, free, installed) => {
+    pageHooks.uninstall.push({ id, size, free, installed });
     return { proceed: true, uninstall: id };
   },
   async (id, roots, size) => {
@@ -102,8 +103,9 @@ const cases = [
   ['fresh install: the target root fits and so does the download volume',
     { roots: [root('/data', 4_000_000), root('/sd', 200_000_000)] }, 'proceed', null, storeOn('/sd')],
   ['fresh install, nowhere fits', { roots: [root('/data', 4_000_000), root('/sd', 8_000_000)] }, 'too-small', null, storeOn('/sd')],
-  ['upgrade on the device: old 15.7 MiB, 17.5 MiB free', { roots: [holder('/data', 17_500_000, 15_700_000)] }, 'ask', null],
-  ['upgrade with room for both copies', { roots: [holder('/sd', 40_000_000, 15_700_000)] }, 'proceed', null, storeOn('/sd')],
+  ['upgrade on the device: old 15.7 MiB, 17.5 MiB free', { roots: [holder('/data', 17_500_000, 15_700_000)] }, 'proceed', null],
+  ['upgrade with room for the new copy', { roots: [holder('/sd', 40_000_000, 15_700_000)] }, 'proceed', null, storeOn('/sd')],
+  ['upgrade with free >= new but below new + old', { roots: [holder('/data', 16_000_000, 15_700_000)] }, 'proceed', null],
   ['upgrade where only uninstalling makes room', { roots: [holder('/data', 10_000_000, 15_700_000)] }, 'ask', null],
   ['upgrade where even uninstalling does not free enough', { roots: [holder('/data', 1_000_000, 1_000_000)] }, 'too-small', null],
   ['a root the host cannot measure is not a blocker', { roots: [holder('/data', 0, 15_700_000)] }, 'proceed', null],
@@ -167,6 +169,17 @@ for (const [name, facts, want, wantRoot, opts] of cases) {
   if (plan && (plan.root || null) !== wantRoot) {
     problems.push('wanted root ' + wantRoot + ', got ' + (plan.root || null));
   }
+  // The uninstall dialog needs the old copy's bytes to explain why a package
+  // that fits the free space still cannot be installed beside the old one.
+  if (want === 'ask') {
+    const asked = pageHooks.uninstall[0];
+    const held = current.roots.find((row) => row.plugin && row.plugin.id === 'hysteria');
+    if (!asked) {
+      problems.push('the uninstall dialog was not asked');
+    } else if (asked.id !== 'hysteria' || asked.size !== size || asked.free !== held.freeBytes || asked.installed !== held.plugin.bytes) {
+      problems.push('the uninstall dialog got ' + JSON.stringify(asked));
+    }
+  }
   // The picker is asked exactly when the switch is on, there is more than one
   // root, and the space decision let the install through.
   const askedWant = want === 'proceed' && facts && facts.manualInstallRoot && facts.roots.length > 1 ? 1 : 0;
@@ -189,6 +202,77 @@ for (const [name, facts, want, wantRoot, opts] of cases) {
   }
   failed += 1;
   console.log('FAIL ' + name + ': ' + problems.join('; '));
+}
+
+// The space dialog has to explain *why* 13.1 MiB free is not enough for a
+// 12.2 MiB package: the old copy is still there, so both must fit at once.
+// The old text only printed the new size, which read like a false alarm.
+{
+  const dialogSource = extract('  function askToUninstall', '  function describeRoot');
+  const fmt = new Function(fmtBytes[0].replace(/^  /gm, '') + '\nreturn fmtBytes;')();
+  const modal = { classList: { hidden: true, add() { this.hidden = true; }, remove() { this.hidden = false; } } };
+  const modalText = { textContent: '' };
+  const cancel = { onclick: null };
+  const exportButton = { onclick: null };
+  const uninstall = { onclick: null };
+  const askToUninstall = new Function(
+    'modal', 'modalText', 'modalCancel', 'modalExport', 'modalUninstall', 'fmtBytes', 'downloadSpk', 'showNotice',
+    dialogSource + '\nreturn askToUninstall;',
+  )(modal, modalText, cancel, exportButton, uninstall, fmt, async () => {}, () => {});
+
+  const size = 12_800_000; // 12.2 MiB
+  const free = 11_800_000; // 11.3 MiB
+  const installed = 1_500_000; // 1.4 MiB
+  const pending = askToUninstall('meow', size, free, installed);
+  const expected = '升级时旧版还在，新版 12.2 MiB 放不进来：现在空闲 11.3 MiB，旧版还占 1.4 MiB，卸载旧版后可用空间约 12.7 MiB，再安装新版；建议先导出备份，如果升级失败，重新上传安装。';
+  if (modalText.textContent === expected) {
+    console.log('ok   the uninstall dialog explains the new copy does not fit and what uninstalling frees');
+  } else {
+    failed += 1;
+    console.log('FAIL uninstall dialog text: ' + JSON.stringify(modalText.textContent));
+  }
+  if (modal.classList.hidden === false) {
+    console.log('ok   the uninstall dialog opens');
+  } else {
+    failed += 1;
+    console.log('FAIL the uninstall dialog did not open');
+  }
+  cancel.onclick();
+  let answer;
+  try {
+    answer = await pending;
+  } catch (error) {
+    answer = { error: String(error) };
+  }
+  if (answer && answer.cancelled === true && modal.classList.hidden === true) {
+    console.log('ok   cancelling the uninstall dialog returns cancelled and closes it');
+  } else {
+    failed += 1;
+    console.log('FAIL cancel answer: ' + JSON.stringify(answer));
+  }
+}
+
+// The reported case: a 12.2 MiB meow package, 13.1 MiB free and the old copy
+// taking ~1 MiB. `freeBytes` already excludes the old copy, so this is an
+// ordinary in-place upgrade; the old code compared free with new + old and
+// wrongly asked to uninstall.
+{
+  current = {
+    roots: [{
+      root: '/data', freeBytes: 13_700_000, default: true, plugins: 1, volume: 'data',
+      plugin: { id: 'meow', version: '1.3.13', bytes: 1_100_000 },
+    }],
+  };
+  installedDirs.clear();
+  installedDirs.set('plugin-store', '/data/plugins/plugin-store');
+  globalThis.fetch = async () => ({ ok: true, json: async () => current });
+  const plan = await diskPlan('meow', 12_800_000);
+  if (plan.proceed && !plan.uninstall) {
+    console.log('ok   a 12.2 MiB upgrade into 13.1 MiB free proceeds without uninstalling');
+  } else {
+    failed += 1;
+    console.log('FAIL user upgrade case: ' + JSON.stringify(plan));
+  }
 }
 
 // The rows are what the operator reads: a root that cannot take the package
