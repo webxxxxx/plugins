@@ -1,6 +1,6 @@
 # plugin-store — 插件商店
 
-一个 Rust 插件：读取 docs/plugins.md 的发布表，只显示当前设备平台可安装的包，支持按名称搜索、每页 50 个、下载后安装。
+一个 Rust 插件：读取 CI 生成的富目录 `docs/plugins.json`（读不到时回退 `docs/plugins.md`），只显示当前设备平台可安装的包，支持按名称搜索、每页 50 个、下载后安装。
 
 ## 界面
 
@@ -34,6 +34,15 @@
   配置保留）再走正常安装。`GET /api/v1/disk?id=` 的 `plugin.bytes` 是旧版占用，
   `freeBytes` 是那一卷的空闲；`freeBytes < 新包 + 旧版` 才弹，`freeBytes < 新包` 则直接报
   「空间不够」——那种情况卸载也装不下。
+
+## 详情
+
+- 列表优先读 `docs/plugins.json`（和 `docs/plugins.md` 同一份 CI 产物），读不到时回退 Markdown。JSON 行可带 `icon`、`name`（显示名）、`desc`、`ui`、`author`、`publisher`、`homepage`、`detailUrl`、`license`；老目录没有这些字段也能照常列出和安装。
+- 图标取包清单的 `icons`（优先 `png`，其次 `svg`），发布 CI 复制到 `docs/icons/`，目录里写相对路径。没有图标时按 `ui` 选内置默认图：有网页/GUI 用 `default-ui.svg`，无 UI 用 `default-headless.svg`；默认图也加载失败才显示插件名首字母。
+- 点行或「详情」打开详情：显示名、id/版本/平台/变体、作者、发布者、许可、主页和详细说明。发布者来自签名 key 的归属，安装时宿主仍验签。
+- 详细说明由插件进程抓取 `detailUrl`：只允许 https；解析到私网/环回/链路本地地址一律拒绝；最多 3 次重定向且每次重查；响应最多 256 KiB、连接 5s/读取 10s；只接受 Markdown/纯文本，HTML 页面拒绝。结果缓存 1 小时，失败时用上一次成功的缓存并标注。
+- Markdown 在页面里按白名单用 DOM 构造渲染：原始 HTML 只当文本，链接只留 http(s)、新标签打开，图片只留 https；不使用 `innerHTML`。
+- 没有 `detailUrl` 的插件不显示说明区；抓取失败显示错误和「查看原文」入口。
 
 ## 数据与下载
 

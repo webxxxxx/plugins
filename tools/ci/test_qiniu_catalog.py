@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""The Qiniu index is rebuilt from the bucket listing; the display fields come
+from the catalog (or the previous index). These checks pin that merge so a
+mirror run cannot strip a name, icon or detail URL a row already had.
+
+Run from `tools/ci`: `python3 -m unittest -q test_qiniu_catalog`.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / ".github" / "scripts" / "sync_qiniu.py"
+SPEC = importlib.util.spec_from_file_location("sync_qiniu", SCRIPT)
+assert SPEC and SPEC.loader
+mirror = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(mirror)
+
+
+def catalog_row() -> dict[str, object]:
+    return {
+        "plugin": "demo",
+        "version": "1.0.0",
+        "platform": "x86_64-unknown-linux-gnu",
+        "device": None,
+        "id": "demo",
+        "name": "演示",
+        "desc": "一句话",
+        "ui": True,
+        "author": {"name": "张三"},
+        "publisher": {"name": "webxxxxx"},
+        "homepage": "https://example.com/demo",
+        "detailUrl": "https://example.com/demo/README.md",
+        "license": "MIT",
+        "icon": "icons/demo-abc.svg",
+        "size": 1024,
+        "url": "https://example.com/demo-1.0.0.spk",
+    }
+
+
+class QiniuCatalogMerge(unittest.TestCase):
+    def test_display_fields_are_extracted_by_release_identity(self) -> None:
+        catalog = mirror.catalog_from_document({"packages": [catalog_row()]})
+        key = ("demo", "1.0.0", "x86_64-unknown-linux-gnu", "")
+        self.assertIn(key, catalog)
+        self.assertEqual(catalog[key]["name"], "演示")
+        self.assertEqual(catalog[key]["icon"], "icons/demo-abc.svg")
+        # Identity, size and URL stay the bucket's; they are not display fields.
+        self.assertNotIn("size", catalog[key])
+        self.assertNotIn("url", catalog[key])
+
+    def test_malformed_rows_are_ignored(self) -> None:
+        catalog = mirror.catalog_from_document(
+            {"packages": [{"plugin": "demo"}, "not an object", {"version": "1.0.0"}]}
+        )
+        self.assertEqual(catalog, {})
+
+    def test_the_index_merges_the_catalog_into_matching_rows(self) -> None:
+        root_items = [
+            {
+                "key": "demo-1.0.0-x86_64-unknown-linux-gnu.spk",
+                "fsize": 1024,
+                "putTime": 0,
+            },
+            {
+                "key": "other-1.0.0-x86_64-unknown-linux-gnu.spk",
+                "fsize": 2048,
+                "putTime": 0,
+            },
+        ]
+        catalog = mirror.catalog_from_document({"packages": [catalog_row()]})
+        document = json.loads(
+            mirror.render_index(
+                root_items, "https://dl.example.com", "webxxxxx/plugins", {}, catalog
+            )
+        )
+        self.assertEqual(document["packages"][0]["name"], "演示")
+        self.assertEqual(document["packages"][0]["icon"], "icons/demo-abc.svg")
+        self.assertEqual(document["packages"][0]["ui"], True)
+        self.assertEqual(document["packages"][0]["url"], "https://dl.example.com/demo-1.0.0-x86_64-unknown-linux-gnu.spk")
+        # A package with no catalog row still lists with the facts a name carries.
+        self.assertNotIn("name", document["packages"][1])
+
+    def test_a_previous_index_keeps_its_display_fields_without_a_catalog(self) -> None:
+        previous = {"packages": [catalog_row()]}
+        catalog = mirror.catalog_from_document(previous)
+        document = json.loads(
+            mirror.render_index(
+                [{"key": "demo-1.0.0-x86_64-unknown-linux-gnu.spk", "fsize": 1024, "putTime": 0}],
+                "https://dl.example.com",
+                "webxxxxx/plugins",
+                {},
+                catalog,
+            )
+        )
+        self.assertEqual(document["packages"][0]["name"], "演示")
+        self.assertEqual(document["packages"][0]["detailUrl"], "https://example.com/demo/README.md")
+
+    def test_icons_are_uploaded_under_their_own_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "demo-abc.svg").write_bytes(b"<svg></svg>")
+            (root / "demo-def.png").write_bytes(b"\x89PNG")
+            (root / "notes.txt").write_bytes(b"no")
+            uploads = mirror.collect_icons(root)
+        self.assertEqual(
+            sorted(upload["key"] for upload in uploads),
+            ["icons/demo-abc.svg", "icons/demo-def.png"],
+        )
+
+    def test_an_unreadable_catalog_is_empty_not_fatal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plugins.json"
+            path.write_text("{not json", encoding="utf-8")
+            self.assertEqual(mirror.load_catalog(path), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -130,6 +130,50 @@
   .root input { margin: 3px 0 0; }
   .root-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }
   .root-meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  /* A row now carries the plugin's own icon and one-line summary; the install
+     facts stay in their own columns. */
+  .plugin-head { display: flex; gap: 10px; align-items: center; min-width: 0; }
+  .plugin-icon {
+    width: 34px; height: 34px; border-radius: 9px; object-fit: contain;
+    background: var(--bg); border: 1px solid var(--line); flex: 0 0 auto;
+  }
+  .plugin-icon.fallback {
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; color: var(--accent); text-transform: uppercase;
+  }
+  .plugin-text { min-width: 0; }
+  .plugin-text .name { display: inline; }
+  .plugin-summary {
+    color: var(--muted); font-size: 12px; margin-top: 1px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch;
+  }
+  .cell-action button + button { margin-left: 6px; }
+  .detail-card { width: min(760px, 100%); max-height: min(86vh, 900px); overflow: auto; }
+  .detail-head { display: flex; gap: 12px; align-items: center; }
+  .detail-head .plugin-icon { width: 56px; height: 56px; border-radius: 12px; font-size: 22px; }
+  .detail-head-text { min-width: 0; flex: 1; }
+  .detail-sub { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+  .detail-close { margin-left: auto; align-self: flex-start; }
+  .detail-meta { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-size: 13px; }
+  .detail-fact { display: flex; gap: 8px; flex-wrap: wrap; }
+  .detail-fact .label { color: var(--muted); min-width: 4em; }
+  .detail-summary { margin-top: 12px; font-size: 13px; }
+  .detail-body { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.75; overflow-wrap: anywhere; }
+  .detail-body h2, .detail-body h3, .detail-body h4, .detail-body h5, .detail-body h6 { margin: 18px 0 8px; line-height: 1.35; }
+  .detail-body h2 { font-size: 18px; }
+  .detail-body h3 { font-size: 16px; }
+  .detail-body p { margin: 8px 0; }
+  .detail-body ul, .detail-body ol { margin: 8px 0; padding-left: 22px; }
+  .detail-body li { margin: 3px 0; }
+  .detail-body pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; }
+  .detail-body code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .detail-body p code, .detail-body li code { background: var(--bg); border-radius: 4px; padding: 1px 4px; }
+  .detail-body blockquote { margin: 10px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  .detail-body a { color: var(--accent); }
+  .detail-body img.markdown-image { max-width: 100%; height: auto; border-radius: 8px; }
+  .detail-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  .detail-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; font-size: 13px; }
+  .detail-loading { color: var(--muted); font-size: 13px; padding: 10px 0; }
   @media (max-width: 600px) {
     main { padding: 20px 12px 36px; }
     h1 { font-size: 21px; }
@@ -220,6 +264,27 @@
     </div>
   </div>
 
+  <div id="detailmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="detailtitle">
+    <div class="modal-card detail-card">
+      <div class="detail-head">
+        <span id="detailicon"></span>
+        <div class="detail-head-text">
+          <div class="modal-title" id="detailtitle">插件详情</div>
+          <div class="detail-sub" id="detailsub"></div>
+        </div>
+        <button id="detailclose" class="small detail-close" aria-label="关闭">×</button>
+      </div>
+      <div class="detail-meta" id="detailmeta"></div>
+      <div class="detail-summary" id="detailsummary"></div>
+      <div class="detail-body" id="detailbody"></div>
+      <div class="detail-links" id="detaillinks"></div>
+      <div class="modal-actions">
+        <button id="detailinstall" class="primary small">安装</button>
+        <button id="detailclose2" class="small">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <footer>
     数据源：<a href="https://github.com/webxxxxx/plugins/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">docs/plugins.md</a>。
   </footer>
@@ -227,6 +292,7 @@
 
 <script type="module">
   import { pluginUI } from './plugin-ui.mjs';
+  import { renderMarkdown, safeHref } from './detail.mjs';
 
   const ui = pluginUI();
   const $ = (id) => document.getElementById(id);
@@ -253,6 +319,17 @@
   const rootList = $('rootlist');
   const rootCancel = $('rootcancel');
   const rootConfirm = $('rootconfirm');
+  const detailModal = $('detailmodal');
+  const detailIcon = $('detailicon');
+  const detailTitle = $('detailtitle');
+  const detailSub = $('detailsub');
+  const detailMeta = $('detailmeta');
+  const detailSummary = $('detailsummary');
+  const detailBody = $('detailbody');
+  const detailLinks = $('detaillinks');
+  const detailInstall = $('detailinstall');
+  const detailClose = $('detailclose');
+  const detailClose2 = $('detailclose2');
 
   const SOURCE = { network: '在线', cache: '本地缓存', snapshot: '内置快照' };
   // Filled from GET /api/v1/compat, the same facts the management page and
@@ -293,6 +370,11 @@
   // Clicking "升级" on the store itself asks for a second click first: the
   // upgrade replaces this plugin's files and restarts it.
   let selfConfirm = null;
+  // One detail fetch at a time; switching rows while a page is loading must
+  // not let the older answer paint over the newer one.
+  let detailRequest = 0;
+  let detailRow = null;
+  let detailEntry = null;
 
   function text(value) {
     const node = document.createElement('span');
@@ -540,6 +622,194 @@
     return variants[0];
   }
 
+  // The catalog says whether a package has a browser/GUI surface. Plugins that
+  // ship no icon still get a recognisable default: the window illustration for
+  // a UI plugin, the terminal one for a headless plugin. Unknown rows take the
+  // headless default; a missing asset falls back to the first letter.
+  const DEFAULT_UI_ICON = 'default-ui.svg';
+  const DEFAULT_HEADLESS_ICON = 'default-headless.svg';
+
+  function defaultIconFor(entry) {
+    return entry && entry.has_ui === true ? DEFAULT_UI_ICON : DEFAULT_HEADLESS_ICON;
+  }
+
+  // The icon the catalog extracted, or the UI/headless default. A missing asset
+  // falls back to the plugin's first character; that is a last resort, not a
+  // claim about the plugin's identity.
+  function iconNode(entry, size) {
+    const source = entry && entry.icon_url ? entry.icon_url : defaultIconFor(entry);
+    const image = document.createElement('img');
+    image.className = 'plugin-icon';
+    image.src = source;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.referrerPolicy = 'no-referrer';
+    image.style.width = size + 'px';
+    image.style.height = size + 'px';
+    image.onerror = () => image.replaceWith(letterIcon(entry, size));
+    return image;
+  }
+
+  function letterIcon(entry, size) {
+    const node = document.createElement('span');
+    node.className = 'plugin-icon fallback';
+    node.style.width = size + 'px';
+    node.style.height = size + 'px';
+    node.style.fontSize = Math.round(size * 0.42) + 'px';
+    const label = String((entry && (entry.display_name || entry.name)) || '?').trim();
+    node.textContent = Array.from(label)[0] || '?';
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+
+  function mutedText(value) {
+    const node = document.createElement('div');
+    node.className = 'muted';
+    node.textContent = value;
+    return node;
+  }
+
+  function externalLink(label, href, title) {
+    const safe = safeHref(href);
+    if (!safe) return null;
+    const anchor = document.createElement('a');
+    anchor.href = safe;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.referrerPolicy = 'no-referrer';
+    anchor.textContent = label;
+    if (title) anchor.title = title;
+    return anchor;
+  }
+
+  function detailFact(label, value) {
+    const line = document.createElement('div');
+    line.className = 'detail-fact';
+    const key = document.createElement('span');
+    key.className = 'label';
+    key.textContent = label;
+    line.append(key, value);
+    detailMeta.appendChild(line);
+  }
+
+  function closeDetail() {
+    detailRequest += 1;
+    detailRow = null;
+    detailEntry = null;
+    detailModal.classList.add('hidden');
+    detailBody.replaceChildren();
+  }
+
+  // The detail view is read-only except for install: it uses the same entry the
+  // row's action would, so the variant selector and this button cannot drift.
+  function openDetail(row, entry) {
+    detailRow = row;
+    detailEntry = entry;
+    detailRequest += 1;
+    const request = detailRequest;
+    detailModal.classList.remove('hidden');
+
+    detailTitle.textContent = entry.display_name || row.name;
+    const facts = [entry.name, entry.version, entry.platform];
+    if (entry.device) facts.push(entry.device + ' 专用');
+    detailSub.textContent = facts.join(' · ');
+    detailIcon.replaceChildren(iconNode(entry, 56));
+
+    detailMeta.replaceChildren();
+    const authorValue = document.createElement('span');
+    if (entry.author && entry.author.name) {
+      authorValue.textContent = entry.author.name;
+      const link = entry.author.url && externalLink('主页', entry.author.url);
+      if (link) authorValue.append(document.createTextNode(' · '), link);
+    } else {
+      authorValue.className = 'muted';
+      authorValue.textContent = '未署名';
+    }
+    detailFact('作者', authorValue);
+    if (entry.publisher && entry.publisher.name) {
+      const value = document.createElement('span');
+      value.textContent = entry.publisher.name;
+      const link = entry.publisher.url && externalLink('官网', entry.publisher.url);
+      if (link) value.append(document.createTextNode(' · '), link);
+      if (entry.publisher.keyId) value.append(document.createTextNode(' · key ' + entry.publisher.keyId));
+      detailFact('发布者', value);
+    }
+    if (entry.license) {
+      const value = document.createElement('span');
+      value.textContent = entry.license;
+      detailFact('许可', value);
+    }
+    if (detailMeta.childElementCount) {
+      detailMeta.appendChild(mutedText('发布者由包的签名 key 决定；安装时宿主会再次验签。'));
+    }
+
+    detailSummary.textContent = entry.summary || '';
+    detailSummary.classList.toggle('hidden', !entry.summary);
+
+    detailLinks.replaceChildren();
+    const homepage = entry.homepage && externalLink('项目主页 ↗', entry.homepage);
+    if (homepage) detailLinks.appendChild(homepage);
+    const source = entry.detail_url && externalLink('查看原文 ↗', entry.detail_url);
+    if (source) detailLinks.appendChild(source);
+
+    const installedVersion = state.installed.get(row.name);
+    const upToDate = installedVersion !== undefined &&
+      (!installedVersion || compareVersions(installedVersion, entry.version) >= 0);
+    const canUpgrade = installedVersion !== undefined && Boolean(installedVersion) &&
+      compareVersions(installedVersion, entry.version) < 0;
+    detailInstall.classList.toggle('hidden', upToDate);
+    detailInstall.disabled = Boolean(state.job && !state.job.done);
+    detailInstall.textContent = canUpgrade ? '升级到 ' + entry.version : '安装';
+    detailInstall.onclick = () => {
+      closeDetail();
+      startInstall(entry);
+    };
+
+    detailBody.replaceChildren();
+    if (!entry.detail_url) {
+      detailBody.replaceChildren(mutedText('这个插件没有提供详细说明。'));
+      return;
+    }
+    detailBody.appendChild(mutedText('正在加载详细说明…'));
+
+    call('detail', {
+      name: entry.name,
+      version: entry.version,
+      platform: entry.platform,
+      device: entry.device || '',
+    }, 20000).then((result) => {
+      if (request !== detailRequest) return;
+      const parts = [];
+      if (result.warning) {
+        const warning = document.createElement('div');
+        warning.className = 'notice warn';
+        warning.textContent = '详细说明来自最后一次成功的抓取；本次刷新失败：' + result.warning;
+        parts.push(warning);
+      }
+      const body = document.createElement('div');
+      const outcome = renderMarkdown(body, result.markdown || '', result.url || entry.detail_url);
+      parts.push(body);
+      if (result.truncated || outcome.truncated) {
+        const note = document.createElement('div');
+        note.className = 'notice warn';
+        note.textContent = '详细说明过长，已截断；完整内容请点「查看原文」。';
+        parts.push(note);
+      }
+      if (result.fetched_at) {
+        const stamp = document.createElement('div');
+        stamp.className = 'muted';
+        stamp.style.marginTop = '10px';
+        stamp.textContent = (result.cached ? '缓存于 ' : '抓取于 ') + fmtTime(result.fetched_at);
+        parts.push(stamp);
+      }
+      detailBody.replaceChildren(...parts);
+    }).catch((error) => {
+      if (request !== detailRequest) return;
+      const message = error && error.message ? error.message : String(error);
+      detailBody.replaceChildren(mutedText('详细说明加载失败：' + message));
+    });
+  }
+
   function renderRow(row) {
     const tr = document.createElement('tr');
     const variants = variantsOf(row);
@@ -552,17 +822,34 @@
     const entry = pickVariant(row, [installedDevice, remembered, HOST.device, '']);
 
     const nameCell = document.createElement('td');
+    const head = document.createElement('div');
+    head.className = 'plugin-head';
+    head.appendChild(iconNode(entry, 34));
+    const textWrap = document.createElement('div');
+    textWrap.className = 'plugin-text';
+    const titleLine = document.createElement('div');
+    titleLine.className = 'plugin-title';
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = row.name;
-    nameCell.appendChild(name);
+    name.textContent = entry.display_name || row.name;
+    titleLine.appendChild(name);
+    const summary = document.createElement('div');
+    summary.className = 'plugin-summary';
+    summary.textContent = entry.summary || '';
+    summary.classList.toggle('hidden', !entry.summary);
+    textWrap.append(titleLine, summary);
+    head.appendChild(textWrap);
+    nameCell.appendChild(head);
+    nameCell.style.cursor = 'pointer';
+    nameCell.title = '查看插件详情';
+    nameCell.onclick = () => openDetail(row, entry);
     const isSelf = Boolean(state.selfId) && row.name === state.selfId;
     if (isSelf) {
       const badge = document.createElement('span');
       badge.className = 'badge self';
       badge.textContent = '自己';
       badge.title = '插件商店自己：升级会替换正在运行的版本并重启它';
-      nameCell.appendChild(badge);
+      titleLine.appendChild(badge);
     }
     // An unknown installed version is treated as current: without a version
     // there is no honest way to offer an upgrade. A known but older version
@@ -579,12 +866,12 @@
       badge.title = canUpgrade
         ? '已安装 ' + installedVersion + '，可升级到 ' + entry.version
         : '已安装版本 ' + installedVersion;
-      nameCell.appendChild(badge);
+      titleLine.appendChild(badge);
     } else if (!isInstalled && entry.cached) {
       const badge = document.createElement('span');
       badge.className = 'badge cached';
       badge.textContent = '已缓存';
-      nameCell.appendChild(badge);
+      titleLine.appendChild(badge);
     }
 
     const versionCell = document.createElement('td');
@@ -625,6 +912,12 @@
 
     const actionCell = document.createElement('td');
     actionCell.className = 'cell-action';
+    const detailButton = document.createElement('button');
+    detailButton.className = 'small';
+    detailButton.textContent = '详情';
+    detailButton.title = '查看作者、发布者和详细说明';
+    detailButton.onclick = () => openDetail(row, entry);
+    actionCell.appendChild(detailButton);
     const button = document.createElement('button');
     const confirming = isSelf && Boolean(selfConfirm) && selfConfirm.version === entry.version &&
       Date.now() < selfConfirm.until;
@@ -1345,6 +1638,15 @@
       refreshButton.disabled = false;
     }
   };
+
+  detailClose.onclick = closeDetail;
+  detailClose2.onclick = closeDetail;
+  detailModal.addEventListener('click', (event) => {
+    if (event.target === detailModal) closeDetail();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !detailModal.classList.contains('hidden')) closeDetail();
+  });
 
   $('jobclose').onclick = () => {
     hideJobFor = state.job ? state.job.id : null;

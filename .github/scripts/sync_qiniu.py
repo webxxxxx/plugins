@@ -191,14 +191,75 @@ def history_key(key: str, tag: str) -> str:
     return f"{HISTORY_PREFIX}{tag}/{key}"
 
 
+# The display fields `docs/plugins.json` contributes to an index row. The
+# bucket listing owns identity, size, URL and checksum; these are only what the
+# storefront renders.
+CATALOG_FIELDS = (
+    "id",
+    "name",
+    "desc",
+    "ui",
+    "author",
+    "publisher",
+    "homepage",
+    "detailUrl",
+    "license",
+    "icon",
+)
+
+
+def catalog_from_document(
+    document: dict,
+) -> dict[tuple[str, str, str, str], dict[str, object]]:
+    """Display fields from a catalog (or a previous index) by release identity."""
+    rows = document.get("packages") if isinstance(document, dict) else None
+    if not isinstance(rows, list):
+        return {}
+    catalog: dict[tuple[str, str, str, str], dict[str, object]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        plugin = row.get("plugin")
+        version = row.get("version")
+        platform = row.get("platform")
+        if not isinstance(plugin, str) or not isinstance(version, str) or not isinstance(platform, str):
+            continue
+        device = row.get("device")
+        identity = (plugin, version, platform, device if isinstance(device, str) else "")
+        fields = {field: row[field] for field in CATALOG_FIELDS if field in row}
+        if fields:
+            catalog[identity] = fields
+    return catalog
+
+
+def load_catalog(path: Path | None) -> dict[tuple[str, str, str, str], dict[str, object]]:
+    """Index `docs/plugins.json` by release identity, keeping display fields."""
+    if path is None or not path.is_file():
+        return {}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"warning: ignoring unreadable catalog {path}: {error}", file=sys.stderr)
+        return {}
+    return catalog_from_document(document)
+
+
 def render_index(
     root_items: list[dict],
     domain: str,
     repo: str,
     sha256: dict[str, dict],
+    catalog: dict[tuple[str, str, str, str], dict[str, object]] | None = None,
 ) -> str:
-    """Build the navigation file from what the bucket actually holds."""
+    """Build the navigation file from what the bucket actually holds.
+
+    The display fields come from `docs/plugins.json` when the same release is
+    in that catalog; the bucket listing remains the authority for what exists
+    and where it is. A bucket object with no catalog row still lists, with only
+    the facts a file name carries.
+    """
     base = domain.rstrip("/")
+    catalog = catalog or {}
     packages: list[dict] = []
     tools: list[dict] = []
     svcd: list[dict] = []
@@ -215,19 +276,29 @@ def render_index(
         digest = (known or {}).get("sha256")
         package = parse_asset(key)
         if package is not None:
-            packages.append(
-                {
-                    "plugin": package["plugin"],
-                    "version": package["version"],
-                    "platform": package["platform"],
-                    "device": package.get("device") or None,
-                    "file": key,
-                    "size": size,
-                    "sha256": digest,
-                    "url": f"{base}/{key}",
-                    "released": released,
-                }
+            row = {
+                "plugin": package["plugin"],
+                "version": package["version"],
+                "platform": package["platform"],
+                "device": package.get("device") or None,
+                "file": key,
+                "size": size,
+                "sha256": digest,
+                "url": f"{base}/{key}",
+                "released": released,
+            }
+            row.update(
+                catalog.get(
+                    (
+                        package["plugin"],
+                        package["version"],
+                        package["platform"],
+                        package.get("device") or "",
+                    ),
+                    {},
+                )
             )
+            packages.append(row)
             continue
         matched = TOOLS_RE.match(key)
         if matched is not None:
@@ -293,6 +364,29 @@ def iso_time(put_time: object) -> str | None:
 
 
 # --- the artifacts --------------------------------------------------------
+
+
+def collect_icons(directory: Path | None) -> list[dict]:
+    """Catalog icons live under `icons/`, never at the root.
+
+    They are not package versions, so `plan_moves` must not archive them; the
+    `icons/` prefix keeps every root-only rule away from them.
+    """
+    if directory is None or not directory.is_dir():
+        return []
+    uploads: list[dict] = []
+    for path in sorted(directory.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in (".png", ".svg", ".webp"):
+            continue
+        uploads.append(
+            {
+                "key": f"icons/{path.name}",
+                "path": path,
+                "version": "",
+                "size": path.stat().st_size,
+            }
+        )
+    return uploads
 
 
 def collect_uploads(directory: Path) -> list[dict]:
@@ -567,12 +661,13 @@ def load_listing(path: Path) -> list[dict]:
     return [{"key": str(item["key"]), **item} for item in document]
 
 
-def load_index(path: Path) -> dict[str, dict]:
+def load_index_document(path: Path | None) -> dict:
+    if path is None:
+        return {}
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return index_digests(document)
 
 
 def index_digests(document: dict) -> dict[str, dict]:
@@ -600,6 +695,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--listing", type=Path, help="fixture for --dry-run: the current root listing")
     parser.add_argument("--previous-index", type=Path, help="fixture for --dry-run: the current index.json")
     parser.add_argument("--print-index", action="store_true", help="print the index and exit")
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        help="docs/plugins.json; its display fields are merged into matching package rows",
+    )
+    parser.add_argument(
+        "--icons",
+        type=Path,
+        help="directory of catalog icons to upload under icons/ (png/svg/webp)",
+    )
     args = parser.parse_args(argv)
 
     directory = Path(args.dir)
@@ -608,8 +713,11 @@ def main(argv: list[str] | None = None) -> int:
     uploads = collect_uploads(directory)
     if not uploads:
         raise SystemExit(f"no artifacts found in {directory}")
+    # Icons are not package versions: they go under icons/, never into history.
+    uploads.extend(collect_icons(args.icons))
     for upload in uploads:
         upload["sha256"] = sha256_of(upload["path"])
+    catalog = load_catalog(args.catalog)
 
     domain = (args.domain or "https://example.invalid").rstrip("/")
     if args.domain and not domain.startswith(("https://", "http://")):
@@ -625,7 +733,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         root_items = load_listing(args.listing) if args.listing else []
-        previous = load_index(args.previous_index) if args.previous_index else {}
+        previous_document = load_index_document(args.previous_index)
+        previous = index_digests(previous_document)
     else:
         if not args.bucket:
             raise SystemExit("QINIU_BUCKET (or --bucket) is required")
@@ -635,7 +744,14 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("QINIU_ACCESS_KEY and QINIU_SECRET_KEY are required")
         kodo = Kodo(access_key, secret_key, args.bucket)
         root_items = kodo.list_root()
-        previous = index_digests(json.loads(kodo.fetch(f"{domain}/{INDEX_KEY}") or "{}"))
+        previous_document = json.loads(kodo.fetch(f"{domain}/{INDEX_KEY}") or "{}")
+        previous = index_digests(previous_document)
+
+    # Preserve the display fields the index already had when this run has no
+    # docs/plugins.json (the svcd mirror path): rebuilding from the listing must
+    # not strip name/icon/detail from rows the bucket still holds.
+    if not catalog:
+        catalog = catalog_from_document(previous_document)
 
     moves, leftovers = plan_moves(
         [str(item.get("key") or "") for item in root_items], uploads, args.tag
@@ -655,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
         digests.pop(source, None)
 
     if args.print_index:
-        sys.stdout.write(render_index(root_items, domain, args.repo, digests))
+        sys.stdout.write(render_index(root_items, domain, args.repo, digests, catalog))
         return 0
 
     if args.dry_run:
@@ -667,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
         print("--- SHA256SUMS ---")
         sys.stdout.write(render_sums(after, digests))
         print("--- index.json ---")
-        sys.stdout.write(render_index(after, domain, args.repo, digests))
+        sys.stdout.write(render_index(after, domain, args.repo, digests, catalog))
         return 0
 
     # Uploads first, moves second. A run that dies mid-upload then leaves the
@@ -694,7 +810,7 @@ def main(argv: list[str] | None = None) -> int:
         kodo.upload(sums_path, f"{HISTORY_PREFIX}{args.tag}/{SUMS_KEY}")
         print(f"  uploaded {SUMS_KEY} ({len(sums_text.splitlines())} lines)")
 
-        index = render_index(root_items, domain, args.repo, digests)
+        index = render_index(root_items, domain, args.repo, digests, catalog)
         index_path = staged / INDEX_KEY
         index_path.write_text(index, encoding="utf-8", newline="\n")
         kodo.upload(index_path, INDEX_KEY)

@@ -115,4 +115,4 @@ jobs:
           # `history/` keeps one scheme: one directory per release of either
           # repository.
           "$RUNNER_TEMP/qiniu/bin/python" .github/scripts/sync_qiniu.py \
-            --dir dist --tag "svcd-$TAG"
+            --dir dist --tag "svcd-$TAG" --catalog docs/plugins.json --icons docs/icons

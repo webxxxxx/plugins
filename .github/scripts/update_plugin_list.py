@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
-"""Generate docs/plugins.md from the latest stable GitHub release assets.
+"""Generate docs/plugins.md and docs/plugins.json from the latest stable
+GitHub release assets, enriched with the plugin's own manifest.
 
 The page lists the newest .spk for every plugin/platform/device triple. A
 per-plugin release therefore only replaces that plugin's rows, while other
 plugins keep their current build.
+
+The JSON file is what plugin-store reads: the same rows plus the display name,
+summary, author, project page, long-description URL, license and icon that the
+manifest declares. The Markdown table stays the human/back-compat view and keeps
+its five columns.
+
+Metadata only comes from a source manifest whose version matches the released
+row. When it does not (the source has moved on, or the row is older than the
+checkout) the previous JSON row is carried forward; a row with neither simply
+has fewer fields, and the store degrades to name/version/platform/size.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
+import hashlib
 import json
 import os
 import re
@@ -23,6 +36,20 @@ ASSET_RE = re.compile(
     r"(?:unknown-linux-(?:gnu|musl(?:eabihf)?)|apple-darwin|pc-windows-(?:msvc|gnu)))"
     r"(?:-(?P<device>[a-z0-9][a-z0-9._-]*))?\.spk$"
 )
+
+# One vendor today. The shape is the one a multi-vendor registry will use, so
+# the store code does not need a second contract later.
+PUBLISHER = {
+    "vendorId": "webxxxxx",
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx",
+    "keyId": "signing",
+}
+
+# The store renders a small list icon, not a wallpaper. The host's own ceiling
+# (1 MiB) is about desktop icon sets; a catalog icon above this is a mistake.
+MAX_ICON_BYTES = 256 * 1024
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 def api_get(url: str, token: str | None) -> object:
@@ -65,19 +92,281 @@ def human_size(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MiB"
 
 
-def render(repo: str, latest: dict[tuple[str, str, str], dict[str, object]]) -> str:
-    rows = sorted(
-        latest.values(),
+def row_key(row: dict[str, object]) -> tuple[str, str, str, str]:
+    return (
+        str(row.get("plugin") or ""),
+        str(row.get("version") or ""),
+        str(row.get("platform") or ""),
+        str(row.get("device") or ""),
+    )
+
+
+def load_sources(root: Path) -> dict[str, dict[str, object]]:
+    """`manifest.id` -> {manifest, package} for every plugin in this checkout.
+
+    A directory without `package/manifest.json` is not a plugin (templates and
+    samples are outside `plugins/`). Duplicate ids are a repository error, but
+    the catalog must still be generated: keep the first and warn.
+    """
+    sources: dict[str, dict[str, object]] = {}
+    plugins = root / "plugins"
+    if not plugins.is_dir():
+        print(f"warning: no plugins directory under {root}", file=sys.stderr)
+        return sources
+    for entry in sorted(plugins.iterdir()):
+        package = entry / "package"
+        manifest_path = package / "manifest.json"
+        if not manifest_path.is_file():
+            continue
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            print(f"warning: cannot read {manifest_path}: {error}", file=sys.stderr)
+            continue
+        if not isinstance(manifest, dict):
+            print(f"warning: {manifest_path} is not a JSON object", file=sys.stderr)
+            continue
+        plugin_id = str(manifest.get("id") or entry.name)
+        if plugin_id in sources:
+            print(
+                f"warning: duplicate plugin id {plugin_id} (keeping {entry.name})",
+                file=sys.stderr,
+            )
+            continue
+        sources[plugin_id] = {"manifest": manifest, "package": package}
+    return sources
+
+
+def load_previous(path: Path) -> dict[tuple[str, str, str, str], dict[str, object]]:
+    """The previous catalog, keyed by identity, for rows this run cannot enrich."""
+    if not path.is_file():
+        return {}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"warning: ignoring unreadable {path}: {error}", file=sys.stderr)
+        return {}
+    rows = document.get("packages") if isinstance(document, dict) else None
+    if not isinstance(rows, list):
+        return {}
+    previous: dict[tuple[str, str, str, str], dict[str, object]] = {}
+    for row in rows:
+        if isinstance(row, dict):
+            previous[row_key(row)] = row
+    return previous
+
+
+def url_field(manifest: dict[str, object], name: str, *, https_only: bool = False) -> str | None:
+    value = manifest.get(name)
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > 2048 or any(character.isspace() for character in value):
+        return None
+    schemes = ("https://",) if https_only else ("https://", "http://")
+    if not value.startswith(schemes):
+        return None
+    host = value.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0]
+    return value if host and "@" not in host else None
+
+
+def author_field(manifest: dict[str, object]) -> dict[str, str] | None:
+    author = manifest.get("author")
+    if not isinstance(author, dict):
+        return None
+    name = author.get("name")
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    if not name or len(name) > 128 or any(ord(character) < 32 or ord(character) == 127 for character in name):
+        return None
+    entry = {"name": name}
+    url = author.get("url")
+    if isinstance(url, str):
+        checked = url_field({"url": url}, "url")
+        if checked:
+            entry["url"] = checked
+    return entry
+
+
+def icon_for(
+    package: Path, manifest: dict[str, object], icons_dir: Path, plugin: str
+) -> str | None:
+    """Copy the package's icon into `docs/icons/` under a content hash.
+
+    PNG is preferred because every desktop shell can read it; an SVG is the
+    fallback for web-only storefronts (the store displays both). The catalog
+    carries a path relative to itself, so the same JSON works from
+    raw.githubusercontent, jsDelivr and a mirror that keeps the same layout.
+    """
+    icons = manifest.get("icons")
+    if not isinstance(icons, dict):
+        return None
+    chosen = None
+    for fmt in ("png", "svg"):
+        candidate = icons.get(fmt)
+        if isinstance(candidate, str) and candidate:
+            chosen = (fmt, candidate)
+            break
+    if chosen is None:
+        return None
+    fmt, relative = chosen
+    source = package / relative
+    try:
+        source.resolve().relative_to(package.resolve())
+    except (OSError, ValueError):
+        print(f"warning: {plugin}: icon path escapes the package: {relative}", file=sys.stderr)
+        return None
+    try:
+        data = source.read_bytes()
+    except OSError as error:
+        print(f"warning: {plugin}: cannot read icon {source}: {error}", file=sys.stderr)
+        return None
+    if len(data) > MAX_ICON_BYTES:
+        print(
+            f"warning: {plugin}: icon {source} is {len(data)} bytes; skipping",
+            file=sys.stderr,
+        )
+        return None
+    if fmt == "png" and not data.startswith(PNG_MAGIC):
+        print(f"warning: {plugin}: icon {source} is not a PNG; skipping", file=sys.stderr)
+        return None
+    if fmt == "svg" and not data.lstrip().startswith((b"<svg", b"<?xml")):
+        print(f"warning: {plugin}: icon {source} is not an SVG; skipping", file=sys.stderr)
+        return None
+    digest = hashlib.sha256(data).hexdigest()[:8]
+    name = f"{plugin}-{digest}.{fmt}"
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    target = icons_dir / name
+    if not target.is_file():
+        target.write_bytes(data)
+    return f"icons/{name}"
+
+
+def metadata_for(
+    row: dict[str, object],
+    sources: dict[str, dict[str, object]],
+    previous: dict[tuple[str, str, str, str], dict[str, object]],
+    icons_dir: Path,
+) -> dict[str, object]:
+    """The display fields for one release row.
+
+    Prefer the source manifest when its version is the released one: that is
+    the exact manifest the package was built from. Otherwise carry the previous
+    catalog's values forward; never borrow a newer version's description for an
+    older row.
+    """
+    source = sources.get(str(row["plugin"]))
+    if source is not None:
+        manifest = source["manifest"]
+        if str(manifest.get("version")) == str(row["version"]):
+            package = source["package"]
+            assert isinstance(package, Path)
+            fields: dict[str, object] = {
+                "id": str(manifest.get("id") or row["plugin"]),
+                "name": str(manifest.get("name") or row["plugin"]),
+                "desc": str(manifest.get("desc") or ""),
+                # Whether the package declares a browser/GUI surface. The store
+                # uses it to pick its default icon; it is not a security fact.
+                "ui": isinstance(manifest.get("ui"), dict),
+            }
+            author = author_field(manifest)
+            if author:
+                fields["author"] = author
+            homepage = url_field(manifest, "homepage")
+            if homepage:
+                fields["homepage"] = homepage
+            detail = url_field(manifest, "detailUrl", https_only=True)
+            if detail:
+                fields["detailUrl"] = detail
+            license_name = manifest.get("license")
+            if isinstance(license_name, str) and 0 < len(license_name.strip()) <= 64:
+                fields["license"] = license_name.strip()
+            icon = icon_for(package, manifest, icons_dir, str(row["plugin"]))
+            if icon:
+                fields["icon"] = icon
+            return fields
+
+    carried = previous.get(row_key(row), {})
+    fields = {}
+    for name in (
+        "id",
+        "name",
+        "desc",
+        "ui",
+        "author",
+        "homepage",
+        "detailUrl",
+        "license",
+        "icon",
+    ):
+        if name in carried:
+            fields[name] = carried[name]
+    return fields
+
+
+def enrich_rows(
+    rows: list[dict[str, object]],
+    sources: dict[str, dict[str, object]],
+    previous: dict[tuple[str, str, str, str], dict[str, object]],
+    icons_dir: Path,
+) -> list[dict[str, object]]:
+    enriched: list[dict[str, object]] = []
+    for row in rows:
+        item = {
+            "plugin": row["plugin"],
+            "version": row["version"],
+            "platform": row["platform"],
+            "device": row.get("device") or None,
+            "file": row["file"],
+            "size": row["size"],
+            "url": row["url"],
+            "released": row.get("published_at") or None,
+        }
+        item.update(metadata_for(row, sources, previous, icons_dir))
+        # UI presence is a package-shape fact, not a version detail: a row whose
+        # release is older than the checkout still gets the right default icon.
+        if "ui" not in item:
+            source = sources.get(str(row["plugin"]))
+            if source is not None:
+                item["ui"] = isinstance(source["manifest"].get("ui"), dict)
+        item["publisher"] = PUBLISHER
+        enriched.append(item)
+    enriched.sort(
+        key=lambda item: (
+            str(item["plugin"]),
+            str(item["platform"]),
+            str(item.get("device") or ""),
+        )
+    )
+    return enriched
+
+
+def build_document(rows: list[dict[str, object]], repo: str) -> dict[str, object]:
+    return {
+        "schema": 1,
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "repo": f"https://github.com/{repo}",
+        "publisher": PUBLISHER,
+        "packages": rows,
+    }
+
+
+def render_markdown(repo: str, rows: list[dict[str, object]]) -> str:
+    ordered = sorted(
+        rows,
         key=lambda row: (
             str(row["plugin"]),
             str(row["platform"]),
             str(row.get("device") or ""),
         ),
     )
-    if not rows:
+    if not ordered:
         raise SystemExit("no stable .spk assets were found")
 
-    updated = max(str(row["published_at"]) for row in rows)[:10] or "未知"
+    updated = max((str(row.get("released") or "") for row in ordered), default="")[:10] or "未知"
     release_url = f"https://github.com/{repo}/releases"
     lines = [
         "# 插件下载",
@@ -87,41 +376,41 @@ def render(repo: str, latest: dict[tuple[str, str, str], dict[str, object]]) -> 
         ">",
         "> 安装前先信任发布公钥：[docs/signing.pub](signing.pub)。",
         "",
-        f"最后更新：{updated} · 共 {len(rows)} 个包",
+        f"最后更新：{updated} · 共 {len(ordered)} 个包",
         "",
         "| 插件 | 版本 | 平台 | 大小 | 下载地址 |",
         "| --- | --- | --- | ---: | --- |",
     ]
 
-    for row in rows:
-        name = str(row["name"])
-        url = str(row["url"])
+    for row in ordered:
         lines.append(
             f"| {row['plugin']} | {row['version']} | {row['platform']} | "
-            f"{human_size(int(row['size']))} | [{name}]({url}) |"
+            f"{human_size(int(row['size']))} | [{row['file']}]({row['url']}) |"
         )
 
     lines.append("")
     return "\n".join(lines)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", nargs="?", default="docs/plugins.md")
-    parser.add_argument(
-        "--repo",
-        default=os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY"),
-        help="GitHub repository, for example webxxxxx/plugins",
+def write_json(path: Path, document: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(
+        json.dumps(document, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
-    args = parser.parse_args()
+    os.replace(tmp, path)
 
-    if not args.repo:
-        raise SystemExit("--repo (or GH_REPO/GITHUB_REPOSITORY) is required")
 
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+def collect_latest(releases) -> list[dict[str, object]]:
+    """The newest stable .spk per plugin/platform/device triple.
+
+    Kept separate from the API call so a fixture (or a repository snapshot) can
+    drive the same selection in a test.
+    """
     latest: dict[tuple[str, str, str], dict[str, object]] = {}
-
-    for release in iter_releases(args.repo, token):
+    for release in releases:
         if release.get("draft") or release.get("prerelease"):
             continue
         published_at = str(release.get("published_at") or "")
@@ -139,20 +428,69 @@ def main() -> None:
                 **parsed,
                 "tag": tag,
                 "published_at": published_at,
-                "name": name,
+                "file": name,
                 "device": parsed.get("device") or "",
                 "size": int(asset.get("size") or 0),
                 "url": str(asset.get("browser_download_url") or ""),
             }
             if key not in latest or published_at > str(latest[key]["published_at"]):
                 latest[key] = row
+    return list(latest.values())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", nargs="?", default="docs/plugins.md")
+    parser.add_argument(
+        "--repo",
+        default=os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY"),
+        help="GitHub repository, for example webxxxxx/plugins",
+    )
+    parser.add_argument(
+        "--repo-root",
+        default=".",
+        help="checkout root that contains plugins/<id>/package/manifest.json",
+    )
+    parser.add_argument(
+        "--json-output",
+        default=None,
+        help="enriched catalog (default: plugins.json next to the Markdown file)",
+    )
+    parser.add_argument(
+        "--icons-dir",
+        default=None,
+        help="where catalog icons are copied (default: icons/ next to the Markdown file)",
+    )
+    parser.add_argument(
+        "--previous-json",
+        default=None,
+        help="previous catalog used to carry metadata forward (default: the JSON output)",
+    )
+    args = parser.parse_args()
+
+    if not args.repo:
+        raise SystemExit("--repo (or GH_REPO/GITHUB_REPOSITORY) is required")
 
     output = Path(args.output)
+    json_output = Path(args.json_output) if args.json_output else output.parent / "plugins.json"
+    icons_dir = Path(args.icons_dir) if args.icons_dir else output.parent / "icons"
+    previous_path = Path(args.previous_json) if args.previous_json else json_output
+
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    rows = collect_latest(iter_releases(args.repo, token))
+    sources = load_sources(Path(args.repo_root))
+    previous = load_previous(previous_path)
+    enriched = enrich_rows(rows, sources, previous, icons_dir)
+
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = output.with_name(output.name + ".tmp")
-    tmp.write_text(render(args.repo, latest), encoding="utf-8", newline="\n")
+    tmp.write_text(render_markdown(args.repo, enriched), encoding="utf-8", newline="\n")
     os.replace(tmp, output)
-    print(f"wrote {output} ({len(latest)} packages)")
+    write_json(json_output, build_document(enriched, args.repo))
+    print(
+        f"wrote {output} and {json_output} ({len(enriched)} packages, "
+        f"{sum(1 for row in enriched if row.get('icon'))} icons)"
+    )
 
 
 if __name__ == "__main__":

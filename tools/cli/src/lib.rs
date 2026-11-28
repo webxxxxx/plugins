@@ -206,8 +206,8 @@ pub struct Exec {
     pub path: String,
 }
 
-/// The icon formats a package may declare (`icons: {png?, ico?, icns?}`).
-const ICON_FORMATS: &[&str] = &["png", "ico", "icns"];
+/// The icon formats a package may declare (`icons: {png?, ico?, icns?, svg?}`).
+const ICON_FORMATS: &[&str] = &["png", "ico", "icns", "svg"];
 
 /// The id the host keeps for its own service registry.
 const RESERVED_IDS: &[&str] = &["svc"];
@@ -2059,16 +2059,29 @@ mod tests {
     }
 
     #[test]
-    fn icon_formats_are_the_three_the_host_accepts() {
+    fn icon_formats_are_the_four_the_host_accepts() {
         let root = plugin_dir(
             "icons-key",
+            &manifest_with(r#","icons":{"webp":"payload/icons/icon.webp"}"#),
+        );
+        fs::create_dir_all(root.join("package/payload/icons")).unwrap();
+        fs::write(root.join("package/payload/icons/icon.webp"), b"RIFF").unwrap();
+
+        let error = assert_icons(&root, &read_manifest(&root).unwrap()).unwrap_err();
+        assert!(error.contains("webp"), "{error}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_svg_icon_is_a_supported_format_for_the_web_storefront() {
+        let root = plugin_dir(
+            "icons-svg",
             &manifest_with(r#","icons":{"svg":"payload/icons/icon.svg"}"#),
         );
         fs::create_dir_all(root.join("package/payload/icons")).unwrap();
         fs::write(root.join("package/payload/icons/icon.svg"), b"<svg/>").unwrap();
 
-        let error = assert_icons(&root, &read_manifest(&root).unwrap()).unwrap_err();
-        assert!(error.contains("svg"), "{error}");
+        assert_icons(&root, &read_manifest(&root).unwrap()).unwrap();
         let _ = fs::remove_dir_all(root);
     }
 

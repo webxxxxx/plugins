@@ -352,6 +352,7 @@ mod tests {
             size_bytes: 1024 * 1024,
             url: "https://github.com/webxxxxx/plugins/releases/download/meow-v1.0.1/meow-1.0.1-x86_64-pc-windows-msvc.spk".into(),
             device: None,
+            meta: Default::default(),
         };
         let needles = |values: &[&str]| {
             values

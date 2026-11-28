@@ -1,15 +1,57 @@
-//! The catalog is a generated Markdown table in the plugins repository.
+//! The catalog travels as a generated Markdown table or a JSON document in the
+//! plugins repository.
 //!
-//! It is deliberately parsed as text: the file is the contract the release
-//! workflow already writes, and a JSON schema would be a second source of
-//! truth. The parser is strict about rows it has entered (a malformed row is
-//! an error), but ignores any table before the expected header.
+//! The Markdown table is the contract the release workflow has always written
+//! and stays the back-compat view; the JSON file adds the fields the store
+//! renders (display name, summary, author, publisher, detail URL, icon). A
+//! parser is strict about the fields it needs to install a package, but an
+//! optional display field that is malformed is dropped rather than failing the
+//! whole list: one bad icon must not hide every plugin.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 pub const PAGE_SIZE: usize = 50;
+
+/// Attribution shown in the detail view. `name` is required; `url` is only kept
+/// when it is an http(s) address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Author {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+/// Who signed the package, as recorded by the catalog. Today there is one
+/// vendor; the shape is already the one a multi-vendor catalog uses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Publisher {
+    pub vendor_id: Option<String>,
+    pub name: String,
+    pub url: Option<String>,
+    pub key_id: Option<String>,
+}
+
+/// Display-only facts about one package variant. Everything is optional: a row
+/// generated from the old Markdown table has none of it, and the store falls
+/// back to the asset name and the download facts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Meta {
+    pub id: Option<String>,
+    pub display_name: Option<String>,
+    pub summary: Option<String>,
+    pub author: Option<Author>,
+    pub publisher: Option<Publisher>,
+    pub homepage: Option<String>,
+    /// The Markdown page the detail view fetches. https only.
+    pub detail_url: Option<String>,
+    pub license: Option<String>,
+    /// Whether the package declares a browser/GUI surface. The store picks its
+    /// default icon from this; `None` means the catalog did not say.
+    pub has_ui: Option<bool>,
+    /// A path relative to the catalog (`icons/x.png`) or an absolute https URL.
+    pub icon: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -22,6 +64,7 @@ pub struct Entry {
     /// Optional device id encoded in the asset file name, after the platform
     /// (svcd's device-restricted package convention).
     pub device: Option<String>,
+    pub meta: Meta,
 }
 
 /// One store row: a plugin at one version on one platform, with every artifact
@@ -118,15 +161,18 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
         let version = cells[1];
         let platform = cells[2];
         let size = cells[3];
-        let url = extract_link(cells[4]).ok_or_else(|| {
-            format!("第 {} 行的下载地址不是链接: {}", number + 1, cells[4])
-        })?;
+        let url = extract_link(cells[4])
+            .ok_or_else(|| format!("第 {} 行的下载地址不是链接: {}", number + 1, cells[4]))?;
 
         if name.is_empty() || version.is_empty() || platform.is_empty() {
             return Err(format!("第 {} 行的插件/版本/平台为空", number + 1));
         }
         if !is_download_url(url) {
-            return Err(format!("第 {} 行的下载地址不是 http(s) .spk: {}", number + 1, url));
+            return Err(format!(
+                "第 {} 行的下载地址不是 http(s) .spk: {}",
+                number + 1,
+                url
+            ));
         }
 
         entries.push(Entry {
@@ -141,6 +187,7 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
             size_bytes: parse_size(size).unwrap_or(0),
             device: device_from_asset(url, name, version, platform),
             url: url.to_string(),
+            meta: Meta::default(),
         });
     }
 
@@ -154,14 +201,144 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
     Ok(canonicalize(entries))
 }
 
-/// Parse the Qiniu mirror's `index.json` (`schema: 1`).
+/// Parse the Qiniu mirror's `index.json` (`schema: 1`) and the repository's
+/// generated `docs/plugins.json`; they share the `packages[]` shape.
 ///
 /// Strict about the fields the UI needs and about the download address,
 /// because a catalog that half-parses is worse than one that is rejected: the
 /// plugin then keeps the previous list instead of showing rows it cannot
-/// install. `size` and `device` are optional — `size` only feeds the human
-/// column, and a missing `device` is read from the asset name exactly like the
-/// Markdown table does.
+/// install. `size`, `device` and every display field are optional — a catalog
+/// generated before this contract still lists and installs.
+/// A display string from the row: trimmed, bounded, and free of control
+/// characters. A malformed optional field is dropped, never fatal.
+fn optional_text(row: &Value, name: &str, max_chars: usize) -> Option<String> {
+    let value = row.get(name)?.as_str()?.trim();
+    if value.is_empty() || value.chars().count() > max_chars || value.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+/// An absolute http(s) URL. `https_only` is for the one field the store
+/// fetches (`detailUrl`); links the browser opens may use either scheme.
+fn safe_link(value: Option<String>, https_only: bool) -> Option<String> {
+    let value = value?;
+    if value.chars().count() > 2048 || value.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let allowed = if https_only {
+        value.starts_with("https://")
+    } else {
+        value.starts_with("https://") || value.starts_with("http://")
+    };
+    if !allowed {
+        return None;
+    }
+    let rest = value.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    (!host.is_empty() && !host.contains('@')).then_some(value)
+}
+
+fn parse_author(row: &Value) -> Option<Author> {
+    let author = row.get("author")?.as_object()?;
+    let name = author.get("name")?.as_str()?.trim();
+    if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_control) {
+        return None;
+    }
+    let url = safe_link(
+        author
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        false,
+    );
+    Some(Author {
+        name: name.to_string(),
+        url,
+    })
+}
+
+fn parse_publisher(row: &Value) -> Option<Publisher> {
+    let publisher = row.get("publisher")?.as_object()?;
+    let name = publisher.get("name")?.as_str()?.trim();
+    if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_control) {
+        return None;
+    }
+    let text = |key: &str, max: usize| -> Option<String> {
+        let value = publisher.get(key)?.as_str()?.trim();
+        (!value.is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control))
+            .then(|| value.to_string())
+    };
+    Some(Publisher {
+        vendor_id: text("vendorId", 64),
+        name: name.to_string(),
+        url: safe_link(
+            publisher
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            false,
+        ),
+        key_id: text("keyId", 64),
+    })
+}
+
+/// A relative path under the catalog or an absolute https URL. A path is
+/// rejected if it could escape the catalog root; the catalog is fed by CI, but
+/// the store must not turn a compromised row into an arbitrary request.
+fn parse_icon(row: &Value) -> Option<String> {
+    let icon = row.get("icon")?.as_str()?.trim();
+    if icon.starts_with("https://") {
+        let icon = safe_link(Some(icon.to_string()), true)?;
+        return has_image_extension(&icon).then_some(icon);
+    }
+    if icon.is_empty()
+        || icon.starts_with('/')
+        || icon.contains("..")
+        || icon.contains('\\')
+        || icon.contains("://")
+        || icon.chars().any(char::is_control)
+    {
+        return None;
+    }
+    has_image_extension(icon).then(|| icon.to_string())
+}
+
+fn has_image_extension(value: &str) -> bool {
+    let path = value
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(value)
+        .to_ascii_lowercase();
+    path.ends_with(".png") || path.ends_with(".svg") || path.ends_with(".webp")
+}
+
+fn parse_meta(row: &Value) -> Meta {
+    Meta {
+        id: optional_text(row, "id", 64),
+        display_name: optional_text(row, "name", 128),
+        summary: optional_text(row, "desc", 512),
+        author: parse_author(row),
+        publisher: parse_publisher(row),
+        homepage: safe_link(
+            row.get("homepage")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            false,
+        ),
+        detail_url: safe_link(
+            row.get("detailUrl")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            true,
+        ),
+        license: optional_text(row, "license", 64),
+        has_ui: row.get("ui").and_then(Value::as_bool),
+        icon: parse_icon(row),
+    }
+}
+
 pub fn parse_json(text: &str) -> Result<Vec<Entry>, String> {
     let document: Value =
         serde_json::from_str(text).map_err(|error| format!("index.json 不是合法 JSON: {error}"))?;
@@ -169,7 +346,9 @@ pub fn parse_json(text: &str) -> Result<Vec<Entry>, String> {
     if schema != Some(1) {
         return Err(format!(
             "index.json 的 schema 不是 1（是 {}）",
-            document.get("schema").map_or("缺失".into(), Value::to_string)
+            document
+                .get("schema")
+                .map_or("缺失".into(), Value::to_string)
         ));
     }
     let rows = document
@@ -196,7 +375,9 @@ pub fn parse_json(text: &str) -> Result<Vec<Entry>, String> {
         let platform = field("platform")?;
         let url = field("url")?;
         if !is_download_url(&url) {
-            return Err(format!("index.json 第 {line} 行的下载地址不是 http(s) .spk: {url}"));
+            return Err(format!(
+                "index.json 第 {line} 行的下载地址不是 http(s) .spk: {url}"
+            ));
         }
         let size_bytes = row.get("size").and_then(Value::as_u64).unwrap_or(0);
         let device = row
@@ -216,6 +397,7 @@ pub fn parse_json(text: &str) -> Result<Vec<Entry>, String> {
             size_bytes,
             url,
             device,
+            meta: parse_meta(row),
         });
     }
     Ok(canonicalize(entries))
@@ -462,7 +644,7 @@ pub fn select(
     query: &str,
     page: usize,
 ) -> Page {
-    let query = query.trim().to_ascii_lowercase();
+    let query = query.trim().to_lowercase();
     let matched = entries
         .iter()
         .filter(|entry| {
@@ -480,7 +662,29 @@ pub fn select(
                 None => true,
             }
         })
-        .filter(|entry| query.is_empty() || entry.name.to_ascii_lowercase().contains(&query))
+        .filter(|entry| {
+            if query.is_empty() {
+                return true;
+            }
+            // The display name is what the row shows; the identity is the
+            // asset name. Searching either keeps a Chinese display name usable
+            // without breaking the old name-only behavior.
+            entry.name.to_lowercase().contains(&query)
+                || entry
+                    .meta
+                    .display_name
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&query)
+                || entry
+                    .meta
+                    .id
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&query)
+        })
         .cloned();
 
     // Fold variants into their row before paging: one `id` at one version on
@@ -506,7 +710,8 @@ pub fn select(
     }
     for row in rows.iter_mut() {
         // `None` (universal) sorts first.
-        row.variants.sort_by(|left, right| left.device.cmp(&right.device));
+        row.variants
+            .sort_by(|left, right| left.device.cmp(&right.device));
     }
 
     let total = rows.len();
@@ -514,8 +719,7 @@ pub fn select(
     let page = page.max(1).min(pages.max(1));
     let start = (page - 1) * PAGE_SIZE;
     let items = if start < total {
-        rows.drain(start..(start + PAGE_SIZE).min(total))
-            .collect()
+        rows.drain(start..(start + PAGE_SIZE).min(total)).collect()
     } else {
         Vec::new()
     };
@@ -594,10 +798,7 @@ mod tests {
         assert!(hysteria.url.ends_with(".spk"));
 
         // An explicit device wins, and the two sources agree on the identity.
-        let sshd = entries
-            .iter()
-            .find(|entry| entry.name == "sshd")
-            .unwrap();
+        let sshd = entries.iter().find(|entry| entry.name == "sshd").unwrap();
         assert_eq!(sshd.device.as_deref(), Some("router1"));
         assert_eq!(sshd.size, "625.0 KiB");
 
@@ -677,10 +878,7 @@ mod tests {
         let page = select(&entries, "x86_64-unknown-linux-gnu", None, "device", "", 1);
         assert_eq!(page.total, 2);
         assert_eq!(page.items.len(), 2);
-        assert!(page
-            .items
-            .iter()
-            .all(|row| row.platform.ends_with("gnu")));
+        assert!(page.items.iter().all(|row| row.platform.ends_with("gnu")));
 
         let page = select(
             &entries,
@@ -698,6 +896,29 @@ mod tests {
     }
 
     #[test]
+    fn search_matches_the_display_name_and_id() {
+        let entries = parse_json(
+            r#"{"schema":1,"packages":[{
+                "plugin":"meow","id":"meow","name":"喵","version":"1.0.0",
+                "platform":"x86_64-unknown-linux-gnu",
+                "url":"https://example.com/meow-1.0.0-x86_64-unknown-linux-gnu.spk"
+            }]}"#,
+        )
+        .expect("rich row");
+        for query in ["喵", "MEOW", "meow"] {
+            assert_eq!(
+                select(&entries, "x86_64-unknown-linux-gnu", None, "all", query, 1).total,
+                1,
+                "{query}"
+            );
+        }
+        assert_eq!(
+            select(&entries, "x86_64-unknown-linux-gnu", None, "all", "dog", 1).total,
+            0
+        );
+    }
+
+    #[test]
     fn cuts_fifty_rows_per_page_and_clamps() {
         let entries: Vec<Entry> = (0..120)
             .map(|index| Entry {
@@ -708,6 +929,7 @@ mod tests {
                 size_bytes: 1024 * 1024,
                 url: "https://github.com/x/y/releases/download/v1/x.spk".into(),
                 device: None,
+                meta: Meta::default(),
             })
             .collect();
         let page = select(&entries, "x86_64-unknown-linux-gnu", None, "device", "", 1);
@@ -865,6 +1087,7 @@ mod tests {
             size_bytes: 1024 * 1024,
             url: "https://example.invalid/x.spk".into(),
             device: None,
+            meta: Meta::default(),
         }
     }
 
@@ -905,5 +1128,95 @@ mod tests {
             &[entry("plugin-store", "nightly", gnu)],
             &current
         ));
+    }
+
+    #[test]
+    fn json_rows_keep_the_display_fields_the_store_renders() {
+        let text = r#"{"schema":1,"packages":[{
+            "plugin":"meow","id":"meow","name":"喵","version":"1.3.12",
+            "platform":"x86_64-unknown-linux-gnu","size":2048,
+            "url":"https://dl.example.com/meow-1.3.12-x86_64-unknown-linux-gnu.spk",
+            "desc":"一句话简介",
+            "author":{"name":"张三","url":"https://example.com/zhang"},
+            "publisher":{"vendorId":"acme","name":"Acme","url":"https://acme.example","keyId":"acme-2026"},
+            "homepage":"https://example.com/meow",
+            "detailUrl":"https://example.com/meow/README.md",
+            "license":"MIT",
+            "ui":true,
+            "icon":"icons/meow-abc.png"
+        }]}"#;
+        let entries = parse_json(text).expect("rich row parses");
+        let entry = &entries[0];
+        assert_eq!(entry.name, "meow");
+        assert_eq!(entry.meta.id.as_deref(), Some("meow"));
+        assert_eq!(entry.meta.display_name.as_deref(), Some("喵"));
+        assert_eq!(entry.meta.summary.as_deref(), Some("一句话简介"));
+        assert_eq!(
+            entry
+                .meta
+                .author
+                .as_ref()
+                .map(|author| author.name.as_str()),
+            Some("张三")
+        );
+        assert_eq!(
+            entry
+                .meta
+                .publisher
+                .as_ref()
+                .map(|publisher| publisher.vendor_id.as_deref()),
+            Some(Some("acme"))
+        );
+        assert_eq!(
+            entry.meta.detail_url.as_deref(),
+            Some("https://example.com/meow/README.md")
+        );
+        assert_eq!(entry.meta.has_ui, Some(true));
+        assert_eq!(entry.meta.icon.as_deref(), Some("icons/meow-abc.png"));
+    }
+
+    #[test]
+    fn a_bad_optional_field_is_dropped_without_failing_the_row() {
+        let text = r#"{"schema":1,"packages":[{
+            "plugin":"meow","version":"1.3.12","platform":"x86_64-unknown-linux-gnu",
+            "url":"https://dl.example.com/meow-1.3.12-x86_64-unknown-linux-gnu.spk",
+            "detailUrl":"javascript:alert(1)",
+            "homepage":"not a url",
+            "icon":"../secret.png",
+            "author":{"name":"a\nb"},
+            "publisher":{"name":"   "},
+            "ui":"yes",
+            "license":"x"
+        }]}"#;
+        let entries = parse_json(text).expect("the row still parses");
+        let entry = &entries[0];
+        assert!(entry.meta.detail_url.is_none());
+        assert!(entry.meta.homepage.is_none());
+        assert!(entry.meta.icon.is_none());
+        assert!(entry.meta.author.is_none());
+        assert!(entry.meta.publisher.is_none());
+        assert!(entry.meta.has_ui.is_none());
+        assert_eq!(entry.meta.license.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn an_icon_may_be_absolute_https_but_not_a_scheme_or_parent_path() {
+        let base = r#"{"schema":1,"packages":[{
+            "plugin":"meow","version":"1.0.0","platform":"x86_64-unknown-linux-gnu",
+            "url":"https://dl.example.com/meow-1.0.0-x86_64-unknown-linux-gnu.spk",
+            "icon":"ICON"
+        }]}"#;
+        let with = |icon: &str| parse_json(&base.replace("ICON", icon)).expect("row");
+        assert_eq!(
+            with("https://cdn.example.com/a.png")[0]
+                .meta
+                .icon
+                .as_deref(),
+            Some("https://cdn.example.com/a.png")
+        );
+        assert!(with("https://cdn.example.com/a.exe")[0].meta.icon.is_none());
+        assert!(with("/absolute.png")[0].meta.icon.is_none());
+        assert!(with("icons/../x.png")[0].meta.icon.is_none());
+        assert!(with("javascript:alert(1)")[0].meta.icon.is_none());
     }
 }

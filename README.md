@@ -63,7 +63,23 @@ cd tools/cli && cargo build --release
 `.spk` 清单只有一种格式：`schema: 1`。包里的 `id` 是必填身份（`[a-z0-9][a-z0-9_-]{0,63}`，不能是
 `svc`），安装目录、日志、MCP 工具名前缀、`/plugin-ui/<id>/` 都用它；源清单不写时打包器取项目目录名。
 `name` 只是显示名，可以写中文，缺省等于 `id`。能力的 `outputSchema` 与包图标 `icons` 都是可选的，
-只做声明与投影。
+只做声明与投影。`icons` 的格式是 `{"png"|"ico"|"icns"|"svg": "<包内路径>"}`：桌面打包器用前三种，
+网页商店优先 `png`、没有 `png` 时用 `svg`。
+
+商店详情用的展示字段也都在源清单里，全部可选，且只影响展示，不改变安装/验签：
+
+```json
+{
+  "author": { "name": "张三", "url": "https://example.com/zhang" },
+  "homepage": "https://example.com/meow",
+  "detailUrl": "https://example.com/meow/README.md",
+  "license": "Apache-2.0"
+}
+```
+
+`author` 是作者自己声明的归属，不是验证过的身份；`detailUrl` 是网页商店抓取并渲染的 Markdown
+地址（必须 `https`）；`publisher` **不写进清单**，由包的签名 key 决定。发布 CI 会把这些字段和
+`icons` 抽进 `docs/plugins.json`，商店在没有这个文件时退回 `docs/plugins.md`，只是没有图标和详情。
 
 `plugin bundle` 恒定写 `schema: 1`（源清单写的值会被覆盖，不会降级），`plugin-tools build` 按
 `<id>-<version>-<platform>[-<device>].spk` 命名产物：清单声明了 `compat.devices` 时追加列表里的

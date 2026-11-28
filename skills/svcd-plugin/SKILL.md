@@ -320,7 +320,9 @@ await ui.downloadFile(big.id, { filename: 'x.iso' });
 
 **`outputSchema` 只做声明。** `capabilities[].outputSchema` 可选：写了就投影进 MCP `tools/list`，运行期不校验结果（不写 = 未声明，`{}` = 任意）。工具返回结构化 JSON 时才值得声明（模板里的 `stats` / `info` / `date` 就是示例）。
 
-**`icons` 是可选的包图标。** 形状 `{"png"|"ico"|"icns": "<包内路径>"}`，作者自备三种格式（不做转格式/转尺寸）；构建时会先校验文件存在且非空，验包阶段再查魔数与大小。
+**`icons` 是可选的包图标。** 形状 `{"png"|"ico"|"icns"|"svg": "<包内路径>"}`：桌面打包器用 png/ico/icns，网页商店优先 png、没有 png 时用 svg（作者自备，不做转格式/转尺寸）；构建时会先校验文件存在且非空，验包阶段再查魔数与大小。
+
+**商店详情字段是可选的展示声明。** 源清单可以写 `author: {"name", "url"?}`、`homepage`、`detailUrl`（https，商店抓取并渲染的 Markdown 地址）、`license`。`author` 是声明的归属，不是验证过的身份；`publisher` 不写进清单，由签名 key 决定。这些字段随包签名，发布 CI 把它们和图标抽进 `docs/plugins.json`。
 
 **插件是常驻进程。** 没有 oneshot 语义；要"跑一次"，写成常驻 + 一个触发能力，或用 core 服务。
 

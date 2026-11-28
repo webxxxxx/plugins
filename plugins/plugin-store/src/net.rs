@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use svcd_plugin::log_warn;
 
 const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
@@ -737,6 +738,330 @@ fn doh_query(url: &str) -> Result<Vec<SocketAddr>, String> {
     Ok(addresses)
 }
 
+// --- long descriptions ----------------------------------------------------
+//
+// A plugin's `detailUrl` is fetched by this process, not by the browser: the
+// vendor's host is usually cross-origin, and the store must not require CORS
+// from every plugin author. That makes the URL attacker-controlled, so the
+// fetch is its own small, deliberately narrow surface:
+//
+//   * https only, no credentials, no proxy (a proxy would defeat the address
+//     checks below);
+//   * every DNS answer must be a public address; the custom resolver is the
+//     one ureq connects to, so a rebinding second lookup cannot slip through;
+//   * redirects are followed by hand, at most three, each re-validated;
+//   * a response is capped by bytes and time, and an HTML page is refused
+//     rather than rendered as Markdown.
+
+pub(crate) const MAX_DETAIL_BYTES: u64 = 256 * 1024;
+const DETAIL_TTL_SECS: u64 = 60 * 60;
+
+#[derive(Debug, Clone)]
+pub(crate) struct DetailText {
+    pub text: String,
+    pub url: String,
+    pub fetched_at: u64,
+    pub truncated: bool,
+    pub cached: bool,
+    /// A network error while a (possibly stale) cache entry answered. The UI
+    /// shows the text with a warning instead of an empty panel.
+    pub stale_error: Option<String>,
+}
+
+/// Fetch a Markdown detail page, using a one-hour cache and falling back to a
+/// stale cache entry when the network is down.
+pub(crate) fn fetch_detail(url: &str, data_dir: &Path) -> Result<DetailText, String> {
+    parse_https_url(url)?;
+    let cache_path = detail_cache_path(data_dir, url);
+    let cached = read_detail_cache(&cache_path).filter(|cached| cached.url == url);
+    let now = now_secs();
+    if let Some(cached) = &cached {
+        if now.saturating_sub(cached.fetched_at) < DETAIL_TTL_SECS {
+            return Ok(DetailText {
+                text: cached.text.clone(),
+                url: url.to_string(),
+                fetched_at: cached.fetched_at,
+                truncated: false,
+                cached: true,
+                stale_error: None,
+            });
+        }
+    }
+
+    match fetch_https_text(url, MAX_DETAIL_BYTES) {
+        Ok((text, truncated)) => {
+            let fetched_at = now_secs();
+            if let Err(error) = write_detail_cache(
+                &cache_path,
+                &json!({"url": url, "fetched_at": fetched_at, "text": text}),
+            ) {
+                log_warn!("详情缓存写入失败（{url}）: {error}");
+            }
+            Ok(DetailText {
+                text,
+                url: url.to_string(),
+                fetched_at,
+                truncated,
+                cached: false,
+                stale_error: None,
+            })
+        }
+        Err(error) => match cached {
+            Some(cached) => Ok(DetailText {
+                text: cached.text,
+                url: url.to_string(),
+                fetched_at: cached.fetched_at,
+                truncated: false,
+                cached: true,
+                stale_error: Some(error),
+            }),
+            None => Err(error),
+        },
+    }
+}
+
+struct ParsedUrl {
+    #[allow(dead_code)]
+    host: String,
+    #[allow(dead_code)]
+    port: u16,
+}
+
+/// A deliberately small https URL parser. It is not a general URL library; it
+/// only accepts what the fetch below can defend: a host name with optional
+/// numeric port and a path/query. Userinfo, fragments and IPv6 literals are
+/// refused instead of being half-understood.
+fn parse_https_url(url: &str) -> Result<ParsedUrl, String> {
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| format!("只允许 https 详情地址: {url}"))?;
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let path = if tail.starts_with('?') {
+        format!("/{tail}")
+    } else if tail.is_empty() {
+        "/".into()
+    } else {
+        tail.to_string()
+    };
+    if authority.is_empty() || authority.contains('@') {
+        return Err(format!("详情地址没有可用的主机: {url}"));
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port))
+            if !port.is_empty() && port.chars().all(|character| character.is_ascii_digit()) =>
+        {
+            let port: u16 = port
+                .parse()
+                .map_err(|_| format!("详情地址端口不合法: {url}"))?;
+            (host.to_string(), port)
+        }
+        _ => (authority.to_string(), 443),
+    };
+    if host.is_empty()
+        || host.starts_with('[')
+        || host.contains(':')
+        || !host
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '.'))
+    {
+        return Err(format!("详情地址主机不合法: {url}"));
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return Err("详情地址不能指向 localhost".into());
+    }
+    if port == 0 {
+        return Err(format!("详情地址端口不合法: {url}"));
+    }
+    if path.contains(['\r', '\n', ' ']) {
+        return Err(format!("详情地址路径不合法: {url}"));
+    }
+    Ok(ParsedUrl { host, port })
+}
+
+fn public_resolver(netloc: &str) -> std::io::Result<Vec<SocketAddr>> {
+    let addresses: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
+    if addresses.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("{netloc} 没有解析到地址"),
+        ));
+    }
+    for address in &addresses {
+        if !is_public_address(address.ip()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{netloc} 解析到非公网地址 {}", address.ip()),
+            ));
+        }
+    }
+    Ok(addresses)
+}
+
+/// Public means "not this machine, this LAN, or a link-local/cloud metadata
+/// address". Documentation ranges are public for this purpose: they cannot
+/// reach a service.
+fn is_public_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(address) => {
+            let octets = address.octets();
+            !(address.is_private()
+                || address.is_loopback()
+                || address.is_link_local()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || address.is_broadcast()
+                || octets[0] == 0
+                || (octets[0] == 100 && (64..128).contains(&octets[1]))
+                || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+                || (octets[0] == 198 && (18..20).contains(&octets[1]))
+                || octets[0] >= 240)
+        }
+        IpAddr::V6(address) => {
+            if let Some(mapped) = address.to_ipv4_mapped() {
+                return is_public_address(IpAddr::V4(mapped));
+            }
+            let segments = address.segments();
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || (segments[0] & 0xfe00) == 0xfc00
+                || (segments[0] & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+fn fetch_https_text(url: &str, max_bytes: u64) -> Result<(String, bool), String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(10))
+        .timeout_write(Duration::from_secs(10))
+        // Redirects are a URL the attacker controls too: follow them by hand
+        // so each hop goes through the same checks.
+        .redirects(0)
+        .user_agent(USER_AGENT)
+        .resolver(|netloc: &str| public_resolver(netloc))
+        .build();
+
+    let mut current = url.to_string();
+    for _ in 0..=3 {
+        parse_https_url(&current)?;
+        let response = match agent
+            .get(&current)
+            .set("Accept", "text/plain, text/markdown;q=0.9, */*;q=0.1")
+            .set("Cache-Control", "no-cache")
+            .call()
+        {
+            Ok(response) => response,
+            Err(ureq::Error::Status(code, _)) => {
+                return Err(format!("详情地址返回 HTTP {code}: {current}"))
+            }
+            Err(ureq::Error::Transport(error)) => {
+                return Err(format!("取详情失败（{current}）: {error}"))
+            }
+        };
+        let status = response.status();
+        if (300..400).contains(&status) {
+            let location = response
+                .header("Location")
+                .ok_or_else(|| format!("重定向没有 Location: {current}"))?;
+            current = join_url(&current, location)?;
+            continue;
+        }
+        if status != 200 {
+            return Err(format!("详情地址返回 HTTP {status}: {current}"));
+        }
+        if let Some(kind) = response.header("Content-Type") {
+            let kind = kind
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            if kind == "text/html" || kind == "application/xhtml+xml" {
+                return Err(format!(
+                    "详情地址返回了 HTML 页面，只接受 Markdown/纯文本: {current}"
+                ));
+            }
+        }
+        return read_capped(response.into_reader(), max_bytes)
+            .map_err(|error| format!("读取详情失败（{current}）: {error}"));
+    }
+    Err("详情地址重定向超过 3 次".into())
+}
+
+fn join_url(base: &str, location: &str) -> Result<String, String> {
+    let location = location.trim();
+    if location.starts_with("https://") {
+        return Ok(location.to_string());
+    }
+    if location.starts_with("http://") {
+        return Err(format!("重定向到不安全的 http 地址: {location}"));
+    }
+    let scheme = "https://";
+    let rest = base.strip_prefix(scheme).unwrap_or(base);
+    let authority = rest.split('/').next().unwrap_or_default();
+    if location.starts_with("//") {
+        return Ok(format!("{scheme}{}", &location[2..]));
+    }
+    if location.starts_with('/') {
+        return Ok(format!("{scheme}{authority}{location}"));
+    }
+    let directory = base
+        .rsplit_once('/')
+        .map(|(prefix, _)| prefix)
+        .unwrap_or(base);
+    Ok(format!("{directory}/{location}"))
+}
+
+fn read_capped(reader: impl Read, max_bytes: u64) -> std::io::Result<(String, bool)> {
+    let mut reader = reader.take(max_bytes + 1);
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    let truncated = bytes.len() as u64 > max_bytes;
+    if truncated {
+        bytes.truncate(max_bytes as usize);
+    }
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
+}
+
+struct CachedDetail {
+    url: String,
+    fetched_at: u64,
+    text: String,
+}
+
+fn detail_cache_path(data_dir: &Path, url: &str) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut hasher);
+    data_dir
+        .join("details")
+        .join(format!("{:016x}.json", hasher.finish()))
+}
+
+fn read_detail_cache(path: &Path) -> Option<CachedDetail> {
+    let value: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    Some(CachedDetail {
+        url: value.get("url")?.as_str()?.to_string(),
+        fetched_at: value.get("fetched_at")?.as_u64()?,
+        text: value.get("text")?.as_str()?.to_string(),
+    })
+}
+
+fn write_detail_cache(path: &Path, value: &Value) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    let text = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, text).map_err(|error| format!("{}: {error}", temporary.display()))?;
+    #[cfg(windows)]
+    let _ = fs::remove_file(path);
+    fs::rename(&temporary, path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1085,5 +1410,150 @@ mod tests {
         assert!(error.contains(dir.to_string_lossy().as_ref()), "{error}");
         assert!(error.contains("5000"), "{error}");
         server.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-detail-{tag}-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn public_addresses_are_separated_from_lan_and_metadata_ones() {
+        for ip in ["8.8.8.8", "1.1.1.1", "203.0.113.10", "2001:4860:4860::8888"] {
+            assert!(
+                is_public_address(ip.parse().unwrap()),
+                "{ip} should be public"
+            );
+        }
+        for ip in [
+            "0.0.0.0",
+            "10.1.2.3",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.168.1.1",
+            "198.18.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fc00::1",
+            "fe80::1",
+            "ff02::1",
+        ] {
+            assert!(
+                !is_public_address(ip.parse().unwrap()),
+                "{ip} should be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn the_detail_url_parser_is_narrow_on_purpose() {
+        assert!(parse_https_url("https://example.com/readme.md?x=1#part").is_ok());
+        assert!(parse_https_url("https://example.com:8443/a").is_ok());
+        for url in [
+            "http://example.com/a",
+            "https://user@example.com/a",
+            "https://localhost/a",
+            "https://[::1]/a",
+            "https://example.com:0/a",
+            "https:///a",
+            "https://example.com/a b",
+            "javascript:alert(1)",
+        ] {
+            assert!(parse_https_url(url).is_err(), "{url} should be refused");
+        }
+    }
+
+    #[test]
+    fn redirects_are_resolved_without_letting_http_back_in() {
+        let base = "https://example.com/docs/readme.md";
+        assert_eq!(
+            join_url(base, "/other.md").unwrap(),
+            "https://example.com/other.md"
+        );
+        assert_eq!(
+            join_url(base, "//cdn.example.com/x.md").unwrap(),
+            "https://cdn.example.com/x.md"
+        );
+        assert_eq!(
+            join_url(base, "next.md").unwrap(),
+            "https://example.com/docs/next.md"
+        );
+        assert_eq!(
+            join_url(base, "https://other.example.com/x").unwrap(),
+            "https://other.example.com/x"
+        );
+        assert!(join_url(base, "http://example.com/x").is_err());
+    }
+
+    #[test]
+    fn a_capped_read_reports_truncation() {
+        let (text, truncated) = read_capped(std::io::Cursor::new(b"abcdef"), 3).unwrap();
+        assert_eq!(text, "abc");
+        assert!(truncated);
+        let (text, truncated) = read_capped(std::io::Cursor::new(b"abc"), 3).unwrap();
+        assert_eq!(text, "abc");
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn a_fresh_cache_answers_without_a_request() {
+        let dir = temp_dir("fresh");
+        let url = "https://example.invalid/readme.md";
+        let cache = detail_cache_path(&dir, url);
+        write_detail_cache(
+            &cache,
+            &json!({"url": url, "fetched_at": now_secs(), "text": "# cached"}),
+        )
+        .unwrap();
+
+        let detail = fetch_detail(url, &dir).unwrap();
+        assert!(detail.cached);
+        assert_eq!(detail.text, "# cached");
+        assert!(detail.stale_error.is_none());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stale_cache_is_better_than_an_empty_panel() {
+        let dir = temp_dir("stale");
+        // A private address is refused by the resolver, so the fetch fails
+        // before a connection; the old text still answers.
+        let url = "https://127.0.0.1:9/readme.md";
+        let cache = detail_cache_path(&dir, url);
+        write_detail_cache(
+            &cache,
+            &json!({"url": url, "fetched_at": 0, "text": "# old"}),
+        )
+        .unwrap();
+
+        let detail = fetch_detail(url, &dir).unwrap();
+        assert!(detail.cached);
+        assert_eq!(detail.text, "# old");
+        assert!(detail.stale_error.is_some());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plain_http_detail_urls_are_refused_before_the_cache() {
+        let dir = temp_dir("scheme");
+        let error = fetch_detail("http://example.com/readme.md", &dir).unwrap_err();
+        assert!(error.contains("https"), "{error}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

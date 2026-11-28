@@ -39,6 +39,20 @@ const REFRESH_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
 /// The GitHub REST API is deliberately not a source: it is the same network as
 /// raw (so it does not add reachability), it caps unauthenticated callers at 60
 /// requests an hour per IP, and the Markdown file is generated from it anyway.
+/// The enriched catalog first: display name, summary, author, publisher,
+/// detail URL and icon. It is generated next to the Markdown table and has the
+/// same rows, so a store that cannot reach it falls back to the old view rather
+/// than to an empty page.
+const CATALOG_JSON_URLS: &[&str] = &[
+    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json",
+    "https://raw.githack.com/webxxxxx/plugins/main/docs/plugins.json",
+    "https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/plugins.json",
+    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.json",
+    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.json",
+    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.json",
+    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/plugins.json",
+];
+
 const CATALOG_URLS: &[&str] = &[
     "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.md",
     "https://raw.githack.com/webxxxxx/plugins/main/docs/plugins.md",
@@ -72,13 +86,18 @@ impl Source {
 /// answer is fresh enough to replace what is already in hand.
 fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
     let github = || {
-        CATALOG_URLS
+        let mut sources: Vec<Source> = CATALOG_JSON_URLS
             .iter()
             .map(|url| Source {
                 url: (*url).to_string(),
-                format: catalog::Format::Markdown,
+                format: catalog::Format::Json,
             })
-            .collect::<Vec<_>>()
+            .collect();
+        sources.extend(CATALOG_URLS.iter().map(|url| Source {
+            url: (*url).to_string(),
+            format: catalog::Format::Markdown,
+        }));
+        sources
     };
     let qiniu = || {
         settings
@@ -104,11 +123,11 @@ fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
 }
 
 /// The cache shape the configured source writes.
-fn cache_format(source: settings::CatalogSource) -> catalog::Format {
-    match source {
-        settings::CatalogSource::Github => catalog::Format::Markdown,
-        settings::CatalogSource::Qiniu => catalog::Format::Json,
-    }
+fn cache_format(_source: settings::CatalogSource) -> catalog::Format {
+    // Both configured sources now produce JSON: the repository catalog and the
+    // Qiniu index share the `packages[]` shape. The Markdown table remains a
+    // fallback cache written only when JSON was unreachable.
+    catalog::Format::Json
 }
 
 fn other_format(format: catalog::Format) -> catalog::Format {
@@ -173,6 +192,7 @@ struct PluginStore {
 impl Plugin for PluginStore {
     const CAPABILITIES: &'static [&'static str] = &[
         "list",
+        "detail",
         "install",
         "install_status",
         "install_cancel",
@@ -185,6 +205,7 @@ impl Plugin for PluginStore {
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
             "list" => self.list(arguments),
+            "detail" => self.detail(arguments),
             "install" => self.start_install(arguments),
             "install_status" => self.install_status(),
             "install_cancel" => self.cancel_install(),
@@ -270,7 +291,7 @@ impl PluginStore {
                     "variants": row
                         .variants
                         .iter()
-                        .map(|entry| entry_json(entry, &self.download_dir))
+                        .map(|entry| entry_json(entry, &self.download_dir, state.source_url.as_deref()))
                         .collect::<Vec<Value>>(),
                 })
             })
@@ -299,6 +320,63 @@ impl PluginStore {
             "job": state.job.as_ref().map(job_json),
         });
         ToolOutcome::text(body.to_string())
+    }
+
+    /// Fetch the long description for one catalog variant.
+    ///
+    /// The URL comes from the catalog entry, never from the caller: the store
+    /// page must not be able to turn this tool into a general-purpose fetcher.
+    fn detail(&self, arguments: &Value) -> ToolOutcome {
+        let (name, version, platform) = match (
+            required(arguments, "name"),
+            required(arguments, "version"),
+            required(arguments, "platform"),
+        ) {
+            (Ok(name), Ok(version), Ok(platform)) => (name, version, platform),
+            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                return ToolOutcome::error(error)
+            }
+        };
+        let device = arguments
+            .get("device")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let entry = {
+            let state = match self.state.lock() {
+                Ok(state) => state,
+                Err(_) => return ToolOutcome::error("状态锁不可用"),
+            };
+            state
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.name == name
+                        && entry.version == version
+                        && entry.platform == platform
+                        && entry.device.as_deref().unwrap_or("") == device
+                })
+                .cloned()
+        };
+        let Some(entry) = entry else {
+            return ToolOutcome::error("目录里找不到这个包，请先刷新列表");
+        };
+        let Some(url) = entry.meta.detail_url.clone() else {
+            return ToolOutcome::error("这个插件没有提供详细说明");
+        };
+        match net::fetch_detail(&url, &self.data_dir) {
+            Ok(detail) => ToolOutcome::text(
+                json!({
+                    "url": detail.url,
+                    "markdown": detail.text,
+                    "fetched_at": detail.fetched_at,
+                    "truncated": detail.truncated,
+                    "cached": detail.cached,
+                    "warning": detail.stale_error,
+                })
+                .to_string(),
+            ),
+            Err(error) => ToolOutcome::error(format!("取详细说明失败：{error}")),
+        }
     }
 
     fn start_install(&self, arguments: &Value) -> ToolOutcome {
@@ -793,15 +871,43 @@ fn installed_plugin_root(exe: &Path) -> Option<PathBuf> {
     version.parent().map(Path::to_path_buf)
 }
 
-fn entry_json(entry: &catalog::Entry, download_dir: &Path) -> Value {
+fn entry_json(entry: &catalog::Entry, download_dir: &Path, base: Option<&str>) -> Value {
     let file = package_file(entry);
     let cached = download_dir
         .join(&file)
         .metadata()
         .map(|metadata| metadata.is_file() && metadata.len() > 0)
         .unwrap_or(false);
+    let author = entry
+        .meta
+        .author
+        .as_ref()
+        .map(|author| json!({ "name": author.name, "url": author.url }));
+    let publisher = entry.meta.publisher.as_ref().map(|publisher| {
+        json!({
+            "vendorId": publisher.vendor_id,
+            "name": publisher.name,
+            "url": publisher.url,
+            "keyId": publisher.key_id,
+        })
+    });
+    let icon_url = entry
+        .meta
+        .icon
+        .as_deref()
+        .and_then(|icon| resolve_icon(base, icon));
     json!({
         "name": entry.name,
+        "id": entry.meta.id,
+        "display_name": entry.meta.display_name,
+        "summary": entry.meta.summary,
+        "author": author,
+        "publisher": publisher,
+        "homepage": entry.meta.homepage,
+        "detail_url": entry.meta.detail_url,
+        "license": entry.meta.license,
+        "has_ui": entry.meta.has_ui,
+        "icon_url": icon_url,
         "version": entry.version,
         "platform": entry.platform,
         "size": entry.size,
@@ -811,6 +917,21 @@ fn entry_json(entry: &catalog::Entry, download_dir: &Path) -> Value {
         "file": file,
         "cached": cached,
     })
+}
+
+/// Turn a catalog-relative icon path into a URL against the catalog that
+/// produced it. The catalog is cached as text, so the base URL is stored beside
+/// it; an absolute icon URL passes through unchanged.
+fn resolve_icon(base: Option<&str>, icon: &str) -> Option<String> {
+    if icon.starts_with("https://") {
+        return Some(icon.to_string());
+    }
+    let base = base?;
+    let prefix = base
+        .rsplit_once('/')
+        .map(|(prefix, _)| prefix)
+        .unwrap_or(base);
+    Some(format!("{prefix}/{icon}"))
 }
 
 fn job_json(job: &Job) -> Value {
@@ -1137,10 +1258,18 @@ fn cached_state(data_dir: &Path, format: catalog::Format, require_https: bool) -
                 .and_then(|metadata| metadata.modified())
                 .ok()
                 .and_then(system_secs);
+            // Icon paths are relative to the catalog. The URL that produced
+            // the cached text is what resolves them; without it the list still
+            // works, it just has no icons.
+            let source_url =
+                fs::read_to_string(data_dir.join(format!("catalog.{}.url", format.extension())))
+                    .ok()
+                    .map(|url| url.trim().to_string())
+                    .filter(|url| url.starts_with("http"));
             Some(State {
                 entries,
                 source: "cache".into(),
-                source_url: None,
+                source_url,
                 fetched_at,
                 last_error: None,
                 refreshing: false,
@@ -1229,7 +1358,7 @@ fn do_refresh(
                 log_warn!("{error}");
                 return Err(error);
             }
-            if let Err(error) = write_cache(data_dir, &text, format) {
+            if let Err(error) = write_cache(data_dir, &text, format, &url) {
                 log_warn!("写入 catalog 缓存失败: {error}");
             }
             let count = entries.len();
@@ -1269,7 +1398,10 @@ struct Fetched {
     format: catalog::Format,
 }
 
-fn fetch_catalog(current: &[catalog::Entry], settings: &settings::Settings) -> Result<Fetched, String> {
+fn fetch_catalog(
+    current: &[catalog::Entry],
+    settings: &settings::Settings,
+) -> Result<Fetched, String> {
     fetch_from(current, &catalog_sources(settings))
 }
 
@@ -1307,7 +1439,12 @@ fn fetch_from(current: &[catalog::Entry], sources: &[Source]) -> Result<Fetched,
     Err(errors.join("；"))
 }
 
-fn write_cache(data_dir: &Path, text: &str, format: catalog::Format) -> Result<(), String> {
+fn write_cache(
+    data_dir: &Path,
+    text: &str,
+    format: catalog::Format,
+    url: &str,
+) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|error| format!("{}: {error}", data_dir.display()))?;
     let name = format!("catalog.{}", format.extension());
     let temporary = data_dir.join(format!("{name}.tmp"));
@@ -1315,7 +1452,17 @@ fn write_cache(data_dir: &Path, text: &str, format: catalog::Format) -> Result<(
     fs::write(&temporary, text).map_err(|error| format!("{}: {error}", temporary.display()))?;
     #[cfg(windows)]
     let _ = fs::remove_file(&target);
-    fs::rename(&temporary, &target).map_err(|error| format!("{}: {error}", target.display()))
+    fs::rename(&temporary, &target).map_err(|error| format!("{}: {error}", target.display()))?;
+    // Stored beside the text: the next start resolves relative icon paths
+    // against the catalog that answered, not against a hard-coded host.
+    let url_target = data_dir.join(format!("{name}.url"));
+    let url_temporary = data_dir.join(format!("{name}.url.tmp"));
+    fs::write(&url_temporary, url)
+        .map_err(|error| format!("{}: {error}", url_temporary.display()))?;
+    #[cfg(windows)]
+    let _ = fs::remove_file(&url_target);
+    fs::rename(&url_temporary, &url_target)
+        .map_err(|error| format!("{}: {error}", url_target.display()))
 }
 
 fn now_secs() -> u64 {
@@ -1379,10 +1526,9 @@ fn main() -> Exit {
     // Settings first: they decide which cache shape to read and which source
     // the refresher asks. The host's `config` sits in the plugin directory, not
     // in `data/`; `SVCD_CONFIG` is only exported to config-check runs.
-    let config = context
-        .config_path()
-        .map(PathBuf::from)
-        .or_else(|| plugin_root(exe.as_deref(), plugin_dir.as_deref(), OWN_ID).map(|root| root.join("config")));
+    let config = context.config_path().map(PathBuf::from).or_else(|| {
+        plugin_root(exe.as_deref(), plugin_dir.as_deref(), OWN_ID).map(|root| root.join("config"))
+    });
     let settings = settings::Settings::load(config.as_deref(), &data_dir);
     let state = Arc::new(Mutex::new(initial_state(&data_dir, &settings)));
     log_info!(
@@ -1445,12 +1591,22 @@ mod tests {
 
     #[test]
     fn the_configured_source_comes_first_and_the_other_stays_a_fallback() {
-        // github only: every URL is a Markdown mirror, and nothing else.
+        // github only: the enriched JSON chain first, the Markdown table behind
+        // it as the back-compat fallback.
         let urls = catalog_sources(&settings::Settings::default());
-        assert_eq!(urls.len(), CATALOG_URLS.len());
-        assert!(urls
-            .iter()
-            .all(|source| source.format == catalog::Format::Markdown));
+        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len());
+        assert_eq!(urls[0].format, catalog::Format::Json);
+        assert_eq!(
+            urls[CATALOG_JSON_URLS.len() - 1].format,
+            catalog::Format::Json
+        );
+        assert_eq!(
+            urls[CATALOG_JSON_URLS.len()].format,
+            catalog::Format::Markdown
+        );
+        assert!(urls.iter().all(
+            |source| source.url.ends_with(".json") == (source.format == catalog::Format::Json)
+        ));
 
         // qiniu chosen: index.json first, GitHub behind it.
         let qiniu = settings::Settings {
@@ -1461,8 +1617,8 @@ mod tests {
         let urls = catalog_sources(&qiniu);
         assert_eq!(urls[0].url, "https://dl.example.com/index.json");
         assert_eq!(urls[0].format, catalog::Format::Json);
-        assert_eq!(urls[1].format, catalog::Format::Markdown);
-        assert_eq!(urls.len(), CATALOG_URLS.len() + 1);
+        assert_eq!(urls[1].format, catalog::Format::Json);
+        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 1);
 
         // qiniu chosen but not configured: GitHub only, no empty first entry.
         let broken = settings::Settings {
@@ -1470,8 +1626,8 @@ mod tests {
             ..settings::Settings::default()
         };
         let urls = catalog_sources(&broken);
-        assert_eq!(urls.len(), CATALOG_URLS.len());
-        assert_eq!(urls[0].format, catalog::Format::Markdown);
+        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len());
+        assert_eq!(urls[0].format, catalog::Format::Json);
 
         // github chosen with a base: the mirror is still worth a try when raw
         // is blocked, so it goes last.
@@ -1480,7 +1636,7 @@ mod tests {
             ..settings::Settings::default()
         };
         let urls = catalog_sources(&both);
-        assert_eq!(urls[0].format, catalog::Format::Markdown);
+        assert_eq!(urls[0].format, catalog::Format::Json);
         assert_eq!(
             urls.last().map(|source| source.url.as_str()),
             Some("https://dl.example.com/index.json")
@@ -1609,7 +1765,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_the_source_prefers_its_own_cache_but_keeps_the_other() {
+    fn the_json_cache_is_preferred_and_the_markdown_cache_is_a_fallback() {
         let dir = std::env::temp_dir().join(format!(
             "plugin-store-cache-{}-{}",
             std::process::id(),
@@ -1618,28 +1774,76 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("catalog.json"),
-            r#"{"schema":1,"packages":[{"plugin":"from-qiniu","version":"2.0.0",
+            r#"{"schema":1,"packages":[{"plugin":"from-json","version":"2.0.0",
                 "platform":"x86_64-unknown-linux-gnu","size":1024,
-                "url":"https://dl.example.com/from-qiniu-2.0.0-x86_64-unknown-linux-gnu.spk"}]}"#,
+                "url":"https://dl.example.com/from-json-2.0.0-x86_64-unknown-linux-gnu.spk"}]}"#,
         )
         .unwrap();
         fs::write(
             dir.join("catalog.md"),
-            "| 插件 | 版本 | 平台 | 大小 | 下载地址 |\n| --- | --- | --- | ---: | --- |\n| from-github | 1.0.0 | x86_64-unknown-linux-gnu | 1.0 KiB | [a](https://github.com/o/r/releases/download/v1/from-github-1.0.0-x86_64-unknown-linux-gnu.spk) |\n",
+            "| 插件 | 版本 | 平台 | 大小 | 下载地址 |\n| --- | --- | --- | ---: | --- |\n| from-markdown | 1.0.0 | x86_64-unknown-linux-gnu | 1.0 KiB | [a](https://github.com/o/r/releases/download/v1/from-markdown-1.0.0-x86_64-unknown-linux-gnu.spk) |\n",
         )
         .unwrap();
 
-        let qiniu = settings::Settings {
-            catalog_source: settings::CatalogSource::Qiniu,
-            ..settings::Settings::default()
-        };
-        let state = initial_state(&dir, &qiniu);
-        assert_eq!(state.source, "cache");
-        assert_eq!(state.entries[0].name, "from-qiniu");
+        // Both sources now produce JSON; the JSON cache is what starts the page.
+        for settings in [
+            settings::Settings::default(),
+            settings::Settings {
+                catalog_source: settings::CatalogSource::Qiniu,
+                ..settings::Settings::default()
+            },
+        ] {
+            let state = initial_state(&dir, &settings);
+            assert_eq!(state.source, "cache");
+            assert_eq!(state.entries[0].name, "from-json");
+        }
 
-        let github = settings::Settings::default();
-        let state = initial_state(&dir, &github);
-        assert_eq!(state.entries[0].name, "from-github");
+        // A store that has only the old Markdown cache must keep working.
+        fs::remove_file(dir.join("catalog.json")).unwrap();
+        let state = initial_state(&dir, &settings::Settings::default());
+        assert_eq!(state.entries[0].name, "from-markdown");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_cache_keeps_the_catalog_url_so_relative_icons_resolve() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-icon-cache-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("catalog.json"),
+            r#"{"schema":1,"packages":[{"plugin":"demo","version":"1.0.0",
+                "platform":"x86_64-unknown-linux-gnu","size":1024,
+                "icon":"icons/demo-abc.png",
+                "url":"https://example.com/demo-1.0.0-x86_64-unknown-linux-gnu.spk"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("catalog.json.url"),
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json",
+        )
+        .unwrap();
+
+        let state = initial_state(&dir, &settings::Settings::default());
+        assert_eq!(
+            state.source_url.as_deref(),
+            Some("https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json")
+        );
+        let entry = &state.entries[0];
+        assert_eq!(
+            resolve_icon(
+                state.source_url.as_deref(),
+                entry.meta.icon.as_deref().unwrap()
+            ),
+            Some(
+                "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/icons/demo-abc.png"
+                    .to_string()
+            )
+        );
 
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -1699,6 +1903,7 @@ mod tests {
             size_bytes: 2_936_013,
             url: "https://github.com/webxxxxx/plugins/releases/download/v1/sshd-1.0.0-x86_64-unknown-linux-gnu-sr6110.spk".into(),
             device: Some("sr6110".into()),
+            meta: Default::default(),
         };
         assert_eq!(
             package_file(&entry),
@@ -1878,6 +2083,7 @@ mod tests {
                 size_bytes: body.len() as u64,
                 url: format!("http://{address}/package.spk"),
                 device: None,
+                meta: Default::default(),
             }];
         }
 
@@ -1964,6 +2170,7 @@ mod tests {
             size_bytes: 15,
             url: "https://example.com/x.spk".into(),
             device: None,
+            meta: Default::default(),
         }
     }
 
@@ -2068,6 +2275,7 @@ mod tests {
                 size_bytes: 1_873_408,
                 url: "https://example.test/plugin-store-0.1.9.spk".into(),
                 device: None,
+                meta: Default::default(),
             }];
         }
 
@@ -2078,6 +2286,110 @@ mod tests {
                 assert_eq!(body["total"], 1);
             }
             _ => panic!("expected a text result"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_exposes_display_fields_and_resolves_the_icon_against_the_catalog() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-list-meta-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = store_with(&dir, job("done"));
+        {
+            let mut state = store.state.lock().unwrap();
+            state.job = None;
+            state.source_url = Some(
+                "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json".into(),
+            );
+            state.entries = vec![catalog::Entry {
+                name: "demo".into(),
+                version: "1.0.0".into(),
+                platform: "x86_64-unknown-linux-gnu".into(),
+                size: "1.0 MiB".into(),
+                size_bytes: 1024 * 1024,
+                url: "https://example.test/demo-1.0.0.spk".into(),
+                device: None,
+                meta: catalog::Meta {
+                    id: Some("demo".into()),
+                    display_name: Some("演示".into()),
+                    summary: Some("一句话简介".into()),
+                    author: Some(catalog::Author {
+                        name: "张三".into(),
+                        url: Some("https://example.com/zhang".into()),
+                    }),
+                    publisher: Some(catalog::Publisher {
+                        vendor_id: Some("acme".into()),
+                        name: "Acme".into(),
+                        url: Some("https://acme.example".into()),
+                        key_id: Some("acme-2026".into()),
+                    }),
+                    homepage: Some("https://example.com/demo".into()),
+                    detail_url: Some("https://example.com/demo/README.md".into()),
+                    license: Some("MIT".into()),
+                    has_ui: Some(true),
+                    icon: Some("icons/demo-abc.png".into()),
+                },
+            }];
+        }
+
+        match store.list(&json!({ "scope": "all", "platform": "x86_64-unknown-linux-gnu" })) {
+            ToolOutcome::Text(text) => {
+                let body: Value = serde_json::from_str(&text).expect("list returns JSON");
+                let variant = &body["items"][0]["variants"][0];
+                assert_eq!(variant["display_name"], "演示");
+                assert_eq!(variant["summary"], "一句话简介");
+                assert_eq!(
+                    variant["icon_url"],
+                    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/icons/demo-abc.png"
+                );
+                assert_eq!(variant["author"]["name"], "张三");
+                assert_eq!(variant["publisher"]["vendorId"], "acme");
+                assert_eq!(variant["publisher"]["keyId"], "acme-2026");
+                assert_eq!(variant["detail_url"], "https://example.com/demo/README.md");
+                assert_eq!(variant["license"], "MIT");
+                assert_eq!(variant["has_ui"], true);
+            }
+            _ => panic!("expected a text result"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detail_without_a_catalog_url_is_a_clear_error() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-detail-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = store_with(&dir, job("done"));
+        {
+            let mut state = store.state.lock().unwrap();
+            state.job = None;
+            state.entries = vec![catalog::Entry {
+                name: "demo".into(),
+                version: "1.0.0".into(),
+                platform: "x86_64-unknown-linux-gnu".into(),
+                size: "1.0 MiB".into(),
+                size_bytes: 1024,
+                url: "https://example.test/demo-1.0.0.spk".into(),
+                device: None,
+                meta: Default::default(),
+            }];
+        }
+        match store.detail(&json!({
+            "name": "demo",
+            "version": "1.0.0",
+            "platform": "x86_64-unknown-linux-gnu"
+        })) {
+            ToolOutcome::Error(error) => {
+                assert!(error.contains("没有提供详细说明"), "{error}")
+            }
+            _ => panic!("expected an error"),
         }
         let _ = fs::remove_dir_all(&dir);
     }
