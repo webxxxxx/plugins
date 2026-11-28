@@ -114,14 +114,20 @@ plugin editconfig plugin-store --reset           # 回到模板
 ```json
 {
   "catalog_source": "github",
+  "gitee_base": "https://gitee.com/webxxxxx/plugins",
   "qiniu_base": "",
   "github_token": "github_pat_…",
   "release_cache_minutes": 15
 }
 ```
 
-- `catalog_source`：`github` 或 `qiniu`，决定先问哪一份列表，默认 `github`。另一个来源不会消失，
-  只排在后面兜底。
+- `catalog_source`：`github`、`gitee` 或 `qiniu`，决定先问哪一份列表，默认 `github`。另一个来源不会消失，
+  只排在后面兜底。`gitee` 读 Gitee 镜像里的 `docs/plugins.json`，并把目录里的 GitHub 详情/主页/
+  作者链接改写成 Gitee 地址——网络里 GitHub 全不通时，列表和详情都还能用。
+- `gitee_base`：Gitee 仓库地址，默认 `https://gitee.com/webxxxxx/plugins`；必须是
+  `https://gitee.com/<owner>/<repo>`（只写账号页不够，后面要拼 `/raw/main/...`）。
+  **包下载地址仍取目录里的 `url` 字段**；当前 Gitee 镜像只同步代码和 `docs/`，没有 release
+  附件，所以 Gitee 源解决的是列表/图标/详情，下载仍走 GitHub 或你自己的代理。
 - `qiniu_base`：七牛空间的公开域名，例如 `https://dl.example.com`（`http` 和 `https` 都行，
   末尾斜杠可有可无，粘 `…/index.json` 也认）。只有配了它，七牛来源才存在；配了 `qiniu_base`
   却仍留 `catalog_source: "github"`，七牛就只是 GitHub 全都不通时的最后一条路。
@@ -136,9 +142,18 @@ plugin editconfig plugin-store --reset           # 回到模板
 优先级：配置文件 > `GITHUB_TOKEN` > `GH_TOKEN` > `<插件目录>/data/github-token`。配置文件给服务
 安装用，环境变量留给临时调试。配置解析失败只记一条警告，插件仍按默认值继续跑。
 
-两个来源各写各的缓存：`catalog.md` 存 GitHub 那份表，`catalog.json` 存七牛那份索引；启动时优先读
-配置所选来源的缓存，读不到再读另一份。所以切换来源不会让页面先空一次，也不会把两种格式喂给同一个
-解析器。`list` 结果里的 `catalog_source` 回显当前选择，`source_url` 回显这份列表实际来自哪个地址。
+所有 JSON 来源共用 `catalog.json` 缓存，Markdown 兜底写 `catalog.md`；启动时优先读配置所选来源的
+缓存，读不到再读另一份。所以切换来源不会让页面先空一次，也不会把两种格式喂给同一个解析器。
+`list` 结果里的 `catalog_source` 回显当前选择，`source_url` 回显这份列表实际来自哪个地址。
+
+切到 Gitee 的一步操作：
+
+```bash
+plugin editconfig plugin-store --print > cfg.json
+# 编辑 cfg.json：catalog_source=gitee；需要换镜像时再改 gitee_base
+plugin editconfig plugin-store --file cfg.json
+plugin restart plugin-store
+```
 
 切到七牛的一步操作（改完 `plugin restart plugin-store`）：
 

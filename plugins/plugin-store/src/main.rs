@@ -78,7 +78,7 @@ impl Source {
     }
 }
 
-/// The configured source first, the other one as a safety net.
+/// The configured source first, every other one as a safety net.
 ///
 /// `catalog_source` sets priority, not exclusivity: a typo in `qiniu_base` or a
 /// network where GitHub is unreachable must degrade the store to the other
@@ -99,6 +99,19 @@ fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
         }));
         sources
     };
+    let gitee = || {
+        let base = settings.gitee_base.trim_end_matches('/');
+        vec![
+            Source {
+                url: format!("{base}/raw/main/docs/plugins.json"),
+                format: catalog::Format::Json,
+            },
+            Source {
+                url: format!("{base}/raw/main/docs/plugins.md"),
+                format: catalog::Format::Markdown,
+            },
+        ]
+    };
     let qiniu = || {
         settings
             .qiniu_base
@@ -113,19 +126,30 @@ fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
     };
     let mut sources = match settings.catalog_source {
         settings::CatalogSource::Github => github(),
+        settings::CatalogSource::Gitee => gitee(),
         settings::CatalogSource::Qiniu => qiniu(),
     };
-    sources.extend(match settings.catalog_source {
-        settings::CatalogSource::Github => qiniu(),
-        settings::CatalogSource::Qiniu => github(),
-    });
+    match settings.catalog_source {
+        settings::CatalogSource::Github => {
+            sources.extend(gitee());
+            sources.extend(qiniu());
+        }
+        settings::CatalogSource::Gitee => {
+            sources.extend(github());
+            sources.extend(qiniu());
+        }
+        settings::CatalogSource::Qiniu => {
+            sources.extend(github());
+            sources.extend(gitee());
+        }
+    }
     sources
 }
 
 /// The cache shape the configured source writes.
 fn cache_format(_source: settings::CatalogSource) -> catalog::Format {
-    // Both configured sources now produce JSON: the repository catalog and the
-    // Qiniu index share the `packages[]` shape. The Markdown table remains a
+    // All configured sources now produce JSON: GitHub, Gitee and the Qiniu
+    // index share the `packages[]` shape. The Markdown table remains a
     // fallback cache written only when JSON was unreachable.
     catalog::Format::Json
 }
@@ -291,7 +315,14 @@ impl PluginStore {
                     "variants": row
                         .variants
                         .iter()
-                        .map(|entry| entry_json(entry, &self.download_dir, state.source_url.as_deref()))
+                        .map(|entry| {
+                            entry_json(
+                                entry,
+                                &self.download_dir,
+                                state.source_url.as_deref(),
+                                &self.settings,
+                            )
+                        })
                         .collect::<Vec<Value>>(),
                 })
             })
@@ -363,6 +394,7 @@ impl PluginStore {
         let Some(url) = entry.meta.detail_url.clone() else {
             return ToolOutcome::error("这个插件没有提供详细说明");
         };
+        let url = self.settings.display_url(&url);
         match net::fetch_detail(&url, &self.data_dir) {
             Ok(detail) => ToolOutcome::text(
                 json!({
@@ -871,23 +903,29 @@ fn installed_plugin_root(exe: &Path) -> Option<PathBuf> {
     version.parent().map(Path::to_path_buf)
 }
 
-fn entry_json(entry: &catalog::Entry, download_dir: &Path, base: Option<&str>) -> Value {
+fn entry_json(
+    entry: &catalog::Entry,
+    download_dir: &Path,
+    base: Option<&str>,
+    settings: &settings::Settings,
+) -> Value {
     let file = package_file(entry);
     let cached = download_dir
         .join(&file)
         .metadata()
         .map(|metadata| metadata.is_file() && metadata.len() > 0)
         .unwrap_or(false);
-    let author = entry
-        .meta
-        .author
-        .as_ref()
-        .map(|author| json!({ "name": author.name, "url": author.url }));
+    let author = entry.meta.author.as_ref().map(|author| {
+        json!({
+            "name": author.name,
+            "url": author.url.as_deref().map(|url| settings.display_url(url)),
+        })
+    });
     let publisher = entry.meta.publisher.as_ref().map(|publisher| {
         json!({
             "vendorId": publisher.vendor_id,
             "name": publisher.name,
-            "url": publisher.url,
+            "url": publisher.url.as_deref().map(|url| settings.display_url(url)),
             "keyId": publisher.key_id,
         })
     });
@@ -903,8 +941,8 @@ fn entry_json(entry: &catalog::Entry, download_dir: &Path, base: Option<&str>) -
         "summary": entry.meta.summary,
         "author": author,
         "publisher": publisher,
-        "homepage": entry.meta.homepage,
-        "detail_url": entry.meta.detail_url,
+        "homepage": entry.meta.homepage.as_deref().map(|url| settings.display_url(url)),
+        "detail_url": entry.meta.detail_url.as_deref().map(|url| settings.display_url(url)),
         "license": entry.meta.license,
         "has_ui": entry.meta.has_ui,
         "icon_url": icon_url,
@@ -1216,7 +1254,7 @@ fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
     // A cached http list is fine while the configured source is http, and
     // stale the moment it is https again.
     let require_https = match settings.catalog_source {
-        settings::CatalogSource::Github => true,
+        settings::CatalogSource::Github | settings::CatalogSource::Gitee => true,
         settings::CatalogSource::Qiniu => settings
             .qiniu_base
             .as_deref()
@@ -1592,9 +1630,10 @@ mod tests {
     #[test]
     fn the_configured_source_comes_first_and_the_other_stays_a_fallback() {
         // github only: the enriched JSON chain first, the Markdown table behind
-        // it as the back-compat fallback.
+        // it as the back-compat fallback. Gitee is a second fallback, Qiniu
+        // (when configured) the last one.
         let urls = catalog_sources(&settings::Settings::default());
-        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len());
+        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 2);
         assert_eq!(urls[0].format, catalog::Format::Json);
         assert_eq!(
             urls[CATALOG_JSON_URLS.len() - 1].format,
@@ -1618,16 +1657,36 @@ mod tests {
         assert_eq!(urls[0].url, "https://dl.example.com/index.json");
         assert_eq!(urls[0].format, catalog::Format::Json);
         assert_eq!(urls[1].format, catalog::Format::Json);
-        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 1);
+        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 3);
 
-        // qiniu chosen but not configured: GitHub only, no empty first entry.
+        // qiniu chosen but not configured: GitHub and Gitee, no empty first
+        // entry.
         let broken = settings::Settings {
             catalog_source: settings::CatalogSource::Qiniu,
             ..settings::Settings::default()
         };
         let urls = catalog_sources(&broken);
-        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len());
+        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 2);
         assert_eq!(urls[0].format, catalog::Format::Json);
+
+        // gitee chosen: its JSON first, its Markdown next, then GitHub.
+        let gitee = settings::Settings {
+            catalog_source: settings::CatalogSource::Gitee,
+            ..settings::Settings::default()
+        };
+        let urls = catalog_sources(&gitee);
+        assert_eq!(
+            urls[0].url,
+            format!("{}/raw/main/docs/plugins.json", settings::GITEE_BASE)
+        );
+        assert_eq!(urls[0].format, catalog::Format::Json);
+        assert_eq!(
+            urls[1].url,
+            format!("{}/raw/main/docs/plugins.md", settings::GITEE_BASE)
+        );
+        assert_eq!(urls[1].format, catalog::Format::Markdown);
+        assert_eq!(urls[2].url, CATALOG_JSON_URLS[0]);
+        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 2);
 
         // github chosen with a base: the mirror is still worth a try when raw
         // is blocked, so it goes last.
@@ -2234,6 +2293,12 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn store_with_settings(dir: &Path, job: Job, settings: settings::Settings) -> PluginStore {
+        let mut store = store_with(dir, job);
+        store.settings = settings;
+        store
+    }
+
     fn store_with(dir: &Path, job: Job) -> PluginStore {
         PluginStore {
             settings: settings::Settings::default(),
@@ -2352,6 +2417,90 @@ mod tests {
                 assert_eq!(variant["detail_url"], "https://example.com/demo/README.md");
                 assert_eq!(variant["license"], "MIT");
                 assert_eq!(variant["has_ui"], true);
+            }
+            _ => panic!("expected a text result"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_gitee_source_resolves_icons_and_display_links_to_gitee() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-list-gitee-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = store_with_settings(
+            &dir,
+            job("done"),
+            settings::Settings {
+                catalog_source: settings::CatalogSource::Gitee,
+                ..settings::Settings::default()
+            },
+        );
+        {
+            let mut state = store.state.lock().unwrap();
+            state.job = None;
+            state.source_url =
+                Some("https://gitee.com/webxxxxx/plugins/raw/main/docs/plugins.json".into());
+            state.entries = vec![catalog::Entry {
+                name: "demo".into(),
+                version: "1.0.0".into(),
+                platform: "x86_64-unknown-linux-gnu".into(),
+                size: "1.0 MiB".into(),
+                size_bytes: 1024 * 1024,
+                url: "https://github.com/webxxxxx/plugins/releases/download/v1/demo.spk".into(),
+                device: None,
+                meta: catalog::Meta {
+                    id: Some("demo".into()),
+                    display_name: Some("演示".into()),
+                    summary: Some("一句话简介".into()),
+                    author: Some(catalog::Author {
+                        name: "webxxxxx".into(),
+                        url: Some("https://github.com/webxxxxx".into()),
+                    }),
+                    publisher: Some(catalog::Publisher {
+                        vendor_id: Some("webxxxxx".into()),
+                        name: "webxxxxx".into(),
+                        url: Some("https://github.com/webxxxxx".into()),
+                        key_id: Some("signing".into()),
+                    }),
+                    homepage: Some(
+                        "https://github.com/webxxxxx/plugins/tree/main/plugins/demo".into(),
+                    ),
+                    detail_url: Some(
+                        "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/demo/README.md".into(),
+                    ),
+                    license: Some("MIT".into()),
+                    has_ui: Some(false),
+                    icon: Some("icons/demo-abc.svg".into()),
+                },
+            }];
+        }
+
+        match store.list(&json!({ "scope": "all", "platform": "x86_64-unknown-linux-gnu" })) {
+            ToolOutcome::Text(text) => {
+                let body: Value = serde_json::from_str(&text).expect("list returns JSON");
+                let variant = &body["items"][0]["variants"][0];
+                assert_eq!(
+                    variant["icon_url"],
+                    "https://gitee.com/webxxxxx/plugins/raw/main/docs/icons/demo-abc.svg"
+                );
+                assert_eq!(
+                    variant["detail_url"],
+                    "https://gitee.com/webxxxxx/plugins/raw/main/plugins/demo/README.md"
+                );
+                assert_eq!(
+                    variant["homepage"],
+                    "https://gitee.com/webxxxxx/plugins/tree/main/plugins/demo"
+                );
+                assert_eq!(variant["author"]["url"], "https://gitee.com/webxxxxx");
+                assert_eq!(variant["publisher"]["url"], "https://gitee.com/webxxxxx");
+                assert_eq!(
+                    variant["url"],
+                    "https://github.com/webxxxxx/plugins/releases/download/v1/demo.spk"
+                );
             }
             _ => panic!("expected a text result"),
         }

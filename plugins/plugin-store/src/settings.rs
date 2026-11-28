@@ -26,6 +26,9 @@ pub const DEFAULT_CACHE_MINUTES: u64 = 15;
 pub const MAX_CACHE_MINUTES: u64 = 24 * 60;
 /// The host's file name for a plugin's active config.
 pub const CONFIG_NAME: &str = "config";
+/// The official Gitee mirror: the repository and its generated `docs/`, not
+/// the GitHub release assets.
+pub const GITEE_BASE: &str = "https://gitee.com/webxxxxx/plugins";
 
 /// Which catalog the store prefers.
 ///
@@ -37,6 +40,8 @@ pub enum CatalogSource {
     /// `docs/plugins.md` on GitHub and its raw proxies.
     #[default]
     Github,
+    /// The same generated `docs/` on Gitee, for networks where GitHub is blocked.
+    Gitee,
     /// `index.json` in the bucket root of the Qiniu mirror.
     Qiniu,
 }
@@ -45,6 +50,7 @@ impl CatalogSource {
     pub fn as_str(self) -> &'static str {
         match self {
             CatalogSource::Github => "github",
+            CatalogSource::Gitee => "gitee",
             CatalogSource::Qiniu => "qiniu",
         }
     }
@@ -52,6 +58,7 @@ impl CatalogSource {
     fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "github" => Some(CatalogSource::Github),
+            "gitee" => Some(CatalogSource::Gitee),
             "qiniu" => Some(CatalogSource::Qiniu),
             _ => None,
         }
@@ -70,6 +77,8 @@ pub struct Settings {
     /// Base URL of the Qiniu bucket that holds `index.json`, without a
     /// trailing slash. `None` means the mirror is not configured.
     pub qiniu_base: Option<String>,
+    /// Gitee repository URL (owner/repo), without a trailing slash.
+    pub gitee_base: String,
 }
 
 impl Default for Settings {
@@ -79,6 +88,7 @@ impl Default for Settings {
             cache_ttl: Duration::from_secs(DEFAULT_CACHE_MINUTES * 60),
             catalog_source: CatalogSource::Github,
             qiniu_base: None,
+            gitee_base: GITEE_BASE.into(),
         }
     }
 }
@@ -138,13 +148,24 @@ impl Settings {
             Some(Value::String(raw)) => match CatalogSource::parse(raw) {
                 Some(source) => settings.catalog_source = source,
                 None => log_warn!(
-                    "配置里的 catalog_source 不是 github 或 qiniu（是 {raw:?}），按 github 处理"
+                    "配置里的 catalog_source 不是 github、gitee 或 qiniu（是 {raw:?}），按 github 处理"
                 ),
             },
             Some(other) => log_warn!(
                 "配置里的 catalog_source 必须是字符串（是 {other}），按 github 处理"
             ),
             None => {}
+        }
+
+        if let Some(raw) = value.get("gitee_base").and_then(Value::as_str) {
+            if !raw.trim().is_empty() {
+                match clean_gitee_base(raw) {
+                    Some(base) => settings.gitee_base = base,
+                    None => log_warn!(
+                        "配置里的 gitee_base 必须是 https://gitee.com/<owner>/<repo>（是 {raw:?}），已忽略"
+                    ),
+                }
+            }
         }
 
         if let Some(raw) = value.get("qiniu_base").and_then(Value::as_str) {
@@ -171,6 +192,87 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// The Gitee URL for a display link, when the Gitee source is selected.
+    ///
+    /// The catalog is generated for GitHub, so its `detailUrl` and homepage
+    /// point at `raw.githubusercontent.com` / `github.com`. On a network where
+    /// GitHub is blocked those links are dead even though the same repository
+    /// exists on Gitee. Only the known official repository is rewritten; a
+    /// third-party URL is left exactly as the catalog declared it.
+    pub fn display_url(&self, url: &str) -> String {
+        if self.catalog_source != CatalogSource::Gitee {
+            return url.to_string();
+        }
+        let base = self.gitee_base.trim_end_matches('/');
+        for prefix in [
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/",
+            "https://github.com/webxxxxx/plugins/raw/refs/heads/main/",
+            "https://github.com/webxxxxx/plugins/raw/main/",
+        ] {
+            if let Some(rest) = url.strip_prefix(prefix) {
+                return format!("{base}/raw/main/{rest}");
+            }
+        }
+        if let Some(rest) = url.strip_prefix("https://github.com/webxxxxx/plugins") {
+            return format!("{base}{rest}");
+        }
+        if let Some(rest) = url.strip_prefix("https://github.com/webxxxxx") {
+            let profile = base
+                .strip_prefix("https://")
+                .and_then(|after| after.split_once('/'))
+                .and_then(|(host, path)| {
+                    path.split('/')
+                        .next()
+                        .map(|owner| format!("https://{host}/{owner}"))
+                })
+                .unwrap_or_else(|| "https://gitee.com".into());
+            return format!("{profile}{rest}");
+        }
+        url.to_string()
+    }
+}
+
+/// Normalise the Gitee repository base. The downstream URLs are built as
+/// `<base>/raw/main/docs/...`, so a profile URL (no repository segment) is not
+/// enough and is rejected instead of producing a silently broken catalog.
+fn clean_gitee_base(raw: &str) -> Option<String> {
+    let base = raw.trim().trim_end_matches('/');
+    if base.len() > 512 {
+        return None;
+    }
+    let rest = base.strip_prefix("https://")?;
+    if rest.is_empty()
+        || rest.contains(['?', '#', '@'])
+        || rest
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return None;
+    }
+    let (host, path) = rest.split_once('/')?;
+    if host.is_empty()
+        || host.starts_with('[')
+        || host.contains(':')
+        || !host
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '.'))
+    {
+        return None;
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    // Gitee is `<owner>/<repo>`; a profile URL has only the owner segment and
+    // would build `<profile>/raw/main/...`, which is not a repository.
+    if segments.len() != 2
+        || segments
+            .iter()
+            .any(|segment| segment.is_empty() || *segment == "." || *segment == "..")
+    {
+        return None;
+    }
+    Some(base.to_string())
+}
+
 /// Normalise the bucket base: http or https, no trailing slash, and tolerate a
 /// pasted `…/index.json` (that is the URL people test with).
 ///
@@ -186,7 +288,11 @@ fn clean_base(raw: &str) -> Option<String> {
     let host = base
         .strip_prefix("https://")
         .or_else(|| base.strip_prefix("http://"))?;
-    if host.is_empty() || host.chars().any(|character| character.is_whitespace() || character.is_control()) {
+    if host.is_empty()
+        || host
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
         return None;
     }
     Some(base.to_string())
@@ -254,20 +360,93 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_source_defaults_to_github_and_accepts_qiniu() {
+    fn the_catalog_source_defaults_to_github_and_accepts_gitee_and_qiniu() {
         let settings = Settings::from_json(&serde_json::json!({}));
         assert_eq!(settings.catalog_source, CatalogSource::Github);
         assert_eq!(settings.qiniu_base, None);
 
-        let settings = Settings::from_json(&serde_json::json!({ "catalog_source": " QiNiu " }));
-        assert_eq!(settings.catalog_source, CatalogSource::Qiniu);
+        for (raw, expected) in [
+            (" QiNiu ", CatalogSource::Qiniu),
+            (" Gitee ", CatalogSource::Gitee),
+            ("github", CatalogSource::Github),
+        ] {
+            let settings = Settings::from_json(&serde_json::json!({ "catalog_source": raw }));
+            assert_eq!(settings.catalog_source, expected);
+        }
 
         // An unknown word is a typo, not a reason to stop: fall back to GitHub.
-        for raw in [serde_json::json!("gitee"), serde_json::json!(""), serde_json::json!(3)] {
+        for raw in [
+            serde_json::json!("gitlab"),
+            serde_json::json!(""),
+            serde_json::json!(3),
+        ] {
             let settings = Settings::from_json(&serde_json::json!({ "catalog_source": raw }));
             assert_eq!(settings.catalog_source, CatalogSource::Github);
         }
+        assert_eq!(CatalogSource::Gitee.as_str(), "gitee");
         assert_eq!(CatalogSource::Qiniu.as_str(), "qiniu");
+    }
+
+    #[test]
+    fn the_gitee_base_defaults_to_the_official_repository_and_is_normalised() {
+        let base = |value: serde_json::Value| {
+            Settings::from_json(&serde_json::json!({ "gitee_base": value })).gitee_base
+        };
+        assert_eq!(base(serde_json::json!("")), GITEE_BASE);
+        assert_eq!(base(serde_json::json!("  ")), GITEE_BASE);
+        assert_eq!(
+            base(serde_json::json!("https://gitee.com/webxxxxx/plugins/")),
+            "https://gitee.com/webxxxxx/plugins"
+        );
+        assert_eq!(
+            base(serde_json::json!("https://gitee.com/mirror/plugins")),
+            "https://gitee.com/mirror/plugins"
+        );
+        // A profile URL has no repository segment, so `<base>/raw/main/...`
+        // would point at the profile, not the catalog.
+        assert_eq!(
+            base(serde_json::json!("https://gitee.com/webxxxxx")),
+            GITEE_BASE
+        );
+        assert_eq!(
+            base(serde_json::json!("http://gitee.com/webxxxxx/plugins")),
+            GITEE_BASE
+        );
+        assert_eq!(
+            base(serde_json::json!("https://gitee.com/../plugins")),
+            GITEE_BASE
+        );
+        assert_eq!(base(serde_json::json!(42)), GITEE_BASE);
+    }
+
+    #[test]
+    fn gitee_display_urls_follow_the_selected_catalog_source() {
+        let gitee = Settings {
+            catalog_source: CatalogSource::Gitee,
+            ..Settings::default()
+        };
+        assert_eq!(
+            gitee.display_url("https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/plugin-store/README.md"),
+            "https://gitee.com/webxxxxx/plugins/raw/main/plugins/plugin-store/README.md"
+        );
+        assert_eq!(
+            gitee.display_url("https://github.com/webxxxxx/plugins/tree/main/plugins/plugin-store"),
+            "https://gitee.com/webxxxxx/plugins/tree/main/plugins/plugin-store"
+        );
+        assert_eq!(
+            gitee.display_url("https://github.com/webxxxxx"),
+            "https://gitee.com/webxxxxx"
+        );
+        assert_eq!(
+            gitee.display_url("https://example.com/demo/README.md"),
+            "https://example.com/demo/README.md"
+        );
+
+        let github = Settings::default();
+        assert_eq!(
+            github.display_url("https://raw.githubusercontent.com/webxxxxx/plugins/main/README.md"),
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/README.md"
+        );
     }
 
     #[test]

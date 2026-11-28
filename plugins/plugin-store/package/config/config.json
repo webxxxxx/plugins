@@ -1,5 +1,6 @@
 {
   "catalog_source": "github",
+  "gitee_base": "https://gitee.com/webxxxxx/plugins",
   "qiniu_base": "",
   "github_token": "",
   "release_cache_minutes": 15
