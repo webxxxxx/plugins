@@ -21,6 +21,9 @@
     --bad-bg: #fff1f0;
     --ok: #16794b;
     --ok-bg: #e9f8f0;
+    --confirm: #f0b429;
+    --confirm-line: #c89200;
+    --confirm-ink: #2c1d00;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -64,6 +67,15 @@
   button:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: not-allowed; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  /* The store's own upgrade needs a second click; that confirmation state is
+     yellow so it cannot be mistaken for the ordinary blue action. */
+  .cell-action button.confirm {
+    background: var(--confirm);
+    border-color: var(--confirm-line);
+    color: var(--confirm-ink);
+    font-weight: 600;
+  }
+  .cell-action button.confirm:hover:not(:disabled) { border-color: var(--confirm-ink); }
   button.small { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
   button.danger { color: var(--bad); }
   button.danger:hover:not(:disabled) { border-color: var(--bad); }
@@ -99,12 +111,18 @@
   .badge.self { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
   select.variant { margin-left: 6px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
   .cell-action { text-align: right; white-space: nowrap; }
+  /* Fixed action columns: the labels differ in width ("已安装" vs "下载安装"),
+     so without this the detail and action buttons start at different x. */
+  .cell-action .detail-action { width: 52px; }
+  .cell-action .action-button { width: 76px; }
   .empty { padding: 42px 20px; text-align: center; color: var(--muted); }
   .empty strong { display: block; color: var(--ink); margin-bottom: 6px; }
   .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .pager .info { color: var(--muted); font-size: 13px; }
   .pager .buttons { display: flex; gap: 8px; align-items: center; }
-  .job { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  /* The job card sits in the same centered modal layer as the other dialogs:
+     at the end of a long table it used to scroll out of sight. */
+  .job { width: min(420px, 100%); max-height: min(80vh, 520px); overflow: auto; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 18px 48px rgba(0, 0, 0, .35); }
   .job-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
   .job-actions { display: flex; gap: 8px; }
   .job-title { font-weight: 650; }
@@ -113,6 +131,24 @@
   .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
   .job.done .bar > i { background: var(--ok); }
   .job.failed .bar > i { background: var(--bad); }
+  /* Collapsing the progress dialog leaves this fixed button behind, so a
+     running job can be opened again instead of being lost. */
+  .job-reopen {
+    position: fixed; right: 18px; bottom: 18px; z-index: 40;
+    display: inline-flex; align-items: center; gap: 8px;
+    max-width: min(340px, calc(100vw - 36px));
+    padding: 10px 14px; border: 1px solid var(--accent); border-radius: 999px;
+    background: var(--panel); color: var(--ink);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .28);
+    font: inherit; font-size: 13px;
+  }
+  .job-reopen > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .job-reopen-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+    background: var(--accent); animation: job-pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes job-pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .job-reopen-dot { animation: none; } }
   footer { margin-top: 18px; color: var(--muted); font-size: 12px; line-height: 1.7; }
   .hidden { display: none !important; }
   /* One confirmation dialog exists: the space one. Where a plugin lands is the
@@ -148,8 +184,11 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch;
   }
   .cell-action button + button { margin-left: 6px; }
-  .detail-card { width: min(760px, 100%); max-height: min(86vh, 900px); overflow: auto; }
-  .detail-head { display: flex; gap: 12px; align-items: center; }
+  /* The close button lives outside the scrolling area so it stays at the top
+     while a long README scrolls. */
+  .detail-card { width: min(760px, 100%); max-height: min(86vh, 900px); display: flex; flex-direction: column; overflow: hidden; }
+  .detail-head { flex: 0 0 auto; display: flex; gap: 12px; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .detail-head .plugin-icon { width: 56px; height: 56px; border-radius: 12px; font-size: 22px; }
   .detail-head-text { min-width: 0; flex: 1; }
   .detail-sub { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
@@ -228,17 +267,24 @@
     </div>
   </section>
 
-  <section id="job" class="job hidden" aria-live="polite">
-    <div class="job-head">
-      <div class="job-title" id="jobtitle">安装任务</div>
-      <div class="job-actions">
-        <button id="jobdelete" class="small danger" title="取消下载并删除已下载的文件">删除</button>
-        <button id="jobclose" class="small" title="收起">收起</button>
+  <div id="jobmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="jobtitle">
+    <section id="job" class="job" aria-live="polite">
+      <div class="job-head">
+        <div class="job-title" id="jobtitle">安装任务</div>
+        <div class="job-actions">
+          <button id="jobdelete" class="small danger" title="取消下载并删除已下载的文件">删除</button>
+          <button id="jobclose" class="small" title="收起（右下角可重新打开）">收起</button>
+        </div>
       </div>
-    </div>
-    <div class="job-msg" id="jobmsg"></div>
-    <div class="bar"><i id="jobbar"></i></div>
-  </section>
+      <div class="job-msg" id="jobmsg"></div>
+      <div class="bar"><i id="jobbar"></i></div>
+    </section>
+  </div>
+
+  <button id="jobreopen" class="job-reopen hidden" type="button" title="打开安装进度">
+    <span class="job-reopen-dot" aria-hidden="true"></span>
+    <span id="jobreopenlabel">安装进度</span>
+  </button>
 
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modaltitle">
     <div class="modal-card">
@@ -274,13 +320,15 @@
         </div>
         <button id="detailclose" class="small detail-close" aria-label="关闭">×</button>
       </div>
-      <div class="detail-meta" id="detailmeta"></div>
-      <div class="detail-summary" id="detailsummary"></div>
-      <div class="detail-body" id="detailbody"></div>
-      <div class="detail-links" id="detaillinks"></div>
-      <div class="modal-actions">
-        <button id="detailinstall" class="primary small">安装</button>
-        <button id="detailclose2" class="small">关闭</button>
+      <div class="detail-scroll" id="detailscroll">
+        <div class="detail-meta" id="detailmeta"></div>
+        <div class="detail-summary" id="detailsummary"></div>
+        <div class="detail-body" id="detailbody"></div>
+        <div class="detail-links" id="detaillinks"></div>
+        <div class="modal-actions">
+          <button id="detailinstall" class="primary small">安装</button>
+          <button id="detailclose2" class="small">关闭</button>
+        </div>
       </div>
     </div>
   </div>
@@ -305,11 +353,15 @@
   const pageInfo = $('pageinfo');
   const targetLabel = $('target');
   const sourceLabel = $('source');
+  const jobModal = $('jobmodal');
   const jobPanel = $('job');
   const jobTitle = $('jobtitle');
   const jobMessage = $('jobmsg');
   const jobBar = $('jobbar');
   const jobDelete = $('jobdelete');
+  const jobClose = $('jobclose');
+  const jobReopen = $('jobreopen');
+  const jobReopenLabel = $('jobreopenlabel');
   const modal = $('modal');
   const modalText = $('modaltext');
   const modalCancel = $('modalcancel');
@@ -320,6 +372,7 @@
   const rootCancel = $('rootcancel');
   const rootConfirm = $('rootconfirm');
   const detailModal = $('detailmodal');
+  const detailScroll = $('detailscroll');
   const detailIcon = $('detailicon');
   const detailTitle = $('detailtitle');
   const detailSub = $('detailsub');
@@ -367,6 +420,10 @@
   let searchTimer = null;
   let pollTimer = null;
   let hideJobFor = null;
+  // Notices are transient status lines, not a permanent transcript: one that
+  // stays on screen hides the next one and stops meaning "just happened".
+  const NOTICE_TTL_MS = 10000;
+  let noticeTimer = null;
   // Clicking "升级" on the store itself asks for a second click first: the
   // upgrade replaces this plugin's files and restarts it.
   let selfConfirm = null;
@@ -383,11 +440,17 @@
   }
 
   function showNotice(message, kind) {
+    if (noticeTimer) clearTimeout(noticeTimer);
     notice.textContent = message;
     notice.className = 'notice ' + (kind || 'warn');
+    noticeTimer = setTimeout(clearNotice, NOTICE_TTL_MS);
   }
 
   function clearNotice() {
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
     notice.className = 'notice hidden';
     notice.textContent = '';
   }
@@ -708,6 +771,7 @@
     detailRequest += 1;
     const request = detailRequest;
     detailModal.classList.remove('hidden');
+    detailScroll.scrollTop = 0;
 
     detailTitle.textContent = entry.display_name || row.name;
     const facts = [entry.name, entry.version, entry.platform];
@@ -731,7 +795,6 @@
       value.textContent = entry.publisher.name;
       const link = entry.publisher.url && externalLink('官网', entry.publisher.url);
       if (link) value.append(document.createTextNode(' · '), link);
-      if (entry.publisher.keyId) value.append(document.createTextNode(' · key ' + entry.publisher.keyId));
       detailFact('发布者', value);
     }
     if (entry.license) {
@@ -739,10 +802,6 @@
       value.textContent = entry.license;
       detailFact('许可', value);
     }
-    if (detailMeta.childElementCount) {
-      detailMeta.appendChild(mutedText('发布者由包的签名 key 决定；安装时宿主会再次验签。'));
-    }
-
     detailSummary.textContent = entry.summary || '';
     detailSummary.classList.toggle('hidden', !entry.summary);
 
@@ -913,7 +972,7 @@
     const actionCell = document.createElement('td');
     actionCell.className = 'cell-action';
     const detailButton = document.createElement('button');
-    detailButton.className = 'small';
+    detailButton.className = 'small detail-action';
     detailButton.textContent = '详情';
     detailButton.title = '查看作者、发布者和详细说明';
     detailButton.onclick = () => openDetail(row, entry);
@@ -921,7 +980,7 @@
     const button = document.createElement('button');
     const confirming = isSelf && Boolean(selfConfirm) && selfConfirm.version === entry.version &&
       Date.now() < selfConfirm.until;
-    button.className = upToDate ? 'small' : 'primary small';
+    button.className = 'action-button ' + (confirming ? 'confirm small' : upToDate ? 'small' : 'primary small');
     const active = state.job && !state.job.done && state.job.name === entry.name &&
       state.job.version === entry.version && state.job.platform === entry.platform &&
       (state.job.device || '') === (entry.device || '');
@@ -1002,21 +1061,48 @@
     }
   }
 
+  // The progress dialog can be collapsed; this fixed button is the way back to
+  // it. It follows the same job state and percentage as the dialog itself.
+  function jobPercent(job) {
+    if (job.total) {
+      return Math.max(0, Math.min(100, Math.round((job.downloaded / job.total) * 100)));
+    }
+    return job.done || job.phase === 'ready' || job.phase === 'installing' ? 100 : 0;
+  }
+
+  function syncJobReopen() {
+    const job = state.job;
+    const show = Boolean(job && !job.done && jobModal.classList.contains('hidden'));
+    jobReopen.classList.toggle('hidden', !show);
+    if (!show) return;
+    const percent = jobPercent(job);
+    jobReopenLabel.textContent = (PHASE[job.phase] || '安装') + ' · ' + job.name + ' ' + percent + '%';
+    jobReopen.title = '打开安装进度：' + job.name + ' ' + job.version;
+  }
+
   function updateJob(job) {
     state.job = job;
     if (!job) {
-      jobPanel.className = 'job hidden';
+      jobModal.classList.add('hidden');
+      jobPanel.className = 'job';
       jobDelete.classList.add('hidden');
+      syncJobReopen();
       return;
     }
     // A finished success card adds no information once the notice and the
     // installed badge are visible; failures still need the detail.
     if (job.done && job.ok) {
-      jobPanel.className = 'job hidden';
+      jobModal.classList.add('hidden');
+      syncJobReopen();
       return;
     }
-    if (hideJobFor && job.id === hideJobFor) return;
+    if (hideJobFor && job.id === hideJobFor) {
+      // The dialog is collapsed; keep the button's text and progress current.
+      syncJobReopen();
+      return;
+    }
     jobPanel.className = 'job' + (job.done ? (job.ok ? ' done' : ' failed') : '');
+    jobModal.classList.remove('hidden');
     // The host owns the install from "installing" on; before that deleting the
     // job cancels the download and clears the temp file.
     const deletable = job.phase !== 'installing';
@@ -1031,10 +1117,9 @@
       message += '（' + fmtBytes(job.downloaded) + ' / ' + fmtBytes(job.total) + '）';
     }
     jobMessage.textContent = message;
-    const percent = job.total
-      ? Math.max(0, Math.min(100, Math.round((job.downloaded / job.total) * 100)))
-      : (job.done || job.phase === 'ready' || job.phase === 'installing' ? 100 : 0);
+    const percent = jobPercent(job);
     jobBar.style.width = percent + '%';
+    syncJobReopen();
   }
 
   function startPolling() {
@@ -1648,9 +1733,19 @@
     if (event.key === 'Escape' && !detailModal.classList.contains('hidden')) closeDetail();
   });
 
-  $('jobclose').onclick = () => {
+  jobClose.onclick = () => {
     hideJobFor = state.job ? state.job.id : null;
-    jobPanel.className = 'job hidden';
+    jobModal.classList.add('hidden');
+    syncJobReopen();
+    if (!jobReopen.classList.contains('hidden')) jobReopen.focus();
+  };
+
+  // Reopening clears the collapse flag and re-renders from the latest job the
+  // poller kept in `state`, so the dialog never comes back stale.
+  jobReopen.onclick = () => {
+    hideJobFor = null;
+    updateJob(state.job);
+    if (!jobModal.classList.contains('hidden')) jobClose.focus();
   };
 
   // Delete is the destructive sibling of "收起": it cancels a running download,
