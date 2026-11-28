@@ -10,6 +10,7 @@
 *.toml text eol=lf
 *.html text eol=lf
 *.md   text eol=lf
+*.svg  text eol=lf
 *.spk  binary
 *.pem  binary
 *.pub  binary
