@@ -1249,6 +1249,29 @@ fn safe_part(value: &str) -> String {
     }
 }
 
+/// Whether a cached catalog was written by the currently configured source.
+///
+/// The cache is a single JSON file shared by every source. After a source
+/// switch it is still useful as a first paint, but it must not satisfy the
+/// six-hour freshness check, or the user would wait half a day to see the
+/// source they just chose.
+fn source_matches_settings(settings: &settings::Settings, url: &str) -> bool {
+    match settings.catalog_source {
+        settings::CatalogSource::Github => CATALOG_JSON_URLS
+            .iter()
+            .chain(CATALOG_URLS)
+            .any(|candidate| *candidate == url),
+        settings::CatalogSource::Gitee => {
+            let base = settings.gitee_base.trim_end_matches('/');
+            url.starts_with(&format!("{base}/raw/main/"))
+        }
+        settings::CatalogSource::Qiniu => settings
+            .qiniu_base
+            .as_ref()
+            .is_some_and(|base| url == format!("{base}/index.json")),
+    }
+}
+
 fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
     let preferred = cache_format(settings.catalog_source);
     // A cached http list is fine while the configured source is http, and
@@ -1261,9 +1284,19 @@ fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
             .is_none_or(|base| base.starts_with("https://")),
     };
     // Either cache is valid data; the configured one is merely preferred, so a
-    // user who switches sources still starts from the last known list.
+    // user who switches sources still starts from the last known list. A cache
+    // written by a different source is still shown, but its freshness is
+    // cleared so the refresher fetches the newly selected source immediately
+    // instead of waiting out the six-hour refresh window.
     for format in [preferred, other_format(preferred)] {
-        if let Some(state) = cached_state(data_dir, format, require_https) {
+        if let Some(mut state) = cached_state(data_dir, format, require_https) {
+            if state
+                .source_url
+                .as_deref()
+                .is_none_or(|url| !source_matches_settings(settings, url))
+            {
+                state.fetched_at = None;
+            }
             return state;
         }
     }
@@ -1703,6 +1736,40 @@ mod tests {
     }
 
     #[test]
+    fn a_cache_from_another_source_does_not_count_as_fresh() {
+        let github = settings::Settings::default();
+        assert!(source_matches_settings(&github, CATALOG_JSON_URLS[0]));
+
+        let gitee = settings::Settings {
+            catalog_source: settings::CatalogSource::Gitee,
+            ..settings::Settings::default()
+        };
+        assert!(!source_matches_settings(&gitee, CATALOG_JSON_URLS[0]));
+        assert!(source_matches_settings(
+            &gitee,
+            &format!("{}/raw/main/docs/plugins.json", settings::GITEE_BASE)
+        ));
+        assert!(source_matches_settings(
+            &gitee,
+            &format!("{}/raw/main/docs/plugins.md", settings::GITEE_BASE)
+        ));
+
+        let qiniu = settings::Settings {
+            catalog_source: settings::CatalogSource::Qiniu,
+            qiniu_base: Some("https://dl.example.com".into()),
+            ..settings::Settings::default()
+        };
+        assert!(source_matches_settings(
+            &qiniu,
+            "https://dl.example.com/index.json"
+        ));
+        assert!(!source_matches_settings(
+            &qiniu,
+            "https://dl.example.com/elsewhere.json"
+        ));
+    }
+
+    #[test]
     fn a_qiniu_source_is_fetched_parsed_and_kept_in_its_own_format() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
@@ -1863,6 +1930,40 @@ mod tests {
         assert_eq!(state.entries[0].name, "from-markdown");
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cache_from_another_source_is_not_treated_as_fresh() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-source-cache-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("catalog.json"),
+            r#"{"schema":1,"packages":[{"plugin":"demo","version":"1.0.0",
+                "platform":"x86_64-unknown-linux-gnu","size":1024,
+                "url":"https://example.com/demo-1.0.0-x86_64-unknown-linux-gnu.spk"}]}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("catalog.json.url"), CATALOG_JSON_URLS[0]).unwrap();
+
+        let github = settings::Settings::default();
+        let state = initial_state(&dir, &github);
+        assert!(state.fetched_at.is_some(), "the same source is fresh");
+
+        let gitee = settings::Settings {
+            catalog_source: settings::CatalogSource::Gitee,
+            ..settings::Settings::default()
+        };
+        let state = initial_state(&dir, &gitee);
+        assert!(
+            state.fetched_at.is_none(),
+            "a cache from GitHub must not suppress the first Gitee refresh"
+        );
+        assert_eq!(state.entries[0].name, "demo");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
