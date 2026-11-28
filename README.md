@@ -246,6 +246,28 @@ curl -fsS "$QINIU_DOMAIN/index.json" | jq -r '.packages[] | "\(.plugin) \(.versi
 
 代价要心里有数：七牛的免费额度是每月 10GB 标准存储，**外网流出流量按量计费**（约 0.26 元/GB），不是免费下载；`index.json` 只记录根目录的当前版本，历史包永远留在 `history/` 里，需要时自己清理。
 
+### Gitee 镜像
+
+Gitee 的 Pull 镜像是官方支持的「GitHub → Gitee」路径（分支、标签、提交），不是 GitHub 反向推送：
+在 Gitee 仓库的「管理 → 仓库镜像管理」里添加 Pull 镜像，选 GitHub 仓库和带 `repo` 权限的 GitHub
+token，自动或手动都可以。
+
+发布流程在 `publish` job 的目录提交之后调用 Gitee 的
+`POST /api/v5/repos/<owner>/<repo>/remote_mirror/pull`，让 Gitee 立刻拉一次：
+
+- 仓库 secret `GITEE_TOKEN`：Gitee 私人令牌，至少带 `projects` 权限；没配时这一步只打 notice 并跳过，
+  不影响发布。
+- 仓库 variable `GITEE_REPO`：可选，默认 `webxxxxx/plugins`。
+- 只对配置了 Pull 镜像的 Gitee 仓库有效；返回失败只打 warning，不会把发布判失败。
+- 镜像同步是异步的，`index.json` 在请求返回后几秒到几十秒才更新。
+
+也可以不用 workflow，改在 GitHub 仓库 Settings → Webhooks 加一条 push webhook，Payload URL 用
+`https://gitee.com/api/v5/repos/webxxxxx/plugins/remote_mirror/pull?access_token=<token>`。两种方式
+二选一即可；都配会多拉一次，没有副作用。
+
+注意 Gitee 镜像只同步 Git 数据，**不同步 GitHub Release 附件**；`.spk` 仍然不在 Gitee 上，
+包下载继续走目录里的 `url`（GitHub）或七牛镜像。
+
 ### svcd 单独发版怎么办
 
 本仓库打 tag 时会顺带把 svcd 的最新稳定版一起镜像。但 `plugin-manager` 自己发版**不会**通知这里，

@@ -614,6 +614,39 @@ jobs:
             fi
           done
 
+      # Gitee's pull mirror is the supported way to copy GitHub to Gitee:
+      # branches, tags and commits. The webhook form is available too, but a
+      # workflow step also fires for the catalog commit this job makes with the
+      # repository GITHUB_TOKEN (which does not reliably trigger webhooks).
+      # The token needs Gitee's projects scope; without it the step is a no-op
+      # and the release still succeeds.
+      - name: Ask Gitee to pull the fresh catalog
+        if: success()
+        shell: bash
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'webxxxxx/plugins' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "::notice::GITEE_TOKEN is not configured; skipping the Gitee mirror"
+            exit 0
+          fi
+          repo="${GITEE_REPO:-webxxxxx/plugins}"
+          repo="${repo#https://gitee.com/}"
+          repo="${repo#http://gitee.com/}"
+          repo="${repo%.git}"
+          url="https://gitee.com/api/v5/repos/${repo}/remote_mirror/pull?access_token=${GITEE_TOKEN}"
+          if curl --fail-with-body -sS --retry 2 --max-time 60 \
+              -X POST "$url" \
+              -H 'Content-Type: application/json' \
+              -d '{}' -o /tmp/gitee-mirror.json; then
+            echo "Gitee pull mirror requested for ${repo}"
+            cat /tmp/gitee-mirror.json 2>/dev/null || true
+          else
+            echo "::warning::Gitee pull mirror request failed; check GITEE_TOKEN, GITEE_REPO and the pull mirror on Gitee"
+          fi
+
   # The mirror is a convenience, not the source of truth: the GitHub release is
   # already published at this point, so a mirror that cannot be reached must
   # not pretend the release failed. It still fails loudly when it talks to
