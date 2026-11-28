@@ -258,7 +258,9 @@ token，自动或手动都可以。
 - 仓库 secret `GITEE_TOKEN`：Gitee 私人令牌，至少带 `projects` 权限；没配时这一步只打 notice 并跳过，
   不影响发布。
 - 仓库 variable `GITEE_REPO`：可选，默认 `webxxxxx/plugins`。
-- 只对配置了 Pull 镜像的 Gitee 仓库有效；返回失败只打 warning，不会把发布判失败。
+- 只对配置了 Pull 镜像的 Gitee 仓库有效；普通导入仓库没有这个 endpoint，返回失败只打 warning，
+  不会把发布判失败。那种仓库要先在 Gitee 里补一个 Pull 镜像，或改成 GitHub Actions 直接
+  `git push` 到 Gitee（需要额外的写权限与完整历史）。
 - 镜像同步是异步的，`index.json` 在请求返回后几秒到几十秒才更新。
 
 也可以不用 workflow，改在 GitHub 仓库 Settings → Webhooks 加一条 push webhook，Payload URL 用
