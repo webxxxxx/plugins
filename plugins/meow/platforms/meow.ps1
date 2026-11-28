@@ -5,12 +5,18 @@ meow：Windows 上的生命周期包装（Linux/macOS 用同目录的 meow.sh）
 powershell；platforms/unix.json 给 unix 三元组，指向同目录的 meow.sh + sh）：
   powershell -NoProfile -ExecutionPolicy Bypass -File meow.ps1 start|stop|status|mode
 
-两个文件，各管各的：
-  $PLUGIN_ROOT\state    我们自己的：只缓存代理类型（页面上的 off / tun / tproxy）。
-  $PLUGIN_ROOT\data     运行数据：meow 的 geo 库、pid、-d 指过来的缓存。宿主升级时保留；
-                        升级前的老位置在 <data>\meow，启动时搬进来。
-  $PLUGIN_ROOT\config    meow 自己的配置（订阅、规则、代理组），meow 用它启动。启动时只改受管键
-                          （mixed-port / tun / dns），其余原样保留。
+三个文件，各管各的：
+  $PLUGIN_ROOT\config            我们自己那份（控制台改的就是它）：端口、DNS、规则集、监听器……
+                                 是唯一真源。里面可以写 @DATA@ / %DATA% 占位符，不用自己换成
+                                 真路径——渲染时才换。
+  $PLUGIN_ROOT\data\config.yaml  meow 实际启动用的那份（-f 指它）：每次 start 从 config 渲染
+                                 出来，再把订阅生成的 proxies / proxy-groups / rules 合进来
+                                 （从上一份运行时配置里搬）。面板上「添加订阅」时 meow 重写
+                                 的也是这一份——我们自己的 config 一个字不动。
+  $PLUGIN_ROOT\state             我们自己的：只缓存代理类型（页面上的 off / tun / tproxy）。
+  $PLUGIN_ROOT\data              运行数据：meow 的 geo 库、pid、-d 指过来的缓存、上面那份
+                                 config.yaml 与它的 .bak。宿主升级时保留；升级前的老位置在
+                                 <data>\meow，启动时搬进来。
 
 Windows 上没有 nftables / pf，本机透明代理只有 TUN（Wintun）一条路：pc 形态会自动把
 tun 和 dns.fake-ip 打开（这两样必须成对，缺一个 meow 就一条路由都不装）。网关形态
@@ -46,12 +52,16 @@ $PLUGIN_ROOT = if ($env:SVCD_PLUGIN_DIR) { $env:SVCD_PLUGIN_DIR } else { Split-P
 # 它，meow 的 geo 库、pid、日志因此不会丢。
 $DATA = Join-Path $PLUGIN_ROOT 'data'
 $PIDFILE = Join-Path $DATA 'meow.pid'
-$CONFIG = Join-Path $PLUGIN_ROOT 'config'            # meow 的配置：meow 用它启动，宿主的 editconfig 改它
+$CONFIG = Join-Path $PLUGIN_ROOT 'config'            # 我们自己那份（控制台改它）：唯一真源，允许占位符
+$RUNTIME = Join-Path $DATA 'config.yaml'             # meow 实际启动用的：config 渲染 + 订阅那几块
 $LEGACY_CONFIG = Join-Path $PLUGIN_ROOT 'meow.yaml'  # 1.2/1.3 的布局：meow 的配置曾放这里
 $TEMPLATE = Join-Path $ROOT 'config.yaml'            # 包里的出厂模板
 $STATE = Join-Path $PLUGIN_ROOT 'state'              # 我们自己的：只缓存代理类型
 $MEOW = Join-Path $HERE 'meow.exe'
 if (-not (Test-Path -LiteralPath $MEOW)) { $MEOW = Join-Path $HERE 'meow' }
+# 配置层的实现（Rust，和 Linux 那份是同一个）：渲染 config → data\config.yaml。
+$RENDER = Join-Path $HERE 'meow-cfg.exe'
+if (-not (Test-Path -LiteralPath $RENDER)) { $RENDER = Join-Path $HERE 'meow-cfg' }
 $SDK = Join-Path (Join-Path $ROOT 'lib') 'SvcdPlugin.ps1'
 
 # 1.2/1.3 把数据放在插件目录之外，两种老位置：默认根布局下是 <data>\meow（插件目录的
@@ -414,6 +424,47 @@ function Repair-CnDomainsBehavior([string]$Path) {
 
 # @DATA@ 是写进 YAML 里的：Windows 路径的反斜杠在双引号标量里会被当成转义
 # （\P 直接让配置解析失败）。正斜杠两边都认，也不会让 YAML 翻脸。
+function Repair-DnsFallback([string]$Path) {
+    # 1.3.11 / 1.3.12 的出厂模板在 dns 里带了一套 fallback（dns.google、1.1.1.1 的 DoH 加
+    # 8.8.8.8 的 DoT），国内一条都连不上；同一段里的 fallback-filter 会把默认解析器给的境外
+    # 答案判成「该走 fallback」，于是每个新域名都等满 5 秒、最后返回空答案（实测 5009 ms、
+    # 无答案；删掉这段是 54 ms、有答案）。1.3.10 及更早的模板没有这一段，所以同一个 provider
+    # 在老设备上并不慢。只在模板那三条服务器齐全时才动手，用户自己换过的 fallback 不动。
+    $text = [System.IO.File]::ReadAllText($Path)
+    foreach ($server in 'https://dns.google/dns-query', 'https://1.1.1.1/dns-query', 'tls://8.8.8.8:853') {
+        if ($text -notmatch [regex]::Escape($server)) { return }
+    }
+    $lines = [System.IO.File]::ReadAllLines($Path)
+    $out = New-Object System.Collections.Generic.List[string]
+    $inDns = $false
+    $cut = -1
+    $changed = $false
+    foreach ($line in $lines) {
+        if ($line -match '^[^\s#]') {
+            $inDns = ($line -match '^dns:\s*$')
+            $cut = -1
+            $out.Add($line)
+            continue
+        }
+        if (-not $inDns) { $out.Add($line); continue }
+        $body = $line.Trim()
+        $indent = $line.Length - $line.TrimStart().Length
+        # fallback / fallback-filter 的块头：连它自己的内容一起丢掉。
+        if ($body -match '^fallback(-filter)?:\s*(#.*)?$') {
+            $cut = $indent
+            $changed = $true
+            continue
+        }
+        if ($cut -ge 0 -and $indent -gt $cut) { continue }
+        $cut = -1
+        $out.Add($line)
+    }
+    if ($changed) {
+        Write-Lines $Path $out
+        Write-Note '删掉了模板里那套连不上的 DNS fallback（dns.google / 1.1.1.1 的 DoH 国内不通，境外域名会卡满 5 秒还返回空答案）；要按域名分流就自己加一组能用的 DoH'
+    }
+}
+
 function Get-DataPath {
     return ($DATA -replace '\\', '/')
 }
@@ -456,7 +507,8 @@ function Remove-OurKeys([string]$Path) {
     Remove-TopKey $Path 'dns-port'
 }
 
-# 保证 <插件目录>/config 是 meow 的配置且干净（迁移同 meow.sh）。
+# 保证我们自己的 config 就位且干净（迁移同 meow.sh）。meow 实际启动用的那份由
+# Render-Runtime 从这里渲染，所以这里只管这一份。
 function Prepare-Config {
     if (Test-Path -LiteralPath $LEGACY_CONFIG -PathType Leaf) {
         if (Test-Path -LiteralPath $CONFIG -PathType Leaf) { Migrate-State $CONFIG }
@@ -468,21 +520,17 @@ function Prepare-Config {
             Write-Note 'payload/config.yaml missing'
             exit 1
         }
-        $text = [System.IO.File]::ReadAllText($TEMPLATE)
-        Write-Utf8 $CONFIG $text.Replace('@DATA@', (Get-DataPath))
+        # 模板里的占位符原样留着：换成真路径是渲染那一步的事，我们这份保持可搬。
+        Write-Utf8 $CONFIG ([System.IO.File]::ReadAllText($TEMPLATE))
     }
-    # 老版本生成的配置里可能还留着 @DATA@：meow 会按字面路径去开 GeoIP 库，加载失败后
-    # 整份配置都起不来（添加订阅的接口跟着报 400）。每次启动补一遍，幂等。
-    $text = [System.IO.File]::ReadAllText($CONFIG)
-    if ($text.Contains('@DATA@')) {
-        Write-Utf8 $CONFIG $text.Replace('@DATA@', (Get-DataPath))
-        Write-Note "配置里的 @DATA@ 已替换成 $(Get-DataPath)"
-    }
+    # 这份里留着 @DATA@ / %DATA% 是正常状态，渲染到 data\config.yaml 时才换成真路径
+    # （见 Render-Runtime）。老版本生成的那份里可能已经是绝对路径，也一样用。
     # 更老的布局把我们的键和订阅写在一起：先搬进 state，再从配置里摘掉。
     Migrate-State $CONFIG
     Remove-OurKeys $CONFIG
     Repair-NullDuplicates $CONFIG
     Repair-CnDomainsBehavior $CONFIG
+    Repair-DnsFallback $CONFIG
     if (-not (Test-Path -LiteralPath $STATE -PathType Leaf)) { Write-State (Get-Mode) }
 }
 
@@ -524,6 +572,22 @@ function Apply-Settings([string]$Mode) {
             return $false
         }
     }
+}
+
+# 渲染：把我们自己的 config（可以带 @DATA@ / %DATA% 占位符）连同上一份运行时配置里
+# 订阅生成的那几块，写成 meow 真正启动用的 data\config.yaml。
+# 这件事在 Rust 那份里（plugins/meow/cfg，打包成 payload/bin/meow-cfg.exe）：Linux 和
+# Windows 共用一套实现，不用在这两个脚本里各写一遍。
+function Render-Runtime {
+    if (-not (Test-Path -LiteralPath $RENDER -PathType Leaf)) {
+        Write-Note "缺少 $RENDER（打包时没把 meow-cfg 放进 payload/bin？）"
+        return $false
+    }
+    # 它的 stdout / stderr 都不能漏进我们的协议口：统一抄到 stderr。
+    $out = & $RENDER render --config $CONFIG --runtime $RUNTIME --data $DATA 2>&1
+    $code = $LASTEXITCODE
+    foreach ($line in $out) { [Console]::Error.WriteLine($line) }
+    return ($code -eq 0)
 }
 
 # ---- 进程与网络 ----
@@ -643,7 +707,10 @@ function Start-MeowChild {
         Write-Note '需要管理员权限：TUN/Wintun 适配器要提权，否则 meow 会起不来'
     }
 
-    $validate = & $MEOW -d $DATA -f $CONFIG -t 2>&1
+    # 先渲染：meow 跑的是 data\config.yaml，不直接读我们那份。
+    if (-not (Render-Runtime)) { return 0 }
+
+    $validate = & $MEOW -d $DATA -f $RUNTIME -t 2>&1
     if ($LASTEXITCODE -ne 0) {
         # 失败不一定是配置问题：exe 根本起不来（缺运行库、架构不对）也走这里。
         $text = ($validate | Out-String)
@@ -661,9 +728,9 @@ function Start-MeowChild {
         Write-Note '代理类型是 off —— 只开 mixed-port，不接管系统流量（页面上选 tun 才接管）'
     }
     # -d 是 meow 的家目录：缓存落在这里，指到插件自己的 data\，不要指 payload（版本目录）。
-    $meowArgs = @('-d', $DATA, '-f', $CONFIG, '--ext-ui', (Join-Path $ROOT 'yacd'))
+    $meowArgs = @('-d', $DATA, '-f', $RUNTIME, '--ext-ui', (Join-Path $ROOT 'yacd'))
     $quoted = ($meowArgs | ForEach-Object { Quote-Arg $_ }) -join ' '
-    Write-Note "meow starting mode=$mode (data=$DATA, config=$CONFIG)"
+    Write-Note "meow starting mode=$mode (data=$DATA, config=$RUNTIME)"
     # meow 的日志默认走 stdout，而 stdout 是我们的协议口：不能让它混进去，
     # 也不能让它继承通道的 stdin（那会跟宿主抢帧）。日志落到数据目录里的一份文件。
     $meowLog = Join-Path $DATA 'meow.out.log'
@@ -785,7 +852,64 @@ function Switch-Mode([string]$Label) {
     }
 }
 
+# 导入一份旧的 config.yaml：只取 proxies / proxy-groups / rules 三块，合进运行时那份。
+# 我们自己的 config 不动、订阅列表也不动。导入完让 meow 自己认一遍，认不了就退回原来那份。
+function Import-Config($Arguments) {
+    # yaml 可能是内容原文，也可能是宿主把上传物化之后的 {"$blob": id, "path": "…"}。
+    $value = $null
+    if ($Arguments) {
+        if ($Arguments -is [System.Collections.IDictionary]) {
+            if ($Arguments.Contains('yaml')) { $value = $Arguments['yaml'] }
+        } elseif ($Arguments.PSObject.Properties['yaml']) {
+            $value = $Arguments.yaml
+        }
+    }
+    $source = ''
+    if ($value -is [string]) {
+        $source = $value
+    } elseif ($value -is [System.Collections.IDictionary]) {
+        if ($value.Contains('path')) { $source = [string]$value['path'] }
+    } elseif ($value -and $value.PSObject.Properties['path']) {
+        $source = [string]$value.path
+    }
+    if (-not $source) { return @{ Text = '{"ok":false,"error":"没有收到 yaml 字段（配置内容）"}'; Error = $false } }
+    if (-not (Test-Path -LiteralPath $RENDER -PathType Leaf)) {
+        return @{ Text = '{"ok":false,"error":"缺少 meow-cfg（打包时没放进 payload/bin？）"}'; Error = $false }
+    }
+    if (-not (Test-Path -LiteralPath $RUNTIME -PathType Leaf)) {
+        return @{ Text = '{"ok":false,"error":"还没有 data\\config.yaml：先 start 一次再导入"}'; Error = $false }
+    }
+    $from = $source
+    if ($value -is [string]) {
+        $from = Join-Path $DATA 'import.upload.yaml'
+        Write-Utf8 $from $value
+    }
+    $backup = Join-Path $DATA 'import.backup.yaml'
+    Copy-Item -LiteralPath $RUNTIME -Destination $backup -Force
+    $out = & $RENDER import --config $CONFIG --runtime $RUNTIME --data $DATA --from $from 2>&1
+    $code = $LASTEXITCODE
+    if ($value -is [string]) { Remove-Item -LiteralPath $from -ErrorAction SilentlyContinue }
+    if ($code -ne 0) {
+        Copy-Item -LiteralPath $backup -Destination $RUNTIME -Force
+        Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
+        $why = ($out | Out-String).Trim()
+        $why = $why.Replace('"', "'").Replace("`r", ' ').Replace("`n", ' ')
+        return @{ Text = ('{"ok":false,"error":"' + $why + '"}'); Error = $false }
+    }
+    $check = & $MEOW -d $DATA -f $RUNTIME -t 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Copy-Item -LiteralPath $backup -Destination $RUNTIME -Force
+        Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
+        $why = (($check | Select-Object -First 3) | Out-String).Trim()
+        $why = $why.Replace('"', "'").Replace("`r", ' ').Replace("`n", ' ')
+        return @{ Text = ('{"ok":false,"error":"导入的配置 meow 不认（' + $why + '），已经退回原来那份"}'); Error = $false }
+    }
+    Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
+    return @{ Text = (($out | Out-String).Trim()); Error = $false }
+}
+
 function Invoke-Capability($Name, $Arguments) {
+    if ($Name -eq 'import') { return (Import-Config $Arguments) }
     if ($Name -ne 'mode') { return @{ Text = "unknown tool: $Name"; Error = $true } }
     $label = ''
     # 宿主给的是 ConvertFrom-Json 的 PSCustomObject，测试里给的是 hashtable，两种都认。
@@ -854,6 +978,7 @@ function Show-Status {
 function Show-Mode {
     Write-Output "config: $STATE"
     Write-Output "meow  : $CONFIG"
+    Write-Output "runtime: $RUNTIME"
     Write-Output ("mode  : " + (Get-Mode))
     if (Test-Path -LiteralPath $CONFIG -PathType Leaf) {
         Write-Output ("tun   : " + (Get-BlockScalar $CONFIG 'tun' 'enable'))
@@ -889,7 +1014,7 @@ switch ($Action) {
         Start-Watchdog
         # 常驻：从 stdin 收帧、往 stdout 回结果，直到宿主 shutdown（或看门狗结束本进程）。
         try {
-            Invoke-SvcdPlugin -Handler ${function:Invoke-Capability} -Capabilities @('mode')
+            Invoke-SvcdPlugin -Handler ${function:Invoke-Capability} -Capabilities @('mode', 'import')
         } finally {
             $null = Stop-Meow
         }
@@ -908,9 +1033,10 @@ switch ($Action) {
     }
     'mode' {
         Prepare-Config
-        # 先把受管键写一遍（和 start 一样），打印出来的就是 meow 实际要用的配置。
+        # 先把受管键写一遍（和 start 一样），再渲染，打印出来的就是 meow 实际要用的配置。
         $mode = Get-Mode
         if (-not (Apply-Settings $mode)) { exit 1 }
+        if (-not (Render-Runtime)) { exit 1 }
         Show-Mode
         exit 0
     }

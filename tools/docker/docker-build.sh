@@ -26,7 +26,17 @@
 #             省得 cargo 报「linker cc not found」（不写就从命令里的 --target 读）
 #   -t IMAGE  镜像；不写就按目标挑：x86_64-unknown-linux-gnu 用 bookworm（glibc 2.36），
 #             其余用 trixie。两个变体见 tools/docker/image.sh，缺了会现建
-#   -j N      并行度（默认 4）
+#   -j N      并行度（默认 4）：cargo / cmake / make 都按它来
+#   -m SIZE   容器内存上限（如 3g、4g）：默认取虚拟机内存的 3/4，见下面「资源上限」
+#   --memory-swap SIZE  容器内存 + swap 的上限；默认内存再给 1/4 的 swap
+#   -c N      容器能用几个核（默认不限，跟着 -j 一起调更稳）
+#
+# 资源上限（不管住会把整台机器拖崩——4 GB 的 WSL 里 cargo 一并行 + meow 的 release LTO，
+# WSL 直接 OOM 重启，宿主上的东西跟着崩）：
+#   SVCD_DOCKER_MEMORY       同 -m
+#   SVCD_DOCKER_MEMORY_SWAP  同 --memory-swap
+#   SVCD_DOCKER_CPUS         同 -c
+#   JOBS                     同 -j
 set -eu
 
 SELF=$0
@@ -36,6 +46,9 @@ TOOLS_DIR=$(CDPATH= cd -- "$SELF_DIR/.." && pwd) # cross-env.sh 在 tools/ 下�
 WORKSPACE=${SVCD_BUILD_WORKSPACE:-/usr/soft/build_workspace}
 IMAGE=${SVCD_CROSS_IMAGE:-}
 JOBS=${JOBS:-4}
+MEMORY=${SVCD_DOCKER_MEMORY:-}
+MEMORY_SWAP=${SVCD_DOCKER_MEMORY_SWAP:-}
+CPUS=${SVCD_DOCKER_CPUS:-}
 ROOT=
 DIR=.
 NAME=
@@ -52,6 +65,9 @@ while [ $# -gt 0 ]; do
     -n | --name) NAME=$2; shift 2 ;;
     -t | --image) IMAGE=$2; shift 2 ;;
     -j | --jobs) JOBS=$2; shift 2 ;;
+    -m | --memory) MEMORY=$2; shift 2 ;;
+    --memory-swap) MEMORY_SWAP=$2; shift 2 ;;
+    -c | --cpus) CPUS=$2; shift 2 ;;
     -p | --platform | --target) TRIPLE=$2; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     --) shift; break ;;
@@ -163,9 +179,32 @@ if [ -d /usr/soft ]; then SOFT="-v /usr/soft:/usr/soft"; fi
 
 CONTAINER_PATH="/rustbin:$WORKSPACE/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-echo "docker-build: $ROOT → /work，在 $DIR 里干活${TRIPLE:+，目标 $TRIPLE}（$NAME）" >&2
+# ---- 资源上限：不设的话容器能吃掉整个虚拟机 ----
+# 上限只管住这个容器：真 OOM 时是这次编译失败（一两行错误），而不是 WSL 整个重启、
+# 把宿主机上的东西一起带走。默认按虚拟机内存的 3/4 封顶，swap 再给 1/4；
+# -m / --memory-swap / -c 或 SVCD_DOCKER_MEMORY* / SVCD_DOCKER_CPUS 都能改。
+if [ -z "$MEMORY" ]; then
+    _mem_mb=$(docker info --format '{{.MemTotal}}' 2>/dev/null |
+        awk '{ if ($1 ~ /^[0-9]+$/) print int($1 / 1048576) }')
+    case "${_mem_mb:-}" in
+    '' | *[!0-9]*) _mem_mb=0 ;;
+    esac
+    if [ "$_mem_mb" -ge 2048 ]; then
+        MEMORY="$((_mem_mb * 3 / 4))m"
+        [ -n "$MEMORY_SWAP" ] || MEMORY_SWAP="$((_mem_mb + _mem_mb / 4))m"
+    fi
+fi
+LIMITS=
+if [ -n "$MEMORY" ]; then
+    LIMITS="--memory $MEMORY --memory-swap ${MEMORY_SWAP:-$MEMORY}"
+fi
+if [ -n "$CPUS" ]; then
+    LIMITS="$LIMITS --cpus $CPUS"
+fi
 
-# shellcheck disable=SC2086 # $SOFT、$ENVS 是刻意留白的参数串
+echo "docker-build: $ROOT → /work，在 $DIR 里干活${TRIPLE:+，目标 $TRIPLE}（$NAME，-j $JOBS${MEMORY:+，内存 $MEMORY}${CPUS:+，$CPUS 核}）" >&2
+
+# shellcheck disable=SC2086 # $SOFT、$LIMITS、$ENVS 是刻意留白的参数串
 exec docker run --rm \
     --user "$(id -u):$(id -g)" \
     -e HOME=/tmp \
@@ -175,6 +214,7 @@ exec docker run --rm \
     -v "$CARGO_BIN_HOST:/rustbin:ro" \
     -v "$WORKSPACE:$WORKSPACE" \
     $SOFT \
+    $LIMITS \
     -e PATH="$CONTAINER_PATH" \
     -e RUSTUP_HOME=/rustup \
     -e CARGO_HOME="$WORKSPACE/cargo" \
@@ -183,6 +223,9 @@ exec docker run --rm \
     -e XWIN_ACCEPT_LICENSE=1 \
     -e SVCD_IN_DOCKER=1 \
     -e JOBS="$JOBS" \
+    -e CARGO_BUILD_JOBS="$JOBS" \
+    -e CMAKE_BUILD_PARALLEL_LEVEL="$JOBS" \
+    -e MAKEFLAGS="-j$JOBS" \
     -v "$TOOLS_DIR:/svcd-tools:ro" \
     "$IMAGE" \
     sh -c '. /svcd-tools/cross-env.sh && svcd_cross_exec "$0" "$@"' "${TRIPLE:-}" "$@"

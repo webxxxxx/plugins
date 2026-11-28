@@ -56,6 +56,18 @@
   }
   #subs-open:hover { background: #eef1f4; }
   #subs-open:disabled { opacity: .55; cursor: default; }
+  /* 订阅管理弹层底部：把旧的 config.yaml 导进来（只取 proxies / proxy-groups / rules）。 */
+  .subs-foot {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 14px; border-top: 1px solid var(--subs-line); background: var(--subs-bg);
+  }
+  #import-hint { color: var(--subs-muted); font-size: 13px; }
+  #import-open {
+    margin-left: auto; font: inherit; padding: 4px 12px; border-radius: 6px;
+    border: 1px solid var(--subs-line); background: var(--subs-bg); color: inherit; cursor: pointer;
+  }
+  #import-open:hover { background: var(--subs-hover); }
+  #import-open:disabled { opacity: .55; cursor: default; }
   main { position: relative; flex: 1; min-height: 0; }
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
   #overlay {
@@ -129,6 +141,11 @@
       <iframe id="subs-frame" title="订阅管理"></iframe>
       <p class="subs-empty" id="subs-empty" hidden>meow 没在运行，起来之后才能管理订阅。</p>
     </div>
+    <footer class="subs-foot">
+      <span id="import-hint">导入旧配置：只取 proxies / proxy-groups / rules</span>
+      <button id="import-open" type="button">选择 config.yaml</button>
+      <input id="import-file" type="file" accept=".yaml,.yml,.txt" hidden>
+    </footer>
   </dialog>
 
   <script type="module">
@@ -151,6 +168,9 @@
     const subsDialog = document.getElementById('subs');
     const subsFrame = document.getElementById('subs-frame');
     const subsEmpty = document.getElementById('subs-empty');
+    const importButton = document.getElementById('import-open');
+    const importFile = document.getElementById('import-file');
+    const importHint = document.getElementById('import-hint');
 
     const NAMES = { off: 'off（不接管）', tun: 'tun（本机 TUN）', tproxy: 'tproxy（网关）' };
 
@@ -202,6 +222,7 @@
       if (last.mode) select.value = last.mode;
       select.disabled = false;
       subsButton.disabled = false;
+      importButton.disabled = !last.running;
 
       if (last.running) {
         const port = last['mixed-port'] ? ` · mixed ${last['mixed-port']}` : '';
@@ -262,6 +283,64 @@
     });
     // 关掉之后把 iframe 放回空白，别让隐藏的页面继续拉着那份列表。
     subsDialog.addEventListener('close', () => { subsFrame.src = 'about:blank'; });
+
+    // 导入旧配置：上传的 config.yaml 交给能力 import——它只取 proxies / proxy-groups /
+    // rules 三块合进运行时那份，我们自己的 config 和订阅列表都不动。合完让宿主重启一次，
+    // 按新的节点起来（和切代理类型走的是同一条路）。
+    // 老宿主没有上传接口时才把内容塞进调用参数：这时受宿主的能力帧上限（1 MiB）约束，
+    // 所以按转义后的长度算，留一点余量。正常走的是上传（流式写到盘上，不占这个额度）。
+    const IMPORT_MAX = 900 * 1024;
+    importButton.addEventListener('click', () => importFile.click());
+    importFile.addEventListener('change', async () => {
+      const file = importFile.files && importFile.files[0];
+      importFile.value = '';
+      if (!file) return;
+      importButton.disabled = true;
+      importHint.textContent = `读取 ${file.name}…`;
+      try {
+        // 走宿主的上传接口（POST /api/v1/blobs，流式落盘）：能力收到的是
+        // {"$blob": id, "path": "..."}，文件多大都不占 RPC 的请求体额度。
+        // 老宿主没有这个接口时，退回到把内容直接塞进参数（只有小文件塞得下）。
+        let result;
+        try {
+          importHint.textContent = '上传中…';
+          // 单块上传的请求体受宿主 max_body 上限（路由上一般 1 MiB）约束；
+          // 更大的文件切成 64 KB 的小块走可续传上传。
+          const meta = file.size <= 512 * 1024
+            ? await ui.uploadBlob(file)
+            : await ui.uploadBlobResumable(file, { partSize: 64 * 1024 });
+          importHint.textContent = '合并中…';
+          result = JSON.parse(await ui.invoke('import', { yaml: { $blob: meta.id } }));
+        } catch (uploadError) {
+          const text = await file.text();
+          const escaped = JSON.stringify({ yaml: text }).length;
+          if (escaped > IMPORT_MAX) {
+            importHint.textContent =
+              `文件太大了（转义后 ${Math.round(escaped / 1024)} KB，上限 ${IMPORT_MAX / 1024} KB），先精简一下`;
+            return;
+          }
+          importHint.textContent = '合并中…';
+          result = JSON.parse(await ui.invoke('import', { yaml: text }));
+        }
+        if (!result.ok) throw new Error(result.error || '导入失败');
+        const subs = Number(result.subs) || 0;
+        // 订阅还在的话，它刷新时会把这次导入的节点整体换掉——这句提醒不能丢。
+        const message =
+          `导入完成：${result.proxies} 个节点 / ${result.groups} 个组 / ${result.rules} 条规则` +
+          (subs > 0
+            ? `；面板里还有 ${subs} 个订阅，它们下次刷新会把节点整体换掉——要留住就先去订阅列表里删掉`
+            : '');
+        importHint.textContent = `${message}，正在重启…`;
+        subsDialog.close();
+        await ui.restartSelf();
+        await waitReady();
+        importHint.textContent = `${message}；已按新节点重启`;
+      } catch (error) {
+        importHint.textContent = `导入失败：${error.message}`;
+      } finally {
+        importButton.disabled = false;
+      }
+    });
 
     async function read() {
       return JSON.parse(await ui.invoke('mode'));

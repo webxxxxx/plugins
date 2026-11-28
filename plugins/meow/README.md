@@ -75,25 +75,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File payload\bin\meow.ps1 start
 
 ```
 vendor/meow-rs/                         源码
+cfg/                                    配置层的小工具 meow-cfg（Rust，零依赖，两平台共用）
 platforms/meow.sh                       unix 生命周期（构建时进 payload/bin/）
 platforms/meow.ps1                      windows 生命周期（构建时进 payload\bin\）
 platforms/meow-fw.sh                    router 形态的 iptables 规则（unix）
 platforms/unix.json                     unix 家族的清单差异（sh + meow.sh）
 platforms/windows.json                  windows 家族的清单差异（powershell + meow.ps1）
 build.json                              cargo 构建配方
-build.sh                                平台映射与产物复制（内核二进制）
+build.sh                                平台映射与产物复制（内核 + meow-cfg）
 package/
 ├── manifest.json                       平台无关的清单：身份、元数据、UI、config、能力
 └── payload/
-    ├── config.yaml                     meow 的配置模板（安装后就是 <插件目录>/config）
-    ├── bin/                            只有内核二进制（构建产物 + 合入的脚本）
+    ├── config.yaml                    我们自己那份配置的模板（安装后就是 <插件目录>/config）
+    ├── bin/                            内核二进制 + meow-cfg（构建产物）+ 合入的脚本
     ├── web/index.html                  控制台「打开」入口：顶部代理类型 + 订阅管理，下面 iframe 嵌 9090/ui/
     ├── cn_domains.yaml                 rule-provider
     └── yacd/                           面板静态文件
 ```
 
-装好之后插件目录里是两个文件：`config`（meow 的订阅与规则，`plugin editconfig meow` 编辑它）
-和 `state`（插件自己的代理类型缓存）。
+装好之后插件目录里是三个文件：`config`（我们自己的配置：端口、DNS、规则集、监听器，
+`plugin editconfig meow` 编辑它）、`data/config.yaml`（meow 实际启动用的那份，插件每次
+`start` 从 `config` 渲染出来，订阅那几块也在它里面）和 `state`（插件自己的代理类型缓存）。
 
 设备上安装要留大约**两倍包大小**的空闲空间：宿主要把新版本整份解开（每个平台 12–15 MB），
 这期间旧版本还在，装完才删。分区只剩十几 MB 时会报 `not enough space to install: need …`；
@@ -124,6 +126,14 @@ package/
   `×`、Esc 或点弹层外面都能关。YACD 里那个浮动订阅按钮已经去掉——入口只在页面顶上。
   弹层外壳和订阅页也跟着主题换：打开时用 `?theme=` 把当前主题带过去，弹层开着时主题
   变了再用 `postMessage` 同步（订阅页在 iframe 里，自己读不到外层的主题）。
+- 弹层底部有**导入旧配置**：选一份旧的 `config.yaml`，插件只取里面的 `proxies` /
+  `proxy-groups` / `rules` 三块合进运行时那份（`data/config.yaml`），我们自己的 `config`
+  和面板里的订阅列表都不动；合完自动重启一次按新节点起来。它是能力 `import`（参数
+  `yaml` 是文件内容原文），合并用的是 `meow-cfg import`，和渲染走同一条路（`pre-rules`
+  照样并到 `rules` 头上）。合出来的配置先让 `meow -t` 认一遍，不认就退回原来那份并在
+  弹层里说明原因。文件走宿主的**上传接口**（`POST /api/v1/blobs`，流式落盘），能力收到的是
+  `{"$blob": id, "path": "…"}`——多大都不占 RPC 的请求体额度；老宿主没有这个接口时才退回
+  把内容直接塞进参数，那种情况上限是转义后 900 KB（宿主的能力帧上限 1 MiB）。
 - 顶部这一栏的深色 / 浅色跟着 **YACD 里切的主题**走，不跟系统偏好：YACD 把主题写在它
   自己的 `<html data-theme="dark|light|auto">` 上，`yacd/theme-bridge.js` 盯着这个属性，
   变了就用 `postMessage` 报到外层页面（两边不同源，读不到彼此的 DOM 和 localStorage），
@@ -155,48 +165,83 @@ pid 就是 meow 本身**，`ps` 里只有一个进程（不再有看护 shell）
 Windows 上 pwsh 不能 `exec`，那边仍是 `ready: notify` + 协议 1 通道 + `meow.ps1` 自己的看护
 循环，2 个进程是它的地板（`platforms/windows.json`）。
 
+`import`（订阅管理弹层底部的「导入旧配置」）也是能力：Linux 上同样挂短命钩子
+（`meow.sh hook import`），Windows 上走协议通道——两边的 `platforms/*.json` 各自声明交付
+方式（基础清单里一份 `capabilities`，unix 覆盖层给它加 `hook`）。它只写运行时配置，不碰
+`state`，所以回的是 `{"ok":true,"proxies":N,"groups":N,"rules":N}` 这类结果，重启由页面
+调 `ui.restartSelf()`。
+
 `stop` 在进程退出之后跑：宿主负责终止（Unix 进程组 SIGTERM → 10 秒 → SIGKILL；Windows 直接
 强杀整棵树），`stop` 只收尾——先撤 TProxy 规则，再删掉强杀留下的 pidfile，它不杀进程；
 `status` 输出一行 JSON。
 
 ## 配置
 
-两个文件，各管各的：
+三个文件，各管各的：
 
 | 文件 | 谁改 | 放什么 |
 | --- | --- | --- |
-| `<插件目录>/config` | 你（`plugin editconfig meow` / 直接编辑） | **meow 自己的配置**：订阅、代理组、规则、面板、端口……meow 就是用这一份启动的（`meow -f <插件目录>/config`） |
+| `<插件目录>/config` | 你（`plugin editconfig meow` / 直接编辑） | **我们自己的配置**：端口、DNS、规则集、监听器、面板、`pre-rules` / `sub-rules`……唯一真源。可以写 `@DATA@` / `%DATA%` 占位符，渲染时才换成真路径 |
+| `<插件目录>/data/config.yaml` | 插件（每次 `start` 渲染）+ meow（加/刷新订阅时重写） | meow 实际启动用的那份：`config` 渲染出来的，加上订阅生成的 `proxies` / `proxy-groups` / `rules`。**别手改**，下次启动会被盖掉 |
 | `<插件目录>/state` | 插件（页面上的代理类型） | 只缓存 `proxy-mode`。是插件的状态，不是给你编辑的配置 |
 
-`config` 里那几个**受管键**（`mixed-port`、`tun`、`dns`、`tproxy-port`、`routing-mark`）由插件
-在每次 `start` 时按形态写好，你不需要填；其余内容（订阅、规则、注释）原样保留。
+渲染这一步是 `payload/bin/meow-cfg`（Rust，零依赖，Linux/Windows 同一份实现）：把 `config`
+里的占位符换成真路径，再把上一份 `data/config.yaml` 里订阅生成的那几块原样搬进来；内容没变
+就不落盘。所以：
+
+- 你改 `config` → 重启插件（或 `plugin restart meow`）→ `data/config.yaml` 跟着重渲；
+- 面板上加/刷新/删订阅 → meow 只重写 `data/config.yaml`，**`config` 一个字不动**；
+- 有规则必须排在订阅那几千条**前面**（典型是 `SUB-RULE,cn-direct`，让 `sub-rules` 里的
+  CN 直连先命中），写 `config` 的 `pre-rules`：渲染时并进 `rules:` 的头部，订阅刷新冲不掉
+  它。已经在里面了就不写第二遍，所以重启多少次都只有一条；
+- 想把 `config` 恢复出厂：删掉它再 `plugin restart meow`（`data/config.yaml` 里的订阅还在）。
+
+「有没有订阅内容」看的是键在不在：订阅删干净之后 meow 写的是 `proxies: []`，那是「确实没有
+节点了」，不会把 `config` 里旧的节点搬回来；而 `null` / `~` / `{}` 是 meow 对「这个段没设过」
+的序列化，当它没写，这时候 `config` 里自己写的那份照用（老布局就是把自己贴的节点写在 `config`
+里的，升级上来不用动）。
+
+`config` 里那几个**受管键**（`mixed-port`、`tun`、`dns`、`tproxy-port`、`routing-mark`、`listeners`
+里那条 tproxy）由插件在每次 `start` 时按形态写进 `config`，再渲染到 `data/config.yaml`，你
+不需要填；其余内容（订阅、规则、注释）原样保留。切形态（页面上的 off / tun / tproxy）只动
+这几个键：
+
+- 那条 tproxy 入口在 `off` / `pc` 形态下会被摘掉（顶层 `tproxy-port` 和它抢同一个端口），
+  切回网关形态时补回来：**端口用上次那个**（记在 `state` 的 `tproxy-port`），不会重置成默认
+  的 `7893`；`max-connections` 给到 `4096`（监听器自己的缺省是 256，几个家庭设备就打满）。
+  你在那条入口里手加的其它字段（`udp`、`cipher`…）在切形态时会被重写掉——那里是插件生成的；
+- `dns.listen` 跟着形态走：`off` / `pc` 是 `127.0.0.1:5353`，网关是 `0.0.0.0:<dns-port>`；
+- `tproxy-port` / `routing-mark` 在 `off` 下会被删掉，切回 `pc` / 网关时按配置或 `state` 的
+  值补回来（值会回来，原来那行的行尾注释不会）。
 `mixed-port` 以你写的为准：插件只在你没写的时候补 `7890`。`routing-mark` 也一样：配置里是
 数字就沿用，是 `null` 或者没有，就按 `state` 里的值、再退到 `9527`——meow 自己的出向靠它打
 `SO_MARK`，router 形态下 `meow-fw.sh` 的 `-m mark --mark <它> -j RETURN` 也认这个值，空着
 两边就对不上。
 
-- 第一次安装时 `config` 从包里的 `payload/config.yaml` 生成（`@DATA@` 渲染成数据目录）；
-  老版本生成过的配置里如果还留着字面量 `@DATA@`，每次 `start` 都会就地换成真实数据目录
-  （否则 meow 会拿 `@DATA@/Country.mmdb` 去找 GeoIP 库，加载失败后整份配置都起不来，
-  面板添加订阅的接口会报 HTTP 400）；
-- meow 保存配置时会把整份 `config` 重写一遍（面板上「添加订阅」就走这条路：`POST
-  /api/subscriptions` 之后它把内存里的那份 raw 序列化回文件）。0.21.2 实测的行为：
+- 第一次安装时 `config` 从包里的 `payload/config.yaml` 生成（原样，占位符留着）；`@DATA@` /
+  `%DATA%` 在渲染进 `data/config.yaml` 时才换成真实数据目录——不换的话 meow 会拿
+  `@DATA@/Country.mmdb` 去找 GeoIP 库，加载失败后整份配置都起不来，面板添加订阅的接口会报
+  HTTP 400。老版本生成过的配置里已经是绝对路径，也一样用；
+- meow 保存配置时会把整份 **`data/config.yaml`** 重写一遍（面板上「添加订阅」就走这条路：
+  `POST /api/subscriptions` 之后它把内存里的那份 raw 序列化回文件）。0.21.2 实测的行为：
   - 注释全没（整行的和行尾的都算），顺序按它自己的结构体重排，引号规范化；
   - 没设过的键全部摊成 `null`。`routing-mark` 就是这么变成 `null` 的：加订阅时文件里没有
     这个键，它内存里就没有值，写回时按「这个段没设过」序列化；下次 `start` 插件会补回数字；
   - `proxies` / `proxy-groups` / `rules` **被订阅内容整体替换**：订阅里没带 `rules:` 就变成
-    `rules: []`，本地自己写的规则一条不剩（代理只剩兜底那条）。插件启动时会在 stderr 提示
-    一句，并指向 `config.yaml.bak`——meow 每次保存前把旧文件改名过去，只有一代。不想丢规则就
-    别在面板上加订阅，直接把节点贴进 `proxies`；加了就从 `.bak` 里把 `rules:` 抄回来；
+    `rules: []`（代理只剩兜底那条）。插件启动时会在 stderr 提示一句，并指向
+    `data/config.yaml.bak`——meow 每次保存前把旧文件改名过去，只有一代。这几块本来就归订阅
+    管，所以 `config` 里的东西不会被它冲掉：真要在本地补规则，写 `config` 的 `sub-rules`，
+    或者关掉订阅自己写 `proxies`；
   - 它不认识的顶层键直接丢弃（实测 `unified-delay`、`tcp-concurrent`、`find-process-mode`、
     `global-client-fingerprint`、`profile:` 都没了）；`dns` / `sniffer` / `listeners` / `tun` /
     `geodata` / `rule-providers` / `proxy-providers` / `hosts` / `sub-rules` 的值都保留，只是
     没填的字段摊成 `null`，`listeners:` 的条目改成顶格写；
   - 有两处是「接受但忽略」（日志里有 WARN）：`tun.stack`、`sniffer.force-dns-mapping`。
-  插件这边只兜底、不假装能拦住它：每次 `start` 把受管键按形态再写一遍（`routing-mark` 从
-  `null` 修回数字），`listeners:` 里那条 `type: tproxy` 的入口在 `pc` / `off` 形态下摘掉
-  （条目顶格写也认），`tun: null` 这种空占位和真块撞成两份时清掉占位那份——不清的话 YAML
-  直接 `duplicate entry with key "tun"`，meow 一个字符都不认，插件就再也起不来；
+  插件这边只兜底、不假装能拦住它：每次 `start` 把受管键按形态重新写进 `config`、再渲染一遍
+  `data/config.yaml`（`routing-mark` 从 `null` 修回数字），`listeners:` 里那条 `type: tproxy`
+  的入口在 `pc` / `off` 形态下摘掉（条目顶格写也认），`tun: null` 这种空占位和真块撞成两份时
+  清掉占位那份——不清的话 YAML 直接 `duplicate entry with key "tun"`，meow 一个字符都不认，
+  插件就再也起不来；
 - 包里带了两份数据文件，第一次启动会放进数据目录，已经有的不动（可能是 meow 自己更新过的）：
   `Country.mmdb`（约 130 KB 的精简库）和
   `cn_domains.yaml`（`rule-providers` 里那份域名表）。后者非放数据目录不可：meow 的
@@ -216,8 +261,17 @@ Windows 上 pwsh 不能 `exec`，那边仍是 `ready: notify` + 协议 1 通道 
   不命中（跟没库一样），IP-ASN 规则会当场报「GeoLite2-ASN 库加载失败」而不是卡在下载上；
   真有库就替换掉这两个空文件；
 - 从 1.2/1.3 升级：旧的 `<插件目录>/meow.yaml` 会被搬回 `config`，旧的 `proxy-mode` 搬进 `state`；
+- 1.3.11 / 1.3.12 出厂模板带进来的那套 DNS `fallback`（`dns.google` / `1.1.1.1` 的 DoH +
+  `8.8.8.8` 的 DoT）会在启动时连 `fallback-filter` 一起删掉：国内连不上它们，留着只会让每个
+  境外域名等满 5 秒、最后拿一条空答案。只删这三条齐全的那种，用户自己换过的 fallback 不动。
+  1.3.13 起的模板里本来就没有这段。
+  1.3.13 起的模板里本来就没有这段。
 - 更老的布局（开关和订阅写在一起）也认，插件会把自己的键摘出来放进 `state`；
-- 想把 `config` 恢复出厂：删掉它再 `plugin restart meow`。
+- 从 1.3.12 及更早版本升级：那会儿 `config` 就是 meow 自己的那份（订阅写进来的节点、规则都
+  在里面）。升级后它原样变成「我们自己的配置」，第一次启动时连同里面的节点和规则一起渲染
+  进 `data/config.yaml`，行为不变；之后订阅再变就只改 `data/config.yaml`，`config` 里那份旧
+  副本会被订阅那份盖住（订阅删干净时以 `data/config.yaml` 的 `proxies: []` 为准，不会复活）。
+- 想把 `config` 恢复出厂：删掉它再 `plugin restart meow`（`data/config.yaml` 里的订阅还在）。
 
 ### proxy-mode：填一个键，其余自动
 
@@ -276,7 +330,8 @@ dns-port: 1053          # 劫持 LAN DNS 用的端口
 读出来，拼进 iframe 的 URL（`…:9090/ui/?secret=…`），所以面板打开就是登录状态。
 订阅管理弹层同理：`/ui/sub.html?embed=1&secret=…`，第一次打开这个页面时也不用先在面板里
 登录一遍。
-想彻底关掉密钥：把 `config` 里的 `secret` 改成 `""` 再重启（控制器只监听 `127.0.0.1`）。
+想彻底关掉密钥：把 `config` 里的 `secret` 改成 `""` 再重启（模板的控制器监听
+`0.0.0.0:9090`，只给本机用就改成 `127.0.0.1:9090`）。
 
 ## 本机透明代理（proxy-mode: pc）
 
@@ -354,12 +409,19 @@ iptables nat 规则，进程意外退出也会撤规则（宁可直接连，也�
 `config` 里写这几行：
 
 ```yaml
-proxy-mode: router
-lan-interface: br0           # 被劫持的 LAN 网口
+# <插件目录>/config
 tproxy-port: 7893
-dns-port: 1053               # LAN 的 DNS 劫持到这里
-routing-mark: 9527
+dns.listen: 0.0.0.0:1053     # LAN 的 DNS 劫持到这里（要和 meow-fw.sh 的 DNS_PORT 一致）
 mixed-port: null             # 网关不需要 LAN 侧 HTTP/SOCKS
+```
+
+网口和 DNS 端口这两个可选项在 `state` 里（页面上选 `tproxy` 时由插件写 `proxy-mode: router`）：
+
+```yaml
+# <插件目录>/state
+proxy-mode: router
+lan-interface: br0           # 被劫持的 LAN 网口（缺省 br0）
+dns-port: 1053               # 缺省 1053
 ```
 
 插件会把 `dns.enable` / `dns.listen: 0.0.0.0:<dns-port>`、`tun: false` 写进 `config`，
@@ -379,10 +441,18 @@ dns:
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   nameserver: [223.5.5.5, 119.29.29.29]
-  fallback: [https://dns.google/dns-query, https://1.1.1.1/dns-query]
   fake-ip-filter: ["*.lan", "*.local"]
 ```
 
+- **别配 `dns.fallback`**（还有配套的 `fallback-filter`）。它是给「没有代理、要按域名自己分流」
+  的场景用的，而这台设备能拿到的 fallback 服务器通常就是 `dns.google` / `1.1.1.1` 的 DoH、
+  `8.8.8.8` 的 DoT——国内一条都连不上。配上之后：`fallback-filter` 会把默认解析器给的境外
+  答案判成「该走 fallback」，于是每条查询都等 fallback 超时，**5 秒后返回一条空答案**。实测
+  同一份配置里 `www.google.com` 要 5009 ms 且 Answer 为空，删掉这段是 54 ms 且有答案。
+  fake-ip + 代理的用法里域名是原样交给代理去解析的，本地解析只用来选路，不需要 fallback。
+  1.3.11 / 1.3.12 的出厂模板带过这一段，升级到 1.3.13 起插件会在启动时自动删掉它（只删
+  「dns.google + 1.1.1.1 的 DoH + 8.8.8.8 的 DoT」三条齐全的那种，用户自己配的 fallback
+  一个字不动）。
 - 顶层 `tproxy-port` 在 router 形态会被插件删掉：那是 `pc` 形态的托管入口，会和
   `listeners` 抢端口。
 - `routing-mark` 省略时只是不装 SO_MARK 放行规则；`dns.listen` 绑 loopback 则直接启动失败。
@@ -436,6 +506,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <插件目录>\<版本>\payl
 
 页面上的代理类型调的是插件能力 `mode`（不带参数读，带 `{"mode":"tun"}` 写）；
 `svc call meow.mode` 拿到的是同一份 JSON。status / mode 里的 `proxy` 字段就是页面上的标签。
+
+「网页要好几秒才出来、视频一直缓冲」先量一次解析，别猜：
+
+```bash
+# 在网关自己上问 meow 的解析器（端口以 config 里的 external-controller 为准）
+time curl -s 'http://127.0.0.1:9090/dns/query?name=www.google.com&type=A'
+```
+
+毫秒级、`Answer` 里有 IP 就是正常；要是 5 秒上下、`Answer` 空着，就是配置里还有连不上的
+`dns.fallback`（见上面「网关形态」那节）——删掉 `fallback:` 和 `fallback-filter:` 两段再
+重启。国内域名（`www.baidu.com`）快、境外域名慢，基本就是这一个原因。
 
 ## 构建
 

@@ -1,7 +1,10 @@
 <#
 meow 的配置层（Windows 版）：
-  <插件目录>\config  meow 自己的配置（订阅/规则/端口），meow 就是用它启动的
-  <插件目录>\state   我们自己的，只缓存代理类型（off / pc / router）
+  <插件目录>\config            我们自己那份（端口/DNS/规则集/监听器），唯一真源，允许占位符
+  <插件目录>\data\config.yaml  meow 实际启动用的那份：config 渲染 + 订阅那几块
+  <插件目录>\state             我们自己的，只缓存代理类型（off / pc / router）
+
+渲染那一步（config → data\config.yaml，含订阅合并）是真实现：现编 plugins/meow/cfg。
 
 和 tools/meow-config-test.sh 对应：meow.ps1 只能在 PowerShell 里跑，所以只取它的函数定义
 （按语法树抽取，不执行脚本最后的 switch），在假布局上调用，再检查配置与状态。
@@ -85,6 +88,8 @@ function New-Fixture([string]$Name) {
     $script:STATE = Join-Path $plugin 'state'
     $script:TEMPLATE = Join-Path $payload 'config.yaml'
     $script:MEOW = Join-Path $payload 'bin/meow.exe'
+    $script:RUNTIME = Join-Path $DATA 'config.yaml'
+    $script:RENDER = $CfgBin
     New-Item -ItemType Directory -Force -Path $DATA | Out-Null
     return $plugin
 }
@@ -93,6 +98,13 @@ function Expect([string]$Path, [string]$Key, [string]$Value, [string]$Label) {
     $actual = Get-ConfigValue $Path $Key
     if ($actual -ne $Value) { Fail "$Label`: $Key 期望 '$Value'，实际 '$actual'" }
 }
+
+# 渲染是 Rust 那份（plugins/meow/cfg，零依赖）：这里现编一个给假布局用。
+# 合并语义（订阅那几块、占位符、幂等）由它自己的 cargo test 盯着，这里只看接没接上。
+$CfgBin = Join-Path $Repo 'plugins/meow/cfg/target/release/meow-cfg.exe'
+& cargo build --quiet --release --manifest-path (Join-Path $Repo 'plugins/meow/cfg/Cargo.toml')
+if ($LASTEXITCODE -ne 0) { Fail 'meow-cfg 编译失败' }
+if (-not (Test-Path -LiteralPath $CfgBin)) { Fail "找不到编出来的 meow-cfg（$CfgBin）" }
 
 foreach ($block in (Get-FunctionBlocks $Script)) { . $block }
 
@@ -239,25 +251,140 @@ Seed-DataFiles
 if ((Read-Text (Join-Path $DATA 'geosite.dat')) -notmatch 'real-geosite') { Fail 'geodata: config 旁边的 geosite.dat 没搬进数据目录' }
 if ((Read-Text (Join-Path $DATA 'GeoLite2-ASN.mmdb')) -notmatch 'real-asn') { Fail 'geodata: config 旁边的 GeoLite2-ASN.mmdb 没搬进数据目录' }
 
-# ---- 老配置里残留的 @DATA@：启动时换成真数据目录（否则 GeoIP 库按字面路径打不开）----
+# ---- @DATA@ / %DATA% 占位符：渲染进 data\config.yaml 时才换成真路径 ----
+# 我们自己的 config 里留着占位符是正常状态；meow 读的是运行时那份，里面必须是真路径，
+# 否则 GeoIP 库按字面路径打不开。
 $plugin = New-Fixture 'data-placeholder'
 Write-Text $CONFIG (@(
     'mixed-port: 7890'
     'geodata:'
     "  mmdb-path: '@DATA@/Country.mmdb'"
-    "  geosite-path: '@DATA@/geosite.dat'"
+    "  geosite-path: '%DATA%/geosite.dat'"
     'rules:'
     '  - GEOIP,lan,DIRECT,no-resolve'
 ) -join "`n")
 Prepare-Config
-if ((Read-Text $CONFIG) -match '@DATA@') { Fail '@DATA@: 启动后配置里还剩占位符' }
+if (-not (Render-Runtime)) { Fail '@DATA@: 渲染失败' }
+if ((Read-Text $RUNTIME) -match '@DATA@|%DATA%') { Fail '@DATA@: 运行时配置里还剩占位符' }
 $data = (Get-DataPath)
-if ((Read-Text $CONFIG) -notmatch [regex]::Escape("mmdb-path: '${data}/Country.mmdb'")) {
-    Fail "@DATA@: mmdb-path 没换成数据目录（$((Read-Text $CONFIG) -split "`n" | Where-Object { $_ -match 'mmdb-path' })）"
+if ((Read-Text $RUNTIME) -notmatch [regex]::Escape("mmdb-path: '${data}/Country.mmdb'")) {
+    Fail "@DATA@: mmdb-path 没换成数据目录（$((Read-Text $RUNTIME) -split "`n" | Where-Object { $_ -match 'mmdb-path' })）"
 }
-$once = Read-Text $CONFIG
+if ((Read-Text $RUNTIME) -notmatch [regex]::Escape("geosite-path: '${data}/geosite.dat'")) {
+    Fail '%DATA%: geosite-path 没换成数据目录'
+}
+if ((Read-Text $CONFIG) -notmatch '@DATA@') { Fail '@DATA@: 我们自己的 config 不该被换掉' }
+$once = Read-Text $RUNTIME
+if (-not (Render-Runtime)) { Fail '@DATA@: 第二次渲染失败' }
+if ((Read-Text $RUNTIME) -ne $once) { Fail '@DATA@: 第二次渲染改了文件' }
+
+# ---- 订阅那几块：加订阅时 meow 重写运行时配置，我们自己的 config 一个字不动 ----
+$plugin = New-Fixture 'runtime-merge'
+Write-Text $RUNTIME (@(
+    'mixed-port: 7891'
+    'proxies:'
+    '- name: node-sub'
+    '  type: ss'
+    '  server: 1.2.3.4'
+    'proxy-groups:'
+    '- name: PROXY'
+    '  type: select'
+    '  proxies:'
+    '  - node-sub'
+    'rules:'
+    '- MATCH,PROXY'
+    'subscriptions:'
+    '- name: s1'
+    '  url: https://example.com/sub'
+) -join "`n")
 Prepare-Config
-if ((Read-Text $CONFIG) -ne $once) { Fail '@DATA@: 第二次跑改了文件' }
+if (-not (Render-Runtime)) { Fail 'runtime: 渲染失败' }
+$runtimeText = Read-Text $RUNTIME
+if ($runtimeText -notmatch 'node-sub') { Fail 'runtime: 订阅的 proxies 没合进来' }
+if ($runtimeText -notmatch 'name: PROXY') { Fail 'runtime: 订阅的 proxy-groups 没合进来' }
+if ($runtimeText -notmatch '- MATCH,PROXY') { Fail 'runtime: 订阅的 rules 没合进来' }
+if ($runtimeText -notmatch 'https://example.com/sub') {
+    Fail 'runtime: 订阅列表没搬（重启之后页面里就看不到订阅了）'
+}
+foreach ($key in 'proxies', 'proxy-groups', 'rules', 'subscriptions') {
+    $count = ([regex]::Matches($runtimeText, "(?m)^${key}:")).Count
+    if ($count -ne 1) { Fail "runtime: $key 出现了 $count 份" }
+}
+if ((Read-Text $CONFIG) -match 'node-sub') { Fail 'runtime: 订阅内容被写进了我们自己的 config' }
+$once = Read-Text $RUNTIME
+if (-not (Render-Runtime)) { Fail 'runtime: 第二次渲染失败' }
+if ((Read-Text $RUNTIME) -ne $once) { Fail 'runtime: 第二次渲染改了文件' }
+
+# ---- pre-rules：我们自己的规则排在订阅那几千条前面，而且只写一条 ----
+$plugin = New-Fixture 'pre-rules'
+Write-Text $CONFIG (@(
+    'mixed-port: 7890'
+    'pre-rules:'
+    '- SUB-RULE,cn-direct'
+    'sub-rules:'
+    '  cn-direct:'
+    '  - DOMAIN-SUFFIX,webx.xin,DIRECT'
+) -join "`n")
+Write-Text $RUNTIME (@('mixed-port: 7890', 'rules:', '- MATCH,PROXY') -join "`n")
+Prepare-Config
+if (-not (Render-Runtime)) { Fail 'pre-rules: 渲染失败' }
+$got = Read-Text $RUNTIME
+if ($got -notmatch '(?m)^rules:\r?\n- SUB-RULE,cn-direct$') {
+    Fail "pre-rules: 没排到 rules 的头上（$got）"
+}
+if ($got -notmatch '- MATCH,PROXY') { Fail 'pre-rules: 订阅的规则被弄丢了' }
+if ($got -match '(?m)^pre-rules:') { Fail 'pre-rules: 这个键不能留在运行时配置里（meow 不认识）' }
+if ((Read-Text $CONFIG) -notmatch 'SUB-RULE,cn-direct') { Fail 'pre-rules: 我们自己的 config 被改了' }
+if (-not (Render-Runtime)) { Fail 'pre-rules: 第二次渲染失败' }
+if ((Read-Text $RUNTIME) -ne $got) { Fail 'pre-rules: 渲染了两遍' }
+
+# ---- 能力 import：只取上传配置里的 proxies / proxy-groups / rules ----
+# 真正的合并与校验在 meow-cfg（cargo test 盯着），这里看 meow.ps1 有没有接上、前置检查对不对。
+$plugin = New-Fixture 'import'
+$payload = Join-Path $plugin '1.3.0/payload'
+$out = Import-Config @{ yaml = '' }
+if ($out.Text -notmatch '"ok":false') { Fail 'import: 空参数居然成功了' }
+$out = Import-Config @{ yaml = "proxies:`n- name: x`n  type: direct`n" }
+if ($out.Text -notmatch '"ok":false') { Fail 'import: 没有运行时配置时该拒绝' }
+
+# 真 meow 的 -t 用桩替代：只回 0（内容能不能跑由 meow-cfg 的测试和 sh harness 盯）
+$meowCmd = Join-Path $payload 'bin/meow.cmd'
+Write-Text $meowCmd ("@echo off" + "`r`n" + "exit /b 0" + "`r`n")
+$script:MEOW = $meowCmd
+Write-Text $RUNTIME "mixed-port: 7890`nsubscriptions:`n- name: mj`n  url: https://example.com/sub`n"
+$ownBefore = Read-Text $CONFIG
+$out = Import-Config @{ yaml = "mixed-port: 1111`nsecret: x`nproxies:`n- name: old-node`n  type: direct`nrules:`n- MATCH,DIRECT`n" }
+if ($out.Text -notmatch '"ok":true') { Fail "import: 导入失败（$($out.Text)）" }
+$got = Read-Text $RUNTIME
+if ($got -notmatch 'old-node') { Fail 'import: 旧配置的节点没进来' }
+if ($got -notmatch 'https://example.com/sub') { Fail 'import: 订阅列表被弄丢了' }
+if ($got -match 'secret: x') { Fail 'import: 旧配置里别的键也进来了' }
+if ((Read-Text $CONFIG) -ne $ownBefore) { Fail 'import: 我们自己的 config 被改了' }
+
+# 大文件走宿主上传：yaml 是 {"$blob": id, "path": "…"} 这样的对象，按 path 读。
+$blobYaml = Join-Path $DATA 'blob-upload.yaml'
+Write-Text $blobYaml "proxies:`n- name: blob-node`n  type: direct`n"
+$out = Import-Config @{ yaml = @{ path = $blobYaml } }
+if ($out.Text -notmatch '"ok":true') { Fail "import: blob 形式失败（$($out.Text)）" }
+if ((Read-Text $RUNTIME) -notmatch 'blob-node') { Fail 'import: blob 里的节点没进来' }
+
+
+# 订阅被删干净（meow 写的是空列表）：不能把 config 里旧的节点搬回来。
+$plugin = New-Fixture 'runtime-empty'
+Write-Text $CONFIG (@('mixed-port: 7890', 'proxies:', '- name: own-node', '  type: direct', 'rules:', '- MATCH,DIRECT') -join "`n")
+Write-Text $RUNTIME (@('mixed-port: 7890', 'proxies: []', 'proxy-groups: []', 'rules: []', 'subscriptions: []') -join "`n")
+Prepare-Config
+if (-not (Render-Runtime)) { Fail 'runtime-empty: 渲染失败' }
+if ((Read-Text $RUNTIME) -match 'own-node') { Fail 'runtime-empty: 订阅删了又把旧节点搬回来了' }
+if ((Read-Text $RUNTIME) -notmatch '(?m)^rules: \[\]') { Fail 'runtime-empty: rules 没跟着订阅清空' }
+
+# meow 对「没设过」的段写成 null：不算订阅内容，config 里自己写的那份照用。
+$plugin = New-Fixture 'runtime-null'
+Write-Text $CONFIG (@('mixed-port: 7890', 'proxies:', '- name: own-node', '  type: direct') -join "`n")
+Write-Text $RUNTIME (@('mixed-port: 7890', 'proxies: null', 'rules: null', 'subscriptions: null') -join "`n")
+Prepare-Config
+if (-not (Render-Runtime)) { Fail 'runtime-null: 渲染失败' }
+if ((Read-Text $RUNTIME) -notmatch 'own-node') { Fail 'runtime-null: proxies 是 null 时该用 config 里那份' }
 
 # ---- listeners 里那条 tproxy：网关形态的入口，Windows 上留着没用还占端口 ----
 $plugin = New-Fixture 'tproxy-listener'
@@ -339,6 +466,48 @@ if ($text -notmatch '(?m)^    behavior: classical') { Fail 'cn-behavior: cn_doma
 if (([regex]::Matches($text, 'behavior: domain')).Count -ne 1) { Fail 'cn-behavior: 别人的 behavior 也被改了' }
 $template = Read-Text (Join-Path $Repo 'plugins/meow/package/payload/config.yaml')
 if ($template -notmatch '(?m)^    behavior: classical') { Fail 'cn-behavior: 模板里的 behavior 不是 classical' }
+
+# ---- 1.3.11/1.3.12 模板里那套 DNS fallback：国内连不上，境外域名卡满 5 秒还返回空答案 ----
+# fallback-filter 把默认解析器给的境外答案判成「该走 fallback」，于是每条查询都等超时，
+# 最后一条答案都没有（实测 5009 ms、无 Answer；删掉这段是 54 ms、有 Answer）。
+$plugin = New-Fixture 'dns-fallback'
+Write-Text $CONFIG (@(
+    'mixed-port: 7891'
+    'dns:'
+    '  enable: true'
+    '  nameserver:'
+    '  - 223.5.5.5'
+    '  fallback-filter:'
+    '    geoip: true'
+    '  fallback:'
+    '    - https://dns.google/dns-query'
+    '    - https://1.1.1.1/dns-query'
+    '    - tls://8.8.8.8:853'
+) -join "`n")
+Prepare-Config
+$text = Read-Text $CONFIG
+if ($text -match 'dns\.google') { Fail 'dns-fallback: 模板那套 fallback 还在' }
+if ($text -match 'fallback-filter') { Fail 'dns-fallback: fallback-filter 还在' }
+if ($text -notmatch '(?m)^  - 223\.5\.5\.5') { Fail 'dns-fallback: nameserver 被删了' }
+$once = $text
+Prepare-Config
+if ((Read-Text $CONFIG) -ne $once) { Fail 'dns-fallback: 第二次跑改了文件' }
+
+# 用户自己配的 fallback（不是模板那三条）一个字不动。
+$plugin = New-Fixture 'dns-fallback-own'
+Write-Text $CONFIG (@(
+    'mixed-port: 7891'
+    'dns:'
+    '  nameserver:'
+    '  - 223.5.5.5'
+    '  fallback:'
+    '    - https://doh.example/dns-query'
+) -join "`n")
+Prepare-Config
+$own = Read-Text $CONFIG
+if ($own -notmatch 'doh\.example') { Fail 'dns-fallback-own: 用户自己的 fallback 被删了' }
+if ($own -notmatch '(?m)^  fallback:') { Fail 'dns-fallback-own: fallback 块没了' }
+
 
 # ---- 迁移：1.2/1.3 的 meow.yaml 搬回 config，旧开关搬进 state ----
 $plugin = New-Fixture 'migrate'

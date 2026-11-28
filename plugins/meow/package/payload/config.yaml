@@ -1,26 +1,33 @@
+# meow（mihomo 兼容）的出厂配置：装在 <plugins>/meow/config，用 `plugin editconfig meow`
+# 编辑。这份是「我们自己的」——端口、DNS、规则集、监听器都在这里，它是唯一真源。
+#
+# 代理节点和规则不写在这儿：页面上加订阅，meow 把它们写进 <plugins>/meow/data/config.yaml
+# （它真正启动用的那份）。每次启动插件都从这份渲染一份过去，并把订阅生成的
+# proxies / proxy-groups / rules 合进来——所以这份不会被订阅内容、也不会被 meow 的重新
+# 序列化改掉（添加订阅时它重写的是 data/config.yaml）。
+#
+# @DATA@ / %DATA% 是数据目录的占位符，渲染时才换成真路径；留着它们，这份就能跟着插件搬家。
 port: null
 socks-port: null
-mixed-port: null                                   # 网关不需要 LAN 侧 HTTP/SOCKS；要开请配 authentication
+mixed-port: 7890
 allow-lan: true
 bind-address: 0.0.0.0
 mode: rule
 log-level: warning
-ipv6: false                                        # 规则只有 v4 REDIRECT；true 会返回 AAAA 导致绕过
-external-controller: '0.0.0.0:9090'
+ipv6: true                                      # 规则只有 v4 REDIRECT：v6 出口没被接管，按直连走
+external-controller: '0.0.0.0:9090'             # 面板走 IPv4（[::] 在 Windows 上默认只收 v6）
 external-ui: yacd
 external-ui-name: null
 external-ui-url: null
 secret: ''
 dns:
   enable: true
-  listen: "0.0.0.0:1053"                            # 必须配 meow-fw.sh 的 DNS_PORT
+  listen: 0.0.0.0:1053                          # 必须和 meow-fw.sh 的 DNS_PORT 一致（网关形态劫持 :53）
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-filter-mode: null
   store-fake-ip: null
-  default-nameserver:
-  - 223.5.5.5
-  - 119.29.29.29                              # 用来解析 fallback 里的 https://dns.google 这类域名
+  default-nameserver: null
   nameserver:
   - 223.5.5.5
   - 119.29.29.29
@@ -33,54 +40,48 @@ dns:
   use-system-hosts: null
   use-hosts: null
   nameserver-policy:
-    "rule-set:cn_domains": [223.5.5.5, 119.29.29.29]   # 用本地的 cn_domains 规则集，不依赖 geosite.dat
-  fallback-filter: 
-    geoip: true
-    geoip-code: CN
-    ipcidr:
-      - 240.0.0.0/4
-    domain:
-      - '+.google.com'
-      - '+.youtube.com'
-      - '+.chatgpt.com'
-      - '+.x.com'
-  fallback:
-    - https://dns.google/dns-query
-    - https://1.1.1.1/dns-query
-    - tls://8.8.8.8:853
+    "geosite:cn": [223.5.5.5, 119.29.29.29]
+    "geosite:geolocation-!cn": [https://dns.google/dns-query, https://1.1.1.1/dns-query]
+  # 故意不配 fallback / fallback-filter：它们是为「没有代理、要按域名自己分流」准备的，
+  # 而这几个 fallback 服务器（dns.google / 1.1.1.1 的 DoH、8.8.8.8 的 DoT）国内一律连不上。
+  # 配上之后：默认解析器给的境外答案会被判「不是 CN」，于是去等 fallback，5 秒超时后整条
+  # 查询返回空答案——每个新域名卡 5 秒（实测 5009 ms、Answer 空；不配是 54 ms）。
+  # fake-ip + 代理的用法里域名是交给代理解析的，本地解析结果只用来选路。
+  # （注意 fallback 必须和 fallback-filter 平级；嵌套在 fallback-filter 下面是不生效的。）
+
 rule-providers:
   cn_domains:
     type: file
-    # 包里那份表是古典写法（DOMAIN-SUFFIX,… / DOMAIN,…）。写成 domain 会把每条当成一个
-    # 字面域名塞进 trie，规则集静默变空；换成纯域名表之后这里要跟着改回 domain。
     behavior: classical
     format: null
     url: null
-    path: '@DATA@/cn_domains.yaml'
+    path: cn_domains.yaml                       # 相对路径按 -d（数据目录）算，插件会把它放进去
     interval: null
     proxy: null
     payload: null
+# 我们自己的规则要排在订阅那几千条前面：写在 pre-rules 里，渲染时并进 rules 的头部。
+# 订阅刷新只会重写 data/config.yaml 的 rules，这几条每次启动都会重新排到最前面。
+pre-rules:
+- SUB-RULE,cn-direct
 sub-rules:
   cn-direct:
   - RULE-SET,cn_domains,DIRECT
+  - DOMAIN-SUFFIX,webx.xin,DIRECT
 strict: null
 tproxy-port: null
-# tproxy-sni 已废弃，改用上面的 sniffer
-routing-mark: 9527
+tproxy-sni: null
+routing-mark: 9527                              # 网关形态靠它给出向打 SO_MARK，和 meow-fw.sh 的放行规则成对
 tcp-connect-timeout: null
-sniffer:
-  enable: true
-  override-destination: false
-  sniff:
-    TLS: { ports: [443] }
-    HTTP: { ports: [80] }
+sniffer: null
 listeners:
-- name: tproxy-tcp
+- name: tproxy-tcp                              # 网关形态的入口；插件按形态增删这一条
   type: tproxy
-  port: 7893                                     # 与 sr.conf 的 MEOW_TPROXY_PORT 一致
+  port: 7895
   listen: "0.0.0.0"
+  tproxy-sni: null
   firewall: false
-  max-connections: 4096                       # 默认 256 会被几个家庭设备打满
+  udp-timeout: null
+  max-connections: null
   cipher: null
   password: null
   udp: null
@@ -92,10 +93,9 @@ listeners:
   mux-option: null
 authentication: null
 skip-auth-prefixes: null
-geodata:
+geodata:                                        # 占位符会渲染成数据目录里的那几份
   mmdb-path: '@DATA@/Country.mmdb'
   asn-path: '@DATA@/GeoLite2-ASN.mmdb'
   geosite-path: '@DATA@/geosite.dat'
-
 tun: null
-max-connections: 4096
+max-connections: null

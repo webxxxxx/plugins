@@ -1,0 +1,21 @@
+[package]
+name = "meow-cfg"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "meow 插件的配置层：把我们自己的 config 渲染成 meow 真正启动的那一份"
+
+# 单独一个 workspace：插件的构建脚本按自己的 target 目录编它，别跟仓库里别的 crate 抢锁。
+[workspace]
+
+[[bin]]
+name = "meow-cfg"
+path = "src/main.rs"
+
+# 静态一点的产物：这块只做文本处理，体积和启动时间都值得省。
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1

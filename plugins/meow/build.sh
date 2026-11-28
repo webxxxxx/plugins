@@ -174,6 +174,40 @@ case "$PLATFORM" in
   *)         cp "$CARGO_TARGET_DIR/$PLATFORM/release/meow" "$HERE/out/$NAME" ;;
 esac
 
+# ---- 配置层的小工具 meow-cfg ----
+# 「把我们自己的 config 渲染成 meow 真正启动的那一份」这件事在 cfg/ 里（零依赖的
+# Rust），Linux / Windows 共用一套实现——不用在 meow.sh 和 meow.ps1 里各写一遍。
+# 它和内核用同一套工具链、同一个 target 目录、同样的 RUSTFLAGS（Windows 上也要静态
+# CRT，否则换台机器就缺运行库）。产物直接放进 payload/bin，脚本按
+# <payload>/bin/meow-cfg 调它。
+case "$PLATFORM" in
+    *windows*) CFG_BIN=meow-cfg.exe ;;
+    *)         CFG_BIN=meow-cfg ;;
+esac
+CFG_MANIFEST="$HERE/cfg/Cargo.toml"
+[ -f "$CFG_MANIFEST" ] || die "找不到 $CFG_MANIFEST"
+case "$PLATFORM" in
+    x86_64-pc-windows-msvc)
+        if ! host_is_windows && [ -z "${MEOW_MSVC_LINKER:-}" ]; then
+            cargo xwin build --release --locked -j "$JOBS" --target "$PLATFORM" \
+                --manifest-path "$CFG_MANIFEST" --bin meow-cfg
+        else
+            cargo build --release --locked -j "$JOBS" --target "$PLATFORM" \
+                --manifest-path "$CFG_MANIFEST" --bin meow-cfg
+        fi ;;
+    *)
+        cargo build --release --locked -j "$JOBS" --target "$PLATFORM" \
+            --manifest-path "$CFG_MANIFEST" --bin meow-cfg ;;
+esac
+[ -f "$CARGO_TARGET_DIR/$PLATFORM/release/$CFG_BIN" ] ||
+    die "meow-cfg 没编出来（$CARGO_TARGET_DIR/$PLATFORM/release/$CFG_BIN）"
+mkdir -p "$HERE/package/payload/bin"
+# package/ 是所有平台共用的一份：另一个平台的同名产物要先清掉，否则会被打进这个包。
+rm -f "$HERE/package/payload/bin/meow-cfg" "$HERE/package/payload/bin/meow-cfg.exe"
+cp "$CARGO_TARGET_DIR/$PLATFORM/release/$CFG_BIN" "$HERE/package/payload/bin/$CFG_BIN"
+chmod 755 "$HERE/package/payload/bin/$CFG_BIN"
+echo "meow: meow-cfg → package/payload/bin/$CFG_BIN" >&2
+
 # 入口的平台差异不归配方管：Linux 的 exec/lifecycle 是 meow.sh，Windows 的是
 # meow.ps1，那份清单差异写在 platforms/unix.json 与 platforms/windows.json，
-# 由 plugin-tools 打包时合并。这里只出一个内核二进制。
+# 由 plugin-tools 打包时合并。这里出一个内核二进制，外加配置层的 meow-cfg。

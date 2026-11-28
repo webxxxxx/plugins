@@ -1,16 +1,21 @@
 #!/bin/sh
 # meow：包装 vendor/meow-rs 编译出来的二进制。
 #
-# 两个文件，各管各的：
-#   <插件目录>/config   meow 自己的配置（订阅、代理组、规则），meow 就是用这份启动的；
-#                       宿主的 editconfig 改的也是它。我们只在启动时改受管的几个键
-#                       （mixed-port / tun / dns / tproxy-port），其余原样保留。
-#                       第一次安装从包里的 payload/config.yaml 生成。
-#   <插件目录>/state    我们自己的：只缓存代理类型（proxy-mode），页面上的选择器写它。
-#   <插件目录>/data     运行数据：meow 的 geo 库、pid、`-d` 指过来的缓存。
-#                       宿主升级时保留它；升级前的老位置在 <data>/meow，启动时搬进来。
+# 三个文件，各管各的：
+#   <插件目录>/config            我们自己那份（控制台改的就是它）：端口、DNS、规则集、
+#                                监听器……是唯一真源。里面可以写 @DATA@ / %DATA% 占位符，
+#                                不用自己换成真路径——渲染时才换。
+#   <插件目录>/data/config.yaml  meow 实际启动用的那份（-f 指它）：每次 start 从 config
+#                                渲染出来，再把订阅生成的 proxies / proxy-groups / rules
+#                                合进来（从上一份运行时配置里搬）。面板上「添加订阅」时
+#                                meow 重写的也是这一份——我们自己的 config 一个字不动。
+#   <插件目录>/state             我们自己的：只缓存代理类型（proxy-mode），页面上的选择器写它。
+#   <插件目录>/data              运行数据：meow 的 geo 库、pid、`-d` 指过来的缓存、上面那份
+#                                config.yaml 与它的 .bak。宿主升级时保留它；升级前的老位置
+#                                在 <data>/meow，启动时搬进来。
 #
-# 运行形态由 state 里的 proxy-mode 决定（缺省 off），受管键按形态自动写进 meow 的 config。
+# 运行形态由 state 里的 proxy-mode 决定（缺省 off）。受管键按形态自动写进我们自己的
+# config，再渲染进运行时那份；订阅的 proxies / proxy-groups / rules 只活在运行时那份里。
 # 缺省值不能是 pc：刚装好既没有订阅、也没有可用的出口，这时要是在 tun / tproxy 形态下
 # 起来，整机流量就被导进一个转不出去的内核，表现就是断网。页面上选了 tun / tproxy 才
 # 接管流量，选择记在 state 里，升级和重启都还认。
@@ -46,7 +51,10 @@ DATA="$PLUGIN_ROOT/data"
 PIDFILE="$DATA/meow.pid"
 # 这一代进程是什么时候起来的：stop 用它判断「秒退」还是「跑了一阵才死」。
 STARTED_AT="$DATA/meow.started"
-CONFIG="$PLUGIN_ROOT/config"                     # meow 的配置：meow 就是用它启动的（宿主的 editconfig 改它）
+CONFIG="$PLUGIN_ROOT/config"                     # 我们自己那份（控制台改它）：唯一真源，允许占位符
+RUNTIME="$DATA/config.yaml"                      # meow 实际启动用的：config 渲染 + 订阅那几块
+HELPER="$HERE/meow-cfg"                          # 配置层的实现（Rust，Windows 那份是同一个）
+[ -f "$HELPER" ] || HELPER="$HERE/meow-cfg.exe"  # 只有 Windows 上才带 .exe
 LEGACY_CONFIG="$PLUGIN_ROOT/meow.yaml"           # 1.2/1.3 的布局：meow 的配置曾放这里
 TEMPLATE="$ROOT/config.yaml"                     # 包里的出厂模板
 STATE="$PLUGIN_ROOT/state"                       # 我们自己的：只缓存代理类型（+ router 的可选覆盖）
@@ -220,6 +228,18 @@ del_key() {
     ' "$1" > "$_tmp" && mv "$_tmp" "$1"
 }
 
+# 渲染：把我们自己的 config（可以带 @DATA@ / %DATA% 占位符）连同上一份运行时配置里
+# 订阅生成的那几块，一起写成 meow 真正启动用的 $DATA/config.yaml。
+# 这件事在 Rust 那份里（plugins/meow/cfg，打包进 payload/bin/meow-cfg）：Linux 和
+# Windows 共用一套实现，不用在这两个脚本里各写一遍。
+render_runtime() {
+    if [ ! -f "$HELPER" ]; then
+        echo "meow: 缺少 $HELPER（打包时没把 meow-cfg 放进 payload/bin？）" >&2
+        return 1
+    fi
+    "$HELPER" render --config "$CONFIG" --runtime "$RUNTIME" --data "$DATA"
+}
+
 # set_block_key <文件> <块> <键> <值>：块里那一行替换，块里没有就补一行；
 # 连块都没有就把整块追加到末尾。
 # 块头只认 "<块>:"、"<块>: null"、"<块>: ~"、"<块>: {}" 这几种：后三种是 meow 对「这个段
@@ -340,7 +360,9 @@ fix_provider_paths() {
     _abs=$(awk '
         /^rule-providers:[ \t]*$/ { inrp = 1; next }
         /^[^ \t#]/ { inrp = 0 }
-        inrp && /^[ \t]+path:[ \t]*/ {
+        # 模板里这条 path 是单引号包着的（'@DATA@/cn_domains.yaml'），引号得先跳过再判绝对
+        # 路径——否则它永远匹配不上，日志里却在说「已经换成数据目录里的那份」。
+        inrp && /^[ \t]+path:[ \t]*["\047]?\// {
             v = $0
             sub(/^[ \t]+path:[ \t]*/, "", v)
             sub(/[ \t]*#.*$/, "", v)
@@ -361,9 +383,9 @@ fix_provider_paths() {
     awk '
         /^rule-providers:[ \t]*$/ { inrp = 1; print; next }
         /^[^ \t#]/ { inrp = 0; print; next }
-        inrp && /^[ \t]+path:[ \t]*\// {
+        inrp && /^[ \t]+path:[ \t]*["\047]?\// {
             head = $0
-            sub(/path:[ \t]*\/.*$/, "path: ", head)
+            sub(/path:[ \t]*["\047]?\/.*$/, "path: ", head)
             v = $0
             sub(/^[ \t]+path:[ \t]*/, "", v)
             sub(/[ \t]*#.*$/, "", v)
@@ -428,27 +450,71 @@ fix_cn_domains_behavior() {
     return 0
 }
 
+# 1.3.11 / 1.3.12 的出厂模板在 dns 里带了一套 fallback（dns.google、1.1.1.1 的 DoH 加
+# 8.8.8.8 的 DoT），国内一条都连不上；而同一段里的 fallback-filter 会把默认解析器给的境外
+# 答案判成「该走 fallback」，于是每个新域名都等满 5 秒、最后返回空答案（实测 5009 ms、
+# 无答案；删掉这段是 54 ms、有答案）。1.3.10 及更早的模板没有这一段，所以同一个 provider
+# 在老设备上并不慢。把老设备升级上来时那条配置还在原地，这里替它删掉——只在「模板里那三条
+# 服务器一条不少」时才动手，用户自己换过的 fallback 一个字不改。
+fix_dns_fallback() {
+    grep -q 'https://dns\.google/dns-query' "$1" 2>/dev/null || return 0
+    grep -q 'https://1\.1\.1\.1/dns-query' "$1" 2>/dev/null || return 0
+    grep -q 'tls://8\.8\.8\.8:853' "$1" 2>/dev/null || return 0
+    _tmp="$1.tmp.$$"
+    awk '
+        # 只看 dns 段：顶层键 dns: 是起点，别的顶层键是终点。
+        /^[^ \t#]/ {
+            indns = ($0 ~ /^dns:[ \t]*$/)
+            cut = -1
+            print
+            next
+        }
+        !indns { print; next }
+        {
+            line = $0
+            sub(/^[ \t]+/, "", line)
+            ind = length($0) - length(line)
+            # fallback / fallback-filter 的块头：连它自己的内容一起丢掉。
+            if (line ~ /^fallback(-filter)?:[ \t]*(#.*)?$/) { cut = ind; next }
+            if (cut >= 0 && ind > cut) next
+            cut = -1
+            print
+        }
+    ' "$1" > "$_tmp" || { rm -f "$_tmp"; return 1; }
+    if cmp -s "$1" "$_tmp"; then
+        rm -f "$_tmp"
+        return 0
+    fi
+    mv "$_tmp" "$1" || { rm -f "$_tmp"; return 1; }
+    echo "meow: 删掉了模板里那套连不上的 DNS fallback（dns.google / 1.1.1.1 的 DoH 国内不通，境外域名会卡满 5 秒还返回空答案）；要按域名分流就自己加一组能用的 DoH" >&2
+    return 0
+}
+
 # meow 面板上"添加订阅"会用订阅里那份 rules 整体替换本地的：订阅里没带 rules 时，本地的
 # 规则就只剩 "rules: []"（实测 3855 条规则一声不响全没），代理按最后那条兜底走。这里只提示、
 # 不动文件——meow 每次保存前会把旧配置改名成 config.yaml.bak，想找回来从那儿抄。
+# meow 面板上"添加订阅"会用订阅里那份 rules 整体替换运行时的规则：订阅没带 rules 时运行时
+# 就只剩 "rules: []"（实测 3855 条规则一声不响全没），代理按最后那条兜底走。订阅的那几块
+# 现在只活在 data/config.yaml 里，我们自己的 config 不受影响；但运行时确实没规则了，还是
+# 提示一句。meow 每次保存前会把旧配置改名成 config.yaml.bak，想找回来从那儿抄。
 warn_rules_wiped() {
-    [ -f "$CONFIG.bak" ] || return 0
-    grep -q '^subscriptions:' "$CONFIG" 2>/dev/null || return 0
+    [ -f "$RUNTIME.bak" ] || return 0
+    grep -q '^subscriptions:' "$RUNTIME" 2>/dev/null || return 0
     _items=$(awk '
         /^rules:[ \t]*(\[\])?[ \t]*(#.*)?$/ { inblock = 1; next }
         /^[^ \t#]/ { inblock = 0 }
         inblock && /^[ \t]*-[ \t]/ { n++ }
         END { print n + 0 }
-    ' "$CONFIG" 2>/dev/null)
+    ' "$RUNTIME" 2>/dev/null)
     [ "${_items:-0}" = 0 ] || return 0
-    grep -qE '^[ \t]*-[ \t]' "$CONFIG.bak" 2>/dev/null || return 0
-    echo "meow: 配置里 rules 是空的（添加订阅时被订阅内容顶掉了），加之前那份在 $CONFIG.bak" >&2
+    grep -qE '^[ \t]*-[ \t]' "$RUNTIME.bak" 2>/dev/null || return 0
+    echo "meow: 运行时配置的 rules 是空的（订阅里没带规则，把上一份顶掉了），上一份在 $RUNTIME.bak" >&2
     return 0
 }
 
-# 保证 <插件目录>/config 是 meow 的配置且干净：
-#   1.2/1.3 把 meow 的配置放在 meow.yaml，搬回 config，旧开关搬进 state；
-#   更老的布局把开关和订阅写在一起，把我们那几个键挪走。
+# 保证我们自己的 config 就位且干净。meow 实际启动用的那份（$RUNTIME）由 render_runtime
+# 从这里渲染，所以这里只管这一份：1.2/1.3 把它放在 meow.yaml 的搬回 config；更老的布局
+# 把我们的键和订阅写在一起的，把我们的键挪走。
 prepare_config() {
     if [ -f "$LEGACY_CONFIG" ]; then
         [ -f "$CONFIG" ] && migrate_state "$CONFIG"
@@ -457,22 +523,17 @@ prepare_config() {
     fi
     if [ ! -f "$CONFIG" ]; then
         [ -f "$TEMPLATE" ] || { echo 'meow: payload/config.yaml missing' >&2; return 1; }
-        sed -e "s#@DATA@#$DATA#g" "$TEMPLATE" > "$CONFIG" || return 1
+        # 模板里的 @DATA@ 原样留着：换成真路径是渲染那一步的事，我们这份保持可搬。
+        cp "$TEMPLATE" "$CONFIG" || return 1
     fi
-    # 老版本生成的配置里可能还留着字面量的 @DATA@（那时只在首次生成时替换一次）。
-    # 留着它 meow 会拿 "@DATA@/Country.mmdb" 去开 GeoIP 库，加载失败后整份配置都起不
-    # 来，页面上添加订阅的接口跟着报 400。每次启动补一遍，已经是真路径就什么都不做。
-    if grep -q '@DATA@' "$CONFIG" 2>/dev/null; then
-        _tmp="$CONFIG.tmp.$$"
-        sed -e "s#@DATA@#$DATA#g" "$CONFIG" > "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
-        mv "$_tmp" "$CONFIG" || { rm -f "$_tmp"; return 1; }
-        echo "meow: 配置里的 @DATA@ 已替换成 $DATA" >&2
-    fi
+    # 这份里留着 @DATA@ / %DATA% 是正常状态（模板就是这么写的），渲染到 data/config.yaml
+    # 时才换成真路径。老版本生成的那份里可能已经是绝对路径，也一样用：没有占位符就原样照抄。
     # 更老的布局把我们的键和订阅写在一起：先搬进 state，再从配置里摘掉。
     migrate_state "$CONFIG"
     strip_our_keys "$CONFIG"
     heal_null_duplicates "$CONFIG"
     fix_cn_domains_behavior "$CONFIG"
+    fix_dns_fallback "$CONFIG"
     fix_provider_paths
     warn_rules_wiped
     if [ ! -f "$STATE" ]; then
@@ -497,6 +558,8 @@ ensure_tproxy_listener() {
             print pre_ "  port: " port
             print pre_ "  listen: 0.0.0.0"
             print pre_ "  firewall: false"
+            # 监听器自己的缺省上限是 256，几个家庭设备就能打满；网关形态给到 4096。
+            print pre_ "  max-connections: 4096"
             done = 1
         }
         function indent_of(s) { match(s, /^[ \t]*/); return substr(s, 1, RLENGTH) }
@@ -526,6 +589,7 @@ ensure_tproxy_listener() {
                 print "    port: " port
                 print "    listen: 0.0.0.0"
                 print "    firewall: false"
+                print "    max-connections: 4096"
             }
         }
     ' "$CONFIG" > "$_tmp" && mv "$_tmp" "$CONFIG"
@@ -544,6 +608,9 @@ yaml_number() {
 tproxy_port() {
     _value=$(sed -n 's/^tproxy-port:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CONFIG" 2>/dev/null | head -n 1)
     [ -n "$_value" ] || _value=$(tproxy_entry | awk '{print $1}')
+    # 入口被摘掉之后（off / pc 形态会摘）就用上次记下的那个端口：切回网关形态时入口要
+    # 还回到原来的端口，别让用户写过的 7895 悄悄变成默认的 7893。
+    [ -n "$_value" ] || _value=$(our tproxy-port)
     printf '%s' "${_value:-7893}"
 }
 
@@ -555,6 +622,12 @@ tproxy_port() {
 # listener 一个字不动；条目顶格/缩进都认。
 remove_tproxy_listener() {
     grep -qE '^listeners:' "$CONFIG" 2>/dev/null || return 0
+    # 摘掉之前先记住端口：网关形态切回来时还要用原来的口（`tproxy_port` 会读 state 里的
+    # 这个值），别让配置里写过的 7895 在 off → 网关这一趟里变成默认的 7893。
+    _port=$(tproxy_entry | awk '{print $1}')
+    if is_port "$_port" && [ -f "$STATE" ]; then
+        set_key "$STATE" tproxy-port "$_port"
+    fi
     _tmp="$CONFIG.tmp.$$"
     awk '
         function is_item(s) { return s ~ /^[ \t]*-[ \t]/ || s ~ /^[ \t]*-$/ }
@@ -963,8 +1036,49 @@ do_set_mode() {
 handle() {
     case "$1" in
     mode) handle_mode "$2" ;;
+    import) handle_import "$2" ;;
     *) echo "unknown tool: $1" >&2; return 1 ;;
     esac
+}
+
+# 导入一份旧的 config.yaml：只取 proxies / proxy-groups / rules 三块，合进运行时那份
+# （data/config.yaml）。我们自己的 config 不动、面板里的订阅列表也不动。
+# 参数是宿主的 arguments JSON（{"yaml": "…"}），整段交给 meow-cfg——解转义是它的事，
+# 这里只管备份、校验和失败回滚：导入的是别人机器上的配置，合成完能不能跑要 meow 说了算。
+handle_import() {
+    _args=${1:-}
+    if [ ! -f "$HELPER" ]; then
+        printf '{"ok":false,"error":"缺少 %s（打包时没把 meow-cfg 放进 payload/bin？）"}\n' "$HELPER"
+        return 0
+    fi
+    if [ ! -f "$RUNTIME" ]; then
+        printf '{"ok":false,"error":"还没有 %s：先 plugin start meow 再导入"}\n' "$RUNTIME"
+        return 0
+    fi
+    _backup="$DATA/config.import.$$"
+    if ! cp "$RUNTIME" "$_backup" 2>/dev/null; then
+        _backup=''
+    fi
+    if ! _out=$(printf '%s' "$_args" |
+        "$HELPER" import --config "$CONFIG" --runtime "$RUNTIME" --data "$DATA" --json 2>&1); then
+        [ -n "$_backup" ] && cp "$_backup" "$RUNTIME" 2>/dev/null
+        [ -n "$_backup" ] && rm -f "$_backup"
+        printf '{"ok":false,"error":"%s"}\n' "$(printf '%s' "$_out" | svcd_json_escape)"
+        return 0
+    fi
+    if ! _check=$("$HERE/meow" -d "$DATA" -f "$RUNTIME" -t 2>&1 < /dev/null); then
+        if [ -n "$_backup" ]; then cp "$_backup" "$RUNTIME" 2>/dev/null; fi
+        [ -n "$_backup" ] && rm -f "$_backup"
+        # meow 的日志带颜色：把 ANSI 转义抹掉再回给页面，挑两行说清楚就行。
+        _why=$(printf '%s\n' "$_check" | grep -iE 'error|invalid|failed' | head -n 2)
+        [ -n "$_why" ] || _why=$(printf '%s\n' "$_check" | tail -n 2)
+        _why=$(printf '%s' "$_why" | tr -d '\033' | sed -e 's/\[[0-9;]*m//g' | tr '\n' ' ')
+        printf '{"ok":false,"error":"导入的配置 meow 不认（%s），已经退回原来那份"}\n' \
+            "$(printf '%s' "$_why" | svcd_json_escape)"
+        return 0
+    fi
+    rm -f "$_backup"
+    printf '%s\n' "$_out"
 }
 
 handle_mode() {
@@ -1006,6 +1120,8 @@ do_prepare() {
             }
             return 1
         fi
+        # 受管键写完之后才渲染：meow 启动用 data/config.yaml，不直接读我们那份。
+        render_runtime || return 1
         if [ "$MODE" = router ]; then
             load_router_params
             if ! validate_router; then
@@ -1019,7 +1135,7 @@ do_prepare() {
             # pc/off 形态先做一次配置校验，别起一个秒退进程。别把失败一律算成配置问题：
             # 二进制在这台机器上根本跑不起来（glibc 比构建机老、架构不对）也是这里失败，
             # 所以把 meow 自己的话带出来，一眼能分清是哪一种。
-            _check=$("$HERE/meow" -d "$DATA" -f "$CONFIG" -t 2>&1 < /dev/null) || {
+            _check=$("$HERE/meow" -d "$DATA" -f "$RUNTIME" -t 2>&1 < /dev/null) || {
                 case "$_check" in
                     *GLIBC*|*"not found"*|*"No such file"*|*"cannot execute"*)
                         echo "meow: 这个 meow 二进制在这台机器上跑不起来（不是配置问题）：" >&2
@@ -1042,22 +1158,23 @@ do_prepare() {
         fi
         break
     done
-    echo "meow prepared mode=$MODE (config=$CONFIG)" >&2
+    echo "meow prepared mode=$MODE (config=$CONFIG → $RUNTIME)" >&2
     return 0
 }
 
 # 被监督进程：exec 掉自己，宿主看着的 pid 就是 meow。pidfile 先写——exec 不换 pid，
 # 所以里面记的就是 meow 的 pid（status / running / started 都靠它认人）。
 do_run() {
-    if [ ! -f "$CONFIG" ]; then
-        echo "meow: 缺少 $CONFIG（lifecycle.start 没跑成功？）" >&2
+    # 跑的是渲染出来的那一份：我们自己的 config 里可能还留着 @DATA@ 占位符。
+    if [ ! -f "$RUNTIME" ]; then
+        echo "meow: 缺少 $RUNTIME（lifecycle.start 没跑成功？）" >&2
         return 1
     fi
     echo $$ > "$PIDFILE"
     date +%s > "$STARTED_AT"
     # stdout/stderr 就是宿主的插件日志；meow 自己往 stderr 写，和以前一样。
     # 宿主的进程组终止照旧收得走它——它就是被监督进程本身。
-    exec "$HERE/meow" -d "$DATA" -f "$CONFIG" --ext-ui "$ROOT/yacd"
+    exec "$HERE/meow" -d "$DATA" -f "$RUNTIME" --ext-ui "$ROOT/yacd"
 }
 
 # 就绪之后、Running 之前跑一次。router 形态要等 tproxy 端口起来再挂规则：规则先挂、
@@ -1171,6 +1288,7 @@ do_fw() {
     prepare_config || return 1
     _mode=$(mode_of) || return 1
     apply_settings "$_mode" || return 1
+    render_runtime || return 1
     load_router_params
     _cmd=${1:-status}
     if [ "$_cmd" = up ]; then
@@ -1184,10 +1302,12 @@ do_fw() {
 do_mode() {
     prepare_config || return 1
     echo "meow  : $CONFIG"
+    echo "runtime: $RUNTIME"
     echo "state : $STATE"
     _mode=$(mode_of) || return 1
     echo "mode  : $_mode"
     apply_settings "$_mode" || return 1
+    render_runtime || return 1
     # 只有网关形态才需要这些参数；pc 形态去读 lan-interface 只会多一条告警。
     [ "$_mode" = router ] || return 0
     load_router_params

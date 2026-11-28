@@ -55,6 +55,31 @@ loader 在老 glibc 上直接拒绝执行——trixie 编出来的 gnu 包在 De
 `build_workspace` 落在 WSL 的 ext4 上：`/mnt/d` 走 drvfs，编译又慢、又容易把 WSL 那点内存吃光
 （meow 在 /mnt/d 上编过一次就直接 OOM）。
 
+## 资源上限：别把整台机器拖崩
+
+容器默认**不设限**的时候，一次 `cargo build` 能吃掉整个虚拟机：WSL 那点内存被吃光就会 OOM，
+整个发行版重启，宿主机上跑着的东西（包括 dsh）跟着断。所以 `docker-build.sh` 现在默认套两道：
+
+| 限制 | 默认 | 改法 |
+| --- | --- | --- |
+| 容器内存 | 虚拟机内存的 **3/4**（4 GB 的 WSL → `2938m`） | `-m 6g` / `SVCD_DOCKER_MEMORY=6g` |
+| 内存 + swap | 内存再 **+1/4** | `--memory-swap` / `SVCD_DOCKER_MEMORY_SWAP` |
+| 核数 | 不限（跟着 `-j` 走） | `-c 4` / `SVCD_DOCKER_CPUS=4` |
+| 并行度 | `JOBS=4`，同时喂给 `cargo -j`、`CARGO_BUILD_JOBS`、`CMAKE_BUILD_PARALLEL_LEVEL`、`MAKEFLAGS` | `-j 2` / `JOBS=2` |
+
+上限只关住容器：真 OOM 时是这次编译报错（一屏日志），不再是 WSL 重启。但**上限太低会把
+编译本身 OOM 掉**——meow 的 release 是 `lto = true` + `codegen-units = 1`，最后那步链接
+一个进程就能要 2–3 GB。两个方向调：
+
+```sh
+JOBS=2 sh tools/pack.sh meow aarch64-unknown-linux-musl       # 少几个并行 rustc
+SVCD_DOCKER_MEMORY=6g sh tools/pack.sh meow aarch64-unknown-linux-musl   # 给得多一点
+```
+
+真正该调的是虚拟机本身：`%UserProfile%\.wslconfig` 里 `[wsl2] memory=4GB` 那行。宿主
+16 GB 的话给 `8GB`、`processors=4` 比 `4GB`/`8 核`稳得多（并行 rustc 多、每个又不小，
+4 GB / 8 核是最容易 OOM 的组合）。改完要 `wsl --shutdown` 才生效（会中断正在跑的构建）。
+
 `/work` 挂的是**项目根**，默认取你当前目录所属的 git 顶层 —— 在哪个仓库里敲就在哪个仓库里编，
 `plugin-manager` 这种别的仓库直接进去用，不用搬脚本：`-r` 换根、`-w` 往下走子目录。
 

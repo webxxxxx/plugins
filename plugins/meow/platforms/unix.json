@@ -66,6 +66,30 @@
         ],
         "timeout": 10
       }
+    },
+    {
+      "name": "import",
+      "desc": "导入一份旧的 config.yaml：只取里面的 proxies / proxy-groups / rules 三块，合进运行时那份（data/config.yaml）；我们自己的 config 和面板里的订阅列表都不动。参数 yaml 是文件内容原文。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "yaml": {
+            "description": "要导入的 config.yaml：内容原文（字符串），或者 {\"$blob\": \"<id>\"}——走宿主的上传，宿主会把它换成带真实 path 的对象，大文件用这个"
+          }
+        },
+        "required": [
+          "yaml"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/meow.sh",
+        "args": [
+          "hook",
+          "import"
+        ],
+        "timeout": 30
+      }
     }
   ]
 }

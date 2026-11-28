@@ -32,6 +32,13 @@ usage() {
   除了 mac，镜像 + 交叉工具链能把 5 个目标全打出来（gnu、x86_64/aarch64/armv7 musl、
   windows-msvc）；mac 两个目标要 Xcode，只能在 mac 上编，所以 `all` 会把它们跳掉。
 
+资源上限（环境变量，透传给 tools/docker/docker-build.sh）：
+  JOBS=2                      并行度（默认 4），cargo / cmake / make 一起管
+  SVCD_DOCKER_MEMORY=6g       容器内存上限（默认虚拟机内存的 3/4）
+  SVCD_DOCKER_CPUS=4          容器能用几个核（默认不限）
+  4 GB 的 WSL 里 meow 的 release LTO 链接很容易 OOM——要么 JOBS=2，要么把
+  %UserProfile%\.wslconfig 的 [wsl2] memory 调到 8GB（改完 wsl --shutdown 生效）。
+
 例子：
   sh tools/pack.sh                         # windows-msvc + linux-gnu
   sh tools/pack.sh meow all                # 除 mac 外全打（测试用）
@@ -81,15 +88,31 @@ docker info >/dev/null 2>&1 || die "连不上 docker daemon（当前用户在 do
 IMAGE=$(sh "$REPO/tools/docker/image.sh") || die "镜像准备失败"
 export SVCD_CROSS_IMAGE=$IMAGE
 
-# ---- plugin-tools：优先用已有的副本，没有就在容器里编一个 ----
+# ---- plugin-tools：优先用已有的副本，没有（或太旧）就在容器里编一个 ----
 TOOLS=${PLUGIN_TOOLS:-$REPO/bin/plugin-tools}
-if [ ! -x "$TOOLS" ]; then
+
+build_tools() {
     echo "pack: 在容器里编 plugin-tools…" >&2
     sh "$REPO/tools/docker/docker-build.sh" -r "$REPO" -w tools/cli -n plugin-tools -- cargo build --release --locked ||
         die "plugin-tools 编译失败"
     mkdir -p "$REPO/bin"
     cp "$WORKSPACE/plugin-tools/target/release/plugin-tools" "$REPO/bin/plugin-tools"
     TOOLS=$REPO/bin/plugin-tools
+}
+
+[ -x "$TOOLS" ] || build_tools
+
+# bin/ 里那份是某次编出来的副本，可能比源码旧：`units` 是后加的子命令，旧副本只回一句
+# "unknown verb units"，然后这里报「读不到 … 的单元」——看起来像插件配错了，其实是工具旧了。
+# 认不出这个子命令就重编一份；别的失败照实报出来（别把真正的错误盖成"工具旧"）。
+if ! _probe=$("$TOOLS" units --dir "$REPO/plugins/$NAME" 2>&1); then
+    case "$_probe" in
+    *"unknown verb"*)
+        echo "pack: $TOOLS 太旧（不认 units），重编一个…" >&2
+        rm -f "$TOOLS"
+        build_tools ;;
+    *) die "plugin-tools units 失败：$_probe" ;;
+    esac
 fi
 
 # ---- 宿主的 plugin（bundle 用） ----

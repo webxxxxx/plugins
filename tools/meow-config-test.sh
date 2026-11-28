@@ -1,10 +1,12 @@
 #!/bin/sh
 # meow 的配置层：
-#   <插件目录>/config  meow 自己的配置（订阅/规则/端口），meow 就是用它启动的
-#   <插件目录>/state   我们自己的，只缓存代理类型（off / pc / router）
+#   <插件目录>/config            我们自己那份（端口/DNS/规则集/监听器），唯一真源，允许占位符
+#   <插件目录>/data/config.yaml  meow 实际启动用的那份：config 渲染 + 订阅那几块
+#   <插件目录>/state             我们自己的，只缓存代理类型（off / pc / router）
 #
 # 用一个假布局（伪 meow / 伪规则脚本）跑 meow.sh 的配置相关子命令，检查三件事：
 # 受管键按形态写进了 meow 的配置、代理类型落在 state、迁移把老布局收拾干净。
+# 渲染那一步（config → data/config.yaml，含订阅合并）是真实现：现编 plugins/meow/cfg。
 # 用法：sh tools/meow-config-test.sh [仓库根]
 set -eu
 
@@ -14,8 +16,25 @@ trap 'rm -rf "$WORK"' EXIT
 
 fail() {
     echo "FAIL: $*" >&2
+    # 退出码别被 EXIT trap 的 rm 掩盖掉：不然 CI 里看见 FAIL 却是绿的。
+    trap - EXIT
+    rm -rf "$WORK"
     exit 1
 }
+
+# 渲染是 Rust 那份（plugins/meow/cfg，零依赖）。这里现编一个，假布局里也用它——
+# 合并语义（订阅那几块、占位符、幂等）由它自己的 cargo test 盯着，这里只看脚本有没有接上。
+command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+command -v cargo >/dev/null 2>&1 || fail '需要 cargo 来编 plugins/meow/cfg'
+cargo build --quiet --release --manifest-path "$REPO/plugins/meow/cfg/Cargo.toml" ||
+    fail 'meow-cfg 编译失败'
+# 同一个 target 目录里可能同时躺着两个平台的产物（仓库挂在共享盘上时），按当前平台挑。
+case "$(uname -s)" in
+    *_NT-*|MINGW*|MSYS*|CYGWIN*) CFG_BIN=meow-cfg.exe ;;
+    *)                           CFG_BIN=meow-cfg ;;
+esac
+CFG_BIN="$REPO/plugins/meow/cfg/target/release/$CFG_BIN"
+[ -f "$CFG_BIN" ] || fail "找不到编出来的 meow-cfg（$CFG_BIN）"
 
 meow_config() {
     cat <<'YAML'
@@ -49,6 +68,7 @@ fixture() {
     cp "$REPO/plugins/meow/package/payload/config.yaml" "$_plugin/1.3.0/payload/config.yaml"
     cp "$REPO/plugins/meow/package/payload/Country.mmdb" "$_plugin/1.3.0/payload/Country.mmdb"
     cp "$REPO/plugins/meow/package/payload/cn_domains.yaml" "$_plugin/1.3.0/payload/cn_domains.yaml"
+    cp "$CFG_BIN" "$_bin/"
     meow_config > "$_plugin/config"
     # 伪 meow：-t 时按真 meow 的脾气来——顶层键写两遍就直接报 duplicate entry with key "x"，
     # 整份配置一个字符都不认；其余情况（真正启动）赖着不退，好让看护循环有东西可等。
@@ -69,6 +89,11 @@ if [ "$check" = 1 ]; then
     dup=$(sed -n 's/^\([A-Za-z0-9_.-][A-Za-z0-9_.-]*\):.*/\1/p' "$cfg" 2>/dev/null |
         sort | uniq -d | head -n 1)
     [ -z "$dup" ] || { echo "Error: duplicate entry with key \"$dup\""; exit 1; }
+    # 模拟「导入进来的节点 meow 不认」：import 那条路要用它验证失败回滚。
+    if grep -q 'name: broken-node' "$cfg" 2>/dev/null; then
+        echo "Error: proxy 'broken-node' uses an unsupported type"
+        exit 1
+    fi
     # 模拟「这台机器上 pc 形态起不来」（TUN 没权限、nft 不存在之类）：只看受管键在不在，
     # 降成 off 之后 tproxy-port 会被删掉，校验自然就过了。
     if [ -f "$dir/fail-pc" ] && grep -q '^tproxy-port:' "$cfg" 2>/dev/null; then
@@ -89,6 +114,12 @@ run_meow() {
 
 state_of() {
     sed -n 's/^proxy-mode:[[:space:]]*//p' "$_plugin/state" 2>/dev/null | head -n 1
+}
+
+# 把一份 YAML 塞进宿主送进来的那种 arguments JSON（{"yaml":"…"}）里。
+json_yaml() {
+    awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $0 }' "$1" |
+        sed -e '$ s/\\n$//'
 }
 
 # ---- 缺省 off：刚装好不接管流量，只留 mixed-port（tun/tproxy 都不该出现） ----
@@ -220,6 +251,39 @@ grep -qx '    type: tproxy' "$_plugin/config" || fail 'router: 没补 tproxy 入
 grep -qx '    firewall: false' "$_plugin/config" || fail 'router: tproxy 入口没写 firewall: false'
 grep -qx '  enable: false' "$_plugin/config" || fail 'router: tun 没关掉'
 
+# ---- 切来切去：入口被摘掉之后，端口要记得住 ----
+# off / pc 形态下那条 tproxy 入口必须摘掉（顶层 tproxy-port 和它抢同一个端口），但端口
+# 是用户写过的：切回网关形态时还得是它，不能被重置成默认的 7893。
+fixture "$WORK/router-port"
+mkdir -p "$_plugin/data"
+cat > "$_plugin/config" <<'RP'
+mixed-port: 7890
+tproxy-port: 7895
+dns:
+  enable: true
+  listen: 0.0.0.0:1053
+listeners:
+- name: tproxy-tcp
+  type: tproxy
+  port: 7895
+  listen: "0.0.0.0"
+  firewall: false
+RP
+printf 'proxy-mode: router\n' > "$_plugin/state"
+run_meow mode >/dev/null
+run_meow set-mode off >/dev/null
+run_meow mode >/dev/null
+grep -q 'type: tproxy' "$_plugin/config" && fail 'router-port: off 形态下不该留着 tproxy 入口'
+grep -qx 'tproxy-port: 7895' "$_plugin/state" ||
+    fail "router-port: 摘入口时没记住端口（$(grep tproxy-port "$_plugin/state" 2>/dev/null)）"
+run_meow set-mode tproxy >/dev/null
+run_meow mode >/dev/null
+awk '/^listeners:/ { inb = 1; next } /^[^ \t]/ { inb = 0 } inb && /^[ \t]+port:/ { print }' \
+    "$_plugin/config" | grep -qx '    port: 7895' ||
+    fail "router-port: 切回网关形态后入口端口变了（$(grep -A3 'name: tproxy' "$_plugin/config" | tr '\n' ' ')）"
+grep -qx '    max-connections: 4096' "$_plugin/config" ||
+    fail 'router-port: 补出来的入口没带 max-connections: 4096'
+
 # ---- 重复跑要幂等 ----
 cp "$_plugin/config" "$WORK/once.yaml"
 run_meow fw status >/dev/null
@@ -294,6 +358,76 @@ grep -qx '    path: cn_domains.yaml' "$_plugin/config" || fail 'surgical: provid
 [ "$(grep -c '^mixed-port: 7890' "$_plugin/config")" = 0 ] || fail 'surgical: 网关形态不该塞 mixed-port'
 grep -q '^  listen: "0.0.0.0:1053"' "$_plugin/config" || fail 'surgical: dns.listen 被重写了'
 grep -qx 'tun: null' "$_plugin/config" || fail 'surgical: tun: null 被改写了'
+
+# ---- 1.3.11/1.3.12 模板里那套 DNS fallback：国内连不上，境外域名卡满 5 秒还返回空答案 ----
+# fallback-filter 把默认解析器给的境外答案判成「该走 fallback」，于是每条查询都等 fallback
+# 超时，最后一条答案都没有（实测 5009 ms、无 Answer；删掉这段是 54 ms、有 Answer）。1.3.10
+# 及更早的模板没有这一段，所以同一个 provider 在老设备上并不慢——升级上来的那份要就地删掉。
+fixture "$WORK/dns-fallback"
+cat > "$_plugin/config" <<'FB'
+mixed-port: 7891
+dns:
+  enable: true
+  listen: 127.0.0.1:5353
+  nameserver:
+  - 223.5.5.5
+  nameserver-policy:
+    "rule-set:cn_domains": [223.5.5.5]
+  fallback-filter:
+    geoip: true
+    domain:
+      - '+.google.com'
+  fallback:
+    - https://dns.google/dns-query
+    - https://1.1.1.1/dns-query
+    - tls://8.8.8.8:853
+rules:
+  - MATCH,DIRECT
+FB
+run_meow mode >/dev/null
+grep -q 'dns\.google' "$_plugin/config" && fail 'dns-fallback: 模板那套 fallback 还在'
+grep -q 'fallback-filter' "$_plugin/config" && fail 'dns-fallback: fallback-filter 还在'
+grep -qx '  - 223.5.5.5' "$_plugin/config" || fail 'dns-fallback: nameserver 被删了'
+grep -q 'rule-set:cn_domains' "$_plugin/config" || fail 'dns-fallback: nameserver-policy 被删了'
+grep -q 'MATCH,DIRECT' "$_plugin/config" || fail 'dns-fallback: 规则被弄丢了'
+cp "$_plugin/config" "$WORK/dns-fallback.once"
+run_meow mode >/dev/null
+cmp -s "$WORK/dns-fallback.once" "$_plugin/config" || fail 'dns-fallback: 第二次跑改了文件'
+
+# 用户自己配的 fallback（不是模板那三条）一个字不动：那是他的选择，不是模板的锅。
+fixture "$WORK/dns-fallback-own"
+cat > "$_plugin/config" <<'FBO'
+mixed-port: 7891
+dns:
+  enable: true
+  nameserver:
+  - 223.5.5.5
+  fallback:
+    - https://doh.example/dns-query
+  fallback-filter:
+    geoip: false
+FBO
+cp "$_plugin/config" "$WORK/dns-fallback-own.before"
+run_meow mode >/dev/null
+cmp -s "$WORK/dns-fallback-own.before" "$_plugin/config" ||
+    fail 'dns-fallback-own: 用户自己的 fallback 被删了'
+
+# ---- provider 的 path 是 '...' 包着的绝对路径：引号不能挡住就地改写 ----
+# 模板里写的是 path: '@DATA@/cn_domains.yaml'，渲染完是带引号的绝对路径。只认裸绝对路径的
+# 写法会漏掉它：日志说「已经换成数据目录里的那份」，文件里却一个字没动；数据目录一挪
+# meow 就报 "path ... escapes the provider directory"，整份配置起不来。
+fixture "$WORK/provider-quoted"
+cat > "$_plugin/config" <<'PQ'
+mixed-port: 7891
+rule-providers:
+  cn_domains:
+    type: file
+    behavior: classical
+    path: '/etc/sr/meow/cn_domains.yaml'
+PQ
+run_meow mode >/dev/null
+grep -qx '    path: cn_domains.yaml' "$_plugin/config" ||
+    fail 'provider-quoted: 带引号的绝对路径没换成文件名'
 
 # ---- "listeners: null" + router：补 tproxy 入口不能补出第二份 listeners ----
 # meow 重写 config 时把没设过的段写成 "listeners: null"；只认 "listeners:" 空块头的代码会
@@ -413,22 +547,25 @@ run_meow mode >/dev/null
 grep -qx 'routing-mark: 9527' "$_plugin/config" || fail 'pc-nullmark: null 没补成 9527'
 
 # ---- 加订阅把本地 rules 顶掉了：启动时提示一句，但别猜着恢复 ----
-# meow 保存订阅时用订阅里那份 rules 整体替换本地的；订阅没带 rules，本地规则就只剩
+# meow 保存订阅时用订阅里那份 rules 整体替换运行时的；订阅没带 rules，运行时规则就只剩
 # "rules: []"，代理按兜底规则走。提示指向 meow 自己留的 config.yaml.bak。
 fixture "$WORK/rules-wiped"
-printf 'mixed-port: 7890\nsubscriptions:\n- name: s1\n  url: http://127.0.0.1:1/x.yaml\nrules: []\nrouting-mark: null\n' > "$_plugin/config"
-printf 'mixed-port: 7890\nrules:\n  - RULE-SET,cn_domains,DIRECT\n  - MATCH,DIRECT\n' > "$_plugin/config.bak"
+mkdir -p "$_plugin/data"
+printf 'mixed-port: 7890\nsubscriptions:\n- name: s1\n  url: http://127.0.0.1:1/x.yaml\nrules: []\nrouting-mark: null\n' > "$_plugin/data/config.yaml"
+printf 'mixed-port: 7890\nrules:\n  - RULE-SET,cn_domains,DIRECT\n  - MATCH,DIRECT\n' > "$_plugin/data/config.yaml.bak"
 _out=$(run_meow mode 2>&1)
 case "$_out" in
     *'rules 是空的'*) ;;
     *) fail 'rules-wiped: 规则被订阅顶掉了没提示' ;;
 esac
-grep -q 'rules: \[\]' "$_plugin/config" || fail 'rules-wiped: 提示归提示，不该动配置'
-grep -q 'RULE-SET,cn_domains' "$_plugin/config" && fail 'rules-wiped: 不该自动拿备份恢复（猜的）'
+grep -q 'rules: \[\]' "$_plugin/data/config.yaml" || fail 'rules-wiped: 提示归提示，不该动配置'
+grep -q 'RULE-SET,cn_domains' "$_plugin/data/config.yaml" && fail 'rules-wiped: 不该自动拿备份恢复（猜的）'
 
 # 没有订阅（或者备份里也没规则）就别乱叫。
 fixture "$WORK/rules-empty-ok"
-printf 'mixed-port: 7890\nrules: []\n' > "$_plugin/config"
+mkdir -p "$_plugin/data"
+printf 'mixed-port: 7890\nrules: []\n' > "$_plugin/data/config.yaml"
+printf 'mixed-port: 7890\nrules:\n  - MATCH,DIRECT\n' > "$_plugin/data/config.yaml.bak"
 _out=$(run_meow mode 2>&1)
 case "$_out" in
     *'rules 是空的'*) fail 'rules-empty-ok: 没订阅也提示了' ;;
@@ -502,26 +639,192 @@ grep -qx 'real-asn' "$_plugin/data/GeoLite2-ASN.mmdb" ||
 grep -q 'DOMAIN-SUFFIX,' "$_plugin/data/cn_domains.yaml" ||
     fail 'geodata: 包里的域名表没落地'
 
-# ---- 老配置里残留的 @DATA@：启动时换成真数据目录（否则 GeoIP 库按字面路径打不开）----
+# ---- @DATA@ / %DATA% 占位符：渲染进 data/config.yaml 时才换成真路径 ----
+# 我们自己的 config 里留着占位符是正常状态（模板就是这么写的，插件搬家它也跟着搬）；
+# meow 读的是运行时那份，里面必须是真路径，否则 GeoIP 库按字面路径打不开。
 fixture "$WORK/data-placeholder"
 cat > "$_plugin/config" <<'OLD'
 mixed-port: 7890
 geodata:
   mmdb-path: '@DATA@/Country.mmdb'
-  geosite-path: '@DATA@/geosite.dat'
+  geosite-path: '%DATA%/geosite.dat'
 rules:
   - GEOIP,lan,DIRECT,no-resolve
 OLD
 run_meow mode >/dev/null
-grep -q '@DATA@' "$_plugin/config" && fail '@DATA@: 启动后配置里还剩占位符'
-grep -qx "  mmdb-path: '$_plugin/data/Country.mmdb'" "$_plugin/config" ||
-    fail "@DATA@: mmdb-path 没换成数据目录（$(grep mmdb-path "$_plugin/config")）"
-grep -qx "  geosite-path: '$_plugin/data/geosite.dat'" "$_plugin/config" ||
-    fail '@DATA@: geosite-path 没换成数据目录'
+[ -f "$_plugin/data/config.yaml" ] || fail '@DATA@: 没渲染出 data/config.yaml'
+grep -q '@DATA@\|%DATA%' "$_plugin/data/config.yaml" && fail '@DATA@: 运行时配置里还剩占位符'
+grep -qx "  mmdb-path: '$_plugin/data/Country.mmdb'" "$_plugin/data/config.yaml" ||
+    fail "@DATA@: mmdb-path 没换成数据目录（$(grep mmdb-path "$_plugin/data/config.yaml")）"
+grep -qx "  geosite-path: '$_plugin/data/geosite.dat'" "$_plugin/data/config.yaml" ||
+    fail '%DATA%: geosite-path 没换成数据目录'
+grep -q '@DATA@' "$_plugin/config" || fail '@DATA@: 我们自己的 config 不该被换掉'
 # 幂等：再跑一次不该再改文件。
-cp "$_plugin/config" "$WORK/data-placeholder.once"
+cp "$_plugin/data/config.yaml" "$WORK/data-placeholder.once"
 run_meow mode >/dev/null
-cmp -s "$WORK/data-placeholder.once" "$_plugin/config" || fail '@DATA@: 第二次跑改了文件'
+cmp -s "$WORK/data-placeholder.once" "$_plugin/data/config.yaml" || fail '@DATA@: 第二次渲染改了文件'
+
+# ---- 订阅那几块：面板加订阅时 meow 重写运行时配置，我们自己的 config 一个字不动 ----
+fixture "$WORK/runtime-merge"
+mkdir -p "$_plugin/data"
+cat > "$_plugin/data/config.yaml" <<'RT'
+mixed-port: 7890
+proxies:
+- name: node-sub
+  type: ss
+  server: 1.2.3.4
+proxy-groups:
+- name: PROXY
+  type: select
+  proxies:
+  - node-sub
+rules:
+- MATCH,PROXY
+subscriptions:
+- name: s1
+  url: https://example.com/sub
+  last-updated: 1700000000
+RT
+run_meow mode >/dev/null
+_got="$_plugin/data/config.yaml"
+# 合进来了
+grep -q 'name: node-sub' "$_got" || fail 'runtime: 订阅的 proxies 没合进来'
+grep -q 'name: PROXY' "$_got" || fail 'runtime: 订阅的 proxy-groups 没合进来'
+grep -q -- '- MATCH,PROXY' "$_got" || fail 'runtime: 订阅的 rules 没合进来'
+grep -q 'url: https://example.com/sub' "$_got" ||
+    fail 'runtime: 订阅列表没搬（重启之后页面里就看不到订阅了）'
+# 同一个键只有一份
+for _key in proxies proxy-groups rules subscriptions; do
+    [ "$(grep -c "^$_key:" "$_got")" = 1 ] || fail "runtime: $_key 出现了不止一份"
+done
+# 我们自己的 config 里没有订阅内容（它自己那份 proxies 是另一回事）
+grep -q 'node-sub' "$_plugin/config" && fail 'runtime: 订阅内容被写进了我们自己的 config'
+# 幂等
+cp "$_got" "$WORK/runtime-merge.once"
+run_meow mode >/dev/null
+cmp -s "$WORK/runtime-merge.once" "$_got" || fail 'runtime: 第二次渲染改了文件'
+
+# ---- pre-rules：我们自己的规则排在订阅那几千条前面，而且只写一条 ----
+# 订阅刷新会把 rules 整块换掉，所以本地必须排在最前面的那条（典型 SUB-RULE,cn-direct）
+# 不能写在 rules 里，要写在 config 的 pre-rules 里。
+fixture "$WORK/pre-rules"
+mkdir -p "$_plugin/data"
+printf 'mixed-port: 7890\npre-rules:\n- SUB-RULE,cn-direct\nsub-rules:\n  cn-direct:\n  - DOMAIN-SUFFIX,webx.xin,DIRECT\n' > "$_plugin/config"
+printf 'mixed-port: 7890\nrules:\n- MATCH,PROXY\n' > "$_plugin/data/config.yaml"
+run_meow mode >/dev/null
+_got="$_plugin/data/config.yaml"
+[ "$(awk '/^rules:/ { print; getline; print; exit }' "$_got" | tail -1)" = '- SUB-RULE,cn-direct' ] ||
+    fail "pre-rules: 没排到 rules 的头上（$(sed -n '/^rules:/,+1p' "$_got")）"
+grep -q -- '- MATCH,PROXY' "$_got" || fail 'pre-rules: 订阅的规则被弄丢了'
+grep -q '^pre-rules:' "$_got" && fail 'pre-rules: 这个键不能留在运行时配置里（meow 不认识）'
+grep -q 'SUB-RULE,cn-direct' "$_plugin/config" || fail 'pre-rules: 我们自己的 config 被改了'
+# 再渲染一次：meow 保存后 rules 第一行就是它，不能再叠一条
+run_meow mode >/dev/null
+[ "$(grep -c 'SUB-RULE,cn-direct' "$_got")" = 1 ] || fail 'pre-rules: 渲染了两遍'
+
+# ---- 能力 hook import：只取上传配置里的 proxies / proxy-groups / rules ----
+# 面板「订阅管理」里的「导入 config.yaml」走这条路：旧配置里的别的键一概不要，订阅列表
+# 也保持原样；合出来的配置 meow 不认就退回原来那份。
+fixture "$WORK/import"
+mkdir -p "$_plugin/data"
+cat > "$_plugin/data/config.yaml" <<'RT'
+mixed-port: 7890
+proxies:
+- name: current-node
+  type: direct
+rules:
+- MATCH,DIRECT
+subscriptions:
+- name: mj
+  url: https://example.com/sub
+RT
+cat > "$WORK/import-old.yaml" <<'OLD'
+mixed-port: 1111
+secret: from-old
+dns:
+  listen: "[::]:5353"
+proxies:
+- name: old-node
+  type: direct
+proxy-groups:
+- name: PROXY
+  type: select
+  proxies:
+  - old-node
+rules:
+- MATCH,PROXY
+OLD
+cp "$_plugin/config" "$WORK/import.own"
+_reply=$({ printf '{"yaml":"'; json_yaml "$WORK/import-old.yaml"; printf '"}'; } |
+    SVCD_PLUGIN_DIR="$_plugin" sh "$_bin/meow.sh" hook import 2>&1)
+case "$_reply" in
+*'"ok":true'*) ;;
+*) fail "import: 导入失败（$_reply）" ;;
+esac
+grep -q 'old-node' "$_plugin/data/config.yaml" || fail 'import: 旧配置的节点没进来'
+grep -q 'url: https://example.com/sub' "$_plugin/data/config.yaml" || fail 'import: 订阅列表被弄丢了'
+grep -q 'from-old' "$_plugin/data/config.yaml" && fail 'import: 旧配置里别的键也进来了'
+grep -q '1111' "$_plugin/data/config.yaml" && fail 'import: 旧配置的端口也进来了'
+cmp -s "$WORK/import.own" "$_plugin/config" || fail 'import: 我们自己的 config 被改了'
+
+# meow 不认合出来的配置（伪 meow 见到 broken-node 就报错）：要退回原来那份
+cp "$_plugin/data/config.yaml" "$WORK/import.runtime"
+cat > "$WORK/import-bad.yaml" <<'BAD'
+proxies:
+- name: broken-node
+  type: direct
+rules:
+- MATCH,DIRECT
+BAD
+_reply=$({ printf '{"yaml":"'; json_yaml "$WORK/import-bad.yaml"; printf '"}'; } |
+    SVCD_PLUGIN_DIR="$_plugin" sh "$_bin/meow.sh" hook import 2>&1)
+case "$_reply" in
+*'"ok":false'*) ;;
+*) fail "import: 坏配置居然成功了（$_reply）" ;;
+esac
+cmp -s "$WORK/import.runtime" "$_plugin/data/config.yaml" || fail 'import: 失败之后没退回原样'
+
+# 大文件走宿主的上传：arguments 里给的是 {"yaml": {"$blob": id, "path": "…"}}，
+# 内容要按 path 读，不能当成字符串。 
+cat > "$WORK/import-blob.yaml" <<'BLB'
+proxies:
+- name: blob-node
+  type: direct
+rules:
+- MATCH,DIRECT
+BLB
+_reply=$(printf '{"yaml":{"$blob":"sha256:abc","path":"%s","size":1}}' "$WORK/import-blob.yaml" |
+    SVCD_PLUGIN_DIR="$_plugin" sh "$_bin/meow.sh" hook import 2>&1)
+case "$_reply" in
+*'"ok":true'*) ;;
+*) fail "import: blob 形式导入失败（$_reply）" ;;
+esac
+grep -q 'blob-node' "$_plugin/data/config.yaml" || fail 'import: blob 里的节点没进来'
+
+# 上传的东西里一块都没有：直接报错，别把运行时配置清空
+_reply=$({ printf '{"yaml":"'; printf 'mixed-port: 7890\\nsecret: x'; printf '"}'; } |
+    SVCD_PLUGIN_DIR="$_plugin" sh "$_bin/meow.sh" hook import 2>&1)
+case "$_reply" in
+*'"ok":false'*) ;;
+*) fail "import: 空配置居然成功了（$_reply）" ;;
+esac
+
+# 订阅被删干净：meow 写的是空列表，那是「确实没有节点了」，不能把 config 里旧的搬回来。
+fixture "$WORK/runtime-empty"
+mkdir -p "$_plugin/data"
+printf 'mixed-port: 7890\nproxies:\n- name: own-node\n  type: direct\nrules:\n- MATCH,DIRECT\n' > "$_plugin/config"
+printf 'mixed-port: 7890\nproxies: []\nproxy-groups: []\nrules: []\nsubscriptions: []\n' > "$_plugin/data/config.yaml"
+run_meow mode >/dev/null
+grep -q 'own-node' "$_plugin/data/config.yaml" && fail 'runtime-empty: 订阅删了又把旧节点搬回来了'
+grep -qx 'rules: \[\]' "$_plugin/data/config.yaml" || fail 'runtime-empty: rules 没跟着订阅清空'
+
+# meow 对「没设过」的段写成 null：那不算订阅内容，config 里自己写的那份照用。
+fixture "$WORK/runtime-null"
+mkdir -p "$_plugin/data"
+printf 'mixed-port: 7890\nproxies:\n- name: own-node\n  type: direct\n' > "$_plugin/config"
+printf 'mixed-port: 7890\nproxies: null\nrules: null\nsubscriptions: null\n' > "$_plugin/data/config.yaml"
+run_meow mode >/dev/null
+grep -q 'own-node' "$_plugin/data/config.yaml" || fail 'runtime-null: proxies 是 null 时该用 config 里那份'
 
 # ---- 迁移：1.2/1.3 的 meow.yaml 搬回 config，旧开关搬进 state ----
 fixture "$WORK/migrate"
@@ -632,13 +935,16 @@ SVCD_PLUGIN_DIR="$_plugin" SVCD_STOP_REASON=stop sh "$MEOW_SH" stop >/dev/null 2
     fail 'stop: 退出非零'
 [ "$(state_of)" = pc ] || fail 'stop: 切形态被当成崩溃降级了'
 
-# ---- 一个进程：run 把 shell exec 掉 ----
+# ---- 一个进程：run 把 shell exec 掉，跑的是渲染出来的 data/config.yaml ----
 # 只在 Linux 上跑：认进程靠 /proc/<pid>/cmdline。
 if [ "$(uname -s)" != Linux ]; then
     echo "skip: exec 的验证只在 Linux 上跑（当前 $(uname -s)）" >&2
 else
 fixture "$WORK/exec"
 MEOW_SH="$_plugin/1.3.0/payload/bin/meow.sh"
+# 宿主先跑 lifecycle.start（prepare），再 spawn exec（run）。
+SVCD_PLUGIN_DIR="$_plugin" sh "$MEOW_SH" prepare > "$WORK/exec.prepare" 2>&1 ||
+    fail "exec: prepare 退出非零（$(cat "$WORK/exec.prepare")）"
 SVCD_PLUGIN_DIR="$_plugin" sh "$MEOW_SH" run > "$WORK/exec.out" 2> "$WORK/exec.err" &
 RUNNER=$!
 n=0
@@ -659,12 +965,19 @@ if grep -q 'meow\.sh' "/proc/$PID/cmdline" 2>/dev/null; then
 fi
 grep -qF "$_bin/meow" "/proc/$PID/cmdline" 2>/dev/null ||
     fail "exec: 命令行里没有 meow 本体（$(tr '\0' ' ' < "/proc/$PID/cmdline")）"
+# -f 指的是运行时那份，不是我们自己的 config（/proc 里的参数用 NUL 分隔，先换成空格）。
+_cmdline=$(tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null || true)
+case "$_cmdline" in
+    *"-f $_plugin/data/config.yaml"*) ;;
+    *) fail "exec: -f 没指到 data/config.yaml（$_cmdline）" ;;
+esac
 kill -TERM "$PID" 2>/dev/null || true
 wait "$RUNNER" 2>/dev/null || true
 
 # 进程活着的时候切形态，钩子要回 restart:true（页面据此调宿主的 restart）。
 fixture "$WORK/exec-mode"
 MEOW_SH="$_plugin/1.3.0/payload/bin/meow.sh"
+SVCD_PLUGIN_DIR="$_plugin" sh "$MEOW_SH" prepare >/dev/null 2>&1 || fail 'exec-mode: prepare 失败'
 SVCD_PLUGIN_DIR="$_plugin" sh "$MEOW_SH" run >/dev/null 2>&1 &
 RUNNER=$!
 n=0

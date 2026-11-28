@@ -1,0 +1,857 @@
+//! meow 插件的配置层：把我们自己的 `config` 渲染成 meow 真正启动的那一份。
+//!
+//! Linux / Windows 共用这一份实现。以前这件事写两遍（`meow.sh` 里一套、`meow.ps1` 里
+//! 再抄一套），改一处就得改两处，还容易只改一边。
+//!
+//! ```text
+//! meow-cfg render --config <plugins_root/config> --runtime <plugins_root/data/config.yaml> \
+//!                 --data <plugins_root/data>
+//! ```
+//!
+//! 做三件事：
+//!
+//! 1. 把 `config` 里的 `@DATA@` / `%DATA%` 换成真实的数据目录路径。**只有运行时那份**
+//!    换——我们自己的 `config` 保持可搬，占位符留着是正常状态。
+//! 2. 把上一份运行时配置里**订阅生成的**几块（`proxies` / `proxy-groups` / `rules` /
+//!    `subscriptions`）原样搬进来。面板上加 / 刷新 / 删订阅时 meow 重写的是运行时那份，
+//!    我们自己的 `config` 一个字不动；下一次启动再从这里合回去。
+//!    搬 `subscriptions` 是必须的：那是订阅列表本身（name / url / interval），丢了
+//!    重启之后面板里连订阅都看不见，刷新更无从谈起。
+//! 3. 内容没变就不落盘。meow 每保存一次运行时配置（订阅刷新每 60 秒一次），下一次
+//!    启动不该跟着抖。
+//!
+//! 判断「有没有订阅内容」看的是键在不在，而不是有没有值：订阅删干净之后 meow 写的是
+//! `proxies: []`，那是「确实没有节点了」，不能从 `config` 里把旧的又搬回来。反过来
+//! `null` / `~` / `{}` 是 meow 对「这个段没设过」的序列化，当它没写——这时候 `config`
+//! 里自己写的那份照用（老布局的配置就是把自己贴的节点写在 config 里的）。
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// 订阅生成、只活在运行时配置里的几块。顺序固定：渲染幂等，位置不该抖。
+const MANAGED: [&str; 4] = ["proxies", "proxy-groups", "rules", "subscriptions"];
+
+/// 我们自己的「排在前面的规则」。订阅生成的是 `rules`，整块归它；但有些本地规则必须排在
+/// 订阅那几千条之前（典型：`SUB-RULE,cn-direct`，让 `sub-rules` 里的 CN 直连先命中）。
+/// 写在这里，渲染时并进 `rules:` 的头部，meow 只看到合并后的 `rules`。
+const PRE_RULES: &str = "pre-rules";
+
+const USAGE: &str = "用法:
+  meow-cfg render --config <我们自己的 config> --runtime <data/config.yaml> --data <数据目录>
+  meow-cfg import --config <…> --runtime <…> --data <…> (--from <旧的 config.yaml> | --json)
+
+`import` 只取旧配置里的 proxies / proxy-groups / rules 三块，合进运行时那份（我们自己的
+config 不动、订阅列表也不动）。`--json` 表示从 stdin 读宿主送来的 arguments（{\"yaml\": \"…\"}）。";
+
+fn main() -> ExitCode {
+    let mut args = env::args().skip(1);
+    let command = args.next();
+    match command.as_deref() {
+        Some("render") => match Options::parse(args) {
+            Ok(options) => match render(&options) {
+                Ok(true) => {
+                    eprintln!(
+                        "meow: 已从 {} 渲染 {}（订阅的 proxies / proxy-groups / rules 一起合进来）",
+                        options.config.display(),
+                        options.runtime.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Ok(false) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("meow: {message}");
+                    ExitCode::FAILURE
+                }
+            },
+            Err(message) => usage_error(&message),
+        },
+        Some("import") => match Options::parse(args) {
+            Ok(options) => match import(&options) {
+                Ok(report) => {
+                    println!("{report}");
+                    ExitCode::SUCCESS
+                }
+                Err(message) => {
+                    eprintln!("meow: {message}");
+                    ExitCode::FAILURE
+                }
+            },
+            Err(message) => usage_error(&message),
+        },
+        _ => usage_error("缺子命令"),
+    }
+}
+
+fn usage_error(message: &str) -> ExitCode {
+    eprintln!("meow-cfg: {message}\n{USAGE}");
+    ExitCode::from(2)
+}
+
+struct Options {
+    config: PathBuf,
+    runtime: PathBuf,
+    data: String,
+    /// `import --from <文件>`：要导入的旧配置。
+    from: Option<PathBuf>,
+    /// `import --json`：stdin 是宿主送来的 arguments JSON（`{"yaml": "…"}`）。
+    json: bool,
+}
+
+impl Options {
+    fn parse(args: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut config = None;
+        let mut runtime = None;
+        let mut data = None;
+        let mut from = None;
+        let mut json = false;
+        let mut args = args.peekable();
+        while let Some(flag) = args.next() {
+            if flag == "--json" {
+                json = true;
+                continue;
+            }
+            let value = args
+                .next()
+                .ok_or_else(|| format!("{flag} 后面缺一个路径"))?;
+            match flag.as_str() {
+                "--config" => config = Some(PathBuf::from(value)),
+                "--runtime" => runtime = Some(PathBuf::from(value)),
+                "--data" => data = Some(value),
+                "--from" => from = Some(PathBuf::from(value)),
+                other => return Err(format!("不认识的参数 {other}")),
+            }
+        }
+        Ok(Self {
+            config: config.ok_or("缺少 --config")?,
+            runtime: runtime.ok_or("缺少 --runtime")?,
+            data: data.ok_or("缺少 --data")?,
+            from,
+            json,
+        })
+    }
+}
+
+/// 渲染并落盘。`Ok(true)` 表示文件真的变了。
+fn render(options: &Options) -> Result<bool, String> {
+    let config = fs::read_to_string(&options.config)
+        .map_err(|error| format!("读不到 {}: {error}", options.config.display()))?;
+    let rendered = substitute(&config, &options.data);
+    let existing = fs::read_to_string(&options.runtime).ok();
+    let mut output = match existing.as_deref() {
+        Some(runtime) => merge(&rendered, runtime),
+        None => rendered,
+    };
+    // 落盘的这份总是以换行收尾：合并那几步也是这么写出来的，两边一致才谈得上「没变就不写」。
+    if !output.ends_with('\n') {
+        output.push('\n');
+    }
+    if existing.as_deref() == Some(output.as_str()) {
+        return Ok(false);
+    }
+    write_atomic(&options.runtime, &output)
+        .map_err(|error| format!("写不到 {}: {error}", options.runtime.display()))?;
+    Ok(true)
+}
+
+/// 导入一份旧的 config.yaml：只取 `proxies` / `proxy-groups` / `rules` 三块，合进运行时
+/// 那份（`data/config.yaml`）。我们自己的 `config` 不动，订阅列表也保持原来那份——导入的
+/// 是节点，不该顺手把订阅换掉。合并走的是同一条路（`merge`），所以 `pre-rules` 一样会并到
+/// `rules` 头上。
+fn import(options: &Options) -> Result<Report, String> {
+    let raw = match &options.from {
+        Some(path) => {
+            fs::read_to_string(path).map_err(|error| format!("读不到 {}: {error}", path.display()))?
+        }
+        None => read_stdin()?,
+    };
+    let uploaded = if options.json {
+        match json_string(&raw, "yaml") {
+            Some(text) => text,
+            // 大文件走宿主的上传：arguments 里给的是 {"$blob": id, "path": "…", "size": n}
+            // （宿主会把内容落到盘上再把路径塞进来），这里直接读那个文件。
+            None => {
+                let path = json_string(&raw, "path")
+                    .ok_or("没有收到 yaml 字段（配置内容），也没有可读的 path")?;
+                fs::read_to_string(&path).map_err(|error| format!("读不到 {path}: {error}"))?
+            }
+        }
+    } else {
+        raw
+    };
+
+    let proxies = block_of(&uploaded, "proxies");
+    let groups = block_of(&uploaded, "proxy-groups");
+    let rules = block_of(&uploaded, "rules");
+    if proxies.is_none() && groups.is_none() && rules.is_none() {
+        return Err("上传的文件里没有 proxies / proxy-groups / rules，没什么可导入的".into());
+    }
+    let mut synthetic = String::new();
+    for block in [&proxies, &groups, &rules].into_iter().flatten() {
+        synthetic.push_str(&block.join("\n"));
+        synthetic.push('\n');
+    }
+    // 订阅列表还是原来那份。
+    let existing = fs::read_to_string(&options.runtime).ok();
+    if let Some(block) = existing.as_deref().and_then(|text| block_of(text, "subscriptions")) {
+        synthetic.push_str(&block.join("\n"));
+        synthetic.push('\n');
+    }
+
+    let config = fs::read_to_string(&options.config)
+        .map_err(|error| format!("读不到 {}: {error}", options.config.display()))?;
+    let mut output = merge(&substitute(&config, &options.data), &synthetic);
+    if !output.ends_with('\n') {
+        output.push('\n');
+    }
+    if existing.as_deref() != Some(output.as_str()) {
+        write_atomic(&options.runtime, &output)
+            .map_err(|error| format!("写不到 {}: {error}", options.runtime.display()))?;
+    }
+    Ok(Report {
+        proxies: item_count(&proxies),
+        groups: item_count(&groups),
+        rules: item_count(&rules),
+        subs: item_count(&block_of(&existing.unwrap_or_default(), "subscriptions")),
+    })
+}
+
+/// 导入结果：能力钩子把这一行原样回给页面。
+struct Report {
+    proxies: usize,
+    groups: usize,
+    rules: usize,
+    /// 运行时配置里还剩几个订阅。它们刷新时会把这次导入的节点整体换掉，页面要提醒一句。
+    subs: usize,
+}
+
+impl std::fmt::Display for Report {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{{\"ok\":true,\"proxies\":{},\"groups\":{},\"rules\":{},\"subs\":{}}}",
+            self.proxies, self.groups, self.rules, self.subs
+        )
+    }
+}
+
+/// 一个列表块里有几条（去掉 `xxx:` 头那一行）。只数顶格的 `- `：块里嵌套的列表
+/// （`proxy-groups` 的 `proxies:` 那种）不是条目本身。
+fn item_count(block: &Option<Vec<String>>) -> usize {
+    block.as_ref().map_or(0, |block| {
+        block
+            .iter()
+            .skip(1)
+            .filter(|line| line.starts_with('-'))
+            .count()
+    })
+}
+
+fn read_stdin() -> Result<String, String> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|error| format!("读 stdin: {error}"))?;
+    Ok(text)
+}
+
+/// 从宿主送来的 arguments JSON 里取一个字符串字段，顺带把 JSON 的转义还原（`\n`、`\"`、
+/// `\\`、`\uXXXX`）。宿主送的帧很扁，只认第一个匹配——够用，也不引依赖。
+fn json_string(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after = &text[text.find(&needle)? + needle.len()..];
+    let after = after.trim_start().strip_prefix(':')?.trim_start();
+    let mut chars = after.chars();
+    if chars.next()? != '"' {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    while let Some(ch) = chars.next() {
+        if escaped {
+            escaped = false;
+            match ch {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    let code = u32::from_str_radix(&hex, 16).ok()?;
+                    out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                }
+                other => out.push(other),
+            }
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '"' => return Some(out),
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+/// 占位符换成真路径。Windows 上数据目录里的 `\` 换成 `/`：这份是要塞进 YAML 的，
+/// 正斜杠在 YAML 里更安全，meow 两种都认。
+///
+/// 整行注释（行首第一个非空白字符是 `#`）不动：模板的说明文字里就写着这两个占位符，
+/// 换掉之后那段话就读不懂了。YAML 的值不可能以 `#` 起头，所以这个跳过是安全的。
+fn substitute(config: &str, data: &str) -> String {
+    let data = data.replace('\\', "/");
+    let mut out = String::with_capacity(config.len());
+    for line in config.lines() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        if line.trim_start().starts_with('#') {
+            out.push_str(line);
+        } else {
+            out.push_str(&line.replace("@DATA@", &data).replace("%DATA%", &data));
+        }
+    }
+    if config.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// 把我们自己的配置和订阅那几块合成运行时配置。
+fn merge(rendered: &str, runtime: &str) -> String {
+    // `pre-rules` 是我们自己的键：先取出来、从结果里摘掉（meow 不认识它），最后并到
+    // `rules:` 的头上。
+    let pre = block_of(rendered, PRE_RULES);
+    let mut output = match &pre {
+        Some(_) => strip_block(rendered, PRE_RULES),
+        None => rendered.to_string(),
+    };
+    for key in MANAGED {
+        if let Some(block) = block_of(runtime, key) {
+            output = replace_block(&output, key, &block);
+        }
+    }
+    match pre {
+        Some(block) => prepend_rules(&output, &block),
+        None => output,
+    }
+}
+
+/// 删掉一个顶层键的整块（键行 + 它下面的内容）。跟 [`replace_block`] 用的是同一套「块」
+/// 边界规则，所以列表项顶格写也认得。
+fn strip_block(target: &str, key: &str) -> String {
+    let lines: Vec<&str> = target.lines().collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    while index < lines.len() {
+        if header_rest(key, lines[index]).is_some() {
+            index += 1;
+            while index < lines.len() && !lines[index].is_empty() && is_body(lines[index]) {
+                index += 1;
+            }
+            continue;
+        }
+        out.push(lines[index].to_string());
+        index += 1;
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
+/// 把 `pre-rules` 的条目并到 `rules:` 头上。已经在那儿的（上一次渲染写进去、meow 原样
+/// 存下来的）就不再写第二遍——否则每次启动都会多几条。
+fn prepend_rules(output: &str, pre: &[String]) -> String {
+    let ours: Vec<String> = pre
+        .iter()
+        .skip(1)
+        .map(|line| rule_item(line))
+        .filter(|item| !item.is_empty())
+        .collect();
+    if ours.is_empty() {
+        return output.to_string();
+    }
+    let existing: Vec<String> = block_of(output, "rules")
+        .map(|block| block.iter().skip(1).map(|line| rule_item(line)).collect())
+        .unwrap_or_default();
+    if existing.starts_with(&ours) {
+        // 上一次已经并过：原样保留，别叠第二遍。
+        return output.to_string();
+    }
+    let mut merged = vec!["rules:".to_string()];
+    merged.extend(ours);
+    merged.extend(existing);
+    replace_block(output, "rules", &merged)
+}
+
+/// 一条规则行 → `- 规则文本`（去掉原来的缩进和短横线），这样比 prefix 时不受缩进影响。
+fn rule_item(line: &str) -> String {
+    let text = line.trim();
+    let text = text.strip_prefix('-').unwrap_or(text).trim();
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("- {text}")
+    }
+}
+
+/// 顶格的 `<key>:` 那一行之后的部分；不是这个键就 `None`。
+/// `proxies-xxx:` 之类的键不算：键名后面必须紧跟冒号。
+fn header_rest<'a>(key: &str, line: &'a str) -> Option<&'a str> {
+    line.strip_prefix(key)?.strip_prefix(':')
+}
+
+/// 块里的内容行：缩进的，或者顶格的列表项 `- name: …`。
+fn is_body(line: &str) -> bool {
+    matches!(line.chars().next(), Some(' ') | Some('\t') | Some('-'))
+}
+
+/// `null` / `~` / `{}`：meow 对「这个段没设过」的序列化，当它没写。
+fn is_unset(rest: &str) -> bool {
+    let value = rest.split('#').next().unwrap_or_default().trim();
+    matches!(value, "null" | "~" | "{}")
+}
+
+/// 取一个顶层键的整块（键行 + 它下面的内容）。没有这个键、或者只有占位值时是 `None`。
+fn block_of(text: &str, key: &str) -> Option<Vec<String>> {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| header_rest(key, line).is_some())?;
+    if is_unset(header_rest(key, lines[start])?) {
+        return None;
+    }
+    let mut end = start + 1;
+    while end < lines.len() && !lines[end].is_empty() && is_body(lines[end]) {
+        end += 1;
+    }
+    Some(lines[start..end].iter().map(|line| line.to_string()).collect())
+}
+
+/// 把 `block` 放到 `target` 里那个键的位置上（占着原来那一行，其它行一个不动）；
+/// `target` 里没有这个键就补到末尾。原来那份块（包括重复出现的）整块丢掉。
+fn replace_block(target: &str, key: &str, block: &[String]) -> String {
+    let lines: Vec<&str> = target.lines().collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + block.len());
+    let mut placed = false;
+    let mut index = 0;
+    while index < lines.len() {
+        if header_rest(key, lines[index]).is_some() {
+            if !placed {
+                out.extend(block.iter().cloned());
+                placed = true;
+            }
+            index += 1;
+            while index < lines.len() && !lines[index].is_empty() && is_body(lines[index]) {
+                index += 1;
+            }
+            continue;
+        }
+        out.push(lines[index].to_string());
+        index += 1;
+    }
+    if !placed {
+        if !out.last().is_none_or(String::is_empty) {
+            out.push(String::new());
+        }
+        out.extend(block.iter().cloned());
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
+/// 写进同目录的临时文件再 rename：meow 随时可能在读这份配置，不能让它读到半截。
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("config.yaml");
+    let scratch = path.with_file_name(format!("{name}.meow-cfg-{}.tmp", std::process::id()));
+    fs::write(&scratch, text)?;
+    match fs::rename(&scratch, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(&scratch);
+            Err(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWN: &str = "\
+mixed-port: 7890
+geodata:
+  mmdb-path: '@DATA@/Country.mmdb'
+  geosite-path: '%DATA%/geosite.dat'
+rule-providers:
+  cn_domains:
+    type: file
+    path: '@DATA@/cn_domains.yaml'
+";
+
+    const RUNTIME: &str = "\
+mixed-port: 7890
+proxies:
+- name: node-sub
+  type: ss
+  server: 1.2.3.4
+proxy-groups:
+- name: PROXY
+  type: select
+  proxies:
+  - node-sub
+rules:
+- MATCH,PROXY
+subscriptions:
+- name: s1
+  url: https://example.com/sub
+";
+
+    fn render_into(own: &str, runtime: &str, data: &str) -> String {
+        merge(&substitute(own, data), runtime)
+    }
+
+    #[test]
+    fn substitutes_both_placeholders() {
+        let out = substitute("@DATA@/a %DATA%/b", "/plugin/data");
+        assert_eq!(out, "/plugin/data/a /plugin/data/b");
+    }
+
+    #[test]
+    fn keeps_the_placeholder_inside_whole_line_comments() {
+        // 模板的说明文字里写着这两个占位符，换掉之后那段话就读不懂了。
+        let config = "# @DATA@ / %DATA% 是占位符\nmmdb-path: '@DATA@/Country.mmdb'\n";
+        let out = substitute(config, "/plugin/data");
+        assert_eq!(
+            out,
+            "# @DATA@ / %DATA% 是占位符\nmmdb-path: '/plugin/data/Country.mmdb'\n"
+        );
+    }
+
+    #[test]
+    fn keeps_the_trailing_newline_as_it_was() {
+        assert_eq!(substitute("a: 1", "/d"), "a: 1");
+        assert_eq!(substitute("a: 1\n", "/d"), "a: 1\n");
+    }
+
+    #[test]
+    fn windows_data_path_keeps_forward_slashes() {
+        let out = substitute("@DATA@/a", "C:\\plugins\\meow\\data");
+        assert_eq!(out, "C:/plugins/meow/data/a");
+    }
+
+    #[test]
+    fn block_of_reads_a_top_level_list() {
+        let block = block_of(RUNTIME, "proxies").expect("proxies");
+        assert_eq!(block.len(), 4);
+        assert_eq!(block[0], "proxies:");
+        assert_eq!(block[3], "  server: 1.2.3.4");
+    }
+
+    #[test]
+    fn block_of_stops_at_the_next_key() {
+        let block = block_of(RUNTIME, "rules").expect("rules");
+        assert_eq!(block, vec!["rules:", "- MATCH,PROXY"]);
+    }
+
+    #[test]
+    fn block_of_keeps_an_empty_list() {
+        // `[]` 是「确实没有」，要照搬；`null` / `~` / `{}` 是「没设过」，当没写。
+        assert_eq!(
+            block_of("rules: []\n", "rules").unwrap(),
+            vec!["rules: []".to_string()]
+        );
+        assert_eq!(
+            block_of("rules:\n", "rules").unwrap(),
+            vec!["rules:".to_string()]
+        );
+        for placeholder in ["rules: null\n", "rules: ~\n", "rules: {}\n", "rules: null # x\n"] {
+            assert_eq!(block_of(placeholder, "rules"), None, "{placeholder}");
+        }
+    }
+
+    fn top_level_count(text: &str, key: &str) -> usize {
+        text.lines()
+            .filter(|line| line.starts_with(&format!("{key}:")))
+            .count()
+    }
+
+    #[test]
+    fn merge_takes_the_subscription_blocks() {
+        let out = render_into(OWN, RUNTIME, "/plugin/data");
+        assert!(out.contains("- name: node-sub"), "{out}");
+        assert!(out.contains("name: PROXY"), "{out}");
+        assert!(out.contains("url: https://example.com/sub"), "{out}");
+        assert!(out.contains("- MATCH,PROXY"));
+        assert_eq!(top_level_count(&out, "proxies"), 1, "{out}");
+        assert_eq!(top_level_count(&out, "rules"), 1, "{out}");
+        assert_eq!(top_level_count(&out, "proxy-groups"), 1, "{out}");
+        assert_eq!(top_level_count(&out, "subscriptions"), 1, "{out}");
+    }
+
+    #[test]
+    fn merge_copies_the_subscription_blocks_verbatim() {
+        // 订阅那几块是 meow 自己写出来的，原样搬；占位符只在我们自己的那份里渲染。
+        let runtime = "rules:\n- RULE-SET,@DATA@/cn_domains.yaml,DIRECT\n";
+        let out = render_into(OWN, runtime, "/plugin/data");
+        assert!(
+            out.contains("- RULE-SET,@DATA@/cn_domains.yaml,DIRECT"),
+            "{out}"
+        );
+        assert!(out.contains("/plugin/data/Country.mmdb"), "{out}");
+    }
+
+    #[test]
+    fn merge_replaces_our_own_block_in_place() {
+        let own = "mixed-port: 7890\nproxies:\n- name: mine\nrules:\n- MATCH,DIRECT\n";
+        let runtime = "proxies:\n- name: node-sub\nrules:\n- MATCH,PROXY\n";
+        let out = render_into(own, runtime, "/plugin/data");
+        assert_eq!(
+            out,
+            "mixed-port: 7890\nproxies:\n- name: node-sub\nrules:\n- MATCH,PROXY\n"
+        );
+    }
+
+    #[test]
+    fn merge_keeps_our_blocks_when_the_runtime_has_none() {
+        let own = "proxies:\n- name: mine\nrules:\n- MATCH,DIRECT\n";
+        let runtime = "proxies: null\nrules: []\n";
+        let out = render_into(own, runtime, "/plugin/data");
+        assert!(out.contains("- name: mine"), "{out}");
+        // `[]` 是订阅真的没有规则了：跟着清空，不能拿 config 里的旧的顶回去。
+        assert!(!out.contains("MATCH,DIRECT"), "{out}");
+        assert!(out.contains("rules: []"), "{out}");
+    }
+
+    #[test]
+    fn merge_does_not_resurrect_a_deleted_subscription() {
+        let own = OWN.to_string() + "proxies:\n- name: stale-from-old-layout\n";
+        let runtime = "proxies: []\nproxy-groups: []\nrules: []\nsubscriptions: []\n";
+        let out = render_into(&own, runtime, "/plugin/data");
+        assert!(!out.contains("stale-from-old-layout"), "{out}");
+        assert!(out.contains("proxies: []"), "{out}");
+    }
+
+    #[test]
+    fn merge_is_idempotent() {
+        let once = render_into(OWN, RUNTIME, "/plugin/data");
+        let twice = merge(&once, &once);
+        assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn pre_rules_go_before_the_subscription_rules() {
+        // 订阅生成的那几千条之前得有一条自己的：`SUB-RULE,cn-direct` 让 sub-rules 先命中。
+        let own = format!("{OWN}pre-rules:\n- SUB-RULE,cn-direct\n- DOMAIN-SUFFIX,webx.xin,DIRECT\n");
+        let out = render_into(&own, RUNTIME, "/plugin/data");
+        let rules = block_of(&out, "rules").expect("rules");
+        assert_eq!(rules[1], "- SUB-RULE,cn-direct", "{out}");
+        assert_eq!(rules[2], "- DOMAIN-SUFFIX,webx.xin,DIRECT", "{out}");
+        assert_eq!(rules[3], "- MATCH,PROXY", "{out}");
+        assert!(!out.contains("pre-rules"), "meow 不认识这个键，不能留在结果里：\n{out}");
+    }
+
+    #[test]
+    fn pre_rules_are_not_added_twice() {
+        let own = format!("{OWN}pre-rules:\n- SUB-RULE,cn-direct\n");
+        let once = render_into(&own, RUNTIME, "/plugin/data");
+        // meow 保存之后，运行时里第一行已经是我们的规则了——再渲染不能再叠一条。
+        let twice = merge(&once, &once);
+        assert_eq!(once, twice);
+        assert_eq!(once.matches("SUB-RULE,cn-direct").count(), 1, "{once}");
+    }
+
+    #[test]
+    fn pre_rules_alone_make_a_rules_block() {
+        // 还没有订阅（运行时里没有 rules）：也得有 rules 段，否则这条规则无处可放。
+        let own = format!("{OWN}pre-rules:\n- SUB-RULE,cn-direct\n");
+        let out = render_into(&own, "proxies: []\n", "/plugin/data");
+        assert_eq!(
+            block_of(&out, "rules").unwrap(),
+            vec!["rules:".to_string(), "- SUB-RULE,cn-direct".to_string()]
+        );
+    }
+
+    #[test]
+    fn no_pre_rules_means_no_rules_of_our_own() {
+        let out = render_into(OWN, RUNTIME, "/plugin/data");
+        let rules = block_of(&out, "rules").expect("rules");
+        assert_eq!(rules, vec!["rules:".to_string(), "- MATCH,PROXY".to_string()]);
+    }
+
+    #[test]
+    fn render_adds_a_trailing_newline_once() {
+        // config 没有收尾换行时，第一遍补一个；第二遍就不该再动了。
+        let dir = std::env::temp_dir().join(format!("meow-cfg-eol-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data")).unwrap();
+        let config = dir.join("config");
+        let runtime = dir.join("data").join("config.yaml");
+        fs::write(&config, "mixed-port: 7890\nrules:\n- MATCH,DIRECT").unwrap();
+        let options = Options {
+            config,
+            runtime: runtime.clone(),
+            data: dir.join("data").to_string_lossy().to_string(),
+            from: None,
+            json: false,
+        };
+        assert!(render(&options).unwrap());
+        assert!(fs::read_to_string(&runtime).unwrap().ends_with('\n'));
+        assert!(!render(&options).unwrap(), "第二遍不该再写");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn tempdir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("meow-cfg-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn import_takes_only_the_three_proxy_blocks() {
+        let dir = tempdir("import");
+        let config = dir.join("config");
+        let runtime = dir.join("data").join("config.yaml");
+        let own = format!("{OWN}pre-rules:\n- SUB-RULE,cn-direct\n");
+        fs::write(&config, &own).unwrap();
+        fs::write(
+            &runtime,
+            "subscriptions:\n- name: s1\n  url: https://example.com/sub\n",
+        )
+        .unwrap();
+        let from = dir.join("old.yaml");
+        fs::write(
+            &from,
+            "mixed-port: 1111\nsecret: old\nproxies:\n- name: old-node\n  type: ss\n\
+             proxy-groups:\n- name: PROXY\n  type: select\nrules:\n- MATCH,PROXY\n",
+        )
+        .unwrap();
+        let options = Options {
+            config: config.clone(),
+            runtime: runtime.clone(),
+            data: dir.join("data").to_string_lossy().to_string(),
+            from: Some(from),
+            json: false,
+        };
+
+        let report = import(&options).unwrap();
+        assert_eq!(
+            report.to_string(),
+            r#"{"ok":true,"proxies":1,"groups":1,"rules":1,"subs":1}"#
+        );
+
+        let out = fs::read_to_string(&runtime).unwrap();
+        assert!(out.contains("- name: old-node"), "导入的节点没进来：\n{out}");
+        assert!(out.contains("url: https://example.com/sub"), "订阅列表该留着：\n{out}");
+        assert!(!out.contains("secret: old"), "旧配置里的其它键不该进来：\n{out}");
+        assert!(!out.contains("1111"), "旧配置里的端口不该进来：\n{out}");
+        // pre-rules 照旧并到 rules 头上
+        let rules = block_of(&out, "rules").unwrap();
+        assert_eq!(rules[1], "- SUB-RULE,cn-direct", "{out}");
+        assert_eq!(rules[2], "- MATCH,PROXY", "{out}");
+        // 我们自己的 config 一个字不动
+        assert_eq!(fs::read_to_string(&config).unwrap(), own);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_reads_the_blob_path_the_host_hands_over() {
+        // 大文件走宿主的上传：arguments 里是 {"yaml": {"$blob": id, "path": "…"}}，
+        // 内容要按路径读，而不是当成字符串。
+        let dir = tempdir("import-blob");
+        let config = dir.join("config");
+        let runtime = dir.join("data").join("config.yaml");
+        fs::write(&config, OWN).unwrap();
+        fs::write(&runtime, "mixed-port: 7890\n").unwrap();
+        let blob = dir.join("upload.yaml");
+        fs::write(&blob, "proxies:\n- name: blob-node\n  type: direct\n").unwrap();
+        let frame = dir.join("frame.json");
+        fs::write(
+            &frame,
+            format!(
+                "{{\"yaml\":{{\"$blob\":\"sha256:abc\",\"path\":{:?},\"size\":1}}}}",
+                blob.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let options = Options {
+            config,
+            runtime: runtime.clone(),
+            data: dir.join("data").to_string_lossy().to_string(),
+            from: Some(frame),
+            json: true,
+        };
+        let report = import(&options).unwrap();
+        assert_eq!(report.proxies, 1, "{}", report);
+        let out = fs::read_to_string(&runtime).unwrap();
+        assert!(out.contains("- name: blob-node"), "{out}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_needs_at_least_one_block() {
+        let dir = tempdir("import-empty");
+        let config = dir.join("config");
+        let runtime = dir.join("data").join("config.yaml");
+        fs::write(&config, OWN).unwrap();
+        let from = dir.join("old.yaml");
+        fs::write(&from, "mixed-port: 7890\nsecret: x\n").unwrap();
+        let options = Options {
+            config,
+            runtime: runtime.clone(),
+            data: dir.join("data").to_string_lossy().to_string(),
+            from: Some(from),
+            json: false,
+        };
+        assert!(import(&options).is_err());
+        assert!(!runtime.exists(), "失败时不该落盘");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn json_string_decodes_the_host_frame() {
+        // 宿主送的 arguments 是 JSON：换行、引号、反斜杠都是转义过的。
+        let frame = r#"{"yaml":"a: 1\nb: \"x\"\nc: \\\u4e2d"}"#;
+        assert_eq!(
+            json_string(frame, "yaml").unwrap(),
+            "a: 1\nb: \"x\"\nc: \\中"
+        );
+    }
+
+    #[test]
+    fn render_writes_only_the_runtime_file() {
+        let dir = std::env::temp_dir().join(format!("meow-cfg-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data")).unwrap();
+        let config = dir.join("config");
+        let runtime = dir.join("data").join("config.yaml");
+        fs::write(&config, OWN).unwrap();
+        fs::write(&runtime, RUNTIME).unwrap();
+
+        let options = Options {
+            config: config.clone(),
+            runtime: runtime.clone(),
+            data: dir.join("data").to_string_lossy().to_string(),
+            from: None,
+            json: false,
+        };
+        assert!(render(&options).unwrap());
+        let own = fs::read_to_string(&config).unwrap();
+        assert_eq!(own, OWN, "我们自己的 config 一个字都不该动");
+        let out = fs::read_to_string(&runtime).unwrap();
+        assert!(out.contains("- name: node-sub"));
+        assert!(!out.contains("@DATA@"));
+
+        // 第二次：内容一样，不该再写。
+        assert!(!render(&options).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
