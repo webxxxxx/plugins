@@ -3,56 +3,314 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>meow-rs 订阅管理</title>
+<title>meow · 订阅管理</title>
 <style>
-  /* 主题跟着嵌它的那一页走：?theme= 给初值，之后变了再用 postMessage 通知；
-     两样都没有就跟系统偏好。颜色全走变量，下面各条只用变量。 */
   :root {
     color-scheme: light;
-    --bg: #f6f7f9; --fg: #1f2328;
-    --panel: #ffffff; --line: #c9ced6;
-    --muted: #57606a; --hover: #eef1f4; --status-bg: #eef1f4;
+    --bg: #eef3fb;
+    --surface: #ffffff;
+    --surface-2: #f6f9fe;
+    --surface-3: #eaf0fa;
+    --ink: #101b30;
+    --muted: #5f6f88;
+    --line: #dce4f0;
+    --line-strong: #c8d4e6;
+    --brand: #1f56c4;
+    --brand-2: #3f82e8;
+    --brand-soft: #e8f0ff;
+    --accent: #e3a13a;
+    --ok: #11805c;
+    --ok-soft: #e7f7f0;
+    --warn: #a35c00;
+    --warn-soft: #fff5e5;
+    --bad: #c0322f;
+    --bad-soft: #fdecec;
+    --shadow: 0 1px 2px rgba(16, 27, 48, .04), 0 10px 26px rgba(16, 27, 48, .055);
   }
   html[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #1a1a1a; --fg: #eeeeee;
-    --panel: #2a2a2a; --line: #444444;
-    --muted: #888888; --hover: #333333; --status-bg: #222222;
+    --bg: #080e19;
+    --surface: #111a2b;
+    --surface-2: #0d1523;
+    --surface-3: #18243a;
+    --ink: #e9eff9;
+    --muted: #93a2ba;
+    --line: #223049;
+    --line-strong: #2e405e;
+    --brand: #3f82e8;
+    --brand-2: #5d9bf3;
+    --brand-soft: #16294a;
+    --accent: #efb45a;
+    --ok: #4bd0a0;
+    --ok-soft: #102a25;
+    --warn: #f3b75e;
+    --warn-soft: #2a2112;
+    --bad: #ff7b74;
+    --bad-soft: #2b1718;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 14px 32px rgba(0, 0, 0, .24);
   }
-  body { font-family: -apple-system, sans-serif; background: var(--bg); color: var(--fg); padding: 20px; max-width: 600px; margin: 0 auto; }
-  .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
-  h2 { margin: 0; }
-  .back { background: var(--panel); color: var(--fg); border: 1px solid var(--line); padding: 6px 14px; border-radius: 6px; text-decoration: none; font-size: 13px; transition: background .2s; }
-  .back:hover { background: var(--hover); }
-  input, button { width: 100%; padding: 10px; margin: 6px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); box-sizing: border-box; font-size: 14px; }
-  button { background: #e8734a; border: none; color: #fff; font-weight: bold; cursor: pointer; transition: background .2s; }
-  button:hover:not(:disabled) { background: #d0603a; }
-  button:disabled { background: #777 !important; cursor: not-allowed; opacity: .6; }
-  .sub { background: var(--panel); padding: 12px; border-radius: 6px; margin: 8px 0; display: flex; justify-content: space-between; align-items: center; }
-  .del { background: #c0392b; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; width: auto; margin: 0; color: #fff; border: none; }
-  .del:hover:not(:disabled) { background: #a93226; }
-  .refresh { background: #2980b9; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; width: auto; margin: 0 6px 0 0; color: #fff; border: none; }
-  .refresh:hover:not(:disabled) { background: #2471a3; }
-  .status { margin-top: 16px; font-size: 13px; color: var(--muted); white-space: pre-wrap; background: var(--status-bg); padding: 10px; border-radius: 6px; min-height: 20px; }
-  /* 嵌在插件页面的弹层里（?embed=1）：没有自己的标题栏和「返回」，关闭交给弹层。 */
-  body.embed { padding: 12px; }
-  body.embed .header { display: none; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0; padding: 24px;
+    background:
+      radial-gradient(680px 260px at 8% -8%, color-mix(in srgb, var(--brand) 12%, transparent), transparent 72%),
+      var(--bg);
+    color: var(--ink);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+  }
+  button, input { font: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  svg { display: block; }
+  .page { display: flex; flex-direction: column; width: min(100%, 720px); min-height: calc(100vh - 48px); margin: 0 auto; }
+
+  .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin: 2px 0 18px; }
+  .kicker { color: var(--brand); font-size: 10px; font-weight: 750; letter-spacing: .16em; text-transform: uppercase; }
+  .hero h1 { margin: 5px 0 4px; font-size: 27px; line-height: 1.15; letter-spacing: -.025em; }
+  .hero p { margin: 0; max-width: 440px; color: var(--muted); font-size: 13px; }
+  .summary {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 11px; border: 1px solid var(--line); border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    color: var(--muted); font-size: 12px; white-space: nowrap;
+  }
+  .summary::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+
+  .add-card {
+    position: relative; overflow: hidden;
+    padding: 16px 16px 15px; margin-bottom: 20px;
+    border: 1px solid var(--line); border-radius: 16px;
+    background: var(--surface); box-shadow: var(--shadow);
+  }
+  .add-card::before {
+    content: ""; position: absolute; inset: 0 0 auto; height: 2px;
+    background: linear-gradient(90deg, var(--brand), var(--accent) 55%, transparent 90%);
+  }
+  .add-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .add-head strong { font-size: 13px; font-weight: 700; }
+  .add-head span { color: var(--muted); font-size: 11px; }
+  .add-grid { display: grid; grid-template-columns: minmax(130px, .62fr) minmax(0, 1.7fr) auto; gap: 10px; align-items: end; }
+  .field { min-width: 0; }
+  .field label { display: block; margin: 0 0 5px 2px; color: var(--muted); font-size: 10.5px; font-weight: 650; letter-spacing: .05em; }
+  input {
+    width: 100%; height: 38px; padding: 0 11px;
+    border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface-2); color: var(--ink);
+    font-size: 13px; outline: 0;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+  }
+  input::placeholder { color: color-mix(in srgb, var(--muted) 72%, transparent); }
+  input:focus { border-color: var(--brand); background: var(--surface); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    height: 38px; padding: 0 13px;
+    border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface); color: var(--ink);
+    font-size: 13px; font-weight: 650; white-space: nowrap;
+    transition: border-color .15s, background .15s, transform .12s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-2); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn.primary {
+    border-color: var(--brand); color: #fff;
+    background: linear-gradient(180deg, var(--brand-2), var(--brand));
+    box-shadow: 0 3px 9px color-mix(in srgb, var(--brand) 26%, transparent);
+  }
+  .btn.primary:hover:not(:disabled) { border-color: var(--brand-2); background: linear-gradient(180deg, var(--brand-2), var(--brand-2)); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.ghost { background: transparent; }
+  .btn.danger { border-color: color-mix(in srgb, var(--bad) 32%, var(--line)); background: var(--bad); color: #fff; }
+  .btn.danger:hover:not(:disabled) { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 86%, #000); }
+  .btn svg, .icon-btn svg { width: 15px; height: 15px; }
+  .spinner {
+    display: none; width: 13px; height: 13px;
+    border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+  .is-busy .spinner { display: block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 2px 10px; }
+  .section-head h2 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -.005em; }
+  .count {
+    display: inline-flex; align-items: center; min-width: 20px; height: 20px; padding: 0 7px;
+    border-radius: 999px; background: var(--brand-soft); color: var(--brand);
+    font-size: 11px; font-weight: 700;
+  }
+  .list { display: flex; flex-direction: column; gap: 9px; margin-bottom: 14px; }
+
+  .sub {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 13px 13px 12px;
+    border: 1px solid var(--line); border-radius: 13px;
+    background: var(--surface); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
+    transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .sub:hover { border-color: var(--line-strong); box-shadow: var(--shadow); transform: translateY(-1px); }
+  .avatar {
+    display: grid; place-items: center; flex: 0 0 38px;
+    width: 38px; height: 38px; border-radius: 11px;
+    color: #fff; font-size: 15px; font-weight: 750; text-transform: uppercase;
+    background: linear-gradient(145deg, hsl(var(--hue, 218) 70% 60%), hsl(var(--hue, 218) 62% 38%));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+  }
+  .sub-main { flex: 1; min-width: 0; }
+  .sub-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .sub-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 700; }
+  .sub-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; color: var(--muted); font-size: 11px; }
+  .sub-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 2px 7px; border-radius: 999px;
+    background: var(--surface-3); color: var(--muted);
+    font-size: 10px; font-weight: 600; white-space: nowrap;
+  }
+  .sub-updated { margin-left: 2px; color: var(--muted); font-size: 10px; }
+  .sub-actions { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+  .icon-btn {
+    display: grid; place-items: center;
+    width: 32px; height: 32px; padding: 0;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--surface); color: var(--muted);
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .icon-btn:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-2); color: var(--ink); }
+  .icon-btn.danger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--bad) 30%, var(--line)); background: var(--bad-soft); color: var(--bad); }
+  .icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .icon-btn.spin svg { animation: spin .8s linear infinite; }
+
+  .empty {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 34px 20px; border: 1px dashed var(--line-strong); border-radius: 14px;
+    background: color-mix(in srgb, var(--surface) 70%, transparent);
+    color: var(--muted); text-align: center;
+  }
+  .empty-icon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 3px; border-radius: 13px; background: var(--brand-soft); color: var(--brand); }
+  .empty-icon svg { width: 21px; height: 21px; }
+  .empty strong { color: var(--ink); font-size: 13px; }
+  .empty span { max-width: 310px; font-size: 11.5px; }
+
+  .statusbar {
+    position: sticky; bottom: 0; z-index: 2;
+    display: flex; align-items: center; gap: 8px;
+    min-height: 36px; margin-top: auto; padding: 8px 11px;
+    border: 1px solid var(--line); border-radius: 10px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(8px);
+    color: var(--muted); font-size: 11.5px;
+    box-shadow: 0 -4px 16px color-mix(in srgb, var(--bg) 72%, transparent);
+  }
+  .statusbar::before { content: ""; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .statusbar[data-kind="ok"] { border-color: color-mix(in srgb, var(--ok) 25%, var(--line)); background: var(--ok-soft); color: var(--ok); }
+  .statusbar[data-kind="ok"]::before { background: var(--ok); }
+  .statusbar[data-kind="warn"] { border-color: color-mix(in srgb, var(--warn) 25%, var(--line)); background: var(--warn-soft); color: var(--warn); }
+  .statusbar[data-kind="warn"]::before { background: var(--warn); }
+  .statusbar[data-kind="error"] { border-color: color-mix(in srgb, var(--bad) 25%, var(--line)); background: var(--bad-soft); color: var(--bad); }
+  .statusbar[data-kind="error"]::before { background: var(--bad); }
+  #status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  dialog { width: min(400px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 17px; background: transparent; color: var(--ink); }
+  dialog::backdrop { background: rgba(5, 11, 23, .58); backdrop-filter: blur(3px); }
+  dialog[open] { animation: pop .16s ease-out; }
+  @keyframes pop { from { opacity: 0; transform: translateY(7px) scale(.985); } to { opacity: 1; transform: none; } }
+  .confirm-card { padding: 18px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); box-shadow: 0 26px 70px rgba(4, 10, 24, .38); }
+  .confirm-head { display: flex; align-items: flex-start; gap: 11px; }
+  .confirm-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); }
+  .confirm-icon svg { width: 18px; height: 18px; }
+  .confirm-card h2 { margin: 1px 0 3px; font-size: 15px; }
+  .confirm-card p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+  .confirm-card p strong { color: var(--ink); }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+  @media (max-width: 620px) {
+    body { padding: 16px; }
+    .add-grid { grid-template-columns: 1fr; }
+    .add-btn { width: 100%; }
+    .sub { gap: 10px; padding: 11px; }
+    .avatar { flex-basis: 34px; width: 34px; height: 34px; border-radius: 10px; font-size: 13px; }
+    .hero { align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+    .hero h1 { font-size: 23px; }
+    .summary { align-self: flex-start; }
+    dialog { width: calc(100vw - 24px); }
+  }
+  /* 嵌在插件页面的弹层里：外层已经有标题栏，这里只保留内容和状态。 */
+  body.embed { padding: 14px 16px 16px; }
+  body.embed .page { min-height: calc(100vh - 30px); }
+  body.embed .hero { display: none; }
+  body.embed .add-card { margin-top: 2px; margin-bottom: 14px; padding: 13px 13px 12px; }
+  body.embed .add-head { margin-bottom: 9px; }
+  body.embed .section-head { margin-top: 0; }
+  body.embed .sub { padding: 11px; }
+  body.embed .statusbar { border-radius: 9px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>
-<div class="header">
-  <h2>订阅管理</h2>
-  <a class="back" href="./">返回</a>
+<div class="page">
+  <header class="hero">
+    <div>
+      <div class="kicker">MEOW · SUBSCRIPTIONS</div>
+      <h1>订阅管理</h1>
+      <p>把机场订阅交给 meow 内核。添加后会立即拉取，节点、分组和规则一并应用。</p>
+    </div>
+    <div class="summary" id="summary">读取中…</div>
+  </header>
+
+  <section class="add-card" aria-labelledby="add-title">
+    <div class="add-head">
+      <strong id="add-title">添加订阅</strong>
+      <span>名称留空会自动生成</span>
+    </div>
+    <form id="add-form" class="add-grid" autocomplete="off">
+      <div class="field">
+        <label for="name">名称</label>
+        <input id="name" name="name" maxlength="64" placeholder="例如 myairport">
+      </div>
+      <div class="field">
+        <label for="url">订阅链接</label>
+        <input id="url" name="url" type="url" inputmode="url" spellcheck="false" placeholder="https://example.com/sub?id=…" required>
+      </div>
+      <button id="addBtn" class="btn primary add-btn" type="submit">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="add-label">添加订阅</span>
+      </button>
+    </form>
+  </section>
+
+  <div class="section-head">
+    <h2>已有订阅</h2>
+    <span class="count" id="count">0</span>
+  </div>
+  <div id="list" class="list" aria-live="polite"></div>
+
+  <div class="statusbar" id="status" data-kind="info" role="status" aria-live="polite">
+    <span id="status-text">就绪</span>
+  </div>
 </div>
 
-<input id="name" placeholder="订阅名称（随便写，如 myairport）">
-<input id="url" placeholder="订阅链接 URL">
-<button id="addBtn" onclick="add()">添加订阅</button>
-
-<h3 style="margin-top:30px">已有订阅</h3>
-<div id="list"></div>
-
-<div class="status" id="status">就绪</div>
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
+  <div class="confirm-card">
+    <div class="confirm-head">
+      <span class="confirm-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M5 7h14M10 7V5h4v2M8 7l.7 12h6.6L16 7M10.5 10.5v5M13.5 10.5v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <div>
+        <h2 id="confirm-title">删除订阅</h2>
+        <p id="confirm-desc">删除 <strong id="confirm-name"></strong> 后，它带来的节点、分组和规则也会一起清空。这个操作不能撤销。</p>
+      </div>
+    </div>
+    <div class="confirm-actions">
+      <button id="confirm-cancel" class="btn ghost" type="button">取消</button>
+      <button id="confirm-ok" class="btn danger" type="button">删除</button>
+    </div>
+  </div>
+</dialog>
 
 <script>
 // 插件页面的「订阅管理」按钮把这一页嵌进弹层：?embed=1 去掉自己的标题栏，
@@ -62,47 +320,49 @@ const params = new URLSearchParams(location.search);
 const EMBED = params.get('embed') === '1';
 if (EMBED) document.body.classList.add('embed');
 
+const $ = (id) => document.getElementById(id);
+
 function applyTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
 }
 applyTheme(params.get('theme') ||
-    (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 window.addEventListener('message', function (event) {
-    const data = event.data;
-    if (data && data.type === 'meow:theme') applyTheme(data.theme);
+  const data = event.data;
+  if (data && data.type === 'meow:theme') applyTheme(data.theme);
 });
 
 function normalizeBase(value) {
-    if (typeof value !== 'string') return '';
-    const v = value.trim();
-    if (!v || v === 'null' || v === 'undefined') return '';
-    return v.replace(/\/+$/, '');
+  if (typeof value !== 'string') return '';
+  const v = value.trim();
+  if (!v || v === 'null' || v === 'undefined') return '';
+  return v.replace(/\/+$/, '');
 }
 
 const rawData = localStorage.getItem('yacd.metacubex.one');
 let API = '';
 let SECRET = null;
 if (rawData) {
-    try {
-        const data = JSON.parse(rawData);
-        const activeIndex = data.selectedClashAPIConfigIndex;
-        const activeConfig = (data.clashAPIConfigs || [])[activeIndex];
-        if (activeConfig) {
-            API = normalizeBase(activeConfig.baseURL);
-            SECRET = activeConfig.secret || null;
-            console.log("BaseURL:", API || "(fallback)", "Secret:", SECRET ? "set" : "unset");
-        } else {
-            console.error("未找到对应的配置项");
-        }
-    } catch (error) {
-        console.error("解析 JSON 数据失败:", error);
+  try {
+    const data = JSON.parse(rawData);
+    const activeIndex = data.selectedClashAPIConfigIndex;
+    const activeConfig = (data.clashAPIConfigs || [])[activeIndex];
+    if (activeConfig) {
+      API = normalizeBase(activeConfig.baseURL);
+      SECRET = activeConfig.secret || null;
+      console.log('BaseURL:', API || '(fallback)', 'Secret:', SECRET ? 'set' : 'unset');
+    } else {
+      console.error('未找到对应的配置项');
     }
+  } catch (error) {
+    console.error('解析 JSON 数据失败:', error);
+  }
 } else {
-    console.log("Local Storage 中不存在键名为 'yacd.metacubex.one' 的数据");
+  console.log("Local Storage 中不存在键名为 'yacd.metacubex.one' 的数据");
 }
 
 // 这个页面本身就由 meow 的 external-controller 提供；localStorage 里的
-// baseURL 为空/失效时，直接回退到当前 origin，避免拼出 /ui/null/api/...
+// baseURL 为空/失效时，直接回退到当前 origin，避免拼出 /ui/null/api/...。
 API = API || window.location.origin;
 
 // 弹层从插件页面把密钥传过来时以它为准：那种情况下 localStorage 里可能还没有。
@@ -110,89 +370,286 @@ const querySecret = params.get('secret');
 if (querySecret) SECRET = querySecret;
 
 function headers() {
-  const h = { "Content-Type": "application/json" };
-  if (SECRET) h["Authorization"] = "Bearer " + SECRET;
+  const h = { 'Content-Type': 'application/json' };
+  if (SECRET) h.Authorization = 'Bearer ' + SECRET;
   return h;
 }
 
-function log(msg) {
-  document.getElementById("status").textContent = msg;
-}
-
-// ===== 添加订阅（防重复点击）=====
-let adding = false;
-async function add() {
-  if (adding) return;
-  const nameInput = document.getElementById("name");
-  const urlInput = document.getElementById("url");
-  const btn = document.getElementById("addBtn");
-  const url = urlInput.value.trim();
-  if (!url) { alert("请填写订阅 URL"); return; }
-
-  adding = true;
-  const originalText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = "添加中...";
-  log("正在下载订阅...");
-
-  try {
-    const body = { name: nameInput.value.trim() || "sub" + Date.now(), url };
-    const r = await fetch(API + "/api/subscriptions", {
-      method: "POST", headers: headers(), body: JSON.stringify(body)
-    });
-    const t = await r.text();
-    log("HTTP " + r.status + "\n" + t);
-    if (r.ok) {
-      urlInput.value = "";
-      await load();
-    }
-  } catch(e) {
-    log("请求失败: " + e);
-  } finally {
-    adding = false;
-    btn.disabled = false;
-    btn.textContent = originalText;
+let statusTimer = 0;
+function log(message, kind = 'info') {
+  const bar = $('status');
+  bar.dataset.kind = kind;
+  bar.title = message;
+  $('status-text').textContent = message;
+  clearTimeout(statusTimer);
+  if (kind === 'ok') {
+    statusTimer = setTimeout(() => {
+      bar.dataset.kind = 'info';
+      bar.title = '就绪';
+      $('status-text').textContent = '就绪';
+    }, 4500);
   }
 }
 
-async function del(name) {
-  if (!confirm("删除订阅 " + name + " ?")) return;
-  const r = await fetch(API + "/api/subscriptions/" + encodeURIComponent(name), {
-    method: "DELETE", headers: headers()
-  });
-  log("HTTP " + r.status + " 已删除 " + name);
-  load();
+function summarize(subs) {
+  const parts = [`${subs.length} 条订阅`];
+  const first = subs[0];
+  if (first && Number.isFinite(Number(first.proxy_count)) && Number(first.proxy_count) > 0) {
+    parts.push(`${first.proxy_count} 个节点`);
+  }
+  return parts.join(' · ');
 }
 
-async function refresh(name) {
-  const r = await fetch(API + "/api/subscriptions/" + encodeURIComponent(name) + "/refresh", {
-    method: "POST", headers: headers()
+function relativeTime(seconds) {
+  if (!seconds) return '从未更新';
+  const value = Number(seconds) < 1e12 ? Number(seconds) * 1000 : Number(seconds);
+  const diff = Math.max(0, Date.now() - value);
+  if (diff < 45 * 1000) return '刚刚更新';
+  if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分钟前更新`;
+  if (diff < 24 * 60 * 60 * 1000) return `${Math.floor(diff / 3600000)} 小时前更新`;
+  if (diff < 30 * 24 * 60 * 60 * 1000) return `${Math.floor(diff / 86400000)} 天前更新`;
+  return new Date(value).toLocaleDateString('zh-CN');
+}
+
+function intervalLabel(seconds) {
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 3600) return `每 ${Math.max(1, Math.round(n / 60))} 分钟刷新`;
+  if (n < 86400) return `每 ${Math.round(n / 3600)} 小时刷新`;
+  return `每 ${Math.round(n / 86400)} 天刷新`;
+}
+
+function hueFor(name) {
+  let hash = 0;
+  for (const ch of String(name)) hash = (hash * 31 + ch.codePointAt(0)) % 360;
+  return hash;
+}
+
+function icon(kind) {
+  const paths = {
+    refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.1M20 4v7h-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    trash: '<path d="M5 7h14M10 7V5h4v2M8 7l.7 12h6.6L16 7M10.5 10.5v5M13.5 10.5v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    inbox: '<path d="M4.5 6.5h15v11h-15zM4.5 13h4l1.5 2h4l1.5-2h4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
+  };
+  const el = document.createElement('span');
+  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">${paths[kind] || ''}</svg>`;
+  return el.firstElementChild;
+}
+
+function actionButton(kind, label, className) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.append(icon(kind));
+  return button;
+}
+
+let confirmResolver = null;
+function askDelete(name) {
+  $('confirm-name').textContent = name;
+  $('confirm').showModal();
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
   });
-  const t = await r.text();
-  log("HTTP " + r.status + " 刷新 " + name + "\n" + t);
+}
+function settleConfirm(value) {
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  if ($('confirm').open) $('confirm').close();
+  if (resolve) resolve(value);
+}
+$('confirm-cancel').addEventListener('click', () => settleConfirm(false));
+$('confirm-ok').addEventListener('click', () => settleConfirm(true));
+$('confirm').addEventListener('cancel', (event) => {
+  event.preventDefault();
+  settleConfirm(false);
+});
+$('confirm').addEventListener('click', (event) => {
+  if (event.target === $('confirm')) settleConfirm(false);
+});
+
+function emptyState() {
+  const box = document.createElement('div');
+  box.className = 'empty';
+  const badge = document.createElement('span');
+  badge.className = 'empty-icon';
+  badge.append(icon('inbox'));
+  const title = document.createElement('strong');
+  title.textContent = '还没有订阅';
+  const hint = document.createElement('span');
+  hint.textContent = '把机场给的 Clash 订阅链接填到上面，保存后节点会自动出现。';
+  box.append(badge, title, hint);
+  return box;
+}
+
+function subCard(sub) {
+  const name = String(sub.name || sub.tag || '未命名订阅');
+  const card = document.createElement('article');
+  card.className = 'sub';
+  card.style.setProperty('--hue', String(hueFor(name)));
+
+  const avatar = document.createElement('span');
+  avatar.className = 'avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.textContent = Array.from(name)[0] || '·';
+
+  const main = document.createElement('div');
+  main.className = 'sub-main';
+  const line = document.createElement('div');
+  line.className = 'sub-line';
+  const title = document.createElement('span');
+  title.className = 'sub-name';
+  title.textContent = name;
+  line.append(title);
+
+  const url = document.createElement('div');
+  url.className = 'sub-url';
+  url.textContent = sub.url || '未提供订阅链接';
+  if (sub.url) url.title = sub.url;
+
+  const meta = document.createElement('div');
+  meta.className = 'sub-meta';
+  for (const [label, value] of [['节点', sub.proxy_count], ['分组', sub.group_count], ['规则', sub.rule_count]]) {
+    const count = Number(value);
+    if (!Number.isFinite(count)) continue;
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.textContent = `${label} ${count}`;
+    meta.append(chip);
+  }
+  const updated = document.createElement('span');
+  updated.className = 'sub-updated';
+  updated.textContent = relativeTime(sub.last_updated);
+  const interval = intervalLabel(sub.interval);
+  if (interval) updated.title = interval;
+  meta.append(updated);
+
+  main.append(line, url, meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'sub-actions';
+  const refresh = actionButton('refresh', '刷新订阅', 'icon-btn');
+  refresh.addEventListener('click', () => refreshSub(name, refresh));
+  const remove = actionButton('trash', '删除订阅', 'icon-btn danger');
+  remove.addEventListener('click', () => deleteSub(name));
+  actions.append(refresh, remove);
+
+  card.append(avatar, main, actions);
+  return card;
+}
+
+async function refreshSub(name, button) {
+  button.classList.add('spin');
+  button.disabled = true;
+  log(`正在刷新「${name}」…`);
+  try {
+    const r = await fetch(`${API}/api/subscriptions/${encodeURIComponent(name)}/refresh`, {
+      method: 'POST', headers: headers()
+    });
+    const text = await r.text();
+    if (!r.ok) throw new Error(`HTTP ${r.status}${text ? ` · ${text.trim()}` : ''}`);
+    log(`「${name}」已刷新`, 'ok');
+    await load();
+  } catch (error) {
+    log(`刷新「${name}」失败：${error.message}`, 'error');
+    button.classList.remove('spin');
+    button.disabled = false;
+  }
+}
+
+async function deleteSub(name) {
+  if (!(await askDelete(name))) return;
+  log(`正在删除「${name}」…`);
+  try {
+    const r = await fetch(`${API}/api/subscriptions/${encodeURIComponent(name)}`, {
+      method: 'DELETE', headers: headers()
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    log(`已删除「${name}」`, 'ok');
+    await load();
+  } catch (error) {
+    log(`删除「${name}」失败：${error.message}`, 'error');
+  }
+}
+
+function setAdding(busy) {
+  $('addBtn').disabled = busy;
+  $('addBtn').classList.toggle('is-busy', busy);
+  $('add-label').textContent = busy ? '添加中…' : '添加订阅';
+  $('name').disabled = busy;
+  $('url').disabled = busy;
+}
+
+async function add() {
+  if ($('addBtn').disabled) return;
+  const nameInput = $('name');
+  const urlInput = $('url');
+  const url = urlInput.value.trim();
+  if (!url) {
+    log('请填写订阅链接', 'warn');
+    urlInput.focus();
+    return;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error();
+  } catch {
+    log('订阅链接需要是完整的 http(s) 地址', 'warn');
+    urlInput.focus();
+    return;
+  }
+
+  setAdding(true);
+  log('正在下载并应用订阅…');
+  const name = nameInput.value.trim() || 'sub' + Date.now();
+  try {
+    const r = await fetch(`${API}/api/subscriptions`, {
+      method: 'POST', headers: headers(), body: JSON.stringify({ name, url })
+    });
+    const text = await r.text();
+    if (!r.ok) throw new Error(`HTTP ${r.status}${text ? ` · ${text.trim()}` : ''}`);
+    nameInput.value = '';
+    urlInput.value = '';
+    log(`已添加「${name}」`, 'ok');
+    await load();
+  } catch (error) {
+    log(`添加失败：${error.message}`, 'error');
+  } finally {
+    setAdding(false);
+  }
 }
 
 async function load() {
-  const r = await fetch(API + "/api/subscriptions", { headers: headers() });
-  if (!r.ok) { log("获取订阅列表失败: HTTP " + r.status); return; }
-  const data = await r.json();
-  const list = document.getElementById("list");
-  list.innerHTML = "";
-  const subs = Array.isArray(data) ? data : (data.subscriptions || data.data || []);
-  if (!subs.length) {
-    list.innerHTML = '<div style="color:#666">暂无订阅</div>';
-    return;
+  try {
+    const r = await fetch(`${API}/api/subscriptions`, { headers: headers() });
+    if (!r.ok) {
+      log(`获取订阅列表失败：HTTP ${r.status}`, 'error');
+      $('summary').textContent = '读取失败';
+      return;
+    }
+    const data = await r.json();
+    const subs = Array.isArray(data) ? data : (data.subscriptions || data.data || []);
+    $('summary').textContent = summarize(subs);
+    $('count').textContent = String(subs.length);
+    const list = $('list');
+    list.replaceChildren();
+    if (!subs.length) {
+      list.append(emptyState());
+      return;
+    }
+    for (const sub of subs) list.append(subCard(sub));
+  } catch (error) {
+    log(`获取订阅列表失败：${error.message}`, 'error');
+    $('summary').textContent = '读取失败';
   }
-  subs.forEach(s => {
-    const name = s.name || s.tag || JSON.stringify(s);
-    const div = document.createElement("div");
-    div.className = "sub";
-    div.innerHTML = '<span>' + name + '</span><span>' +
-      '<button class="refresh" onclick="refresh(\'' + name + '\')">刷新</button>' +
-      '<button class="del" onclick="del(\'' + name + '\')">删除</button></span>';
-    list.appendChild(div);
-  });
 }
+
+$('add-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  add();
+});
 
 load();
 </script>

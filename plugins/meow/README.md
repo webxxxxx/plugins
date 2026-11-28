@@ -115,15 +115,17 @@ package/
 
 - `mixed-port: 7890`：HTTP/SOCKS5 混合代理（浏览器可以直接用它，`off` 形态只有它）。
 - `external-controller: 127.0.0.1:9090`，YACD 在 `http://127.0.0.1:9090/ui/`。
-- svcd 控制台的「打开」入口是我们自己的页面（`payload/web/index.html`）：顶部是**代理类型**
-  （`off` / `tun` / `tproxy`）和**订阅管理**按钮，下面用 iframe 嵌 meow 自带的 YACD；
-  面板地址按当前浏览器访问的
+- svcd 控制台的「打开」入口是我们自己的页面（`payload/web/index.html`）：顶部左边是品牌和
+  运行状态，中间是**代理类型**分段开关（`off` / `tun` / `tproxy`），右边是**订阅管理**按钮；
+  下面用 iframe 嵌 meow 自带的 YACD。面板地址按当前浏览器访问的
   主机名拼（`http://<当前主机>:9090/ui/`），`127.0.0.1` / `localhost` / 局域网地址都能用。
 - 页面上的选择立刻生效，而且是**持久**的：它写进 `<插件目录>/state` 的 `proxy-mode`，
-  插件关掉再开也按它走。
+  插件关掉再开也按它走。当前平台不允许的形态（比如 Windows 上的 `tproxy`）会禁用对应按钮。
 - 顶部还有一个**订阅管理**按钮：点开是一个弹层（`<dialog>`），里面是 meow 自己那份
-  `/ui/sub.html`，添加 / 刷新 / 删除订阅走的还是 `/api/subscriptions`。弹层用右上角的
-  `×`、Esc 或点弹层外面都能关。YACD 里那个浮动订阅按钮已经去掉——入口只在页面顶上。
+  `/ui/sub.html`，添加 / 刷新 / 删除订阅走的还是 `/api/subscriptions`。订阅页把每条订阅
+  显示成一张卡片：名称、链接、节点 / 分组 / 规则数量、最近更新时间，以及刷新 / 删除按钮；
+  删除前会弹一个主题化的确认框，不再用浏览器原生的 `confirm`。弹层用右上角的 `×`、Esc 或
+  点弹层外面都能关。YACD 里那个浮动订阅按钮已经去掉——入口只在页面顶上。
   弹层外壳和订阅页也跟着主题换：打开时用 `?theme=` 把当前主题带过去，弹层开着时主题
   变了再用 `postMessage` 同步（订阅页在 iframe 里，自己读不到外层的主题）。
 - 弹层底部有**导入旧配置**：选一份旧的 `config.yaml`，插件只取里面的 `proxies` /
@@ -495,7 +497,7 @@ Clear-DnsClientCache
 # Linux/macOS：只读配置，不动 meow 进程
 sh <插件目录>/<版本>/payload/bin/meow.sh mode         # 打印解析出来的形态/端口/网口
 sh <插件目录>/<版本>/payload/bin/meow.sh status       # 一行 JSON（running / mode / proxy / 端口）
-sh <插件目录>/<版本>/payload/bin/meow.sh set-mode tun  # 和页面上的选择器同一条路：写 config 再重启孩子
+sh <插件目录>/<版本>/payload/bin/meow.sh set-mode tun  # 和页面上的分段开关同一条路：写 config 再重启孩子
 sh <插件目录>/<版本>/payload/bin/meow.sh fw status    # 看规则在不在
 sh <插件目录>/<版本>/payload/bin/meow.sh fw down      # 手动撤规则
 
