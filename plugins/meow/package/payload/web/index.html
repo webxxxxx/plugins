@@ -586,6 +586,15 @@
       say(`正在切到 ${NAMES[wanted] || wanted}…`, 'down');
       try {
         const result = JSON.parse(await ui.invoke('mode', { mode: wanted }));
+        if (result.mode && result.mode !== wanted) {
+          // Windows 上 TUN 起不来（没管理员权限、Wintun 被占）时插件会自己退回 off；
+          // Linux 上下一次 start 失败也会把 state 降成 off。别把“已保存”说成“已生效”。
+          last.mode = result.mode;
+          syncModeAvailability();
+          syncModeButtons(result.mode);
+          say(`没能切到 ${NAMES[wanted] || wanted}，已退回 ${NAMES[result.mode] || result.mode}；原因见插件日志`, 'bad');
+          return;
+        }
         if (result.restart) {
           // 只落 state 不够：让宿主按新形态重跑 start → 重新 exec meow。
           await ui.restartSelf();

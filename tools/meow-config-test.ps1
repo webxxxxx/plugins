@@ -108,6 +108,17 @@ if (-not (Test-Path -LiteralPath $CfgBin)) { Fail "找不到编出来的 meow-cf
 
 foreach ($block in (Get-FunctionBlocks $Script)) { . $block }
 
+# ---- 原生命令的 stderr 是日志，不是 terminating error ----
+# Windows PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把 `2>&1` 收到的
+# stderr 变成异常：meow-cfg 渲染成功时写一行日志，切形态的服务就会直接退出
+# （宿主显示 “service exited”）。Invoke-NativeCapture 必须吸收它。
+try {
+    $native = Invoke-NativeCapture $env:ComSpec @('/d', '/c', 'echo native-stderr 1>&2')
+    if ($native.Code -ne 0) { Fail 'native-stderr: 退出码不是 0' }
+} catch {
+    Fail "native-stderr: stderr 逃逸成了异常：$($_.Exception.Message)"
+}
+
 # ---- 缺省 off：刚装好不接管流量，tun 关掉、tproxy 不开 ----
 # 缺省要是 pc（tun），没有订阅、没有可用出口时整机流量会被导进一个转不出去的内核，
 # 表现就是断网。

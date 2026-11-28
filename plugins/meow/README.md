@@ -407,8 +407,10 @@ dns:
   fake-ip-range: 198.18.0.1/16
 ```
 
-- 宿主进程要以管理员运行（Wintun 适配器要提权）。没提权时插件会在日志里提示，
-  meow 自己也会失败退出。
+- 宿主进程要以管理员运行（Wintun 适配器要提权）。没提权或 Wintun 不可用时，meow
+  可能不退出、只在内存里把 `tun.enable` 回滚成 false；插件会等 `meow-tun*` 上的
+  `0.0.0.0/1` 和 `128.0.0.0/1` 路由真的出现（最多 10 秒），没出现就停掉它并降回
+  `off`，页面会显示“未能切到 tun，已退回 off”，不再谎报接管成功。
 - 选 `off` 就把 `tun.enable` 关掉：不建 TUN 适配器、不动路由和 DNS，只有 `mixed-port` 能代理。
 - `mixed-port` 以 `config` 里的为准，没写时插件补 `7890`。
 - 订阅里带进来的 `tproxy-port` / `routing-mark` 会被删掉：那是 Linux nftables / pf 的路。

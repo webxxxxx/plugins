@@ -143,6 +143,22 @@ function Write-Lines([string]$Path, $Lines) {
     [System.IO.File]::WriteAllLines($Path, $Lines, $utf8)
 }
 
+# 调 meow-cfg / meow 这类原生命令时，stderr 是正常日志，不是 PowerShell 错误。
+# Windows PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把 `2>&1` 收到的
+# stderr 当成 terminating error——meow-cfg 渲染成功时也会写一行“已从…渲染”，
+# 于是切形态时服务直接退出。这里在调用期间临时改成 Continue，只取输出和退出码。
+function Invoke-NativeCapture([string]$File, [string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = @(& $File @Arguments 2>&1)
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    return [pscustomobject]@{ Output = $output; Code = $code }
+}
+
 # ---- 我们的设置 ----
 
 # 顶层标量（行首 key: value），去掉行尾注释和引号。
@@ -584,10 +600,9 @@ function Render-Runtime {
         return $false
     }
     # 它的 stdout / stderr 都不能漏进我们的协议口：统一抄到 stderr。
-    $out = & $RENDER render --config $CONFIG --runtime $RUNTIME --data $DATA 2>&1
-    $code = $LASTEXITCODE
-    foreach ($line in $out) { [Console]::Error.WriteLine($line) }
-    return ($code -eq 0)
+    $result = Invoke-NativeCapture $RENDER @('render', '--config', $CONFIG, '--runtime', $RUNTIME, '--data', $DATA)
+    foreach ($line in $result.Output) { [Console]::Error.WriteLine($line) }
+    return ($result.Code -eq 0)
 }
 
 # ---- 进程与网络 ----
@@ -698,6 +713,23 @@ function Quote-Arg([string]$Value) {
     return $Value
 }
 
+# Windows 上 meow 的 TUN 起不来时进程不一定退出：它会记一条 TUN listener error，
+# 把 tun.enable 在内存里回滚成 false，然后继续跑 mixed-port。只看进程活着会把
+# 「没接管」误报成 tun。auto-route 成功时一定会在 meow-tun* 上装 0/1 + 128/1
+# 两条路由，用这两条判断数据面真的起来了。
+function Test-TunReady {
+    try {
+        $routes = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object {
+                ($_.DestinationPrefix -eq '0.0.0.0/1' -or $_.DestinationPrefix -eq '128.0.0.0/1') -and
+                $_.InterfaceAlias -like 'meow-tun*'
+            }
+        return [bool]$routes
+    } catch {
+        return $false
+    }
+}
+
 function Start-MeowChild {
     if (-not (Test-Path -LiteralPath $MEOW -PathType Leaf)) {
         Write-Note "missing $MEOW"
@@ -710,8 +742,9 @@ function Start-MeowChild {
     # 先渲染：meow 跑的是 data\config.yaml，不直接读我们那份。
     if (-not (Render-Runtime)) { return 0 }
 
-    $validate = & $MEOW -d $DATA -f $RUNTIME -t 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $check = Invoke-NativeCapture $MEOW @('-d', $DATA, '-f', $RUNTIME, '-t')
+    $validate = $check.Output
+    if ($check.Code -ne 0) {
         # 失败不一定是配置问题：exe 根本起不来（缺运行库、架构不对）也走这里。
         $text = ($validate | Out-String)
         if ($text -match 'not recognized|无法启动|cannot find|side-by-side|0xc000007b') {
@@ -747,11 +780,40 @@ function Start-MeowChild {
         return 0
     }
     Write-Utf8 $PIDFILE ("{0}`n" -f $proc.Id)
-    # 起来了不等于起来了：没提权（TUN 要 Wintun）或网卡被占时 meow 会秒退，而秒退之后
-    # 宿主看到的是「插件失败」。先看一眼还活着没有，好让调用方退回 off。
-    Start-Sleep -Milliseconds 1500
-    if (-not (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) {
-        Write-Note 'meow 起来就退了（TUN 要管理员权限、网卡被占，或者配置里有它不认的东西）'
+    # 起来了不等于起来了：没提权（TUN 要 Wintun）或网卡被占时 meow 会秒退；更隐蔽的是
+    # TUN listener 失败后进程不退出、只回滚 tun.enable，页面和 status 却还会报 tun。
+    # pc 形态等 meow-tun* 上的 0/1 + 128/1 路由真的出现，最多 10 秒；没出现就停掉它，
+    # 让调用方退回 off，别把「没接管」当成「已接管」。
+    $ready = $false
+    $wantTun = ($mode -eq 'pc')
+    # off 也要看一眼：端口被占（例如旧的 meow 还没退干净）时进程会秒退，
+    # 不能刚 Start 完就报 running。
+    $minTicks = if ($wantTun) { 40 } else { 7 }
+    for ($i = 0; $i -lt $minTicks; $i++) {
+        if (-not (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) { break }
+        if ($wantTun) {
+            if (Test-TunReady) {
+                $ready = $true
+                break
+            }
+        } elseif ($i -ge 6) {
+            $ready = $true
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $ready) {
+        if ($wantTun) {
+            Write-Note 'TUN 没建起来（需要管理员权限、Wintun 可用；也可能网卡被占）'
+        } else {
+            Write-Note 'meow 起来就退了（端口被占，或者配置里有它不认的东西）'
+        }
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        # 等它真的退出再释放 7890/9090，否则回退 off 的新进程会撞同一个端口。
+        for ($i = 0; $i -lt 20; $i++) {
+            if (-not (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 250
+        }
         Stop-Cleanup
         return 0
     }
@@ -886,8 +948,9 @@ function Import-Config($Arguments) {
     }
     $backup = Join-Path $DATA 'import.backup.yaml'
     Copy-Item -LiteralPath $RUNTIME -Destination $backup -Force
-    $out = & $RENDER import --config $CONFIG --runtime $RUNTIME --data $DATA --from $from 2>&1
-    $code = $LASTEXITCODE
+    $result = Invoke-NativeCapture $RENDER @('import', '--config', $CONFIG, '--runtime', $RUNTIME, '--data', $DATA, '--from', $from)
+    $out = $result.Output
+    $code = $result.Code
     if ($value -is [string]) { Remove-Item -LiteralPath $from -ErrorAction SilentlyContinue }
     if ($code -ne 0) {
         Copy-Item -LiteralPath $backup -Destination $RUNTIME -Force
@@ -896,8 +959,9 @@ function Import-Config($Arguments) {
         $why = $why.Replace('"', "'").Replace("`r", ' ').Replace("`n", ' ')
         return @{ Text = ('{"ok":false,"error":"' + $why + '"}'); Error = $false }
     }
-    $check = & $MEOW -d $DATA -f $RUNTIME -t 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $verify = Invoke-NativeCapture $MEOW @('-d', $DATA, '-f', $RUNTIME, '-t')
+    $check = $verify.Output
+    if ($verify.Code -ne 0) {
         Copy-Item -LiteralPath $backup -Destination $RUNTIME -Force
         Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
         $why = (($check | Select-Object -First 3) | Out-String).Trim()
