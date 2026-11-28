@@ -309,6 +309,35 @@ BYP
         fail "pc-bypass: 没说明是上游解析失败：$_out"
     mv "$WORK/meow-cfg.real" "$_realcfg"
 
+    # OpenWrt 上真正的最后一级：BusyBox nslookup（getent 没有、旧版 meow-cfg 也没
+    # 有 resolve 子命令）。两种输出格式都要认。
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: node-bb
+    type: ss
+    server: bb.example
+    port: 443
+BYP
+    cp "$RESOLVBIN/nslookup" "$WORK/nslookup.saved"
+    cat > "$RESOLVBIN/nslookup" <<'NS'
+#!/bin/sh
+echo "Server:		127.0.0.1"
+echo "Address:	127.0.0.1:53"
+echo ""
+echo "Name:	bb.example"
+echo "Address 1: 203.0.113.88"
+NS
+    chmod +x "$RESOLVBIN/nslookup"
+    cp "$_realcfg" "$WORK/meow-cfg.real"
+    printf '#!/bin/sh\nexit 1\n' > "$_realcfg"
+    if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: BusyBox nslookup 后备没生效：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -qx '203.0.113.88' ||
+        fail "pc-bypass: 没认出 BusyBox nslookup 的地址：$_out"
+    mv "$WORK/meow-cfg.real" "$_realcfg"
+    cp "$WORK/nslookup.saved" "$RESOLVBIN/nslookup"
+
     # provider 里的节点在远端，核对不到地址：同样拒绝装规则。
     cat > "$_plugin/data/config.yaml" <<'BYP'
 proxy-providers:
