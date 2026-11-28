@@ -8,12 +8,12 @@
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f6f7f9;
+    --bg: #f5f7fa;
     --panel: #ffffff;
-    --ink: #1d2430;
+    --ink: #1f2733;
     --muted: #697386;
-    --line: #e3e7ee;
-    --accent: #3d8fd1;
+    --line: #e5e9f0;
+    --accent: #2f6fed;
     --accent-ink: #ffffff;
     --warn: #9a6700;
     --warn-bg: #fff8e1;
@@ -24,6 +24,7 @@
     --confirm: #f0b429;
     --confirm-line: #c89200;
     --confirm-ink: #2c1d00;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 10px 30px -20px rgba(16, 24, 40, .3);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -32,8 +33,8 @@
       --ink: #e6eaf1;
       --muted: #9aa5b5;
       --line: #2a3342;
-      --accent: #3d8fd1;
-      --accent-ink: #ffffff;
+      --accent: #5b9bf8;
+      --accent-ink: #08111f;
       --warn: #f0c36a;
       --warn-bg: #2b2515;
       --bad: #ff8d84;
@@ -47,26 +48,33 @@
     margin: 0;
     background: var(--bg);
     color: var(--ink);
-    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 1100px; margin: 0 auto; padding: 28px 20px 48px; }
-  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
-  h1 { margin: 0; font-size: 24px; letter-spacing: .01em; }
-  .sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 56px; }
+  header { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
+  .brand { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+  .brand-icon { width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto; box-shadow: 0 8px 18px -10px rgba(47, 111, 237, .7); }
+  .brand > div { min-width: 0; }
+  h1 { margin: 0; font-size: 24px; line-height: 1.25; letter-spacing: -.01em; }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   .sub code { font-size: 12px; }
   .actions { display: flex; gap: 8px; align-items: center; }
   button {
     border: 1px solid var(--line);
     background: var(--panel);
     color: var(--ink);
-    border-radius: 8px;
-    padding: 7px 12px;
+    border-radius: 9px;
+    padding: 8px 13px;
     font: inherit;
+    font-size: 13px;
     cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease, color .15s ease;
   }
   button:hover:not(:disabled) { border-color: var(--accent); }
+  button:focus-visible { outline: 2px solid rgba(47, 111, 237, .4); outline-offset: 2px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 1px 2px rgba(47, 111, 237, .25); }
   /* The store's own upgrade needs a second click; that confirmation state is
      yellow so it cannot be mistaken for the ordinary blue action. */
   .cell-action button.confirm {
@@ -76,31 +84,39 @@
     font-weight: 600;
   }
   .cell-action button.confirm:hover:not(:disabled) { border-color: var(--confirm-ink); }
-  button.small { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+  button.small { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
   button.danger { color: var(--bad); }
   button.danger:hover:not(:disabled) { border-color: var(--bad); }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0 12px; }
-  .search { position: relative; flex: 1 1 320px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 14px; }
+  .search { position: relative; flex: 1 1 320px; min-width: 0; }
   .search input {
     width: 100%;
-    padding: 9px 12px 9px 34px;
+    height: 40px;
+    padding: 0 12px 0 36px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 10px;
     background: var(--panel);
     color: var(--ink);
     font: inherit;
   }
-  .search::before { content: "⌕"; position: absolute; left: 11px; top: 6px; color: var(--muted); font-size: 18px; }
+  .search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 111, 237, .12); }
+  .search::before { content: "⌕"; position: absolute; left: 12px; top: 50%; transform: translateY(-52%); color: var(--muted); font-size: 19px; pointer-events: none; }
+  /* Installing is what the page is for, so "已安装 / 未安装" is a first-class
+     filter next to search, not a buried option in a menu. */
+  .segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+  .segmented button { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 7px; font-size: 13px; }
+  .segmented button:hover:not(:disabled) { color: var(--ink); border: 0; }
+  .segmented button.active { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, .12); }
   label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); white-space: nowrap; }
   .notice { border-radius: 8px; padding: 9px 12px; margin: 10px 0; font-size: 13px; }
   .notice.warn { color: var(--warn); background: var(--warn-bg); }
   .notice.bad { color: var(--bad); background: var(--bad-bg); }
   .notice.ok { color: var(--ok); background: var(--ok-bg); }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; min-width: 720px; }
-  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-  th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: .03em; text-transform: uppercase; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; letter-spacing: .05em; background: color-mix(in srgb, var(--bg) 55%, var(--panel)); text-transform: uppercase; }
   tbody tr:last-child td { border-bottom: 0; }
   tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
   .name { font-weight: 650; }
@@ -178,7 +194,8 @@
     font-weight: 700; color: var(--accent); text-transform: uppercase;
   }
   .plugin-text { min-width: 0; }
-  .plugin-text .name { display: inline; }
+  .plugin-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .plugin-text .name { display: inline; font-size: 14px; }
   .plugin-summary {
     color: var(--muted); font-size: 12px; margin-top: 1px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch;
@@ -213,20 +230,70 @@
   .detail-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   .detail-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; font-size: 13px; }
   .detail-loading { color: var(--muted); font-size: 13px; padding: 10px 0; }
-  @media (max-width: 600px) {
-    main { padding: 20px 12px 36px; }
-    h1 { font-size: 21px; }
-    th, td { padding: 9px 10px; }
+  @media (max-width: 720px) {
+    main { padding: 18px 12px 30px; }
+    header { gap: 8px; flex-wrap: nowrap; }
+    .brand { gap: 10px; flex: 1 1 auto; }
+    .actions { flex: 0 0 auto; }
+    .brand-icon { width: 38px; height: 38px; border-radius: 10px; }
+    h1 { font-size: 22px; }
+    .sub { font-size: 12px; }
+    /* The refresh action is the only thing in the header tools; on a phone it
+       becomes a square icon button so the title keeps the full width. */
+    .actions button { width: 38px; height: 38px; padding: 0; font-size: 0; border-radius: 10px; }
+    .actions button::before { content: "↻"; display: block; font-size: 19px; line-height: 1; }
+    .toolbar { gap: 8px; margin: 14px 0 10px; }
+    .search { flex: 1 1 100%; }
+    .search input { height: 42px; font-size: 15px; }
+    .segmented { width: 100%; }
+    .segmented button { flex: 1 1 0; padding: 8px 6px; }
+    .panel { border-radius: 12px; }
+    /* One row is one card: the table's five columns do not fit a phone, and
+       the action column used to sit off-screen behind a horizontal scroll. */
+    .table-wrap { overflow: visible; }
+    table, thead, tbody, tr, td { display: block; width: auto; min-width: 0; }
+    thead { display: none; }
+    tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; padding: 14px 14px 16px; border-bottom: 1px solid var(--line); }
+    tbody tr:last-child { border-bottom: 0; }
+    tbody tr:hover { background: transparent; }
+    td { border: 0; padding: 0; }
+    td:first-child { grid-column: 1 / -1; }
+    td:nth-child(2) { grid-column: 1; grid-row: 2; display: flex; align-items: baseline; gap: 6px; }
+    td:nth-child(4) { grid-column: 2; grid-row: 2; display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; }
+    td:nth-child(3) { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 1px; overflow-wrap: anywhere; }
+    td::before { content: attr(data-label); color: var(--muted); font-size: 11px; letter-spacing: .02em; flex: 0 0 auto; }
+    td:first-child::before, td.cell-action::before { content: none; }
+    td:nth-child(3) .variant { margin-left: auto; }
+    td.cell-action { grid-column: 1 / -1; grid-row: 4; display: flex; gap: 8px; margin-top: 10px; white-space: normal; text-align: left; }
+    td.cell-action button { flex: 1 1 0; width: auto; padding: 10px 12px; font-size: 13px; border-radius: 9px; }
+    td.cell-action button + button { margin-left: 0; }
+    .plugin-head { gap: 11px; }
+    .plugin-icon { width: 40px; height: 40px; border-radius: 10px; }
+    .plugin-summary { max-width: none; white-space: normal; overflow: visible; }
+    .pager { padding: 10px 12px; }
+    .pager .info { font-size: 12px; }
+    .pager .buttons button { padding: 8px 12px; }
+    .modal { padding: 10px; }
+    .modal-card { border-radius: 14px; padding: 16px; }
+    .detail-card { width: 100%; height: calc(100vh - 20px); height: calc(100dvh - 20px); max-height: calc(100dvh - 20px); }
+    .detail-head .plugin-icon { width: 46px; height: 46px; }
+    .detail-close { width: 38px; height: 38px; font-size: 18px; }
+    .job { max-height: calc(100dvh - 24px); padding: 16px; }
+    .job-reopen { right: 12px; bottom: 12px; }
+    footer { margin-top: 14px; }
   }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div>
-      <h1>插件商店</h1>
-      <p class="sub">只显示当前设备可用的包 · 安装由 svcd 校验签名与平台</p>
-      <p class="sub">设备 <code id="target">读取中…</code> · 列表 <span id="source">…</span></p>
+    <div class="brand">
+      <img class="brand-icon" src="spk.svg" alt="" width="42" height="42">
+      <div>
+        <h1>插件商店</h1>
+        <p class="sub">只显示当前设备可用的包 · 安装由 svcd 校验签名与平台</p>
+        <p class="sub">设备 <code id="target">读取中…</code> · 列表 <span id="source">…</span></p>
+      </div>
     </div>
     <div class="actions">
       <button id="refresh" title="重新获取 docs/plugins.md">刷新列表</button>
@@ -238,6 +305,11 @@
   <div class="toolbar">
     <div class="search">
       <input id="query" type="search" placeholder="按插件名称搜索…" autocomplete="off" spellcheck="false" maxlength="100">
+    </div>
+    <div class="segmented" id="installed-filter" role="group" aria-label="按安装状态筛选">
+      <button type="button" class="active" data-filter="all" aria-pressed="true">全部</button>
+      <button type="button" data-filter="installed" aria-pressed="false">已安装</button>
+      <button type="button" data-filter="missing" aria-pressed="false">未安装</button>
     </div>
   </div>
 
@@ -347,6 +419,7 @@
   const rows = $('rows');
   const notice = $('notice');
   const queryInput = $('query');
+  const filterBar = $('installed-filter');
   const refreshButton = $('refresh');
   const prevButton = $('prev');
   const nextButton = $('next');
@@ -398,7 +471,7 @@
     error: '失败',
   };
 
-  const state = { page: 1, query: '', data: null, job: null, installed: new Map(), loading: false, pending: false, handoffJob: null, selfId: null };
+  const state = { page: 1, query: '', filter: 'all', data: null, job: null, installed: new Map(), loading: false, pending: false, handoffJob: null, selfId: null };
   // The variant (device id, '' for the portable build) the operator picked for
   // a row, per plugin. The installed variant wins over this once the host
   // reports one; this only remembers a deliberate switch.
@@ -548,6 +621,54 @@
     return installedRequest;
   }
 
+  /** The one place list arguments are built, so every page asks the same way. */
+  function listArgs(page) {
+    return {
+      page,
+      query: state.query,
+      scope: 'device',
+      platform: HOST.platform || undefined,
+      device: HOST.device || undefined,
+    };
+  }
+
+  /**
+   * The installed/not filter lives in the page, but pagination lives in the
+   * catalog tool. Filtering only the current page would make `total` and the
+   * pager lie, so a filtered view reads every page once and paginates the
+   * filtered rows here. The catalog is a local list, not a network request.
+   */
+  async function fullCatalog() {
+    const first = await call('list', listArgs(1));
+    const pages = Number(first.pages) || 1;
+    if (pages <= 1) return first;
+    const rest = await Promise.all(
+      Array.from({ length: pages - 1 }, (_, index) => call('list', listArgs(index + 2))),
+    );
+    return Object.assign({}, first, {
+      items: [first, ...rest].flatMap((page) => page.items || []),
+    });
+  }
+
+  function filterRows(items, installed, filter) {
+    if (filter === 'installed') return items.filter((row) => installed.has(row.name));
+    if (filter === 'missing') return items.filter((row) => !installed.has(row.name));
+    return items;
+  }
+
+  function pageSlice(items, page, pageSize) {
+    const size = pageSize > 0 ? pageSize : 20;
+    const pages = Math.max(1, Math.ceil(items.length / size));
+    const current = Math.min(Math.max(1, page), pages);
+    return {
+      items: items.slice((current - 1) * size, current * size),
+      page: current,
+      pages,
+      total: items.length,
+      page_size: size,
+    };
+  }
+
   async function load(options) {
     const quiet = options && options.quiet;
     const refreshInstalled = Boolean(options && options.refreshInstalled);
@@ -566,16 +687,22 @@
       rows.firstChild.appendChild(loading);
     }
     try {
-      const [data, installed] = await Promise.all([
-        call('list', {
-          page: state.page,
-          query: state.query,
-          scope: 'device',
-          platform: HOST.platform || undefined,
-          device: HOST.device || undefined,
-        }),
-        fetchInstalled(refreshInstalled),
-      ]);
+      let data;
+      let installed;
+      if (state.filter === 'all') {
+        [data, installed] = await Promise.all([
+          call('list', listArgs(state.page)),
+          fetchInstalled(refreshInstalled),
+        ]);
+      } else {
+        installed = await fetchInstalled(refreshInstalled);
+        if (installed) state.installed = installed;
+        const catalog = await fullCatalog();
+        data = Object.assign(
+          catalog,
+          pageSlice(filterRows(catalog.items, state.installed, state.filter), state.page, catalog.page_size),
+        );
+      }
       if (installed) state.installed = installed;
       state.data = data;
       if (data.self) state.selfId = data.self;
@@ -633,18 +760,29 @@
     }
 
     rows.replaceChildren();
+    const unit = state.filter === 'installed' ? '个已安装的包' : state.filter === 'missing' ? '个未安装的包' : '个包';
     if (!data.items || data.items.length === 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = 5;
       td.className = 'empty';
       const strong = document.createElement('strong');
-      strong.textContent = state.query ? '没有匹配的插件' : '当前设备没有可安装的包';
+      strong.textContent = state.query
+        ? '没有匹配的插件'
+        : state.filter === 'installed'
+          ? '还没有已安装的插件'
+          : state.filter === 'missing'
+            ? '没有未安装的插件'
+            : '当前设备没有可安装的包';
       td.appendChild(strong);
       const hint = document.createElement('div');
       hint.textContent = state.query
         ? '换个名称试试，或清空搜索框。'
-        : '设备平台：' + (data.target || '未知') + (data.device ? ' · ' + data.device : '') + '。目录里没有这个平台的包。';
+        : state.filter === 'installed'
+          ? '切到「全部」，从目录里挑一个装上。'
+          : state.filter === 'missing'
+            ? '这个设备可用的包都已经装上了。'
+            : '设备平台：' + (data.target || '未知') + (data.device ? ' · ' + data.device : '') + '。目录里没有这个平台的包。';
       td.appendChild(hint);
       tr.appendChild(td);
       rows.appendChild(tr);
@@ -653,9 +791,9 @@
     }
 
     if (data.total === 0) {
-      pageInfo.textContent = '共 0 个包';
+      pageInfo.textContent = '共 0 ' + unit;
     } else {
-      pageInfo.textContent = '第 ' + data.page + ' / ' + data.pages + ' 页 · 共 ' + data.total + ' 个包 · 每页 ' + data.page_size;
+      pageInfo.textContent = '第 ' + data.page + ' / ' + data.pages + ' 页 · 共 ' + data.total + ' ' + unit + ' · 每页 ' + data.page_size;
     }
     prevButton.disabled = data.page <= 1;
     nextButton.disabled = data.pages === 0 || data.page >= data.pages;
@@ -935,10 +1073,12 @@
 
     const versionCell = document.createElement('td');
     versionCell.className = 'mono';
+    versionCell.dataset.label = '版本';
     versionCell.textContent = entry.version;
 
     const platformCell = document.createElement('td');
     platformCell.className = 'mono muted';
+    platformCell.dataset.label = '平台';
     platformCell.textContent = entry.platform;
     if (variants.length > 1) {
       // The selector is the row's variant; switching it switches which package
@@ -967,6 +1107,7 @@
 
     const sizeCell = document.createElement('td');
     sizeCell.className = 'mono';
+    sizeCell.dataset.label = '大小';
     sizeCell.textContent = entry.size || fmtBytes(entry.size_bytes);
 
     const actionCell = document.createElement('td');
@@ -1696,6 +1837,22 @@
       state.page = 1;
       load({ quiet: true });
     }, 250);
+  });
+
+  // The segmented filter is a view of the same rows, not a second request:
+  // switching it goes back to page 1 and re-reads the installed set so a just
+  // finished install moves a row out of "未安装" without a manual refresh.
+  filterBar.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-filter]');
+    if (!button || button.dataset.filter === state.filter) return;
+    state.filter = button.dataset.filter;
+    state.page = 1;
+    for (const item of filterBar.querySelectorAll('[data-filter]')) {
+      const active = item === button;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-pressed', String(active));
+    }
+    load({ refreshInstalled: true });
   });
 
   prevButton.onclick = () => {
