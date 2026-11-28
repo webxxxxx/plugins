@@ -43,6 +43,21 @@ def catalog_row() -> dict[str, object]:
     }
 
 
+class IconPrune(unittest.TestCase):
+    def test_only_unreferenced_icons_under_the_prefix_are_removed(self) -> None:
+        icons = [{"key": "icons/demo-new.svg"}]
+        existing = [
+            "icons/demo-new.svg",
+            "icons/demo-old.svg",
+            "index.json",
+            "demo-1.0.0.spk",
+        ]
+        self.assertEqual(
+            mirror.stale_icon_keys(existing, icons),
+            ["icons/demo-old.svg"],
+        )
+
+
 class QiniuCatalogMerge(unittest.TestCase):
     def test_display_fields_are_extracted_by_release_identity(self) -> None:
         catalog = mirror.catalog_from_document({"packages": [catalog_row()]})

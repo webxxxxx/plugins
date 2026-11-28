@@ -234,6 +234,13 @@ def icon_for(
     if fmt == "svg" and not data.lstrip().startswith((b"<svg", b"<?xml")):
         print(f"warning: {plugin}: icon {source} is not an SVG; skipping", file=sys.stderr)
         return None
+    if fmt == "svg":
+        # Git normalises text files to LF on checkout/commit. Hashing the
+        # CRLF bytes a Windows checkout just read names the copy after bytes
+        # that will never be stored, and the next Linux run writes a second
+        # file for the same icon. Normalise before hashing *and* writing so the
+        # content-addressed name is the same on every platform.
+        data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     digest = hashlib.sha256(data).hexdigest()[:8]
     name = f"{plugin}-{digest}.{fmt}"
     icons_dir.mkdir(parents=True, exist_ok=True)
@@ -339,7 +346,40 @@ def enrich_rows(
             str(item.get("device") or ""),
         )
     )
+    prune_icons(icons_dir, enriched)
     return enriched
+
+
+def prune_icons(icons_dir: Path, rows: list[dict[str, object]]) -> list[str]:
+    """Delete catalog icons no row references.
+
+    Icons are content-addressed, so changing an icon writes a new file and
+    leaves the old one behind; without this every icon edit would keep both in
+    `docs/icons` (and the Qiniu mirror) forever. Only this directory is
+    touched, and only png/svg/webp files.
+    """
+    if not icons_dir.is_dir():
+        return []
+    keep = {
+        Path(str(row["icon"])).name
+        for row in rows
+        if isinstance(row.get("icon"), str)
+    }
+    removed: list[str] = []
+    for path in sorted(icons_dir.iterdir()):
+        if (
+            path.is_file()
+            and path.suffix.lower() in (".png", ".svg", ".webp")
+            and path.name not in keep
+        ):
+            path.unlink()
+            removed.append(path.name)
+    if removed:
+        print(
+            f"removed {len(removed)} unreferenced icon(s): {', '.join(removed)}",
+            file=sys.stderr,
+        )
+    return removed
 
 
 def build_document(rows: list[dict[str, object]], repo: str) -> dict[str, object]:

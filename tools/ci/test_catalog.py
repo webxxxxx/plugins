@@ -7,6 +7,7 @@ Run from `tools/ci`: `python3 -m unittest -q test_catalog`.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import tempfile
@@ -151,6 +152,46 @@ class CatalogEnrichment(unittest.TestCase):
         rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
         self.assertTrue(rows[0]["icon"].startswith("icons/demo-"), rows[0]["icon"])
         self.assertTrue(rows[0]["icon"].endswith(".svg"))
+
+    def test_an_svg_icon_is_hashed_after_lf_normalisation(self) -> None:
+        package = self.root / "plugins" / "demo" / "package"
+        (package / "payload" / "web").mkdir(parents=True)
+        source = b'<svg xmlns="http://www.w3.org/2000/svg">\r\n</svg>\r\n'
+        (package / "payload" / "web" / "icon.svg").write_bytes(source)
+        (package / "manifest.json").write_text(
+            json.dumps(manifest("1.0.0", {"icons": {"svg": "payload/web/icon.svg"}})),
+            encoding="utf-8",
+        )
+
+        rows = catalog.enrich_rows(
+            [row("demo", "1.0.0")], catalog.load_sources(self.root), {}, self.icons
+        )
+        normalised = source.replace(b"\r\n", b"\n")
+        expected = f"icons/demo-{hashlib.sha256(normalised).hexdigest()[:8]}.svg"
+        self.assertEqual(rows[0]["icon"], expected)
+        self.assertEqual((self.root / "docs" / expected).read_bytes(), normalised)
+
+        # A Windows checkout (CRLF) and a Linux checkout (LF) name the same
+        # file; the second run must not add a duplicate.
+        again = catalog.enrich_rows(
+            [row("demo", "1.0.0")], catalog.load_sources(self.root), {}, self.icons
+        )
+        self.assertEqual(again[0]["icon"], expected)
+        self.assertEqual(len(list(self.icons.iterdir())), 1)
+
+    def test_icons_no_row_references_are_pruned(self) -> None:
+        self.icons.mkdir(parents=True, exist_ok=True)
+        stale = self.icons / "demo-00000000.svg"
+        stale.write_bytes(b"<svg/>")
+        note = self.icons / "README.txt"
+        note.write_text("not an icon", encoding="utf-8")
+
+        rows = catalog.enrich_rows(
+            [row("demo", "1.0.0")], catalog.load_sources(self.root), {}, self.icons
+        )
+        self.assertFalse(stale.exists())
+        self.assertTrue(note.exists())
+        self.assertTrue((self.root / "docs" / rows[0]["icon"]).is_file())
 
     def test_author_allows_spaces_but_not_control_characters(self) -> None:
         self.assertEqual(

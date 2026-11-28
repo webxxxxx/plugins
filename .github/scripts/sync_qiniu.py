@@ -50,6 +50,7 @@ INDEX_KEY = "index.json"
 SUMS_KEY = "SHA256SUMS"
 KEY_FILES = ("signing.pub", "release-key.pub")
 HISTORY_PREFIX = "history/"
+ICONS_PREFIX = "icons/"
 # Never moved to history: they are not versions, they describe the root itself.
 ROOT_METADATA = {INDEX_KEY, SUMS_KEY, *KEY_FILES}
 
@@ -380,13 +381,28 @@ def collect_icons(directory: Path | None) -> list[dict]:
             continue
         uploads.append(
             {
-                "key": f"icons/{path.name}",
+                "key": f"{ICONS_PREFIX}{path.name}",
                 "path": path,
                 "version": "",
                 "size": path.stat().st_size,
             }
         )
     return uploads
+
+
+def stale_icon_keys(existing: list[str], icons: list[dict]) -> list[str]:
+    """Bucket icon keys the current catalog no longer references.
+
+    Icons are content-addressed, so an icon edit leaves the previous file
+    behind. Keeping only what `docs/icons` holds keeps the mirror's `icons/`
+    prefix in step with the catalog instead of accumulating one per edit.
+    """
+    keep = {str(icon.get("key") or "") for icon in icons}
+    return [
+        key
+        for key in existing
+        if key.startswith(ICONS_PREFIX) and key not in keep
+    ]
 
 
 def collect_uploads(directory: Path) -> list[dict]:
@@ -586,22 +602,28 @@ class Kodo:
         self.bucket = bucket
         self.manager = qiniu.BucketManager(self.auth)
 
-    def _page(self, marker: str | None) -> tuple[tuple[dict, bool], object]:
+    def _page(self, marker: str | None, prefix: str = "") -> tuple[tuple[dict, bool], object]:
         """One listing page as ((body, eof), info) — the shape with_retries wants."""
         ret, eof, info = self.manager.list(
-            self.bucket, prefix="", marker=marker, limit=1000, delimiter="/"
+            self.bucket, prefix=prefix, marker=marker, limit=1000, delimiter="/"
         )
         return (ret, eof), info
 
-    def list_root(self) -> list[dict]:
+    def list_prefix(self, prefix: str) -> list[dict]:
         items: list[dict] = []
         marker = None
         while True:
-            ret, eof = with_retries("list the bucket", lambda marker=marker: self._page(marker))
+            ret, eof = with_retries(
+                f"list {prefix or 'the bucket'}",
+                lambda marker=marker: self._page(marker, prefix),
+            )
             items.extend(ret.get("items") or [])
             marker = ret.get("marker")
             if eof or not marker:
                 return items
+
+    def list_root(self) -> list[dict]:
+        return self.list_prefix("")
 
     def move(self, source: str, target: str) -> None:
         # force=true makes a half-finished re-run land on the same key instead of
@@ -611,6 +633,9 @@ class Kodo:
             f"move {source} -> {target}",
             lambda: self.manager.move(self.bucket, source, self.bucket, target, force="true"),
         )
+
+    def delete(self, key: str) -> None:
+        with_retries(f"delete {key}", lambda: self.manager.delete(self.bucket, key))
 
     def upload(self, path: Path, key: str) -> None:
         # `detectMime: -1` is the only value that keeps our Content-Type
@@ -714,7 +739,8 @@ def main(argv: list[str] | None = None) -> int:
     if not uploads:
         raise SystemExit(f"no artifacts found in {directory}")
     # Icons are not package versions: they go under icons/, never into history.
-    uploads.extend(collect_icons(args.icons))
+    icon_uploads = collect_icons(args.icons)
+    uploads.extend(icon_uploads)
     for upload in uploads:
         upload["sha256"] = sha256_of(upload["path"])
     catalog = load_catalog(args.catalog)
@@ -796,6 +822,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  uploaded {upload['key']}")
     for source, target in moves:
         kodo.move(source, target)
+
+    # A changed icon is a new content-addressed file; the old one is no longer
+    # referenced by the catalog. Prune those keys after the new icons landed so
+    # a failed upload can never leave the index pointing at a deleted file.
+    if args.icons is not None:
+        existing_icons = [
+            str(item.get("key") or "") for item in kodo.list_prefix(ICONS_PREFIX)
+        ]
+        for key in stale_icon_keys(existing_icons, icon_uploads):
+            kodo.delete(key)
+            print(f"  removed stale icon {key}")
 
     with tempfile.TemporaryDirectory(prefix="qiniu-") as scratch:
         staged = Path(scratch)
