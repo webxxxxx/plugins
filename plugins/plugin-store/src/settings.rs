@@ -193,15 +193,17 @@ impl Settings {
 }
 
 impl Settings {
-    /// The Gitee URL for a display link, when the Gitee source is selected.
+    /// The Gitee URL for a display link, when the catalog is not read from GitHub.
     ///
     /// The catalog is generated for GitHub, so its `detailUrl` and homepage
     /// point at `raw.githubusercontent.com` / `github.com`. On a network where
     /// GitHub is blocked those links are dead even though the same repository
-    /// exists on Gitee. Only the known official repository is rewritten; a
+    /// exists on Gitee. The Gitee source reads the catalog from Gitee; the Qiniu
+    /// mirror only carries the list and the package bytes, so its rows still
+    /// point at GitHub. Both rewrite the known official repository here; a
     /// third-party URL is left exactly as the catalog declared it.
     pub fn display_url(&self, url: &str) -> String {
-        if self.catalog_source != CatalogSource::Gitee {
+        if self.catalog_source == CatalogSource::Github {
             return url.to_string();
         }
         let base = self.gitee_base.trim_end_matches('/');
@@ -420,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn gitee_display_urls_follow_the_selected_catalog_source() {
+    fn display_urls_follow_the_selected_catalog_source() {
         let gitee = Settings {
             catalog_source: CatalogSource::Gitee,
             ..Settings::default()
@@ -439,6 +441,26 @@ mod tests {
         );
         assert_eq!(
             gitee.display_url("https://example.com/demo/README.md"),
+            "https://example.com/demo/README.md"
+        );
+
+        // The Qiniu mirror carries the list and package bytes, not the source
+        // tree or the README, so display links still need the Gitee mirror.
+        let qiniu = Settings {
+            catalog_source: CatalogSource::Qiniu,
+            qiniu_base: Some("https://dl.example.com".into()),
+            ..Settings::default()
+        };
+        assert_eq!(
+            qiniu.display_url("https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/plugin-store/README.md"),
+            "https://gitee.com/webxxxxx/plugins/raw/main/plugins/plugin-store/README.md"
+        );
+        assert_eq!(
+            qiniu.display_url("https://github.com/webxxxxx/plugins/tree/main/plugins/plugin-store"),
+            "https://gitee.com/webxxxxx/plugins/tree/main/plugins/plugin-store"
+        );
+        assert_eq!(
+            qiniu.display_url("https://example.com/demo/README.md"),
             "https://example.com/demo/README.md"
         );
 

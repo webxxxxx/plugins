@@ -126,7 +126,9 @@ plugin editconfig plugin-store --reset           # 回到模板
 
 - `catalog_source`：`github`、`gitee` 或 `qiniu`，决定先问哪一份列表，默认 `github`。另一个来源不会消失，
   只排在后面兜底。`gitee` 读 Gitee 镜像里的 `docs/plugins.json`，并把目录里的 GitHub 详情/主页/
-  作者链接改写成 Gitee 地址——网络里 GitHub 全不通时，列表和详情都还能用。
+  作者链接改写成 Gitee 地址——网络里 GitHub 全不通时，列表和详情都还能用。`qiniu` 同样改写这些
+  显示链接：七牛只放列表（`index.json`）和包，不放源码树与 README，所以列表/下载走七牛，
+  详情/主页/作者仍指向 Gitee。
 - `gitee_base`：Gitee 仓库地址，默认 `https://gitee.com/webxxxxx/plugins`；必须是
   `https://gitee.com/<owner>/<repo>`（只写账号页不够，后面要拼 `/raw/main/...`）。
   **包下载地址仍取目录里的 `url` 字段**；当前 Gitee 镜像只同步代码和 `docs/`，没有 release
