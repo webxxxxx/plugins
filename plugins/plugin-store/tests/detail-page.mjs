@@ -1,6 +1,7 @@
-// The detail URL is a page, not a modal: `?plugin=<id>` hides the store shell,
-// the list navigates to that URL, and the close controls go back to the list.
-// These checks read the page source (same style as detail-links.mjs).
+// The detail is the store's modal. `?plugin=<id>` opens that modal after the
+// catalog load (the console's version link), and an install started from such a
+// deep link closes the console window once it lands. Both entries reuse the
+// list's install/upgrade flow; there is no separate detail page.
 //
 //   node plugins/plugin-store/tests/detail-page.mjs
 import { readFileSync } from 'node:fs';
@@ -22,43 +23,32 @@ function check(name, condition, detail) {
 }
 
 check(
-  'the plugin query parameter switches the page',
-  body.includes("const PAGE_PLUGIN = new URLSearchParams(location.search).get('plugin');") &&
-    body.includes("if (PAGE_PLUGIN) document.body.classList.add('detail-page');"),
-);
-check(
-  'closing the page form: embedded closes the console window, otherwise back to the list',
-  body.includes('if (EMBEDDED) {') &&
-    body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
-    body.includes("location.href = 'index.html';"),
-);
-check(
-  'the store list opens the detail modal in place, without navigating',
-  body.includes('nameCell.onclick = () => openDetail(row, entry);') &&
-    body.includes('detailButton.onclick = () => openDetail(row, entry);') &&
-    !body.includes('detailHref('),
-);
-check(
-  'a missing plugin falls back to the list',
-  body.includes("document.body.classList.remove('detail-page');") &&
+  'the deep link opens the detail modal after the catalog load',
+  body.includes("const wanted = new URLSearchParams(location.search).get('plugin');") &&
+    body.includes('openDetail(row, pickVariant(row, [installedDevice, HOST.device, \'\']));') &&
     body.includes("showNotice('商店目录里没有 ' + wanted, 'warn');"),
 );
 check(
-  'a finished install in the console view closes the window back to the console',
+  'the list still opens the modal in place',
+  body.includes('nameCell.onclick = () => openDetail(row, entry);') &&
+    body.includes('detailButton.onclick = () => openDetail(row, entry);'),
+);
+check(
+  'there is no separate page form left',
+  !body.includes('document.body.classList.add(\'detail-page\')') &&
+    !page.includes('body.detail-page header') &&
+    !body.includes('closeDetailPage'),
+);
+check(
+  'a finished install from the console closes that window',
   body.includes('function finishInstall()') &&
-    body.includes('if (!PAGE_PLUGIN || !EMBEDDED) return;') &&
+    body.includes('if (!DEEP_LINK) return;') &&
     body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
     body.includes('finishInstall();'),
 );
 check(
-  'the page hides the store shell',
-  page.includes('body.detail-page header,') &&
-    page.includes('body.detail-page section.panel,') &&
-    page.includes('body.detail-page #detailmodal { position: static'),
-);
-check(
-  'the install bar is pinned to the bottom',
-  page.includes('body.detail-page .detail-card .modal-actions { position: fixed;'),
+  'the close only fires for a deep link inside a window',
+  body.includes('if (!window.parent || window.parent === window) return;'),
 );
 check(
   'Markdown tables get a scroll wrapper and a table style',

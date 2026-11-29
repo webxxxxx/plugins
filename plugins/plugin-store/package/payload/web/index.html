@@ -242,44 +242,6 @@
   .markdown-table tbody tr:nth-child(even) td { background: #fbfcfe; }
   .markdown-table code { background: var(--bg); border-radius: 4px; padding: 0 3px; }
 
-  /* `?plugin=<id>` is a page, not a modal (#36): the store's list shell goes
-     away, the same detail card becomes the page, and the close controls turn
-     into the way back. */
-  body.detail-page header,
-  body.detail-page .toolbar,
-  body.detail-page #notice,
-  body.detail-page section.panel,
-  body.detail-page footer { display: none; }
-  body.detail-page #detailmodal { position: static; inset: auto; display: block; padding: 20px 16px 40px; background: none; backdrop-filter: none; }
-  body.detail-page .detail-card { width: min(980px, 100%); height: auto; max-height: none; margin: 0 auto; padding: 26px 32px 88px; }
-  /* Embedded in the console window: that window owns the chrome, so the page
-     paints no card, no icon/title and no × of its own. */
-  body.detail-page.embedded { background: var(--panel); }
-  body.detail-page.embedded #detailmodal { padding: 0; }
-  body.detail-page.embedded .detail-card { width: 100%; max-width: none; margin: 0; padding: 20px 24px 84px; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-  body.detail-page.embedded .detail-head { padding-bottom: 12px; }
-  body.detail-page.embedded .detail-head .plugin-icon,
-  body.detail-page.embedded #detailtitle,
-  body.detail-page.embedded .detail-sub { display: none; }
-  body.detail-page.embedded .detail-head-links { margin-top: 0; }
-  body.detail-page.embedded .detail-close { display: none; }
-  body.detail-page.embedded .detail-card .modal-actions { padding: 12px 24px; }
-
-  body.detail-page .detail-scroll { overflow: visible; }
-  body.detail-page .detail-head { align-items: flex-start; padding-bottom: 18px; }
-  body.detail-page .detail-head .plugin-icon { width: 64px; height: 64px; border-radius: 14px; font-size: 26px; }
-  body.detail-page #detailtitle { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
-  body.detail-page .detail-sub { font-size: 12.5px; margin-top: 4px; }
-  body.detail-page .detail-head-links { margin-top: 8px; font-size: 12.5px; gap: 14px; }
-  body.detail-page .detail-meta { flex-direction: row; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-  body.detail-page .detail-fact { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fafbfd; font-size: 12.5px; }
-  body.detail-page .detail-fact .label { min-width: 0; }
-  body.detail-page .detail-summary { margin-top: 16px; font-size: 13.5px; }
-  body.detail-page .detail-body { margin-top: 18px; padding-top: 16px; font-size: 14px; line-height: 1.85; }
-  body.detail-page .detail-body h2 { margin-top: 26px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 19px; }
-  body.detail-page .detail-close { width: 32px; height: 32px; padding: 0; font-size: 18px; line-height: 1; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); margin-left: auto; align-self: flex-start; }
-  body.detail-page .detail-close:hover { background: #fdf1f1; border-color: #f0c9c9; color: var(--bad); }
-  body.detail-page .detail-card .modal-actions { position: fixed; inset: auto 0 0 0; margin: 0; padding: 12px max(24px, calc((100% - 980px) / 2 + 32px)); background: rgba(255, 255, 255, 0.97); border-top: 1px solid var(--line); backdrop-filter: blur(6px); justify-content: flex-end; z-index: 5; }
   @media (max-width: 720px) {
     main { padding: 18px 12px 30px; }
     header { gap: 8px; flex-wrap: nowrap; }
@@ -329,12 +291,6 @@
     .detail-card { width: 100%; height: calc(100vh - 20px); height: calc(100dvh - 20px); max-height: calc(100dvh - 20px); }
     .detail-head .plugin-icon { width: 46px; height: 46px; }
     .detail-close { width: 38px; height: 38px; font-size: 18px; }
-    body.detail-page #detailmodal { padding: 12px 10px 32px; }
-    body.detail-page .detail-card { width: 100%; height: auto; max-height: none; padding: 18px 16px 76px; }
-    body.detail-page .detail-head .plugin-icon { width: 52px; height: 52px; }
-    body.detail-page #detailtitle { font-size: 19px; }
-    body.detail-page .detail-close { width: 34px; height: 34px; padding: 0; font-size: 18px; }
-    body.detail-page .detail-card .modal-actions { padding: 10px 14px; }
     .job { max-height: calc(100dvh - 24px); padding: 16px; }
     .job-reopen { right: 12px; bottom: 12px; }
     footer { margin-top: 14px; }
@@ -513,22 +469,15 @@
   const detailInstall = $('detailinstall');
   const detailClose = $('detailclose');
   const detailClose2 = $('detailclose2');
-  // `?plugin=<name>` is the detail *page*: the same card laid out as a page
-  // instead of a modal, so the console's version link and the store's own rows
-  // share one URL and the browser's back button works (#36).
-  const PAGE_PLUGIN = new URLSearchParams(location.search).get('plugin');
-  // The console passes `embed=1` when it opens this page in its own window: the
-  // window already draws the icon, the title and the ×, so the page drops its
-  // frame and supplies only the content (#36).
-  const EMBEDDED = new URLSearchParams(location.search).get('embed') === '1';
-  if (PAGE_PLUGIN) document.body.classList.add('detail-page');
-  if (PAGE_PLUGIN && EMBEDDED) document.body.classList.add('embedded');
+  // The console opens a row's version with `?plugin=<name>`; the catalog load
+  // then opens that plugin's detail modal, which reuses the list's install and
+  // upgrade flow. A finished install closes that window so the console list
+  // (now with the new version) is visible again (#377).
+  const DEEP_LINK = new URLSearchParams(location.search).has('plugin');
 
-  // The version click came from the console. Install/upgrade still runs the
-  // normal store flow; only the ending differs: once the package landed, close
-  // that window so the console list shows the new version.
   function finishInstall() {
-    if (!PAGE_PLUGIN || !EMBEDDED) return;
+    if (!DEEP_LINK) return;
+    if (!window.parent || window.parent === window) return;
     window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin);
   }
 
@@ -810,15 +759,13 @@
 
   async function openLinkedDetail() {
     if (linkedOpened) return;
-    const wanted = PAGE_PLUGIN;
+    const wanted = new URLSearchParams(location.search).get('plugin');
     if (!wanted) return;
     linkedOpened = true;
     try {
       const catalog = await fullCatalog();
       const row = (catalog.items || []).find((candidate) => candidate.name === wanted);
       if (!row) {
-        // Keep the list usable instead of a blank page.
-        document.body.classList.remove('detail-page');
         showNotice('商店目录里没有 ' + wanted, 'warn');
         return;
       }
@@ -1001,23 +948,7 @@
   // window its × is hidden and a finished install closes that window; in the
   // store's own window (a bare link, no `embed`) the × just goes back to the
   // list, and a top-level tab tries to close itself.
-  function closeDetailPage() {
-    if (EMBEDDED) {
-      window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin);
-      return;
-    }
-    if (window.parent && window.parent !== window) {
-      location.href = 'index.html';
-      return;
-    }
-    window.close();
-  }
-
   function closeDetail() {
-    if (PAGE_PLUGIN) {
-      closeDetailPage();
-      return;
-    }
     detailRequest += 1;
     detailRow = null;
     detailEntry = null;
@@ -1034,13 +965,6 @@
     const request = detailRequest;
     detailModal.classList.remove('hidden');
     detailScroll.scrollTop = 0;
-
-    if (PAGE_PLUGIN) {
-      detailClose.textContent = '×';
-      detailClose.title = '关闭';
-      detailClose.setAttribute('aria-label', '关闭');
-      detailClose2.hidden = true;
-    }
 
     detailTitle.textContent = entry.display_name || row.name;
     const facts = [entry.name, entry.version, entry.platform];
