@@ -44,6 +44,13 @@ check(
     body.includes("showNotice('商店目录里没有 ' + wanted, 'warn');"),
 );
 check(
+  'a finished install in the console view closes the window back to the console',
+  body.includes('function finishInstall()') &&
+    body.includes('if (!PAGE_PLUGIN || !EMBEDDED) return;') &&
+    body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
+    body.includes('finishInstall();'),
+);
+check(
   'the page hides the store shell',
   page.includes('body.detail-page header,') &&
     page.includes('body.detail-page section.panel,') &&

@@ -252,6 +252,19 @@
   body.detail-page footer { display: none; }
   body.detail-page #detailmodal { position: static; inset: auto; display: block; padding: 20px 16px 40px; background: none; backdrop-filter: none; }
   body.detail-page .detail-card { width: min(980px, 100%); height: auto; max-height: none; margin: 0 auto; padding: 26px 32px 88px; }
+  /* Embedded in the console window: that window owns the chrome, so the page
+     paints no card, no icon/title and no × of its own. */
+  body.detail-page.embedded { background: var(--panel); }
+  body.detail-page.embedded #detailmodal { padding: 0; }
+  body.detail-page.embedded .detail-card { width: 100%; max-width: none; margin: 0; padding: 20px 24px 84px; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+  body.detail-page.embedded .detail-head { padding-bottom: 12px; }
+  body.detail-page.embedded .detail-head .plugin-icon,
+  body.detail-page.embedded #detailtitle,
+  body.detail-page.embedded .detail-sub { display: none; }
+  body.detail-page.embedded .detail-head-links { margin-top: 0; }
+  body.detail-page.embedded .detail-close { display: none; }
+  body.detail-page.embedded .detail-card .modal-actions { padding: 12px 24px; }
+
   body.detail-page .detail-scroll { overflow: visible; }
   body.detail-page .detail-head { align-items: flex-start; padding-bottom: 18px; }
   body.detail-page .detail-head .plugin-icon { width: 64px; height: 64px; border-radius: 14px; font-size: 26px; }
@@ -504,7 +517,20 @@
   // instead of a modal, so the console's version link and the store's own rows
   // share one URL and the browser's back button works (#36).
   const PAGE_PLUGIN = new URLSearchParams(location.search).get('plugin');
+  // The console passes `embed=1` when it opens this page in its own window: the
+  // window already draws the icon, the title and the ×, so the page drops its
+  // frame and supplies only the content (#36).
+  const EMBEDDED = new URLSearchParams(location.search).get('embed') === '1';
   if (PAGE_PLUGIN) document.body.classList.add('detail-page');
+  if (PAGE_PLUGIN && EMBEDDED) document.body.classList.add('embedded');
+
+  // The version click came from the console. Install/upgrade still runs the
+  // normal store flow; only the ending differs: once the package landed, close
+  // that window so the console list shows the new version.
+  function finishInstall() {
+    if (!PAGE_PLUGIN || !EMBEDDED) return;
+    window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin);
+  }
 
   const SOURCE = { network: '在线', cache: '本地缓存', snapshot: '内置快照' };
   // Filled from GET /api/v1/compat, the same facts the management page and
@@ -1859,6 +1885,7 @@
         message: '已安装并启动 ' + installed.id + ' ' + installed.version,
       });
       showNotice('已安装 ' + installed.id + ' ' + installed.version, 'ok');
+      finishInstall();
       await load({ quiet: true });
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
@@ -1879,6 +1906,7 @@
           });
         } catch (_) {}
         showNotice('已安装 ' + landed.id + ' ' + landed.version, 'ok');
+        finishInstall();
         await load({ quiet: true });
         return;
       }
