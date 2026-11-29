@@ -165,6 +165,13 @@ jobs:
         shell: bash
         run: ( cd tools/ci && python3 -m unittest -q test_units test_catalog test_qiniu_catalog )
 
+      # 全量发布要给每个插件都升一版：只升 plugin-tools 时，插件会拿旧版本号重发一遍，
+      # 商店按版本号认不出新构建。
+      - name: 发布版本计划（tools/tag.py）
+        if: runner.os == 'Linux'
+        shell: bash
+        run: ( cd tools/ci && python3 -m unittest -q test_tag )
+
       # `.plugin.json` is the project's own identity record (it drives the
       # release matrix and the per-plugin workflow); it has to name the same
       # plugin the manifest does.

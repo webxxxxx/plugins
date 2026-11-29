@@ -154,12 +154,13 @@ schema 管的是"哪些字段能安全编辑"（类型、必填、枚举、范�
 改版本、提交、打 tag、推送交给 [tools/tag.py](tools/tag.py)：
 
 ```bash
-python tools/tag.py all patch             # 全量发布：plugin-tools 0.2.1 -> 0.2.2，tag v0.2.2
+python tools/tag.py all patch             # 全量发布：plugin-tools 0.2.10 -> 0.2.11，每个插件各升一版，tag v0.2.11
 python tools/tag.py plugin-store patch    # 单插件发布：0.1.17 -> 0.1.18，tag plugin-store-v0.1.18
 python tools/tag.py sshd 1.0.1 --dry-run  # 指定版本，只打印会改哪些文件
 ```
 
-- `all` 改 `tools/cli/Cargo.toml` 和它的 `Cargo.lock`；单个插件改 `plugins/<name>/package/manifest.json`，Rust 插件连 `Cargo.toml`、`Cargo.lock` 一起改。两处必须同步，否则 CI 的 `cargo --locked` 会在第一步就拒绝构建。
+- `all` 改 `tools/cli/Cargo.toml` 和它的 `Cargo.lock`，并给 `plugins/` 下每个插件各升一版：bump 词相同，版本各按自己的版本线走（`meow 1.3.24 -> 1.3.25`、`ddns 0.1.12 -> 0.1.13`）。单个插件只改它自己：`plugins/<name>/package/manifest.json`，Rust 插件连 `Cargo.toml`、`Cargo.lock` 一起改。两处必须同步，否则 CI 的 `cargo --locked` 会在第一步就拒绝构建。
+- 全量发布连插件一起升，是因为商店和 catalog 靠包的版本号认"新构建"：只升 `plugin-tools` 时插件会拿旧版本号重发一遍，装了包的人看不出任何变化。也正因为每个插件版本线不同，`all` 只收 `major|minor|patch`，不收具体版本号；要给某个插件钉版本就单独发它。
 - 版本号带 `-rc1` 时只有 tag 带后缀，manifest 里写 `1.0.1`（workflow 拿 `-` 之前的部分去比 manifest）。
 - 动手之前会检查：在 `main` 上、没有未提交改动、tag 没被用过；改完先跑一遍 `cargo metadata --locked`，和 CI 的同一步对齐。
 - `--no-push` 只在本地产提交和 tag，`--no-verify` 跳过 cargo 校验。

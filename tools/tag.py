@@ -3,14 +3,19 @@
 
 用法::
 
-    python tools/tag.py all patch            # 全量发布：plugin-tools 0.2.1 -> 0.2.2，tag v0.2.2
+    python tools/tag.py all patch            # 全量发布：plugin-tools 和每个插件各升一版，tag v0.2.11
     python tools/tag.py plugin-store 0.1.18  # 单插件发布：tag plugin-store-v0.1.18
     python tools/tag.py sshd minor --dry-run # 只看会改什么，不落盘
 
 两个 tag 形态对应 `.github/workflows/release.yml` 的两种发布：
 
-- `all`  → `v<version>`，构建 `plugin-tools` + 全部插件，版本取自 `tools/cli/Cargo.toml`；
+- `all`  → `v<version>`，构建 `plugin-tools` + 全部插件，tag 版本取自 `tools/cli/Cargo.toml`；
 - 插件名 → `<plugin>-v<version>`，只构建该插件，版本取自 `plugins/<plugin>/package/manifest.json`。
+
+全量发布会把 `plugin-tools` 和 `plugins/` 下每个插件**各升一版**：商店靠包的版本号认
+"新构建"，只升 `plugin-tools` 时插件会拿旧版本号重发一遍，商店和 catalog 都看不出变化。
+每个插件各有自己的版本线，所以 `all` 只收 `major|minor|patch`；要给某个插件钉一个具体
+版本，就单独发它。
 
 脚本会把该同步的地方一次改完：Rust 插件的 `Cargo.toml` 和 `Cargo.lock` 一起改。
 只改 `Cargo.toml` 不改 lock 时，CI 的 `cargo --locked` 会在第一步就报
@@ -244,50 +249,49 @@ def next_version(current: str, spec: str) -> str:
 
 
 @dataclass
-class Target:
-    name: str          # "all" 或插件名
-    tag: str
+class Component:
+    """一次发布里的一条版本线：plugin-tools 一条，每个插件各一条。"""
+
+    name: str
+    current: str          # 改之前的版本
+    version: str          # 写进文件的版本（不带 -rc 后缀）
+    edits: list[tuple[Path, str, str]]  # (文件, 怎么改, lock 里的包名)
     files: list[Path]  # 会改、会提交的版本文件
     crates: list[Path]  # 需要 `cargo metadata --locked` 验一遍的 crate 目录
     untracked: list[str]  # 改了但不提交的（本地生成的 lock）
 
 
-def plan(target: str, spec: str) -> tuple[Target, str, str, list[tuple[Path, str, str]]]:
-    if target == "all":
-        crate = ROOT / "tools" / "cli"
-        if not (crate / "Cargo.toml").is_file():
-            raise Fail("tools/cli/Cargo.toml 不存在")
-        current = cargo_version(crate / "Cargo.toml")
-        version = next_version(current, spec)
-        edits = [
-            (crate / "Cargo.toml", "cargo", ""),
-            (crate / "Cargo.lock", "lock", "plugin-tools"),
-        ]
-        name = "plugin-tools"
-        tag = f"v{version}"
-        crates = [crate]
-    else:
-        directory = ROOT / "plugins" / target
-        if not (directory / ".plugin.json").is_file():
-            raise Fail(f"没有 plugins/{target}/.plugin.json，插件名写错了？")
-        manifest = directory / "package" / "manifest.json"
-        if not manifest.is_file():
-            raise Fail(f"plugins/{target}/package/manifest.json 不存在")
-        current = json_version(manifest)
-        version = next_version(current, spec)
-        name = target
-        tag = f"{target}-v{version}"
-        crates = [directory] if (directory / "Cargo.toml").is_file() else []
-        edits = [
-            (manifest, "json", target),
-            (directory / "Cargo.toml", "cargo", ""),
-            (directory / "Cargo.lock", "lock", target),
-        ]
+@dataclass
+class Target:
+    name: str          # "all" 或插件名
+    tag: str
+    message: str       # 提交标题里 `chore(release): ` 后面那半截
+    components: list[Component]
 
+    @property
+    def files(self) -> list[Path]:
+        return [path for component in self.components for path in component.files]
+
+    @property
+    def crates(self) -> list[Path]:
+        return [crate for component in self.components for crate in component.crates]
+
+    @property
+    def untracked(self) -> list[str]:
+        return [entry for component in self.components for entry in component.untracked]
+
+
+def component(
+    name: str,
+    current: str,
+    version: str,
+    edits: list[tuple[Path, str, str]],
+    crates: list[Path],
+) -> Component:
     # manifest 里写的是不带 `-` 的部分，tag 里才有。
     base = version.split("-", 1)[0]
     if core(base) < core(current):
-        raise Fail(f"{base} 比当前版本 {current} 还小")
+        raise Fail(f"{name}：{base} 比当前版本 {current} 还小")
     # 脚本插件只有 manifest，Rust 插件才有 Cargo.toml / Cargo.lock。
     # 有的插件不把 Cargo.lock 进版本库（CI 自己生成），本地存在就一起改，
     # 但不往提交里塞。
@@ -299,13 +303,86 @@ def plan(target: str, spec: str) -> tuple[Target, str, str, list[tuple[Path, str
         if entry[0] not in files
     ]
     if not files:
-        raise Fail("没有可提交的版本文件，检查一下仓库状态")
+        raise Fail(f"{name} 没有可提交的版本文件，检查一下仓库状态")
+    return Component(
+        name=name,
+        current=current,
+        version=base,
+        edits=edits,
+        files=files,
+        crates=crates,
+        untracked=untracked,
+    )
 
-    return (
-        Target(name=name, tag=tag, files=files, crates=crates, untracked=untracked),
-        version,
-        base,
-        edits,
+
+def plugin_component(directory: Path, spec: str) -> Component:
+    manifest = directory / "package" / "manifest.json"
+    if not manifest.is_file():
+        raise Fail(f"plugins/{directory.name}/package/manifest.json 不存在")
+    current = json_version(manifest)
+    return component(
+        name=directory.name,
+        current=current,
+        version=next_version(current, spec),
+        edits=[
+            (manifest, "json", directory.name),
+            (directory / "Cargo.toml", "cargo", ""),
+            (directory / "Cargo.lock", "lock", directory.name),
+        ],
+        crates=[directory] if (directory / "Cargo.toml").is_file() else [],
+    )
+
+
+def plugin_dirs() -> list[Path]:
+    """发布范围 = 带 `.plugin.json` 的插件目录，和 `tools/ci/matrix.py` 一个口径。"""
+    return sorted(
+        path
+        for path in (ROOT / "plugins").iterdir()
+        if (path / ".plugin.json").is_file()
+    )
+
+
+def plan(target: str, spec: str) -> Target:
+    if target == "all":
+        crate = ROOT / "tools" / "cli"
+        if not (crate / "Cargo.toml").is_file():
+            raise Fail("tools/cli/Cargo.toml 不存在")
+        if not BUMP_RE.match(spec):
+            raise Fail(
+                "all 只收 major/minor/patch：每个插件各有自己的版本线，"
+                "统一指定一个版本号说不通；要给某个插件钉一个版本就单独发它"
+                "（python tools/tag.py <插件> <x.y.z>）"
+            )
+        current = cargo_version(crate / "Cargo.toml")
+        tools = component(
+            name="plugin-tools",
+            current=current,
+            version=next_version(current, spec),
+            edits=[
+                (crate / "Cargo.toml", "cargo", ""),
+                (crate / "Cargo.lock", "lock", "plugin-tools"),
+            ],
+            crates=[crate],
+        )
+        # 全量发布要每个插件都升一版：商店按包的版本号认"新构建"，只升 plugin-tools
+        # 时插件会拿旧版本号重发一遍，商店和 catalog 都看不出变化。
+        plugins = [plugin_component(directory, spec) for directory in plugin_dirs()]
+        return Target(
+            name="all",
+            tag=f"v{tools.version}",
+            message=f"plugin-tools v{tools.version} + {len(plugins)} 个插件",
+            components=[tools, *plugins],
+        )
+
+    directory = ROOT / "plugins" / target
+    if not (directory / ".plugin.json").is_file():
+        raise Fail(f"没有 plugins/{target}/.plugin.json，插件名写错了？")
+    only = plugin_component(directory, spec)
+    return Target(
+        name=target,
+        tag=f"{target}-v{only.version}",
+        message=f"{target} v{only.version}",
+        components=[only],
     )
 
 
@@ -411,14 +488,14 @@ def verify_crates(crates: list[Path]) -> None:
             )
 
 
-def commit(target: Target, version: str, branch: str, push: bool) -> None:
+def commit(target: Target, branch: str, push: bool) -> None:
     paths = [path.relative_to(ROOT).as_posix() for path in target.files]
     git("add", "--", *paths)
     staged = git("diff", "--cached", "--name-only")
     if not staged:
         print("  版本号没变，跳过一次空提交")
     else:
-        git("commit", "-m", f"chore(release): {target.name} v{version}")
+        git("commit", "-m", f"chore(release): {target.message}")
         print(f"  提交：{git('log', '-1', '--oneline')}")
     if not push:
         return
@@ -468,15 +545,16 @@ def main(argv: list[str]) -> int:
         return 0 if flags & {"-h", "--help"} else 2
 
     target_name, spec = args
-    target, _version, base, edits = plan(target_name, spec)
+    target = plan(target_name, spec)
 
-    # 版本号里的 -rc1 只进 tag，写进文件的是 base。
-    current = read_edit(*edits[0])
-    print(f"目标：{target.name}  {current} -> {base}  tag {target.tag}")
+    print(f"目标：{target.name}  tag {target.tag}")
+    for item in target.components:
+        print(f"  {item.name}：{item.current} -> {item.version}")
+        for path, kind, package in item.edits:
+            before = read_edit(path, kind, package)
+            print(f"    {path.relative_to(ROOT).as_posix()}：{before} -> {item.version}")
     if target.untracked:
         print(f"  （只改不提交，本地生成的文件：{', '.join(target.untracked)}）")
-    for path, kind, package in edits:
-        print(f"  {path.relative_to(ROOT).as_posix()}：{read_edit(path, kind, package)} -> {base}")
 
     if dry_run:
         print("\n--dry-run：没有写文件、没有提交、没有打 tag")
@@ -486,14 +564,15 @@ def main(argv: list[str]) -> int:
     sync_with_remote(branch)
     check_tag_free(target.tag)
 
-    for path, kind, package in edits:
-        write_edit(path, kind, package, base)
+    for item in target.components:
+        for path, kind, package in item.edits:
+            write_edit(path, kind, package, item.version)
     if not no_verify:
         verify_crates(target.crates)
 
     if no_push:
         print("\n--no-push：只在本地产提交和 tag，不推送")
-    commit(target, base, branch, push=not no_push)
+    commit(target, branch, push=not no_push)
     tag(target, push=not no_push)
 
     repo = remote_repo()
