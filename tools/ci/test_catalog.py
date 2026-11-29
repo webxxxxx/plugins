@@ -107,6 +107,16 @@ class CatalogEnrichment(unittest.TestCase):
         rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
         self.assertEqual(rows[0]["ui"], True)
 
+    def test_headerless_ui_is_not_a_ui_surface(self) -> None:
+        package = self.root / "plugins" / "demo" / "package"
+        (package / "manifest.json").write_text(
+            json.dumps(manifest("1.0.0", {"ui": {"type": "headerless"}})),
+            encoding="utf-8",
+        )
+        sources = catalog.load_sources(self.root)
+        rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
+        self.assertEqual(rows[0]["ui"], False)
+
     def test_a_version_mismatch_carries_the_previous_row_forward(self) -> None:
         sources = catalog.load_sources(self.root)
         previous_row = row("demo", "0.9.0")
