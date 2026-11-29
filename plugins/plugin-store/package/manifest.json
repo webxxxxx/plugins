@@ -24,6 +24,7 @@
     "entry": "index.html"
   },
   "config": "config/config.json",
+  "configSchema": "config.schema.json",
   "capabilities": [
     {
       "name": "list",

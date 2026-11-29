@@ -76,6 +76,43 @@ plugin start <id>
 
 未签名包要求宿主 `svcd.conf` 里 `allow_insecure_install = on`（改完重启 svcd）。发布走 CI，用发布钥签名。
 
+## 配置表单 schema
+
+插件有 `config` 时，建议在包里放一份 `config.schema.json`，并在清单写
+`"configSchema": "config.schema.json"`（不写时宿主按 `<config>.schema.json`、再按
+`config.schema.json` 找）。宿主控制台会照着它渲染文本框、下拉框、开关、复选框组和多行框，
+并在提交前做必填/类型/范围校验。没有 schema 的插件行为完全不变，仍然是原文编辑。
+
+```json
+{
+  "schema": 1,
+  "title": "插件商店",
+  "format": "json",
+  "fields": [
+    {"key": "catalog_source", "label": "目录来源", "type": "enum",
+     "options": [{"value": "github", "label": "GitHub"}, "gitee"], "default": "github"},
+    {"key": "github_token", "label": "GitHub Token", "type": "string", "secret": true},
+    {"key": "release_cache_minutes", "label": "缓存（分钟）", "type": "integer",
+     "min": 0, "max": 1440, "default": 15}
+  ]
+}
+```
+
+- `type`：`string` 文本框、`text` 多行框（只限 json/yaml）、`bool` 开关、`enum` 下拉、
+  `multi` 复选框组（必须有 `options`）、`integer` / `number` 数字框。
+- 每个字段可写 `required`、`editable`、`default`、`description`、`placeholder`、
+  `min`/`max`（仅数字）、`maxLength`（仅 string/text）、`group`（表单分节）、
+  `secret`（密码框，只限 string/text）。`enum`/`multi` 的 `options` 可以是字符串或
+  `{value,label}`。
+- 路径按格式走：json 用点路径并支持数组下标（`inbounds.0.listen_port`）；yaml 用嵌套映射
+  的键路径（`dns.listen`）；toml 用表/数组表路径（`detect.0.url`）；ini 是
+  `section.key`；text 是等号左边的键名。
+- 适配器只改命中的标量，注释和未知键/表原样保留。YAML 数组、块标量、锚点、多文档，TOML
+  多行数组/内联表，JSON 非对象根，INI 重复键都会让表单回退原文，不会猜着改。
+- **schema 只负责“能安全编辑哪些字段”**；插件自己的 `configCheck` 仍是最后一道语义校验。
+- schema 和配置模板一样必须出现在 `files[]` 里；`plugin bundle` 和宿主安装都会校验它。
+  改模板时同步改 schema，别让可选值/端口范围过期。
+
 ## 支持的语言
 
 | 语言 | 模板 | 目标机需要什么 | 完整示例 |

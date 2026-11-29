@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "title": "插件商店",
+  "format": "json",
+  "fields": [
+    {
+      "key": "catalog_source",
+      "label": "目录来源",
+      "type": "enum",
+      "options": [
+        {
+          "value": "github",
+          "label": "GitHub"
+        },
+        {
+          "value": "gitee",
+          "label": "Gitee"
+        },
+        {
+          "value": "qiniu",
+          "label": "七牛镜像"
+        }
+      ],
+      "default": "github"
+    },
+    {
+      "key": "gitee_base",
+      "label": "Gitee 仓库地址",
+      "type": "string",
+      "default": "https://gitee.com/webxxxxx/plugins"
+    },
+    {
+      "key": "qiniu_base",
+      "label": "七牛镜像地址",
+      "type": "string",
+      "placeholder": "https://..."
+    },
+    {
+      "key": "github_token",
+      "label": "GitHub Token",
+      "type": "string",
+      "secret": true,
+      "description": "只用于商店自己的安装请求；留空则用环境变量或 data/github-token。"
+    },
+    {
+      "key": "release_cache_minutes",
+      "label": "Release 缓存（分钟）",
+      "type": "integer",
+      "min": 0,
+      "max": 1440,
+      "default": 15,
+      "description": "0 表示每次都带 ETag 重新校验；上限 1440。"
+    }
+  ]
+}

@@ -96,6 +96,16 @@ cd tools/cli && cargo build --release
 **不产出旧 schema 的包**：还在报 `schema_max: 3` 的老宿主装不上新产物，这是有意的——
 先升级宿主，再用同一条线（main）的 `plugin-tools` 重打包。
 
+## 配置表单（可选）
+
+插件有 `config` 时可以再带一份 `config.schema.json`，清单写 `"configSchema": "config.schema.json"`。
+宿主控制台会按 schema 渲染文本框 / 下拉框 / 开关 / 复选框组，校验必填与类型；没有 schema 的插件
+仍然只有原文编辑器。完整字段规则见 [skills/svcd-plugin/SKILL.md](skills/svcd-plugin/SKILL.md#配置表单-schema)，
+本仓库的 ddns / hysteria / meow / plugin-store / sshd / sshfs 都已经带 schema。
+
+改配置模板时同步改 schema：schema 会和模板一起签名、一起安装校验；解析失败或不支持的结构会让
+控制台自动回退原文，不会猜着改。
+
 ## CI
 
 `.github/workflows/test.yml` 在两个操作系统上跑 SDK、工具链与 Rust 样例的测试，并给五种语言各脚手架一次（平台按语言挑：shell 只出 unix，script 出跨家族的两种）；`.github/workflows/build.yml` 先构建宿主的 `plugin` CLI，再用它打包每份样例并 `verify`，产物作为 artifact 上传。没有 Node、没有 daemon，跑的全是 `plugin bundle` 的本地路径。

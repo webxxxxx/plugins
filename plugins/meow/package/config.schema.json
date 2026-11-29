@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "title": "meow 代理",
+  "format": "yaml",
+  "fields": [
+    {
+      "key": "mixed-port",
+      "label": "混合代理端口",
+      "type": "integer",
+      "group": "代理",
+      "min": 1,
+      "max": 65535,
+      "default": 7890
+    },
+    {
+      "key": "allow-lan",
+      "label": "允许局域网连接",
+      "type": "bool",
+      "group": "代理",
+      "default": true
+    },
+    {
+      "key": "bind-address",
+      "label": "监听地址",
+      "type": "string",
+      "group": "代理",
+      "default": "0.0.0.0"
+    },
+    {
+      "key": "mode",
+      "label": "代理模式",
+      "type": "enum",
+      "group": "代理",
+      "options": [
+        "rule",
+        "global",
+        "direct"
+      ],
+      "default": "rule"
+    },
+    {
+      "key": "log-level",
+      "label": "日志级别",
+      "type": "enum",
+      "group": "代理",
+      "options": [
+        "silent",
+        "error",
+        "warning",
+        "info",
+        "debug"
+      ],
+      "default": "warning"
+    },
+    {
+      "key": "ipv6",
+      "label": "启用 IPv6",
+      "type": "bool",
+      "group": "代理",
+      "default": true
+    },
+    {
+      "key": "routing-mark",
+      "label": "路由标记",
+      "type": "integer",
+      "group": "代理",
+      "min": 1,
+      "max": 2147483647,
+      "default": 9527,
+      "description": "网关形态用于给 TProxy 流量打 SO_MARK，要和防火墙规则一致。"
+    },
+    {
+      "key": "external-controller",
+      "label": "面板监听地址",
+      "type": "string",
+      "group": "面板",
+      "default": "0.0.0.0:9090"
+    },
+    {
+      "key": "external-ui",
+      "label": "面板目录",
+      "type": "string",
+      "group": "面板",
+      "default": "yacd"
+    },
+    {
+      "key": "secret",
+      "label": "面板密码",
+      "type": "string",
+      "group": "面板",
+      "secret": true
+    },
+    {
+      "key": "dns.enable",
+      "label": "启用内置 DNS",
+      "type": "bool",
+      "group": "DNS",
+      "default": true
+    },
+    {
+      "key": "dns.listen",
+      "label": "DNS 监听地址",
+      "type": "string",
+      "group": "DNS",
+      "default": "0.0.0.0:1053",
+      "description": "要和 meow-fw.sh 的 DNS_PORT 一致；网关形态会劫持 :53。"
+    },
+    {
+      "key": "dns.enhanced-mode",
+      "label": "DNS 增强模式",
+      "type": "enum",
+      "group": "DNS",
+      "options": [
+        "fake-ip",
+        "redir-host",
+        "normal"
+      ],
+      "default": "fake-ip"
+    },
+    {
+      "key": "dns.fake-ip-range",
+      "label": "fake-ip 网段",
+      "type": "string",
+      "group": "DNS",
+      "default": "198.18.0.1/16"
+    }
+  ]
+}
