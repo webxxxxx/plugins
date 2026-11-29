@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "ddns",
   "name": "动态 DNS",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
   "author": {
     "name": "webxxxxx",
