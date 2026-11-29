@@ -1,6 +1,6 @@
 ---
 name: svcd-plugin
-description: 新增或修改 svcd 插件前读：支持哪两种语言、SDK 与 Web toolkit 怎么用、配置 schema 怎么写、以及会让包直接失效的边界（stdout、端口、打包根、能力清单）。
+description: 新增或修改 svcd 插件前读：支持哪两种语言、SDK 与 Web toolkit 怎么用、配置 schema 怎么写、发布清单要写全的归属字段（author / homepage / detailUrl / license）、以及会让包直接失效的边界（stdout、端口、打包根、能力清单）。
 ---
 
 # 写 svcd 插件
@@ -182,6 +182,8 @@ TOML 内联表/多行数组/点号键、JSON 根不是对象、INI 重复键、�
 - schema 和配置模板都在 `files[]` 里；改了模板的可选值、端口范围或新增键时同步改 schema。
 - schema 只声明“能安全编辑哪些字段”，语义校验留给 `configCheck`；新插件记得把用例挂进
   `tools/config-check-test.sh`。
+- 清单的 `author` / `homepage` / `detailUrl` / `license` 写全（见「边界」里的归属字段）；少写
+  `homepage` 商店详情页就没有「项目主页」，也就推不出「问题反馈」。
 
 ### configCheck：跨字段语义
 
@@ -463,7 +465,11 @@ await ui.downloadFile(big.id, { filename: 'x.iso' });
 
 **`icons` 是可选的包图标。** 形状 `{"png"|"ico"|"icns"|"svg": "<包内路径>"}`：桌面打包器用 png/ico/icns，网页商店优先 png、没有 png 时用 svg（作者自备，不做转格式/转尺寸）；构建时会先校验文件存在且非空，验包阶段再查魔数与大小。
 
-**商店详情字段是可选的展示声明。** 源清单可以写 `author: {"name", "url"?}`、`homepage`、`detailUrl`（https，商店抓取并渲染的 Markdown 地址）、`license`。`author` 是声明的归属，不是验证过的身份；`publisher` 不写进清单，由签名 key 决定。这些字段随包签名，发布 CI 把它们和图标抽进 `docs/plugins.json`。
+**要发出去的清单必须把归属字段写全。** 每个插件的源清单都要有 `author: {"name", "url"}`、`homepage`、`detailUrl`、`license`——商店详情页的「作者」「项目主页」「问题反馈」「许可」就是这四项；**问题反馈不是独立字段**，它由 `homepage`（没有时退到下载地址）的 GitHub 仓库推出 `…/issues`，所以少了 `homepage`，问题反馈也跟着没了。`detailUrl` 只能是 https，商店抓取并渲染 Markdown（不执行 HTML）；`author` 是声明的归属，不是验证过的身份；`publisher` 不写进清单，由签名 key 决定。
+
+填写规则：`homepage` 指项目自己的页面（本仓库里的插件写 `https://github.com/webxxxxx/plugins/tree/main/plugins/<id>`），`detailUrl` 指向该版本 README 的 raw 地址（`https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/<id>/README.md`），`license` 写 SPDX 短名（`Apache-2.0`）。宿主校验：`homepage` / `author.url` 绝对 http(s)，`detailUrl` 仅 https，`license` 1..64 字符，URL 无空白且 ≤2048 字符。
+
+目录侧还有一个时序：生成器只在**清单版本 == 已发布行的版本**时才用清单里的展示字段，否则沿用上一版目录行。所以改完字段要跟着一次发布（或重新生成目录）才会出现在 `docs/plugins.json`（进而进设备的 `index.json`）。
 
 **插件默认常驻，也可以显式声明一次性。** manifest 顶层写 `"remain_after_exit": true`（默认 `false`）时，被监督的 `exec` 被当作一次性工作：成功退出 0 后服务仍报 `running`、`pid` 为空，`plugin start` 会重跑它，`plugin stop` 只跑 `lifecycle.stop`；非 0 退出仍按 `on-failure` 退避。只有**没有协议通道**的插件能声明：`exec.ready` 必须是 `exec` 或 `port`（`ready: "exec"` + `protocol: 3` 也仍是通道对端），并且不能同时声明 `lifecycle.started`——一次性服务没有可门控的就绪实例；这两条在安装校验与启动扫描都会被拒绝。它只适合**被监督的 `exec` 本身**就是一次性工作的形态（初始化、迁移、生成证书/配置、把规则写进内核后退出）；「跑一次就结束」的动作仍优先用 `lifecycle.start`（spawn 前的准备）或 `capabilities[].hook`（按次调用）。
 
