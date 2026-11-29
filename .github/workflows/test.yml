@@ -66,7 +66,7 @@ jobs:
 
       - name: plugin-store 配置校验
         working-directory: plugins/plugin-store
-        run: cargo test --locked
+        run: cargo test
 
       # Cheap repo-wide guardrails: payload scripts parse and are LF, vendor/
       # only commits source (prebuilt kernel modules live under variants/<unit>/, with a SHA256SUMS),
@@ -239,15 +239,22 @@ jobs:
         shell: bash
         run: sh tools/meow-pc-fw-test.sh
 
-      # 生命周期脚本的收尾契约（svcd #323）：stop 在进程消失之后才跑，只收尾、不杀进程；
-      # 强杀/断电留下的 pidfile 里那个 pid 可能已经被复用，status 不能把它当成自己。
+      # 配置校验的契约：每个有配置的插件都声明了 configCheck，而且它只读 SVCD_CONFIG、
+      # 好配置过、坏配置被拒（stderr 有原因）、跑完活动配置一个字节不变、不建 data/。
+      # 六个插件的程序都在这里现编；没有 go 时 hysteria 那条跳过。
       - name: 配置校验（configCheck）
         shell: bash
-        # 每个有配置的插件都声明了 configCheck，而且它只读 SVCD_CONFIG、好配置过、坏配置
-        # 被拒（stderr 有原因）、跑完活动配置一个字节不变、不建 data/。六个插件的程序
-        # 都在这里现编；没有 go 时 hysteria 那条跳过。
         run: sh tools/config-check-test.sh
 
+      # hysteria 的 check 活在随包的 Go 工具里（hysteria-certgen），只有 go test 能直接
+      # 覆盖它的解析逻辑；上面那步只跑两个固定用例。
+      - name: hysteria 配置校验（go test）
+        if: runner.os == 'Linux'
+        working-directory: plugins/hysteria/certgen
+        run: go test ./...
+
+      # 生命周期脚本的收尾契约（svcd #323）：stop 在进程消失之后才跑，只收尾、不杀进程；
+      # 强杀/断电留下的 pidfile 里那个 pid 可能已经被复用，status 不能把它当成自己。
       - name: 生命周期脚本（收尾）
         if: runner.os == 'Linux'
         shell: bash

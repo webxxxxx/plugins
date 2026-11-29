@@ -128,7 +128,8 @@ schema 管的是"哪些字段能安全编辑"（类型、必填、枚举、范�
 活动配置和 `config.last-good` 一个字不动。安装期不跑它，只校验 `configCheck.path` 在 `files[]`
 里、并且真的声明了 `config`。所以：
 
-- 检查程序必须**只读 `SVCD_CONFIG`**、只解析不启动（不建 `data/`、不起进程、不改网络）；
+- 检查程序读的是 `SVCD_CONFIG`（宿主一定会给这个变量）、只解析不启动（不建 `data/`、
+  不起进程、不改网络）；没给的时候（手动跑）才退回活动配置；
 - 有 `config` 就必须有 `configCheck`，否则又退回"运行时才知道配错了"；
 - 路径按平台改名的（Windows 的 `.exe`）由 `plugin-tools` 打包时跟着 `exec.path` 一起改；
 - 验收在 `tools/config-check-test.sh`：每个插件的好/坏配置、副作用、模板，一把跑完。

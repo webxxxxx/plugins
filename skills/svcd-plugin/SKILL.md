@@ -144,8 +144,8 @@ schema 表达不了的规则——`kind` 和凭据字段对不对得上、需要
   目录；超时 10 秒；stdout 丢掉，stderr 进 409 的正文。退出码非 0 = 拒绝，活动配置和
   `config.last-good` 都不动（这就是「失败保留 last-good」的全部实现）。
 - 环境是清空的，只留 `PATH` / `SystemRoot` / `WINDIR` 和 `SVCD_PLUGIN_ID` / `SVCD_PLUGIN_VERSION` /
-  `SVCD_DATA_DIR` / `SVCD_CONFIG_DIR` / `SVCD_CONFIG`。**`SVCD_PLUGIN_DIR` 不在里面**——别指望它，
-  想找包自己的位置就用 `current_exe()` 往上推。
+  `SVCD_DATA_DIR` / `SVCD_CONFIG_DIR` / `SVCD_CONFIG`。宿主**不传 `SVCD_PLUGIN_DIR`**：想找包自己的
+  位置就用 `current_exe()` 往上推（手动跑时这个变量可能还在，别依赖它）。
 - 路径**直接 exec，不套 `interpreter`**。`.sh` 靠 shebang（所以 git 里要 100755），Windows 上
   只能是 `.exe` / `.cmd` / `.bat`；用 PowerShell 写的校验跑不起来，把逻辑放进随包的二进制。
 - `configCheck.path` 必须在 `files[]` 里（安装期查）、并且声明了 `config`；`args` 里放子命令，

@@ -33,10 +33,15 @@ const commonName = "svcd-hysteria"
 
 // knownPlaceholders 是 hysteria.sh 渲染时会替换掉的三个占位符。写错了（@CERTT@）
 // 不会被替换，内核启动时才报一句「文件不存在」，所以 check 在这里拦下来。
-var knownPlaceholders = map[string]string{
-	"@PASSWORD@": "0123456789abcdef0123456789abcdef",
-	"@CERT@":     "/data/cert.pem",
-	"@KEY@":      "/data/key.pem",
+var knownPlaceholders = []string{"@PASSWORD@", "@CERT@", "@KEY@"}
+
+func isKnownPlaceholder(token string) bool {
+	for _, known := range knownPlaceholders {
+		if known == token {
+			return true
+		}
+	}
+	return false
 }
 
 func main() {
@@ -126,8 +131,8 @@ func checkConfig(path string) (string, error) {
 	var used []string
 	collectPlaceholders(tree, &unknown, &used)
 	if len(unknown) > 0 {
-		return "", fmt.Errorf("%s：不认识的占位符 %s（只认 @PASSWORD@ / @CERT@ / @KEY@）",
-			path, strings.Join(unknown, " "))
+		return "", fmt.Errorf("%s：不认识的占位符 %s（只认 %s）",
+			path, strings.Join(unknown, " "), strings.Join(knownPlaceholders, " / "))
 	}
 
 	inbounds, ok := jsonArray(root["inbounds"])
@@ -205,7 +210,7 @@ func collectPlaceholders(value any, unknown, used *[]string) {
 	case string:
 		for _, token := range placeholderTokensIn(typed) {
 			target := used
-			if _, ok := knownPlaceholders[token]; !ok {
+			if !isKnownPlaceholder(token) {
 				target = unknown
 			}
 			if !contains(*target, token) {

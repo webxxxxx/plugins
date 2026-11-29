@@ -47,8 +47,11 @@ check_uint() {
     return 0
 }
 
-# 配置校验：只解析、不启动、不挂载、不生成密钥。start/stop/status 和 check 都要过这一关，
-# 差别只是 check 打印一行摘要、别的子命令接着干活。
+# 配置校验：只解析、不启动、不挂载、不生成密钥。
+#
+# 只给真正要用这些值的子命令当门（start 和 check）：stop / status 在配置坏了的时候
+# 也**必须**能跑——挂载点是残留的话，stop 是唯一能把它卸掉的东西；status 报一句
+# "没挂" 也比什么都不说强。
 validate_config() {
     [ -f "$CONF" ] || {
         log "配置文件不存在：$CONF"
@@ -73,12 +76,12 @@ validate_config() {
     return 0
 }
 
-validate_config || exit 1
-
-HOST=$SSHFS_HOST
-NUSER=$SSHFS_USER
-RPATH=$SSHFS_PATH
-PORT=$SSHFS_PORT
+# 缺值走 `${X:-}`：`set -u` 下直接引用不存在的变量会甩一句 "unbound variable"，
+# 把「配置缺少 SSHFS_HOST」这句有用的话顶掉。缺的那些由 validate_config 报。
+HOST=${SSHFS_HOST:-}
+NUSER=${SSHFS_USER:-}
+RPATH=${SSHFS_PATH:-}
+PORT=${SSHFS_PORT:-}
 ALIVE=${SSHFS_ALIVE:-15}
 
 # 相对路径按插件目录解释，绝对路径原样用：挂载点和密钥都可以由用户指到别处。
@@ -165,6 +168,7 @@ unmount_mnt() {
 }
 
 do_start() {
+    validate_config || return 1
     SSHFS=$(find_bin sshfs) || {
         fail "找不到包内的 payload/bin/sshfs"
         return 1
@@ -230,6 +234,7 @@ do_status() {
 # 宿主换配置之前跑这个（清单的 configCheck）：validate_config 已经过了，这里只把
 # 解析出来的东西说一句。不发包、不做 DNS、不碰挂载点。
 do_check() {
+    validate_config || return 1
     echo "ok: ${NUSER}@${HOST}:${RPATH} port ${PORT} alive ${ALIVE}s -> ${MNT}"
 }
 

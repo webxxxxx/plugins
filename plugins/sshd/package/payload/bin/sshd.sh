@@ -110,34 +110,36 @@ do_check() {
         _line_no=$((_line_no + 1))
         # 去掉行尾的 CR 和空白：Windows 上编辑过的配置会带 \r。
         _line=$(printf '%s' "$_line" | tr -d '\r')
-        _line=$(printf '%s' "$_line" | sed 's/[[:space:]]*$//')
+        # 行首空白不算数（start 那段 sed 也是 ^[[:space:]]*port，两边得认同一份东西）。
+        _line=$(printf '%s' "$_line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
         case "$_line" in
         '' | '#'*) continue ;;
         esac
-        case "$_line" in
-        port[[:space:]]*[:=]*)
-            _value=$(printf '%s' "${_line#port}" | sed 's/^[[:space:]]*[:=][[:space:]]*//')
-            if [ -z "$_value" ]; then
-                fail "第 $_line_no 行：port 后面没写值"
-                return 1
-            fi
-            case "$_value" in
-            *[!0-9]*)
-                fail "第 $_line_no 行：port 必须是数字（现在是 '$_value'）"
-                return 1
-                ;;
-            esac
-            if [ "$_value" -lt 1 ] || [ "$_value" -gt 65535 ]; then
-                fail "第 $_line_no 行：port $_value 不在 1..65535"
-                return 1
-            fi
-            _port=$_value
-            ;;
-        *)
+        # 认键用 sed 而不是 case 的模式：`port = 22`、`port=22`、`port : 22` 都得算同一条
+        # （start 用的是 sed，这里要是更严就等于「能启动的配置存不进去」）。
+        _is_port=$(printf '%s' "$_line" | sed -n 's/^port[[:space:]]*[:=].*/yes/p')
+        if [ -z "$_is_port" ]; then
             fail "第 $_line_no 行不认识：'$_line'（这份配置只有 port = <端口>，注释用 #）"
+            return 1
+        fi
+        # 行尾注释也是合法的：`port = 22   # 只给内网`。值本身是数字，切在 # 上是安全的。
+        _value=$(printf '%s' "$_line" |
+            sed -e 's/^port[[:space:]]*[:=][[:space:]]*//' -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//')
+        if [ -z "$_value" ]; then
+            fail "第 $_line_no 行：port 后面没写值"
+            return 1
+        fi
+        case "$_value" in
+        *[!0-9]*)
+            fail "第 $_line_no 行：port 必须是数字（现在是 '$_value'）"
             return 1
             ;;
         esac
+        if [ "$_value" -lt 1 ] || [ "$_value" -gt 65535 ]; then
+            fail "第 $_line_no 行：port $_value 不在 1..65535"
+            return 1
+        fi
+        _port=$_value
     done < "$CONFIG"
     echo "ok: port ${_port:-$PORT}"
 }

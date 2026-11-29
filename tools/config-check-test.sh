@@ -5,13 +5,14 @@
 #   - 候选配置先写成 <插件目录>/config.tmp.<pid>，然后带着 SVCD_CONFIG 跑清单里的
 #     configCheck（10 秒超时，stdout 丢掉，stderr 进 409 的正文），cwd 是版本目录；
 #   - 退出码非 0 = 拒绝这次修改：临时文件删掉，活动配置和 config.last-good 都不动；
-#   - 环境是清空的，只留 PATH / SystemRoot / WINDIR 和 SVCD_* 那几个；
-#   - 路径直接 exec，不套解释器（解释器是 exec 自己的事）。
+#   - 环境是清空的，只留 PATH / SystemRoot / WINDIR 和 SVCD_* 那几个（没有
+#     SVCD_PLUGIN_DIR，所以 check 想找包自己的位置只能靠 current_exe()）；
+#   - 路径直接 exec，不套解释器（interpreter 是 exec 自己的事）。
 #
-# 所以这里对每个插件断言四件事：
+# 所以这里对每个插件断言：
 #   1. 清单里有 configCheck，path 是包里真有的文件（安装期会拿它去 files[] 里查）；
 #   2. 好配置退出 0；坏配置退出非 0，并把原因写到 stderr；
-#   3. 只读 SVCD_CONFIG 那个候选：活动配置一个字节都不变，也不影响判断；
+#   3. 只读 SVCD_CONFIG 那个候选：活动配置换成坏的也不影响结论，跑完一个字节不变；
 #   4. 跑完没有留下 data/、pidfile 之类的副作用（不许起进程、写数据、改网络）。
 #
 # 「模板原样通过」在 ddns / sshfs 上是例外：它们的模板是一张没填的表（没有 [[provider]] /
@@ -51,7 +52,8 @@ exe_suffix() {
     esac
 }
 
-# MSYS 的 /d/... 给原生程序（ddns.exe 这种）要写成 D:\...；脚本本来就吃 /d/...。
+# MSYS 的 /d/... 给原生程序当参数时要写成 D:\...；程序路径本身保持 POSIX（MSYS 会转，
+# 脚本里的 $0 也才对）。
 native_path() {
     if command -v cygpath >/dev/null 2>&1; then
         cygpath -w "$1"
@@ -78,6 +80,8 @@ manifest_check() {
     "$py" - "$1" <<'PY'
 import json, sys
 
+# Windows 上 print 会把 \n 翻成 \r\n；这些值后面要当路径/参数用，必须是裸 LF。
+sys.stdout.reconfigure(newline="\n")
 with open(sys.argv[1], encoding="utf-8") as handle:
     manifest = json.load(handle)
 check = manifest.get("configCheck")
@@ -92,6 +96,13 @@ manifest_has_config() {
     "$py" - "$1" <<'PY'
 import json, sys
 sys.exit(0 if json.load(open(sys.argv[1], encoding="utf-8")).get("config") else 1)
+PY
+}
+
+manifest_has_exec() {
+    "$py" - "$1" <<'PY'
+import json, sys
+sys.exit(0 if json.load(open(sys.argv[1], encoding="utf-8")).get("exec") else 1)
 PY
 }
 
@@ -171,59 +182,76 @@ bad_fixture() { # $1=插件 → 打印路径
 }
 
 # 跑一次 check，cwd 是假插件布局的版本目录（宿主就是这么跑的）。
-# $1=插件 $2=程序 $3=是否用 sh 跑（1/0）$4=候选 $5..=参数
+#
+# 直接 exec 那个路径、不套 `sh`：宿主是 `Command::new(program)`，不认 manifest 的
+# interpreter；少一层壳，脚本丢可执行位或者 shebang 写错才会在这里露出来。stdout 像宿主
+# 一样丢掉，stderr 进 $_err，退出码在 $_status。
+#
+# stderr 用管道收而不是重定向到文件：MSYS 上「exec 一个在 D: 的脚本」+「stderr 重定向到
+# C: 盘的文件」会让脚本里的每个命令替换都去 exec 那个重定向目标（报 /c/out: Permission
+# denied），看着像脚本自己坏了。
+# $1=插件 $2=程序 $3=候选 $4..=参数
 run_check() {
     _plugin=$1
     _program=$2
-    _shell=$3
-    _candidate=$4
-    shift 4
-    if [ "$_shell" = 1 ]; then
-        ( cd "$WORK/$_plugin/1.0.0" &&
-            SVCD_CONFIG="$_candidate" SVCD_PLUGIN_ID="$_plugin" SVCD_PLUGIN_VERSION=1.0.0 \
-                sh "$_program" "$@" >"$WORK/out" 2>"$WORK/err" )
-    else
-        ( cd "$WORK/$_plugin/1.0.0" &&
-            SVCD_CONFIG="$(native_path "$_candidate")" SVCD_PLUGIN_ID="$_plugin" SVCD_PLUGIN_VERSION=1.0.0 \
-                "$_program" "$@" >"$WORK/out" 2>"$WORK/err" )
-    fi
+    _candidate=$3
+    shift 3
+    _status=0
+    _err=$( cd "$WORK/$_plugin/1.0.0" &&
+        SVCD_CONFIG="$(native_path "$_candidate")" SVCD_PLUGIN_ID="$_plugin" SVCD_PLUGIN_VERSION=1.0.0 \
+            "$_program" "$@" 2>&1 >/dev/null ) || _status=$?
 }
 
-# $1=插件 $2=程序 $3=是否用 sh 跑 $4..=参数
+# 把脚本按安装后的布局放一份：<插件目录>/<版本>/payload/bin/。
+#
+# 宿主不会给 check 设 SVCD_PLUGIN_DIR，脚本只能靠 $0 往上三层找到插件目录——放成假布局
+# 之后，脚本眼里的 data/ 和 config/ 就是这里造的那两个，副作用断言才有意义。
+install_script() { # $1=插件 $2=脚本路径 → 打印安装后的路径
+    mkdir -p "$WORK/$1/1.0.0/payload/bin"
+    _name=$(basename "$2")
+    cp "$2" "$WORK/$1/1.0.0/payload/bin/$_name"
+    chmod 755 "$WORK/$1/1.0.0/payload/bin/$_name"
+    printf '%s' "$WORK/$1/1.0.0/payload/bin/$_name"
+}
+
+# $1=插件 $2=程序 $3..=参数
 check_plugin() {
     _plugin=$1
     _program=$2
-    _shell=$3
-    shift 3
+    shift 2
     [ -f "$_program" ] || fail "$_plugin: 程序不存在：$_program"
 
-    # 假的插件目录：<插件>/1.0.0 是版本目录（cwd），<插件>/config 是活动配置。
-    mkdir -p "$WORK/$_plugin/1.0.0" "$WORK/$_plugin/data"
-    rmdir "$WORK/$_plugin/data" # 只留个空位，断言「跑完还是不存在的」才有意义
+    mkdir -p "$WORK/$_plugin/1.0.0"
+    # 脚本插件的 PLUGIN_ROOT 是「$0 往上三层」：放成假布局，它眼里的插件目录就是这里。
+    case "$_program" in
+    *.sh) _program=$(install_script "$_plugin" "$_program") ;;
+    esac
+
     _active="$WORK/$_plugin/config"
     _good=$(good_fixture "$_plugin")
     _bad=$(bad_fixture "$_plugin")
     cp "$_good" "$_active"
 
-    run_check "$_plugin" "$_program" "$_shell" "$_good" "$@" ||
-        fail "$_plugin: 好配置被拒（$(cat "$WORK/err")）"
+    run_check "$_plugin" "$_program" "$_good" "$@"
+    [ "$_status" = 0 ] || fail "$_plugin: 好配置被拒（$_err）"
 
-    if run_check "$_plugin" "$_program" "$_shell" "$_bad" "$@"; then
-        fail "$_plugin: 坏配置通过了（$(cat "$WORK/out")）"
-    fi
-    [ -s "$WORK/err" ] || fail "$_plugin: 坏配置被拒，但 stderr 没写原因（宿主 409 里就什么都没有）"
-    _reason=$(head -n 1 "$WORK/err")
+    run_check "$_plugin" "$_program" "$_bad" "$@"
+    [ "$_status" != 0 ] || fail "$_plugin: 坏配置通过了（stdout 被宿主丢掉，这里是空）"
+    [ -n "$_err" ] ||
+        fail "$_plugin: 坏配置被拒，但 stderr 没写原因（宿主 409 里就什么都没有）"
+    _reason=$(printf '%s\n' "$_err" | head -n 1)
 
-    # 只认 SVCD_CONFIG：活动配置换成正/坏的都不影响候选的结论。
+    # 只认 SVCD_CONFIG：活动配置换坏的，候选是好的照样得通过。
     cp "$_bad" "$_active"
-    run_check "$_plugin" "$_program" "$_shell" "$_good" "$@" ||
+    run_check "$_plugin" "$_program" "$_good" "$@"
+    [ "$_status" = 0 ] ||
         fail "$_plugin: 候选是好的却被拒——它可能读了活动配置而不是 SVCD_CONFIG"
     cp "$_good" "$_active"
-    _after=$(cksum "$_active")
-    run_check "$_plugin" "$_program" "$_shell" "$_bad" "$@" 2>/dev/null || true
-    [ "$(cksum "$_active")" = "$_after" ] || fail "$_plugin: check 改了活动配置"
+    _before=$(cksum "$_active")
+    run_check "$_plugin" "$_program" "$_bad" "$@" || true
+    [ "$(cksum "$_active")" = "$_before" ] || fail "$_plugin: check 改了活动配置"
 
-    # 副作用：check 不许建 data/（不许起进程、写数据、改网络）。
+    # 副作用：不许建 data/、不许留 pidfile（脚本插件这里是它眼里的插件目录）。
     [ ! -e "$WORK/$_plugin/data" ] || fail "$_plugin: check 建了 data/（不许写数据目录）"
     [ ! -e "$WORK/$_plugin/1.0.0/data" ] || fail "$_plugin: check 在版本目录里建了 data/"
 
@@ -249,11 +277,7 @@ check_manifests() {
         for overlay in "$dir"/platforms/*.json; do
             [ -f "$overlay" ] || continue
             # 只有带 exec 的 overlay 才是「这个平台的入口」；别的只是补几个字段。
-            if "$py" - "$overlay" <<'PY'
-import json, sys
-sys.exit(0 if json.load(open(sys.argv[1], encoding="utf-8")).get("exec") else 1)
-PY
-            then
+            if manifest_has_exec "$overlay"; then
                 _platforms=$((_platforms + 1))
                 [ -n "$(manifest_check "$overlay")" ] ||
                     fail "$_name: $(basename "$overlay") 有 exec 但没声明 configCheck（这一平台就不校验配置了）"
@@ -269,12 +293,12 @@ PY
             [ -f "$manifest" ] || continue
             _check_path=$(manifest_check "$manifest" | head -n 1)
             [ -n "$_check_path" ] || continue
-            if [ -f "$dir/package/$_check_path" ]; then
-                : # 在树上，好
-            else
+            if [ ! -f "$dir/package/$_check_path" ]; then
                 case "$(basename "$manifest")" in
-                manifest.json) echo "note: $_name 的 $_check_path 还没构建出来（打包时由 build.sh 放进 payload）" ;;
-                *) : ;; # 平台清单里的名字带 .exe，本地没构建过很正常
+                manifest.json)
+                    echo "note: $_name 的 $_check_path 还没构建出来（打包时由 build.sh 放进 payload）"
+                    ;;
+                *) : ;; # 平台清单里的名字常带 .exe，本地没构建过很正常
                 esac
             fi
         done
@@ -286,62 +310,59 @@ check_manifests
 
 # ---- 跑每个插件 ---------------------------------------------------------------
 
-check_plugin sshd "$REPO/plugins/sshd/package/payload/bin/sshd.sh" 1 check
-check_plugin sshfs "$REPO/plugins/sshfs/package/payload/bin/sshfs.sh" 1 check
+check_plugin sshd "$REPO/plugins/sshd/package/payload/bin/sshd.sh" check
+check_plugin sshfs "$REPO/plugins/sshfs/package/payload/bin/sshfs.sh" check
 
 meow_cfg=$(cargo_bin plugins/meow/cfg meow-cfg)
-check_plugin meow "$meow_cfg" 0 check
+check_plugin meow "$meow_cfg" check
 
 ddns_bin=$(cargo_bin plugins/ddns ddns)
-check_plugin ddns "$ddns_bin" 0 --check-config
+check_plugin ddns "$ddns_bin" --check-config
 
 store_bin=$(cargo_bin plugins/plugin-store plugin-store)
-check_plugin plugin-store "$store_bin" 0 --check-config
+check_plugin plugin-store "$store_bin" --check-config
 
 if certgen=$(go_bin plugins/hysteria/certgen hysteria-certgen); then
-    check_plugin hysteria "$certgen" 0 check
+    check_plugin hysteria "$certgen" check
 else
     echo "skip: hysteria（没有 go，编不出 hysteria-certgen；宿主机上它随包带）"
 fi
 
 # ---- 模板：四个原样通过，两个（待填的表）必须被拒并指到该填的地方 ---------------
 
-template_passes() { # $1=插件 $2=程序 $3=shell $4=模板路径 $5..=参数
+template_passes() { # $1=插件 $2=程序 $3=模板路径 $4..=参数
     _plugin=$1
     _program=$2
-    _shell=$3
-    _template=$4
-    shift 4
+    _template=$3
+    shift 3
     mkdir -p "$WORK/$_plugin/1.0.0"
-    run_check "$_plugin" "$_program" "$_shell" "$_template" "$@" ||
-        fail "$_plugin: 模板原样没通过（$(cat "$WORK/err")）"
+    run_check "$_plugin" "$_program" "$_template" "$@"
+    [ "$_status" = 0 ] || fail "$_plugin: 模板原样没通过（$_err）"
     echo "ok: $_plugin 模板原样通过"
 }
 
 template_refused() { # 同上，但要求被拒
     _plugin=$1
     _program=$2
-    _shell=$3
-    _template=$4
-    shift 4
+    _template=$3
+    shift 3
     mkdir -p "$WORK/$_plugin/1.0.0"
-    if run_check "$_plugin" "$_program" "$_shell" "$_template" "$@"; then
-        fail "$_plugin: 模板原样通过了，但它是一张没填的表（check 太松）"
-    fi
-    echo "ok: $_plugin 模板被拒（待填）：$(head -n 1 "$WORK/err")"
+    run_check "$_plugin" "$_program" "$_template" "$@"
+    [ "$_status" != 0 ] || fail "$_plugin: 模板原样通过了，但它是一张没填的表（check 太松）"
+    echo "ok: $_plugin 模板被拒（待填）：$(printf '%s\n' "$_err" | head -n 1)"
 }
 
-template_passes sshd "$REPO/plugins/sshd/package/payload/bin/sshd.sh" 1 \
+template_passes sshd "$REPO/plugins/sshd/package/payload/bin/sshd.sh" \
     "$REPO/plugins/sshd/package/config/config" check
-template_passes hysteria "$certgen" 0 \
+template_passes hysteria "$certgen" \
     "$REPO/plugins/hysteria/package/config/config" check
-template_passes meow "$meow_cfg" 0 \
+template_passes meow "$meow_cfg" \
     "$REPO/plugins/meow/package/payload/config.yaml" check
-template_passes plugin-store "$store_bin" 0 \
+template_passes plugin-store "$store_bin" \
     "$REPO/plugins/plugin-store/package/config/config.json" --check-config
-template_refused ddns "$ddns_bin" 0 \
+template_refused ddns "$ddns_bin" \
     "$REPO/plugins/ddns/package/config/ddns.toml" --check-config
-template_refused sshfs "$REPO/plugins/sshfs/package/payload/bin/sshfs.sh" 1 \
+template_refused sshfs "$REPO/plugins/sshfs/package/payload/bin/sshfs.sh" \
     "$REPO/plugins/sshfs/package/config/config" check
 
 echo "all config checks ok"
