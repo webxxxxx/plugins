@@ -126,6 +126,10 @@ jobs:
       - name: plugin-store 深链
         run: node plugins/plugin-store/tests/deep-link.mjs
 
+      # 详情是独立页面：列表导航过去，页头关闭回列表，README 表格可滚动。
+      - name: plugin-store 详情页
+        run: node plugins/plugin-store/tests/detail-page.mjs
+
       # 没提供图标的插件也要有可辨认的默认图：有 UI 用窗口图，无 UI 用终端图。
       - name: plugin-store 默认图标
         run: node plugins/plugin-store/tests/default-icon.mjs

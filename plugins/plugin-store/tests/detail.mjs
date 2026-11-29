@@ -63,11 +63,19 @@ check('a relative link without a base is rejected', safeHref('./docs') === null)
 const long = Array.from({ length: 4001 }, (_, index) => 'line ' + index).join('\n');
 check('a huge document is truncated', parseMarkdown(long).truncated === true);
 
-const table = blocks('| a | b |\n| --- | --- |\n| 1 | 2 |');
+const table = blocks('| a | b |\n| --- | --- |\n| 1 | `2` |');
 check(
-  'a Markdown table is left as paragraphs rather than half-rendered',
-  table.every((block) => block.type === 'paragraph'),
-  table.map((block) => block.type),
+  'a GFM table becomes a table block',
+  table.length === 1 &&
+    table[0].type === 'table' &&
+    table[0].header.join('|') === 'a|b' &&
+    table[0].rows.length === 1 &&
+    table[0].rows[0].join('|') === '1|`2`',
+  table,
+);
+check(
+  'a pipe without the separator stays a paragraph',
+  blocks('| a | b |\n| 1 | 2 |').every((block) => block.type === 'paragraph'),
 );
 
 // The issue tracker link is derived from URLs the catalog already carries, so

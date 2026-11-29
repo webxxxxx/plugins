@@ -234,6 +234,38 @@
   .detail-body img.markdown-image { max-width: 100%; height: auto; border-radius: 8px; }
   .detail-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   .detail-loading { color: var(--muted); font-size: 13px; padding: 10px 0; }
+  /* README tables: GFM renders them, so they get a real table style. */
+  .markdown-table-wrap { margin: 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .markdown-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .markdown-table th, .markdown-table td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  .markdown-table th { background: #f7f9fc; font-weight: 600; white-space: nowrap; }
+  .markdown-table tbody tr:nth-child(even) td { background: #fbfcfe; }
+  .markdown-table code { background: var(--bg); border-radius: 4px; padding: 0 3px; }
+
+  /* `?plugin=<id>` is a page, not a modal (#36): the store's list shell goes
+     away, the same detail card becomes the page, and the close controls turn
+     into the way back. */
+  body.detail-page header,
+  body.detail-page .toolbar,
+  body.detail-page #notice,
+  body.detail-page section.panel,
+  body.detail-page footer { display: none; }
+  body.detail-page #detailmodal { position: static; inset: auto; display: block; padding: 20px 16px 40px; background: none; backdrop-filter: none; }
+  body.detail-page .detail-card { width: min(980px, 100%); height: auto; max-height: none; margin: 0 auto; padding: 26px 32px 88px; }
+  body.detail-page .detail-scroll { overflow: visible; }
+  body.detail-page .detail-head { align-items: flex-start; padding-bottom: 18px; }
+  body.detail-page .detail-head .plugin-icon { width: 64px; height: 64px; border-radius: 14px; font-size: 26px; }
+  body.detail-page #detailtitle { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+  body.detail-page .detail-sub { font-size: 12.5px; margin-top: 4px; }
+  body.detail-page .detail-head-links { margin-top: 8px; font-size: 12.5px; gap: 14px; }
+  body.detail-page .detail-meta { flex-direction: row; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  body.detail-page .detail-fact { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fafbfd; font-size: 12.5px; }
+  body.detail-page .detail-fact .label { min-width: 0; }
+  body.detail-page .detail-summary { margin-top: 16px; font-size: 13.5px; }
+  body.detail-page .detail-body { margin-top: 18px; padding-top: 16px; font-size: 14px; line-height: 1.85; }
+  body.detail-page .detail-body h2 { margin-top: 26px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 19px; }
+  body.detail-page .detail-close { width: auto; height: 32px; padding: 0 12px; font-size: 12.5px; margin-left: auto; align-self: flex-start; }
+  body.detail-page .detail-card .modal-actions { position: fixed; inset: auto 0 0 0; margin: 0; padding: 12px max(24px, calc((100% - 980px) / 2 + 32px)); background: rgba(255, 255, 255, 0.97); border-top: 1px solid var(--line); backdrop-filter: blur(6px); justify-content: flex-end; z-index: 5; }
   @media (max-width: 720px) {
     main { padding: 18px 12px 30px; }
     header { gap: 8px; flex-wrap: nowrap; }
@@ -283,6 +315,12 @@
     .detail-card { width: 100%; height: calc(100vh - 20px); height: calc(100dvh - 20px); max-height: calc(100dvh - 20px); }
     .detail-head .plugin-icon { width: 46px; height: 46px; }
     .detail-close { width: 38px; height: 38px; font-size: 18px; }
+    body.detail-page #detailmodal { padding: 12px 10px 32px; }
+    body.detail-page .detail-card { width: 100%; height: auto; max-height: none; padding: 18px 16px 76px; }
+    body.detail-page .detail-head .plugin-icon { width: 52px; height: 52px; }
+    body.detail-page #detailtitle { font-size: 19px; }
+    body.detail-page .detail-close { width: auto; height: 32px; padding: 0 10px; font-size: 12px; }
+    body.detail-page .detail-card .modal-actions { padding: 10px 14px; }
     .job { max-height: calc(100dvh - 24px); padding: 16px; }
     .job-reopen { right: 12px; bottom: 12px; }
     footer { margin-top: 14px; }
@@ -461,6 +499,11 @@
   const detailInstall = $('detailinstall');
   const detailClose = $('detailclose');
   const detailClose2 = $('detailclose2');
+  // `?plugin=<name>` is the detail *page*: the same card laid out as a page
+  // instead of a modal, so the console's version link and the store's own rows
+  // share one URL and the browser's back button works (#36).
+  const PAGE_PLUGIN = new URLSearchParams(location.search).get('plugin');
+  if (PAGE_PLUGIN) document.body.classList.add('detail-page');
 
   const SOURCE = { network: '在线', cache: '本地缓存', snapshot: '内置快照' };
   // Filled from GET /api/v1/compat, the same facts the management page and
@@ -738,15 +781,21 @@
    */
   let linkedOpened = false;
 
+  function detailHref(name) {
+    return 'index.html?plugin=' + encodeURIComponent(name);
+  }
+
   async function openLinkedDetail() {
     if (linkedOpened) return;
-    const wanted = new URLSearchParams(location.search).get('plugin');
+    const wanted = PAGE_PLUGIN;
     if (!wanted) return;
     linkedOpened = true;
     try {
       const catalog = await fullCatalog();
       const row = (catalog.items || []).find((candidate) => candidate.name === wanted);
       if (!row) {
+        // Keep the list usable instead of a blank page.
+        document.body.classList.remove('detail-page');
         showNotice('商店目录里没有 ' + wanted, 'warn');
         return;
       }
@@ -926,6 +975,10 @@
   }
 
   function closeDetail() {
+    if (PAGE_PLUGIN) {
+      location.href = 'index.html';
+      return;
+    }
     detailRequest += 1;
     detailRow = null;
     detailEntry = null;
@@ -942,6 +995,13 @@
     const request = detailRequest;
     detailModal.classList.remove('hidden');
     detailScroll.scrollTop = 0;
+
+    if (PAGE_PLUGIN) {
+      detailClose.textContent = '← 返回商店';
+      detailClose.setAttribute('aria-label', '返回商店列表');
+      detailClose.classList.add('detail-back');
+      detailClose2.textContent = '返回商店';
+    }
 
     detailTitle.textContent = entry.display_name || row.name;
     const facts = [entry.name, entry.version, entry.platform];
@@ -1078,7 +1138,7 @@
     nameCell.appendChild(head);
     nameCell.style.cursor = 'pointer';
     nameCell.title = '查看插件详情';
-    nameCell.onclick = () => openDetail(row, entry);
+    nameCell.onclick = () => { location.href = detailHref(row.name); };
     const isSelf = Boolean(state.selfId) && row.name === state.selfId;
     if (isSelf) {
       const badge = document.createElement('span');
@@ -1155,7 +1215,7 @@
     detailButton.className = 'small detail-action';
     detailButton.textContent = '详情';
     detailButton.title = '查看作者、发布者和详细说明';
-    detailButton.onclick = () => openDetail(row, entry);
+    detailButton.onclick = () => { location.href = detailHref(row.name); };
     actionCell.appendChild(detailButton);
     const button = document.createElement('button');
     const confirming = isSelf && Boolean(selfConfirm) && selfConfirm.version === entry.version &&

@@ -128,6 +128,24 @@ export function parseMarkdown(text, baseUrl) {
       continue;
     }
 
+    // GFM table: a `|` row immediately followed by the `|---|` separator.
+    // Without this a README table renders as a wall of pipes (#36).
+    if (
+      /^\s*\|/.test(line) &&
+      index + 1 < visible.length &&
+      TABLE_SEPARATOR.test(visible[index + 1])
+    ) {
+      const header = splitTableRow(line);
+      index += 2;
+      const rows = [];
+      while (index < visible.length && /^\s*\|/.test(visible[index])) {
+        rows.push(splitTableRow(visible[index]));
+        index += 1;
+      }
+      blocks.push({ type: 'table', header, rows });
+      continue;
+    }
+
     if (!line.trim()) {
       index += 1;
       continue;
@@ -152,6 +170,31 @@ export function parseMarkdown(text, baseUrl) {
   }
 
   return { blocks, truncated };
+}
+
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
+/** One `| a | b |` line as cells; `\|` stays inside a cell. */
+function splitTableRow(line) {
+  const text = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells = [];
+  let cell = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '\\' && text[index + 1] === '|') {
+      cell += '|';
+      index += 1;
+      continue;
+    }
+    if (char === '|') {
+      cells.push(cell.trim());
+      cell = '';
+      continue;
+    }
+    cell += char;
+  }
+  cells.push(cell.trim());
+  return cells;
 }
 
 const INLINE = /(!?\[[^\]]*\]\([^)\s]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
@@ -260,6 +303,34 @@ export function renderMarkdown(container, text, baseUrl) {
       const quote = document.createElement('blockquote');
       appendInline(quote, block.text, baseUrl);
       container.appendChild(quote);
+    } else if (block.type === 'table') {
+      const table = document.createElement('table');
+      table.className = 'markdown-table';
+      const head = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      for (const cell of block.header) {
+        const th = document.createElement('th');
+        appendInline(th, cell, baseUrl);
+        headRow.appendChild(th);
+      }
+      head.appendChild(headRow);
+      table.appendChild(head);
+      const body = document.createElement('tbody');
+      for (const row of block.rows) {
+        const tr = document.createElement('tr');
+        for (const cell of row) {
+          const td = document.createElement('td');
+          appendInline(td, cell, baseUrl);
+          tr.appendChild(td);
+        }
+        body.appendChild(tr);
+      }
+      table.appendChild(body);
+      // Narrow screens scroll a wide table instead of squeezing every cell.
+      const wrap = document.createElement('div');
+      wrap.className = 'markdown-table-wrap';
+      wrap.appendChild(table);
+      container.appendChild(wrap);
     } else if (block.type === 'rule') {
       container.appendChild(document.createElement('hr'));
     } else {
