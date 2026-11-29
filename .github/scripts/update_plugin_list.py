@@ -170,6 +170,12 @@ def url_field(manifest: dict[str, object], name: str, *, https_only: bool = Fals
     return value if host and "@" not in host else None
 
 
+def ui_surface(manifest: dict[str, object]) -> bool:
+    """A declared GUI surface; ``headerless`` is a UI object but not a page."""
+    ui = manifest.get("ui")
+    return isinstance(ui, dict) and ui.get("type") != "headerless"
+
+
 def author_field(manifest: dict[str, object]) -> dict[str, str] | None:
     author = manifest.get("author")
     if not isinstance(author, dict):
@@ -275,7 +281,7 @@ def metadata_for(
                 "desc": str(manifest.get("desc") or ""),
                 # Whether the package declares a browser/GUI surface. The store
                 # uses it to pick its default icon; it is not a security fact.
-                "ui": isinstance(manifest.get("ui"), dict),
+                "ui": ui_surface(manifest),
             }
             author = author_field(manifest)
             if author:
