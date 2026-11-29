@@ -80,35 +80,51 @@ plugin start <id>
 
 插件有 `config` 时，建议在包里放一份 `config.schema.json`，并在清单写
 `"configSchema": "config.schema.json"`（不写时宿主按 `<config>.schema.json`、再按
-`config.schema.json` 找）。宿主控制台会照着它渲染文本框、下拉框、开关、复选框组和多行框，
-并在提交前做必填/类型/范围校验。没有 schema 的插件行为完全不变，仍然是原文编辑。
+`config.schema.json` 找）。宿主控制台会照着它递归渲染对象和数组，并在提交前做必填/类型/
+范围校验。没有 schema 的插件行为完全不变，仍然是原文编辑。
 
 ```json
 {
-  "schema": 1,
-  "title": "插件商店",
-  "format": "json",
+  "schema": 2,
+  "title": "动态 DNS",
+  "format": "toml",
+  "definitions": {
+    "Provider": {
+      "type": "object",
+      "fields": [
+        {"key": "zone", "label": "根域名", "type": "string", "required": true},
+        {"key": "token", "label": "Token", "type": "string", "secret": true}
+      ]
+    }
+  },
   "fields": [
-    {"key": "catalog_source", "label": "目录来源", "type": "enum",
-     "options": [{"value": "github", "label": "GitHub"}, "gitee"], "default": "github"},
-    {"key": "github_token", "label": "GitHub Token", "type": "string", "secret": true},
-    {"key": "release_cache_minutes", "label": "缓存（分钟）", "type": "integer",
-     "min": 0, "max": 1440, "default": 15}
+    {"key": "scheduler", "label": "调度", "type": "object", "fields": [
+      {"key": "cron", "label": "cron", "type": "string", "default": "0 */5 * * * *"}
+    ]},
+    {"key": "provider", "label": "服务商", "type": "array", "minItems": 1,
+     "titleKey": "zone", "items": {"ref": "Provider"}}
   ]
 }
 ```
 
-- `type`：`string` 文本框、`text` 多行框（只限 json/yaml）、`bool` 开关、`enum` 下拉、
-  `multi` 复选框组（必须有 `options`）、`integer` / `number` 数字框。
-- 每个字段可写 `required`、`editable`、`default`、`description`、`placeholder`、
-  `min`/`max`（仅数字）、`maxLength`（仅 string/text）、`group`（表单分节）、
-  `secret`（密码框，只限 string/text）。`enum`/`multi` 的 `options` 可以是字符串或
-  `{value,label}`。
-- 路径按格式走：json 用点路径并支持数组下标（`inbounds.0.listen_port`）；yaml 用嵌套映射
-  的键路径（`dns.listen`）；toml 用表/数组表路径（`detect.0.url`）；ini 是
-  `section.key`；text 是等号左边的键名。
-- 适配器只改命中的标量，注释和未知键/表原样保留。YAML 数组、块标量、锚点、多文档，TOML
-  多行数组/内联表，JSON 非对象根，INI 重复键都会让表单回退原文，不会猜着改。
+- 节点只有三种：标量、`object`（`fields`）、`array`（`items`）。键是单段名，嵌套由结构表达，
+  不再写 `provider.0.zone` 这种下标路径。
+- `definitions` 里定义可复用的对象，字段写 `{"ref": "Provider"}` 引用；也接受
+  `#/definitions/Provider`。引用只能成 DAG，成环会在打包时拒绝。引用点只允许
+  `key`/`label`/`description`/`editable`，不能再叠 `type`/`default`。
+- `type`：`string`、`text`（只限 json/yaml）、`bool`、`enum`、`multi`、`integer`、
+  `number`、`object`、`array`。
+- 约束：`required`（只对标量，数组用 `minItems`）、`minLength`/`maxLength`（string/text）、
+  `min`/`max`（数字）、`minItems`/`maxItems`（数组）、`default`（标量或标量数组，不物化写入）。
+- 显示：`label`、`description`（tip）、`placeholder`、`group`（只对标量）、`editable`、
+  `secret`（只限 string/text）、数组的 `titleKey`（取元素内某标量作卡片标题）和
+  `itemLabel`（支持 `{index}`）。
+- 格式能力：json/yaml/toml 支持 object 和 array；ini 只允许一层 `[section]`、不能有数组；
+  text 只能有标量。安装/打包时按 `format` 拒绝不支持的形状。
+- 适配器只改命中的值，注释和未知键/表原样保留；TOML 的 `[[array]]` 可以整组增删。
+  YAML 序列、块标量、锚点/多文档，TOML 内联表/多行数组，JSON 非对象根，INI 重复键都会让
+  表单回退原文，不会猜着改。
+- v1 的扁平字段清单（`a.b`、`a.0.b`）仍然能解析并归一化成树，但新插件请直接写 `schema: 2`。
 - **schema 只负责“能安全编辑哪些字段”**；插件自己的 `configCheck` 仍是最后一道语义校验。
 - schema 和配置模板一样必须出现在 `files[]` 里；`plugin bundle` 和宿主安装都会校验它。
   改模板时同步改 schema，别让可选值/端口范围过期。
