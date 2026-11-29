@@ -105,9 +105,10 @@ cd tools/cli && cargo build --release
 ## 配置表单（可选）
 
 插件有 `config` 时可以再带一份 `config.schema.json`，清单写 `"configSchema": "config.schema.json"`。
-宿主控制台会按 schema 渲染文本框 / 下拉框 / 开关 / 复选框组，校验必填与类型；没有 schema 的插件
-仍然只有原文编辑器。完整字段规则见 [skills/svcd-plugin/SKILL.md](skills/svcd-plugin/SKILL.md)，
-本仓库的 ddns / hysteria / meow / plugin-store / sshd / sshfs 都已经带 schema。
+schema v2 用树模型描述对象/数组，`definitions` + `ref` 复用重复结构，数组可写 `minItems`、
+`titleKey`；宿主控制台会递归渲染并支持数组增删。没有 schema 的插件仍然只有原文编辑器。
+完整字段规则见 [skills/svcd-plugin/SKILL.md](skills/svcd-plugin/SKILL.md)，本仓库的
+ddns / hysteria / meow / plugin-store / sshd / sshfs 都已经带 v2 schema。
 
 改配置模板时同步改 schema：schema 会和模板一起签名、一起安装校验；解析失败或不支持的结构会让
 控制台自动回退原文，不会猜着改。

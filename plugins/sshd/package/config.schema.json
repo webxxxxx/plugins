@@ -1,17 +1,16 @@
 {
-  "schema": 1,
+  "schema": 2,
   "title": "SSH 服务",
   "format": "text",
   "fields": [
     {
       "key": "port",
-      "label": "SSH 端口",
+      "label": "监听端口",
       "type": "integer",
+      "required": true,
       "min": 1,
       "max": 65535,
-      "required": true,
-      "default": 2222,
-      "description": "非 root 运行时请用 >=1024 的端口。"
+      "default": 2222
     }
   ]
 }
