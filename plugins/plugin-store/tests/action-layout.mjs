@@ -33,7 +33,7 @@ check('the action button carries its column class', body.includes("button.classN
 
 // A yellow fill needs its own variables: `primary` is the ordinary blue action.
 check('the confirm colour is defined', /--confirm:\s*#[0-9a-f]{6}/i.test(css));
-check('the confirm rule uses that colour', /\.cell-action button\.confirm\s*\{[^}]*background:\s*var\(--confirm\)/.test(css));
+check('the confirm rule uses that colour', /\.cell-action button\.confirm[^{]*\{[^}]*background:\s*var\(--confirm\)/.test(css));
 check('the confirming state selects the confirm style', body.includes("confirming ? 'confirm small'"));
 
 if (failures > 0) {

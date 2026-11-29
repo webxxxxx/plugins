@@ -77,13 +77,15 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 1px 2px rgba(47, 111, 237, .25); }
   /* The store's own upgrade needs a second click; that confirmation state is
      yellow so it cannot be mistaken for the ordinary blue action. */
-  .cell-action button.confirm {
+  .cell-action button.confirm,
+  .detail-actions button.confirm {
     background: var(--confirm);
     border-color: var(--confirm-line);
     color: var(--confirm-ink);
     font-weight: 600;
   }
-  .cell-action button.confirm:hover:not(:disabled) { border-color: var(--confirm-ink); }
+  .cell-action button.confirm:hover:not(:disabled),
+  .detail-actions button.confirm:hover:not(:disabled) { border-color: var(--confirm-ink); }
   button.small { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
   button.danger { color: var(--bad); }
   button.danger:hover:not(:disabled) { border-color: var(--bad); }
@@ -150,7 +152,7 @@
   /* Collapsing the progress dialog leaves this fixed button behind, so a
      running job can be opened again instead of being lost. */
   .job-reopen {
-    position: fixed; right: 18px; bottom: 18px; z-index: 40;
+    position: fixed; right: 18px; bottom: 18px; z-index: 70;
     display: inline-flex; align-items: center; gap: 8px;
     max-width: min(340px, calc(100vw - 36px));
     padding: 10px 14px; border: 1px solid var(--accent); border-radius: 999px;
@@ -171,6 +173,9 @@
      host's decision (smallest volume that fits), so nothing here asks for a
      directory. */
   .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+  /* The detail stays open under these dialogs when the page is the console's
+     window (there is no list to fall back to), so they sit one layer above it. */
+  #jobmodal, #modal, #rootmodal { z-index: 60; }
   .modal-card { width: min(460px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; box-shadow: 0 18px 48px rgba(0, 0, 0, .35); }
   .modal-title { font-weight: 650; font-size: 15px; }
   .modal-text { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 8px 0 0; overflow-wrap: anywhere; }
@@ -201,25 +206,32 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch;
   }
   .cell-action button + button { margin-left: 6px; }
-  /* The close button lives outside the scrolling area so it stays at the top
-     while a long README scrolls. */
-  .detail-card { width: min(760px, 100%); max-height: min(86vh, 900px); display: flex; flex-direction: column; overflow: hidden; }
-  .detail-head { flex: 0 0 auto; display: flex; gap: 12px; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-  .detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .detail-head .plugin-icon { width: 56px; height: 56px; border-radius: 12px; font-size: 22px; }
-  .detail-head-text { min-width: 0; flex: 1; }
-  .detail-sub { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+  /* The detail is one panel: a header that never scrolls (identity, links and
+     the install action) above the README. The action sits in that header so a
+     long README cannot push it out of reach, and the header stays in view while
+     the document scrolls. */
+  .detail-card { width: min(780px, 100%); max-height: min(86vh, 900px); display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+  .detail-head { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; padding: 18px 20px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 55%, var(--panel)); }
+  .detail-head .plugin-icon { width: 52px; height: 52px; border-radius: 12px; font-size: 21px; }
+  .detail-head-text { min-width: 0; flex: 1 1 220px; }
+  .detail-sub { color: var(--muted); font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
   /* Homepage and issue tracker sit in the header, above the scrolling README:
      both are "go somewhere else" actions, not part of the document. */
-  .detail-head-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 5px; font-size: 12px; }
+  .detail-head-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; font-size: 12px; }
   .detail-head-links:empty { display: none; }
   .detail-head-links a { color: var(--accent); }
-  .detail-close { margin-left: auto; align-self: flex-start; }
-  .detail-meta { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-size: 13px; }
-  .detail-fact { display: flex; gap: 8px; flex-wrap: wrap; }
-  .detail-fact .label { color: var(--muted); min-width: 4em; }
-  .detail-summary { margin-top: 12px; font-size: 13px; }
-  .detail-body { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.75; overflow-wrap: anywhere; }
+  .detail-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .detail-actions button { padding: 7px 14px; font-size: 12.5px; border-radius: 8px; }
+  .detail-close { width: 32px; height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; border-radius: 8px; }
+  .detail-close:hover:not(:disabled) { background: var(--bg); color: var(--ink); border-color: transparent; }
+  .detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px 20px; }
+  .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+  .detail-meta:empty { display: none; }
+  .detail-fact { display: inline-flex; gap: 6px; align-items: baseline; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); }
+  .detail-fact .label { color: var(--muted); }
+  .detail-summary { margin-top: 12px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+  .detail-body { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); line-height: 1.75; overflow-wrap: anywhere; }
+  .detail-body > :first-child { margin-top: 0; }
   .detail-body h2, .detail-body h3, .detail-body h4, .detail-body h5, .detail-body h6 { margin: 18px 0 8px; line-height: 1.35; }
   .detail-body h2 { font-size: 18px; }
   .detail-body h3 { font-size: 16px; }
@@ -234,6 +246,16 @@
   .detail-body img.markdown-image { max-width: 100%; height: auto; border-radius: 8px; }
   .detail-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   .detail-loading { color: var(--muted); font-size: 13px; padding: 10px 0; }
+  /* Opened as `?plugin=` inside the console's window, the detail is the page:
+     no dimmed list behind it and no floating card, so the iframe content and
+     the console's window chrome read as one frame. That window owns the close
+     button (and Esc), so this copy has no ×. */
+  body.embedded #detailmodal { padding: 0; background: var(--panel); }
+  body.embedded .detail-card { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+  body.embedded main > header, body.embedded main > .toolbar, body.embedded main > .panel { display: none; }
+  body.embedded #notice { margin: 14px 20px 0; }
+  body.embedded .detail-close { display: none; }
+  body.embedded .detail-scroll { padding-bottom: 24px; }
   /* README tables: GFM renders them, so they get a real table style. */
   .markdown-table-wrap { margin: 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .markdown-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -280,6 +302,13 @@
     td.cell-action { grid-column: 1 / -1; grid-row: 4; display: flex; gap: 8px; margin-top: 10px; white-space: normal; text-align: left; }
     td.cell-action button { flex: 1 1 0; width: auto; padding: 10px 12px; font-size: 13px; border-radius: 9px; }
     td.cell-action button + button { margin-left: 0; }
+    /* README tables keep their grid: the list's card layout turns every <tr>
+       into a block, which stacks a Markdown table's columns on a phone. */
+    .markdown-table { display: table; min-width: 480px; }
+    .markdown-table thead { display: table-header-group; }
+    .markdown-table tbody { display: table-row-group; }
+    .markdown-table tr { display: table-row; }
+    .markdown-table th, .markdown-table td { display: table-cell; }
     .plugin-head { gap: 11px; }
     .plugin-icon { width: 40px; height: 40px; border-radius: 10px; }
     .plugin-summary { max-width: none; white-space: normal; overflow: visible; }
@@ -289,8 +318,12 @@
     .modal { padding: 10px; }
     .modal-card { border-radius: 14px; padding: 16px; }
     .detail-card { width: 100%; height: calc(100vh - 20px); height: calc(100dvh - 20px); max-height: calc(100dvh - 20px); }
-    .detail-head .plugin-icon { width: 46px; height: 46px; }
-    .detail-close { width: 38px; height: 38px; font-size: 18px; }
+    .detail-head { gap: 10px; padding: 14px 14px 12px; }
+    .detail-head .plugin-icon { width: 44px; height: 44px; border-radius: 10px; }
+    .detail-head-text { flex-basis: 150px; }
+    .detail-actions button { padding: 8px 12px; }
+    .detail-close { width: 34px; height: 34px; font-size: 17px; }
+    .detail-scroll { padding: 12px 14px 18px; }
     .job { max-height: calc(100dvh - 24px); padding: 16px; }
     .job-reopen { right: 12px; bottom: 12px; }
     footer { margin-top: 14px; }
@@ -404,16 +437,15 @@
           <div class="detail-sub" id="detailsub"></div>
           <div class="detail-head-links" id="detailheadlinks"></div>
         </div>
-        <button id="detailclose" class="small detail-close" aria-label="关闭">×</button>
+        <div class="detail-actions">
+          <button id="detailinstall" class="primary small">安装</button>
+          <button id="detailclose" class="small detail-close" aria-label="关闭">×</button>
+        </div>
       </div>
       <div class="detail-scroll" id="detailscroll">
         <div class="detail-meta" id="detailmeta"></div>
         <div class="detail-summary" id="detailsummary"></div>
         <div class="detail-body" id="detailbody"></div>
-        <div class="modal-actions">
-          <button id="detailinstall" class="primary small">安装</button>
-          <button id="detailclose2" class="small">关闭</button>
-        </div>
       </div>
     </div>
   </div>
@@ -468,17 +500,27 @@
   const detailHeadLinks = $('detailheadlinks');
   const detailInstall = $('detailinstall');
   const detailClose = $('detailclose');
-  const detailClose2 = $('detailclose2');
   // The console opens a row's version with `?plugin=<name>`; the catalog load
   // then opens that plugin's detail modal, which reuses the list's install and
   // upgrade flow. A finished install closes that window so the console list
   // (now with the new version) is visible again (#377).
   const DEEP_LINK = new URLSearchParams(location.search).has('plugin');
+  // Inside the console's window the detail is the page, not a card over the
+  // list: the window chrome already names the plugin, so a dimmed store behind
+  // a floating dialog reads as a box inside a box.
+  const EMBEDDED = DEEP_LINK && window.parent !== window;
+  if (EMBEDDED) document.body.classList.add('embedded');
 
   function finishInstall() {
     if (!DEEP_LINK) return;
-    if (!window.parent || window.parent === window) return;
+    requestWindowClose();
+  }
+
+  function requestWindowClose() {
+    if (!EMBEDDED) return false;
+    if (!window.parent || window.parent === window) return false;
     window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin);
+    return true;
   }
 
   const SOURCE = { network: '在线', cache: '本地缓存', snapshot: '内置快照' };
@@ -848,7 +890,8 @@
     }
     prevButton.disabled = data.page <= 1;
     nextButton.disabled = data.pages === 0 || data.page >= data.pages;
-
+    // The detail header mirrors the row's action state (self-confirm, job).
+    syncDetailAction();
   }
 
   // One row is one install slot: a plugin at one version on one platform, plus
@@ -944,16 +987,39 @@
     detailMeta.appendChild(line);
   }
 
-  // The page form is only used for a `?plugin=` link. Inside the console's
-  // window its × is hidden and a finished install closes that window; in the
-  // store's own window (a bare link, no `embed`) the × just goes back to the
-  // list, and a top-level tab tries to close itself.
+  // The detail is a modal over the list. Inside the console's window the page
+  // is the detail itself: closing goes through the host window, and an install
+  // keeps the detail visible behind the progress card.
   function closeDetail() {
     detailRequest += 1;
     detailRow = null;
     detailEntry = null;
     detailModal.classList.add('hidden');
     detailBody.replaceChildren();
+  }
+
+  // The detail header carries the install action, so its label follows the job:
+  // a second click while this plugin is installing is never offered, and the
+  // header says which phase is running instead of going stale. Upgrading the
+  // store itself still needs the list's two-click confirmation, shown here too.
+  function syncDetailAction() {
+    if (!detailEntry || !detailRow) return;
+    const entry = detailEntry;
+    const installedVersion = state.installed.get(detailRow.name);
+    const upToDate = installedVersion !== undefined &&
+      (!installedVersion || compareVersions(installedVersion, entry.version) >= 0);
+    const canUpgrade = installedVersion !== undefined && Boolean(installedVersion) &&
+      compareVersions(installedVersion, entry.version) < 0;
+    const isSelf = Boolean(state.selfId) && entry.name === state.selfId;
+    const confirming = isSelf && Boolean(selfConfirm) && selfConfirm.version === entry.version &&
+      Date.now() < selfConfirm.until;
+    const job = state.job && !state.job.done ? state.job : null;
+    detailInstall.classList.toggle('hidden', upToDate && !job);
+    detailInstall.classList.toggle('confirm', confirming && !job);
+    detailInstall.disabled = Boolean(job);
+    detailInstall.textContent = job && job.name === detailRow.name
+      ? (PHASE[job.phase] || '安装') + '…'
+      : confirming ? '确认升级' : canUpgrade ? '升级到 ' + entry.version : '安装';
   }
 
   // The detail view is read-only except for install: it uses the same entry the
@@ -970,7 +1036,11 @@
     const facts = [entry.name, entry.version, entry.platform];
     if (entry.device) facts.push(entry.device + ' 专用');
     detailSub.textContent = facts.join(' · ');
-    detailIcon.replaceChildren(iconNode(entry, 56));
+    // The header sizes its icon from CSS, so the phone layout can shrink it.
+    const icon = iconNode(entry, 52);
+    icon.style.width = '';
+    icon.style.height = '';
+    detailIcon.replaceChildren(icon);
 
     detailMeta.replaceChildren();
     const authorValue = document.createElement('span');
@@ -1009,17 +1079,12 @@
     const feedback = issues && externalLink('问题反馈 ↗', issues);
     if (feedback) detailHeadLinks.appendChild(feedback);
 
-    const installedVersion = state.installed.get(row.name);
-    const upToDate = installedVersion !== undefined &&
-      (!installedVersion || compareVersions(installedVersion, entry.version) >= 0);
-    const canUpgrade = installedVersion !== undefined && Boolean(installedVersion) &&
-      compareVersions(installedVersion, entry.version) < 0;
-    detailInstall.classList.toggle('hidden', upToDate);
-    detailInstall.disabled = Boolean(state.job && !state.job.done);
-    detailInstall.textContent = canUpgrade ? '升级到 ' + entry.version : '安装';
+    syncDetailAction();
     detailInstall.onclick = () => {
-      closeDetail();
+      if (!EMBEDDED) closeDetail();
       startInstall(entry);
+      // The store's upgrade asks for a second click; `startInstall` renders the
+      // list when it sets that state, and `render` refreshes this button.
     };
 
     detailBody.replaceChildren();
@@ -1285,6 +1350,7 @@
 
   function updateJob(job) {
     state.job = job;
+    syncDetailAction();
     if (!job) {
       jobModal.classList.add('hidden');
       jobPanel.className = 'job';
@@ -1951,12 +2017,19 @@
   };
 
   detailClose.onclick = closeDetail;
-  detailClose2.onclick = closeDetail;
   detailModal.addEventListener('click', (event) => {
     if (event.target === detailModal) closeDetail();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !detailModal.classList.contains('hidden')) closeDetail();
+    if (event.key !== 'Escape' || detailModal.classList.contains('hidden')) return;
+    // The console's window has no store list behind it: Esc closes the window,
+    // unless a progress card is up (that message has to stay readable).
+    if (EMBEDDED) {
+      if (!jobModal.classList.contains('hidden')) return;
+      requestWindowClose();
+      return;
+    }
+    closeDetail();
   });
 
   jobClose.onclick = () => {

@@ -68,6 +68,9 @@ function updater(hiddenFor = null) {
   nodes.jobModal.classList.add('hidden');
   nodes.jobReopen.classList.add('hidden');
   const state = { job: null };
+  // `updateJob` also refreshes the header action of an open detail; that path
+  // needs the detail DOM, so this harness only counts the calls.
+  const synced = { count: 0 };
   const { updateJob } = new Function(
     'state',
     'hideJobFor',
@@ -81,6 +84,7 @@ function updater(hiddenFor = null) {
     'jobReopenLabel',
     'PHASE',
     'fmtBytes',
+    'syncDetailAction',
     updateSource + '\nreturn { updateJob, jobPercent };',
   )(
     state,
@@ -95,8 +99,9 @@ function updater(hiddenFor = null) {
     nodes.jobReopenLabel,
     PHASE,
     (n) => n + ' B',
+    () => { synced.count += 1; },
   );
-  return { updateJob, nodes, state };
+  return { updateJob, nodes, state, synced };
 }
 
 // -- the page structure -----------------------------------------------------
@@ -145,6 +150,7 @@ check('opening a detail starts at the top', body.includes('detailScroll.scrollTo
 const idle = updater();
 idle.updateJob(null);
 check('no job hides the dialog', idle.nodes.jobModal.classList.hidden);
+check('a job update refreshes the detail header action', idle.synced.count > 0);
 check('no job hides the reopen button', idle.nodes.jobReopen.classList.hidden);
 check('no job clears the card state', idle.nodes.jobPanel.className === 'job');
 

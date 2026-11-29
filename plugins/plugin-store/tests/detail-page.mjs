@@ -48,12 +48,47 @@ check(
 );
 check(
   'the close only fires for a deep link inside a window',
-  body.includes('if (!window.parent || window.parent === window) return;'),
+  body.includes('if (!EMBEDDED) return false;') &&
+    body.includes('if (!window.parent || window.parent === window) return false;'),
+);
+check(
+  'the install action sits in the detail header, above the scrolling README',
+  page.indexOf('id="detailinstall"') > page.indexOf('<div class="detail-actions">') &&
+    page.indexOf('id="detailinstall"') < page.indexOf('<div class="detail-scroll"'),
+);
+const detailMarkup = page.slice(page.indexOf('<div id="detailmodal"'), page.indexOf('</main>'));
+check(
+  'the detail no longer has a second close/install row at the bottom',
+  !detailMarkup.includes('id="detailclose2"') && !detailMarkup.includes('modal-actions'),
+);
+check(
+  'an embedded detail is the page, not a card over the list',
+  body.includes("const EMBEDDED = DEEP_LINK && window.parent !== window;") &&
+    body.includes("if (EMBEDDED) document.body.classList.add('embedded');") &&
+    page.includes('body.embedded #detailmodal {') &&
+    page.includes('body.embedded .detail-card {') &&
+    page.includes('body.embedded .detail-close { display: none; }'),
+);
+check(
+  'a running job keeps the detail action disabled and names the phase',
+  body.includes('function syncDetailAction()') &&
+    body.includes('detailInstall.disabled = Boolean(job);') &&
+    body.includes("(PHASE[job.phase] || '安装') + '…'"),
+);
+check(
+  'the store upgrade confirmation also shows in the detail header',
+  body.includes("detailInstall.classList.toggle('confirm', confirming && !job);") &&
+    body.includes("confirming ? '确认升级'"),
 );
 check(
   'Markdown tables get a scroll wrapper and a table style',
   page.includes('.markdown-table-wrap {') &&
     page.includes('.markdown-table th, .markdown-table td {'),
+);
+check(
+  'Markdown tables stay tables under the phone card layout',
+  /\.markdown-table \{ display: table; min-width: 480px; \}/.test(page) &&
+    page.includes('.markdown-table thead { display: table-header-group; }'),
 );
 
 if (failures > 0) {
