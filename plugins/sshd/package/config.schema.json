@@ -5,12 +5,13 @@
   "fields": [
     {
       "key": "port",
-      "label": "监听端口",
+      "label": "SSH 端口",
       "type": "integer",
-      "required": true,
       "min": 1,
       "max": 65535,
-      "default": 2222
+      "required": true,
+      "default": 2222,
+      "description": "非 root 运行时请用 >=1024 的端口。"
     }
   ]
 }

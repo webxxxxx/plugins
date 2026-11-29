@@ -5,59 +5,60 @@
   "fields": [
     {
       "key": "SSHFS_HOST",
-      "label": "主机",
+      "label": "远端地址",
       "type": "string",
-      "required": true,
       "group": "连接",
-      "maxLength": 255
+      "required": true,
+      "placeholder": "192.168.10.45"
     },
     {
       "key": "SSHFS_USER",
-      "label": "用户名",
+      "label": "登录用户",
       "type": "string",
-      "required": true,
       "group": "连接",
-      "maxLength": 64
+      "required": true,
+      "placeholder": "root"
     },
     {
       "key": "SSHFS_PATH",
-      "label": "远端路径",
+      "label": "远端目录",
       "type": "string",
-      "required": true,
       "group": "连接",
-      "maxLength": 1024
+      "required": true,
+      "placeholder": "/root/zte"
     },
     {
       "key": "SSHFS_PORT",
-      "label": "端口",
+      "label": "SSH 端口",
       "type": "integer",
-      "required": true,
       "group": "连接",
+      "required": true,
       "min": 1,
       "max": 65535,
-      "default": 22
+      "placeholder": "22"
     },
     {
       "key": "SSHFS_MNT",
-      "label": "本地挂载点",
+      "label": "挂载点",
       "type": "string",
       "group": "可选",
-      "maxLength": 1024
+      "placeholder": "data/mnt"
     },
     {
       "key": "SSHFS_KEY",
       "label": "私钥路径",
       "type": "string",
       "group": "可选",
-      "maxLength": 1024
+      "placeholder": "data/ssh/id_ed25519"
     },
     {
       "key": "SSHFS_ALIVE",
-      "label": "保活间隔（秒）",
+      "label": "ServerAliveInterval（秒）",
       "type": "integer",
       "group": "可选",
-      "min": 0,
-      "max": 86400
+      "min": 1,
+      "max": 3600,
+      "default": 15
     }
   ]
 }
