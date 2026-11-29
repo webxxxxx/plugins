@@ -512,8 +512,8 @@
   if (EMBEDDED) document.body.classList.add('embedded');
 
   function finishInstall() {
-    if (!DEEP_LINK) return;
-    requestWindowClose();
+    if (!DEEP_LINK) return false;
+    return requestWindowClose();
   }
 
   function requestWindowClose() {
@@ -1950,7 +1950,10 @@
           jobBar.style.width = '100%';
           jobMessage.textContent = '已升级到 ' + service.version + '，正在刷新页面…';
           showNotice('插件商店已升级到 ' + service.version + '，正在刷新页面', 'ok');
-          setTimeout(() => location.reload(), 700);
+          // The console's window cannot refresh the list behind it on its own:
+          // ask it to close and reload, the same return as any other install.
+          // Only a page that stays open has to reload itself.
+          if (!finishInstall()) setTimeout(() => location.reload(), 700);
           return;
         }
       } catch (_) {

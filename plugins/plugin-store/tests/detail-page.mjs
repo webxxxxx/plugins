@@ -42,9 +42,13 @@ check(
 check(
   'a finished install from the console closes that window',
   body.includes('function finishInstall()') &&
-    body.includes('if (!DEEP_LINK) return;') &&
+    body.includes('if (!DEEP_LINK) return false;') &&
     body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
     body.includes('finishInstall();'),
+);
+check(
+  'a store self-upgrade also closes that window instead of reloading a dead frame',
+  /if \(!finishInstall\(\)\) setTimeout\(\(\) => location\.reload\(\), 700\);/.test(body),
 );
 check(
   'the close only fires for a deep link inside a window',
