@@ -1,0 +1,91 @@
+# ddns.toml —— 从 ddns-rs 原样继承的配置格式。
+#
+# 与 ddns-rs 的差别只有三处：
+#   1. [http] 整段没有了 —— 这个插件不开端口，页面由宿主管理；
+#   2. [[detect]] 的 kind = "interface" 没有了（它依赖 pnet，且 Windows 上无效）
+#      和 [scheduler] concurrency（更新现在是单线程顺序执行）；
+#   3. [[detect]] 多了一个可选 family = "v4" | "v6"，不写表示两种都适用。
+#
+# 字符串里的 ${VAR} 会在读取时替换成环境变量；变量不存在时保持原样，
+# 这样报错信息里还能看见 ${CF_TOKEN} 本身。
+
+#######################
+# 1) 调度
+#######################
+[scheduler]
+# 六段 cron：秒 分 时 日 月 周。缺省 = 只在启动时跑一次。
+cron = "0 */5 * * * *"
+
+##########################################
+# 2) 公网 IP 探测链
+#    按 priority 从小到大依次尝试，第一个成功的生效。
+##########################################
+
+[[detect]]
+priority = 10
+kind     = "http"
+url      = "https://ipinfo.io/ip"
+timeout  = 2000
+family   = "v4"
+
+[[detect]]
+priority = 20
+kind     = "http"
+url      = "https://api.ipify.org"
+timeout  = 2000
+family   = "v4"
+
+# IPv6 探测：本机有全球 v6 地址就优先从网卡读——不需要 v6 出口。
+# iface 可省略（任意网卡），写的话是大小写不敏感的子串，例如 "以太网" / "eth0"。
+[[detect]]
+priority = 5
+kind     = "interface"
+family   = "v6"
+# iface  = "以太网"
+
+# 如果本机确实有能出网的 IPv6，也可以用回显服务；注意它必须真的走 v6 才能
+# 返回 v6，否则只会回一个 v4 地址。
+# [[detect]]
+# priority = 30
+# kind     = "http"
+# url      = "https://api6.ipify.org"
+# timeout  = 2000
+# family   = "v6"
+
+# 从本机命令取 IP（PPPoE / 路由器常用）：
+# [[detect]]
+# priority = 40
+# kind     = "command"
+# cmd      = "ip -4 addr show ppp0 | awk '/inet /{print $2}' | cut -d/ -f1"
+# timeout  = 3000
+
+##########################################
+# 3) DNS 记录
+#    至少写一条，否则插件会拒绝启动。
+##########################################
+
+# ---------- Cloudflare ----------
+# [[provider]]
+# kind        = "cloudflare"
+# alias       = "cf-home"
+# zone        = "example.com"      # 根域名
+# record      = "home"             # 单个名字：根记录写 "@"，泛解析写 "*"
+# records     = ["@", "home", "*"] # 或者一次写多个（给了 records 就忽略 record）
+# record_type = "A"                # A | AAAA
+# ttl         = 0                  # 0 = 自动（Cloudflare 里是 1）
+# token       = "${CF_TOKEN}"      # 需要 Zone:Read + DNS:Edit
+
+# ---------- 阿里云 ----------
+# [[provider]]
+# kind          = "aliyun"
+# alias         = "ali-home"
+# zone          = "example.net"    # 云解析列表里添加的那个域名
+# records       = ["@", "office", "*.dev"]
+# record_type   = "AAAA"
+# ttl           = 600              # 阿里云下限 600；0 也会取 600
+# access_key    = "${ALI_KEY}"     # RAM 子账号，授予云解析读写即可
+# access_secret = "${ALI_SEC}"
+# region        = "cn-hangzhou"    # 保留字段，DNS 接口只有一个 endpoint
+#
+# 注意：zone 必须是云解析里的主域名，子域全部写进 record(s)。
+# 例如 zone = "webx.xin" + records = ["office.dns"] 得到 office.dns.webx.xin。

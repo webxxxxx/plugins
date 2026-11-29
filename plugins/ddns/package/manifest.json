@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "id": "ddns",
+  "name": "动态 DNS",
+  "version": "0.1.9",
+  "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/ddns",
+    "ready": "notify"
+  },
+  "ui": {
+    "type": "headerless"
+  },
+  "config": "config/ddns.toml",
+  "capabilities": [
+    {
+      "name": "status",
+      "desc": "最近一次探测到的公网 IP、下一次执行时间和每条记录的状态",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "cycles": {
+            "type": "integer"
+          },
+          "last_cycle": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_v4": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_v6": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_tick": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "ip": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_ok": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "update_now",
+      "desc": "立即执行一轮探测与更新（异步排队，结果看 status）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  ]
+}

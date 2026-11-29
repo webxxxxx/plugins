@@ -1,0 +1,30 @@
+[package]
+name = "ddns"
+version = "0.1.9"
+edition = "2021"
+publish = false
+
+# Shape follows plugins/plugin-store: the svcd SDK plus the smallest set of
+# crates the port actually needs. TLS is ureq's `tls` feature (rustls +
+# webpki-roots) -- no openssl, no tokio, no reqwest.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+svcd-plugin = { path = "../../sdk/rust" }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+cron = "0.15"
+hmac = "0.12"
+sha1 = "0.10"
+base64 = "0.22"
+# Reads the address straight off the NIC: the only way to learn a global IPv6
+# on a host whose IPv6 egress is blocked.
+if-addrs = "0.13"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
