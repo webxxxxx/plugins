@@ -625,7 +625,8 @@ jobs:
         shell: bash
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          GITEE_REPO: ${{ vars.GITEE_REPO || 'webxxxxx/plugins' }}
+          # 仓库名可以是 repository variable，也可以是 secret（两种都有人在用）。
+          GITEE_REPO: ${{ vars.GITEE_REPO || secrets.GITEE_REPO || 'webxxxxx/plugins' }}
         run: |
           set -euo pipefail
           if [ -z "${GITEE_TOKEN:-}" ]; then
@@ -636,12 +637,18 @@ jobs:
           repo="${repo#https://gitee.com/}"
           repo="${repo#http://gitee.com/}"
           repo="${repo%.git}"
+          # 期望 owner/repo；不符合就别拼 URL（避免把 token 之类的东西当路径发出去）。
+          case "$repo" in
+          */*) ;;
+          *) echo "::warning::GITEE_REPO 不是 owner/repo 形式，跳过 Gitee 镜像"; exit 0 ;;
+          esac
           url="https://gitee.com/api/v5/repos/${repo}/remote_mirror/pull?access_token=${GITEE_TOKEN}"
           if curl --fail-with-body -sS --retry 2 --max-time 60 \
               -X POST "$url" \
               -H 'Content-Type: application/json' \
               -d '{}' -o /tmp/gitee-mirror.json; then
-            echo "Gitee pull mirror requested for ${repo}"
+            # 不打印 repo：它可能来自 secret，值不该进日志。
+            echo "Gitee pull mirror requested"
             cat /tmp/gitee-mirror.json 2>/dev/null || true
           else
             echo "::warning::Gitee pull mirror request failed; check GITEE_TOKEN, GITEE_REPO and the pull mirror on Gitee"
