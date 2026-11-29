@@ -91,6 +91,14 @@
           "type": "string",
           "maxLength": 64,
           "placeholder": "198.18.0.1/16"
+        },
+        {
+          "key": "fake-ip-filter",
+          "label": "fake-ip 过滤",
+          "type": "array",
+          "maxItems": 512,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "description": "命中这些域名时返回真实地址；支持 *.lan 这类通配。"
         }
       ]
     }

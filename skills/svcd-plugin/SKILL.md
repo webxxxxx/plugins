@@ -119,10 +119,10 @@ plugin start <id>
 - 显示：`label`、`description`（tip）、`placeholder`、`group`（只对标量）、`editable`、
   `secret`（只限 string/text）、数组的 `titleKey`（取元素内某标量作卡片标题）和
   `itemLabel`（支持 `{index}`）。
-- 格式能力：json/toml 支持 object 和 array；yaml 支持 object 和标量，序列（`- `）会回退原文；ini 只允许一层 `[section]`、不能有数组；
+- 格式能力：json/toml/yaml 支持 object 和 array（yaml 用 `- ` 块序列）；ini 只允许一层 `[section]`、不能有数组；
   text 只能有标量。安装/打包时按 `format` 拒绝不支持的形状。
-- 适配器只改命中的值，注释和未知键/表原样保留；TOML 的 `[[array]]` 可以整组增删。
-  YAML 序列、块标量、锚点/多文档，TOML 内联表/多行数组，JSON 非对象根，INI 重复键都会让
+- 适配器只改命中的值，注释和未知键/表原样保留；TOML 的 `[[array]]` 和 YAML 的 `- ` 序列可以整组增删。
+  YAML 块标量、锚点/多文档，TOML 内联表/多行数组，JSON 非对象根，INI 重复键都会让
   表单回退原文，不会猜着改。
 - v1 的扁平字段清单（`a.b`、`a.0.b`）仍然能解析并归一化成树，但新插件请直接写 `schema: 2`。
 - **schema 只负责“能安全编辑哪些字段”**；插件自己的 `configCheck` 仍是最后一道语义校验。
