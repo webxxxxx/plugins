@@ -273,12 +273,18 @@ _limited() {
 
 # 上游代理地址 → IPv4，每行一个。三级后备：
 #   1. getent（glibc、musl-utils 都有）；
-#   2. 插件自带的 meow-cfg resolve（和 meow 用同一个系统解析器，BusyBox / Android 也能用）；
-#   3. nslookup（OpenWrt 的 BusyBox 一般带这个）。
+#   2. 插件自带的 meow-cfg resolve（和 meow 用同一个系统解析器，BusyBox / Android 也能用；
+#      它自带毫秒超时，没有 timeout applet 的机器也不会卡死）；
+#   3. nslookup（OpenWrt 的 BusyBox 一般带这个；只有旧包的 meow-cfg 不认识 resolve 时才走）。
 # 只留 v4：本机形态只装 iptables v4 规则，v6 地址根本不会被 REDIRECT，不需要放行。
+# 总预算由 pc_proxy_ips 放进 _RESOLVE_DEADLINE；预算用完就当场返回空，不再起子进程。
 _resolve_v4() {
     _host=$1
     _raw=''
+    _try_nslookup=0
+    [ -n "${_RESOLVE_DEADLINE:-}" ] || _RESOLVE_DEADLINE=$(( $(date +%s) + 15 ))
+    _left=$(( _RESOLVE_DEADLINE - $(date +%s) ))
+    [ "$_left" -gt 0 ] || return 0
     if command -v getent >/dev/null 2>&1; then
         _raw=$(_limited getent ahostsv4 "$_host" 2>/dev/null) || _raw=''
         if [ -z "$_raw" ]; then
@@ -286,9 +292,21 @@ _resolve_v4() {
         fi
     fi
     if [ -z "$_raw" ] && [ -x "$HELPER" ]; then
-        _raw=$(_limited "$HELPER" resolve "$_host" 2>/dev/null) || _raw=''
+        _ms=$(( _left * 1000 ))
+        [ "$_ms" -gt 5000 ] && _ms=5000
+        _raw=$("$HELPER" resolve --timeout-ms "$_ms" "$_host" 2>/dev/null)
+        case "$?" in
+        # 0 = 有地址；1 = 解析不出来；3 = 超时。这几种都不再试 nslookup——同一个系统
+        # 解析器，再问一遍只会多花一次时间。
+        0) ;;
+        # 2 = 旧包没有 resolve 子命令；126/127 = helper 根本跑不起来。这两种才退回 nslookup。
+        2|126|127) _raw=''; _try_nslookup=1 ;;
+        *) _raw='' ;;
+        esac
+    elif [ -z "$_raw" ]; then
+        _try_nslookup=1
     fi
-    if [ -z "$_raw" ] && command -v nslookup >/dev/null 2>&1; then
+    if [ "$_try_nslookup" = 1 ] && [ -z "$_raw" ] && command -v nslookup >/dev/null 2>&1; then
         _raw=$(_nslookup_v4 "$_host")
     fi
     printf '%s\n' "$_raw" |
@@ -330,9 +348,12 @@ pc_has_providers() {
 }
 
 # 上游代理地址 → 可放进 iptables -d 的 IPv4 列表。
-# 只要有一个域名解析不出来就整体失败：放行名单缺一条，meow 连那台上游的连接就会被
-# nat OUTPUT 再抓回 tproxy，meow 自己连自己（表现就是所有节点测速失败、外网全断）。
-# 宁可这次不装规则、让宿主按 started 失败降成 off，也不能装一套必然打环的规则。
+# 个别域名解析不出来：跳过并告警（同一个系统解析器下它这次也连不上，不会被打环；
+# 如果 meow 用 proxy-server-nameserver 另行解析，那个节点仍可能打环——这种配置把节点写成 IP）。
+# 一个上游都放行不了：不装规则（那套 catch-all 必然把 meow 自己的出向抓回来，整机断网），
+# 让宿主按 started 失败降成 off。
+# 整个名单的解析有总预算（MEOW_PC_RESOLVE_BUDGET 秒，默认 15）：过期订阅里的死域名
+# 不该把 started 的 90 秒拖爆。
 pc_proxy_ips() {
     _servers=$(pc_proxy_servers)
     if pc_has_providers; then
@@ -340,8 +361,14 @@ pc_proxy_ips() {
         echo "meow: 不装规则（装漏了会把 meow 连代理的流量抓回 tproxy）。把节点直接写在 config 里，或先选 off" >&2
         return 1
     fi
+    _budget=${MEOW_PC_RESOLVE_BUDGET:-15}
+    case "$_budget" in
+        ''|*[!0-9]*) _budget=15 ;;
+    esac
+    _RESOLVE_DEADLINE=$(( $(date +%s) + _budget ))
     _ips=''
     _bad=''
+    _domains=0
     for _server in $_servers; do
         # IPv6 字面量不归 iptables v4 管；meow 的 tproxy 本身也只绑 v4。
         case "$_server" in
@@ -351,6 +378,7 @@ pc_proxy_ips() {
             _ips="$_ips $_server"
             continue
         fi
+        _domains=$((_domains + 1))
         _resolved=$(_resolve_v4 "$_server")
         if [ -z "$_resolved" ]; then
             _bad="$_bad $_server"
@@ -361,8 +389,10 @@ pc_proxy_ips() {
         done
     done
     if [ -n "$_bad" ]; then
-        echo "meow: 这些上游代理解析不出 IPv4：$_bad" >&2
-        echo "meow: 放行名单不完整时，iptables 会把 meow 自己连代理的流量抓回 tproxy（整机断网）；这次不装规则" >&2
+        echo "meow: 这些上游代理解析不出 IPv4，本次不放行（它们连不上，不会被抓回 tproxy）：$_bad" >&2
+    fi
+    if [ -z "$_ips" ] && [ "$_domains" -gt 0 ]; then
+        echo "meow: 一个上游代理地址都解析不出来；不装规则（装了必然打环、整机断网）" >&2
         return 1
     fi
     printf '%s\n' $_ips | awk 'NF && !seen[$0]++'
@@ -1443,9 +1473,9 @@ do_started() {
                 return 1
             }
             _mark=$(yaml_number routing-mark 9527)
-            # 放行名单必须完整：缺一条，meow 连那台上游就会被下面的 catch-all 抓回来。
+            # 一个上游都放行不了才拒绝：个别解析失败的节点连不上，不会被打环。
             if ! _bypass=$(pc_proxy_ips); then
-                echo "meow: 上游代理地址没核对全；不装本机 iptables 规则（装了会打环、整机断网）" >&2
+                echo "meow: 一个上游代理地址都解析不出来；不装本机 iptables 规则（装了必然打环、整机断网）" >&2
                 return 1
             fi
             set -- --port "$_port" --mark "$_mark"

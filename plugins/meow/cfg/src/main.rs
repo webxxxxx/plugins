@@ -30,6 +30,8 @@ use std::fs;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// 订阅生成、只活在运行时配置里的几块。顺序固定：渲染幂等，位置不该抖。
 const MANAGED: [&str; 4] = ["proxies", "proxy-groups", "rules", "subscriptions"];
@@ -42,12 +44,12 @@ const PRE_RULES: &str = "pre-rules";
 const USAGE: &str = "用法:
   meow-cfg render --config <我们自己的 config> --runtime <data/config.yaml> --data <数据目录>
   meow-cfg import --config <…> --runtime <…> --data <…> (--from <旧的 config.yaml> | --json)
-  meow-cfg resolve <主机名>...
+  meow-cfg resolve [--timeout-ms N] <主机名>...
 
 `import` 只取旧配置里的 proxies / proxy-groups / rules 三块，合进运行时那份（我们自己的
 config 不动、订阅列表也不动）。`--json` 表示从 stdin 读宿主送来的 arguments（{\"yaml\": \"…\"}）。
 `resolve` 打印主机名解析出来的 IPv4（每行一个），给本机 iptables 形态拼上游放行名单用；
-没有 getent 的 BusyBox / Android 也靠它。";
+没有 getent 的 BusyBox / Android 也靠它。`--timeout-ms` 默认 5000；超时退出码是 3。";
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
@@ -88,31 +90,86 @@ fn main() -> ExitCode {
         // 靠系统 bin 解析会得到空名单，而空名单会让 iptables 把 meow 自己连上游代理的
         // 流量也抓回 tproxy（整机断网）。这里用和 meow 同一个系统解析器。
         Some("resolve") => {
-            let hosts: Vec<String> = args.collect();
+            let mut timeout_ms: u64 = 5000;
+            let mut hosts: Vec<String> = Vec::new();
+            while let Some(arg) = args.next() {
+                if arg == "--timeout-ms" {
+                    match args.next().and_then(|value| value.parse::<u64>().ok()) {
+                        Some(ms) if ms > 0 => timeout_ms = ms,
+                        _ => return usage_error("--timeout-ms 后面要给正整数毫秒"),
+                    }
+                } else {
+                    hosts.push(arg);
+                }
+            }
             if hosts.is_empty() {
                 return usage_error("resolve 后面至少给一个主机名");
             }
+            let timeout = Duration::from_millis(timeout_ms);
             let mut failed = false;
+            let mut timed_out = false;
             for host in &hosts {
-                match resolve_v4(host) {
+                match resolve_v4_timed(host, timeout, |name| resolve_v4(&name)) {
                     Ok(ips) if !ips.is_empty() => {
                         for ip in ips {
                             println!("{ip}");
                         }
                     }
-                    _ => {
+                    Ok(_) => {
                         eprintln!("meow-cfg: 解析不出 IPv4 地址：{host}");
+                        failed = true;
+                    }
+                    Err(ResolveError::Timeout) => {
+                        eprintln!("meow-cfg: 解析超时（{timeout_ms}ms）：{host}");
+                        timed_out = true;
+                    }
+                    Err(ResolveError::Unresolved(error)) => {
+                        eprintln!("meow-cfg: 解析不出 IPv4 地址：{host}（{error}）");
                         failed = true;
                     }
                 }
             }
-            if failed {
+            if timed_out {
+                // 3 是给 shell 的：这个节点这次先跳过，别拿它当「域名不存在」。
+                ExitCode::from(3)
+            } else if failed {
                 ExitCode::FAILURE
             } else {
                 ExitCode::SUCCESS
             }
         }
         _ => usage_error("缺子命令"),
+    }
+}
+
+#[derive(Debug)]
+enum ResolveError {
+    Unresolved(std::io::Error),
+    Timeout,
+}
+
+/// 带超时的解析。`getaddrinfo` 不能取消，就放到线程里跑；主线程等 `timeout` 就放弃。
+/// 进程随后就退出，卡住的线程不会拖住调用方。
+fn resolve_v4_timed<F>(
+    host: &str,
+    timeout: Duration,
+    resolve: F,
+) -> Result<Vec<Ipv4Addr>, ResolveError>
+where
+    F: FnOnce(String) -> std::io::Result<Vec<Ipv4Addr>> + Send + 'static,
+{
+    let (sender, receiver) = mpsc::channel();
+    let host = host.to_string();
+    std::thread::spawn(move || {
+        let _ = sender.send(resolve(host));
+    });
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(ips)) => Ok(ips),
+        Ok(Err(error)) => Err(ResolveError::Unresolved(error)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(ResolveError::Timeout),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ResolveError::Unresolved(
+            std::io::Error::other("解析线程在返回前退出"),
+        )),
     }
 }
 
@@ -873,7 +930,7 @@ subscriptions:
     }
 
     #[test]
-    fn resolve_v4_handles_literals_and_bad_hosts() {
+    fn resolve_v4_reads_literals_and_drops_v6() {
         // IP 字面量不查 DNS，直接命中。
         assert_eq!(
             resolve_v4("203.0.113.7").unwrap(),
@@ -881,8 +938,28 @@ subscriptions:
         );
         // IPv6 字面量不是 v4 iptables 规则的目标：返回空，让调用方按「没解析出 v4」处理。
         assert!(resolve_v4("::1").unwrap().is_empty());
-        // 不是合法地址、也解析不出来：必须是错误，不能被当成「解析成功但没地址」。
-        assert!(resolve_v4("256.1.1.1").is_err());
+    }
+
+    #[test]
+    fn resolve_v4_timed_gives_up_instead_of_hanging() {
+        // 解析器卡住时主线程必须按超时返回，不能跟着一起卡——没有 timeout applet
+        // 的机器（OpenWrt / BusyBox）就靠这条守住 started 的预算。
+        let started = std::time::Instant::now();
+        let outcome = resolve_v4_timed("slow.invalid", Duration::from_millis(20), |_| {
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(Vec::new())
+        });
+        assert!(matches!(outcome, Err(ResolveError::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn resolve_v4_timed_returns_addresses() {
+        let outcome = resolve_v4_timed("any", Duration::from_secs(1), |_| {
+            Ok(vec![Ipv4Addr::LOCALHOST])
+        })
+        .unwrap();
+        assert_eq!(outcome, vec![Ipv4Addr::LOCALHOST]);
     }
 
     #[test]

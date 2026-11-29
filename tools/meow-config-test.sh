@@ -291,9 +291,13 @@ BYP
     printf '%s\n' "$_out" | grep -qx '127.0.0.1' ||
         fail "pc-bypass: meow-cfg 没解析出 localhost：$_out"
 
-    # 有域名解析不出来：整体失败，绝不装一套必然打环的规则。
+    # 个别解析不出来：跳过并告警，其余照常放行（死节点连不上，不会被抓回来）。
     cat > "$_plugin/data/config.yaml" <<'BYP'
 proxies:
+  - name: node-ip
+    type: ss
+    server: 198.51.100.9
+    port: 443
   - name: node-bad
     type: ss
     server: no-such-host.invalid
@@ -301,16 +305,49 @@ proxies:
 BYP
     _realcfg="$_plugin/1.3.0/payload/bin/meow-cfg"
     cp "$_realcfg" "$WORK/meow-cfg.real"
-    printf '#!/bin/sh\nexit 1\n' > "$_realcfg"
-    if _out=$(run_meow_resolv pc-bypass 2>&1); then
-        fail "pc-bypass: 解析不出来时应该失败，实际成功了：$_out"
+    printf '#!/bin/sh\nexit 1\n' > "$_realcfg"   # 1 = 解析不出来（不是旧包）
+    if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: 个别节点失败不该整体失败：$_out"
     fi
-    printf '%s\n' "$_out" | grep -q '解析不出 IPv4' ||
-        fail "pc-bypass: 没说明是上游解析失败：$_out"
+    printf '%s\n' "$_out" | grep -qx '198.51.100.9' ||
+        fail "pc-bypass: 好节点没进名单：$_out"
+    printf '%s\n' "$_out" | grep -q 'no-such-host.invalid' ||
+        fail "pc-bypass: 没告警坏节点：$_out"
+
+    # 一个都解析不出来：不装规则（装了必然打环）。
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: node-bad
+    type: ss
+    server: no-such-host.invalid
+    port: 443
+BYP
+    if _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: 全都解析不出来时应该失败，实际成功了：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -q '一个上游代理地址都解析不出来' ||
+        fail "pc-bypass: 没说明是一个都解析不出来：$_out"
+
+    # 预算用完就不再解析：过期订阅里的死域名不能把 started 的 90 秒拖爆。
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: node-domain
+    type: ss
+    server: node.example.com
+    port: 443
+BYP
+    MEOW_PC_RESOLVE_BUDGET=0
+    export MEOW_PC_RESOLVE_BUDGET
+    if _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: 预算为 0 时应该拒绝，实际成功了：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -q '一个上游代理地址都解析不出来' ||
+        fail "pc-bypass: 预算用完没说明原因：$_out"
+    unset MEOW_PC_RESOLVE_BUDGET
     mv "$WORK/meow-cfg.real" "$_realcfg"
 
     # OpenWrt 上真正的最后一级：BusyBox nslookup（getent 没有、旧版 meow-cfg 也没
-    # 有 resolve 子命令）。两种输出格式都要认。
+    # 有 resolve 子命令 → exit 2）。两种输出格式都要认。
     cat > "$_plugin/data/config.yaml" <<'BYP'
 proxies:
   - name: node-bb
@@ -329,7 +366,7 @@ echo "Address 1: 203.0.113.88"
 NS
     chmod +x "$RESOLVBIN/nslookup"
     cp "$_realcfg" "$WORK/meow-cfg.real"
-    printf '#!/bin/sh\nexit 1\n' > "$_realcfg"
+    printf '#!/bin/sh\nexit 2\n' > "$_realcfg"
     if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
         fail "pc-bypass: BusyBox nslookup 后备没生效：$_out"
     fi
@@ -338,7 +375,7 @@ NS
     mv "$WORK/meow-cfg.real" "$_realcfg"
     cp "$WORK/nslookup.saved" "$RESOLVBIN/nslookup"
 
-    # provider 里的节点在远端，核对不到地址：同样拒绝装规则。
+    # provider 里的节点在远端，核对不到地址：块写法和行内非空都要拒绝。
     cat > "$_plugin/data/config.yaml" <<'BYP'
 proxy-providers:
   sub:
@@ -351,6 +388,29 @@ BYP
     fi
     printf '%s\n' "$_out" | grep -q 'proxy-providers' ||
         fail "pc-bypass: 没说明是 provider 拿不到地址：$_out"
+
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxy-providers: {sub: {type: http, url: "https://example.com/sub.yaml"}}
+proxies: []
+BYP
+    if _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: 行内 proxy-providers 应该拒绝：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -q 'proxy-providers' ||
+        fail "pc-bypass: 行内 provider 没说明原因：$_out"
+
+    # null / {} / [] 是 meow 对「这个段没设过」的序列化：不能当成有 provider。
+    for _empty in 'null' '{}' '[]' '~'; do
+        cat > "$_plugin/data/config.yaml" <<BYP
+proxy-providers: $_empty
+proxies: []
+BYP
+        if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
+            fail "pc-bypass: proxy-providers: $_empty 不该被当成 provider：$_out"
+        fi
+        printf '%s\n' "$_out" | grep -q . &&
+            fail "pc-bypass: proxy-providers: $_empty 不该产生放行 IP：$_out"
+    done
 fi
 
 # 用户改 mixed-port，跟着走（配置是 meow 的，端口以它为准）
