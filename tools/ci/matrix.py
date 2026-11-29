@@ -66,6 +66,31 @@ def changed_sets(files: list[str]) -> tuple[set[str], bool]:
     return plugins, build_all
 
 
+def toolchains_for(meta: dict) -> list[str]:
+    """Toolchains the runner must install before `build.sh` can run.
+
+    A Rust project gets `rust` without saying so: the target triples only exist
+    for the toolchain that installed them, and a project that forgets to be
+    named in the workflow fails late — `ddns` shipped a release that died on
+    `rustup target add` because `release.yml` listed plugins by name.
+
+    A project that builds another language from a shell script declares it:
+    `wireguard`'s shell build compiles `gotatun` with cargo, `hysteria` builds
+    its Go kernel. Values are the ids the workflow knows (`rust`, `go`).
+    """
+    declared = meta.get("toolchains")
+    if declared is None:
+        declared = ["rust"] if (meta.get("language") or "") == "rust" else []
+    if isinstance(declared, str):
+        declared = [declared]
+    found: list[str] = []
+    for item in declared:
+        value = str(item).strip().lower()
+        if value and value not in found:
+            found.append(value)
+    return found
+
+
 def rows_for(plugin_dir: Path, meta: dict, macos: bool) -> list[dict]:
     name = meta.get("name")
     if not name:
@@ -79,6 +104,7 @@ def rows_for(plugin_dir: Path, meta: dict, macos: bool) -> list[dict]:
         for platform in variant.get("platforms") or []:
             units.append((platform, device))
     rows = []
+    toolchains = toolchains_for(meta)
     for platform, device in units:
         os_name = os_for(platform)
         if os_name == "macos-15" and not macos:
@@ -91,6 +117,7 @@ def rows_for(plugin_dir: Path, meta: dict, macos: bool) -> list[dict]:
                 "device": device,
                 "key": platform + (f"-{device}" if device else ""),
                 "os": os_name,
+                "toolchains": toolchains,
             }
         )
     return rows

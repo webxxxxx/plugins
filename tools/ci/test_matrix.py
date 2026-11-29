@@ -88,6 +88,60 @@ class MatrixTests(unittest.TestCase):
         result = matrix.build_matrix(self.root, "all", [], False)
         self.assertNotIn("empty", {row["plugin"] for row in result["matrix"]["include"]})
 
+    def test_rust_language_installs_the_rust_toolchain(self) -> None:
+        # `language: rust` is enough. A plugin that has to be *named* in the
+        # release workflow to get its targets installed is a plugin that can be
+        # forgotten — ddns was, and its first release died on `rustup target add`.
+        plugin(
+            self.root,
+            "rs",
+            {"name": "rs", "language": "rust", "platforms": ["x86_64-unknown-linux-musl"]},
+        )
+        rows = matrix.build_matrix(self.root, "rs", [], False)["matrix"]["include"]
+        self.assertEqual([row["toolchains"] for row in rows], [["rust"]])
+
+    def test_shell_project_declares_the_languages_it_builds(self) -> None:
+        # wireguard's shell build compiles Rust, hysteria's builds Go: neither
+        # is `language: rust`, so both say what they need.
+        plugin(
+            self.root,
+            "sh",
+            {
+                "name": "sh",
+                "language": "shell",
+                "platforms": ["x86_64-unknown-linux-musl"],
+                "toolchains": ["Go", "rust", "go"],
+            },
+        )
+        rows = matrix.build_matrix(self.root, "sh", [], False)["matrix"]["include"]
+        self.assertEqual(rows[0]["toolchains"], ["go", "rust"])
+
+    def test_plain_shell_project_asks_for_nothing(self) -> None:
+        plugin(
+            self.root,
+            "plain",
+            {"name": "plain", "language": "shell", "platforms": ["x86_64-unknown-linux-musl"]},
+        )
+        rows = matrix.build_matrix(self.root, "plain", [], False)["matrix"]["include"]
+        self.assertEqual(rows[0]["toolchains"], [])
+
+    def test_repo_projects_declare_every_toolchain_their_build_needs(self) -> None:
+        # The real tree, not a fixture: `release.yml` installs a toolchain from
+        # this field alone, so a project whose build script calls `cargo` or
+        # `go` without declaring it fails on the runner instead of here.
+        root = Path(__file__).resolve().parents[2]
+        rows = matrix.build_matrix(root, "all", [], macos=False)["matrix"]["include"]
+        by_plugin: dict[str, list[str]] = {}
+        for row in rows:
+            by_plugin.setdefault(row["plugin"], row["toolchains"])
+        for name in ("ddns", "plugin-store", "meow", "wireguard"):
+            self.assertIn("rust", by_plugin[name], name)
+        self.assertIn("go", by_plugin["hysteria"])
+        self.assertNotIn("rust", by_plugin["hysteria"])
+        # A shell plugin that builds nothing keeps two steps out of its job.
+        for name in ("sshd", "sshfs", "webbind"):
+            self.assertEqual(by_plugin[name], [], name)
+
 
 if __name__ == "__main__":
     unittest.main()

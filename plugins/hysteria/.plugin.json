@@ -1,6 +1,7 @@
 {
   "name": "hysteria",
   "language": "shell",
+  "toolchains": ["go"],
   "platforms": [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",

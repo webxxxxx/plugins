@@ -345,6 +345,13 @@ await ui.downloadFile(big.id, { filename: 'x.iso' });
 
 **同一三元组要出两个包时用 `variants`。** 比如 `aarch64` 既要有通用包（gotatun 用户态），又要有一个只带 `wireguard.ko`、只装到 `sr6110` 的包：`.plugin.json` 写 `"variants": [{"device": "sr6110", "platforms": ["aarch64-unknown-linux-musl"]}]`，构建单元就是“每个平台一个通用包 + 每个变体一个包”。变体的 `compat.devices` 由构建写进那一份清单（base manifest 不写，否则通用包也被一起锁死），产物名按规则带 `-<device>`。`build.json` 的 recipe 能拿到 `{device}`（通用包是空串）和同名环境变量 `SVCD_DEVICE`，用来挑该拷哪个二进制；`--device <id>` 只打那个变体，只给 `--platform` 时仍然只打通用包。变体的 `platforms` 必填——漏了会把内核模块塞进别的平台的包。为什么是“一个插件 + variants”而不是两个插件、以及预编译件的边界，见 `docs/adr/0006-one-plugin-with-variants.md`。**两个包共用 `id` 和版本号，所以宿主只有一个安装槽**：商店把它们折成一行、行内选变体（默认取宿主报的已装变体，`GET /api/v1/services` 每行的 `devices` 就是清单的 `compat.devices`），不要按产物分行。
 
+**发布流水线装哪几套工具链看 `.plugin.json` 的 `toolchains`。** `language` 是 `rust` 的项目默认就有
+`["rust"]`，新增 Rust 插件不用再去 `release.yml` 里登记名字（那份写死的名单漏过一次：ddns 的首次
+发布死在 `rustup target add`——目标只对装了它的那套工具链存在，没装就编不出任何 musl 包）。用 shell
+脚本编别的语言的自己声明：`wireguard`（shell + gotatun）写 `["rust"]`，`hysteria`（shell + Go 内核）
+写 `["go"]`，两者都做就都写。`tools/ci/matrix.py` 把它作为 `toolchains` 带进发布矩阵，
+`tools/ci/test_matrix.py` 盯着仓库里每个项目的声明和它的构建脚本对得上。
+
 **能力清单一处改全。** 加/删能力时同时改 manifest 的 `capabilities[]` 和代码分支；Rust 用 `cargo test` 兜底，shell 靠 `case` 与清单人工对齐。
 
 **能力要么走通道，要么挂短命钩子。** 一个能力只有一种投递方式：`ready: notify` 的插件有协议通道，能力由 `svcd_plugin_serve` 的 handler 回答，且**不许**声明 `hook`；`ready: exec` / `port` 的插件没有通道，因此每个能力都**必须**声明 `capabilities[].hook = {path, args?, env?, timeout?}`（包内相对路径，1..300 秒）。宿主每次 `tools/call` 起一次那个动作：`arguments` 写进 stdin 然后关掉，stdout 原文就是这次调用的文本结果（不解析 JSON，空输出就是空文本），stderr 进 `<id>-hooks.log`，超过契约内联上限算这次调用失败而不是截断。所以「一个常驻进程 + 偶尔被调一次」不必为了能力面再养一个通道 shell（`meow` / `wireguard` 就是这么改的）。

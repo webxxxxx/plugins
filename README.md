@@ -93,6 +93,12 @@ cd tools/cli && cargo build --release
 它们仍是两行产物，但商店把同一 `id`+版本的折成一行、行内选变体（默认取宿主报的已装变体，
 `GET /api/v1/services` 的 `devices` 就是清单的 `compat.devices`）。
 
+发布流水线装哪几套工具链，看 `.plugin.json` 的 `toolchains`：`language` 是 `rust` 的默认就有
+`["rust"]`，所以新增 Rust 插件不用在 `release.yml` 里再写一遍名字（写死的名单漏过一个——ddns
+的首次发布就死在 `rustup target add`：目标只对装了它的那套工具链存在）。用 shell 脚本编别的
+语言的自己声明：`wireguard`（shell + gotatun）写 `["rust"]`，`hysteria`（shell + Go 内核）写
+`["go"]`；两者都做就两个都写。
+
 **不产出旧 schema 的包**：还在报 `schema_max: 3` 的老宿主装不上新产物，这是有意的——
 先升级宿主，再用同一条线（main）的 `plugin-tools` 重打包。
 

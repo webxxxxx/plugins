@@ -1,6 +1,7 @@
 {
   "name": "wireguard",
   "language": "shell",
+  "toolchains": ["rust"],
   "platforms": [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",

@@ -318,13 +318,16 @@ jobs:
             echo "SVCD_PLUGIN_BIN=$GITHUB_WORKSPACE/bin/plugin" >> "$GITHUB_ENV"
           fi
           echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
-      - name: Install Rust (meow/plugin-store/wireguard)
-        if: matrix.plugin == 'meow' || matrix.plugin == 'plugin-store' || matrix.plugin == 'wireguard'
+      # 用哪个工具链由 `.plugin.json` 的 toolchains 决定（matrix.py 按 language 补默认
+      # 值，rust 项目不用声明）。以前按插件名写死，新增的 rust 插件漏了名字就编不出来：
+      # ddns 的第一次发布就死在 `rustup target add` 上——目标只对装它的那套工具链存在。
+      - name: Install Rust
+        if: contains(matrix.toolchains, 'rust')
         uses: dtolnay/rust-toolchain@1.98.1
         with:
           targets: ${{ matrix.platform }}
-      - name: Install Go (hysteria only)
-        if: matrix.plugin == 'hysteria'
+      - name: Install Go
+        if: contains(matrix.toolchains, 'go')
         uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
