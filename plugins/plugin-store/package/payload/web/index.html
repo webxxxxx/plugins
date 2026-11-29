@@ -731,6 +731,33 @@
     }
   }
 
+  /**
+   * The console links a row's version here with `?plugin=<id>`: open that
+   * plugin's detail as soon as the catalog is in hand. One shot — closing the
+   * detail leaves an ordinary list, and paging or filtering does not reopen it.
+   */
+  let linkedOpened = false;
+
+  async function openLinkedDetail() {
+    if (linkedOpened) return;
+    const wanted = new URLSearchParams(location.search).get('plugin');
+    if (!wanted) return;
+    linkedOpened = true;
+    try {
+      const catalog = await fullCatalog();
+      const row = (catalog.items || []).find((candidate) => candidate.name === wanted);
+      if (!row) {
+        showNotice('商店目录里没有 ' + wanted, 'warn');
+        return;
+      }
+      const installedVersion = state.installed.get(row.name);
+      const installedDevice = installedVersion !== undefined ? installedDevices.get(row.name) || '' : null;
+      openDetail(row, pickVariant(row, [installedDevice, HOST.device, '']));
+    } catch (error) {
+      showNotice('打开详情失败：' + (error.message || error), 'bad');
+    }
+  }
+
   function renderError(error) {
     rows.replaceChildren();
     const tr = document.createElement('tr');
@@ -1992,7 +2019,7 @@
     }
   }
 
-  loadCompat().then(() => load());
+  loadCompat().then(() => load()).then(openLinkedDetail);
 </script>
 </body>
 </html>
