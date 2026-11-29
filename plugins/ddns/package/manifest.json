@@ -12,6 +12,9 @@
   "ui": {
     "type": "headerless"
   },
+  "icons": {
+    "svg": "payload/icons/icon.svg"
+  },
   "config": "config/ddns.toml",
   "configSchema": "config.schema.json",
   "capabilities": [

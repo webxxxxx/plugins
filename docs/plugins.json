@@ -22,6 +22,7 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": true,
+      "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -42,6 +43,7 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": true,
+      "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -62,6 +64,7 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": true,
+      "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -82,6 +85,7 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": true,
+      "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -102,6 +106,7 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": true,
+      "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
