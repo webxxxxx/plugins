@@ -985,8 +985,26 @@ pub fn stage_package(
     if let Some(exec) = exec {
         // No `exec` to correct means the build produced something the manifest
         // never names; leave the file alone rather than invent one.
+        let declared = view
+            .get("exec")
+            .and_then(|exec| exec.get("path"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
         if let Some(object) = view.get_mut("exec").and_then(Value::as_object_mut) {
             object.insert("path".to_string(), Value::String(exec.to_string()));
+        }
+        // `configCheck` almost always runs the same binary the build just
+        // renamed: the authored manifest says `payload/bin/ddns` while a Windows
+        // build stages `ddns.exe`, and the host refuses a check whose path is
+        // not in `files[]`. Only the entry that names the exec path follows the
+        // rename — a check that runs a separate script keeps its own name.
+        if let (Some(declared), Some(check)) = (
+            declared,
+            view.get_mut("configCheck").and_then(Value::as_object_mut),
+        ) {
+            if check.get("path").and_then(Value::as_str) == Some(declared.as_str()) {
+                check.insert("path".to_string(), Value::String(exec.to_string()));
+            }
         }
     }
     if manifest.is_some() || exec.is_some() {
@@ -1733,6 +1751,71 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+
+    /// `configCheck` runs the plugin's own binary on a candidate config. Windows
+    /// stages `demo.exe`, so a check that still named `demo` would point at a
+    /// file the host cannot find in `files[]` — and the host rejects the install.
+    #[test]
+    fn a_staged_copy_moves_config_check_along_with_the_exec_binary() {
+        let root =
+            std::env::temp_dir().join(format!("plugin-tools-stage-check-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("package/payload/bin")).unwrap();
+        fs::write(
+            root.join("package/manifest.json"),
+            r#"{
+  "schema": 1,
+  "id": "demo",
+  "version": "1.0.0",
+  "exec": { "path": "payload/bin/demo", "ready": "notify" },
+  "config": "config/config.json",
+  "configCheck": { "path": "payload/bin/demo", "args": ["--check-config"] }
+}"#,
+        )
+        .unwrap();
+        fs::write(root.join("package/payload/bin/demo.exe"), "MZ").unwrap();
+        fs::create_dir_all(root.join("package/config")).unwrap();
+        fs::write(root.join("package/config/config.json"), "{}").unwrap();
+
+        let stage = root.join("stage");
+        let staged = stage_package(
+            &root,
+            &stage,
+            None,
+            "x86_64-pc-windows-msvc",
+            Some("payload/bin/demo.exe"),
+            None,
+        )
+        .unwrap();
+        let manifest: Value = serde_json::from_slice(&fs::read(staged.join("manifest.json")).unwrap())
+            .unwrap();
+        assert_eq!(manifest["exec"]["path"], "payload/bin/demo.exe");
+        assert_eq!(manifest["configCheck"]["path"], "payload/bin/demo.exe");
+        // The arguments are the manifest's own and stay as written.
+        assert_eq!(manifest["configCheck"]["args"][0], "--check-config");
+
+        // A check that runs a *different* file keeps its name: only the entry
+        // naming the exec path follows the rename.
+        let mut base: Value =
+            serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap()).unwrap();
+        fs::create_dir_all(root.join("package/payload/bin")).unwrap();
+        fs::write(root.join("package/payload/bin/check.sh"), "#!/bin/sh\n").unwrap();
+        base["configCheck"]["path"] = Value::String("payload/bin/check.sh".into());
+        let stage = root.join("stage2");
+        let staged = stage_package(
+            &root,
+            &stage,
+            Some(&base),
+            "x86_64-pc-windows-msvc",
+            Some("payload/bin/demo.exe"),
+            None,
+        )
+        .unwrap();
+        let manifest: Value = serde_json::from_slice(&fs::read(staged.join("manifest.json")).unwrap())
+            .unwrap();
+        assert_eq!(manifest["configCheck"]["path"], "payload/bin/check.sh");
+        let _ = fs::remove_dir_all(root);
+    }
 
     /// `variants/<unit>/SHA256SUMS` guards the prebuilt files committed in that
     /// unit; it is not payload, so it must not land in the package root next to

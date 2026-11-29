@@ -966,7 +966,15 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
         // A unit that brings its own payload overlay has to be staged even when
         // nothing else moves: `package/` alone is the wrong tree for it.
         let unit_overlay = plugin_tools::variant_overlay(&root, unit.device.as_deref()).is_some();
-        let package_dir = if merged.is_some() || stage_root.is_some() || has_scripts || unit_overlay
+        // A renamed artifact (`demo` staged as `demo.exe`) also needs the stage:
+        // the host only rewrites `exec.path` from `--exec`, so any other entry
+        // naming that binary (`configCheck.path`) would still point at a file
+        // that is not in `files[]` — and the packer rejects the package.
+        let package_dir = if merged.is_some()
+            || stage_root.is_some()
+            || has_scripts
+            || unit_overlay
+            || exec.is_some()
         {
             let stage = match &stage_root {
                 Some(dir) => dir.clone(),
