@@ -369,7 +369,11 @@ jobs:
         run: |-
           set -euo pipefail
           # 打的是 stage，不是 package/：前者带着本平台的清单。
-          tar -C "${{ matrix.dir }}/dist/stage" -czf pkg.tgz package
+          # `platform` 与 `package/` 并列进归档：artifact 落在哪个目录由
+          # download-artifact 决定（pattern 只命中一个时它直接摊到根目录），
+          # 平台号不能靠目录名传下去。
+          printf '%s\n' "${{ matrix.platform }}" > "${{ matrix.dir }}/dist/stage/platform"
+          tar -C "${{ matrix.dir }}/dist/stage" -czf pkg.tgz package platform
       - uses: actions/upload-artifact@v7
         with:
           name: pkg-${{ matrix.plugin }}-${{ matrix.key }}
@@ -392,6 +396,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      # 只为了 `.github/scripts/sign-packages.sh`：包来自 artifact，签名钥只在这一步
+      # 的环境里，这个 job 原先不 checkout。
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v5
         with:
           name: host-ubuntu-24.04
@@ -404,71 +411,9 @@ jobs:
         env:
           # 只有这个 job 的这一步能看到发布钥；上面的构建 job 完全没有。
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${PLUGIN_SIGNING_KEY:-}" ]; then
-            echo "::error::PLUGIN_SIGNING_KEY is required for a release build"
-            exit 1
-          fi
-          chmod +x bin/plugin
-          umask 077
-          printf '%s' "$PLUGIN_SIGNING_KEY" > "$RUNNER_TEMP/signing.pem"
-          trap 'rm -f "$RUNNER_TEMP/signing.pem" "$RUNNER_TEMP/signing.pub"' EXIT
-          openssl pkey -in "$RUNNER_TEMP/signing.pem" -pubout -out "$RUNNER_TEMP/signing.pub"
-          mkdir -p dist
-          signed=0
-          for archive in pkgs/*/pkg.tgz; do
-            [ -f "$archive" ] || continue
-            dir=$(basename "$(dirname "$archive")")
-            tmp=$(mktemp -d)
-            # `umask 077` 收紧了这张签名钥周围的一切；`-p` 让归档里的模式说了算，
-            # 否则 644 的脚本会被掩成 600，装上去直接 EACCES（wireguard 1.2.2 就这样）。
-            tar -xzpf "$archive" -C "$tmp"
-            manifest="$tmp/package/manifest.json"
-            # `id` is the identity and names the artifact; `name` is the display
-            # name (any UTF-8) and must never reach a file name.
-            id=$(jq -r '.id // empty' "$manifest")
-            version=$(jq -r '.version // empty' "$manifest")
-            exec_path=$(jq -r '.exec.path // empty' "$manifest")
-            # A device-restricted package appends its first `compat.devices` id
-            # to the file name; the store reads the device from that suffix and
-            # the signed manifest stays authoritative for the whole list.
-            device=$(jq -r '.compat.devices[0] // empty' "$manifest")
-            suffix=""
-            if [ -n "$device" ]; then suffix="-$device"; fi
-            # The staged manifest predates `plugin bundle`, so it has no
-            # `platform`: the artifact directory name carries it, with the device
-            # suffix (if any) after it — two packages of the same triple differ
-            # only by that suffix now.
-            platform="${dir#pkg-$id-}"
-            if [ -n "$device" ]; then platform="${platform%-$device}"; fi
-            if [ -z "$id" ] || [ -z "$version" ] || [ "$platform" = "$dir" ] || [ -z "$platform" ]; then
-              echo "::error::bad package artifact $dir (id=$id version=$version platform=$platform)"
-              exit 1
-            fi
-            if [ -z "$exec_path" ]; then
-              echo "::error::manifest has no exec.path in $dir"
-              exit 1
-            fi
-            if [ ! -f "$tmp/package/$exec_path" ]; then
-              if [ -f "$tmp/package/$exec_path.exe" ]; then
-                exec_path="$exec_path.exe"
-              else
-                echo "::error::exec.path not found in $dir: $exec_path"
-                exit 1
-              fi
-            fi
-            out="dist/${id}-${version}-${platform}${suffix}.spk"
-            bin/plugin bundle "$tmp/package" --platform "$platform" --id "$id" --exec "$exec_path" --key "$RUNNER_TEMP/signing.pem" -o "$out"
-            bin/plugin verify "$out" --pubkey "$RUNNER_TEMP/signing.pub"
-            rm -rf "$tmp"
-            signed=$((signed + 1))
-          done
-          if [ "$signed" -lt 1 ]; then
-            echo "::error::no packages were signed"
-            exit 1
-          fi
-          ls -lh dist
+        # 找包 / 命名 / 签 / 验都在脚本里：`pkgs/*/pkg.tgz` 那种按目录深度的写法在
+        # 只发一个包时会一个都匹配不上（tools/release-sign-test.sh 钉着两种布局）。
+        run: bash .github/scripts/sign-packages.sh pkgs dist bin/plugin
       - uses: actions/upload-artifact@v7
         with:
           name: spk-signed

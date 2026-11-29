@@ -290,6 +290,15 @@ jobs:
         shell: bash
         run: sh tools/wireguard-hook-test.sh
 
+      # 发布签名 job 从 artifact 树里找包：只有一个 pkg.tgz 时 download-artifact
+      # 把它摊在根目录，按目录深度写死的通配符就一个都匹配不上——webbind v1.0.2
+      # 因此整条 release 断在「no packages were signed」。假的 plugin CLI 覆盖
+      # 摊平与嵌套两种布局，以及缺 platform、空树、缺签名钥。
+      - name: 发布签名找包
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash tools/release-sign-test.sh
+
       - name: meow 配置层（PowerShell）
         if: runner.os == 'Windows'
         shell: pwsh
