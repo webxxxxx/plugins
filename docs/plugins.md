@@ -8,11 +8,11 @@
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 |
 | --- | --- | --- | ---: | --- |
-| ddns | 0.1.11 | aarch64-unknown-linux-musl | 1.8 MiB | [ddns-0.1.11-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.11/ddns-0.1.11-aarch64-unknown-linux-musl.spk) |
-| ddns | 0.1.11 | armv7-unknown-linux-musleabihf | 1.5 MiB | [ddns-0.1.11-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.11/ddns-0.1.11-armv7-unknown-linux-musleabihf.spk) |
-| ddns | 0.1.11 | x86_64-pc-windows-msvc | 1.7 MiB | [ddns-0.1.11-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.11/ddns-0.1.11-x86_64-pc-windows-msvc.spk) |
-| ddns | 0.1.11 | x86_64-unknown-linux-gnu | 2.0 MiB | [ddns-0.1.11-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.11/ddns-0.1.11-x86_64-unknown-linux-gnu.spk) |
-| ddns | 0.1.11 | x86_64-unknown-linux-musl | 2.1 MiB | [ddns-0.1.11-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.11/ddns-0.1.11-x86_64-unknown-linux-musl.spk) |
+| ddns | 0.1.12 | aarch64-unknown-linux-musl | 1.8 MiB | [ddns-0.1.12-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.12/ddns-0.1.12-aarch64-unknown-linux-musl.spk) |
+| ddns | 0.1.12 | armv7-unknown-linux-musleabihf | 1.5 MiB | [ddns-0.1.12-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.12/ddns-0.1.12-armv7-unknown-linux-musleabihf.spk) |
+| ddns | 0.1.12 | x86_64-pc-windows-msvc | 1.7 MiB | [ddns-0.1.12-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.12/ddns-0.1.12-x86_64-pc-windows-msvc.spk) |
+| ddns | 0.1.12 | x86_64-unknown-linux-gnu | 2.0 MiB | [ddns-0.1.12-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.12/ddns-0.1.12-x86_64-unknown-linux-gnu.spk) |
+| ddns | 0.1.12 | x86_64-unknown-linux-musl | 2.1 MiB | [ddns-0.1.12-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/ddns-v0.1.12/ddns-0.1.12-x86_64-unknown-linux-musl.spk) |
 | hysteria | 1.0.0 | aarch64-apple-darwin | 15.5 MiB | [hysteria-1.0.0-aarch64-apple-darwin.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.2/hysteria-1.0.0-aarch64-apple-darwin.spk) |
 | hysteria | 1.0.4 | aarch64-unknown-linux-musl | 18.8 MiB | [hysteria-1.0.4-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.9/hysteria-1.0.4-aarch64-unknown-linux-musl.spk) |
 | hysteria | 1.0.4 | armv7-unknown-linux-musleabihf | 19.1 MiB | [hysteria-1.0.4-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.9/hysteria-1.0.4-armv7-unknown-linux-musleabihf.spk) |
