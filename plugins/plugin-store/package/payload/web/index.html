@@ -209,6 +209,11 @@
   .detail-head .plugin-icon { width: 56px; height: 56px; border-radius: 12px; font-size: 22px; }
   .detail-head-text { min-width: 0; flex: 1; }
   .detail-sub { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+  /* Homepage and issue tracker sit in the header, above the scrolling README:
+     both are "go somewhere else" actions, not part of the document. */
+  .detail-head-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 5px; font-size: 12px; }
+  .detail-head-links:empty { display: none; }
+  .detail-head-links a { color: var(--accent); }
   .detail-close { margin-left: auto; align-self: flex-start; }
   .detail-meta { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-size: 13px; }
   .detail-fact { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -228,7 +233,6 @@
   .detail-body a { color: var(--accent); }
   .detail-body img.markdown-image { max-width: 100%; height: auto; border-radius: 8px; }
   .detail-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
-  .detail-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; font-size: 13px; }
   .detail-loading { color: var(--muted); font-size: 13px; padding: 10px 0; }
   @media (max-width: 720px) {
     main { padding: 18px 12px 30px; }
@@ -390,6 +394,7 @@
         <div class="detail-head-text">
           <div class="modal-title" id="detailtitle">插件详情</div>
           <div class="detail-sub" id="detailsub"></div>
+          <div class="detail-head-links" id="detailheadlinks"></div>
         </div>
         <button id="detailclose" class="small detail-close" aria-label="关闭">×</button>
       </div>
@@ -397,7 +402,6 @@
         <div class="detail-meta" id="detailmeta"></div>
         <div class="detail-summary" id="detailsummary"></div>
         <div class="detail-body" id="detailbody"></div>
-        <div class="detail-links" id="detaillinks"></div>
         <div class="modal-actions">
           <button id="detailinstall" class="primary small">安装</button>
           <button id="detailclose2" class="small">关闭</button>
@@ -413,7 +417,7 @@
 
 <script type="module">
   import { pluginUI } from './plugin-ui.mjs';
-  import { renderMarkdown, safeHref } from './detail.mjs';
+  import { renderMarkdown, safeHref, issuesUrl } from './detail.mjs';
 
   const ui = pluginUI();
   const $ = (id) => document.getElementById(id);
@@ -453,7 +457,7 @@
   const detailMeta = $('detailmeta');
   const detailSummary = $('detailsummary');
   const detailBody = $('detailbody');
-  const detailLinks = $('detaillinks');
+  const detailHeadLinks = $('detailheadlinks');
   const detailInstall = $('detailinstall');
   const detailClose = $('detailclose');
   const detailClose2 = $('detailclose2');
@@ -944,11 +948,14 @@
     detailSummary.textContent = entry.summary || '';
     detailSummary.classList.toggle('hidden', !entry.summary);
 
-    detailLinks.replaceChildren();
+    detailHeadLinks.replaceChildren();
     const homepage = entry.homepage && externalLink('项目主页 ↗', entry.homepage);
-    if (homepage) detailLinks.appendChild(homepage);
-    const source = entry.detail_url && externalLink('查看原文 ↗', entry.detail_url);
-    if (source) detailLinks.appendChild(source);
+    if (homepage) detailHeadLinks.appendChild(homepage);
+    // The tracker is derived, not a catalog field: the repository behind the
+    // homepage (or the release download URL when there is no homepage).
+    const issues = issuesUrl(entry.homepage, entry.url);
+    const feedback = issues && externalLink('问题反馈 ↗', issues);
+    if (feedback) detailHeadLinks.appendChild(feedback);
 
     const installedVersion = state.installed.get(row.name);
     const upToDate = installedVersion !== undefined &&
@@ -990,7 +997,9 @@
       if (result.truncated || outcome.truncated) {
         const note = document.createElement('div');
         note.className = 'notice warn';
-        note.textContent = '详细说明过长，已截断；完整内容请点「查看原文」。';
+        note.textContent = entry.homepage
+          ? '详细说明过长，已截断；完整内容见上方「项目主页」。'
+          : '详细说明过长，已截断。';
         parts.push(note);
       }
       if (result.fetched_at) {

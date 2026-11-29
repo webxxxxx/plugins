@@ -3,7 +3,7 @@
 // link only survives when it resolves to http(s).
 //
 //   node plugins/plugin-store/tests/detail.mjs
-import { parseMarkdown, safeHref } from '../package/payload/web/detail.mjs';
+import { parseMarkdown, safeHref, issuesUrl } from '../package/payload/web/detail.mjs';
 
 let failures = 0;
 function check(name, condition, detail) {
@@ -69,6 +69,33 @@ check(
   table.every((block) => block.type === 'paragraph'),
   table.map((block) => block.type),
 );
+
+// The issue tracker link is derived from URLs the catalog already carries, so
+// a plugin hosted in the monorepo and one in its own repo both land on the
+// right repository without a per-plugin entry.
+check(
+  'a repository homepage points at its issues',
+  issuesUrl('https://github.com/webxxxxx/plugins') === 'https://github.com/webxxxxx/plugins/issues',
+);
+check(
+  'a subdirectory homepage keeps the repository root',
+  issuesUrl('https://github.com/webxxxxx/plugins/tree/main/plugins/plugin-store') ===
+    'https://github.com/webxxxxx/plugins/issues',
+);
+check(
+  'the release download URL answers when there is no homepage',
+  issuesUrl(null, 'https://github.com/webxxxxx/plugins/releases/download/v1/demo.spk') ===
+    'https://github.com/webxxxxx/plugins/issues',
+);
+check(
+  'the homepage wins over the download URL',
+  issuesUrl('https://github.com/a/b/tree/main/x', 'https://github.com/c/d/releases/download/v1/x.spk') ===
+    'https://github.com/a/b/issues',
+);
+check('a non-GitHub host gets no issues link', issuesUrl('https://gitee.com/x/y') === null);
+check('a user page without a repository gets no issues link', issuesUrl('https://github.com/webxxxxx') === null);
+check('no candidate means no issues link', issuesUrl() === null);
+check('a relative or malformed candidate is ignored', issuesUrl('not a url', '/x/y') === null);
 
 if (failures > 0) {
   console.log(failures + ' check(s) failed');

@@ -118,6 +118,10 @@ jobs:
       - name: plugin-store 详情渲染
         run: node plugins/plugin-store/tests/detail.mjs
 
+      # 详情页的外链在头部：项目主页 + 问题反馈，不再有「查看原文」。
+      - name: plugin-store 详情外链
+        run: node plugins/plugin-store/tests/detail-links.mjs
+
       # 没提供图标的插件也要有可辨认的默认图：有 UI 用窗口图，无 UI 用终端图。
       - name: plugin-store 默认图标
         run: node plugins/plugin-store/tests/default-icon.mjs

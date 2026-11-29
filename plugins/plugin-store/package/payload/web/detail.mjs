@@ -24,6 +24,32 @@ export function safeHref(raw, baseUrl) {
   return url.href;
 }
 
+/**
+ * The issue tracker behind a plugin detail page: the GitHub repository's
+ * `/issues`, taken from the first candidate that names a repository. The
+ * homepage is the best source; a release download URL sits on the same repo, so
+ * it answers when the catalog has no homepage. A tree/blob path keeps the repo
+ * root (`/owner/repo/tree/main/...` -> `/owner/repo/issues`), and a non-GitHub
+ * host or a bare user page yields null instead of a guessed 404.
+ */
+export function issuesUrl(...candidates) {
+  for (const candidate of candidates) {
+    const href = safeHref(candidate);
+    if (!href) continue;
+    let url;
+    try {
+      url = new URL(href);
+    } catch (_) {
+      continue;
+    }
+    if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') continue;
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) continue;
+    return 'https://github.com/' + parts[0] + '/' + parts[1] + '/issues';
+  }
+  return null;
+}
+
 function safeImageSrc(raw, baseUrl) {
   const href = safeHref(raw, baseUrl);
   if (!href) return null;
