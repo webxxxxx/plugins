@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-11-29T15:21:26Z",
+  "generated_at": "2026-11-29T15:45:30Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -22,6 +22,13 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -43,6 +50,13 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -64,6 +78,13 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -85,6 +106,13 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -106,6 +134,13 @@
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/ddns-bb252d8f.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -144,6 +179,13 @@
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -164,6 +206,13 @@
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -201,6 +250,13 @@
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -221,6 +277,13 @@
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -258,6 +321,13 @@
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/meow-b98094cf.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -279,6 +349,13 @@
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/meow-b98094cf.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -317,6 +394,13 @@
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/meow-b98094cf.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -338,6 +422,13 @@
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/meow-b98094cf.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -359,6 +450,13 @@
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/meow-b98094cf.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -554,6 +652,13 @@
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -574,6 +679,13 @@
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -594,6 +706,13 @@
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -614,6 +733,13 @@
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -634,6 +760,13 @@
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -654,6 +787,13 @@
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -674,6 +814,13 @@
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -694,6 +841,13 @@
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -714,6 +868,13 @@
       "name": "厂商后台插件入口",
       "desc": "把插件页与「应用插件」菜单接进厂商 httpd：bind mount + app.js 菜单注入，停止时还原原厂后台",
       "ui": false,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/webbind",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/webbind/README.md",
+      "license": "Apache-2.0",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
@@ -734,6 +895,13 @@
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/wireguard-83a48c43.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -755,6 +923,13 @@
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/wireguard-83a48c43.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -776,6 +951,13 @@
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/wireguard-83a48c43.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -797,6 +979,13 @@
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/wireguard-83a48c43.svg",
       "publisher": {
         "vendorId": "webxxxxx",
@@ -818,6 +1007,13 @@
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
       "icon": "icons/wireguard-83a48c43.svg",
       "publisher": {
         "vendorId": "webxxxxx",
