@@ -9,6 +9,12 @@
     ],
     "ready": "exec"
   },
+  "configCheck": {
+    "path": "payload/bin/meow-cfg",
+    "args": [
+      "check"
+    ]
+  },
   "lifecycle": {
     "start": {
       "path": "payload/bin/meow.sh",

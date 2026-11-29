@@ -26,6 +26,16 @@ pub const DEFAULT_CACHE_MINUTES: u64 = 15;
 pub const MAX_CACHE_MINUTES: u64 = 24 * 60;
 /// The host's file name for a plugin's active config.
 pub const CONFIG_NAME: &str = "config";
+
+/// Every key [`Settings::check`] accepts. A typo (`catalog_sourse`) would
+/// otherwise be dropped by the tolerant runtime loader without a word.
+const KNOWN_KEYS: [&str; 5] = [
+    "catalog_source",
+    "gitee_base",
+    "qiniu_base",
+    "github_token",
+    "release_cache_minutes",
+];
 /// The official Gitee mirror: the repository and its generated `docs/`, not
 /// the GitHub release assets.
 pub const GITEE_BASE: &str = "https://gitee.com/webxxxxx/plugins";
@@ -193,6 +203,107 @@ impl Settings {
 }
 
 impl Settings {
+    /// `--check-config`: what the host runs on a candidate before replacing the
+    /// live file. Non-zero exit → 409, `config.last-good` stays.
+    ///
+    /// Deliberately stricter than [`Settings::from_json`]: the runtime has to
+    /// keep working with a half-broken file (it warns and falls back), while the
+    /// check is the one moment where a typo can be reported instead of silently
+    /// replaced by a default.
+    pub fn check(path: &Path) -> Result<String, String> {
+        let text =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("{}: 不是合法 JSON：{error}", path.display()))?;
+        let Some(object) = value.as_object() else {
+            return Err(format!("{}: 顶层必须是一个 JSON 对象", path.display()));
+        };
+
+        for key in object.keys() {
+            if !KNOWN_KEYS.contains(&key.as_str()) {
+                return Err(format!(
+                    "{}: 不认识的键 `{key}`（认识的是 {}）",
+                    path.display(),
+                    KNOWN_KEYS.join(" / ")
+                ));
+            }
+        }
+
+        let catalog_source = match object.get("catalog_source") {
+            None => CatalogSource::Github,
+            Some(Value::String(raw)) => CatalogSource::parse(raw).ok_or_else(|| {
+                format!("catalog_source 必须是 github、gitee 或 qiniu（是 {raw:?}）")
+            })?,
+            Some(other) => {
+                return Err(format!("catalog_source 必须是字符串（是 {other}）"));
+            }
+        };
+
+        if let Some(raw) = object.get("release_cache_minutes") {
+            match raw.as_u64() {
+                Some(minutes) if minutes <= MAX_CACHE_MINUTES => {}
+                Some(minutes) => {
+                    return Err(format!(
+                        "release_cache_minutes ≤ {MAX_CACHE_MINUTES}（是 {minutes}）"
+                    ))
+                }
+                None => return Err(format!("release_cache_minutes 必须是整数（是 {raw}）")),
+            }
+        }
+
+        let token = match object.get("github_token") {
+            None => None,
+            Some(Value::String(raw)) => match crate::net::clean_token(raw) {
+                Some(token) => Some(token),
+                None if raw.trim().is_empty() => None,
+                None => {
+                    return Err(format!(
+                        "github_token 不合法：最多 {} 字节，且不能有控制字符",
+                        crate::net::MAX_TOKEN_BYTES
+                    ))
+                }
+            },
+            Some(other) => return Err(format!("github_token 必须是字符串（是 {other}）")),
+        };
+
+        let gitee_base = match object.get("gitee_base") {
+            None => GITEE_BASE.to_string(),
+            Some(Value::String(raw)) if raw.trim().is_empty() => GITEE_BASE.to_string(),
+            Some(Value::String(raw)) => clean_gitee_base(raw).ok_or_else(|| {
+                format!("gitee_base 必须是 https://gitee.com/<owner>/<repo>（是 {raw:?}）")
+            })?,
+            Some(other) => return Err(format!("gitee_base 必须是字符串（是 {other}）")),
+        };
+
+        let qiniu_base = match object.get("qiniu_base") {
+            None => None,
+            Some(Value::String(raw)) if raw.trim().is_empty() => None,
+            Some(Value::String(raw)) => Some(clean_base(raw).ok_or_else(|| {
+                format!("qiniu_base 必须是 http:// 或 https:// 开头的地址（是 {raw:?}）")
+            })?),
+            Some(other) => return Err(format!("qiniu_base 必须是字符串（是 {other}）")),
+        };
+
+        // The cross-field rule a schema cannot express: asking for the Qiniu
+        // list without a bucket means the store falls back to GitHub every
+        // refresh, which looks like "qiniu is down" instead of "no bucket".
+        if catalog_source == CatalogSource::Qiniu && qiniu_base.is_none() {
+            return Err("catalog_source = \"qiniu\" 需要填 qiniu_base（桶地址）".to_string());
+        }
+
+        Ok(format!(
+            "catalog_source={} cache={}min qiniu={} gitee={} github_token={}",
+            catalog_source.as_str(),
+            object
+                .get("release_cache_minutes")
+                .and_then(Value::as_u64)
+                .unwrap_or(DEFAULT_CACHE_MINUTES),
+            qiniu_base.as_deref().unwrap_or("<none>"),
+            gitee_base,
+            if token.is_some() { "set" } else { "none" },
+        ))
+    }
+
     /// The Gitee URL for a display link, when the catalog is not read from GitHub.
     ///
     /// The catalog is generated for GitHub, so its `detailUrl` and homepage
@@ -513,5 +624,74 @@ mod tests {
             minutes(100_000),
             Duration::from_secs(MAX_CACHE_MINUTES * 60)
         );
+    }
+
+    /// Write `body` and run the check the host runs before replacing the config.
+    fn check(tag: &str, body: &str) -> Result<String, String> {
+        let dir = temp_dir(tag);
+        let path = dir.join(CONFIG_NAME);
+        fs::write(&path, body).unwrap();
+        let result = Settings::check(&path);
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
+
+    #[test]
+    fn the_shipped_template_passes_the_check() {
+        let summary = check(
+            "template",
+            include_str!("../package/config/config.json"),
+        )
+        .expect("the packaged template is a valid config");
+        assert!(summary.contains("catalog_source=github"), "{summary}");
+    }
+
+    #[test]
+    fn a_typo_in_a_key_is_reported_not_ignored() {
+        // The runtime loader drops unknown keys without a word; the check is the
+        // only place where `catalog_sourse` can be caught.
+        let error = check("typo", r#"{"catalog_sourse":"qiniu"}"#).expect_err("typo rejected");
+        assert!(error.contains("不认识的键 `catalog_sourse`"), "{error}");
+    }
+
+    #[test]
+    fn qiniu_without_a_bucket_is_rejected() {
+        let error = check("qiniu-empty", r#"{"catalog_source":"qiniu","qiniu_base":""}"#)
+            .expect_err("qiniu needs a bucket");
+        assert!(error.contains("需要填 qiniu_base"), "{error}");
+
+        let summary = check(
+            "qiniu-ok",
+            r#"{"catalog_source":"qiniu","qiniu_base":"https://dl.example.com"}"#,
+        )
+        .expect("a bucket makes the qiniu source usable");
+        assert!(summary.contains("catalog_source=qiniu"), "{summary}");
+    }
+
+    #[test]
+    fn a_bad_token_or_base_fails_instead_of_falling_back() {
+        let error = check("token", r#"{"github_token":"bad\u0007token"}"#).expect_err("token");
+        assert!(error.contains("github_token 不合法"), "{error}");
+
+        let error = check("gitee", r#"{"gitee_base":"https://gitee.com/onlyowner"}"#)
+            .expect_err("gitee needs owner/repo");
+        assert!(error.contains("gitee_base 必须是"), "{error}");
+
+        let error = check("cache", r#"{"release_cache_minutes":100000}"#).expect_err("cache");
+        assert!(error.contains("release_cache_minutes ≤"), "{error}");
+
+        let error = check("source", r#"{"catalog_source":"gitee2"}"#).expect_err("source");
+        assert!(error.contains("catalog_source 必须是"), "{error}");
+    }
+
+    #[test]
+    fn a_candidate_that_does_not_exist_is_an_error_not_a_pass() {
+        // The host writes the candidate before calling; a missing file means
+        // something else is wrong, and silently checking the live config would
+        // answer "ok" to a config that was never written.
+        let dir = temp_dir("missing");
+        let error = Settings::check(&dir.join("nope")).expect_err("missing file rejected");
+        assert!(!error.is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

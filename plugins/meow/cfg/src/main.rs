@@ -44,10 +44,12 @@ const PRE_RULES: &str = "pre-rules";
 const USAGE: &str = "用法:
   meow-cfg render --config <我们自己的 config> --runtime <data/config.yaml> --data <数据目录>
   meow-cfg import --config <…> --runtime <…> --data <…> (--from <旧的 config.yaml> | --json)
+  meow-cfg check [<我们自己的 config>]
   meow-cfg resolve [--timeout-ms N] <主机名>...
 
 `import` 只取旧配置里的 proxies / proxy-groups / rules 三块，合进运行时那份（我们自己的
 config 不动、订阅列表也不动）。`--json` 表示从 stdin 读宿主送来的 arguments（{\"yaml\": \"…\"}）。
+`check` 只解析、只校验，不渲染也不落盘：宿主在替换活动配置之前用它（路径走 `SVCD_CONFIG`）。
 `resolve` 打印主机名解析出来的 IPv4（每行一个），给本机 iptables 形态拼上游放行名单用；
 没有 getent 的 BusyBox / Android 也靠它。`--timeout-ms` 默认 5000；超时退出码是 3。";
 
@@ -90,6 +92,7 @@ fn main() -> ExitCode {
         // 靠系统 bin 解析会得到空名单，而空名单会让 iptables 把 meow 自己连上游代理的
         // 流量也抓回 tproxy（整机断网）。这里用和 meow 同一个系统解析器。
         Some("resolve") => resolve_command(args),
+        Some("check") => check_command(args),
         _ => usage_error("缺子命令"),
     }
 }
@@ -150,6 +153,189 @@ fn resolve_command(mut args: impl Iterator<Item = String>) -> ExitCode {
 enum ResolveError {
     Unresolved(std::io::Error),
     Timeout,
+}
+
+/// `check [<path>]`：只解析、只校验，不渲染、不落盘、不碰数据目录。
+///
+/// 宿主在替换活动配置之前跑它（清单的 configCheck），候选文件路径走 `SVCD_CONFIG`。
+/// 退出码非 0 = 这份配置不能让插件正常工作，stderr 那句话会进宿主的 409 响应。
+fn check_command(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let path = args
+        .next()
+        .filter(|arg| !arg.starts_with('-'))
+        .or_else(|| {
+            env::var("SVCD_CONFIG")
+                .ok()
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "config".to_string());
+    match check(&path) {
+        Ok(summary) => {
+            println!("{summary}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("meow-cfg: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// 我们自己的 config 只在「插件自己读得懂」的范围内约定；这里校的是那些写错了不会报错、
+/// 但会让某一形态静默失效的地方（schema 管不了的跨字段语义）。
+fn check(path: &str) -> Result<String, String> {
+    let text = fs::read_to_string(path).map_err(|error| format!("读不到 {path}: {error}"))?;
+    if text.trim().is_empty() {
+        return Err(format!("{path} 是空的：至少要有 mixed-port 这些顶层键"));
+    }
+
+    // 1. 受管键：这三个以前住在这里，现在由页面写进 state，meow.sh 渲染时会从运行时那份
+    //    里摘掉。留在 config 里不会生效，只会让人以为改了有用。
+    for key in ["proxy-mode", "lan-interface", "dns-port"] {
+        if top_value(&text, key).is_some() {
+            return Err(format!(
+                "{path}：`{key}` 现在住在 <插件目录>/state 里（页面切换形态时写），\
+                 写在 config 里不会生效——删掉这一行，用页面切"
+            ));
+        }
+    }
+
+    // 2. 端口和标记：这些值直接进 meow 的监听，写错了只能等启动失败才发现。
+    for key in ["mixed-port", "port", "socks-port", "tproxy-port"] {
+        if let Some(value) = top_value(&text, key) {
+            check_port(key, &value)?;
+        }
+    }
+    if let Some(value) = top_value(&text, "external-controller") {
+        check_port("external-controller 的端口", port_of(&value))?;
+    }
+    if let Some(value) = top_value(&text, "routing-mark") {
+        check_uint("routing-mark", &value, 1, 2_147_483_647)?;
+    }
+
+    // 3. DNS：router 形态的防火墙脚本按 dns.listen 的端口劫持 LAN 的 :53。开了 DNS 却没写
+    //    listen，脚本就没端口可劫持，客户端解析直接超时。
+    let mut dns = None;
+    if let Some(block) = block_of(&text, "dns") {
+        let enabled = nested_value(&block, "enable").as_deref() == Some("true");
+        let listen = nested_value(&block, "listen");
+        if enabled {
+            let Some(listen) = listen else {
+                return Err(format!(
+                    "{path}：dns.enable 是 true，但 dns.listen 没写；\
+                     网关形态要靠它决定劫持哪个端口，写 0.0.0.0:1053"
+                ));
+            };
+            check_port("dns.listen 的端口", port_of(&listen))?;
+            dns = Some(listen);
+        } else if let Some(listen) = listen {
+            dns = Some(listen);
+        }
+    }
+
+    // 4. 规则集的 path：绝对路径会被 meow.sh 换成数据目录里的同名文件（它要保证规则集在
+    //    data 里），写 /etc/rules.yaml 的人会得到一条静默不生效的规则。
+    if let Some(block) = block_of(&text, "rule-providers") {
+        for line in block.iter().skip(1) {
+            let Some(rest) = line.trim_start().strip_prefix("path:") else {
+                continue;
+            };
+            let value = strip_comment(rest)
+                .trim()
+                .trim_matches(|character| character == '\'' || character == '"');
+            if value.starts_with('/') {
+                return Err(format!(
+                    "{path}：rule-providers 的 path 不能是绝对路径（'{value}'）；\
+                     渲染时它会被换成数据目录里的同名文件，规则集就静默不见了——\
+                     写成相对名字，或者 @DATA@/{}",
+                    value.rsplit('/').next().unwrap_or("文件")
+                ));
+            }
+        }
+    }
+
+    // 5. 入口：listeners 里每条的 port 也要在范围里（网关形态的透明代理入口就在这儿）。
+    if let Some(block) = block_of(&text, "listeners") {
+        for line in block.iter().skip(1) {
+            let Some(rest) = line.trim_start().strip_prefix("port:") else {
+                continue;
+            };
+            check_port("listeners 里的 port", strip_comment(rest).trim())?;
+        }
+    }
+
+    let mixed = top_value(&text, "mixed-port").unwrap_or_else(|| "未设".to_string());
+    let mut summary = format!("ok: mixed-port {mixed}");
+    if let Some(listen) = dns {
+        summary.push_str(&format!("，dns {listen}"));
+    }
+    if let Some(block) = block_of(&text, "listeners") {
+        let count = block.iter().filter(|line| line.starts_with('-')).count();
+        summary.push_str(&format!("，{count} 个入口"));
+    }
+    Ok(summary)
+}
+
+/// 顶格的 `<key>:` 的值；`null` / `~` / `{}` 当没写。
+fn top_value(text: &str, key: &str) -> Option<String> {
+    let block = block_of(text, key)?;
+    let rest = header_rest(key, &block[0])?;
+    let value = strip_comment(rest).trim().to_string();
+    if value.is_empty() || is_unset(&value) {
+        return None;
+    }
+    Some(value)
+}
+
+/// 块里缩进一层的 `<key>:` 的值（`dns:` 里的 `listen:`）。
+fn nested_value(block: &[String], key: &str) -> Option<String> {
+    for line in block.iter().skip(1) {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed.strip_prefix(key) else {
+            continue;
+        };
+        let Some(rest) = rest.strip_prefix(':') else {
+            continue;
+        };
+        let value = strip_comment(rest).trim().to_string();
+        if value.is_empty() || is_unset(&value) {
+            return None;
+        }
+        return Some(value);
+    }
+    None
+}
+
+/// YAML 的注释必须前面有空白：值里的 `#`（密码、路径）不动。
+fn strip_comment(rest: &str) -> &str {
+    match rest.find(" #") {
+        Some(at) => &rest[..at],
+        None => rest,
+    }
+}
+
+/// `<地址>:<端口>` 里的端口（值可能带引号：模板里 `external-controller: '0.0.0.0:9090'`）。
+fn port_of(value: &str) -> &str {
+    value
+        .trim()
+        .trim_matches(|character| character == '\'' || character == '"')
+        .rsplit(':')
+        .next()
+        .unwrap_or_default()
+}
+
+fn check_port(name: &str, value: &str) -> Result<(), String> {
+    check_uint(name, value, 1, 65535)
+}
+
+fn check_uint(name: &str, value: &str, min: u64, max: u64) -> Result<(), String> {
+    let parsed: u64 = value
+        .parse()
+        .map_err(|_| format!("{name} 必须是数字（现在是 '{value}'）"))?;
+    if parsed < min || parsed > max {
+        return Err(format!("{name} 不在 {min}..{max}（现在是 {parsed}）"));
+    }
+    Ok(())
 }
 
 /// 带超时的解析。`getaddrinfo` 不能取消，就放到线程里跑；主线程等 `timeout` 就放弃。
@@ -268,9 +454,8 @@ fn render(options: &Options) -> Result<bool, String> {
 /// `rules` 头上。
 fn import(options: &Options) -> Result<Report, String> {
     let raw = match &options.from {
-        Some(path) => {
-            fs::read_to_string(path).map_err(|error| format!("读不到 {}: {error}", path.display()))?
-        }
+        Some(path) => fs::read_to_string(path)
+            .map_err(|error| format!("读不到 {}: {error}", path.display()))?,
         None => read_stdin()?,
     };
     let uploaded = if options.json {
@@ -301,7 +486,10 @@ fn import(options: &Options) -> Result<Report, String> {
     }
     // 订阅列表还是原来那份。
     let existing = fs::read_to_string(&options.runtime).ok();
-    if let Some(block) = existing.as_deref().and_then(|text| block_of(text, "subscriptions")) {
+    if let Some(block) = existing
+        .as_deref()
+        .and_then(|text| block_of(text, "subscriptions"))
+    {
         synthetic.push_str(&block.join("\n"));
         synthetic.push('\n');
     }
@@ -535,7 +723,12 @@ fn block_of(text: &str, key: &str) -> Option<Vec<String>> {
     while end < lines.len() && !lines[end].is_empty() && is_body(lines[end]) {
         end += 1;
     }
-    Some(lines[start..end].iter().map(|line| line.to_string()).collect())
+    Some(
+        lines[start..end]
+            .iter()
+            .map(|line| line.to_string())
+            .collect(),
+    )
 }
 
 /// 把 `block` 放到 `target` 里那个键的位置上（占着原来那一行，其它行一个不动）；
@@ -679,7 +872,12 @@ subscriptions:
             block_of("rules:\n", "rules").unwrap(),
             vec!["rules:".to_string()]
         );
-        for placeholder in ["rules: null\n", "rules: ~\n", "rules: {}\n", "rules: null # x\n"] {
+        for placeholder in [
+            "rules: null\n",
+            "rules: ~\n",
+            "rules: {}\n",
+            "rules: null # x\n",
+        ] {
             assert_eq!(block_of(placeholder, "rules"), None, "{placeholder}");
         }
     }
@@ -756,13 +954,17 @@ subscriptions:
     #[test]
     fn pre_rules_go_before_the_subscription_rules() {
         // 订阅生成的那几千条之前得有一条自己的：`SUB-RULE,cn-direct` 让 sub-rules 先命中。
-        let own = format!("{OWN}pre-rules:\n- SUB-RULE,cn-direct\n- DOMAIN-SUFFIX,webx.xin,DIRECT\n");
+        let own =
+            format!("{OWN}pre-rules:\n- SUB-RULE,cn-direct\n- DOMAIN-SUFFIX,webx.xin,DIRECT\n");
         let out = render_into(&own, RUNTIME, "/plugin/data");
         let rules = block_of(&out, "rules").expect("rules");
         assert_eq!(rules[1], "- SUB-RULE,cn-direct", "{out}");
         assert_eq!(rules[2], "- DOMAIN-SUFFIX,webx.xin,DIRECT", "{out}");
         assert_eq!(rules[3], "- MATCH,PROXY", "{out}");
-        assert!(!out.contains("pre-rules"), "meow 不认识这个键，不能留在结果里：\n{out}");
+        assert!(
+            !out.contains("pre-rules"),
+            "meow 不认识这个键，不能留在结果里：\n{out}"
+        );
     }
 
     #[test]
@@ -790,7 +992,10 @@ subscriptions:
     fn no_pre_rules_means_no_rules_of_our_own() {
         let out = render_into(OWN, RUNTIME, "/plugin/data");
         let rules = block_of(&out, "rules").expect("rules");
-        assert_eq!(rules, vec!["rules:".to_string(), "- MATCH,PROXY".to_string()]);
+        assert_eq!(
+            rules,
+            vec!["rules:".to_string(), "- MATCH,PROXY".to_string()]
+        );
     }
 
     #[test]
@@ -856,9 +1061,18 @@ subscriptions:
         );
 
         let out = fs::read_to_string(&runtime).unwrap();
-        assert!(out.contains("- name: old-node"), "导入的节点没进来：\n{out}");
-        assert!(out.contains("url: https://example.com/sub"), "订阅列表该留着：\n{out}");
-        assert!(!out.contains("secret: old"), "旧配置里的其它键不该进来：\n{out}");
+        assert!(
+            out.contains("- name: old-node"),
+            "导入的节点没进来：\n{out}"
+        );
+        assert!(
+            out.contains("url: https://example.com/sub"),
+            "订阅列表该留着：\n{out}"
+        );
+        assert!(
+            !out.contains("secret: old"),
+            "旧配置里的其它键不该进来：\n{out}"
+        );
         assert!(!out.contains("1111"), "旧配置里的端口不该进来：\n{out}");
         // pre-rules 照旧并到 rules 头上
         let rules = block_of(&out, "rules").unwrap();
@@ -992,6 +1206,98 @@ subscriptions:
 
         // 第二次：内容一样，不该再写。
         assert!(!render(&options).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 写一份临时文件，返回路径；调用方负责删目录。
+    fn config_file(dir: &std::path::Path, text: &str) -> String {
+        let path = dir.join("config");
+        fs::write(&path, text).unwrap();
+        path.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn the_packaged_config_passes_the_check() {
+        // 包里那份（payload/config.yaml）就是用户拿到的起点，它得能过自己的 check。
+        let dir = std::env::temp_dir().join(format!("meow-check-template-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let packaged = include_str!("../../package/payload/config.yaml");
+        let path = config_file(&dir, packaged);
+        let summary = check(&path).expect("packaged config is valid");
+        assert!(summary.contains("mixed-port 7890"), "{summary}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn managed_keys_are_rejected_with_where_they_live_now() {
+        // 这三个键 1.x 时住在这里，现在由页面写进 state；留在这儿不会生效。
+        let dir = std::env::temp_dir().join(format!("meow-check-managed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = config_file(&dir, "mixed-port: 7890\nproxy-mode: pc\n");
+        let error = check(&path).expect_err("managed key rejected");
+        assert!(error.contains("state"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ports_must_be_in_range() {
+        let dir = std::env::temp_dir().join(format!("meow-check-port-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let path = config_file(&dir, "mixed-port: 70000\n");
+        let error = check(&path).expect_err("port out of range");
+        assert!(error.contains("不在 1..65535"), "{error}");
+
+        // 带引号的 external-controller 是模板里的写法，不该被当成非法端口。
+        let path = config_file(
+            &dir,
+            "mixed-port: 7890\nexternal-controller: '0.0.0.0:9090'\n",
+        );
+        check(&path).expect("quoted controller is fine");
+
+        let path = config_file(
+            &dir,
+            "mixed-port: 7890\nexternal-controller: '0.0.0.0:99999'\n",
+        );
+        let error = check(&path).expect_err("controller port out of range");
+        assert!(error.contains("external-controller"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_dns_style_needs_a_listen_port_but_the_template_has_one() {
+        let dir = std::env::temp_dir().join(format!("meow-check-dns-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let path = config_file(
+            &dir,
+            "mixed-port: 7890\ndns:\n  enable: true\n  listen: null\n",
+        );
+        let error = check(&path).expect_err("dns without listen");
+        assert!(error.contains("dns.listen"), "{error}");
+
+        // 关掉 DNS 就不需要 listen。
+        let path = config_file(&dir, "mixed-port: 7890\ndns:\n  enable: false\n");
+        check(&path).expect("dns off needs no listen");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_absolute_rule_provider_path_is_rejected() {
+        // meow.sh 渲染时会把绝对路径换成数据目录里的同名文件，规则集会静默消失。
+        let dir = std::env::temp_dir().join(format!("meow-check-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = config_file(
+            &dir,
+            "mixed-port: 7890\nrule-providers:\n  cn:\n    type: file\n    path: /etc/cn.yaml\n",
+        );
+        let error = check(&path).expect_err("absolute path rejected");
+        assert!(error.contains("不能是绝对路径"), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -534,6 +534,15 @@ impl Plugin for Ddns {
 }
 
 fn main() -> Exit {
+    // The host runs the plugin's `configCheck` before it replaces the live
+    // config; a non-zero exit keeps `config.last-good` and answers 409. The
+    // check lives in the daemon binary on purpose: it parses with the same
+    // `AppConfig` and the same `validate` the worker uses, so the check cannot
+    // drift from what the plugin actually accepts.
+    if std::env::args().any(|arg| arg == "--check-config") {
+        return check_config();
+    }
+
     let context = Context::from_env();
     let shared = Arc::new(Shared::default());
     let cancel = context.cancel();
@@ -548,6 +557,41 @@ fn main() -> Exit {
         .spawn(move || worker(candidates, worker_shared, cancel));
 
     svcd_plugin::serve(context, Ddns { shared })
+}
+
+/// `--check-config`: parse and validate, print one line, do nothing else.
+///
+/// No network, no provider construction, no data directory: the point is to
+/// reject a config that the daemon would only discover at the next cycle.
+fn check_config() -> Exit {
+    let configured = std::env::var("SVCD_CONFIG").ok();
+    let Some(path) = check_target(configured.as_deref(), &config_candidates()) else {
+        eprintln!(
+            "ddns: no config to check: SVCD_CONFIG is unset and <plugin dir>/config does not exist"
+        );
+        std::process::exit(1);
+    };
+    match config::load(&path) {
+        Ok(cfg) => {
+            println!("{}: {}", path.display(), config::summary(&cfg));
+            return;
+        }
+        Err(error) => {
+            eprintln!("ddns: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Which file `--check-config` reads.
+///
+/// When the host hands over a candidate it is the only answer: falling back to
+/// the live config would let a *missing* candidate pass the check.
+fn check_target(configured: Option<&str>, candidates: &[PathBuf]) -> Option<PathBuf> {
+    if let Some(value) = configured.filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(value));
+    }
+    candidates.iter().find(|path| path.is_file()).cloned()
 }
 
 #[cfg(test)]
@@ -598,6 +642,26 @@ mod tests {
         let candidates = vec![dir.join("nope"), present.clone(), dir.join("also-nope")];
         assert_eq!(first_existing(&candidates), Some(present));
         assert_eq!(first_existing(&[dir.join("missing")]), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_reads_the_candidate_the_host_hands_over() {
+        let dir = std::env::temp_dir().join(format!("ddns-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("config");
+        std::fs::write(&live, "[scheduler]\n").unwrap();
+        let candidate = dir.join("candidate.toml");
+
+        // `SVCD_CONFIG` wins, present or not: a *missing* candidate must fail the
+        // check rather than quietly pass on the live config next to it.
+        assert_eq!(
+            check_target(Some(candidate.to_str().unwrap()), &[live.clone()]),
+            Some(candidate.clone())
+        );
+        assert_eq!(check_target(Some(""), &[live.clone()]), Some(live.clone()));
+        assert_eq!(check_target(None, &[live.clone()]), Some(live.clone()));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

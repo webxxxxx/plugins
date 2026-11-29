@@ -25,6 +25,10 @@
   },
   "config": "config/config.json",
   "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/plugin-store",
+    "args": ["--check-config"]
+  },
   "capabilities": [
     {
       "name": "list",

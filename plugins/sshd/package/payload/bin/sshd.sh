@@ -22,7 +22,9 @@ SFTP_BIN="$HERE/sftp-server"
 SFTP_LINK=/etc/sshd/sftp-server
 
 PORT=2222
-CONFIG="$PLUGIN_ROOT/config"
+# 宿主在替换活动配置之前，会把候选文件路径放进 SVCD_CONFIG 跑一次 `check`；
+# 平时（start/stop/status）没有这个变量，用的还是 <插件目录>/config。
+CONFIG=${SVCD_CONFIG:-$PLUGIN_ROOT/config}
 if [ -f "$CONFIG" ]; then
     configured=$(sed -n 's/^[[:space:]]*port[[:space:]]*[:=][[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CONFIG" | head -n 1)
     [ -n "$configured" ] && PORT=$configured
@@ -92,6 +94,54 @@ port_listening() {
     grep -qE "^ *[0-9]+: [0-9A-F]+:$_hex [0-9A-F]+:[0-9A-F]+ 0A" /proc/net/tcp 2>/dev/null
 }
 
+# 宿主在替换活动配置之前跑这个（清单的 configCheck）：只看候选文件，不建目录、
+# 不生成密钥、不看端口有没有在听。退出码非 0 = 这份配置不能要。
+#
+# 这份配置只有 `port` 一个键。不认识的键、非数字的端口以前都是「悄悄当成默认
+# 2222」，那正是要在这里报出来的东西。
+do_check() {
+    [ -f "$CONFIG" ] || {
+        fail "配置文件不存在：$CONFIG"
+        return 1
+    }
+    _line_no=0
+    _port=
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        _line_no=$((_line_no + 1))
+        # 去掉行尾的 CR 和空白：Windows 上编辑过的配置会带 \r。
+        _line=$(printf '%s' "$_line" | tr -d '\r')
+        _line=$(printf '%s' "$_line" | sed 's/[[:space:]]*$//')
+        case "$_line" in
+        '' | '#'*) continue ;;
+        esac
+        case "$_line" in
+        port[[:space:]]*[:=]*)
+            _value=$(printf '%s' "${_line#port}" | sed 's/^[[:space:]]*[:=][[:space:]]*//')
+            if [ -z "$_value" ]; then
+                fail "第 $_line_no 行：port 后面没写值"
+                return 1
+            fi
+            case "$_value" in
+            *[!0-9]*)
+                fail "第 $_line_no 行：port 必须是数字（现在是 '$_value'）"
+                return 1
+                ;;
+            esac
+            if [ "$_value" -lt 1 ] || [ "$_value" -gt 65535 ]; then
+                fail "第 $_line_no 行：port $_value 不在 1..65535"
+                return 1
+            fi
+            _port=$_value
+            ;;
+        *)
+            fail "第 $_line_no 行不认识：'$_line'（这份配置只有 port = <端口>，注释用 #）"
+            return 1
+            ;;
+        esac
+    done < "$CONFIG"
+    echo "ok: port ${_port:-$PORT}"
+}
+
 do_start() {
     migrate_legacy
     link_applets || fail "不能创建 dropbear/dropbearkey 符号链接"
@@ -137,5 +187,6 @@ case "${1:-}" in
 start)  do_start ;;
 stop)   do_stop ;;
 status) do_status ;;
-*)      echo "usage: $0 start|stop|status" >&2; exit 2 ;;
+check)  do_check ;;
+*)      echo "usage: $0 start|stop|status|check" >&2; exit 2 ;;
 esac

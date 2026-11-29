@@ -106,5 +106,11 @@
         "additionalProperties": false
       }
     }
-  ]
+  ],
+  "configCheck": {
+    "path": "payload/bin/ddns",
+    "args": [
+      "--check-config"
+    ]
+  }
 }

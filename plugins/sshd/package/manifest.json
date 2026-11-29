@@ -31,5 +31,9 @@
   },
   "config": "config/config",
   "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/sshd.sh",
+    "args": ["check"]
+  },
   "capabilities": []
 }

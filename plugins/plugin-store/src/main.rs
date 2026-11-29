@@ -1582,6 +1582,11 @@ fn main() -> Exit {
         }
         return;
     }
+    // The host runs the manifest's `configCheck` before replacing the live
+    // config; a non-zero exit keeps `config.last-good` and answers 409.
+    if args.iter().any(|arg| arg == "--check-config") {
+        return check_config();
+    }
 
     let context = Context::from_env();
     let own_id = OWN_ID.to_string();
@@ -1633,6 +1638,42 @@ fn main() -> Exit {
             api_base: release::API.to_string(),
         },
     )
+}
+
+/// `--check-config`: parse and validate the candidate, print one line, exit.
+///
+/// Nothing else runs: no data directory, no cache sweep, no network. The check
+/// is the only place a config typo is reported instead of being replaced by a
+/// default, so it lives in the daemon binary and reuses `settings` — it cannot
+/// drift from the keys the runtime knows.
+fn check_config() -> Exit {
+    let exe = std::env::current_exe().ok();
+    let plugin_dir = std::env::var("SVCD_PLUGIN_DIR")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let configured = std::env::var("SVCD_CONFIG")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    // A candidate handed over by the host is the only answer: falling back to
+    // the live file would let a missing candidate pass the check.
+    let target = configured.or_else(|| {
+        plugin_root(exe.as_deref(), plugin_dir.as_deref(), OWN_ID).map(|root| root.join("config"))
+    });
+    let Some(target) = target else {
+        eprintln!(
+            "plugin-store: no config to check: SVCD_CONFIG is unset and <plugin dir>/config does not exist"
+        );
+        std::process::exit(1);
+    };
+    match settings::Settings::check(&target) {
+        Ok(summary) => println!("{}: {summary}", target.display()),
+        Err(error) => {
+            eprintln!("plugin-store: {error}");
+            std::process::exit(1);
+        }
+    }
 }
 
 #[cfg(test)]

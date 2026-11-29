@@ -15,6 +15,12 @@
     ],
     "ready": "notify"
   },
+  "configCheck": {
+    "path": "payload/bin/meow-cfg.exe",
+    "args": [
+      "check"
+    ]
+  },
   "lifecycle": {
     "stop": {
       "path": "payload/bin/meow.ps1",

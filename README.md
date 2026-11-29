@@ -113,6 +113,30 @@ ddns / hysteria / meow / plugin-store / sshd / sshfs 都已经带 v2 schema。
 改配置模板时同步改 schema：schema 会和模板一起签名、一起安装校验；解析失败或不支持的结构会让
 控制台自动回退原文，不会猜着改。
 
+## 配置校验（configCheck）
+
+schema 管的是"哪些字段能安全编辑"（类型、必填、枚举、范围），管不了跨字段语义——`kind` 和凭据
+字段对不对得上、`catalog_source = "qiniu"` 有没有配桶、四个必填项是不是真填了。这类错误以前只能
+等插件启动或跑一轮才发现。清单里的 `configCheck` 就是补这一刀的：
+
+```json
+"configCheck": { "path": "payload/bin/ddns", "args": ["--check-config"] }
+```
+
+宿主在**替换活动配置之前**跑它（`SVCD_CONFIG` 指向候选文件，cwd 是版本目录，环境是清空的，
+10 秒超时，路径直接 exec、不套解释器）：退出码非 0 = 这次修改被拒（409，stderr 那几行进响应），
+活动配置和 `config.last-good` 一个字不动。安装期不跑它，只校验 `configCheck.path` 在 `files[]`
+里、并且真的声明了 `config`。所以：
+
+- 检查程序必须**只读 `SVCD_CONFIG`**、只解析不启动（不建 `data/`、不起进程、不改网络）；
+- 有 `config` 就必须有 `configCheck`，否则又退回"运行时才知道配错了"；
+- 路径按平台改名的（Windows 的 `.exe`）由 `plugin-tools` 打包时跟着 `exec.path` 一起改；
+- 验收在 `tools/config-check-test.sh`：每个插件的好/坏配置、副作用、模板，一把跑完。
+
+本仓库六个有配置的插件都声明了它。ddns / sshfs 的**模板**是一张待填的表（没有 `[[provider]]` /
+四个必填值），所以原样模板会被 check 拒掉——安装期不跑 check，这里拒的是"什么都没填就点保存"，
+报错会直接说到该填哪一项。
+
 ## CI
 
 `.github/workflows/test.yml` 在两个操作系统上跑 SDK、工具链与 Rust 样例的测试，并给五种语言各脚手架一次（平台按语言挑：shell 只出 unix，script 出跨家族的两种）；`.github/workflows/build.yml` 先构建宿主的 `plugin` CLI，再用它打包每份样例并 `verify`，产物作为 artifact 上传。没有 Node、没有 daemon，跑的全是 `plugin bundle` 的本地路径。

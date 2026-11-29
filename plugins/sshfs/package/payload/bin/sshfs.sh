@@ -24,24 +24,56 @@ DATA="$PLUGIN_ROOT/data"
 PATH=$HERE:/etc/sr/bin:/sbin:/usr/sbin:/bin:/usr/bin
 export PATH
 
-# 只读宿主复制过来的插件配置（<插件目录>/config）。
-CONF="$PLUGIN_ROOT/config"
+# 只读宿主复制过来的插件配置（<插件目录>/config）。宿主在替换活动配置之前会把候选
+# 文件路径放进 SVCD_CONFIG 跑一次 `check`，那时读的就是候选文件。
+CONF=${SVCD_CONFIG:-$PLUGIN_ROOT/config}
 [ -f "$CONF" ] && . "$CONF"
 
 log() { echo "sshfs: $*" >&2; }
 fail() { log "$*"; return 1; }
 
-# 连接参数没有默认值：必须由插件配置给出（这些值跟现场环境走）。
-# 挂载点（SSHFS_MNT）和密钥路径（SSHFS_KEY）不强制，未填时用插件目录内的默认值。
-missing=""
-for name in SSHFS_HOST SSHFS_USER SSHFS_PATH SSHFS_PORT; do
-    eval "value=\${$name:-}"
-    [ -n "$value" ] || missing="$missing $name"
-done
-if [ -n "$missing" ]; then
-    log "配置缺少:$missing（见 $CONF；这几项没有默认值）"
-    exit 1
-fi
+# 数字范围：$1 值 $2 最小 $3 最大 $4 名字。空值交给上面那关「必填」管。
+check_uint() {
+    case "$1" in
+    '' | *[!0-9]*)
+        log "$4 必须是数字（现在是 '$1'）"
+        return 1
+        ;;
+    esac
+    if [ "$1" -lt "$2" ] || [ "$1" -gt "$3" ]; then
+        log "$4=$1 不在 $2..$3"
+        return 1
+    fi
+    return 0
+}
+
+# 配置校验：只解析、不启动、不挂载、不生成密钥。start/stop/status 和 check 都要过这一关，
+# 差别只是 check 打印一行摘要、别的子命令接着干活。
+validate_config() {
+    [ -f "$CONF" ] || {
+        log "配置文件不存在：$CONF"
+        return 1
+    }
+    # 连接参数没有默认值：必须由插件配置给出（这些值跟现场环境走）。
+    # 挂载点（SSHFS_MNT）和密钥路径（SSHFS_KEY）不强制，未填时用插件目录内的默认值。
+    local_missing=""
+    for name in SSHFS_HOST SSHFS_USER SSHFS_PATH SSHFS_PORT; do
+        eval "value=\${$name:-}"
+        [ -n "$value" ] || local_missing="$local_missing $name"
+    done
+    if [ -n "$local_missing" ]; then
+        log "配置缺少:$local_missing（见 $CONF；这几项没有默认值）"
+        return 1
+    fi
+    # 这两个值原样进 dbclient / sshfs 的命令行：写错了只会在连接时报一句难懂的话。
+    check_uint "$SSHFS_PORT" 1 65535 SSHFS_PORT || return 1
+    if [ -n "${SSHFS_ALIVE:-}" ]; then
+        check_uint "$SSHFS_ALIVE" 0 86400 SSHFS_ALIVE || return 1
+    fi
+    return 0
+}
+
+validate_config || exit 1
 
 HOST=$SSHFS_HOST
 NUSER=$SSHFS_USER
@@ -195,12 +227,19 @@ do_status() {
     fi
 }
 
+# 宿主换配置之前跑这个（清单的 configCheck）：validate_config 已经过了，这里只把
+# 解析出来的东西说一句。不发包、不做 DNS、不碰挂载点。
+do_check() {
+    echo "ok: ${NUSER}@${HOST}:${RPATH} port ${PORT} alive ${ALIVE}s -> ${MNT}"
+}
+
 case "${1:-}" in
 start) do_start ;;
 stop) do_stop ;;
 status) do_status ;;
+check) do_check ;;
 *)
-    echo "usage: $0 start|stop|status" >&2
+    echo "usage: $0 start|stop|status|check" >&2
     exit 2
     ;;
 esac

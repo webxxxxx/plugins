@@ -57,6 +57,17 @@ jobs:
         working-directory: plugins/meow/cfg
         run: cargo test --locked
 
+      # 插件的 `--check-config`（清单的 configCheck）是宿主接受配置修改前唯一的语义
+      # 校验，所以它自己的单元测试要在 CI 里跑：这些 crate 不属于 sdk/tools，前面那几步
+      # 覆盖不到。ddns / plugin-store 没有提交 Cargo.lock，不加 --locked。
+      - name: ddns 配置校验
+        working-directory: plugins/ddns
+        run: cargo test
+
+      - name: plugin-store 配置校验
+        working-directory: plugins/plugin-store
+        run: cargo test --locked
+
       # Cheap repo-wide guardrails: payload scripts parse and are LF, vendor/
       # only commits source (prebuilt kernel modules live under variants/<unit>/, with a SHA256SUMS),
       # and the release matrix builder has its own tests instead of running
@@ -230,6 +241,13 @@ jobs:
 
       # 生命周期脚本的收尾契约（svcd #323）：stop 在进程消失之后才跑，只收尾、不杀进程；
       # 强杀/断电留下的 pidfile 里那个 pid 可能已经被复用，status 不能把它当成自己。
+      - name: 配置校验（configCheck）
+        shell: bash
+        # 每个有配置的插件都声明了 configCheck，而且它只读 SVCD_CONFIG、好配置过、坏配置
+        # 被拒（stderr 有原因）、跑完活动配置一个字节不变、不建 data/。六个插件的程序
+        # 都在这里现编；没有 go 时 hysteria 那条跳过。
+        run: sh tools/config-check-test.sh
+
       - name: 生命周期脚本（收尾）
         if: runner.os == 'Linux'
         shell: bash

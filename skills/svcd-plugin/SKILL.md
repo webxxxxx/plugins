@@ -129,6 +129,33 @@ plugin start <id>
 - schema 和配置模板一样必须出现在 `files[]` 里；`plugin bundle` 和宿主安装都会校验它。
   改模板时同步改 schema，别让可选值/端口范围过期。
 
+### configCheck：跨字段语义
+
+schema 表达不了的规则——`kind` 和凭据字段对不对得上、需要 A 的源有没有配 B、ttl 的下限、
+四个必填项是不是真填了——写进清单的 `configCheck`：
+
+```json
+"configCheck": { "path": "payload/bin/ddns", "args": ["--check-config"] }
+```
+
+宿主的契约（`plugin-manager` 的 `manage/ops/config.rs`），四条都要照着做：
+
+- 只在**替换活动配置之前**跑：候选先落成 `config.tmp.<pid>`，`SVCD_CONFIG` 指向它，cwd 是版本
+  目录；超时 10 秒；stdout 丢掉，stderr 进 409 的正文。退出码非 0 = 拒绝，活动配置和
+  `config.last-good` 都不动（这就是「失败保留 last-good」的全部实现）。
+- 环境是清空的，只留 `PATH` / `SystemRoot` / `WINDIR` 和 `SVCD_PLUGIN_ID` / `SVCD_PLUGIN_VERSION` /
+  `SVCD_DATA_DIR` / `SVCD_CONFIG_DIR` / `SVCD_CONFIG`。**`SVCD_PLUGIN_DIR` 不在里面**——别指望它，
+  想找包自己的位置就用 `current_exe()` 往上推。
+- 路径**直接 exec，不套 `interpreter`**。`.sh` 靠 shebang（所以 git 里要 100755），Windows 上
+  只能是 `.exe` / `.cmd` / `.bat`；用 PowerShell 写的校验跑不起来，把逻辑放进随包的二进制。
+- `configCheck.path` 必须在 `files[]` 里（安装期查）、并且声明了 `config`；`args` 里放子命令，
+  路径一律走 `SVCD_CONFIG`，别写死模板路径。Windows 上 exec 二进制会改名成 `.exe`，
+  `plugin-tools` 打包时会连 `configCheck.path` 一起改（只改正好同名的那一条）。
+
+校验程序**只解析**：不起进程、不写 `data/`、不碰网络。能顺手做的事也别做——它跑在用户点
+“保存”的那一刻，失败要能马上重来。验收脚本 `tools/config-check-test.sh` 对每个插件断言
+「好配置过 / 坏配置被拒且 stderr 有原因 / 只读 SVCD_CONFIG / 没有副作用」，新插件记得加进去。
+
 ## 支持的语言
 
 | 语言 | 模板 | 目标机需要什么 | 完整示例 |

@@ -35,9 +35,9 @@ impl Family {
     }
 
     fn parse(text: &str) -> Option<Family> {
-        match text {
-            "v4" | "ipv4" | "4" | "A" => Some(Family::V4),
-            "v6" | "ipv6" | "6" | "AAAA" => Some(Family::V6),
+        match text.trim().to_ascii_lowercase().as_str() {
+            "v4" | "ipv4" | "4" | "a" => Some(Family::V4),
+            "v6" | "ipv6" | "6" | "aaaa" => Some(Family::V6),
             _ => None,
         }
     }
@@ -110,10 +110,19 @@ impl DetectCfg {
     }
 
     pub fn family(&self) -> Option<Family> {
+        self.family_raw().and_then(Family::parse)
+    }
+
+    /// The `family` key as written, before parsing.
+    ///
+    /// `validate` needs the raw text: a typo (`v5`) currently degrades to "both
+    /// families" through `family()`, which is a silent wrong answer rather than
+    /// a config error.
+    pub fn family_raw(&self) -> Option<&str> {
         match self {
             DetectCfg::Http { family, .. }
             | DetectCfg::Interface { family, .. }
-            | DetectCfg::Command { family, .. } => family.as_deref().and_then(Family::parse),
+            | DetectCfg::Command { family, .. } => family.as_deref(),
         }
     }
 }
@@ -269,11 +278,48 @@ fn validate(cfg: &AppConfig) -> Result<(), String> {
                 ttl = entry.ttl
             ));
         }
+        if let Some(record_type) = entry.record_type.as_deref() {
+            // `ProviderCfg::family` reads the record type through `Family::parse`
+            // and falls back to A, so `record_type = "AAAAA"` would quietly write
+            // an A record. Reject it here instead of guessing.
+            let upper = record_type.trim().to_ascii_uppercase();
+            if upper != "A" && upper != "AAAA" {
+                return Err(format!(
+                    "{name}: record_type must be A or AAAA (got `{record_type}`)"
+                ));
+            }
+        }
     }
     if cfg.detect.is_empty() {
         return Err("no [[detect]] entries: cannot learn the public IP".to_string());
     }
+    for entry in &cfg.detect {
+        if let Some(family) = entry.family_raw() {
+            if Family::parse(family).is_none() {
+                return Err(format!("detect: family must be v4 or v6 (got `{family}`)"));
+            }
+        }
+        match entry {
+            DetectCfg::Http { url, .. } if url.trim().is_empty() => {
+                return Err("detect: kind = \"http\" needs a url".to_string())
+            }
+            DetectCfg::Command { cmd, .. } if cmd.trim().is_empty() => {
+                return Err("detect: kind = \"command\" needs a cmd".to_string())
+            }
+            _ => {}
+        }
+    }
     Ok(())
+}
+
+/// One line for `--check-config`, so a passing check says what it accepted.
+pub fn summary(cfg: &AppConfig) -> String {
+    let records: usize = cfg.provider.iter().map(|entry| entry.names().len()).sum();
+    format!(
+        "{} provider(s), {records} record(s), {} detect probe(s)",
+        cfg.provider.len(),
+        cfg.detect.len()
+    )
 }
 
 /// Replace `${VAR}` with the process environment.
@@ -435,5 +481,70 @@ token = "t"
         )
         .unwrap();
         assert_eq!(cfg.names(), vec!["@", "*"]);
+    }
+
+    /// What `--check-config` does with the text: parse, then validate.
+    fn check(text: &str) -> Result<AppConfig, String> {
+        let cfg: AppConfig = toml::from_str(text).map_err(|error| error.to_string())?;
+        validate(&cfg)?;
+        Ok(cfg)
+    }
+
+    const COMPLETE: &str = r#"
+[[detect]]
+kind = "http"
+url = "https://ipinfo.io/ip"
+
+[[provider]]
+kind = "cloudflare"
+zone = "example.com"
+records = ["@", "home"]
+token = "t"
+"#;
+
+    #[test]
+    fn a_complete_config_passes_and_says_what_it_accepts() {
+        let cfg = check(COMPLETE).expect("complete config passes");
+        assert_eq!(
+            summary(&cfg),
+            "1 provider(s), 2 record(s), 1 detect probe(s)"
+        );
+    }
+
+    #[test]
+    fn a_wrong_record_type_is_rejected_instead_of_becoming_an_a_record() {
+        // `record_type` reaches the provider through `Family::parse`, which falls
+        // back to A: "AAAAA" would have silently written an A record.
+        let text = COMPLETE.replace("token = \"t\"", "token = \"t\"\nrecord_type = \"AAAAA\"");
+        let error = check(&text).expect_err("typo rejected");
+        assert!(error.contains("record_type must be A or AAAA"), "{error}");
+    }
+
+    #[test]
+    fn record_type_round_trips_through_the_family_in_any_case() {
+        let text = COMPLETE.replace("token = \"t\"", "token = \"t\"\nrecord_type = \"aaaa\"");
+        let cfg = check(&text).expect("lowercase AAAA is fine");
+        assert_eq!(cfg.provider[0].family(), Family::V6);
+    }
+
+    #[test]
+    fn an_unknown_detect_family_is_rejected() {
+        let text = COMPLETE.replace("url = ", "family = \"v5\"\nurl = ");
+        let error = check(&text).expect_err("unknown family rejected");
+        assert!(error.contains("family must be v4 or v6"), "{error}");
+    }
+
+    #[test]
+    fn a_provider_without_a_record_is_rejected() {
+        let text = COMPLETE.replace("records = [\"@\", \"home\"]\n", "");
+        let error = check(&text).expect_err("no record name rejected");
+        assert!(error.contains("record (or records) is required"), "{error}");
+    }
+
+    #[test]
+    fn an_empty_detect_http_url_is_rejected() {
+        let text = COMPLETE.replace("url = \"https://ipinfo.io/ip\"", "url = \"\"");
+        let error = check(&text).expect_err("empty url rejected");
+        assert!(error.contains("needs a url"), "{error}");
     }
 }
