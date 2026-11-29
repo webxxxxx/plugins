@@ -4,6 +4,13 @@
   "name": "厂商后台插件入口",
   "version": "1.0.0",
   "desc": "把插件页与「应用插件」菜单接进厂商 httpd：bind mount + app.js 菜单注入，停止时还原原厂后台",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/webbind",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/webbind/README.md",
+  "license": "Apache-2.0",
   "protocol": 1,
   "compat": {
     "devices": [

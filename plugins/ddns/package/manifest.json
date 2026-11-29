@@ -4,6 +4,13 @@
   "name": "动态 DNS",
   "version": "0.1.12",
   "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+  "license": "Apache-2.0",
   "protocol": 1,
   "exec": {
     "path": "payload/bin/ddns",

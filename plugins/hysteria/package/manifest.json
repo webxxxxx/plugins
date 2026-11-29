@@ -4,6 +4,13 @@
   "name": "Hysteria2 服务端",
   "version": "1.0.4",
   "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+  "license": "Apache-2.0",
   "protocol": 1,
   "interpreter": {
     "name": "sh"

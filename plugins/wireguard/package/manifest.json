@@ -4,6 +4,13 @@
   "name": "WireGuard 隧道",
   "version": "1.2.11",
   "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+  "license": "Apache-2.0",
   "icons": {
     "svg": "payload/icons/icon.svg"
   },
