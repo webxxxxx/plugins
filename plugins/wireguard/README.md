@@ -24,11 +24,11 @@ macOS / Windows 还没做：它们要换网络层（`ifconfig`/`route`/`pf`、`n
 ## 产物
 
 ```
-wireguard-1.2.10-x86_64-unknown-linux-musl.spk
-wireguard-1.2.10-aarch64-unknown-linux-musl.spk
-wireguard-1.2.10-armv7-unknown-linux-musleabihf.spk
-wireguard-1.2.10-x86_64-unknown-linux-gnu.spk
-wireguard-1.2.10-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
+wireguard-1.2.11-x86_64-unknown-linux-musl.spk
+wireguard-1.2.11-aarch64-unknown-linux-musl.spk
+wireguard-1.2.11-armv7-unknown-linux-musleabihf.spk
+wireguard-1.2.11-x86_64-unknown-linux-gnu.spk
+wireguard-1.2.11-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
 ```
 
 设备后缀来自该包 manifest 的 `compat.devices[0]`。通用包没有 `compat`，任何设备都能装；
@@ -122,7 +122,7 @@ LAN 自愈只给 `sr6110` 的包，`gotatun` 只给通用包——放错地方�
 通用包直接装（`compat` 为空，任何设备可装）：
 
 ```sh
-plugin install wireguard-1.2.10-aarch64-unknown-linux-musl.spk
+plugin install wireguard-1.2.11-aarch64-unknown-linux-musl.spk
 plugin start wireguard
 ```
 
@@ -130,7 +130,7 @@ SR6110 用变体包，并且要先写设备兼容标识（只做一次）：
 
 ```sh
 svc compat init --device sr6110
-plugin install wireguard-1.2.10-aarch64-unknown-linux-musl-sr6110.spk
+plugin install wireguard-1.2.11-aarch64-unknown-linux-musl-sr6110.spk
 plugin start wireguard
 ```
 
