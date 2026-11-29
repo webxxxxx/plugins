@@ -103,7 +103,7 @@ allow_insecure_install = on
 1. `package/` 是唯一打包根，packer 不过滤任何文件。
 2. `.spk` 必须输出到打包根之外，否则 packer 直接拒绝。
 3. 包内脚本不许自建日志文件，一律写 stderr——svcd 接走后按 1 MiB 轮转。
-4. 插件恒为常驻进程，没有 oneshot 语义；"跑一次"要写成常驻 + 能力触发。
+4. 插件默认常驻；无通道插件（`ready: exec` / `port`）可以写 `"remain_after_exit": true` 声明一次性——`exec` 成功退出 0 后保持 `running`、`pid` 为空，`plugin start` 重跑；不能和 `lifecycle.started` 同用。跑一次的动作优先用 `lifecycle.start` 或 `capabilities[].hook`；现有七个插件都不是一次性。
 5. 首装默认不自启，装完必须 `plugin start`（`plugin-tools dev` 已代做）。
 6. 含 `.ko` 的包必须声明 `--compat <device>`，否则验包拒。
 7. `capabilities` 只在 `ready: "notify"` 时可用；改成 `exec` 就要把能力清单一起删。

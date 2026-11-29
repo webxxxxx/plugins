@@ -5,7 +5,7 @@ description: 新增或修改 svcd 插件前读：支持哪两种语言、SDK 与
 
 # 写 svcd 插件
 
-插件是一个**常驻进程**：stdout 上跑 JSON-RPC，向宿主暴露若干「能力」；浏览器 UI 由宿主反代，插件自己不开端口。你的工作只有一件事——实现能力逻辑，其余由 SDK 承担。协议 1 是一帧一行 JSON；协议 3 是 `u32 len | u32 stream_id | payload` 的多路复用帧，只有它同时具备 raw 流。
+插件默认是一个**常驻进程**：stdout 上跑 JSON-RPC，向宿主暴露若干「能力」；浏览器 UI 由宿主反代，插件自己不开端口。你的工作只有一件事——实现能力逻辑，其余由 SDK 承担。协议 1 是一帧一行 JSON；协议 3 是 `u32 len | u32 stream_id | payload` 的多路复用帧，只有它同时具备 raw 流。（无通道插件可以声明一次性，见「边界」一节的 `remain_after_exit`。）
 
 ## 三步走
 
@@ -324,7 +324,9 @@ await ui.downloadFile(big.id, { filename: 'x.iso' });
 
 **商店详情字段是可选的展示声明。** 源清单可以写 `author: {"name", "url"?}`、`homepage`、`detailUrl`（https，商店抓取并渲染的 Markdown 地址）、`license`。`author` 是声明的归属，不是验证过的身份；`publisher` 不写进清单，由签名 key 决定。这些字段随包签名，发布 CI 把它们和图标抽进 `docs/plugins.json`。
 
-**插件是常驻进程。** 没有 oneshot 语义；要"跑一次"，写成常驻 + 一个触发能力，或用 core 服务。
+**插件默认常驻，也可以显式声明一次性。** manifest 顶层写 `"remain_after_exit": true`（默认 `false`）时，被监督的 `exec` 被当作一次性工作：成功退出 0 后服务仍报 `running`、`pid` 为空，`plugin start` 会重跑它，`plugin stop` 只跑 `lifecycle.stop`；非 0 退出仍按 `on-failure` 退避。只有**没有协议通道**的插件能声明：`exec.ready` 必须是 `exec` 或 `port`（`ready: "exec"` + `protocol: 3` 也仍是通道对端），并且不能同时声明 `lifecycle.started`——一次性服务没有可门控的就绪实例；这两条在安装校验与启动扫描都会被拒绝。它只适合**被监督的 `exec` 本身**就是一次性工作的形态（初始化、迁移、生成证书/配置、把规则写进内核后退出）；「跑一次就结束」的动作仍优先用 `lifecycle.start`（spawn 前的准备）或 `capabilities[].hook`（按次调用）。
+
+现有七个插件都不是一次性：hysteria / meow / sshd / sshfs / wireguard 的被监督进程就是服务本体（内核、dropbear、sshfs 挂载或看护循环），webbind 的挂载虽由 `apply` 一次做完、但 60 秒看护必须常驻，plugin-store 则是 `ready: notify` 的通道对端。
 
 **生命周期钩子只在需要准备或收尾时用。** 被监督的永远是 `exec`：入口要带参数就写 `exec.args`（比如 `["start"]`），脚本在前台准备好资源后 `exec` 真正的进程。`lifecycle.start` 是**前置准备**，每次 spawn `exec` 之前跑一次、必须退出，非零或超时即本次启动失败；`lifecycle.stop` 在进程消失**之后**跑，只做收尾（撤全局规则、清 pidfile），终止权归宿主（Unix 进程组 SIGTERM → 10 秒 → SIGKILL，Windows 直接强杀）——不要指望在 `stop` 里杀进程或等它退出：强杀、断电留下的 pidfile 里那个 pid 可能已经被系统复用，按它发信号就是误伤。
 
