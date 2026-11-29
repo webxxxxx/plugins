@@ -89,56 +89,60 @@ fn main() -> ExitCode {
         // 给 shell 用的解析器：OpenWrt / BusyBox / Android 上没有 getent，
         // 靠系统 bin 解析会得到空名单，而空名单会让 iptables 把 meow 自己连上游代理的
         // 流量也抓回 tproxy（整机断网）。这里用和 meow 同一个系统解析器。
-        Some("resolve") => {
-            let mut timeout_ms: u64 = 5000;
-            let mut hosts: Vec<String> = Vec::new();
-            while let Some(arg) = args.next() {
-                if arg == "--timeout-ms" {
-                    match args.next().and_then(|value| value.parse::<u64>().ok()) {
-                        Some(ms) if ms > 0 => timeout_ms = ms,
-                        _ => return usage_error("--timeout-ms 后面要给正整数毫秒"),
-                    }
-                } else {
-                    hosts.push(arg);
+        Some("resolve") => resolve_command(args),
+        _ => usage_error("缺子命令"),
+    }
+}
+
+/// `resolve [--timeout-ms N] <主机名>...`：逐行打印 IPv4。
+/// 退出码 0 = 全部解析出地址；1 = 有主机没解析出；3 = 有主机超时（shell 据此跳过该节点）。
+fn resolve_command(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut timeout_ms: u64 = 5000;
+    let mut hosts: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--timeout-ms" {
+            match args.next().and_then(|value| value.parse::<u64>().ok()) {
+                Some(ms) if ms > 0 => timeout_ms = ms,
+                _ => return usage_error("--timeout-ms 后面要给正整数毫秒"),
+            }
+        } else {
+            hosts.push(arg);
+        }
+    }
+    if hosts.is_empty() {
+        return usage_error("resolve 后面至少给一个主机名");
+    }
+    let timeout = Duration::from_millis(timeout_ms);
+    let mut failed = false;
+    let mut timed_out = false;
+    for host in &hosts {
+        match resolve_v4_timed(host, timeout, |name| resolve_v4(&name)) {
+            Ok(ips) if !ips.is_empty() => {
+                for ip in ips {
+                    println!("{ip}");
                 }
             }
-            if hosts.is_empty() {
-                return usage_error("resolve 后面至少给一个主机名");
+            Ok(_) => {
+                eprintln!("meow-cfg: 解析不出 IPv4 地址：{host}");
+                failed = true;
             }
-            let timeout = Duration::from_millis(timeout_ms);
-            let mut failed = false;
-            let mut timed_out = false;
-            for host in &hosts {
-                match resolve_v4_timed(host, timeout, |name| resolve_v4(&name)) {
-                    Ok(ips) if !ips.is_empty() => {
-                        for ip in ips {
-                            println!("{ip}");
-                        }
-                    }
-                    Ok(_) => {
-                        eprintln!("meow-cfg: 解析不出 IPv4 地址：{host}");
-                        failed = true;
-                    }
-                    Err(ResolveError::Timeout) => {
-                        eprintln!("meow-cfg: 解析超时（{timeout_ms}ms）：{host}");
-                        timed_out = true;
-                    }
-                    Err(ResolveError::Unresolved(error)) => {
-                        eprintln!("meow-cfg: 解析不出 IPv4 地址：{host}（{error}）");
-                        failed = true;
-                    }
-                }
+            Err(ResolveError::Timeout) => {
+                eprintln!("meow-cfg: 解析超时（{timeout_ms}ms）：{host}");
+                timed_out = true;
             }
-            if timed_out {
-                // 3 是给 shell 的：这个节点这次先跳过，别拿它当「域名不存在」。
-                ExitCode::from(3)
-            } else if failed {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
+            Err(ResolveError::Unresolved(error)) => {
+                eprintln!("meow-cfg: 解析不出 IPv4 地址：{host}（{error}）");
+                failed = true;
             }
         }
-        _ => usage_error("缺子命令"),
+    }
+    if timed_out {
+        // 3 是给 shell 的：这个节点这次先跳过，别拿它当「域名不存在」。
+        ExitCode::from(3)
+    } else if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }
 

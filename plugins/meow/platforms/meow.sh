@@ -263,7 +263,7 @@ is_ipv4() {
 }
 
 # 有 timeout 就套 5 秒；没有就直接跑（Android 的 toybox 也带 timeout）。
-_limited() {
+_with_timeout() {
     if command -v timeout >/dev/null 2>&1; then
         timeout 5 "$@"
     else
@@ -286,9 +286,9 @@ _resolve_v4() {
     _left=$(( _RESOLVE_DEADLINE - $(date +%s) ))
     [ "$_left" -gt 0 ] || return 0
     if command -v getent >/dev/null 2>&1; then
-        _raw=$(_limited getent ahostsv4 "$_host" 2>/dev/null) || _raw=''
+        _raw=$(_with_timeout getent ahostsv4 "$_host" 2>/dev/null) || _raw=''
         if [ -z "$_raw" ]; then
-            _raw=$(_limited getent hosts "$_host" 2>/dev/null) || _raw=''
+            _raw=$(_with_timeout getent hosts "$_host" 2>/dev/null) || _raw=''
         fi
     fi
     if [ -z "$_raw" ] && [ -x "$HELPER" ]; then
@@ -310,8 +310,7 @@ _resolve_v4() {
         _raw=$(_nslookup_v4 "$_host")
     fi
     printf '%s\n' "$_raw" |
-        awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }' |
-        awk '!seen[$0]++'
+        awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }'
 }
 
 # nslookup 的两种输出都认：
@@ -319,7 +318,7 @@ _resolve_v4() {
 #   BusyBox  Name: example.com / Address 1: 203.0.113.7
 # 只看 Name: 之后的行——前面的 Address 是 DNS 服务器自己。
 _nslookup_v4() {
-    _limited nslookup "$1" 2>/dev/null | awk '
+    _with_timeout nslookup "$1" 2>/dev/null | awk '
         /^[ \t]*Name[ \t]*:/ { named = 1; next }
         named && /^[ \t]*Address[ \t0-9]*:/ {
             for (i = 2; i <= NF; i++)
@@ -1473,9 +1472,9 @@ do_started() {
                 return 1
             }
             _mark=$(yaml_number routing-mark 9527)
-            # 一个上游都放行不了才拒绝：个别解析失败的节点连不上，不会被打环。
+            # 一个上游都放行不了才拒绝：具体原因 pc_proxy_ips 已经写进日志了。
             if ! _bypass=$(pc_proxy_ips); then
-                echo "meow: 一个上游代理地址都解析不出来；不装本机 iptables 规则（装了必然打环、整机断网）" >&2
+                echo "meow: 本机 tun 没有装 iptables 规则（原因见上）" >&2
                 return 1
             fi
             set -- --port "$_port" --mark "$_mark"

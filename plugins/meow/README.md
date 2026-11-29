@@ -358,7 +358,9 @@ dns-port: 1053          # 劫持 LAN DNS 用的端口
   失败 → 宿主降成 `off`），因为那套 catch-all 必然把 meow 自己的出向也抓回来，表现
   就是所有节点测速失败、整机断网。整个名单的解析有 15 秒总预算
   （`MEOW_PC_RESOLVE_BUDGET`，单位秒，0 表示不解析），避免过期订阅里的死域名拖爆
-  `started` 的 90 秒。排查时跑 `payload/bin/meow.sh pc-bypass`：正常会逐行打印放行
+  `started` 的 90 秒。配置里用 `proxy-providers` 的会直接拒绝本机 tun：provider 的
+  节点在远端缓存里，放行名单核不全，宁可降成 `off` 也不装一套可能打环的规则。
+  排查时跑 `payload/bin/meow.sh pc-bypass`：正常会逐行打印放行
   IP，失败会点名哪些地址解析不了。
 - **两个都没有**：`prepare` 会报错并把代理类型降成 `off`，不会留下一个页面显示
   “运行中”、实际没接管流量的 `tun`。

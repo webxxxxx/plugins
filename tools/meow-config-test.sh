@@ -118,6 +118,18 @@ if [ "$check" = 1 ]; then
     fi
     exit 0
 fi
+# started 的用例要一个真监听：<data>/listen 第一行是端口。其余用例没有这个文件，
+# 照旧只是赖着不退。
+if [ -f "$dir/listen" ]; then
+    port=$(sed -n '1p' "$dir/listen" 2>/dev/null)
+    [ -n "$port" ] || port=7893
+    exec python3 -c 'import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(8)
+time.sleep(20)' "$port" "$0"
+fi
 while :; do sleep 1; done
 FAKE
     printf '#!/bin/sh\necho "fw-stub: $*"\n' > "$_bin/meow-fw.sh"
@@ -292,6 +304,9 @@ BYP
         fail "pc-bypass: meow-cfg 没解析出 localhost：$_out"
 
     # 个别解析不出来：跳过并告警，其余照常放行（死节点连不上，不会被抓回来）。
+    # 独立的 fixture + helper 桩，别原地改主 fixture 的 payload。
+    fixture "$WORK/pc-bypass-bad"
+    mkdir -p "$_plugin/data"
     cat > "$_plugin/data/config.yaml" <<'BYP'
 proxies:
   - name: node-ip
@@ -303,9 +318,7 @@ proxies:
     server: no-such-host.invalid
     port: 443
 BYP
-    _realcfg="$_plugin/1.3.0/payload/bin/meow-cfg"
-    cp "$_realcfg" "$WORK/meow-cfg.real"
-    printf '#!/bin/sh\nexit 1\n' > "$_realcfg"   # 1 = 解析不出来（不是旧包）
+    printf '#!/bin/sh\nexit 1\n' > "$_plugin/1.3.0/payload/bin/meow-cfg"   # 1 = 解析不出来（不是旧包）
     if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
         fail "pc-bypass: 个别节点失败不该整体失败：$_out"
     fi
@@ -344,17 +357,23 @@ BYP
     printf '%s\n' "$_out" | grep -q '一个上游代理地址都解析不出来' ||
         fail "pc-bypass: 预算用完没说明原因：$_out"
     unset MEOW_PC_RESOLVE_BUDGET
-    mv "$WORK/meow-cfg.real" "$_realcfg"
 
     # OpenWrt 上真正的最后一级：BusyBox nslookup（getent 没有、旧版 meow-cfg 也没
-    # 有 resolve 子命令 → exit 2）。两种输出格式都要认。
+    # 有 resolve 子命令 → exit 2）。BusyBox 和 glibc 两种输出格式都要认。
+    fixture "$WORK/pc-bypass-old"
+    mkdir -p "$_plugin/data"
     cat > "$_plugin/data/config.yaml" <<'BYP'
 proxies:
   - name: node-bb
     type: ss
     server: bb.example
     port: 443
+  - name: node-glibc
+    type: ss
+    server: glibc.example
+    port: 443
 BYP
+    printf '#!/bin/sh\nexit 2\n' > "$_plugin/1.3.0/payload/bin/meow-cfg"
     cp "$RESOLVBIN/nslookup" "$WORK/nslookup.saved"
     cat > "$RESOLVBIN/nslookup" <<'NS'
 #!/bin/sh
@@ -365,17 +384,33 @@ echo "Name:	bb.example"
 echo "Address 1: 203.0.113.88"
 NS
     chmod +x "$RESOLVBIN/nslookup"
-    cp "$_realcfg" "$WORK/meow-cfg.real"
-    printf '#!/bin/sh\nexit 2\n' > "$_realcfg"
     if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
         fail "pc-bypass: BusyBox nslookup 后备没生效：$_out"
     fi
     printf '%s\n' "$_out" | grep -qx '203.0.113.88' ||
         fail "pc-bypass: 没认出 BusyBox nslookup 的地址：$_out"
-    mv "$WORK/meow-cfg.real" "$_realcfg"
+
+    # glibc 的 nslookup 格式（Address: 1.2.3.4，没有序号）。
+    cat > "$RESOLVBIN/nslookup" <<'NS'
+#!/bin/sh
+echo "Server: 127.0.0.1"
+echo "Address: 127.0.0.1#53"
+echo ""
+echo "Non-authoritative answer:"
+echo "Name: glibc.example"
+echo "Address: 203.0.113.89"
+NS
+    chmod +x "$RESOLVBIN/nslookup"
+    if ! _out=$(run_meow_resolv pc-bypass 2>&1); then
+        fail "pc-bypass: glibc nslookup 后备没生效：$_out"
+    fi
+    printf '%s\n' "$_out" | grep -qx '203.0.113.89' ||
+        fail "pc-bypass: 没认出 glibc nslookup 的地址：$_out"
     cp "$WORK/nslookup.saved" "$RESOLVBIN/nslookup"
 
     # provider 里的节点在远端，核对不到地址：块写法和行内非空都要拒绝。
+    fixture "$WORK/pc-bypass-providers"
+    mkdir -p "$_plugin/data"
     cat > "$_plugin/data/config.yaml" <<'BYP'
 proxy-providers:
   sub:
@@ -411,9 +446,69 @@ BYP
         printf '%s\n' "$_out" | grep -q . &&
             fail "pc-bypass: proxy-providers: $_empty 不该产生放行 IP：$_out"
     done
+
+    # ---- started：一个都解析不出来时拒绝装规则；有可用地址时真的挂上 MEOW_PC ----
+    # 这一层以前只测到 pc-bypass，started 自己「拒绝/挂链」没有断言。
+    command -v python3 >/dev/null 2>&1 || fail 'started 用例需要一个 python3 来占端口'
+    fixture "$WORK/pc-started"
+    mkdir -p "$_plugin/data" "$WORK/logbin"
+    printf '7893\n' > "$_plugin/data/listen"
+    LOG="$WORK/iptables.log"
+    : > "$LOG"
+    cat > "$WORK/logbin/iptables" <<'IPT'
+#!/bin/sh
+printf '%s\n' "$*" >> "$IPT_LOG"
+case " $* " in *" -D "*) exit 1 ;; esac
+exit 0
+IPT
+    printf '#!/bin/sh\nexit 1\n' > "$WORK/logbin/nft"
+    printf '#!/bin/sh\nexit 1\n' > "$WORK/logbin/getent"
+    printf '#!/bin/sh\nexit 1\n' > "$WORK/logbin/nslookup"
+    chmod +x "$WORK/logbin/iptables" "$WORK/logbin/nft" "$WORK/logbin/getent" "$WORK/logbin/nslookup"
+    run_started() {
+        IPT_LOG="$LOG" PATH="$WORK/logbin:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+            sh "$_plugin/1.3.0/payload/bin/meow.sh" "$@" 2>&1
+    }
+    printf 'proxy-mode: pc\n' > "$_plugin/state"
+    run_started prepare >/dev/null
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: bad
+    type: ss
+    server: no-such-host.invalid
+    port: 443
+BYP
+    printf '#!/bin/sh\nexit 1\n' > "$_plugin/1.3.0/payload/bin/meow-cfg"
+    IPT_LOG="$LOG" PATH="$WORK/logbin:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+        sh "$_plugin/1.3.0/payload/bin/meow.sh" run >/dev/null 2>&1 &
+    _meow_pid=$!
+    if _out=$(run_started started); then
+        fail "started: 一个都解析不出来时应该失败：$_out"
+    fi
+    if grep -q -- '-I OUTPUT' "$LOG"; then
+        fail 'started: 解析失败时不该挂 OUTPUT 跳转'
+    fi
+    cat > "$_plugin/data/config.yaml" <<'BYP'
+proxies:
+  - name: ok
+    type: ss
+    server: 198.51.100.9
+    port: 443
+BYP
+    if ! _out=$(run_started started); then
+        fail "started: 有可用地址时不该失败：$_out"
+    fi
+    grep -q -- '-I OUTPUT 1 -j MEOW_PC' "$LOG" ||
+        fail 'started: 成功后没挂 MEOW_PC'
+    kill "$_meow_pid" 2>/dev/null || true
+    wait "$_meow_pid" 2>/dev/null || true
 fi
 
 # 用户改 mixed-port，跟着走（配置是 meow 的，端口以它为准）
+# started 的 fixture 把 meow-cfg 换成了桩，这里重新起一个干净的（前面那些 fixture
+# 的 _plugin 已经被后面的用例覆盖了）。
+fixture "$WORK/pc-mixed"
+printf 'proxy-mode: pc\n' > "$_plugin/state"
 sed -i 's/^mixed-port: 7891/mixed-port: 1080/' "$_plugin/config"
 run_meow mode >/dev/null
 grep -qx 'mixed-port: 1080' "$_plugin/config" || fail 'pc: 改 config 的 mixed-port 没生效'
