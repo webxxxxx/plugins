@@ -365,6 +365,10 @@ dns-port: 1053          # 劫持 LAN DNS 用的端口
 - **两个都没有**：`prepare` 会报错并把代理类型降成 `off`，不会留下一个页面显示
   “运行中”、实际没接管流量的 `tun`。
 
+停止/切换时：`stop` 先摘 `MEOW_PC`（`-D OUTPUT` + flush/delete，**不依赖 state**），
+再按 `meow_tproxy_*` 前缀清掉 meow 崩溃/SIGKILL 留下的 nft 表；正常退出时 nft 表由
+meow 自己删。下次 `start` 的 `prepare` 也会先清一遍，断电留下的规则不会带进新进程。
+
 ```yaml
 # <插件目录>/config
 tproxy-port: 7893      # 有 nft 时用；没有 nft 时插件会把它摘掉，改写成 listeners

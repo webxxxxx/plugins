@@ -502,6 +502,44 @@ BYP
         fail 'started: 成功后没挂 MEOW_PC'
     kill "$_meow_pid" 2>/dev/null || true
     wait "$_meow_pid" 2>/dev/null || true
+
+    # ---- stop：崩溃残留的 nft 表要清掉（meow 自己只在下次启动时扫） ----
+    fixture "$WORK/stop-nft"
+    mkdir -p "$WORK/nftbin"
+    NFLOG="$WORK/nft.log"
+    : > "$NFLOG"
+    cat > "$WORK/nftbin/nft" <<'NFT'
+#!/bin/sh
+case "$1" in
+  list) echo "table inet meow_tproxy_123_0" ;;
+  delete) printf '%s\n' "$*" >> "$NFT_LOG" ;;
+esac
+exit 0
+NFT
+    printf '#!/bin/sh\nexit 1\n' > "$WORK/nftbin/iptables"
+    chmod +x "$WORK/nftbin/nft" "$WORK/nftbin/iptables"
+    NFT_LOG="$NFLOG" PATH="$WORK/nftbin:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+        sh "$_plugin/1.3.0/payload/bin/meow.sh" stop >/dev/null 2>&1
+    grep -qx 'delete table inet meow_tproxy_123_0' "$NFLOG" ||
+        fail 'stop: 没清掉残留的 meow_tproxy_* 表'
+
+    # ---- stop：state 丢了也要尝试摘 iptables 跳转 ----
+    fixture "$WORK/stop-ipt-nostate"
+    mkdir -p "$WORK/iptbin2"
+    IPTLOG="$WORK/ipt2.log"
+    : > "$IPTLOG"
+    cat > "$WORK/iptbin2/iptables" <<'IPT'
+#!/bin/sh
+printf '%s\n' "$*" >> "$IPT_LOG"
+case " $* " in *" -D "*) exit 1 ;; esac
+exit 0
+IPT
+    printf '#!/bin/sh\nexit 1\n' > "$WORK/iptbin2/nft"
+    chmod +x "$WORK/iptbin2/iptables" "$WORK/iptbin2/nft"
+    IPT_LOG="$IPTLOG" PATH="$WORK/iptbin2:$PATH" SVCD_PLUGIN_DIR="$_plugin" \
+        sh "$_plugin/1.3.0/payload/bin/meow.sh" stop >/dev/null 2>&1
+    grep -q -- '-D OUTPUT -j MEOW_PC' "$IPTLOG" ||
+        fail 'stop: state 缺失时没尝试摘 MEOW_PC'
 fi
 
 # 用户改 mixed-port，跟着走（配置是 meow 的，端口以它为准）

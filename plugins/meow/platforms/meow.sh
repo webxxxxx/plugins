@@ -206,12 +206,32 @@ pc_engine() {
     fi
 }
 
-# 上一次启动用的是 iptables 本机规则的话，先把旧规则摘掉。prepare 在每次 spawn
-# 前都会跑，正好顺手清掉崩溃/强杀留下的黑洞。
+# 上一次启动用的是 iptables 本机规则的话，先把旧规则摘掉。prepare / stop 都会跑，
+# 正好顺手清掉崩溃/强杀留下的黑洞。
+# 不看 state：state 丢了、或者规则是上一版留下的，也要能摘干净——脚本自己是幂等的，
+# iptables 不可用时 down 直接返回 0。
 clean_pc_firewall() {
     [ -f "$PCFW" ] || return 0
-    [ "$(our pc-firewall 2>/dev/null)" = iptables ] || return 0
     sh "$PCFW" down >/dev/null 2>&1 || true
+    return 0
+}
+
+# meow 被 SIGKILL / abort 时不会走它自己的 RAII 删表，`meow_tproxy_*` 会留下来把本机
+# TCP 重定向到一个没人监听的端口。stop 时 meow 已经死了，这里按前缀扫一遍删掉；
+# 删不掉（还有进程在用、权限不够）就留给下一次启动，至少别静默断网。
+clean_stale_nft() {
+    is_linux || return 0
+    command -v nft >/dev/null 2>&1 || return 0
+    _with_timeout nft list tables 2>/dev/null |
+        awk '$2 == "inet" && $3 ~ /^meow_tproxy(_|$)/ { print $3 }' |
+        while IFS= read -r _table; do
+            [ -n "$_table" ] || continue
+            if _with_timeout nft delete table inet "$_table" 2>/dev/null; then
+                echo "meow: 已清掉残留的 nft 表 inet $_table" >&2
+            else
+                echo "meow: 残留 nft 表 inet $_table 删不掉（可能还有进程在用）" >&2
+            fi
+        done
     return 0
 }
 
@@ -1351,8 +1371,10 @@ do_hook() {
 do_prepare() {
     prepare_config || return 1
     # 上次是 iptables 本机形态的话，先把 OUTPUT 里的旧跳转摘掉；否则新进程还没
-    # 把监听拉起来之前，本机 TCP 会继续打到一个已经不存在的端口上。
+    # 把监听拉起来之前，本机 TCP 会继续打到一个已经不存在的端口上。崩溃留下的
+    # nft 表也在这里扫一遍（meow 自己的 sweep 要等它起来，起不来就没人扫了）。
     clean_pc_firewall
+    clean_stale_nft
     MODE=$(mode_of) || return 1
     # 选中的形态起不来就退回 off 再试一轮：插件得起来，页面才打得开。已经是 off 还不行
     # 就是真错误（配置坏了、二进制跑不起来），交给宿主报启动失败。
@@ -1556,6 +1578,7 @@ do_stop() {
     # 先撤规则：撤完立刻回到直连，不会打到一个没人监听的端口。
     # 不看 proxy-mode：从 pc 切回 router / off 之后也要能把旧规则清掉。
     clean_pc_firewall
+    clean_stale_nft
     if [ -f "$FW" ] && [ "$(firewall_state 2>/dev/null)" = up ]; then
         LAN_IF=$(our_or lan-interface br0)
         sh "$FW" down --lan "$LAN_IF" >/dev/null 2>&1
