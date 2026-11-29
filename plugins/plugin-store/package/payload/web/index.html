@@ -979,8 +979,10 @@
     const homepage = entry.homepage && externalLink('项目主页 ↗', entry.homepage);
     if (homepage) detailHeadLinks.appendChild(homepage);
     // The tracker is derived, not a catalog field: the repository behind the
-    // homepage (or the release download URL when there is no homepage).
-    const issues = issuesUrl(entry.homepage, entry.url);
+    // homepage (or the release download URL when there is no homepage). The
+    // catalog tool computes it before rewriting links to the mirror, because
+    // the rewritten homepage is not on GitHub.
+    const issues = entry.issues_url || issuesUrl(entry.homepage, entry.url);
     const feedback = issues && externalLink('问题反馈 ↗', issues);
     if (feedback) detailHeadLinks.appendChild(feedback);
 

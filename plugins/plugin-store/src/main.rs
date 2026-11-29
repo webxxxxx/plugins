@@ -903,6 +903,31 @@ fn installed_plugin_root(exe: &Path) -> Option<PathBuf> {
     version.parent().map(Path::to_path_buf)
 }
 
+/// The issue tracker behind a catalog row, taken from the *original* GitHub
+/// homepage (or download URL). It is computed before `display_url` rewrites
+/// links to the Gitee mirror: the reader opens the rewritten link, but the
+/// tracker only exists on GitHub, so deriving it from the rewritten URL would
+/// lose it.
+fn issues_url(entry: &catalog::Entry) -> Option<String> {
+    let candidates = [entry.meta.homepage.as_deref(), Some(entry.url.as_str())];
+    for candidate in candidates.into_iter().flatten() {
+        let rest = match candidate
+            .strip_prefix("https://github.com/")
+            .or_else(|| candidate.strip_prefix("https://www.github.com/"))
+        {
+            Some(rest) => rest,
+            None => continue,
+        };
+        let mut parts = rest.split('/').filter(|part| !part.is_empty());
+        let owner = parts.next();
+        let repo = parts.next();
+        if let (Some(owner), Some(repo)) = (owner, repo) {
+            return Some(format!("https://github.com/{owner}/{repo}/issues"));
+        }
+    }
+    None
+}
+
 fn entry_json(
     entry: &catalog::Entry,
     download_dir: &Path,
@@ -943,6 +968,7 @@ fn entry_json(
         "publisher": publisher,
         "homepage": entry.meta.homepage.as_deref().map(|url| settings.display_url(url)),
         "detail_url": entry.meta.detail_url.as_deref().map(|url| settings.display_url(url)),
+        "issues_url": issues_url(entry),
         "license": entry.meta.license,
         "has_ui": entry.meta.has_ui,
         "icon_url": icon_url,
@@ -2557,6 +2583,7 @@ mod tests {
                 assert_eq!(variant["publisher"]["vendorId"], "acme");
                 assert_eq!(variant["publisher"]["keyId"], "acme-2026");
                 assert_eq!(variant["detail_url"], "https://example.com/demo/README.md");
+                assert_eq!(variant["issues_url"], Value::Null);
                 assert_eq!(variant["license"], "MIT");
                 assert_eq!(variant["has_ui"], true);
             }
@@ -2636,6 +2663,10 @@ mod tests {
                 assert_eq!(
                     variant["homepage"],
                     "https://gitee.com/webxxxxx/plugins/tree/main/plugins/demo"
+                );
+                assert_eq!(
+                    variant["issues_url"],
+                    "https://github.com/webxxxxx/plugins/issues"
                 );
                 assert_eq!(variant["author"]["url"], "https://gitee.com/webxxxxx");
                 assert_eq!(variant["publisher"]["url"], "https://gitee.com/webxxxxx");

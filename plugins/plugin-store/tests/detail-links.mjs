@@ -36,8 +36,8 @@ check(
   body.includes('detailHeadLinks.appendChild(homepage)'),
 );
 check(
-  'the issue tracker is derived from the homepage then the download URL',
-  body.includes('issuesUrl(entry.homepage, entry.url)'),
+  'the catalog tool supplies the tracker, with the old derivation as fallback',
+  body.includes('entry.issues_url || issuesUrl(entry.homepage, entry.url)'),
 );
 check(
   'a truncated document points at the homepage instead of the raw link',
