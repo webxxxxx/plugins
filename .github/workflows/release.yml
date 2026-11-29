@@ -624,13 +624,13 @@ jobs:
         if: success()
         shell: bash
         env:
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          # 仓库名可以是 repository variable，也可以是 secret（两种都有人在用）。
-          GITEE_REPO: ${{ vars.GITEE_REPO || secrets.GITEE_REPO || 'webxxxxx/plugins' }}
+          # 历史遗留：这个账号把 token 存在名为 GITEE_REPO 的 secret 里，两个名字都认。
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.GITEE_REPO }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'webxxxxx/plugins' }}
         run: |
           set -euo pipefail
           if [ -z "${GITEE_TOKEN:-}" ]; then
-            echo "::notice::GITEE_TOKEN is not configured; skipping the Gitee mirror"
+            echo "::notice::GITEE_TOKEN/GITEE_REPO is not configured; skipping the Gitee mirror"
             exit 0
           fi
           repo="${GITEE_REPO:-webxxxxx/plugins}"
