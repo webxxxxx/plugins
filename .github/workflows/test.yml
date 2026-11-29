@@ -242,7 +242,11 @@ jobs:
 
       # meow 的配置层：config（我们的开关）和 meow.yaml（订阅）分开，受管键按
       # proxy-mode 自动写。两个假布局脚本各自验证一侧，都不需要真的启动 meow。
+      # 这份只跑 Linux：脚本里的 tproxy / nft / /proc 都是 Linux 的形态，非 Linux 上
+      # tproxy 本来就该被拒（脚本自己也在断言这一点）。Windows 那侧的配置层由下面的
+      # PowerShell 版本覆盖——两条一起才是"两个平台都测过"。
       - name: meow 配置层（shell）
+        if: runner.os == 'Linux'
         shell: bash
         run: sh tools/meow-config-test.sh
 
