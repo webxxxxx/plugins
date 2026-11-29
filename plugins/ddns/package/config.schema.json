@@ -157,6 +157,7 @@
       "label": "公网 IP 探测链",
       "type": "array",
       "minItems": 1,
+      "maxItems": 16,
       "itemLabel": "探测 {index}",
       "items": { "ref": "Detect" },
       "description": "按 priority 从小到大依次尝试，第一个成功的生效。"
@@ -166,6 +167,7 @@
       "label": "DNS 记录",
       "type": "array",
       "minItems": 1,
+      "maxItems": 32,
       "titleKey": "alias",
       "itemLabel": "服务商 {index}",
       "items": { "ref": "Provider" },

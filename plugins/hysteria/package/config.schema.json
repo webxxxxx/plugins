@@ -99,6 +99,7 @@
           "label": "用户",
           "type": "array",
           "minItems": 1,
+          "maxItems": 256,
           "itemLabel": "用户 {index}",
           "items": {
             "ref": "User"
@@ -146,6 +147,7 @@
       "label": "入站",
       "type": "array",
       "minItems": 1,
+      "maxItems": 16,
       "titleKey": "tag",
       "itemLabel": "入站 {index}",
       "items": {

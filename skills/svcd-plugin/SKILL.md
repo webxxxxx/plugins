@@ -119,7 +119,7 @@ plugin start <id>
 - 显示：`label`、`description`（tip）、`placeholder`、`group`（只对标量）、`editable`、
   `secret`（只限 string/text）、数组的 `titleKey`（取元素内某标量作卡片标题）和
   `itemLabel`（支持 `{index}`）。
-- 格式能力：json/yaml/toml 支持 object 和 array；ini 只允许一层 `[section]`、不能有数组；
+- 格式能力：json/toml 支持 object 和 array；yaml 支持 object 和标量，序列（`- `）会回退原文；ini 只允许一层 `[section]`、不能有数组；
   text 只能有标量。安装/打包时按 `format` 拒绝不支持的形状。
 - 适配器只改命中的值，注释和未知键/表原样保留；TOML 的 `[[array]]` 可以整组增删。
   YAML 序列、块标量、锚点/多文档，TOML 内联表/多行数组，JSON 非对象根，INI 重复键都会让
