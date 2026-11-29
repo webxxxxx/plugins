@@ -1,6 +1,6 @@
 ---
 name: svcd-plugin
-description: 新增或修改 svcd 插件前读：支持哪两种语言、SDK 与 Web toolkit 怎么用、以及会让包直接失效的边界（stdout、端口、打包根、能力清单）。
+description: 新增或修改 svcd 插件前读：支持哪两种语言、SDK 与 Web toolkit 怎么用、配置 schema 怎么写、以及会让包直接失效的边界（stdout、端口、打包根、能力清单）。
 ---
 
 # 写 svcd 插件
@@ -80,8 +80,11 @@ plugin start <id>
 
 插件有 `config` 时，建议在包里放一份 `config.schema.json`，并在清单写
 `"configSchema": "config.schema.json"`（不写时宿主按 `<config>.schema.json`、再按
-`config.schema.json` 找）。宿主控制台会照着它递归渲染对象和数组，并在提交前做必填/类型/
-范围校验。没有 schema 的插件行为完全不变，仍然是原文编辑。
+`config.schema.json` 找）。宿主控制台照着它渲染表单，并在提交前后各校验一次；没有 schema
+的插件行为完全不变，仍然是原文编辑。
+
+清单顶层那个 `schema` 恒为 `1`（打包器盖章）；这一节说的 `schema: 2` 是**配置表单**的版本，
+两者不是一回事。
 
 ```json
 {
@@ -107,27 +110,78 @@ plugin start <id>
 }
 ```
 
-- 节点只有三种：标量、`object`（`fields`）、`array`（`items`）。键是单段名，嵌套由结构表达，
-  不再写 `provider.0.zone` 这种下标路径。
-- `definitions` 里定义可复用的对象，字段写 `{"ref": "Provider"}` 引用；也接受
-  `#/definitions/Provider`。引用只能成 DAG，成环会在打包时拒绝。引用点只允许
-  `key`/`label`/`description`/`editable`，不能再叠 `type`/`default`。
-- `type`：`string`、`text`（只限 json/yaml）、`bool`、`enum`、`multi`、`integer`、
-  `number`、`object`、`array`。
-- 约束：`required`（只对标量，数组用 `minItems`）、`minLength`/`maxLength`（string/text）、
-  `min`/`max`（数字）、`minItems`/`maxItems`（数组）、`default`（标量或标量数组，不物化写入）。
-- 显示：`label`、`description`（tip）、`placeholder`、`group`（只对标量）、`editable`、
-  `secret`（只限 string/text）、数组的 `titleKey`（取元素内某标量作卡片标题）和
-  `itemLabel`（支持 `{index}`）。
-- 格式能力：json/toml/yaml 支持 object 和 array（yaml 用 `- ` 块序列）；ini 只允许一层 `[section]`、不能有数组；
-  text 只能有标量。安装/打包时按 `format` 拒绝不支持的形状。
-- 适配器只改命中的值，注释和未知键/表原样保留；TOML 的 `[[array]]` 和 YAML 的 `- ` 序列可以整组增删。
-  YAML 块标量、锚点/多文档，TOML 内联表/多行数组，JSON 非对象根，INI 重复键都会让
-  表单回退原文，不会猜着改。
-- v1 的扁平字段清单（`a.b`、`a.0.b`）仍然能解析并归一化成树，但新插件请直接写 `schema: 2`。
-- **schema 只负责“能安全编辑哪些字段”**；插件自己的 `configCheck` 仍是最后一道语义校验。
-- schema 和配置模板一样必须出现在 `files[]` 里；`plugin bundle` 和宿主安装都会校验它。
-  改模板时同步改 schema，别让可选值/端口范围过期。
+### 结构与键
+
+- 节点只有三种：标量、`object`（必带 `fields`）、`array`（必带 `items`）。键是单段名，
+  嵌套由结构表达，不写下标路径。
+- 键 1–64 字节，只允许 ASCII 字母、数字、`_`、`-`。它同时也是配置文件里的键名：text 写
+  `KEY=value`，ini 写 `key = value`，JSON/TOML/YAML 写同名键。
+- `definitions` 里放可复用对象，字段写 `{"ref": "Provider"}`（也接受
+  `#/definitions/Provider`）。引用只能成 DAG；成环、悬空引用、未知键都会被拒绝。引用点只能
+  叠 `key`/`label`/`description`/`editable`，再叠 `type`/`default` 直接报错。
+- `format` 取 `json`、`toml`、`yaml`、`ini`、`text`，决定适配器怎么写回文件。
+
+### 类型、约束、显示
+
+| 维度 | 键 | 规则 |
+| --- | --- | --- |
+| 类型 | `type` | `string`、`text`（只有 json/yaml）、`bool`、`enum`、`multi`、`integer`、`number`、`object`、`array` |
+| 约束 | `required` | 只对标量；数组用 `minItems` |
+| 约束 | `minLength`/`maxLength` | `string`/`text`；`maxLength` 1–1048576，`minLength` 不大于它 |
+| 约束 | `min`/`max` | `integer`/`number` |
+| 约束 | `minItems`/`maxItems` | `array`；`maxItems` 至少 1 |
+| 约束 | `default` | 标量或标量数组；只做占位与必填判断，不写回文件 |
+| 约束 | `options` | `enum`/`multi` 必填；值非空、无控制字符 |
+| 约束 | `separator` | 只对 `multi`，默认 `,`；text/ini 用它把多个值写进一行 |
+| 显示 | `label`/`description`/`placeholder` | `description` 显示在控件下方，也进 `?` tip |
+| 显示 | `group` | 只对标量；只影响表单分组，同组字段进同一张卡 |
+| 显示 | `editable: false` | 表单只读、不提交；给宿主或插件自己写的字段用 |
+| 显示 | `secret` | 只对 `string`/`text`，仅界面遮挡 |
+| 数组 | `titleKey` | 必须是元素对象里的标量字段，用作卡片标题 |
+| 数组 | `itemLabel` | 卡片标题模板，支持 `{index}` |
+
+`secret` 不是保密边界：`GET /config/{id}`、`editconfig --print`、导出备份里都是明文，它只
+防止肩窥。
+
+### 控制台怎么画
+
+- 每个 `group`、每个对象字段、每个对象数组各自一张卡；对象数组的每一项也是一张卡。
+- 字段一行一项：左边标签（含必填 `*`）和 `?`，右边控件，描述在控件下方。
+- `?` 里是点路径（`detect.0.zone`）、类型、默认值、约束、可选项。
+- 表单响应不带明文 `raw`；点「原文」才按需拉全文。
+
+### 校验：本地一遍，服务端一遍
+
+- 本地先拦本次改动字段的必填、类型、`min`/`max`、`minLength`/`maxLength`、
+  `minItems`/`maxItems`、`options`，以及数组增删后的长度。没提交的必填字段不拦，部分保存
+  不会被别的分组卡住。
+- 服务端按同样的规则再校验一次，错误用点号路径回报（`provider.0.zone`）。
+- `default` 不物化：没写进文件的键仍然是缺省，别指望保存后它出现在配置里。
+- 跨字段语义（`kind` 和凭据对不对得上、需要 A 的源有没有配 B、端口冲突）写 `configCheck`，
+  见下一节。
+
+### format 与数组能力
+
+| format | 能表达 | 数组 |
+| --- | --- | --- |
+| `json` | 任意嵌套 | 对象数组、标量数组都能整组重写 |
+| `toml` | 表、`[[array]]`、单行内联数组 | 对象数组整组重写；元素字段只支持标量和 `string`/`enum` 标量数组，元素里再嵌对象或对象数组时增删/重排会被拒（提示“暂不支持”） |
+| `yaml` | 块映射、`- ` 块序列 | 元素只能是标量或扁平映射；元素里再嵌结构时表单不可用，要改走原文 |
+| `ini` | 一层 `[section]` | 不支持数组，section 里只能是标量 |
+| `text` | 一行一个 `KEY=value` | 不支持数组；`multi` 用 `separator` 连成一行，值里含分隔符或换行会被拒 |
+
+适配器只改命中的键，其它行原样保留。例外是整组重写：TOML 的 `[[array]]`、YAML 的 `- `
+序列替换整块内容，块内注释会丢；要保守就少在这些块里写注释。
+
+表单打不开时会退回原文并显示原因：YAML 锚点/多文档/块标量/根是数组/数组元素里嵌结构、
+TOML 内联表/多行数组/点号键、JSON 根不是对象、INI 重复键、文件不是 UTF-8、schema 本身不合法。
+
+### v1 与提交前自查
+
+- v1 的扁平清单（`a.b`、`a.0.b`）仍能解析并归一化成树，新插件直接写 `schema: 2`。
+- schema 和配置模板都在 `files[]` 里；改了模板的可选值、端口范围或新增键时同步改 schema。
+- schema 只声明“能安全编辑哪些字段”，语义校验留给 `configCheck`；新插件记得把用例挂进
+  `tools/config-check-test.sh`。
 
 ### configCheck：跨字段语义
 
@@ -455,6 +509,9 @@ SDK 没有 raw 实现。
 | 设备日志里 `.../payload/bin/x.sh: Permission denied` | 入口脚本在 git 里没有可执行位（100644）；`git update-index --chmod=+x`，并且脚本之间改成 `sh "$HERE/x.sh"` 调用 |
 | 本机打包报找不到 `cc` / `<triple>-gcc` | 构建脚本没走 `tools/cross-env.sh`，或目标工具链没装（`tools/cross/install.sh <triple>`） |
 | 装不上，提示重打包 | 包不是 `schema: 1` 或没有 `id`——用新版 `plugin-tools build` 重打 |
+| 配置页打开的是原文，并提示原因 | schema 形状和 `format` 对不上（text/ini 里放数组、`text` 类型用在 toml），或现有配置里有 YAML 锚点/TOML 内联表 |
+| 保存说必填为空，但明明填了 | schema 的 `key` 和配置文件里的键对不上（text/ini 认 `KEY` 的大小写），或字段写进了错误的 `object` |
+| 数组增删/重排报“暂不支持” | TOML/YAML 数组元素里还有嵌套对象或对象数组；改结构用原文，或把配置换成 JSON |
 | 目录名变成中文/乱码 | 把显示名写进了 `id`；中文只能放 `name` |
 | 改了 SDK 但插件没变 | vendored 副本没同步（`plugin-tools sync`） |
 | UI 的 `/raw` 连不上（`raw_unavailable`） | 插件不是 `protocol: 3`，或还在用协议 1 的 `serve` |
