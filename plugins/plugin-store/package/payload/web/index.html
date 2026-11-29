@@ -808,10 +808,6 @@
    */
   let linkedOpened = false;
 
-  function detailHref(name) {
-    return 'index.html?plugin=' + encodeURIComponent(name);
-  }
-
   async function openLinkedDetail() {
     if (linkedOpened) return;
     const wanted = PAGE_PLUGIN;
@@ -1001,12 +997,17 @@
     detailMeta.appendChild(line);
   }
 
-  // The page lives inside the console's plugin window. Closing it means
-  // closing that window (the same thing its own × does); a top-level tab can
-  // only try to close itself. It never navigates back to the store list.
+  // The page form is only used for a `?plugin=` link. Inside the console's
+  // window its × is hidden and a finished install closes that window; in the
+  // store's own window (a bare link, no `embed`) the × just goes back to the
+  // list, and a top-level tab tries to close itself.
   function closeDetailPage() {
-    if (window.parent && window.parent !== window) {
+    if (EMBEDDED) {
       window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin);
+      return;
+    }
+    if (window.parent && window.parent !== window) {
+      location.href = 'index.html';
       return;
     }
     window.close();
@@ -1176,7 +1177,7 @@
     nameCell.appendChild(head);
     nameCell.style.cursor = 'pointer';
     nameCell.title = '查看插件详情';
-    nameCell.onclick = () => { location.href = detailHref(row.name); };
+    nameCell.onclick = () => openDetail(row, entry);
     const isSelf = Boolean(state.selfId) && row.name === state.selfId;
     if (isSelf) {
       const badge = document.createElement('span');
@@ -1253,7 +1254,7 @@
     detailButton.className = 'small detail-action';
     detailButton.textContent = '详情';
     detailButton.title = '查看作者、发布者和详细说明';
-    detailButton.onclick = () => { location.href = detailHref(row.name); };
+    detailButton.onclick = () => openDetail(row, entry);
     actionCell.appendChild(detailButton);
     const button = document.createElement('button');
     const confirming = isSelf && Boolean(selfConfirm) && selfConfirm.version === entry.version &&

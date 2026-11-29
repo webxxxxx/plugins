@@ -27,16 +27,16 @@ check(
     body.includes("if (PAGE_PLUGIN) document.body.classList.add('detail-page');"),
 );
 check(
-  'closing the detail page closes the console window instead of going back',
-  body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
-    body.includes('window.close();') &&
-    !body.includes("location.href = 'index.html'"),
+  'closing the page form: embedded closes the console window, otherwise back to the list',
+  body.includes('if (EMBEDDED) {') &&
+    body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
+    body.includes("location.href = 'index.html';"),
 );
 check(
-  'rows navigate to the detail URL instead of opening a modal',
-  body.includes('function detailHref(name)') &&
-    body.includes('location.href = detailHref(row.name);') &&
-    !body.includes('openDetail(row, entry);\n    actionCell.appendChild(detailButton)'),
+  'the store list opens the detail modal in place, without navigating',
+  body.includes('nameCell.onclick = () => openDetail(row, entry);') &&
+    body.includes('detailButton.onclick = () => openDetail(row, entry);') &&
+    !body.includes('detailHref('),
 );
 check(
   'a missing plugin falls back to the list',
