@@ -24,7 +24,9 @@
 set -eu
 
 REPO=$(CDPATH= cd -- "${1:-$(dirname -- "$0")/..}" && pwd)
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/config-check-test.XXXXXX")
+# TMPDIR 在 Windows runner 上可能是带反斜杠的 D:\a\_temp：模板里塞这种路径 mktemp 会
+# 直接失败，所以退一步用自己的默认值。
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/config-check-test.XXXXXX" 2>/dev/null || mktemp -d)
 
 fail() {
     echo "FAIL: $*" >&2
