@@ -14,3 +14,4 @@ __pycache__/
 # 锚定仓库根：插件自己的 package/payload/bin 里放的是源码（.sh），
 # 由各插件的 .gitignore 只忽略构建产物。
 /bin/
+.tmp/

@@ -1,331 +1,175 @@
 {
-  "schema": 1,
+  "schema": 2,
   "title": "动态 DNS",
   "format": "toml",
+  "definitions": {
+    "Detect": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "kind",
+          "label": "类型",
+          "type": "enum",
+          "required": true,
+          "options": ["http", "interface", "command"]
+        },
+        {
+          "key": "priority",
+          "label": "优先级（越小越先）",
+          "type": "integer",
+          "min": 0,
+          "max": 1000,
+          "default": 10
+        },
+        {
+          "key": "url",
+          "label": "HTTP 探测地址",
+          "type": "string",
+          "maxLength": 2048,
+          "description": "kind = http 时填。"
+        },
+        {
+          "key": "timeout",
+          "label": "超时（毫秒）",
+          "type": "integer",
+          "min": 1,
+          "max": 600000,
+          "default": 2000
+        },
+        {
+          "key": "family",
+          "label": "地址族",
+          "type": "enum",
+          "options": ["v4", "v6"],
+          "description": "不写表示两种都适用。"
+        },
+        {
+          "key": "iface",
+          "label": "网卡名（子串匹配）",
+          "type": "string",
+          "description": "kind = interface 时可选；大小写不敏感。"
+        },
+        {
+          "key": "cmd",
+          "label": "命令",
+          "type": "string",
+          "description": "kind = command 时填，输出第一行当作地址。"
+        }
+      ]
+    },
+    "Provider": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "kind",
+          "label": "类型",
+          "type": "enum",
+          "required": true,
+          "options": ["cloudflare", "aliyun"]
+        },
+        {
+          "key": "alias",
+          "label": "别名（显示用）",
+          "type": "string"
+        },
+        {
+          "key": "zone",
+          "label": "根域名",
+          "type": "string",
+          "required": true,
+          "minLength": 1,
+          "maxLength": 253,
+          "placeholder": "example.com"
+        },
+        {
+          "key": "record",
+          "label": "记录名",
+          "type": "string",
+          "placeholder": "home，@ 是根记录，* 是泛解析"
+        },
+        {
+          "key": "records",
+          "label": "记录名（多个）",
+          "type": "array",
+          "maxItems": 100,
+          "items": { "type": "string", "minLength": 1, "maxLength": 253 },
+          "description": "给了 records 就忽略 record。"
+        },
+        {
+          "key": "record_type",
+          "label": "记录类型",
+          "type": "enum",
+          "required": true,
+          "options": ["A", "AAAA"]
+        },
+        {
+          "key": "ttl",
+          "label": "TTL（秒，0 = 默认）",
+          "type": "integer",
+          "min": 0,
+          "max": 86400
+        },
+        {
+          "key": "token",
+          "label": "Cloudflare Token",
+          "type": "string",
+          "secret": true,
+          "description": "需要 Zone:Read + DNS:Edit。"
+        },
+        {
+          "key": "access_key",
+          "label": "阿里云 AccessKey",
+          "type": "string",
+          "secret": true
+        },
+        {
+          "key": "access_secret",
+          "label": "阿里云 AccessSecret",
+          "type": "string",
+          "secret": true
+        },
+        {
+          "key": "region",
+          "label": "阿里云 Region（保留字段）",
+          "type": "string"
+        }
+      ]
+    }
+  },
   "fields": [
     {
-      "key": "scheduler.cron",
-      "label": "执行周期（六段 cron）",
-      "type": "string",
-      "group": "调度",
-      "default": "0 */5 * * * *",
-      "placeholder": "0 */5 * * * *",
-      "description": "秒 分 时 日 月 周；留空表示只在启动时跑一次。"
-    },
-    {
-      "key": "detect.0.kind",
-      "label": "类型",
-      "type": "enum",
-      "group": "探测链",
-      "options": [
-        "http",
-        "interface",
-        "command"
+      "key": "scheduler",
+      "label": "调度",
+      "type": "object",
+      "fields": [
+        {
+          "key": "cron",
+          "label": "执行周期（六段 cron）",
+          "type": "string",
+          "default": "0 */5 * * * *",
+          "placeholder": "0 */5 * * * *",
+          "description": "秒 分 时 日 月 周；留空表示只在启动时跑一次。"
+        }
       ]
     },
     {
-      "key": "detect.0.priority",
-      "label": "优先级（越小越先）",
-      "type": "integer",
-      "group": "探测链",
-      "min": 0,
-      "max": 1000
+      "key": "detect",
+      "label": "公网 IP 探测链",
+      "type": "array",
+      "minItems": 1,
+      "itemLabel": "探测 {index}",
+      "items": { "ref": "Detect" },
+      "description": "按 priority 从小到大依次尝试，第一个成功的生效。"
     },
     {
-      "key": "detect.0.url",
-      "label": "HTTP 探测地址",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.0.timeout",
-      "label": "超时（毫秒）",
-      "type": "integer",
-      "group": "探测链",
-      "min": 1,
-      "max": 600000
-    },
-    {
-      "key": "detect.0.family",
-      "label": "地址族",
-      "type": "enum",
-      "group": "探测链",
-      "options": [
-        "v4",
-        "v6"
-      ]
-    },
-    {
-      "key": "detect.0.iface",
-      "label": "网卡名（子串匹配）",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.0.cmd",
-      "label": "命令",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.1.kind",
-      "label": "类型",
-      "type": "enum",
-      "group": "探测链",
-      "options": [
-        "http",
-        "interface",
-        "command"
-      ]
-    },
-    {
-      "key": "detect.1.priority",
-      "label": "优先级（越小越先）",
-      "type": "integer",
-      "group": "探测链",
-      "min": 0,
-      "max": 1000
-    },
-    {
-      "key": "detect.1.url",
-      "label": "HTTP 探测地址",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.1.timeout",
-      "label": "超时（毫秒）",
-      "type": "integer",
-      "group": "探测链",
-      "min": 1,
-      "max": 600000
-    },
-    {
-      "key": "detect.1.family",
-      "label": "地址族",
-      "type": "enum",
-      "group": "探测链",
-      "options": [
-        "v4",
-        "v6"
-      ]
-    },
-    {
-      "key": "detect.1.iface",
-      "label": "网卡名（子串匹配）",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.1.cmd",
-      "label": "命令",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.2.kind",
-      "label": "类型",
-      "type": "enum",
-      "group": "探测链",
-      "options": [
-        "http",
-        "interface",
-        "command"
-      ]
-    },
-    {
-      "key": "detect.2.priority",
-      "label": "优先级（越小越先）",
-      "type": "integer",
-      "group": "探测链",
-      "min": 0,
-      "max": 1000
-    },
-    {
-      "key": "detect.2.url",
-      "label": "HTTP 探测地址",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.2.timeout",
-      "label": "超时（毫秒）",
-      "type": "integer",
-      "group": "探测链",
-      "min": 1,
-      "max": 600000
-    },
-    {
-      "key": "detect.2.family",
-      "label": "地址族",
-      "type": "enum",
-      "group": "探测链",
-      "options": [
-        "v4",
-        "v6"
-      ]
-    },
-    {
-      "key": "detect.2.iface",
-      "label": "网卡名（子串匹配）",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "detect.2.cmd",
-      "label": "命令",
-      "type": "string",
-      "group": "探测链"
-    },
-    {
-      "key": "provider.0.kind",
-      "label": "类型",
-      "type": "enum",
-      "group": "服务商 1",
-      "options": [
-        "cloudflare",
-        "aliyun"
-      ]
-    },
-    {
-      "key": "provider.0.alias",
-      "label": "别名（显示用）",
-      "type": "string",
-      "group": "服务商 1"
-    },
-    {
-      "key": "provider.0.zone",
-      "label": "根域名",
-      "type": "string",
-      "group": "服务商 1",
-      "placeholder": "example.com"
-    },
-    {
-      "key": "provider.0.record",
-      "label": "记录名",
-      "type": "string",
-      "group": "服务商 1",
-      "placeholder": "home，@ 是根记录，* 是泛解析"
-    },
-    {
-      "key": "provider.0.record_type",
-      "label": "记录类型",
-      "type": "enum",
-      "group": "服务商 1",
-      "options": [
-        "A",
-        "AAAA"
-      ]
-    },
-    {
-      "key": "provider.0.ttl",
-      "label": "TTL（秒，0 = 默认）",
-      "type": "integer",
-      "group": "服务商 1",
-      "min": 0,
-      "max": 86400
-    },
-    {
-      "key": "provider.0.token",
-      "label": "Cloudflare Token",
-      "type": "string",
-      "group": "服务商 1",
-      "secret": true
-    },
-    {
-      "key": "provider.0.access_key",
-      "label": "阿里云 AccessKey",
-      "type": "string",
-      "group": "服务商 1",
-      "secret": true
-    },
-    {
-      "key": "provider.0.access_secret",
-      "label": "阿里云 AccessSecret",
-      "type": "string",
-      "group": "服务商 1",
-      "secret": true
-    },
-    {
-      "key": "provider.0.region",
-      "label": "阿里云 Region（保留字段）",
-      "type": "string",
-      "group": "服务商 1"
-    },
-    {
-      "key": "provider.1.kind",
-      "label": "类型",
-      "type": "enum",
-      "group": "服务商 2",
-      "options": [
-        "cloudflare",
-        "aliyun"
-      ]
-    },
-    {
-      "key": "provider.1.alias",
-      "label": "别名（显示用）",
-      "type": "string",
-      "group": "服务商 2"
-    },
-    {
-      "key": "provider.1.zone",
-      "label": "根域名",
-      "type": "string",
-      "group": "服务商 2",
-      "placeholder": "example.com"
-    },
-    {
-      "key": "provider.1.record",
-      "label": "记录名",
-      "type": "string",
-      "group": "服务商 2",
-      "placeholder": "home，@ 是根记录，* 是泛解析"
-    },
-    {
-      "key": "provider.1.record_type",
-      "label": "记录类型",
-      "type": "enum",
-      "group": "服务商 2",
-      "options": [
-        "A",
-        "AAAA"
-      ]
-    },
-    {
-      "key": "provider.1.ttl",
-      "label": "TTL（秒，0 = 默认）",
-      "type": "integer",
-      "group": "服务商 2",
-      "min": 0,
-      "max": 86400
-    },
-    {
-      "key": "provider.1.token",
-      "label": "Cloudflare Token",
-      "type": "string",
-      "group": "服务商 2",
-      "secret": true
-    },
-    {
-      "key": "provider.1.access_key",
-      "label": "阿里云 AccessKey",
-      "type": "string",
-      "group": "服务商 2",
-      "secret": true
-    },
-    {
-      "key": "provider.1.access_secret",
-      "label": "阿里云 AccessSecret",
-      "type": "string",
-      "group": "服务商 2",
-      "secret": true
-    },
-    {
-      "key": "provider.1.region",
-      "label": "阿里云 Region（保留字段）",
-      "type": "string",
-      "group": "服务商 2"
+      "key": "provider",
+      "label": "DNS 记录",
+      "type": "array",
+      "minItems": 1,
+      "titleKey": "alias",
+      "itemLabel": "服务商 {index}",
+      "items": { "ref": "Provider" },
+      "description": "至少写一条，否则插件会拒绝启动。"
     }
   ]
 }
