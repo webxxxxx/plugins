@@ -110,6 +110,11 @@ jobs:
       - name: plugin-store 操作列对齐
         run: node plugins/plugin-store/tests/action-layout.mjs
 
+      # 窄屏下每个插件是一张独立卡片（各自的圆角、描边、投影），列表外壳
+      # 让出边框；桌面仍是面板里的五列表格。
+      - name: plugin-store 移动端卡片
+        run: node plugins/plugin-store/tests/mobile-cards.mjs
+
       # 已安装/未安装筛选在页面里过滤；全量读取后自行分页，不能让页码和
       # 「共 N 个」跟着当前页撒谎。
       - name: plugin-store 安装状态筛选
