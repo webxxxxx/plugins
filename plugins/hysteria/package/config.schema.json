@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "title": "Hysteria2 服务端",
+  "format": "json",
+  "fields": [
+    {
+      "key": "log.level",
+      "label": "日志级别",
+      "type": "enum",
+      "group": "日志",
+      "options": [
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error",
+        "fatal",
+        "panic"
+      ],
+      "default": "info"
+    },
+    {
+      "key": "log.timestamp",
+      "label": "日志带时间戳",
+      "type": "bool",
+      "group": "日志",
+      "default": true
+    },
+    {
+      "key": "inbounds.0.listen",
+      "label": "监听地址",
+      "type": "string",
+      "group": "入站",
+      "default": "::"
+    },
+    {
+      "key": "inbounds.0.listen_port",
+      "label": "监听端口",
+      "type": "integer",
+      "group": "入站",
+      "min": 1,
+      "max": 65535,
+      "required": true,
+      "default": 8443
+    },
+    {
+      "key": "inbounds.0.tls.certificate_path",
+      "label": "证书路径",
+      "type": "string",
+      "group": "TLS",
+      "placeholder": "@CERT@",
+      "description": "保留 @CERT@ 表示首次启动自动生成；填路径则使用自备证书。"
+    },
+    {
+      "key": "inbounds.0.tls.key_path",
+      "label": "私钥路径",
+      "type": "string",
+      "group": "TLS",
+      "placeholder": "@KEY@",
+      "description": "保留 @KEY@ 表示首次启动自动生成。"
+    },
+    {
+      "key": "inbounds.0.users.0.name",
+      "label": "用户名",
+      "type": "string",
+      "group": "认证"
+    },
+    {
+      "key": "inbounds.0.users.0.password",
+      "label": "密码",
+      "type": "string",
+      "group": "认证",
+      "secret": true,
+      "placeholder": "@PASSWORD@",
+      "description": "保留 @PASSWORD@ 表示首次启动生成并写入 data/password。"
+    }
+  ]
+}

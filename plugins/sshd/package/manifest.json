@@ -30,5 +30,6 @@
     }
   },
   "config": "config/config",
+  "configSchema": "config.schema.json",
   "capabilities": []
 }

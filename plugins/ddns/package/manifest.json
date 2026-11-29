@@ -13,6 +13,7 @@
     "type": "headerless"
   },
   "config": "config/ddns.toml",
+  "configSchema": "config.schema.json",
   "capabilities": [
     {
       "name": "status",

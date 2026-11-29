@@ -13,6 +13,7 @@
     "entry": "index.html"
   },
   "config": "payload/config.yaml",
+  "configSchema": "config.schema.json",
   "capabilities": [
     {
       "name": "mode",
