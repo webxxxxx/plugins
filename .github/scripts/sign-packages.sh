@@ -11,7 +11,8 @@
 # 报 `no packages were signed`。所以平台号跟着包走（归档里 `package/` 旁边一个
 # `platform` 文件），发现方式是 `find`，不是写死两层的通配符。
 #
-# 环境：PLUGIN_SIGNING_KEY（PEM 私钥正文）。签名钥只出现在这一步。
+# 环境：PLUGIN_SIGNING_KEY（PEM 私钥正文）、TRUST_PUB（发布出去的公钥，缺省
+# `docs/signing.pub`）。签名钥只出现在这一步。
 set -euo pipefail
 
 pkgs=${1:-}
@@ -32,14 +33,37 @@ if [ ! -f "$plugin" ]; then
 fi
 chmod +x "$plugin"
 
+# keyId 是 `bundle` 从**私钥文件名的 stem** 推出来的（`signing.pem` → `signing`），
+# 设备再用它拼 `trust.d/<keyId>.pub` 找信任锚。所以这把钥必须叫 `signing.pem`：
+# 用 `mktemp` 平铺出来会得到 `/tmp/tmp.XXXXXX`，keyId 就成了 `tmp`，签出的包
+# 全部设备拒收（`unknown keyId tmp`，webbind 1.0.3 / plugin-store 0.1.42-0.1.43
+# 就是这么废的）。文件名的约定太脆，下面再把 keyId 显式传给 `bundle` 并事后核对。
+trust_pub=${TRUST_PUB:-docs/signing.pub}
+if [ ! -f "$trust_pub" ]; then
+    echo "::error::trust anchor $trust_pub is missing; the device looks up trust.d/<keyId>.pub"
+    exit 1
+fi
+keyid=$(basename -- "$trust_pub" .pub)
+if ! printf '%s' "$keyid" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,63}$'; then
+    echo "::error::cannot use $trust_pub as a trust anchor (bad keyId '$keyid')"
+    exit 1
+fi
+
 # `umask 077` 收紧了这张签名钥周围的一切；`tar -p` 让归档里的模式说了算，
 # 否则 644 的脚本会被掩成 600，装上去直接 EACCES（wireguard 1.2.2 就这样）。
 umask 077
-key=$(mktemp)
-pub="$key.pub"
-trap 'rm -f "$key" "$pub"' EXIT
+keydir=$(mktemp -d)
+key="$keydir/signing.pem"
+pub="$keydir/signing.pub"
+trap 'rm -rf "$keydir"' EXIT
 printf '%s' "$PLUGIN_SIGNING_KEY" >"$key"
 openssl pkey -in "$key" -pubout -out "$pub"
+# 密钥对和发出去的公钥必须是同一把：对不上时票面看着一切正常，设备侧全是
+# "signature mismatch"。比的是 DER 正文，跟 PEM 的换行/行尾无关。
+if [ "$(tr -d ' \t\r\n' <"$pub")" != "$(tr -d ' \t\r\n' <"$trust_pub")" ]; then
+    echo "::error::PLUGIN_SIGNING_KEY does not match $trust_pub; devices would refuse every package"
+    exit 1
+fi
 
 mkdir -p "$dist"
 signed=0
@@ -80,8 +104,17 @@ while IFS= read -r -d '' -u 3 archive; do
     suffix=""
     if [ -n "$device" ]; then suffix="-$device"; fi
     out="$dist/${id}-${version}-${platform}${suffix}.spk"
-    "$plugin" bundle "$tmp/package" --platform "$platform" --id "$id" --exec "$exec_path" --key "$key" -o "$out"
+    "$plugin" bundle "$tmp/package" --platform "$platform" --id "$id" --exec "$exec_path" \
+        --key "$key" --key-id "$keyid" -o "$out"
     "$plugin" verify "$out" --pubkey "$pub"
+    # 包里的 keyId 才是设备拿去查信任锚的那个字符串；密钥对不对由上面那条 verify 管，
+    # 这里管"设备会不会认得它"。
+    signed_keyid=$(tar -xOf "$out" signature.json | jq -r '.keyId // empty')
+    if [ "$signed_keyid" != "$keyid" ]; then
+        echo "::error::$out is signed with keyId '$signed_keyid' but the trust anchor is '$keyid' ($trust_pub)"
+        echo "::error::devices look up trust.d/<keyId>.pub, so this package would be refused"
+        exit 1
+    fi
     rm -rf "$tmp"
     signed=$((signed + 1))
 done 3< <(find "$pkgs" -type f -name pkg.tgz -print0 | sort -z)

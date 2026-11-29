@@ -7,6 +7,10 @@
 # signed`，整条发布链断在签名上。这条测试用假的 plugin CLI 钉住：两种布局都被找到、
 # 平台号从归档里的 `platform` 文件读、缺 platform 与空树都要大声失败。
 #
+# 另一半是 keyId：`bundle` 从私钥文件名的 stem 推 keyId，设备再拿它拼
+# `trust.d/<keyId>.pub`。钥文件一旦不叫 `signing.pem`，签出来的包全设备拒收
+# （webbind 1.0.3 / plugin-store 0.1.42-0.1.43 的 `unknown keyId tmp`）。
+#
 # 用法：bash tools/release-sign-test.sh [仓库根]
 set -euo pipefail
 
@@ -21,7 +25,7 @@ fail() {
     exit 1
 }
 
-# ---- 假的 plugin CLI：签出什么不重要，被签的是哪些包、验过没有才重要 ----
+# ---- 假的 plugin CLI：签出什么不重要，被签的是哪些包、keyId 是什么、验过没有才重要 ----
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/plugin" <<'SH'
 #!/bin/sh
@@ -30,10 +34,22 @@ cmd=$1
 shift
 out=""
 last=""
+key=""
+keyid=""
 while [ $# -gt 0 ]; do
     case "$1" in
     -o)
         out=$2
+        shift 2
+        continue
+        ;;
+    --key)
+        key=$2
+        shift 2
+        continue
+        ;;
+    --key-id)
+        keyid=$2
         shift 2
         continue
         ;;
@@ -44,8 +60,15 @@ done
 case "$cmd" in
 bundle)
     [ -n "$out" ] || { echo "bundle without -o" >&2; exit 2; }
-    printf 'spk\n' >"$out"
-    printf 'bundle %s\n' "$out" >>"${FAKE_PLUGIN_LOG:?}"
+    # 产出一个像模像样的 spk（ustar + signature.json）：脚本要靠包里的 keyId
+    # 核对设备会去哪个信任锚找钥。
+    _dir=$(mktemp -d)
+    _id=$keyid
+    if [ "${FAKE_BAD_KEYID:-}" = "1" ]; then _id="tmp"; fi
+    printf '{"alg":"ed25519","keyId":"%s","sig":""}\n' "$_id" >"$_dir/signature.json"
+    tar -C "$_dir" -cf "$out" signature.json
+    rm -rf "$_dir"
+    printf 'bundle %s keyid=%s key=%s\n' "$out" "$keyid" "$(basename "$key")" >>"${FAKE_PLUGIN_LOG:?}"
     ;;
 verify)
     [ -f "$last" ] || { echo "verify: no such file: $last" >&2; exit 2; }
@@ -59,8 +82,8 @@ esac
 SH
 chmod +x "$WORK/bin/plugin"
 
-# openssl 只用来从私钥导公钥。真没有就换一个只做复制的桩：这条测试盯的是找包，
-# 不是密钥推导，但也不能因此在本机跑不起来。
+# openssl 只用来从私钥导公钥。真没有就换一个只做复制的桩：这条测试盯的是找包与
+# keyId，不是密钥推导，但也不能因此在本机跑不起来。
 PATH_WITH_STUBS="$WORK/bin:$PATH"
 if command -v openssl >/dev/null 2>&1; then
     openssl genrsa -out "$WORK/key.pem" 2048 2>/dev/null
@@ -86,6 +109,17 @@ SH
     PATH_WITH_STUBS="$WORK/bin:$WORK/stubs:$PATH"
     KEY="stub-key"
 fi
+
+# 信任锚：设备按 `trust.d/<keyId>.pub` 找钥，发布出去的是 `docs/signing.pub`，
+# 所以 keyId 必须是 `signing`。这里用私钥导一份同样内容的锚，名字照抄 `signing`。
+mkdir -p "$WORK/trust"
+if command -v openssl >/dev/null 2>&1; then
+    openssl pkey -in "$WORK/key.pem" -pubout -out "$WORK/trust/signing.pub" 2>/dev/null
+else
+    # 和桩 openssl 干的事一样：私钥原样当公钥，脚本那侧也会这么导。
+    printf '%s' "$KEY" >"$WORK/trust/signing.pub"
+fi
+TRUST_PUB="$WORK/trust/signing.pub"
 
 # $1 归档路径，$2 id，$3 版本，$4 exec 相对路径，$5 platform（空=不写这个文件），
 # $6 设备（空=通用包）
@@ -118,20 +152,21 @@ make_pkg() {
 
 run_sign() {
     : >"$LOG"
-    FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" PATH="$PATH_WITH_STUBS" \
+    FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" TRUST_PUB="$TRUST_PUB" PATH="$PATH_WITH_STUBS" \
         bash "$SCRIPT" "$1" "$2" "$WORK/bin/plugin" >"$WORK/sign.log" 2>&1 ||
         fail "sign-packages.sh 退出非零：$(cat "$WORK/sign.log")"
 }
 
 run_sign_expecting_failure() {
     : >"$LOG"
-    if FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" PATH="$PATH_WITH_STUBS" \
+    if FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" TRUST_PUB="${3:-$TRUST_PUB}" \
+        PATH="$PATH_WITH_STUBS" \
         bash "$SCRIPT" "$1" "$2" "$WORK/bin/plugin" >"$WORK/sign.log" 2>&1; then
         fail "sign-packages.sh 本该失败却成功了（$*）"
     fi
 }
 
-# 断言产物齐、bundle 与 verify 成对
+# 断言产物齐、bundle 与 verify 成对，而且 keyId 是设备信任的那个
 expect_signed() {
     _dist=$1
     shift
@@ -144,6 +179,9 @@ expect_signed() {
         fail "bundle 次数不对：$(cat "$LOG")"
     [ "$(grep -c '^verify ' "$LOG" || true)" = "$#" ] ||
         fail "verify 次数不对：$(cat "$LOG")"
+    # keyId 从私钥文件名推时是 `tmp`，设备按 trust.d/tmp.pub 找不到钥就整包拒收。
+    [ "$(grep -c 'keyid=signing key=signing.pem$' "$LOG" || true)" = "$#" ] ||
+        fail "keyId / 私钥名不对（设备只认 trust.d/signing.pub）：$(cat "$LOG")"
 }
 
 # ---- 1. 单个 artifact 被摊到根目录：webbind v1.0.2 的形状 ----
@@ -195,5 +233,29 @@ if FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="" PATH="$PATH_WITH_STUBS" \
     fail "没有签名钥也签了包"
 fi
 grep -q 'PLUGIN_SIGNING_KEY' "$WORK/sign.log" || fail "缺钥时没提示 PLUGIN_SIGNING_KEY"
+
+# ---- 7. 公钥和私钥不是同一对：票面一切正常，设备侧全是 signature mismatch ----
+mismatch="$WORK/mismatch"
+mkdir -p "$mismatch/trust"
+printf -- '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n' >"$mismatch/trust/signing.pub"
+run_sign_expecting_failure "$flat" "$WORK/mismatch-dist" "$mismatch/trust/signing.pub"
+grep -q 'does not match' "$WORK/sign.log" ||
+    fail "钥对不上时没报 does not match：$(cat "$WORK/sign.log")"
+
+# ---- 8. 包里的 keyId 和信任锚不一致：设备查不到 trust.d/<keyId>.pub，必须当场拒 ----
+bad="$WORK/badkeyid"
+make_pkg "$bad/pkg.tgz" webbind 1.0.2 payload/bin/webbind.sh aarch64-unknown-linux-musl sr6110
+: >"$LOG"
+if FAKE_BAD_KEYID=1 FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" TRUST_PUB="$TRUST_PUB" \
+    PATH="$PATH_WITH_STUBS" bash "$SCRIPT" "$bad" "$bad/dist" "$WORK/bin/plugin" >"$WORK/sign.log" 2>&1; then
+    fail "包里 keyId 变成 tmp 也放过去了"
+fi
+grep -q "trust anchor is 'signing'" "$WORK/sign.log" ||
+    fail "keyId 不一致时没说清楚：$(cat "$WORK/sign.log")"
+
+# ---- 9. 找不到信任锚（没 checkout 到 docs/signing.pub）：不许自己猜 keyId ----
+run_sign_expecting_failure "$flat" "$WORK/noanchor-dist" "$WORK/noanchor/signing.pub"
+grep -q 'trust anchor' "$WORK/sign.log" ||
+    fail "缺信任锚时没报 trust anchor：$(cat "$WORK/sign.log")"
 
 echo "release-sign-test: OK"
