@@ -264,7 +264,8 @@
   body.detail-page .detail-summary { margin-top: 16px; font-size: 13.5px; }
   body.detail-page .detail-body { margin-top: 18px; padding-top: 16px; font-size: 14px; line-height: 1.85; }
   body.detail-page .detail-body h2 { margin-top: 26px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 19px; }
-  body.detail-page .detail-close { width: auto; height: 32px; padding: 0 12px; font-size: 12.5px; margin-left: auto; align-self: flex-start; }
+  body.detail-page .detail-close { width: 32px; height: 32px; padding: 0; font-size: 18px; line-height: 1; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); margin-left: auto; align-self: flex-start; }
+  body.detail-page .detail-close:hover { background: #fdf1f1; border-color: #f0c9c9; color: var(--bad); }
   body.detail-page .detail-card .modal-actions { position: fixed; inset: auto 0 0 0; margin: 0; padding: 12px max(24px, calc((100% - 980px) / 2 + 32px)); background: rgba(255, 255, 255, 0.97); border-top: 1px solid var(--line); backdrop-filter: blur(6px); justify-content: flex-end; z-index: 5; }
   @media (max-width: 720px) {
     main { padding: 18px 12px 30px; }
@@ -319,7 +320,7 @@
     body.detail-page .detail-card { width: 100%; height: auto; max-height: none; padding: 18px 16px 76px; }
     body.detail-page .detail-head .plugin-icon { width: 52px; height: 52px; }
     body.detail-page #detailtitle { font-size: 19px; }
-    body.detail-page .detail-close { width: auto; height: 32px; padding: 0 10px; font-size: 12px; }
+    body.detail-page .detail-close { width: 34px; height: 34px; padding: 0; font-size: 18px; }
     body.detail-page .detail-card .modal-actions { padding: 10px 14px; }
     .job { max-height: calc(100dvh - 24px); padding: 16px; }
     .job-reopen { right: 12px; bottom: 12px; }
@@ -974,9 +975,20 @@
     detailMeta.appendChild(line);
   }
 
+  // The page lives inside the console's plugin window. Closing it means
+  // closing that window (the same thing its own × does); a top-level tab can
+  // only try to close itself. It never navigates back to the store list.
+  function closeDetailPage() {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin);
+      return;
+    }
+    window.close();
+  }
+
   function closeDetail() {
     if (PAGE_PLUGIN) {
-      location.href = 'index.html';
+      closeDetailPage();
       return;
     }
     detailRequest += 1;
@@ -997,10 +1009,10 @@
     detailScroll.scrollTop = 0;
 
     if (PAGE_PLUGIN) {
-      detailClose.textContent = '← 返回商店';
-      detailClose.setAttribute('aria-label', '返回商店列表');
-      detailClose.classList.add('detail-back');
-      detailClose2.textContent = '返回商店';
+      detailClose.textContent = '×';
+      detailClose.title = '关闭';
+      detailClose.setAttribute('aria-label', '关闭');
+      detailClose2.hidden = true;
     }
 
     detailTitle.textContent = entry.display_name || row.name;

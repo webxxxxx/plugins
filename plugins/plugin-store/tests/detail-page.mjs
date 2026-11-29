@@ -27,8 +27,10 @@ check(
     body.includes("if (PAGE_PLUGIN) document.body.classList.add('detail-page');"),
 );
 check(
-  'closing the detail in page mode returns to the list',
-  body.includes("if (PAGE_PLUGIN) {\n      location.href = 'index.html';"),
+  'closing the detail page closes the console window instead of going back',
+  body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
+    body.includes('window.close();') &&
+    !body.includes("location.href = 'index.html'"),
 );
 check(
   'rows navigate to the detail URL instead of opening a modal',
