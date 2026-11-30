@@ -164,9 +164,19 @@ pub fn stop_gotatun(paths: &Paths) {
 fn wait_pipe(paths: &Paths, timeout: Duration) -> Result<(), String> {
     let pipe = uapi::pipe_path(uapi::INTERFACE);
     let started = Instant::now();
+    // 进程刚 spawn 时 tasklist 可能还看不到它，连续几次都看不到才断定它已经退出。
+    let mut misses = 0;
     while started.elapsed() < timeout {
         if uapi::probe(&pipe) {
             return Ok(());
+        }
+        if gotatun_alive(paths) {
+            misses = 0;
+        } else {
+            misses += 1;
+            if misses >= 3 {
+                return Err(start_failure(paths));
+            }
         }
         sleep(PIPE_POLL);
     }
@@ -177,6 +187,42 @@ fn wait_pipe(paths: &Paths, timeout: Duration) -> Result<(), String> {
         pipe,
         paths.gotatun_log().display()
     ))
+}
+
+/// gotatun 已经退出：把 stderr 的最后几行带进错误里，别让用户只看到一句「管道没
+/// 起来」。wintun 建适配器要管理员权限，普通用户起 svcd 时必失败（0x5 拒绝访问），
+/// 这是 Windows 上最常见的一种，单独给出修法。
+fn start_failure(paths: &Paths) -> String {
+    let err_log = paths.gotatun_err_log();
+    let text = std::fs::read_to_string(&err_log).unwrap_or_default();
+    let tail: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .rev()
+        .take(4)
+        .collect();
+    let tail: Vec<&str> = tail.into_iter().rev().collect();
+    let mut message = format!(
+        "gotatun 启动失败（{}）：{}",
+        err_log.display(),
+        if tail.is_empty() {
+            "没有留下错误输出".to_string()
+        } else {
+            tail.join(" / ")
+        }
+    );
+    let denied = text.contains("WintunCreateAdapter")
+        || text.contains("拒绝访问")
+        || text.contains("Access is denied")
+        || text.contains("0x00000005");
+    if denied {
+        message.push_str(
+            "；wintun 建适配器要管理员权限：把 svcd 装成 Windows 服务\
+             （svcd install-service --target scm），或以管理员身份运行 svcd",
+        );
+    }
+    message
 }
 
 /// 把服务端私钥、端口和 peers.tsv 里的全部 peer 推给 gotatun。`replace_peers`

@@ -190,7 +190,9 @@ plugin start wireguard
 ```
 
 macOS 和 Windows 上装同一份插件、同一个页面；两边都要管理员权限（macOS 建 utun、
-Windows 建 wintun 适配器），宿主以服务身份跑时天然满足。
+Windows 建 wintun 适配器），宿主以服务身份跑时天然满足。Windows 上如果 svcd 是
+普通用户起的，wintun 会报 `拒绝访问 (0x5)`：在管理员终端里跑一次
+`svcd install-service --target scm` 再 `sc start svcd`，插件数据留在原地。
 
 打开管理页面，先填“客户端连接地址”（客户端要连的公网域名/IP），保存；然后添加
 peer、扫码。
