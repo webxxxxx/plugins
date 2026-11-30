@@ -123,7 +123,7 @@ fi
 # ---- 目标平台：交叉工具链的表在 cross-env.sh，容器里再套上去 ----
 # 宿主这边不认识三元组也没关系：把 tools/ 挂成 /svcd-tools，容器里 source 同一份表，
 # 用 svcd_cross_exec 把 CC_/AR_/CARGO_TARGET_*_LINKER 和 PATH 配好再跑命令。
-if [ -n "${TRIPLE:-}" ]; then
+if [ "$_IS_CARGO" = 1 ] && [ -n "${TRIPLE:-}" ]; then
     case "$TRIPLE" in
     *-pc-windows-msvc)
         echo "docker-build: windows-msvc 要用 cargo xwin build，不是 cargo build（cargo-xwin 在 /rustbin，XWIN_CACHE_DIR 指到 $WORKSPACE/xwin）" >&2

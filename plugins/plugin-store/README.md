@@ -229,6 +229,8 @@ download({ "kind": "core", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip" })
     plugin-tools build --platform x86_64-pc-windows-msvc
     cargo test
 
+非 Windows 宿主编 `x86_64-pc-windows-msvc` 时，`build.sh` 走 `cargo xwin build`（首次会自动装 cargo-xwin 并下载 MSVC CRT/SDK）；Windows 宿主持有 MSVC 时仍走本机 `cargo build`。也可以 `SVCD_DOCKER=1` 用容器的交叉工具链。
+
 发布时按 .plugin.json 的 7 个平台各自构建。build.rs 会：
 
 - 把 docs/plugins.md 复制成编译期快照（include_str!）；
