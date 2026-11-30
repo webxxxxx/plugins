@@ -174,8 +174,7 @@ peers_json() {
 
 status_json() {
     _up=false
-    if ip link show "$WG_IF" >/dev/null 2>&1 &&
-        ip link show "$WG_IF" 2>/dev/null | grep -q 'UP'; then
+    if iface_exists "$WG_IF" && iface_is_up "$WG_IF"; then
         _up=true
     fi
     _guard=false

@@ -36,6 +36,7 @@ jobs:
             tools/cli -> target
             samples/hello-rust -> target
             plugins/meow/cfg -> target
+            plugins/wireguard/win -> target
           key: test-${{ matrix.os }}
 
       - name: SDK tests
@@ -67,6 +68,13 @@ jobs:
       - name: plugin-store 配置校验
         working-directory: plugins/plugin-store
         run: cargo test
+
+      # Windows 后端只在 windows 目标上编（netsh / WinTun / 命名管道），单元
+      # 测试覆盖密钥、设置解析、peers.tsv、UAPI 报文和校验分支。
+      - name: wireguard Windows 后端
+        if: runner.os == 'Windows'
+        working-directory: plugins/wireguard/win
+        run: cargo test --locked
 
       # msvc 交叉构建的路由：非 Windows 宿主必须走 cargo xwin（ring 的 C 部分要
       # clang-cl/MSVC SDK），Windows 宿主必须走本机 MSVC。用假 cargo/uname 跑真实
@@ -108,6 +116,14 @@ jobs:
           "$py" tools/check-shell.py
           "$py" tools/check-vendor.py
           ( cd tools/ci && "$py" -m unittest -q test_matrix )
+
+      # wireguard 的 macOS 分支没法在 macOS runner 上跑（那台机器只负责编包）：
+      # 用假 uname/ifconfig/route 在 Linux 上执行一遍平台层，钉住「macOS 调的是
+      # ifconfig / route / sysctl，而且 gotatun 的 utun 名字会被回填」。
+      - name: wireguard macOS 平台层
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sh plugins/wireguard/tests/darwin-platform.sh
 
       # 一个安装槽两个包（通用包 / 设备专属包）在商店里是一行两个变体；这一条钉住
       # 「默认选哪个变体」的顺序：已装 > 操作员的选择 > 本机设备 > 通用。

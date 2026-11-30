@@ -24,10 +24,12 @@ load_settings || exit 1
 }
 
 # 等 LAN 口拿到 IPv4：网络服务在开机时可能晚几秒就绪。最多 20 秒。
+# macOS 没有“LAN 口晚就绪”这件事（默认路由网卡开机就在），直接跳过。
 wait_lan() {
+    [ "$WG_PLATFORM" = darwin ] && return 0
     n=0
     while [ "$n" -lt 10 ]; do
-        ip -4 addr show "$WG_LAN_IF" 2>/dev/null | grep -q 'inet ' && return 0
+        has_ipv4 "$WG_LAN_IF" && return 0
         sleep 2
         n=$((n + 1))
     done
@@ -37,6 +39,7 @@ wait_lan() {
 # WG_LAN_IF=auto 时要等“网桥”起来，不能一上来就退到默认路由口 —— 否则
 # 开机早期会把 WAN 口当成 LAN 锁死。
 lan_candidate_up() {
+    [ "$WG_PLATFORM" = darwin ] && return 0
     for _cand in br0 br-lan; do
         has_ipv4 "$_cand" && return 0
     done
@@ -48,6 +51,7 @@ lan_candidate_up() {
 }
 
 wait_lan_auto() {
+    [ "$WG_PLATFORM" = darwin ] && return 0
     n=0
     while [ "$n" -lt 10 ]; do
         lan_candidate_up && return 0
@@ -83,6 +87,13 @@ del6() {
 }
 
 rules_add() {
+    if [ "$WG_PLATFORM" = darwin ]; then
+        # macOS：没有 iptables。转发交给 sysctl，入站放行交给系统防火墙
+        # （默认关闭）；pf 的 NAT 不在这里配 —— 对端到 LAN 靠转发，LAN 出网
+        # 由宿主机自己的 pf 规则决定，插件不覆盖。
+        forward_on
+        return 0
+    fi
     add filter INPUT -i "$WG_IF" -j ACCEPT
     add filter INPUT -p udp --dport "$WG_PORT" -j ACCEPT
     add filter FORWARD -i "$WG_IF" -o "$WG_LAN_IF" -j ACCEPT
@@ -95,6 +106,7 @@ rules_add() {
 }
 
 rules_del() {
+    [ "$WG_PLATFORM" = darwin ] && return 0
     del filter INPUT -i "$WG_IF" -j ACCEPT
     del filter INPUT -p udp --dport "$WG_PORT" -j ACCEPT
     del filter FORWARD -i "$WG_IF" -o "$WG_LAN_IF" -j ACCEPT
@@ -107,6 +119,7 @@ rules_del() {
 }
 
 rules_for_table() {
+    [ "$WG_PLATFORM" = darwin ] && return 0
     ip rule 2>/dev/null |
         awk -v t="$WG_TABLE" '$2=="from" && $4=="lookup" && $5==t { print $3 }'
 }
@@ -167,7 +180,7 @@ do_up() {
     esac
 
     # 厂商内核没有 max_mtu，必须在 up 之前手动设；gotatun 的 TUN 同理。
-    if ! ip link set "$WG_IF" mtu "$WG_MTU"; then
+    if ! iface_set_mtu "$WG_IF" "$WG_MTU"; then
         fail "设置 $WG_IF mtu 失败"
         return 1
     fi
@@ -175,16 +188,19 @@ do_up() {
         fail "wg set（私钥/端口）失败"
         return 1
     fi
-    ip addr add "$WG_ADDR/$PREFIX" dev "$WG_IF" 2>/dev/null || true
-    if ! ip link set "$WG_IF" up; then
+    iface_addr_add "$WG_IF" "$WG_ADDR" "$PREFIX" || true
+    if ! iface_bring_up "$WG_IF"; then
         fail "$WG_IF up 失败"
         return 1
     fi
+    # macOS 的 utun 只带一条点对点路由，隧道网段要自己加；Linux 的
+    # ip addr add 已经带出网段路由，这里是空操作。
+    route_add_net "$WG_NET"
 
     apply_peers
 
     # 厂商固件会把它刷回 0：内核后端的自愈每 30 秒再保证一次（用户态隧道没这个坑）。
-    echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
+    forward_on
 
     rules_add
     log "启动完成：$WG_IF $WG_ADDR/$PREFIX 端口 $WG_PORT，后端 $(wg_impl)，lan=$WG_LAN_IF"
@@ -195,19 +211,21 @@ do_down() {
     log "停止：撤规则与 $WG_IF（后端 $(wg_impl)）"
 
     rules_del
+    route_del_net "$WG_NET"
 
-    # up 与 LAN 自愈（内核后端）加的 ip rule / 策略路由
-    for old in $(rules_for_table); do
-        ip rule del from "$old" lookup "$WG_TABLE" 2>/dev/null || true
-    done
-    ip route show table "$WG_TABLE" 2>/dev/null | while read -r route; do
-        ip route del $route table "$WG_TABLE" 2>/dev/null || true
-    done
+    # up 与 LAN 自愈（内核后端）加的 ip rule / 策略路由（只有 Linux 有）
+    if [ "$WG_PLATFORM" != darwin ]; then
+        for old in $(rules_for_table); do
+            ip rule del from "$old" lookup "$WG_TABLE" 2>/dev/null || true
+        done
+        ip route show table "$WG_TABLE" 2>/dev/null | while read -r route; do
+            ip route del $route table "$WG_TABLE" 2>/dev/null || true
+        done
+    fi
 
     # 用户态后端：进程没了 TUN 自动消失；内核后端要显式删接口。
     stop_gotatun
-    ip link set "$WG_IF" down 2>/dev/null || true
-    ip link del "$WG_IF" 2>/dev/null || true
+    iface_delete "$WG_IF"
 
     # 看守（被监督进程）这时已经被宿主结束了，它留下的 pidfile 只删不发信号：
     # 强杀之后那个 pid 可能已经被复用给别的进程。
@@ -219,12 +237,12 @@ do_down() {
 
 do_status() {
     _impl=$(wg_impl)
-    if ! ip link show "$WG_IF" >/dev/null 2>&1; then
+    if ! iface_exists "$WG_IF"; then
         printf '{"running":false,"interface":"%s","impl":"%s","reason":"no interface"}\n' \
             "$WG_IF" "$_impl"
         return 0
     fi
-    if ! ip link show "$WG_IF" 2>/dev/null | grep -q 'UP'; then
+    if ! iface_is_up "$WG_IF"; then
         printf '{"running":false,"interface":"%s","impl":"%s","reason":"interface down"}\n' \
             "$WG_IF" "$_impl"
         return 0

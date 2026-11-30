@@ -15,37 +15,6 @@
     "svg": "payload/icons/icon.svg"
   },
   "protocol": 1,
-  "interpreter": {
-    "name": "sh"
-  },
-  "exec": {
-    "path": "payload/bin/wireguardd.sh",
-    "args": [
-      "start"
-    ],
-    "ready": "exec"
-  },
-  "lifecycle": {
-    "start": {
-      "path": "payload/bin/wireguard.sh",
-      "args": [
-        "prepare"
-      ],
-      "timeout": 45
-    },
-    "stop": {
-      "path": "payload/bin/wireguard.sh",
-      "args": [
-        "stop"
-      ]
-    },
-    "status": {
-      "path": "payload/bin/wireguard.sh",
-      "args": [
-        "status"
-      ]
-    }
-  },
   "ui": {
     "type": "web",
     "entry": "index.html"
@@ -58,14 +27,6 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      },
-      "hook": {
-        "path": "payload/bin/wireguardd.sh",
-        "args": [
-          "hook",
-          "state"
-        ],
-        "timeout": 15
       }
     },
     {
@@ -125,14 +86,6 @@
           "keepalive"
         ],
         "additionalProperties": false
-      },
-      "hook": {
-        "path": "payload/bin/wireguardd.sh",
-        "args": [
-          "hook",
-          "save_settings"
-        ],
-        "timeout": 60
       }
     },
     {
@@ -149,14 +102,6 @@
           "peer_name"
         ],
         "additionalProperties": false
-      },
-      "hook": {
-        "path": "payload/bin/wireguardd.sh",
-        "args": [
-          "hook",
-          "add_peer"
-        ],
-        "timeout": 30
       }
     },
     {
@@ -173,14 +118,6 @@
           "peer_id"
         ],
         "additionalProperties": false
-      },
-      "hook": {
-        "path": "payload/bin/wireguardd.sh",
-        "args": [
-          "hook",
-          "remove_peer"
-        ],
-        "timeout": 30
       }
     },
     {
@@ -197,14 +134,6 @@
           "peer_id"
         ],
         "additionalProperties": false
-      },
-      "hook": {
-        "path": "payload/bin/wireguardd.sh",
-        "args": [
-          "hook",
-          "peer_config"
-        ],
-        "timeout": 15
       }
     }
   ]

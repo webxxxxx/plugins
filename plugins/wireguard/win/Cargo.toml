@@ -1,0 +1,18 @@
+[package]
+name = "wireguard-win"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "WireGuard 插件的 Windows 入口：生命周期、看守进程与能力钩子"
+
+[[bin]]
+name = "wireguard"
+path = "src/main.rs"
+
+[dependencies]
+# 依赖刻意压到最小：这个二进制只做「读写文本状态 + 起 gotatun + 调 netsh」，
+# 协议通道在宿主那边，不需要框架。
+base64 = "0.22"
+getrandom = "0.2"
+serde_json = "1"
+x25519-dalek = { version = "2", features = ["static_secrets"] }

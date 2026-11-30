@@ -3,32 +3,69 @@
 把旧固件里 `autostart/10-wireguard` + `sh/wg-start.sh` + `sh/wg-lan-fix.sh` 合成一个
 svcd 插件。隧道、密钥、peer 和管理页面都在插件里，生命周期交给宿主。
 
-**一个插件，两种后端，按包里的二进制自动选：**
+**一个插件，三种入口，按包里的二进制和平台自动选：**
 
-| 包 | 后端 | 接口怎么来 | 适用 |
+| 包 | 后端 | 接口怎么来 | 入口 |
 |---|---|---|---|
-| `…-aarch64-unknown-linux-musl-sr6110.spk` | 内核模块 | 包内 `wireguard.ko` + `ip link add type wireguard` | SR6110（5.4.196 内核 + ABI 补丁） |
-| 其余平台 | gotatun（用户态） | 包内 `gotatun` 建 TUN | 任何有 `/dev/net/tun` 的 Linux |
+| `…-aarch64-unknown-linux-musl-sr6110.spk` | 内核模块 | 包内 `wireguard.ko` + `ip link add type wireguard` | `wireguardd.sh`（sh） |
+| Linux 通用包 | gotatun（用户态） | 包内 `gotatun` 建 TUN（要 `/dev/net/tun`） | `wireguardd.sh`（sh） |
+| macOS（`*-apple-darwin`） | gotatun（用户态） | gotatun 建 utun（名字由内核分配） | `wireguardd.sh`（sh） |
+| Windows（`x86_64-pc-windows-msvc`） | gotatun（用户态） | gotatun + wintun 适配器 | `wg-tool.exe`（Rust） |
 
-两套用的是同一份 `wireguard.sh` / `wireguardd.sh` / 管理页面：`WG_IMPL=auto` 时包里
-有 `wireguard.ko` 就走内核，否则用 `gotatun`；`data/settings` 里可以强制指定。
+Linux / macOS 是同一套 `wireguard.sh` / `wireguardd.sh` / 管理页面：`WG_IMPL=auto`
+时包里有 `wireguard.ko` 就走内核，否则用 `gotatun`；`data/settings` 里可以强制指定。
+Windows 没有 wg 工具（wireguard-tools 的 Windows 目标要 llvm-mingw + wincompat），
+所以入口、UAPI 客户端、密钥、netsh 配置全在那个 Rust 程序里，它同时是 exec、
+lifecycle 和五个能力钩子。
 
-当前支持并出包的三元组：`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`、
-`armv7-unknown-linux-musleabihf`、`x86_64-unknown-linux-gnu`，外加 `sr6110` 变体。
-四个平台各自从源码编自己的二进制：`gotatun` 是静态 musl/gnu，`wg` 统一静态链接，
-所以插件不依赖宿主的 libc 版本。
-
-macOS / Windows 还没做：它们要换网络层（`ifconfig`/`route`/`pf`、`netsh`/WinTun）和
-入口（PowerShell），不是换一个二进制的事。
+当前支持并出包的七个三元组：`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`、
+`armv7-unknown-linux-musleabihf`、`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`、
+`x86_64-apple-darwin`、`x86_64-pc-windows-msvc`，外加 `sr6110` 变体。全部从源码编：
+Linux 的 `gotatun` 静态链、`wg` 静态链；macOS 的 `wg` 跟系统 libc 走；Windows 的
+`gotatun` / `wg-tool` 是自足的 exe（静态 CRT），wintun.dll 内嵌在 `wg-tool.exe` 里、
+首次运行释放到 `data/`。
 
 ## 产物
 
 ```
-wireguard-1.2.11-x86_64-unknown-linux-musl.spk
-wireguard-1.2.11-aarch64-unknown-linux-musl.spk
-wireguard-1.2.11-armv7-unknown-linux-musleabihf.spk
-wireguard-1.2.11-x86_64-unknown-linux-gnu.spk
-wireguard-1.2.11-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
+wireguard-1.2.13-x86_64-unknown-linux-musl.spk
+wireguard-1.2.13-aarch64-unknown-linux-musl.spk
+wireguard-1.2.13-armv7-unknown-linux-musleabihf.spk
+wireguard-1.2.13-x86_64-unknown-linux-gnu.spk
+wireguard-1.2.13-aarch64-apple-darwin.spk
+wireguard-1.2.13-x86_64-apple-darwin.spk
+wireguard-1.2.13-x86_64-pc-windows-msvc.spk
+wireguard-1.2.13-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
+```
+
+设备后缀来自该包 manifest 的 `compat.devices[0]`。通用包没有 `compat`，任何设备都能装；
+`sr6110` 变体只装到兼容标识为 `sr6110` 的设备。macOS 的包由 `macos-15` runner 出，
+仓库变量 `BUILD_MACOS=false` 时发布流水线会整体跳过它们。
+
+## 平台差异
+
+| | Linux 内核后端 | Linux / macOS 用户态 | Windows |
+|---|---|---|---|
+| 建接口 | `ip link add type wireguard` | gotatun 自己建（macOS 是 `utunN`） | gotatun + wintun |
+| 配地址 / MTU | `ip addr` / `ip link set mtu` | `ip` / `ifconfig utunN` | `netsh interface ipv4` |
+| 网段路由 | `ip addr add` 自带 | macOS 额外 `route -n add -net` | 适配器掩码自带 |
+| 放行端口 | iptables INPUT | macOS 默认防火墙关着，不配规则 | `netsh advfirewall` |
+| 转发 | `ip_forward` + iptables FORWARD | `sysctl net.inet.ip.forwarding` | `netsh ... forwarding=enabled` |
+| NAT（对端出网） | iptables MASQUERADE | **不做**，交给宿主自己的 pf | **不做** |
+| 生命周期自愈 | `wg-lan-fix.sh` 每 30 秒 | 只看 gotatun 活没活 | 看 gotatun + 每 30 秒重放 peer |
+
+macOS 上没有内核模块，也没有 `wg-lan-fix.sh`（那三个坑是厂商固件特有的），所以
+`WG_LAN_FIX` 在 macOS / Windows 上不起作用。两边也都**不写 NAT 规则**：对端能到
+宿主所在的 LAN（靠转发），要对端从宿主出网就在宿主机自己的 pf / ICS 里配。
+
+
+
+```
+wireguard-1.2.13-x86_64-unknown-linux-musl.spk
+wireguard-1.2.13-aarch64-unknown-linux-musl.spk
+wireguard-1.2.13-armv7-unknown-linux-musleabihf.spk
+wireguard-1.2.13-x86_64-unknown-linux-gnu.spk
+wireguard-1.2.13-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
 ```
 
 设备后缀来自该包 manifest 的 `compat.devices[0]`。通用包没有 `compat`，任何设备都能装；
@@ -39,25 +76,35 @@ wireguard-1.2.11-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["s
 ```
 .plugin.json              platforms + variants（sr6110 变体只在 aarch64 上多出一个包）
 build.json                构建配方（artifact: out/{platform}/wg-tool）
-build.sh                  打包前编译：从 vendor/ 源码编 wg 和 gotatun；sr6110 只拷预编译 ko
+build.sh                  打包前编译：wg / gotatun / Windows 插件；sr6110 只拷预编译 ko
 package/
-├── manifest.json         平台无关的清单（没有 compat，变体由构建注入）
+├── manifest.json         平台无关的清单（入口与 hook 在 platforms/，变体由构建注入）
 ├── payload/
 │   ├── bin/
-│   │   ├── wireguard.sh  生命周期：prepare / up / down / status
-│   │   ├── wireguardd.sh 被监督进程：启动时建隧道 + 前台看守；能力钩子也是它（hook 子命令）
-│   │   └── wg-tool       构建产物（wg，两个包都要）
+│   │   ├── wireguard.sh  Linux/macOS 生命周期：prepare / up / down / status
+│   │   ├── wireguardd.sh 被监督进程：启动时建隧道 + 前台看守；能力钩子也是它（hook）
+│   │   └── wg-tool       unix 的 wg 工具（构建产物）；Windows 上是 wg-tool.exe
 │   ├── lib/
 │   │   ├── svcd-plugin.sh    协议壳（sdk/shell 副本）
-│   │   └── wireguard-lib.sh  设置/密钥/peer/后端判定
+│   │   └── wireguard-lib.sh  设置/密钥/peer/后端判定 + Linux/macOS 平台层
 │   └── web/                  管理页面（静态，无构建步骤）
+platforms/
+├── unix.json             sh 入口：interpreter / exec / lifecycle / 五个 hook
+└── windows.json          exe 入口：payload/bin/wg-tool.exe 的 run/prepare/stop/status/hook
+win/                      Windows 插件本体（Rust，独立 crate，不进 package/）
+├── Cargo.toml
+└── src/                  设置、peer、密钥、UAPI 命名管道、gotatun、netsh、看守、钩子
 variants/
 ├── sr6110/payload/bin/
 │   ├── wireguard.ko    SR6110 内核模块：唯一预编译件（要对着厂商内核树编），带 SHA256SUMS
 │   └── wg-lan-fix.sh   内核后端的 LAN 自愈（每 30 秒一拍 `--once`）
-└── universal/payload/bin/gotatun   通用包的用户态引擎（构建产物）
+└── universal/payload/bin/gotatun   通用包的用户态引擎（构建产物；Windows 是 gotatun.exe）
 vendor/gotatun-0.9.2/     gotatun 源码（MPL-2.0），打包前编译
 vendor/wireguard-tools/   wg 源码（GPL-2.0），打包前编译
+vendor/prebuilt/x86_64-pc-windows-msvc/
+                          wintun.dll（WireGuard LLC 的 Prebuilt Binaries License），
+                          构建时内嵌进 wg-tool.exe，首次运行释放到 data/
+tests/darwin-platform.sh  macOS 平台层测试：假 uname/ifconfig/route 跑真实脚本
 ```
 
 `payload/` 是**所有包共用**的那一半；`variants/<unit>/` 只进那个单元的包：内核模块和
@@ -75,6 +122,14 @@ LAN 自愈只给 `sr6110` 的包，`gotatun` 只给通用包——放错地方�
 | 保存设置 | `save_settings` 只把设置落盘；动了接口 / 端口 / 网段 / 地址 / MTU 时回 `{"restart":true}`，由页面调 `POST /api/v1/services/wireguard/restart`，宿主停整组 → `stop` 撤干净 → `start` → 重新起看守。钩子自己既不起进程也不杀进程组。 |
 | `lifecycle.stop` | 进程消失**之后**收尾：撤规则、清 `ip rule` / table 200、停 gotatun、`ip link del wg0`。 |
 | `lifecycle.status` | 一行 JSON（`running` / `impl` / `listen_port` / `peers` / `lan`），给 `svc status` 的 probe 用。 |
+
+**同一张表在 macOS 和 Windows 上的落点：**
+
+- macOS 的 `lifecycle.stop` 不删接口（utun 归 gotatun，进程退出就没了），只删
+  `route -n` 加的网段路由、停 gotatun；`prepare` 不等 LAN（默认路由网卡开机就在）。
+- Windows 上整张表都由 `wg-tool.exe` 承担：`run` / `prepare` / `stop` / `status` /
+  `hook <能力>`。stdin 收 arguments JSON、stdout 出结果文本的契约和 shell 版一致。
+  钩子同样只改状态；需要重建隧道时回 `{"restart":true}`，由页面调宿主 restart。
 
 密钥全部在插件目录内、首次启动自动生成：
 
@@ -122,7 +177,7 @@ LAN 自愈只给 `sr6110` 的包，`gotatun` 只给通用包——放错地方�
 通用包直接装（`compat` 为空，任何设备可装）：
 
 ```sh
-plugin install wireguard-1.2.11-aarch64-unknown-linux-musl.spk
+plugin install wireguard-1.2.13-aarch64-unknown-linux-musl.spk
 plugin start wireguard
 ```
 
@@ -130,9 +185,12 @@ SR6110 用变体包，并且要先写设备兼容标识（只做一次）：
 
 ```sh
 svc compat init --device sr6110
-plugin install wireguard-1.2.11-aarch64-unknown-linux-musl-sr6110.spk
+plugin install wireguard-1.2.13-aarch64-unknown-linux-musl-sr6110.spk
 plugin start wireguard
 ```
+
+macOS 和 Windows 上装同一份插件、同一个页面；两边都要管理员权限（macOS 建 utun、
+Windows 建 wintun 适配器），宿主以服务身份跑时天然满足。
 
 打开管理页面，先填“客户端连接地址”（客户端要连的公网域名/IP），保存；然后添加
 peer、扫码。
@@ -151,17 +209,24 @@ plugin-tools build --platform x86_64-unknown-linux-musl
 # 只打 sr6110 变体（aarch64 musl；ko 与 LAN 自愈来自 variants/sr6110/）
 plugin-tools build --device sr6110 --platform aarch64-unknown-linux-musl
 
-# 一次打出全部 5 个包
+# 一次打出全部 7 个平台包 + sr6110 变体
 plugin-tools build
 ```
 
 `--platform` 不带 `--device` 时只打该平台的通用包；变体必须显式用 `--device` 指定，
 产物名才会带 `-sr6110`。
 
-两个包都要先把 `wg`（和通用包的 `gotatun`）从源码编出来，工具链走仓库那张唯一的表
-`tools/cross-env.sh`（`build.sh` 里 `svcd_cross_apply`），目标机器要提前装好
-`rustup target` 和对应的 musl 交叉 gcc（`tools/cross/install.sh <triple>` 会装到
-`/usr/soft`）。`gotatun` 的 `aws-lc-rs` 还需要 `cmake` / `clang` / `perl`。
+每个单元都要先把 `wg`（Linux / macOS）和 `gotatun`（除内核变体的所有单元）从源码
+编出来，工具链走仓库那张唯一的表 `tools/cross-env.sh`（`build.sh` 里
+`svcd_cross_apply`），目标机器要提前装好 `rustup target` 和对应的 musl 交叉 gcc
+（`tools/cross/install.sh <triple>` 会装到 `/usr/soft`）。Linux 的 `gotatun` 用
+`aws-lc-rs`，还需要 `cmake` / `clang` / `perl`；macOS / Windows 换成纯 Rust 的
+`ring`，省掉 cmake 那一路，Windows 上也不用 NASM。
+
+macOS 的包要在 macOS 上编（`wg` 要 clang + 系统 SDK）；`x86_64-apple-darwin` 在
+arm64 的 runner 上用 `clang -arch x86_64` 交叉。Windows 的包要在 Windows 上编：
+`gotatun.exe` 与 `wg-tool.exe` 都是自足 exe，wintun.dll 在构建时从
+`vendor/prebuilt/x86_64-pc-windows-msvc/` 内嵌进去，不需要额外拷 DLL。
 
 不想在宿主装工具链：有 docker 的 WSL/Linux 上用 `tools/pack.sh wireguard all`（含变体），
 它给 `build.sh` 的是 `SVCD_DOCKER=1`，编译全在 rust-cross 镜像里做。CI 也是从源码编。
@@ -191,4 +256,12 @@ plugin-tools build
 - 规则用 iptables 而不是 nft（厂商内核 `# CONFIG_NF_TABLES is not set`）；用户态
   后端在没有 iptables 的桌面上只打日志，不影响隧道本身。
 - 二维码库是 qrcode-generator 1.4.4（MIT），随包放在 `payload/web/qrcode.js`。
-- `gotatun` 需要 `/dev/net/tun`；内核没编 TUN 的机器会在启动时报错而不是静默失败。
+- `gotatun` 需要 `/dev/net/tun`（Linux）；内核没编 TUN 的机器会在启动时报错而不是
+  静默失败。macOS 用内核自带的 utun，Windows 用 wintun。
+- macOS / Windows 都不写 NAT：对端能到宿主所在的 LAN（靠转发），要从宿主出网得在
+  宿主机自己的 pf / ICS 里配。`WG_LAN_FIX` 与 `WG_TABLE` 在这两个平台上不生效。
+- Windows 的 wintun.dll 内嵌在 `wg-tool.exe` 里（首次运行释放到 `data/`），
+  对应许可证随包在 `data/wintun-LICENSE.txt`；换 wintun 版本要同时更新
+  `vendor/prebuilt/x86_64-pc-windows-msvc/SHA256SUMS`。
+- Windows 的隧道是用户态：宿主强杀 `wg-tool.exe` 时 gotatun 可能留在后台，`stop`
+  （生命周期收尾）会按 pidfile 再收一次。

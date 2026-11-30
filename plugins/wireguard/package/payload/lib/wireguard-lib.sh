@@ -13,6 +13,14 @@
 
 : "${HERE:?HERE must be set before sourcing wireguard-lib.sh}"
 
+WG_OS=$(uname -s 2>/dev/null || echo unknown)
+case "$WG_OS" in
+Darwin) WG_PLATFORM=darwin ;;
+Linux) WG_PLATFORM=linux ;;
+*) WG_PLATFORM=unknown ;;
+esac
+
+
 PLUGIN_ROOT=$(CDPATH= cd -- "${SVCD_PLUGIN_DIR:-$HERE/../../..}" && pwd)
 DATA="$PLUGIN_ROOT/data"
 SETTINGS="$DATA/settings"
@@ -27,12 +35,111 @@ WG_TOOL="$HERE/wg-tool"
 KO="$HERE/wireguard.ko"
 GOTATUN="$HERE/gotatun"
 GOTATUN_PID="$DATA/gotatun.pid"
+# macOS 的 utun 只认 utunN：gotatun 传 "utun" 让内核分配，真实名字写在这里，
+# 启动后回填 WG_IF。
+TUN_NAME_FILE="$DATA/utun.name"
 # 被监督进程（看守）的 pid：能力钩子是另一个进程，只能靠它知道看守还在不在。
 GUARDIAN_PID="$DATA/wireguardd.pid"
-WG_SOCK="/var/run/wireguard/$WG_IF.sock"
+# UAPI socket 的所在目录。macOS / Linux 都是 /var/run/wireguard（wireguard-go
+# 和 gotatun 的约定）；测试里可以用 WG_RUN_DIR 指到临时目录。
+WG_RUN_DIR=${WG_RUN_DIR:-/var/run/wireguard}
+WG_SOCK="$WG_RUN_DIR/$WG_IF.sock"
+
+# macOS：utun 的名字是内核分配的，上一次启动把它写在这里。每个新进程
+# （status / stop / 能力钩子）都要先读回来，否则会对着不存在的 wg0 说话。
+if [ "$WG_PLATFORM" = darwin ] && [ -s "$TUN_NAME_FILE" ]; then
+    _persisted_if=$(cat "$TUN_NAME_FILE" 2>/dev/null) || _persisted_if=
+    if [ -n "$_persisted_if" ]; then
+        WG_IF=$_persisted_if
+        WG_SOCK="$WG_RUN_DIR/$WG_IF.sock"
+    fi
+fi
 
 PATH=/etc/sr/bin:/kmodule/bin:/sbin:/usr/sbin:/bin:/usr/bin
 export PATH
+# macOS 的工具在 /sbin、/usr/sbin、/usr/bin 里都有；Homebrew 的 clang 之类不靠 PATH。
+[ -d /usr/local/bin ] && PATH="$PATH:/usr/local/bin"
+export PATH
+
+# ---- 平台层 --------------------------------------------------------------
+#
+# 网络层只有两套：Linux（ip / iptables / sysctl）和 macOS（ifconfig / route /
+# sysctl）。其余代码只调用这里的小函数，不再直接写 `ip`。Windows 是另一种
+# 入口（payload/bin/wg-tool.exe，Rust 实现），不走这些脚本。
+
+iface_exists() {   # $1=接口名
+    if [ "$WG_PLATFORM" = darwin ]; then
+        ifconfig "$1" >/dev/null 2>&1
+    else
+        ip link show "$1" >/dev/null 2>&1
+    fi
+}
+
+iface_is_up() {    # $1=接口名
+    if [ "$WG_PLATFORM" = darwin ]; then
+        ifconfig "$1" 2>/dev/null | grep -q 'flags=.*UP'
+    else
+        ip link show "$1" 2>/dev/null | grep -q 'UP'
+    fi
+}
+
+iface_set_mtu() {  # $1=接口名 $2=mtu
+    if [ "$WG_PLATFORM" = darwin ]; then
+        ifconfig "$1" mtu "$2"
+    else
+        ip link set "$1" mtu "$2"
+    fi
+}
+
+iface_addr_add() { # $1=接口名 $2=地址 $3=前缀
+    if [ "$WG_PLATFORM" = darwin ]; then
+        # utun 是点对点接口：本地/对端都给本机地址，网段路由由 route_add_net 补。
+        ifconfig "$1" inet "$2" "$2" netmask 255.255.255.255
+    else
+        ip addr add "$2/$3" dev "$1"
+    fi
+}
+
+iface_bring_up() {
+    if [ "$WG_PLATFORM" = darwin ]; then
+        ifconfig "$1" up
+    else
+        ip link set "$1" up
+    fi
+}
+
+iface_delete() {
+    # macOS 的 utun 归 gotatun 所有，进程退出接口就没了；只有 Linux 要显式删。
+    if [ "$WG_PLATFORM" != darwin ]; then
+        ip link set "$1" down 2>/dev/null || true
+        ip link del "$1" 2>/dev/null || true
+    fi
+}
+
+route_add_net() {  # $1=网段（CIDR），走隧道接口
+    [ "$WG_PLATFORM" = darwin ] || return 0 # Linux：ip addr add 自带网段路由
+    route -n add -net "$1" -interface "$WG_IF" 2>/dev/null || true
+}
+
+route_del_net() {
+    [ "$WG_PLATFORM" = darwin ] || return 0
+    route -n delete -net "$1" -interface "$WG_IF" 2>/dev/null || true
+}
+
+forward_on() {
+    if [ "$WG_PLATFORM" = darwin ]; then
+        sysctl -w net.inet.ip.forwarding=1 >/dev/null 2>&1 || true
+    else
+        echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
+    fi
+}
+
+tun_present() {
+    if [ "$WG_PLATFORM" = darwin ]; then
+        return 0 # macOS 的 utun 是内核自带的
+    fi
+    [ -e /dev/net/tun ]
+}
 
 log() { echo "wireguard: $*" >&2; }
 # 生命周期脚本里 fail 只写日志；在能力钩子（WIREGUARD_CAPABILITY=1）里同时写到
@@ -167,14 +274,21 @@ wg_impl() {
 # 路由口。默认路由读 /proc/net/route：厂商内核上 `ip route` 的 fib 遍历会
 # 直接 panic（见 wg-lan-fix.sh 的注释）。
 has_ipv4() {
-    ip -4 addr show "$1" 2>/dev/null | grep -q 'inet '
+    if [ "$WG_PLATFORM" = darwin ]; then
+        ifconfig "$1" 2>/dev/null | grep -q 'inet '
+    else
+        ip -4 addr show "$1" 2>/dev/null | grep -q 'inet '
+    fi
 }
 
 # 容器/虚拟化建的网桥不是 LAN；桌面 Linux 上 docker0 往往比真实网桥先起来。
 is_lan_bridge() {
     case "$1" in
-    docker* | virbr* | lxc* | veth* | tap* | tun*) return 1 ;;
+    docker* | virbr* | lxc* | veth* | tap* | tun* | utun*) return 1 ;;
     esac
+    if [ "$WG_PLATFORM" = darwin ]; then
+        return 1 # macOS 没有网桥，LAN 口就是默认路由那张网卡
+    fi
     [ -d "/sys/class/net/$1/bridge" ]
 }
 
@@ -183,6 +297,13 @@ resolve_lan_if() {
     '' | auto) ;;
     *) return 0 ;;
     esac
+    if [ "$WG_PLATFORM" = darwin ]; then
+        # macOS 上 "LAN" 就是默认路由那张网卡（en0 / en1）。它只用于展示和
+        # 转发判断，不写 pf 规则：对端能不能到 LAN 取决于 ip.forwarding。
+        _cand=$(route -n get default 2>/dev/null | awk '/interface:/{ print $2; exit }')
+        WG_LAN_IF=${_cand:-en0}
+        return 0
+    fi
     for _cand in br0 br-lan; do
         if has_ipv4 "$_cand"; then
             WG_LAN_IF=$_cand
@@ -217,11 +338,20 @@ gotatun_pid() {
     printf '%s' "$_pid"
 }
 
-# pid 复用保护：/proc/<pid>/exe 必须还是本插件那个 gotatun。
+# pid 复用保护：命令行里必须还是本插件那个 gotatun。
 is_our_gotatun() {
     [ -n "${1:-}" ] || return 1
     kill -0 "$1" 2>/dev/null || return 1
-    [ "$(readlink -f "/proc/$1/exe" 2>/dev/null)" = "$(readlink -f "$GOTATUN" 2>/dev/null)" ]
+    if [ -r "/proc/$1/cmdline" ]; then
+        grep -qF -- "$GOTATUN" "/proc/$1/cmdline" 2>/dev/null
+        return
+    fi
+    # macOS 没有 /proc：退回 ps。BSD 的 ps 也认 -o command= 这种写法。
+    _cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 0
+    case "$_cmd" in
+    *"$GOTATUN"*) return 0 ;;
+    esac
+    return 1
 }
 
 gotatun_alive() {
@@ -234,25 +364,42 @@ start_gotatun() {
         fail "包里没有 gotatun：这个包走用户态后端，但二进制不在"
         return 1
     }
-    if [ ! -e /dev/net/tun ] && command -v modprobe >/dev/null 2>&1; then
+    if ! tun_present && command -v modprobe >/dev/null 2>&1; then
         modprobe tun 2>/dev/null || true
     fi
-    if [ ! -e /dev/net/tun ]; then
+    if ! tun_present; then
         fail "没有 /dev/net/tun：内核缺 TUN 支持，gotatun 起不来"
         return 1
     fi
     gotatun_alive && return 0
-    mkdir -p "$DATA" /var/run/wireguard 2>/dev/null || true
+    mkdir -p "$DATA" "$WG_RUN_DIR" 2>/dev/null || true
     rm -f "$WG_SOCK" 2>/dev/null || true
     # stdout 是宿主的协议通道：gotatun 的日志一律改道 stderr，由宿主写进
     # <logs>/wireguard.log。--disable-drop-privileges 是旧平台脚本的用法，
     # 保留 root 才能设 fwmark / 改路由。
-    "$GOTATUN" --foreground --disable-drop-privileges --verbosity error \
-        "$WG_IF" 1>&2 &
-    _pid=$!
+    #
+    # macOS 的 utun 名字由内核分配，传 "utun" 并把结果写进 --tun-name-file；
+    # 拿到名字后 WG_IF / WG_SOCK 都得换成它，后面 wg / ifconfig / route 都用这个。
+    if [ "$WG_PLATFORM" = darwin ]; then
+        rm -f "$TUN_NAME_FILE"
+        "$GOTATUN" --foreground --disable-drop-privileges --verbosity error \
+            --tun-name-file "$TUN_NAME_FILE" utun 1>&2 &
+        _pid=$!
+    else
+        "$GOTATUN" --foreground --disable-drop-privileges --verbosity error \
+            "$WG_IF" 1>&2 &
+        _pid=$!
+    fi
     printf '%s\n' "$_pid" > "$GOTATUN_PID" 2>/dev/null || true
     _n=0
     while [ "$_n" -lt 10 ]; do
+        if [ "$WG_PLATFORM" = darwin ] && [ -s "$TUN_NAME_FILE" ]; then
+            _name=$(cat "$TUN_NAME_FILE" 2>/dev/null) || _name=
+            if [ -n "$_name" ]; then
+                WG_IF=$_name
+                WG_SOCK="$WG_RUN_DIR/$WG_IF.sock"
+            fi
+        fi
         [ -S "$WG_SOCK" ] && return 0
         kill -0 "$_pid" 2>/dev/null || break
         sleep 1
@@ -274,7 +421,7 @@ stop_gotatun() {
         done
         kill -KILL "$_pid" 2>/dev/null || true
     fi
-    rm -f "$GOTATUN_PID" "$WG_SOCK" 2>/dev/null || true
+    rm -f "$GOTATUN_PID" "$WG_SOCK" "$TUN_NAME_FILE" 2>/dev/null || true
     return 0
 }
 

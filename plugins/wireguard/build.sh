@@ -42,7 +42,8 @@ check_lf
 
 case "$PLATFORM" in
 x86_64-unknown-linux-musl | aarch64-unknown-linux-musl | \
-    armv7-unknown-linux-musleabihf | x86_64-unknown-linux-gnu) ;;
+    armv7-unknown-linux-musleabihf | x86_64-unknown-linux-gnu | \
+    aarch64-apple-darwin | x86_64-apple-darwin | x86_64-pc-windows-msvc) ;;
 *) die "不支持的平台 $PLATFORM" ;;
 esac
 
@@ -64,15 +65,43 @@ target_cc=${SVCD_CROSS_CC:-cc}
 
 build_wg() {
     need make "构建 wg"
-    need "$target_cc" "目标 C 工具链"
+
+    # macOS 没有静态 libc：wg 动态链，二进制跟着系统走。两个 darwin 目标里
+    # x86_64 常常是在 arm64 的 runner 上交叉编的，clang 要显式给 -arch。
+    case "$PLATFORM" in
+    aarch64-apple-darwin)
+        wg_platform=darwin
+        wg_cc=cc
+        wg_ldflags=
+        need "$wg_cc" "目标 C 工具链"
+        ;;
+    x86_64-apple-darwin)
+        wg_platform=darwin
+        if [ "$(uname -m)" = arm64 ]; then
+            wg_cc="clang -arch x86_64"
+            need clang "交叉到 x86_64 要用 clang"
+        else
+            wg_cc=cc
+            need "$wg_cc" "目标 C 工具链"
+        fi
+        wg_ldflags=
+        ;;
+    *)
+        wg_platform=linux
+        wg_cc=$target_cc
+        wg_ldflags=-static
+        need "$wg_cc" "目标 C 工具链"
+        ;;
+    esac
 
     build="$HERE/out/build/$PLATFORM/wireguard-tools"
     rm -rf "$build"
     mkdir -p "$(dirname "$build")"
     cp -R "$VENDOR/wireguard-tools" "$build"
     make -C "$build/src" clean >/dev/null 2>&1 || true
-    make -C "$build/src" CC="$target_cc" LDFLAGS=-static PLATFORM=linux >/dev/null ||
-        die "wg 编译失败（CC=$target_cc）"
+    # shellcheck disable=SC2086  # wg_ldflags / wg_cc 可能是空的或带空格（-arch x86_64）
+    make -C "$build/src" CC="$wg_cc" LDFLAGS=$wg_ldflags PLATFORM="$wg_platform" >/dev/null ||
+        die "wg 编译失败（CC=$wg_cc，platform=$wg_platform）"
     [ -x "$build/src/wg" ] || die "wg 编出来不在 $build/src/wg"
     cp -f "$build/src/wg" "$OUT/wg-tool"
     chmod 755 "$OUT/wg-tool"
@@ -81,15 +110,53 @@ build_wg() {
 build_gotatun() {
     need cargo "构建 gotatun"
     mkdir -p "$HERE/variants/universal/payload/bin"
-    # --locked：Cargo.lock 进仓库，不许解析出新版本；--target-dir 放到 out/ 里，
-    # vendor/ 保持原始源码。
-    cargo build --locked --release --bin gotatun --target "$PLATFORM" \
-        --manifest-path "$VENDOR/gotatun-0.9.2/Cargo.toml" \
-        --target-dir "$HERE/out/cargo" >/dev/null ||
-        die "gotatun 编译失败（target $PLATFORM，CC=$target_cc）"
-    cp -f "$HERE/out/cargo/$PLATFORM/release/gotatun" \
-        "$HERE/variants/universal/payload/bin/gotatun"
-    chmod 755 "$HERE/variants/universal/payload/bin/gotatun"
+    # macOS 的 x86_64 包通常在 arm64 的 runner 上交叉编；cc/ring 的 C 那一半
+    # 要显式给 -arch，否则会编成本机架构、链接期报 architecture mismatch。
+    if [ "$PLATFORM" = x86_64-apple-darwin ] && [ "$(uname -m)" = arm64 ]; then
+        CFLAGS_x86_64_apple_darwin="-arch x86_64"
+        export CFLAGS_x86_64_apple_darwin
+    fi
+    # AEAD 后端：Linux 用默认的 aws-lc-rs（已有构建缓存）；apple / Windows
+    # 换成纯 Rust 的 ring —— aws-lc 的 cmake 在跨架构 macOS 上会按宿主架构编，
+    # Windows 上还要 NASM 和 MSVC 的 cmake 配置。
+    case "$PLATFORM" in
+    *-apple-darwin | x86_64-pc-windows-msvc)
+        # --locked：Cargo.lock 进仓库，不许解析出新版本；--target-dir 放到 out/ 里，
+        # vendor/ 保持原始源码。
+        cargo build --locked --release -p gotatun-cli --bin gotatun \
+            --no-default-features --features ring --target "$PLATFORM" \
+            --manifest-path "$VENDOR/gotatun-0.9.2/Cargo.toml" \
+            --target-dir "$HERE/out/cargo" >/dev/null ||
+            die "gotatun 编译失败（target $PLATFORM）"
+        ;;
+    *)
+        cargo build --locked --release --bin gotatun --target "$PLATFORM" \
+            --manifest-path "$VENDOR/gotatun-0.9.2/Cargo.toml" \
+            --target-dir "$HERE/out/cargo" >/dev/null ||
+            die "gotatun 编译失败（target $PLATFORM，CC=$target_cc）"
+        ;;
+    esac
+    case "$PLATFORM" in
+    *-windows-*) gotatun_name=gotatun.exe ;;
+    *) gotatun_name=gotatun ;;
+    esac
+    cp -f "$HERE/out/cargo/$PLATFORM/release/$gotatun_name" \
+        "$HERE/variants/universal/payload/bin/$gotatun_name"
+    chmod 755 "$HERE/variants/universal/payload/bin/$gotatun_name"
+}
+
+# Windows 的插件本体：settings/peer/密钥/UAPI/netsh/看守全在 win/ 这个 crate 里。
+# 产物按 build.json 的 artifact 名落到 out/<platform>/wg-tool.exe，打包器会把它
+# 拷进 payload/bin/。
+build_plugin_exe() {
+    need cargo "构建 Windows 插件"
+    [ -f "$HERE/win/Cargo.toml" ] || die "缺少 win/Cargo.toml"
+    cargo build --locked --release --target "$PLATFORM" \
+        --manifest-path "$HERE/win/Cargo.toml" \
+        --target-dir "$HERE/out/cargo" ||
+        die "Windows 插件编译失败（target $PLATFORM）"
+    cp -f "$HERE/out/cargo/$PLATFORM/release/wireguard.exe" "$OUT/wg-tool.exe"
+    chmod 755 "$OUT/wg-tool.exe"
 }
 
 mkdir -p "$OUT"
@@ -101,16 +168,29 @@ mkdir -p "$OUT"
 # 旧布局把这两份后端文件直接写在共用的 package/payload/bin/ 下（构建产物，不进
 # 仓库）。本地树上如果还留着，会被打进每个包——清掉。
 rm -f "$HERE/package/payload/bin/wireguard.ko" "$HERE/package/payload/bin/gotatun"
+# 上一个平台在同一棵树里编出来的后端也要清：Windows 的是 gotatun.exe，Linux
+# 的是 gotatun，留着就会被打进别的平台的包。
+rm -f "$HERE/variants/universal/payload/bin/gotatun" "$HERE/variants/universal/payload/bin/gotatun.exe"
 
-build_wg
-
-if [ "$BACKEND" = kernel ]; then
-    KO="$HERE/variants/sr6110/payload/bin/wireguard.ko"
-    [ -f "$KO" ] || die "缺少设备专属的内核模块 $KO"
-    if [ -f "$HERE/variants/sr6110/SHA256SUMS" ] && command -v sha256sum >/dev/null 2>&1; then
-        ( cd "$HERE/variants/sr6110" && sha256sum -c --quiet SHA256SUMS ) ||
-            die "wireguard.ko 校验失败（$KO）"
-    fi
-else
+case "$PLATFORM" in
+x86_64-pc-windows-msvc)
+    # Windows 没有 wg 工具（wireguard-tools 的 Windows 目标要 llvm-mingw 和
+    # wincompat 那一套），生命周期入口、UAPI 客户端、密钥全在 win/ 这个 Rust
+    # 程序里：它编出来的 wg-tool.exe 同时是 exec、lifecycle 和能力钩子。
     build_gotatun
-fi
+    build_plugin_exe
+    ;;
+*)
+    build_wg
+    if [ "$BACKEND" = kernel ]; then
+        KO="$HERE/variants/sr6110/payload/bin/wireguard.ko"
+        [ -f "$KO" ] || die "缺少设备专属的内核模块 $KO"
+        if [ -f "$HERE/variants/sr6110/SHA256SUMS" ] && command -v sha256sum >/dev/null 2>&1; then
+            ( cd "$HERE/variants/sr6110" && sha256sum -c --quiet SHA256SUMS ) ||
+                die "wireguard.ko 校验失败（$KO）"
+        fi
+    else
+        build_gotatun
+    fi
+    ;;
+esac
