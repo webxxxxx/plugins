@@ -95,6 +95,10 @@ raw 排第一：它给的就是分支当前内容，没有配额。2、3 是两�
 
 下载完成后仍由宿主验签，第三方镜像无法绕过签名。
 
+### 宿主 install job 的下载
+
+宿主 `/api/v1/installs` 不通过浏览器取字节：它调用 `download({kind:"plugin", name, version, platform, device})`，插件把包直接写到 `$SVCD_TEMP_DIR/incoming/<包名>`，返回 `{job, path}`；`download_status` 返回同一 job 的进度与 path，`download_cancel` 取消并删除目标文件。宿主拿到 path 后自己验签/平台/空间并用 `plugin.install` 安装，完成后调 `download_cancel` 清掉 store 的任务槽。旧的 `install`/`install_status`/`package_blob` 仍给商店页使用；商店页切到宿主 job 后删除。
+
 ### 命令行批量下载
 
 同一个二进制也能把 `docs/plugins.md` 里的包全部拉到 `dist/`，供本地安装或归档：

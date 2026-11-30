@@ -153,15 +153,37 @@
     },
     {
       "name": "download",
-      "desc": "把资源下载到 host temp：kind=core 按精确 asset 文件名下载 svcd 发布资产，返回一个 blob",
+      "desc": "把资源下载到 host temp：kind=core 下载 svcd 发布资产并返回 blob；kind=plugin 启动插件包下载 job，返回 {job,path}",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["core"] },
+          "kind": { "type": "string", "enum": ["core", "plugin"] },
           "repo": { "type": "string", "default": "webxxxxx/plugin-manager" },
-          "asset": { "type": "string" }
+          "asset": { "type": "string" },
+          "name": { "type": "string" },
+          "version": { "type": "string" },
+          "platform": { "type": "string" },
+          "device": { "type": "string" }
         },
-        "required": ["kind", "asset"],
+        "required": ["kind"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "download_status",
+      "desc": "查询 kind=plugin 的下载 job（含 path）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "download_cancel",
+      "desc": "取消 kind=plugin 的下载 job，删除 host temp 目标文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       }
     }
