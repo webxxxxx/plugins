@@ -209,6 +209,60 @@ check('a new job hides the reopen button', next.nodes.jobReopen.classList.hidden
 check('the publisher key id is not rendered', !/publisher\.keyId/.test(body) && !body.includes("' · key '"));
 check('the signing-key note is gone', !body.includes('发布者由包的签名 key 决定'));
 
+// -- the space refusal dialog ----------------------------------------------
+
+const spaceStart = body.indexOf('function spaceRecovery(');
+const spaceEnd = body.indexOf('async function hostSpaceRefusal(');
+if (spaceStart < 0 || spaceEnd < 0) throw new Error('page markers moved: space dialog');
+const spaceRecovery = new Function(body.slice(spaceStart, spaceEnd) + '\nreturn spaceRecovery;')();
+
+const roomy = spaceRecovery({
+  id: 'demo', need: 10, installed: 4, root: '/data/plugins',
+  roots: [{ root: '/data/plugins', free: 6 }, { root: '/mnt/sd', free: 999 }],
+});
+check('only the root the host checked supplies free bytes', roomy.free === 6);
+check('an uninstall is offered when it covers the shortfall', roomy.canUninstall);
+
+const tight = spaceRecovery({
+  id: 'demo', need: 10, installed: 4, root: '/data/plugins',
+  roots: [{ root: '/data/plugins', free: 5 }],
+});
+check('a shortfall bigger than the old copy does not offer an uninstall', !tight.canUninstall);
+
+const fresh = spaceRecovery({ id: 'demo', need: 10, installed: 0, root: null, roots: [] });
+check('a refusal with no root and no old copy cannot uninstall', fresh.free === null && !fresh.canUninstall);
+
+const unmeasured = spaceRecovery({
+  id: 'demo', need: 10, installed: 4, root: '/mnt/sd',
+  roots: [{ root: '/mnt/sd', free: null }],
+});
+check('an unmeasured root is not treated as zero bytes', unmeasured.free === null && !unmeasured.canUninstall);
+
+const spaceSource = body.slice(spaceStart, body.indexOf('// The progress dialog can be collapsed'));
+check('the space dialog reuses the modal card', spaceSource.includes("card.className = 'modal-card space-card'"));
+check('the space dialog uses the shared action row', spaceSource.includes("actions.className = 'modal-actions'"));
+check('the space dialog has a warning badge', spaceSource.includes("icon.className = 'space-icon'"));
+check(
+  'the space dialog shows the numbers as stat tiles',
+  spaceSource.includes("stats.className = 'space-stats'") &&
+    spaceSource.includes("stat('需要'") &&
+    spaceSource.includes("stat('当前可用'"),
+);
+check(
+  'the space dialog no longer builds a table panel',
+  !spaceSource.includes("className = 'panel'") && !spaceSource.includes("className = 'row'"),
+);
+check(
+  'Escape closes the space dialog before the detail',
+  spaceSource.includes("event.key === 'Escape'") && spaceSource.includes('stopPropagation()'),
+);
+check('the space dialog returns focus to the install action', spaceSource.includes('previous.focus()'));
+
+const spaceCardRule = css.match(/\.space-card\s*\{([^}]*)\}/);
+check('the space card is a narrow modal', /width:\s*min\(480px,\s*100%\)/.test(spaceCardRule ? spaceCardRule[1] : ''));
+const spaceStatRule = css.match(/\.space-stat\s*\{([^}]*)\}/);
+check('the stat tiles use the page background', /background:\s*var\(--bg\)/.test(spaceStatRule ? spaceStatRule[1] : ''));
+
 if (failures > 0) {
   console.log(failures + ' check(s) failed');
   process.exit(1);

@@ -211,6 +211,20 @@
   .modal-title { font-weight: 650; font-size: 15px; }
   .modal-text { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 8px 0 0; overflow-wrap: anywhere; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  /* The 507 dialog: the same card as the detail, with a warning badge and the
+     numbers the operator needs (need / installed / free) as equal tiles. */
+  .space-card { width: min(480px, 100%); }
+  .space-head { display: flex; gap: 12px; align-items: flex-start; }
+  .space-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); }
+  .space-icon svg { display: block; width: 19px; height: 19px; }
+  .space-copy { min-width: 0; }
+  .space-copy .modal-title { font-size: 16px; }
+  .space-copy .modal-text { margin-top: 5px; }
+  .space-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+  .space-stat { flex: 1 1 110px; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+  .space-stat dt { color: var(--muted); font-size: 11.5px; }
+  .space-stat dd { margin: 2px 0 0; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .space-card .modal-actions button { min-width: 84px; }
   /* A row now carries the plugin's own icon and one-line summary; the install
      facts stay in their own columns. */
   .plugin-head { display: flex; gap: 10px; align-items: center; min-width: 0; }
@@ -1393,7 +1407,49 @@
     } catch (_) {}
   }
 
+  // What a space refusal leaves to do, as a value: the numbers come from the
+  // host's error payload, never from its sentence. Only the root the host
+  // checked counts, and freeing the old copy has to cover the whole shortfall,
+  // so offering an uninstall is never a dead end.
+  function spaceRecovery(data) {
+    const need = Number((data && data.need) || 0);
+    const installed = Number((data && data.installed) || 0);
+    const id = (data && data.id) || '';
+    const checked = (data && data.root) || '';
+    let free = null;
+    ((data && data.roots) || []).forEach((row) => {
+      if (!row || typeof row.free !== 'number') return;
+      if (checked !== '' && row.root !== checked) return;
+      free = free === null ? row.free : Math.max(free, row.free);
+    });
+    return {
+      id: id,
+      need: need,
+      installed: installed,
+      free: free,
+      canUninstall: id !== '' && installed > 0 && free !== null && free + installed >= need,
+    };
+  }
+
+  // The dialog says what the operator can do, in the order recovery actually
+  // works: uninstall first when that alone is enough, otherwise free space by
+  // hand.
+  function spaceText(plan, isSelf) {
+    if (isSelf) return '升级插件商店需要更多空间；请先清理出足够空间，再回来升级。';
+    if (plan.canUninstall) {
+      return '旧版还占着空间。卸载旧版后会自动继续安装，配置和数据会保留。';
+    }
+    if (plan.installed > 0) {
+      return '旧版还占着空间，但即使卸载也不够；请先腾出更多空间，再回来安装。';
+    }
+    return '可用空间不够；请先腾出空间，再回来安装。';
+  }
+
+  let spaceDialogOpen = false;
+
   async function hostSpaceRefusal(response, entry) {
+    if (spaceDialogOpen) return;
+    spaceDialogOpen = true;
     let refusal = { message: '空间不足', data: null };
     try {
       const body = await response.json();
@@ -1402,51 +1458,75 @@
         refusal.data = body.error.data || null;
       }
     } catch (_) {}
-    const data = refusal.data || {};
-    const need = Number(data.need || 0);
-    const installed = Number(data.installed || 0);
-    const id = data.id || '';
+    const plan = spaceRecovery(refusal.data);
     const isSelf = Boolean(state.selfId) && entry.name === state.selfId;
+    const previous = document.activeElement;
+
     const modal = document.createElement('div');
-    modal.className = 'modal';
-    const panel = document.createElement('div');
-    panel.className = 'panel';
-    panel.style.width = '520px';
-    panel.style.maxWidth = '92vw';
-    const title = document.createElement('h1');
+    modal.className = 'modal space-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'spacetitle');
+    modal.setAttribute('aria-describedby', 'spacetext');
+
+    const card = document.createElement('div');
+    card.className = 'modal-card space-card';
+
+    const head = document.createElement('div');
+    head.className = 'space-head';
+    const icon = document.createElement('span');
+    icon.className = 'space-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>';
+    const copy = document.createElement('div');
+    copy.className = 'space-copy';
+    const title = document.createElement('h2');
+    title.className = 'modal-title';
+    title.id = 'spacetitle';
     title.textContent = '空间不足';
-    title.style.fontSize = '16px';
-    title.style.margin = '0 0 6px';
-    panel.appendChild(title);
     const hint = document.createElement('p');
-    hint.className = 'muted';
-    hint.style.margin = '0 0 12px';
-    let text = '这个包装不下：需要 ' + fmtBytes(need) + '。';
-    if (isSelf) {
-      text = '升级插件商店需要先腾出空间：需要 ' + fmtBytes(need) + '，当前空闲不足。';
-    } else if (installed > 0) {
-      text += '已安装的 ' + id + ' 占 ' + fmtBytes(installed) + '，卸载旧版后再安装。';
-    } else {
-      text += '请先腾出空间。';
-    }
-    hint.textContent = text;
-    panel.appendChild(hint);
+    hint.className = 'modal-text';
+    hint.id = 'spacetext';
+    hint.textContent = spaceText(plan, isSelf);
+    copy.appendChild(title);
+    copy.appendChild(hint);
+    head.appendChild(icon);
+    head.appendChild(copy);
+    card.appendChild(head);
+
+    const stats = document.createElement('dl');
+    stats.className = 'space-stats';
+    const stat = (label, value) => {
+      const item = document.createElement('div');
+      item.className = 'space-stat';
+      const name = document.createElement('dt');
+      name.textContent = label;
+      const amount = document.createElement('dd');
+      amount.textContent = value;
+      item.appendChild(name);
+      item.appendChild(amount);
+      stats.appendChild(item);
+    };
+    stat('需要', fmtBytes(plan.need));
+    if (plan.installed > 0) stat('已安装', fmtBytes(plan.installed));
+    if (plan.free !== null) stat('当前可用', fmtBytes(plan.free));
+    card.appendChild(stats);
+
     const actions = document.createElement('div');
-    actions.className = 'row';
-    actions.style.justifyContent = 'flex-end';
-    actions.style.gap = '8px';
+    actions.className = 'modal-actions';
     const cancel = document.createElement('button');
-    cancel.className = 'ghost';
+    cancel.type = 'button';
     cancel.textContent = '取消';
-    cancel.onclick = () => modal.remove();
     actions.appendChild(cancel);
-    if (id && installed > 0 && !isSelf) {
+    if (plan.canUninstall && !isSelf) {
       const uninstall = document.createElement('button');
+      uninstall.type = 'button';
+      uninstall.className = 'primary';
       uninstall.textContent = '卸载旧版并安装';
       uninstall.onclick = async () => {
-        modal.remove();
+        close();
         try {
-          const removed = await fetch('/api/v1/plugins/' + encodeURIComponent(id), {
+          const removed = await fetch('/api/v1/plugins/' + encodeURIComponent(plan.id), {
             method: 'DELETE',
             credentials: 'same-origin',
             headers: { 'X-Svcd-Csrf': '1' },
@@ -1459,10 +1539,42 @@
       };
       actions.appendChild(uninstall);
     }
-    panel.appendChild(actions);
-    modal.onclick = (event) => { if (event.target === modal) modal.remove(); };
-    modal.appendChild(panel);
+    card.appendChild(actions);
+
+    const close = () => {
+      if (!modal.isConnected) return;
+      modal.remove();
+      document.removeEventListener('keydown', onKey, true);
+      spaceDialogOpen = false;
+      if (previous && typeof previous.focus === 'function') previous.focus();
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const buttons = Array.from(card.querySelectorAll('button'));
+      if (buttons.length === 0) return;
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    modal.onclick = (event) => { if (event.target === modal) close(); };
+    cancel.onclick = close;
+    modal.appendChild(card);
     document.body.appendChild(modal);
+    document.addEventListener('keydown', onKey, true);
+    cancel.focus();
   }
 
   // The progress dialog can be collapsed; this fixed button is the way back to
