@@ -102,12 +102,6 @@ jobs:
           "$py" tools/check-vendor.py
           ( cd tools/ci && "$py" -m unittest -q test_matrix )
 
-      # The plugin-store page's space pre-check lives in the page source; this
-      # extracts the real function and runs it with a stubbed host, so the
-      # "can this upgrade fit" decision is covered without a browser.
-      - name: plugin-store page checks
-        run: node plugins/plugin-store/tests/disk-plan.mjs
-
       # 一个安装槽两个包（通用包 / 设备专属包）在商店里是一行两个变体；这一条钉住
       # 「默认选哪个变体」的顺序：已装 > 操作员的选择 > 本机设备 > 通用。
       - name: plugin-store 变体选择

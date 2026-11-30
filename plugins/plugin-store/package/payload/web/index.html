@@ -206,18 +206,11 @@
   .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
   /* The detail stays open under these dialogs when the page is the console's
      window (there is no list to fall back to), so they sit one layer above it. */
-  #jobmodal, #modal, #rootmodal { z-index: 60; }
+  #jobmodal { z-index: 60; }
   .modal-card { width: min(460px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; box-shadow: 0 18px 48px rgba(0, 0, 0, .35); }
   .modal-title { font-weight: 650; font-size: 15px; }
   .modal-text { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 8px 0 0; overflow-wrap: anywhere; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-  .roots { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-  .root { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
-  .root.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .root.off { cursor: not-allowed; opacity: .55; }
-  .root input { margin: 3px 0 0; }
-  .root-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }
-  .root-meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
   /* A row now carries the plugin's own icon and one-line summary; the install
      facts stay in their own columns. */
   .plugin-head { display: flex; gap: 10px; align-items: center; min-width: 0; }
@@ -437,30 +430,6 @@
     <span id="jobreopenlabel">安装进度</span>
   </button>
 
-  <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modaltitle">
-    <div class="modal-card">
-      <div class="modal-title" id="modaltitle">空间不够，需要先卸载旧版再安装</div>
-      <p class="modal-text" id="modaltext"></p>
-      <div class="modal-actions">
-        <button id="modalcancel" class="small">取消</button>
-        <button id="modalexport" class="small">导出</button>
-        <button id="modaluninstall" class="small danger">卸载并安装</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="rootmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="roottitle">
-    <div class="modal-card">
-      <div class="modal-title" id="roottitle">选择安装位置</div>
-      <p class="modal-text">这个包可以装在下面任意一个插件根；宿主默认会选装得下的最小那个，已经装过的插件留在原来的根。</p>
-      <div id="rootlist" class="roots" role="radiogroup" aria-label="插件根"></div>
-      <div class="modal-actions">
-        <button id="rootcancel" class="small">取消</button>
-        <button id="rootconfirm" class="small">安装到选中的根</button>
-      </div>
-    </div>
-  </div>
-
   <div id="detailmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="detailtitle">
     <div class="modal-card detail-card">
       <div class="detail-head">
@@ -515,15 +484,6 @@
   const jobClose = $('jobclose');
   const jobReopen = $('jobreopen');
   const jobReopenLabel = $('jobreopenlabel');
-  const modal = $('modal');
-  const modalText = $('modaltext');
-  const modalCancel = $('modalcancel');
-  const modalExport = $('modalexport');
-  const modalUninstall = $('modaluninstall');
-  const rootModal = $('rootmodal');
-  const rootList = $('rootlist');
-  const rootCancel = $('rootcancel');
-  const rootConfirm = $('rootconfirm');
   const detailModal = $('detailmodal');
   const detailScroll = $('detailscroll');
   const detailIcon = $('detailicon');
@@ -572,7 +532,7 @@
     error: '失败',
   };
 
-  const state = { page: 1, query: '', filter: 'all', data: null, job: null, installed: new Map(), loading: false, pending: false, handoffJob: null, selfId: null };
+  const state = { page: 1, query: '', filter: 'all', data: null, job: null, installed: new Map(), loading: false, pending: false, selfId: null };
   // The variant (device id, '' for the portable build) the operator picked for
   // a row, per plugin. The installed variant wins over this once the host
   // reports one; this only remembers a deliberate switch.
@@ -587,12 +547,7 @@
   // Where each plugin is installed (`installDir` on its service row). The
   // pre-flight needs this plugin's own directory: that is where the download
   // lands, so that is the volume the package has to fit on first.
-  let installedDirs = new Map();
-  // The root an install run already picked, so the shelf pre-check and the
-  // handoff after the download do not ask the operator twice (#299).
-  const rootChoice = new Map();
   let searchTimer = null;
-  let pollTimer = null;
   let hideJobFor = null;
   // Notices are transient status lines, not a permanent transcript: one that
   // stays on screen hides the next one and stops meaning "just happened".
@@ -699,19 +654,16 @@
         if (!response.ok) return null;
         const body = await response.json();
         const installed = new Map();
-        const dirs = new Map();
         const devices = new Map();
         for (const service of body.services || []) {
           if (!service || service.kind !== 'plugin' || !service.id) continue;
           installed.set(service.id, service.version || '');
-          if (service.installDir) dirs.set(service.id, service.installDir);
           // `devices` is the installed package's `compat.devices` (#350): the
           // one thing that tells a portable build from a device-restricted one.
           if (Array.isArray(service.devices) && service.devices.length) {
             devices.set(service.id, service.devices[0]);
           }
         }
-        installedDirs = dirs;
         installedDevices = devices;
         installedFetchedAt = Date.now();
         return installed;
@@ -1359,7 +1311,7 @@
       updateJob(hostJobState(result.job));
       startHostPoll(result.job.job);
       render();
-      if (isSelf) showNotice('正在下载插件商店 ' + entry.version + '，完成后会自动重启并刷新页面', 'warn');
+      if (isSelf) showNotice('正在下载插件商店 ' + entry.version + '；安装完成后请重新打开商店页', 'warn');
     } catch (error) {
       showNotice('安装失败：' + (error.message || error), 'bad');
     }
@@ -1398,6 +1350,10 @@
         stopHostPoll();
         if (job.ok) {
           showNotice('已安装 ' + job.name + ' ' + job.version, 'ok');
+          if (job.name === state.selfId) {
+            if (!finishInstall()) showNotice('插件商店已升级；请重新打开商店页', 'ok');
+            return;
+          }
           if (!finishInstall()) load({ refreshInstalled: true });
         } else {
           showNotice('安装失败：' + (job.message || ''), 'bad');
@@ -1564,41 +1520,6 @@
     syncJobReopen();
   }
 
-  function startPolling() {
-    if (pollTimer) return;
-    pollTimer = setInterval(async () => {
-      try {
-        const result = await call('install_status', {});
-        if (!result.job) {
-          // The job was deleted (or the plugin restarted): nothing to report.
-          stopPolling();
-          updateJob(null);
-          await load({ quiet: true });
-          return;
-        }
-        updateJob(result.job);
-        if (result.job.done) {
-          stopPolling();
-          await load({ quiet: true });
-          showNotice(result.job.ok ? '安装完成：' + result.job.name : '安装未完成：' + (result.job.message || '未知错误'), result.job.ok ? 'ok' : 'bad');
-        } else if (result.job.phase === 'ready') {
-          stopPolling();
-          await maybeHandoff(result.job);
-        }
-      } catch (error) {
-        stopPolling();
-        showNotice('查询安装进度失败：' + (error.message || error), 'bad');
-      }
-    }, 700);
-  }
-
-  function stopPolling() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
   async function responseError(response) {
     const text = await response.text().catch(() => '');
     try {
@@ -1607,533 +1528,6 @@
     } catch (_) {}
     if (response.status === 401) return '需要先在 svcd 管理页登录';
     return text || ('HTTP ' + response.status);
-  }
-
-  // The pre-flight an install runs twice: before the download starts (so a
-  // package that cannot land costs nothing) and again right before the POST
-  // (the only moment the free space is real). Space first, then the place:
-  // `spacePlan` is the room decision, `placePlan` the root decision (#299).
-  async function diskPlan(id, size) {
-    const plan = await spacePlan(id, size);
-    if (!plan.proceed || plan.cancelled || plan.uninstall) return plan;
-    return await placePlan(plan, id, size);
-  }
-
-  // An upgrade keeps the old copy for rollback, but that copy is already
-  // counted as used: the new copy only needs `free >= size`. When even that
-  // fails, uninstalling the old copy is the only way; `free + installed >= size`
-  // is the point at which that dialog is worth asking. `plugin.bytes` is what
-  // the installed copy occupies, `freeBytes` what the root's volume has.
-  async function spacePlan(id, size) {
-    if (!size) return { proceed: true };
-    let facts;
-    try {
-      const response = await fetch('/api/v1/disk?id=' + encodeURIComponent(id), { credentials: 'same-origin' });
-      // An older host has no such route: proceed and let the install answer.
-      if (!response.ok) return { proceed: true };
-      facts = await response.json();
-    } catch (_) {
-      return { proceed: true };
-    }
-    const roots = Array.isArray(facts && facts.roots) ? facts.roots : [];
-    if (roots.length === 0) return { proceed: true };
-    const freeOf = (row) => Number((row && row.freeBytes) || 0);
-    const holder = roots.find((row) => row.plugin && row.plugin.id === id);
-    // Carried back so the root picker reuses these rows instead of asking the
-    // host a second time.
-    const fit = { proceed: true, disk: facts, roots };
-
-    if (!holder) {
-      // A fresh install may land on any root: the host fills the smallest one
-      // that fits, so one fitting root is enough.
-      if (roots.some((row) => freeOf(row) >= size)) {
-        requireTransferRoom(facts, size, null, false);
-        return fit;
-      }
-      const best = roots.reduce((a, b) => (freeOf(b) > freeOf(a) ? b : a), roots[0]);
-      throw new Error(
-        '空间不够：安装需要 ' + fmtBytes(size) + '，最大的插件根 ' + best.root + ' 只有 ' + fmtBytes(freeOf(best)),
-      );
-    }
-
-    // An upgrade stays on the root the plugin lives on. The old copy is already
-    // part of the used bytes, so the new copy only needs `free >= size`; the
-    // host moves the old version aside while the staged copy is committed.
-    // Below that, uninstalling frees `installed`, and the question becomes
-    // whether the new copy fits after that (#19).
-    const free = freeOf(holder);
-    if (!free) {
-      requireTransferRoom(facts, size, holder, false);
-      return fit;
-    }
-    const installed = Number(holder.plugin.bytes || 0);
-    if (free >= size) {
-      requireTransferRoom(facts, size, holder, false);
-      return fit;
-    }
-    if (free + installed >= size) {
-      // "Uninstall and install" removes the old copy before the download
-      // (`startInstall`), so the volume its bytes sit on gets them back for the
-      // transfer. The copy into temp still happens before the POST.
-      requireTransferRoom(facts, size, holder, id);
-      return askToUninstall(id, size, free, installed);
-    }
-    throw new Error(
-      '空间不够：安装需要 ' + fmtBytes(size) + '，卸载旧版也只能空出 ' + fmtBytes(installed) +
-      '，' + holder.root + ' 现在只有 ' + fmtBytes(free),
-    );
-  }
-
-  // The two volumes the target-root decision above never looks at. The bytes
-  // are downloaded into this plugin's own root and only then handed to the
-  // host, so a pre-flight that watches just the target root says "go" and the
-  // download dies on a full volume; and a hand-off whose two directories sit on
-  // different filesystems copies the whole package a second time (`hand_off` in
-  // main.rs renames only within one volume). Both need one package of room.
-  //
-  // `volume` / `tempVolume` are the host's volume ids (#314); without them only
-  // the download is checked, which is the behaviour before that host change.
-  function requireTransferRoom(facts, size, holder, uninstall) {
-    const roots = Array.isArray(facts && facts.roots) ? facts.roots : [];
-    const ownDir = state.selfId && installedDirs.get(state.selfId);
-    if (!roots.length || !size || !ownDir) return;
-    const own = ownRoot(roots, ownDir);
-    if (!own || !own.freeBytes) return;
-    const held = holder && holder.plugin ? Number(holder.plugin.bytes || 0) : 0;
-    // Bytes an uninstall frees belong to one volume, and only count when the
-    // uninstall runs before the transfer that needs them.
-    const freed = (volume) => {
-      if (!uninstall || !held) return 0;
-      if (own.volume && holder.volume) return holder.volume === volume ? held : 0;
-      // No volume ids (older host): the single-root layout is the only one
-      // where the target and the download share a volume.
-      return holder.root === own.root ? held : 0;
-    };
-    const room = own.freeBytes + freed(own.volume);
-    if (room < size) {
-      throw new Error(
-        '空间不够：安装需要 ' + fmtBytes(size) + '，下载目录所在的 ' + own.root +
-        ' 只有 ' + fmtBytes(room) + '，包要先下载到这里再交给宿主',
-      );
-    }
-    // One volume means the hand-off moves the bytes; another volume means a
-    // second copy, so the temp volume needs the package too.
-    const temp = facts.tempVolume;
-    if (!own.volume || !temp || temp === own.volume) return;
-    const tempFree = Number(facts.tempFreeBytes);
-    if (!Number.isFinite(tempFree)) return;
-    const tempRoom = tempFree + freed(temp);
-    if (tempRoom < size) {
-      throw new Error(
-        '空间不够：安装需要 ' + fmtBytes(size) + '，临时目录所在的卷只有 ' + fmtBytes(tempRoom) +
-        '，包要先复制到那里再交给宿主',
-      );
-    }
-  }
-
-  // The configured root that holds `dir`, most specific first — the same rule
-  // the host uses when it decides where a plugin lives.
-  function ownRoot(roots, dir) {
-    let best = null;
-    for (const row of roots) {
-      const root = String(row.root || '').replace(/[\\/]+$/, '');
-      if (!root) continue;
-      if (dir === root || dir.startsWith(root + '/') || dir.startsWith(root + '\\')) {
-        if (!best || root.length > String(best.root).length) best = row;
-      }
-    }
-    return best;
-  }
-
-  // The root is the operator's when the host says so (#299). Off, a single
-  // root, or an older host without the flag: the host picks, and the request
-  // carries no `root`. An install that first uninstalls the old copy skips the
-  // picker too — the rows below would still show a plugin that is gone.
-  async function placePlan(plan, id, size) {
-    const disk = plan.disk || {};
-    const roots = Array.isArray(plan.roots) ? plan.roots : [];
-    if (!disk.manualInstallRoot || roots.length < 2) return { proceed: true };
-    const remembered = rootChoice.get(id);
-    if (remembered) return { proceed: true, root: remembered };
-    const answer = await askForRoot(id, roots, size);
-    if (answer.cancelled) return { proceed: false, cancelled: true };
-    rootChoice.set(id, answer.root);
-    return { proceed: true, root: answer.root };
-  }
-
-  // One row per root, decided the way the host would: an installed plugin
-  // stays on its recorded root (asking for another one is a conflict, so it is
-  // shown but not offered), a root that cannot hold the package is shown with
-  // the reason, and an unmeasured root is unknown rather than empty.
-  function rootRows(roots, holderId, size) {
-    const holder = roots.find((row) => row.plugin && row.plugin.id === holderId);
-    const rows = roots.map((row) => {
-      let reason = '';
-      if (holder && row.root !== holder.root) reason = '插件已装在 ' + holder.root + '，换根要先卸载';
-      else if (typeof row.freeBytes !== 'number') reason = '卷没挂上，量不到空间';
-      else if (row.freeBytes < size) reason = '放不下这个包';
-      return { root: row.root, row, reason };
-    });
-    const usable = rows.filter((item) => !item.reason)
-      .sort((a, b) => a.row.freeBytes - b.row.freeBytes);
-    return { rows, chosen: usable.length ? usable[0].root : null };
-  }
-
-  // The dialog copy is the operator's: cancel, export a backup, or uninstall
-  // the old version first. Export streams from the host, so it costs the device
-  // no extra disk; the browser saves it wherever the operator wants.
-  function askToUninstall(id, size, free, installed) {
-    modalText.textContent = '升级时旧版还在，新版 ' + fmtBytes(size) + ' 放不进来：现在空闲 ' +
-      fmtBytes(free) + '，旧版还占 ' + fmtBytes(installed) + '，卸载旧版后可用空间约 ' +
-      fmtBytes(free + installed) + '，再安装新版；建议先导出备份，如果升级失败，重新上传安装。';
-    modal.classList.remove('hidden');
-    return new Promise((resolve) => {
-      const close = (answer) => {
-        modal.classList.add('hidden');
-        modalCancel.onclick = null;
-        modalExport.onclick = null;
-        modalUninstall.onclick = null;
-        resolve(answer);
-      };
-      modalCancel.onclick = () => close({ proceed: false, cancelled: true });
-      modalUninstall.onclick = () => close({ proceed: true, uninstall: id });
-      modalExport.onclick = async () => {
-        try {
-          await downloadSpk(id);
-          showNotice('已导出 ' + id + '.spk；现在可以点「卸载并安装」', 'ok');
-        } catch (error) {
-          showNotice('导出失败：' + (error && error.message ? error.message : error), 'bad');
-        }
-      };
-    });
-  }
-
-  function describeRoot(row, reason) {
-    const parts = [typeof row.freeBytes === 'number' ? '空闲 ' + fmtBytes(row.freeBytes) : '空闲未知'];
-    parts.push('已装 ' + Number(row.plugins || 0) + ' 个插件');
-    if (reason) parts.push(reason);
-    return parts.join(' · ');
-  }
-
-  // The picker (#299). The pre-selected row is the one the host would have
-  // taken, so pressing install without choosing keeps the old behaviour.
-  function askForRoot(holderId, roots, size) {
-    const { rows: candidates, chosen } = rootRows(roots, holderId, size);
-    let picked = chosen;
-    rootList.textContent = '';
-    const items = candidates.map((candidate) => {
-      const row = document.createElement('label');
-      row.className = 'root' + (candidate.reason ? ' off' : '');
-      const radio = document.createElement('input');
-      radio.type = 'radio';
-      radio.name = 'installroot';
-      radio.value = candidate.root;
-      radio.disabled = Boolean(candidate.reason);
-      radio.checked = candidate.root === picked;
-      const text = document.createElement('div');
-      const name = document.createElement('div');
-      name.className = 'root-name';
-      name.textContent = candidate.root + (candidate.row.default ? '（默认）' : '');
-      const meta = document.createElement('div');
-      meta.className = 'root-meta';
-      meta.textContent = describeRoot(candidate.row, candidate.reason);
-      text.append(name, meta);
-      row.append(radio, text);
-      rootList.append(row);
-      return { row, radio };
-    });
-    const paint = () => {
-      for (const item of items) item.row.classList.toggle('chosen', item.radio.value === picked);
-      rootConfirm.disabled = !picked;
-    };
-    for (const item of items) {
-      item.radio.onchange = () => {
-        picked = item.radio.value;
-        paint();
-      };
-    }
-    paint();
-    rootModal.classList.remove('hidden');
-    return new Promise((resolve) => {
-      const close = (answer) => {
-        rootModal.classList.add('hidden');
-        rootCancel.onclick = null;
-        rootConfirm.onclick = null;
-        resolve(answer);
-      };
-      rootCancel.onclick = () => close({ cancelled: true });
-      rootConfirm.onclick = () => close({ root: picked });
-    });
-  }
-
-  async function downloadSpk(id) {
-    const response = await fetch('/api/v1/export/' + encodeURIComponent(id) + '/spk', { credentials: 'same-origin' });
-    if (!response.ok) throw new Error(await responseError(response));
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = id + '.spk';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
-
-  // Hand the host's copy of the package back: the bytes are in this browser
-  // already, so the host can drop its temp entry before the install writes
-  // another copy. Best effort — a failed DELETE only means the file waits for
-  // temp_retention_secs.
-  async function releaseBlob(blobId) {
-    if (!blobId) return;
-    try {
-      await fetch('/api/v1/blobs/' + encodeURIComponent(blobId), {
-        method: 'DELETE',
-        credentials: 'same-origin',
-        headers: { 'X-Svcd-Csrf': '1' },
-      });
-    } catch (_) {}
-  }
-
-  async function maybeHandoff(job) {
-    if (!job || job.done || job.phase !== 'ready') return;
-    // A delete may have cleared the job between the event and this call.
-    if (!state.job || state.job.id !== job.id) return;
-    if (state.handoffJob === job.id) return;
-    state.handoffJob = job.id;
-    // Polling against the old process would only produce errors once the host
-    // stops it for an upgrade.
-    if (state.selfId && job.name === state.selfId) stopPolling();
-    await handoff(job);
-  }
-
-  // Did the install already land? A self-upgrade restarts the plugin right
-  // after the POST, and an attempt that resumes afterwards finds the package
-  // moved out of the download directory while the new version is already
-  // running — the failure we just saw is then about the retry, not about the
-  // install (#21). The host's own service list answers that, so ask it before
-  // reporting a failure.
-  // Remember what the host now holds: the version drives the upgrade decision,
-  // and `devices[0]` says which variant of a shared install slot it is (no
-  // `devices` means the portable package).
-  function recordInstalled(service, name) {
-    if (!service || !service.id) return;
-    const version = service.version || '';
-    const device = Array.isArray(service.devices) && service.devices.length ? service.devices[0] : '';
-    for (const key of [service.id, name]) {
-      if (!key) continue;
-      state.installed.set(key, version);
-      if (device) installedDevices.set(key, device);
-      else installedDevices.delete(key);
-    }
-  }
-
-  async function alreadyInstalled(job) {
-    try {
-      const response = await fetch('/api/v1/services', { credentials: 'same-origin' });
-      if (!response.ok) return null;
-      const body = await response.json();
-      const service = (body.services || []).find((item) => item && item.id === job.name);
-      return service && service.version === job.version ? service : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  // Use the same install API as the management page: POST the .spk bytes as
-  // application/octet-stream. The plugin only prepares the bytes and asks the
-  // host to turn the cached file into a blob.
-  async function handoff(job) {
-    const isSelf = Boolean(state.selfId) && job.name === state.selfId;
-    let posted = false;
-    // Owned until the bytes are in this browser; every failure before the POST
-    // must release it, or the package sits in the host's temp for hours (#19).
-    let blobId = null;
-    try {
-      updateJob(Object.assign({}, job, {
-        phase: 'installing',
-        message: isSelf ? '正在升级插件商店…' : '正在把包交给宿主安装',
-      }));
-      const prepared = await ui.invokeResult('package_blob', {
-        name: job.name,
-        version: job.version,
-        platform: job.platform,
-        device: job.device || '',
-      }, { timeoutMs: 60000 });
-      // A plugin-side failure arrives as `isError`, not as a throw, and its
-      // text is the only thing that says why ("文件还没有下载完成", "目录里找不到
-      // 这个包"). Reporting "宿主没有返回安装包 blob" hid that reason (#21).
-      if (prepared.isError) throw new Error(prepared.text || '插件没有给出安装包');
-      blobId = prepared.structuredContent && prepared.structuredContent.$blob;
-      if (!blobId) {
-        throw new Error('宿主没有返回安装包 blob；插件说：' + (prepared.text || '（没有说明）'));
-      }
-
-      // Take the bytes first, then drop the host's copy. Memory is the only
-      // place a 15.7 MiB package can sit without costing disk, and the space
-      // check below is only meaningful once that copy is gone: measured while
-      // it still exists, `freeBytes` is short by exactly one package and an
-      // upgrade that fits is refused (#19).
-      const blobResponse = await fetch('/api/v1/blobs/' + blobId, { credentials: 'same-origin' });
-      if (!blobResponse.ok) throw new Error(await responseError(blobResponse));
-      const packageBlob = await blobResponse.blob();
-      await releaseBlob(blobId);
-      blobId = null;
-
-      // Decide now, with the true free space. An upgrade that cannot fit beside
-      // the old version has to uninstall first.
-      const plan = await diskPlan(job.name, Number(job.total || packageBlob.size || 0));
-      if (plan.cancelled) {
-        updateJob(Object.assign({}, job, { phase: 'ready', message: '已取消安装' }));
-        await call('install_result', { ok: false, message: '已取消安装' });
-        showNotice('已取消安装 ' + job.name, 'warn');
-        return;
-      }
-      if (plan.uninstall) {
-        // The page cannot uninstall itself mid-upgrade; ask for room instead.
-        if (isSelf) throw new Error('空间不够：升级插件商店需要先腾出空间');
-        // No purge: the config file stays, so the reinstall keeps the operator's
-        // settings.
-        const removed = await fetch('/api/v1/plugins/' + encodeURIComponent(plan.uninstall), {
-          method: 'DELETE',
-          credentials: 'same-origin',
-          headers: { 'X-Svcd-Csrf': '1' },
-        });
-        if (!removed.ok) throw new Error(await responseError(removed));
-      }
-
-      // `root` only when the operator picked one; without it the host chooses.
-      const endpoint = '/api/v1/plugins?strategy=replace' +
-        (plan.root ? '&root=' + encodeURIComponent(plan.root) : '');
-      const installResponse = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-Svcd-Csrf': '1',
-        },
-        body: packageBlob,
-      });
-      if (!installResponse.ok) throw new Error(await responseError(installResponse));
-      const installed = await installResponse.json();
-
-      if (!installed.id) throw new Error('安装响应缺少插件 id');
-
-      // The host has already replaced this plugin's files and stopped the old
-      // process; only the browser can start the new version and reload the page.
-      if (isSelf) {
-        posted = true;
-        await restartSelf(installed);
-        return;
-      }
-
-      recordInstalled(installed, job.name);
-      installedFetchedAt = Date.now();
-      if (installed.state !== 'running') {
-        const startResponse = await fetch(
-          '/api/v1/services/' + encodeURIComponent(installed.id) + '/start',
-          {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'X-Svcd-Csrf': '1' },
-          },
-        );
-        if (!startResponse.ok) {
-          const detail = await responseError(startResponse);
-          if (!/already|running|启动/i.test(detail)) throw new Error(detail);
-        }
-      }
-
-      await call('install_result', {
-        ok: true,
-        message: '已安装并启动 ' + installed.id + ' ' + installed.version,
-      });
-      showNotice('已安装 ' + installed.id + ' ' + installed.version, 'ok');
-      finishInstall();
-      await load({ quiet: true });
-    } catch (error) {
-      const message = error && error.message ? error.message : String(error);
-      const landed = await alreadyInstalled(job);
-      if (landed) {
-        if (isSelf) {
-          // The files are in place and the new process is up; this page only
-          // has to hand over to it.
-          posted = true;
-          await restartSelf(landed);
-          return;
-        }
-        recordInstalled(landed, job.name);
-        try {
-          await call('install_result', {
-            ok: true,
-            message: '已安装并启动 ' + landed.id + ' ' + landed.version,
-          });
-        } catch (_) {}
-        showNotice('已安装 ' + landed.id + ' ' + landed.version, 'ok');
-        finishInstall();
-        await load({ quiet: true });
-        return;
-      }
-      if (isSelf && posted) {
-        // The old process is gone, so neither install_result nor load can work;
-        // the page itself still carries the reason.
-        showNotice('升级未完成：' + message, 'bad');
-        jobMessage.textContent = '升级未完成：' + message;
-        return;
-      }
-      try {
-        await call('install_result', { ok: false, message: message });
-      } catch (_) {}
-      showNotice('安装失败：' + message, 'bad');
-      await load({ quiet: true });
-    } finally {
-      // A refused plan, a failed uninstall or an unreadable blob all leave the
-      // bytes with the host until its retention window ends. Release them here.
-      if (blobId) await releaseBlob(blobId);
-      rootChoice.delete(job.name);
-      state.handoffJob = null;
-    }
-  }
-
-  // The host serves this page itself, so it survives the plugin restart. Start
-  // the freshly installed version, wait until it reports the new version, then
-  // reload so the browser runs the new UI.
-  async function restartSelf(installed) {
-    const id = installed.id;
-    jobMessage.textContent = '已换上 ' + (installed.version || '新版本') + '，正在重启插件商店…';
-    if (installed.state !== 'running') {
-      const started = await fetch('/api/v1/services/' + encodeURIComponent(id) + '/start', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-Svcd-Csrf': '1' },
-      });
-      if (!started.ok) {
-        throw new Error('新版本启动失败：' + (await responseError(started)));
-      }
-    }
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      try {
-        const response = await fetch('/api/v1/services', { credentials: 'same-origin' });
-        if (!response.ok) continue;
-        const body = await response.json();
-        const service = (body.services || []).find((item) => item && item.id === id);
-        if (service && service.state === 'running' &&
-            (!installed.version || service.version === installed.version)) {
-          jobBar.style.width = '100%';
-          jobMessage.textContent = '已升级到 ' + service.version + '，正在刷新页面…';
-          showNotice('插件商店已升级到 ' + service.version + '，正在刷新页面', 'ok');
-          // The console's window cannot refresh the list behind it on its own:
-          // ask it to close and reload, the same return as any other install.
-          // Only a page that stays open has to reload itself.
-          if (!finishInstall()) setTimeout(() => location.reload(), 700);
-          return;
-        }
-      } catch (_) {
-        // The host may briefly refuse connections while it restarts the plugin.
-      }
-    }
-    throw new Error('等待新版本启动超时，请在管理页启动插件商店');
   }
 
   queryInput.addEventListener('input', () => {
@@ -2238,8 +1632,6 @@
         if (!response.ok && response.status !== 404) throw new Error(await responseError(response));
       }
       stopHostPoll();
-      stopPolling();
-      state.handoffJob = null;
       hideJobFor = null;
       updateJob(null);
       clearNotice();

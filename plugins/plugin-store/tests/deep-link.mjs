@@ -49,7 +49,7 @@ check(
 );
 check(
   'it runs after the first load',
-  body.includes('loadCompat().then(() => load()).then(openLinkedDetail);'),
+  body.includes('loadCompat().then(() => load()).then(() => {\n    resumeHostJob();\n    openLinkedDetail();\n  });'),
 );
 
 if (failures > 0) {

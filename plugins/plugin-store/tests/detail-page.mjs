@@ -44,11 +44,11 @@ check(
   body.includes('function finishInstall()') &&
     body.includes('if (!DEEP_LINK) return false;') &&
     body.includes("window.parent.postMessage({ type: 'svcd:close-plugin-window' }, location.origin)") &&
-    body.includes('finishInstall();'),
+    body.includes('if (!finishInstall()) load({ refreshInstalled: true });'),
 );
 check(
-  'a store self-upgrade also closes that window instead of reloading a dead frame',
-  /if \(!finishInstall\(\)\) setTimeout\(\(\) => location\.reload\(\), 700\);/.test(body),
+  'a finished host job closes an embedded window instead of reloading a dead frame',
+  body.includes('startHostPoll(result.job.job)') && !body.includes('function restartSelf('),
 );
 check(
   'the close only fires for a deep link inside a window',
