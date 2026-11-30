@@ -102,6 +102,19 @@ build_tools() {
 
 [ -x "$TOOLS" ] || build_tools
 
+# bin/ 里那份是某次编出来的副本，可能比源码旧。`units` 探测只抓「子命令都没有」的
+# 极老副本；源码里后来修的打包行为（例如 Windows 的 configCheck.path 跟着 .exe
+# 改名）不会改变 `units`，旧副本照样能跑，却会打出坏包。默认副本按源码 mtime
+# 重编；PLUGIN_TOOLS 指到别处时尊重调用方，不碰。
+if [ "$TOOLS" = "$REPO/bin/plugin-tools" ] && [ -x "$TOOLS" ]; then
+    _newer=$(find "$REPO/tools/cli/src" "$REPO/tools/cli/Cargo.toml" "$REPO/tools/cli/Cargo.lock" \
+        -newer "$TOOLS" -print -quit 2>/dev/null || true)
+    if [ -n "$_newer" ]; then
+        echo "pack: bin/plugin-tools 比源码旧（${_newer#$REPO/}），重编一个…" >&2
+        build_tools
+    fi
+fi
+
 # bin/ 里那份是某次编出来的副本，可能比源码旧：`units` 是后加的子命令，旧副本只回一句
 # "unknown verb units"，然后这里报「读不到 … 的单元」——看起来像插件配错了，其实是工具旧了。
 # 认不出这个子命令就重编一份；别的失败照实报出来（别把真正的错误盖成"工具旧"）。
