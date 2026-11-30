@@ -114,6 +114,37 @@
   .notice.warn { color: var(--warn); background: var(--warn-bg); }
   .notice.bad { color: var(--bad); background: var(--bad-bg); }
   .notice.ok { color: var(--ok); background: var(--ok-bg); }
+  /* The page notice floats over the content instead of pushing the header and
+     toolbar down when it appears; a long failure stays readable and has its own
+     close button. The inline notices inside the detail body keep the flow style
+     above. */
+  #notice {
+    position: fixed; top: 12px; left: 50%; z-index: 80;
+    display: flex; align-items: flex-start; gap: 10px;
+    width: max-content; max-width: min(560px, calc(100vw - 24px));
+    margin: 0; padding: 9px 10px 9px 14px;
+    border-radius: 10px; box-shadow: 0 10px 28px rgba(16, 24, 40, .16);
+    font-size: 13px; line-height: 1.6;
+    transform: translateX(-50%);
+    animation: notice-drop .16s ease-out;
+  }
+  #notice.warn { border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent); }
+  #notice.bad { border: 1px solid color-mix(in srgb, var(--bad) 28%, transparent); }
+  #notice.ok { border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent); }
+  #noticetext { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .notice-close {
+    flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; padding: 0;
+    border: 0; border-radius: 6px; background: transparent; color: inherit;
+    font: inherit; font-size: 16px; line-height: 22px; text-align: center;
+    opacity: .6; cursor: pointer;
+  }
+  .notice-close:hover:not(:disabled) { opacity: 1; background: rgba(16, 24, 40, .08); }
+  .notice-close:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+  @keyframes notice-drop {
+    from { opacity: 0; transform: translate(-50%, -6px); }
+    to { opacity: 1; transform: translate(-50%, 0); }
+  }
+  @media (prefers-reduced-motion: reduce) { #notice { animation: none; } }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; min-width: 720px; }
@@ -253,7 +284,6 @@
   body.embedded #detailmodal { padding: 0; background: var(--panel); }
   body.embedded .detail-card { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
   body.embedded main > header, body.embedded main > .toolbar, body.embedded main > .panel { display: none; }
-  body.embedded #notice { margin: 14px 20px 0; }
   body.embedded .detail-close { display: none; }
   body.embedded .detail-scroll { padding-bottom: 24px; }
   /* README tables: GFM renders them, so they get a real table style. */
@@ -346,7 +376,10 @@
     </div>
   </header>
 
-  <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+  <div id="notice" class="notice hidden" role="status" aria-live="polite">
+    <span id="noticetext"></span>
+    <button id="noticeclose" class="notice-close" type="button" aria-label="关闭通知" title="关闭通知">×</button>
+  </div>
 
   <div class="toolbar">
     <div class="search">
@@ -463,6 +496,8 @@
   const $ = (id) => document.getElementById(id);
   const rows = $('rows');
   const notice = $('notice');
+  const noticeText = $('noticetext');
+  const noticeClose = $('noticeclose');
   const queryInput = $('query');
   const filterBar = $('installed-filter');
   const refreshButton = $('refresh');
@@ -580,7 +615,7 @@
 
   function showNotice(message, kind) {
     if (noticeTimer) clearTimeout(noticeTimer);
-    notice.textContent = message;
+    noticeText.textContent = message;
     notice.className = 'notice ' + (kind || 'warn');
     noticeTimer = setTimeout(clearNotice, NOTICE_TTL_MS);
   }
@@ -591,8 +626,10 @@
       noticeTimer = null;
     }
     notice.className = 'notice hidden';
-    notice.textContent = '';
+    noticeText.textContent = '';
   }
+
+  noticeClose.onclick = clearNotice;
 
   // Compare catalog versions without pulling in a semver library. Build
   // metadata is ignored; a prerelease sorts before its release.
