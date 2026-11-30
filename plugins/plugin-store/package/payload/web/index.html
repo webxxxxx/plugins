@@ -245,8 +245,9 @@
   .detail-head-links:empty { display: none; }
   .detail-head-links a { color: var(--accent); }
   .detail-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; margin-left: auto; }
-  .detail-actions button { padding: 7px 14px; font-size: 12.5px; border-radius: 8px; }
-  .detail-close { width: 32px; height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; border-radius: 8px; }
+  .detail-actions button:not(.detail-close) { padding: 7px 14px; font-size: 12.5px; border-radius: 8px; }
+  .detail-close { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); font-size: 0; line-height: 1; border-radius: 8px; }
+  .detail-close svg { display: block; width: 16px; height: 16px; }
   .detail-close:hover:not(:disabled) { background: var(--bg); color: var(--ink); border-color: transparent; }
   .detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px 20px; }
   .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
@@ -343,8 +344,8 @@
     .detail-head { gap: 10px; padding: 14px 14px 12px; }
     .detail-head .plugin-icon { width: 44px; height: 44px; border-radius: 10px; }
     .detail-head-text { flex-basis: 150px; }
-    .detail-actions button { padding: 8px 12px; }
-    .detail-close { width: 34px; height: 34px; font-size: 17px; }
+    .detail-actions button:not(.detail-close) { padding: 8px 12px; }
+    .detail-close { width: 36px; height: 36px; }
     .detail-scroll { padding: 12px 14px 18px; }
     .job { max-height: calc(100dvh - 24px); padding: 16px; }
     .job-reopen { right: 12px; bottom: 12px; }
@@ -440,7 +441,7 @@
         </div>
         <div class="detail-actions">
           <button id="detailinstall" class="primary small">安装</button>
-          <button id="detailclose" class="small detail-close" aria-label="关闭">×</button>
+          <button id="detailclose" class="detail-close" aria-label="关闭" title="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
         </div>
       </div>
       <div class="detail-scroll" id="detailscroll">
@@ -1072,9 +1073,11 @@
       // list when it sets that state, and `render` refreshes this button.
     };
 
+    detailBody.hidden = false;
     detailBody.replaceChildren();
     if (!entry.detail_url) {
-      detailBody.replaceChildren(mutedText('这个插件没有提供详细说明。'));
+      detailBody.hidden = true;
+      console.warn('详细说明不可用：目录项没有 detailUrl（' + entry.name + '）');
       return;
     }
     detailBody.appendChild(mutedText('正在加载详细说明…'));
@@ -1086,15 +1089,19 @@
       device: entry.device || '',
     }, 20000).then((result) => {
       if (request !== detailRequest) return;
-      const parts = [];
-      if (result.warning) {
-        const warning = document.createElement('div');
-        warning.className = 'notice warn';
-        warning.textContent = '详细说明来自最后一次成功的抓取；本次刷新失败：' + result.warning;
-        parts.push(warning);
+      // The summary already sits above this block. A failed or stale-only
+      // fetch is logged, not turned into error prose inside the README pane.
+      if (result.warning || !result.markdown) {
+        detailBody.hidden = true;
+        detailBody.replaceChildren();
+        console.warn('详细说明不可用：' + (entry.detail_url || '') +
+          (result.warning ? '（' + result.warning + '）' : ''));
+        return;
       }
+      detailBody.hidden = false;
+      const parts = [];
       const body = document.createElement('div');
-      const outcome = renderMarkdown(body, result.markdown || '', result.url || entry.detail_url);
+      const outcome = renderMarkdown(body, result.markdown, result.url || entry.detail_url);
       parts.push(body);
       if (result.truncated || outcome.truncated) {
         const note = document.createElement('div');
@@ -1114,8 +1121,9 @@
       detailBody.replaceChildren(...parts);
     }).catch((error) => {
       if (request !== detailRequest) return;
-      const message = error && error.message ? error.message : String(error);
-      detailBody.replaceChildren(mutedText('详细说明加载失败：' + message));
+      detailBody.hidden = true;
+      detailBody.replaceChildren();
+      console.warn('详细说明加载失败：' + (error && error.message ? error.message : String(error)));
     });
   }
 

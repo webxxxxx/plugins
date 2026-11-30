@@ -76,8 +76,22 @@ check(
 );
 check(
   'the detail close X matches the console size and hover',
-  /\.detail-close \{[^}]*width: 32px;[^}]*height: 32px;[^}]*border-radius: 8px;/.test(page) &&
-    /\.detail-close:hover:not\(:disabled\) \{[^}]*background: var\(--bg\);[^}]*color: var\(--ink\);/.test(page),
+  /\.detail-close \{[^}]*display: inline-flex;[^}]*width: 36px;[^}]*height: 36px;[^}]*padding: 0;[^}]*border-radius: 8px;/.test(page) &&
+    /\.detail-close svg \{[^}]*width: 16px;[^}]*height: 16px;/.test(page) &&
+    /\.detail-close:hover:not\(:disabled\) \{[^}]*background: var\(--bg\);[^}]*color: var\(--ink\);/.test(page) &&
+    page.includes('id="detailclose"') &&
+    page.includes('<svg viewBox="0 0 24 24"') &&
+    page.includes('.detail-actions button:not(.detail-close) { padding: 8px 12px; }'),
+);
+check(
+  'a failed detail is logged and hidden, with the summary kept above it',
+  page.indexOf('id="detailsummary"') < page.indexOf('id="detailbody"') &&
+    body.includes('if (result.warning || !result.markdown)') &&
+    body.includes('detailBody.hidden = true') &&
+    body.includes("console.warn('详细说明不可用：'") &&
+    !body.includes("详细说明来自最后一次成功的抓取") &&
+    !body.includes("mutedText('详细说明加载失败：") &&
+    !body.includes("mutedText('这个插件没有提供详细说明。')"),
 );
 check(
   'a running job keeps the detail action disabled and names the phase',
