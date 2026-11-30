@@ -13,30 +13,11 @@
 - **同一插件同一版本的两个包是一行，不是两行**（#350）：设备包与通用包共用一个 `id`、一个版本号，宿主也只有一个安装槽，所以 `variants` 折进同一行的下拉里（「通用」/「sr6110 专用」）。默认选中哪个：宿主报的已装变体优先（`GET /api/v1/services` 每行的 `devices`，就是清单的 `compat.devices`），其次是操作员刚选的，再次是本机 device 对应的包，最后是通用包；换变体等于用另一个包重装同一个槽。目录里同名同版本的另一行会因此消失。
 - 每页固定 50 条；搜索只匹配插件名，输入即筛（250 ms 防抖）。
 - 已安装版本低于目录版本时，操作列显示「升级」；相同或更高时显示「已安装」并禁用。名字后面只在装了**别的**版本时标「已安装 x.y.z」，与目录同版本时不再重复标（操作列已经说明）。
-- 插件商店自己也在列表里，带「自己」标记。它的「升级」会下载自己的新包并交给宿主替换：宿主停掉旧进程后由页面启动新版本并自动刷新。升级期间本页的安装任务会随旧进程消失，其他标签页会收到任务清空。
+- 插件商店自己也在列表里，带「自己」标记。它的「升级」也走宿主 install job；宿主替换进程后页面重新连接/刷新。
 - 列表来自本地缓存或内置快照，启动后先在后台刷新；「刷新列表」只触发后台任务，不会卡住页面。
 - 顶部状态通知（列表已更新、刷新失败、安装结果等）最多 10 秒后自动消失，不会一直占着页面。
-- 安装按钮先由插件下载 .spk 到数据目录，再通过宿主现成的 API 安装并启动：
-
-      package_blob  ->  宿主把文件变成 $blob
-      GET  /api/v1/disk?id={id}           装之前问空间（旧版占用 + 新包大小）
-      GET  /api/v1/blobs/{id}             取回字节
-      DELETE /api/v1/blobs/{id}           字节到手后立刻释放宿主那份
-      POST /api/v1/plugins                与 management 页面相同的安装入口
-      POST /api/v1/services/{id}/start    首装不自启，装完启动
-
-  插件不调 CLI、不自起 HTTP、不碰宿主 socket；签名和平台校验仍由 svcd 完成。
-- **装到哪个目录不弹框**：只有一份插件根（或就只有默认根）时没有可选项；多根时宿主自己按
-  「装得下且剩余空间最小」挑（svcd 的 `plugins_dir` 列表）。页面从不提示选路径。
-- **唯一会弹的框是空间不够**（升级时新版都放不下，只能先卸载旧版）：文案固定为
-  「空间不够，需要先卸载旧版再安装 / 升级时旧版还在，新版 X 放不进来：现在空闲 Y，
-  旧版还占 Z，卸载旧版后可用空间约 F，再安装新版；建议先导出备份，如果升级失败，
-  重新上传安装。」三个按钮：取消、导出、卸载并安装。导出走 `GET /api/v1/export/{id}/spk`，
-  由宿主流式生成下载（不占设备磁盘）；卸载并安装先 `DELETE /api/v1/plugins/{id}`（不 purge，
-  配置保留）再走正常安装。`GET /api/v1/disk?id=` 的 `plugin.bytes` 是旧版占用，
-  `freeBytes` 是那一卷的空闲；旧版已经算在已用空间里，所以升级只要 `freeBytes >= 新包`
-  就直接装（宿主把旧版挪到一边保留回滚）；只有 `freeBytes < 新包` 但
-  `freeBytes + 旧版 >= 新包` 才弹，卸载也装不下则直接报「空间不够」。
+- 安装/升级走宿主 `POST /api/v1/installs`，页面只轮询 `GET /api/v1/installs/{job}`、`DELETE` 取消；下载由 `download(kind="plugin")` 直落 host temp，浏览器不取字节；签名、平台、空间、选根都由宿主完成。
+- 唯一会弹的框是宿主 507 空间不足：页面读 `error.data`，可先卸载旧版再重试；升级插件商店自己空间不足时只提示，不卸载自身。
 
 ## 详情
 
@@ -80,13 +61,7 @@ raw 排第一：它给的就是分支当前内容，没有配额。2、3 是两�
 
 成功结果写到插件自己的数据目录 `$SVCD_PLUGIN_DIR/data/catalog.md`，6 小时后后台再刷新；首次启动/离线时用编译时嵌入的 docs/plugins.md 快照。插件目录优先取宿主导出的 `SVCD_PLUGIN_DIR`，没有就按运行中的 payload 路径往上推（`<插件>/<版本>/payload/bin/<exe>` 往上四级）——插件进程只拿 `SVCD_PLUGIN_DIR` / `SVCD_LOG_DIR` / `SVCD_TEMP_DIR` 三个目录；手动运行二进制时退到系统临时目录。页面顶部的「列表」会显示这条在线结果来自哪个域名。
 
-下载的 .spk 暂存在插件数据目录的 temp 下：`$SVCD_PLUGIN_DIR/data/temp/`，传输文件按任务命名（`<包名>.<任务号>.download`），完成后才改名成共享的 `<包名>.spk` 缓存；交给宿主时用 rename 移进 `$SVCD_TEMP_DIR/incoming`（同一文件系统，不再占第二份 15 MiB；跨设备才降级复制，失败会删掉半成品）。安装结束（成功或失败）就删除——它是传输暂存而不是仓库，小容量卷上留一份十几 MiB 的失败包会把盘占满，重试时重新下载。下载中或下载完成待安装时，居中的安装进度弹框上的「删除」会停止下载、删掉对应的 .spk 并清空任务状态；「收起」只关掉弹框，下载和安装在后台继续，右下角的进度按钮可以再次打开；已经交给宿主安装（installing）后不能删除。收尾只删自己任务的文件：一个被删掉的任务不会碰到下一次下载的字节（#18——共享的 `.part` 被前一个任务删掉时，新下载会在 100% 报 `...spk: No such file or directory`）。进程启动时清掉残留的 `.download` / `.part`，缓存包保留。
-
-交给宿主的顺序是「先取字节、再放掉宿主那份、然后才判空间」：包从下载目录移进宿主 temp 成为 `sha256:` blob 后，页面先把字节读进浏览器、`DELETE /api/v1/blobs/{id}` 释放宿主那份，再 `GET /api/v1/disk?id=` 判空间，最后把字节 POST 给 `/api/v1/plugins`。顺序不能反：blob 还在时量出来的 `freeBytes` 正好少一个包，够装的升级会被判成装不下；判空间之前失败的路径（拒绝、卸载失败、读 blob 失败）也必须在 `finally` 里释放 blob，否则包在 `<data>/temp/files/` 里挂到 `temp_retention_secs`（默认两小时），页面上点「删除」也清不掉它（#19）。下载**之前**也会先判一次（`entry.size_bytes`），免得一个装不下的包先吃掉一整份空间；升级判空间的两档是「新旧都放得下 → 直接装」和「卸掉旧版就放得下 → 弹框」，只有连卸载之后都不够才直接拒绝。
-
-判空间的除了目标根，还有两块**装包的必经卷**：下载目录（`$SVCD_PLUGIN_DIR/data/temp`，也就是商店自己所在根的卷）和宿主 temp（`tempFreeBytes`）。包先落到第一块，跨卷交接再复制一份到第二块，两块都要放得下整包；同卷时交接是 rename，不占第二份。下载卷按「整包」判，升级的「卸载并安装」会把旧版字节算进去（卸载发生在下载之前）；临时卷只在宿主说它和下载卷不是同一块卷（`tempVolume`）时才判。缺 `volume` / `tempVolume` 的老宿主只判下载卷，不误拒。
-
-装到哪个根由宿主说：`GET /api/v1/disk` 的 `manualInstallRoot` 打开且插件根多于一个时，页面在判完空间后弹一次「选择安装位置」。每行是一个根，显示路径、空闲空间、这个根已装几个插件；空闲空间是 `null` 的根（卷没挂上）照样列出来但不能选，装不下的根也不能选，已经装过的插件只有它记录里的那个根能选（换根宿主会 409）。默认选中宿主本来会选的那个：已装插件是记录里的根，新装是装得下的最小空闲根——直接点确认就等于旧行为。确认后 POST 是 `/api/v1/plugins?root=<选中的根>&strategy=replace`。开关关、只有一个根、或者老宿主没有这个字段：不弹框、请求不带 `root`，宿主自己选。一次安装只问一次——下载前的预检和下载后的交接共用同一个选择（`rootChoice`），任务结束、删除或失败时清掉。上传的字节由宿主流式解进 staging，压缩包本身不落盘，所以磁盘峰值是一份包，不是两份。下载顺序：
+插件包只服务宿主 install job：`download(kind="plugin")` 直落 `$SVCD_TEMP_DIR/incoming`，宿主安装完删除；页面不再经 store 数据目录缓存、`$blob` 或浏览器 POST 字节，空间/选根由宿主预检。下载顺序：
 
 1. 直接下载（自动跟随 GitHub release 的 302）；
 2. 如果 release-assets.githubusercontent.com 被 DNS 污染/无法连接，查询 Cloudflare/Google DNS-over-HTTPS 得到真实地址，用固定 resolver 重试；TLS 仍按原主机名校验；
@@ -97,7 +72,7 @@ raw 排第一：它给的就是分支当前内容，没有配额。2、3 是两�
 
 ### 宿主 install job 的下载
 
-宿主 `/api/v1/installs` 不通过浏览器取字节：它调用 `download({kind:"plugin", name, version, platform, device})`，插件把包直接写到 `$SVCD_TEMP_DIR/incoming/<包名>`，返回 `{job, path}`；`download_status` 返回同一 job 的进度与 path，`download_cancel` 取消并删除目标文件。宿主拿到 path 后自己验签/平台/空间并用 `plugin.install` 安装，完成后调 `download_cancel` 清掉 store 的任务槽。旧的 `install`/`install_status`/`package_blob` 仍给商店页使用；商店页切到宿主 job 后删除。
+宿主 `/api/v1/installs` 不通过浏览器取字节：它调用 `download({kind:"plugin", name, version, platform, device})`，插件把包直接写到 `$SVCD_TEMP_DIR/incoming/<包名>`，返回 `{job, path}`；`download_status` 返回同一 job 的进度与 path，`download_cancel` 取消并删除目标文件。宿主拿到 path 后自己验签/平台/空间并用 `plugin.install` 安装，完成后调 `download_cancel` 清掉 store 的任务槽。公开工具只剩 `search`/`detail`/`refresh`/`download`/`download_status`/`download_cancel`；商店页也走宿主 job，旧的 install 方法只留在测试夹具，待清理。
 
 ### 命令行批量下载
 

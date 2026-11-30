@@ -220,11 +220,6 @@ impl Plugin for PluginStore {
     const CAPABILITIES: &'static [&'static str] = &[
         "search",
         "detail",
-        "install",
-        "install_status",
-        "install_cancel",
-        "package_blob",
-        "install_result",
         "refresh",
         "download",
         "download_status",
@@ -235,11 +230,6 @@ impl Plugin for PluginStore {
         match name {
             "search" => self.search(arguments),
             "detail" => self.detail(arguments),
-            "install" => self.start_install(arguments),
-            "install_status" => self.install_status(),
-            "install_cancel" => self.cancel_install(),
-            "package_blob" => self.package_blob(arguments),
-            "install_result" => self.install_result(arguments),
             "refresh" => self.refresh(),
             "download" => self.download(arguments),
             "download_status" => self.download_status(),
@@ -431,6 +421,7 @@ impl PluginStore {
         }
     }
 
+    #[allow(dead_code)]
     fn start_install(&self, arguments: &Value) -> ToolOutcome {
         let (name, version, platform) = match (
             required(arguments, "name"),
@@ -527,6 +518,7 @@ impl PluginStore {
         ToolOutcome::text(json!({ "job": job_json(&job) }).to_string())
     }
 
+    #[allow(dead_code)]
     fn install_status(&self) -> ToolOutcome {
         let state = match self.state.lock() {
             Ok(state) => state,
@@ -539,6 +531,7 @@ impl PluginStore {
     /// package, and drop the job so the page starts from a clean state. Once
     /// the bytes are with the host there is nothing left to call back, so the
     /// installing phase refuses.
+    #[allow(dead_code)]
     fn cancel_install(&self) -> ToolOutcome {
         let job = {
             let mut state = match self.state.lock() {
@@ -728,6 +721,7 @@ impl PluginStore {
     /// as a blob result. The browser then POSTs the blob to the existing
     /// /api/v1/plugins endpoint, so the daemon performs the signature and
     /// platform checks exactly as it does for the management page.
+    #[allow(dead_code)]
     fn package_blob(&self, arguments: &Value) -> ToolOutcome {
         let (name, version, platform) = match (
             required(arguments, "name"),
@@ -810,6 +804,7 @@ impl PluginStore {
         }
     }
 
+    #[allow(dead_code)]
     fn install_result(&self, arguments: &Value) -> ToolOutcome {
         let ok = arguments
             .get("ok")
@@ -1236,6 +1231,7 @@ fn job_is_current(state: &Arc<Mutex<State>>, id: u64) -> bool {
 /// volume does not have; a failed copy also used to leave a partial file in
 /// `incoming/` that nothing cleaned. A cross-device rename falls back to copy,
 /// and any partial target is removed on failure.
+#[allow(dead_code)]
 fn hand_off(package: &Path, target: &Path) -> Result<(), String> {
     match fs::remove_file(target) {
         Ok(()) => {}
@@ -1892,6 +1888,23 @@ fn check_config() -> Exit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_installs_through_the_host_job() {
+        let page = include_str!("../package/payload/web/index.html");
+        for needle in [
+            "fetch('/api/v1/installs'",
+            "startHostPoll(result.job.job)",
+            "hostSpaceRefusal(response, entry)",
+            "method: 'DELETE'",
+        ] {
+            assert!(page.contains(needle), "page is missing {needle}");
+        }
+        assert!(
+            !page.contains("call('install', {"),
+            "the page must not start the store's old install"
+        );
+    }
 
     #[test]
     fn declared_capabilities_match_the_manifest() {

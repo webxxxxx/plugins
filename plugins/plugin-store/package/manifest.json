@@ -82,67 +82,6 @@
       }
     },
     {
-      "name": "install",
-      "desc": "下载并安装一个目录里的 .spk；下载走本地缓存，安装交给宿主 CLI",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": { "type": "string" },
-          "version": { "type": "string" },
-          "platform": { "type": "string" },
-          "device": { "type": "string" }
-        },
-        "required": ["name", "version", "platform"],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "install_status",
-      "desc": "查询当前安装任务的进度",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "install_cancel",
-      "desc": "删除当前下载任务：停止下载并清空已下载的文件与任务状态",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "package_blob",
-      "desc": "把已下载的包变成宿主的 blob，交给浏览器 POST 到 /api/v1/plugins",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": { "type": "string" },
-          "version": { "type": "string" },
-          "platform": { "type": "string" },
-          "device": { "type": "string" }
-        },
-        "required": ["name", "version", "platform"],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "install_result",
-      "desc": "记录浏览器调用宿主安装 API 的结果",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "ok": { "type": "boolean" },
-          "message": { "type": "string" }
-        },
-        "required": ["ok"],
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "refresh",
       "desc": "立即从远程刷新插件目录并写入本地缓存",
       "inputSchema": {

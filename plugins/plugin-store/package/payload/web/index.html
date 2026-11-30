@@ -811,10 +811,6 @@
       state.data = data;
       if (data.self) state.selfId = data.self;
       state.page = data.page || 1;
-      if (data.job) {
-        updateJob(data.job);
-        if (data.job.phase === 'ready' && !data.job.done) maybeHandoff(data.job);
-      }
       render();
     } catch (error) {
       showNotice('读取插件列表失败：' + (error.message || error), 'bad');
@@ -1332,39 +1328,178 @@
     }
     selfConfirm = null;
     clearNotice();
+    const size = Number(entry.size_bytes || 0);
+    if (!size) {
+      showNotice('目录缺少包大小，无法安装', 'bad');
+      return;
+    }
+    const body = {
+      source: 'catalog',
+      store: 'plugin-store',
+      id: entry.id || entry.name,
+      name: entry.name,
+      version: entry.version,
+      platform: entry.platform,
+      size: size,
+    };
+    if (entry.device) body.device = entry.device;
     try {
-      // Downloading a package that cannot be installed costs the volume one
-      // package for nothing, so ask before the download, not after it (#19).
-      const plan = await diskPlan(entry.name, Number(entry.size_bytes || 0));
-      if (plan.cancelled) {
-        showNotice('已取消安装 ' + entry.name, 'warn');
+      const response = await fetch('/api/v1/installs', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Svcd-Csrf': '1' },
+        body: JSON.stringify(body),
+      });
+      if (response.status === 507) {
+        await hostSpaceRefusal(response, entry);
         return;
       }
-      if (plan.uninstall) {
-        if (isSelf) throw new Error('空间不够：升级插件商店需要先腾出空间');
-        const removed = await fetch('/api/v1/plugins/' + encodeURIComponent(plan.uninstall), {
-          method: 'DELETE',
-          credentials: 'same-origin',
-          headers: { 'X-Svcd-Csrf': '1' },
-        });
-        if (!removed.ok) throw new Error(await responseError(removed));
-      }
-      const result = await call('install', {
-        name: entry.name,
-        version: entry.version,
-        platform: entry.platform,
-        device: entry.device || '',
-      });
-      updateJob(result.job);
-      if (result.job) startPolling();
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json();
+      updateJob(hostJobState(result.job));
+      startHostPoll(result.job.job);
       render();
-      if (isSelf && result.job) {
-        showNotice('正在下载插件商店 ' + entry.version + '，完成后会自动重启并刷新页面', 'warn');
-      }
+      if (isSelf) showNotice('正在下载插件商店 ' + entry.version + '，完成后会自动重启并刷新页面', 'warn');
     } catch (error) {
-      rootChoice.delete(entry.name);
       showNotice('安装失败：' + (error.message || error), 'bad');
     }
+  }
+
+  function hostJobState(job) {
+    const phase = job.phase === 'failed' || job.phase === 'cancelled' ? 'error' : job.phase;
+    return {
+      id: job.job,
+      jobId: job.job,
+      name: job.name,
+      version: job.version,
+      platform: job.platform,
+      device: job.device,
+      phase: phase,
+      downloaded: job.downloaded || 0,
+      total: job.total,
+      percent: job.percent,
+      message: job.error || job.message || '',
+      done: phase === 'done' || phase === 'error',
+      ok: phase === 'done',
+    };
+  }
+
+  function startHostPoll(jobId) {
+    stopHostPoll();
+    state.hostPoll = setInterval(async () => {
+      try {
+        const response = await fetch('/api/v1/installs/' + encodeURIComponent(jobId), {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) throw new Error(await responseError(response));
+        const job = hostJobState(await response.json());
+        updateJob(job);
+        if (!job.done) return;
+        stopHostPoll();
+        if (job.ok) {
+          showNotice('已安装 ' + job.name + ' ' + job.version, 'ok');
+          if (!finishInstall()) load({ refreshInstalled: true });
+        } else {
+          showNotice('安装失败：' + (job.message || ''), 'bad');
+          load({ quiet: true, refreshInstalled: true });
+        }
+      } catch (error) {
+        stopHostPoll();
+        showNotice('安装状态读取失败：' + (error.message || error), 'bad');
+        updateJob(null);
+      }
+    }, 500);
+  }
+
+  function stopHostPoll() {
+    if (!state.hostPoll) return;
+    clearInterval(state.hostPoll);
+    state.hostPoll = null;
+  }
+
+  async function resumeHostJob() {
+    try {
+      const response = await fetch('/api/v1/installs', { credentials: 'same-origin' });
+      if (!response.ok) return;
+      const data = await response.json();
+      const active = (data.jobs || []).find((job) =>
+        job.phase !== 'done' && job.phase !== 'failed' && job.phase !== 'cancelled');
+      if (!active) return;
+      updateJob(hostJobState(active));
+      startHostPoll(active.job);
+    } catch (_) {}
+  }
+
+  async function hostSpaceRefusal(response, entry) {
+    let refusal = { message: '空间不足', data: null };
+    try {
+      const body = await response.json();
+      if (body && body.error) {
+        refusal.message = body.error.message || refusal.message;
+        refusal.data = body.error.data || null;
+      }
+    } catch (_) {}
+    const data = refusal.data || {};
+    const need = Number(data.need || 0);
+    const installed = Number(data.installed || 0);
+    const id = data.id || '';
+    const isSelf = Boolean(state.selfId) && entry.name === state.selfId;
+    const modal = document.createElement('div');
+    modal.className = 'modal';
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+    panel.style.width = '520px';
+    panel.style.maxWidth = '92vw';
+    const title = document.createElement('h1');
+    title.textContent = '空间不足';
+    title.style.fontSize = '16px';
+    title.style.margin = '0 0 6px';
+    panel.appendChild(title);
+    const hint = document.createElement('p');
+    hint.className = 'muted';
+    hint.style.margin = '0 0 12px';
+    let text = '这个包装不下：需要 ' + fmtBytes(need) + '。';
+    if (isSelf) {
+      text = '升级插件商店需要先腾出空间：需要 ' + fmtBytes(need) + '，当前空闲不足。';
+    } else if (installed > 0) {
+      text += '已安装的 ' + id + ' 占 ' + fmtBytes(installed) + '，卸载旧版后再安装。';
+    } else {
+      text += '请先腾出空间。';
+    }
+    hint.textContent = text;
+    panel.appendChild(hint);
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    actions.style.justifyContent = 'flex-end';
+    actions.style.gap = '8px';
+    const cancel = document.createElement('button');
+    cancel.className = 'ghost';
+    cancel.textContent = '取消';
+    cancel.onclick = () => modal.remove();
+    actions.appendChild(cancel);
+    if (id && installed > 0 && !isSelf) {
+      const uninstall = document.createElement('button');
+      uninstall.textContent = '卸载旧版并安装';
+      uninstall.onclick = async () => {
+        modal.remove();
+        try {
+          const removed = await fetch('/api/v1/plugins/' + encodeURIComponent(id), {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            headers: { 'X-Svcd-Csrf': '1' },
+          });
+          if (!removed.ok) throw new Error(await responseError(removed));
+          startInstall(entry);
+        } catch (error) {
+          showNotice('卸载失败：' + (error.message || error), 'bad');
+        }
+      };
+      actions.appendChild(uninstall);
+    }
+    panel.appendChild(actions);
+    modal.onclick = (event) => { if (event.target === modal) modal.remove(); };
+    modal.appendChild(panel);
+    document.body.appendChild(modal);
   }
 
   // The progress dialog can be collapsed; this fixed button is the way back to
@@ -2093,40 +2228,31 @@
   jobDelete.onclick = async () => {
     jobDelete.disabled = true;
     try {
-      await call('install_cancel', {}, 15000);
+      const jobId = state.job && (state.job.jobId || state.job.id);
+      if (jobId) {
+        const response = await fetch('/api/v1/installs/' + encodeURIComponent(jobId), {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'X-Svcd-Csrf': '1' },
+        });
+        if (!response.ok && response.status !== 404) throw new Error(await responseError(response));
+      }
+      stopHostPoll();
       stopPolling();
-      if (state.job) rootChoice.delete(state.job.name);
       state.handoffJob = null;
       hideJobFor = null;
       updateJob(null);
       clearNotice();
-      showNotice('已删除安装任务和下载的文件', 'ok');
+      showNotice('已取消安装任务', 'ok');
       await load({ quiet: true });
     } catch (error) {
       jobDelete.disabled = false;
-      showNotice('删除失败：' + (error.message || error), 'bad');
+      showNotice('取消失败：' + (error.message || error), 'bad');
     }
   };
 
   ui.subscribe({
     onMessage(method, params) {
-      if (method === 'plugin-store/install' && params && 'job' in params && !params.job) {
-        // Another tab deleted the job.
-        stopPolling();
-        state.handoffJob = null;
-        updateJob(null);
-        load({ quiet: true });
-        return;
-      }
-      if (method === 'plugin-store/install' && params && params.job) {
-        updateJob(params.job);
-        if (params.job.done) {
-          stopPolling();
-          load({ quiet: true });
-        } else if (params.job.phase === 'ready') {
-          maybeHandoff(params.job);
-        }
-      }
       if (method === 'plugin-store/catalog') {
         load({ quiet: true });
         if (params && params.ok === false) {
@@ -2160,7 +2286,10 @@
     }
   }
 
-  loadCompat().then(() => load()).then(openLinkedDetail);
+  loadCompat().then(() => load()).then(() => {
+    resumeHostJob();
+    openLinkedDetail();
+  });
 </script>
 </body>
 </html>
