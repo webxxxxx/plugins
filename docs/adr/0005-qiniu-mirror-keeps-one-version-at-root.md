@@ -16,7 +16,7 @@ GitHub Release 在国内的下载速度是这条发布链路的瓶颈，所以�
 - 根目录的 `SHA256SUMS` 只覆盖**最近一次发布**的文件，全量校验以 `index.json` 里的逐文件 `sha256` 为准。保留文件如果换了来源、sha256 未知，字段为 `null`，不假装知道。
 - 单插件发布只会移动它自己的旧文件，其它插件的当前包留在根目录；重跑一个更旧的 tag 时，根目录已有的更新版本不会被降级覆盖（脚本会打 `::warning::`）。
 - 同一次运行里同一身份出现多个版本（构建目录里留了手抄的旧文件）时只上传最新的那个，其余按被取代处理、进 `history/`；否则根目录会同时出现同一插件的两个版本。
-- `index.json` 描述本仓库的产物（插件包、工具链归档、发布公钥）**以及 svcd 本体**。`svcd[]` 由 CI 从 `plugin-manager` 的最新稳定 release 拉取后与包同置根目录，`svcd_sums_url` 指向根目录 `SHA256SUMS`；`release_asset` 在 `catalog_source = qiniu` 时优先读它，缺 `svcd` 小节才回落 GitHub。
+- `index.json` 描述本仓库的产物（插件包、工具链归档、发布公钥）**以及 svcd 本体**。`svcd[]` 由 CI 从 `plugin-manager` 的最新稳定 release 拉取后与包同置根目录，`svcd_sums_url` 指向根目录 `SHA256SUMS`；`search(kind="core")` / `download(kind="core")` 在 `catalog_source = qiniu` 时优先读它，缺 `svcd` 小节才回落 GitHub。
 - 这是一次有意的信任让步：宿主用同一份 `SHA256SUMS` 验归档，镜像同时持有字节与哈希，因此它可以决定「升到哪一版」——伪造不了字节（改不了哈希），但可以让升级停在自洽的旧版。真正的修复是给 svcd 的 release 加签名、由宿主验签；在那之前，`catalog_source` 就是「是否信任镜像选版本」的开关，默认仍是 `github`。
 - 空间域名可以是 http：脚本照配置的 base 生成链接，不为「应该上证书」擅自改成 https（改了就等于指一个证书开不出来的地址）。商店侧的规则是「抓列表用什么协议，就要求下载用什么协议」——https 的列表不许指向 http 的包，http 的列表则一致地用 http。签名保证字节，不保证目录，这点写在使用文档里而不是靠默认值隐藏。
 - svcd 的发布发生在另一个仓库，本仓库收不到它的 tag：`plugin-manager` 的发布流程在 `publish` 成功后用 `repository_dispatch`（`svcd-released`，payload 带 tag）通知 `mirror` 工作流，镜像因此是发布驱动的，而不是定时轮询。发布流程的 `qiniu` job 与它共用 `concurrency: qiniu-mirror`——`index.json` 是读-改-写，两个写入者重叠就会互相覆盖。
