@@ -39,12 +39,38 @@ if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/
     die "当前工具链没有 $PLATFORM 目标：rustup target add $PLATFORM"
 fi
 
+# Windows 宿主直接用本机 MSVC；其他宿主编 msvc 必须走 cargo-xwin。后者会配置
+# clang-cl / lld-link 和 MSVC CRT+SDK（含 lib.exe 等价物），否则 ring 的 cc-rs 会
+# 把宿主 GCC 当成 msvc 编译器，报 "GNU compiler is not supported" / 找不到 lib.exe。
+host_is_windows() {
+    case "$(uname -s 2>/dev/null || echo unknown)" in
+        *_NT-*|MINGW*|MSYS*|CYGWIN*|Windows*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 cd "$HERE"
 # /mnt/d 上直接编会跟 drvfs 较劲；容器里的 CARGO_TARGET_DIR 由 docker-build.sh 指到
 # /usr/soft/build_workspace，宿主上就用仓库里的 target/。
 TARGET_DIR=${CARGO_TARGET_DIR:-$HERE/target}
 
-cargo build --release --target "$PLATFORM"
+case "$PLATFORM" in
+x86_64-pc-windows-msvc)
+    if host_is_windows; then
+        cargo build --release --target "$PLATFORM"
+    else
+        if ! cargo xwin --version >/dev/null 2>&1; then
+            echo "plugin-store: 非 Windows 宿主编 msvc 需要 cargo-xwin，先装（几分钟）…" >&2
+            cargo install cargo-xwin --locked ||
+                die "cargo-xwin 装不上；可设 SVCD_DOCKER=1 用容器里的工具链"
+        fi
+        cargo xwin build --release --target "$PLATFORM"
+    fi
+    ;;
+*)
+    cargo build --release --target "$PLATFORM"
+    ;;
+esac
 
 mkdir -p "$HERE/out"
 case "$PLATFORM" in

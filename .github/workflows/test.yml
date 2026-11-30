@@ -68,6 +68,13 @@ jobs:
         working-directory: plugins/plugin-store
         run: cargo test
 
+      # msvc 交叉构建的路由：非 Windows 宿主必须走 cargo xwin（ring 的 C 部分要
+      # clang-cl/MSVC SDK），Windows 宿主必须走本机 MSVC。用假 cargo/uname 跑真实
+      # build.sh，不下载工具链。
+      - name: plugin-store Windows 交叉构建路由
+        shell: bash
+        run: sh plugins/plugin-store/tests/build-xwin.sh
+
       # 配置校验的契约：每个有配置的插件都声明了 configCheck，而且它只读 SVCD_CONFIG、
       # 好配置过、坏配置被拒（stderr 有原因）、跑完活动配置一个字节不变、不建 data/。
       # 六个插件的程序都在这里现编；没有 go 时 hysteria 那条跳过。
