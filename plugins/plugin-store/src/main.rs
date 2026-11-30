@@ -401,22 +401,31 @@ impl PluginStore {
             return ToolOutcome::error("目录里找不到这个包，请先刷新列表");
         };
         let Some(url) = entry.meta.detail_url.clone() else {
+            log_warn!("目录项没有 detailUrl: {name}");
             return ToolOutcome::error("这个插件没有提供详细说明");
         };
         let url = self.settings.display_url(&url);
         match net::fetch_detail(&url, &self.data_dir) {
-            Ok(detail) => ToolOutcome::text(
-                json!({
-                    "url": detail.url,
-                    "markdown": detail.text,
-                    "fetched_at": detail.fetched_at,
-                    "truncated": detail.truncated,
-                    "cached": detail.cached,
-                    "warning": detail.stale_error,
-                })
-                .to_string(),
-            ),
-            Err(error) => ToolOutcome::error(format!("取详细说明失败：{error}")),
+            Ok(detail) => {
+                if let Some(warning) = detail.stale_error.as_deref() {
+                    log_warn!("取详细说明失败（{url}），使用上次缓存: {warning}");
+                }
+                ToolOutcome::text(
+                    json!({
+                        "url": detail.url,
+                        "markdown": detail.text,
+                        "fetched_at": detail.fetched_at,
+                        "truncated": detail.truncated,
+                        "cached": detail.cached,
+                        "warning": detail.stale_error,
+                    })
+                    .to_string(),
+                )
+            }
+            Err(error) => {
+                log_warn!("取详细说明失败（{url}）: {error}");
+                ToolOutcome::error(format!("取详细说明失败：{error}"))
+            }
         }
     }
 
