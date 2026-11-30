@@ -724,9 +724,10 @@
     return installedRequest;
   }
 
-  /** The one place list arguments are built, so every page asks the same way. */
+  /** The one place search arguments are built, so every page asks the same way. */
   function listArgs(page) {
     return {
+      kind: 'plugin',
       page,
       query: state.query,
       scope: 'device',
@@ -742,11 +743,11 @@
    * filtered rows here. The catalog is a local list, not a network request.
    */
   async function fullCatalog() {
-    const first = await call('list', listArgs(1));
+    const first = await call('search', listArgs(1));
     const pages = Number(first.pages) || 1;
     if (pages <= 1) return first;
     const rest = await Promise.all(
-      Array.from({ length: pages - 1 }, (_, index) => call('list', listArgs(index + 2))),
+      Array.from({ length: pages - 1 }, (_, index) => call('search', listArgs(index + 2))),
     );
     return Object.assign({}, first, {
       items: [first, ...rest].flatMap((page) => page.items || []),
@@ -794,7 +795,7 @@
       let installed;
       if (state.filter === 'all') {
         [data, installed] = await Promise.all([
-          call('list', listArgs(state.page)),
+          call('search', listArgs(state.page)),
           fetchInstalled(refreshInstalled),
         ]);
       } else {

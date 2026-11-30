@@ -31,11 +31,12 @@
   },
   "capabilities": [
     {
-      "name": "list",
-      "desc": "分页列出当前设备支持的插件；按名称搜索",
+      "name": "search",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录；kind=core 返回 svcd 最新发布清单",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "kind": { "type": "string", "enum": ["plugin", "core"] },
           "page": {
             "type": "integer",
             "minimum": 1,
@@ -55,8 +56,13 @@
           },
           "device": {
             "type": "string"
+          },
+          "repo": {
+            "type": "string",
+            "default": "webxxxxx/plugin-manager"
           }
         },
+        "required": ["kind"],
         "additionalProperties": false
       }
     },
@@ -146,15 +152,16 @@
       }
     },
     {
-      "name": "release_asset",
-      "desc": "查 GitHub 最新稳定 release：download=false 回 {tag, version, assets, sumsAsset}；download=true 按精确文件名 asset 取单个 blob，供 svcd 自升级",
+      "name": "download",
+      "desc": "把资源下载到 host temp：kind=core 按精确 asset 文件名下载 svcd 发布资产，返回一个 blob",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "kind": { "type": "string", "enum": ["core"] },
           "repo": { "type": "string", "default": "webxxxxx/plugin-manager" },
-          "download": { "type": "boolean", "default": false },
           "asset": { "type": "string" }
         },
+        "required": ["kind", "asset"],
         "additionalProperties": false
       }
     }

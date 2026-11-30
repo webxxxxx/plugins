@@ -215,7 +215,7 @@ struct PluginStore {
 
 impl Plugin for PluginStore {
     const CAPABILITIES: &'static [&'static str] = &[
-        "list",
+        "search",
         "detail",
         "install",
         "install_status",
@@ -223,12 +223,12 @@ impl Plugin for PluginStore {
         "package_blob",
         "install_result",
         "refresh",
-        "release_asset",
+        "download",
     ];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
-            "list" => self.list(arguments),
+            "search" => self.search(arguments),
             "detail" => self.detail(arguments),
             "install" => self.start_install(arguments),
             "install_status" => self.install_status(),
@@ -236,7 +236,7 @@ impl Plugin for PluginStore {
             "package_blob" => self.package_blob(arguments),
             "install_result" => self.install_result(arguments),
             "refresh" => self.refresh(),
-            "release_asset" => self.release_asset(arguments),
+            "download" => self.download(arguments),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -253,7 +253,19 @@ impl Plugin for PluginStore {
 }
 
 impl PluginStore {
-    fn list(&self, arguments: &Value) -> ToolOutcome {
+    /// Search resources. `kind` picks the source: `plugin` is the generated
+    /// catalog, `core` is the latest svcd release. The host calls `core` for
+    /// self-upgrade; the console and the store page call `plugin`.
+    fn search(&self, arguments: &Value) -> ToolOutcome {
+        match resource_kind(arguments) {
+            Ok("plugin") => self.search_plugins(arguments),
+            Ok("core") => self.search_core(arguments),
+            Ok(_) => unreachable!("resource_kind only returns plugin or core"),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
+
+    fn search_plugins(&self, arguments: &Value) -> ToolOutcome {
         let page = arguments
             .get("page")
             .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
@@ -332,6 +344,7 @@ impl PluginStore {
             .map(|fetched| now_secs().saturating_sub(fetched) > REFRESH_AFTER.as_secs())
             .unwrap_or(true);
         let body = json!({
+            "kind": "plugin",
             "items": items,
             "total": page.total,
             "page": page.page,
@@ -724,49 +737,55 @@ impl PluginStore {
         ToolOutcome::text(json!({ "ok": true, "started": true, "entries": entries }).to_string())
     }
 
-    /// Look up the newest stable GitHub release, optionally downloading one of
-    /// its assets. This is how svcd reaches GitHub for its own upgrade while
-    /// staying TLS-free.
+    /// The latest svcd release, as a resource listing.
     ///
-    /// `download: false` returns `{tag, version, assets:[{name,size}], sumsAsset}`.
-    /// The host picks its archive from `assets` by target suffix and refuses the
-    /// upgrade when `sumsAsset` is null. `download: true` needs `asset` (an exact
-    /// file name) and returns exactly one blob, because the host materializes a
-    /// single `$blobPath` per call; `SHA256SUMS` is fetched with a second call.
-    /// Downloads deliberately skip `PLUGIN_STORE_MIRROR`: a mirror may serve
-    /// plugins, not the daemon itself.
-    fn release_asset(&self, arguments: &Value) -> ToolOutcome {
+    /// `kind=core` is the self-upgrade half of the resource API: it returns
+    /// `{kind, tag, version, assets:[{name,size}], sumsAsset}`. The host picks
+    /// its archive from `assets` by target suffix and refuses the upgrade
+    /// when `sumsAsset` is null. The bytes are fetched with `download`.
+    fn search_core(&self, arguments: &Value) -> ToolOutcome {
         let repo = match optional(arguments, "repo") {
             Ok(Some(repo)) => repo,
             Ok(None) => release::DEFAULT_REPO,
             Err(error) => return ToolOutcome::error(error),
         };
-        let download = match arguments.get("download") {
-            None => false,
-            Some(Value::Bool(value)) => *value,
-            Some(_) => return ToolOutcome::error("download 只能是 true 或 false"),
-        };
-        let asset_name = match optional(arguments, "asset") {
-            Ok(asset) => asset,
-            Err(error) => return ToolOutcome::error(error),
-        };
-        // Validate the download target before the API call, so a missing name
-        // never burns a request from the anonymous quota.
-        let download_target = if download {
-            match asset_name {
-                Some(name) => Some(name),
-                None => return ToolOutcome::error("download=true 时必须给 asset 文件名"),
-            }
-        } else {
-            None
-        };
-
         let release = match self.daemon_release(repo) {
             Ok(release) => release,
             Err(error) => return ToolOutcome::error(error),
         };
-        let Some(asset_name) = download_target else {
-            return ToolOutcome::text(release::release_json(&release).to_string());
+        let mut value = release::release_json(&release);
+        value["kind"] = json!("core");
+        ToolOutcome::text(value.to_string())
+    }
+
+    /// Download a resource into host temp. `kind=core` downloads one exact
+    /// svcd release asset (archive or `SHA256SUMS`); the host materializes one
+    /// blob per call, so the two assets are two calls.
+    fn download(&self, arguments: &Value) -> ToolOutcome {
+        match resource_kind(arguments) {
+            Ok("core") => self.download_core(arguments),
+            Ok("plugin") => {
+                ToolOutcome::error("download(kind=plugin) 由宿主 install job 接线后启用")
+            }
+            Ok(_) => unreachable!("resource_kind only returns plugin or core"),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
+
+    fn download_core(&self, arguments: &Value) -> ToolOutcome {
+        let repo = match optional(arguments, "repo") {
+            Ok(Some(repo)) => repo,
+            Ok(None) => release::DEFAULT_REPO,
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let asset_name = match optional(arguments, "asset") {
+            Ok(Some(name)) => name,
+            Ok(None) => return ToolOutcome::error("download(kind=core) 必须给 asset 文件名"),
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let release = match self.daemon_release(repo) {
+            Ok(release) => release,
+            Err(error) => return ToolOutcome::error(error),
         };
         let asset = match release::download_asset(&release, asset_name) {
             Ok(asset) => asset,
@@ -859,6 +878,16 @@ fn optional<'a>(arguments: &'a Value, key: &str) -> Result<Option<&'a str>, Stri
         None => Ok(None),
         Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value.trim())),
         Some(_) => Err(format!("{key} 必须是非空字符串")),
+    }
+}
+
+/// The one discriminant shared by `search` and `download`.
+fn resource_kind(arguments: &Value) -> Result<&str, String> {
+    match arguments.get("kind") {
+        Some(Value::String(kind)) if kind == "plugin" || kind == "core" => Ok(kind.as_str()),
+        Some(Value::String(kind)) => Err(format!("kind 只能是 plugin 或 core，收到 {kind}")),
+        Some(_) => Err("kind 只能是 plugin 或 core".into()),
+        None => Err("缺少参数 kind（plugin 或 core）".into()),
     }
 }
 
@@ -2489,7 +2518,7 @@ mod tests {
     }
 
     #[test]
-    fn list_marks_the_store_itself() {
+    fn search_plugins_marks_the_store_itself() {
         let dir = std::env::temp_dir().join(format!(
             "plugin-store-list-{}-{}",
             std::process::id(),
@@ -2512,9 +2541,11 @@ mod tests {
             }];
         }
 
-        match store.list(&json!({ "scope": "all", "platform": "x86_64-unknown-linux-gnu" })) {
+        match store.search(
+            &json!({ "kind": "plugin", "scope": "all", "platform": "x86_64-unknown-linux-gnu" }),
+        ) {
             ToolOutcome::Text(text) => {
-                let body: Value = serde_json::from_str(&text).expect("list returns JSON");
+                let body: Value = serde_json::from_str(&text).expect("search returns JSON");
                 assert_eq!(body["self"], "plugin-store");
                 assert_eq!(body["total"], 1);
             }
@@ -2569,9 +2600,11 @@ mod tests {
             }];
         }
 
-        match store.list(&json!({ "scope": "all", "platform": "x86_64-unknown-linux-gnu" })) {
+        match store.search(
+            &json!({ "kind": "plugin", "scope": "all", "platform": "x86_64-unknown-linux-gnu" }),
+        ) {
             ToolOutcome::Text(text) => {
-                let body: Value = serde_json::from_str(&text).expect("list returns JSON");
+                let body: Value = serde_json::from_str(&text).expect("search returns JSON");
                 let variant = &body["items"][0]["variants"][0];
                 assert_eq!(variant["display_name"], "演示");
                 assert_eq!(variant["summary"], "一句话简介");
@@ -2648,9 +2681,11 @@ mod tests {
             }];
         }
 
-        match store.list(&json!({ "scope": "all", "platform": "x86_64-unknown-linux-gnu" })) {
+        match store.search(
+            &json!({ "kind": "plugin", "scope": "all", "platform": "x86_64-unknown-linux-gnu" }),
+        ) {
             ToolOutcome::Text(text) => {
-                let body: Value = serde_json::from_str(&text).expect("list returns JSON");
+                let body: Value = serde_json::from_str(&text).expect("search returns JSON");
                 let variant = &body["items"][0]["variants"][0];
                 assert_eq!(
                     variant["icon_url"],
@@ -2821,7 +2856,7 @@ mod tests {
     }
 
     #[test]
-    fn release_asset_rejects_bad_arguments_before_touching_the_network() {
+    fn search_and_download_reject_bad_arguments_before_touching_the_network() {
         let dir = std::env::temp_dir().join(format!(
             "plugin-store-release-args-{}-{}",
             std::process::id(),
@@ -2831,13 +2866,23 @@ mod tests {
         let store = store_with(&dir, job("done"));
 
         for arguments in [
-            json!({ "download": "yes" }),
-            json!({ "repo": 7 }),
-            json!({ "asset": 3 }),
-            json!({ "download": true }),
-            json!({ "download": true, "asset": "  " }),
+            json!({}),
+            json!({ "kind": "nope" }),
+            json!({ "kind": "core", "repo": 7 }),
         ] {
-            match store.release_asset(&arguments) {
+            match store.search(&arguments) {
+                ToolOutcome::Error(text) => assert!(!text.is_empty(), "{arguments}"),
+                ToolOutcome::Text(text) => panic!("expected an error for {arguments}: {text}"),
+                ToolOutcome::Blob { .. } => panic!("expected an error for {arguments}"),
+            }
+        }
+        for arguments in [
+            json!({ "kind": "plugin" }),
+            json!({ "kind": "core" }),
+            json!({ "kind": "core", "asset": 3 }),
+            json!({ "kind": "core", "asset": "  " }),
+        ] {
+            match store.download(&arguments) {
                 ToolOutcome::Error(text) => assert!(!text.is_empty(), "{arguments}"),
                 ToolOutcome::Text(text) => panic!("expected an error for {arguments}: {text}"),
                 ToolOutcome::Blob { .. } => panic!("expected an error for {arguments}"),
@@ -2848,7 +2893,7 @@ mod tests {
     }
 
     #[test]
-    fn release_asset_can_read_the_daemon_from_the_mirror() {
+    fn search_core_can_read_the_daemon_from_the_mirror() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -2916,9 +2961,10 @@ mod tests {
             ..store_with(&dir, job("done"))
         };
 
-        match store.release_asset(&json!({})) {
+        match store.search(&json!({ "kind": "core" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(value["kind"], "core");
                 assert_eq!(value["tag"], "v0.1.5");
                 assert_eq!(value["version"], "0.1.5");
                 assert_eq!(value["sumsAsset"], "SHA256SUMS");
@@ -2927,9 +2973,9 @@ mod tests {
             _ => panic!("the metadata call must answer with JSON text"),
         }
 
-        match store.release_asset(
-            &json!({"download": true, "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip"}),
-        ) {
+        match store
+            .download(&json!({"kind": "core", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip"}))
+        {
             ToolOutcome::Blob { path, name, .. } => {
                 assert_eq!(name, "svcd-0.1.5-x86_64-pc-windows-msvc.zip");
                 assert_eq!(fs::read(path).unwrap(), archive);
@@ -3007,10 +3053,11 @@ mod tests {
             ..store_with(&dir, job("done"))
         };
 
-        match store.release_asset(&json!({})) {
+        match store.search(&json!({ "kind": "core" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
                 // The mirror had nothing, so the answer came from GitHub.
+                assert_eq!(value["kind"], "core");
                 assert_eq!(value["tag"], "v0.2.0");
                 assert_eq!(
                     value["assets"][0]["name"],
@@ -3026,7 +3073,7 @@ mod tests {
     }
 
     #[test]
-    fn release_asset_returns_exactly_one_blob_per_download() {
+    fn download_core_returns_exactly_one_blob_per_asset() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -3098,9 +3145,10 @@ mod tests {
             ..store_with(&dir, job("done"))
         };
 
-        match store.release_asset(&json!({})) {
+        match store.search(&json!({ "kind": "core" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(value["kind"], "core");
                 assert_eq!(value["tag"], "v0.1.5");
                 assert_eq!(value["version"], "0.1.5");
                 assert_eq!(value["sumsAsset"], "SHA256SUMS");
@@ -3109,8 +3157,8 @@ mod tests {
             _ => panic!("the metadata call must answer with JSON text"),
         }
 
-        match store.release_asset(&json!({
-            "download": true,
+        match store.download(&json!({
+            "kind": "core",
             "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip"
         })) {
             ToolOutcome::Blob {
@@ -3125,7 +3173,7 @@ mod tests {
             _ => panic!("a download must be exactly one blob"),
         }
 
-        match store.release_asset(&json!({ "download": true, "asset": "SHA256SUMS" })) {
+        match store.download(&json!({ "kind": "core", "asset": "SHA256SUMS" })) {
             ToolOutcome::Blob { path, .. } => assert_eq!(fs::read(path).unwrap(), sums),
             _ => panic!("the checksum list must be exactly one blob"),
         }
