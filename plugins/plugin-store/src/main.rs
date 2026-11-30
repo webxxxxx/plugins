@@ -185,6 +185,9 @@ struct Job {
     done: bool,
     ok: bool,
     started_at: u64,
+    /// The package file a host-owned download wrote; `None` for the legacy
+    /// page-owned install that hands bytes off with `package_blob`.
+    path: Option<String>,
 }
 
 struct State {
@@ -224,6 +227,8 @@ impl Plugin for PluginStore {
         "install_result",
         "refresh",
         "download",
+        "download_status",
+        "download_cancel",
     ];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
@@ -237,6 +242,8 @@ impl Plugin for PluginStore {
             "install_result" => self.install_result(arguments),
             "refresh" => self.refresh(),
             "download" => self.download(arguments),
+            "download_status" => self.download_status(),
+            "download_cancel" => self.download_cancel(),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -484,6 +491,7 @@ impl PluginStore {
             done: false,
             ok: false,
             started_at: now_secs(),
+            path: None,
         };
         {
             let mut state = match self.state.lock() {
@@ -561,6 +569,157 @@ impl PluginStore {
         let transfer = job_transfer_path(&self.download_dir, &job);
         remove_if_idle(&transfer);
         remove_if_idle(&net::part_path(&transfer));
+        svcd_plugin::emit("plugin-store/install", json!({ "job": null }));
+        ToolOutcome::text(json!({ "ok": true }).to_string())
+    }
+
+    /// Download one catalog package straight into host temp for the host
+    /// install job. This is the host-facing replacement for `install` +
+    /// `package_blob`: the store never hands bytes to the browser.
+    fn start_download(&self, arguments: &Value) -> ToolOutcome {
+        let (name, version, platform) = match (
+            required(arguments, "name"),
+            required(arguments, "version"),
+            required(arguments, "platform"),
+        ) {
+            (Ok(name), Ok(version), Ok(platform)) => (name, version, platform),
+            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                return ToolOutcome::error(error)
+            }
+        };
+        let device = arguments
+            .get("device")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let entry = {
+            let state = match self.state.lock() {
+                Ok(state) => state,
+                Err(_) => return ToolOutcome::error("状态锁不可用"),
+            };
+            if let Some(job) = state.job.as_ref() {
+                if !job.done && job.phase != "ready" {
+                    return ToolOutcome::error(format!(
+                        "已有下载任务在运行：{}（{}）",
+                        job.name, job.phase
+                    ));
+                }
+            }
+            match state
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.name == name
+                        && entry.version == version
+                        && entry.platform == platform
+                        && entry.device.as_deref().unwrap_or("") == device
+                })
+                .cloned()
+            {
+                Some(entry) => entry,
+                None => return ToolOutcome::error("目录里找不到这个包，请先刷新列表"),
+            }
+        };
+        let incoming = self.temp_dir.join("incoming");
+        if let Err(error) = fs::create_dir_all(&incoming) {
+            return ToolOutcome::error(format!("{}: {error}", incoming.display()));
+        }
+        let package = incoming.join(package_file(&entry));
+        let id = next_job_id();
+        let job = Job {
+            id,
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            platform: entry.platform.clone(),
+            device: entry.device.clone(),
+            phase: "queued".into(),
+            downloaded: 0,
+            total: (entry.size_bytes > 0).then_some(entry.size_bytes),
+            message: "排队中".into(),
+            done: false,
+            ok: false,
+            started_at: now_secs(),
+            path: Some(package.to_string_lossy().into_owned()),
+        };
+        {
+            let mut state = match self.state.lock() {
+                Ok(state) => state,
+                Err(_) => return ToolOutcome::error("状态锁不可用"),
+            };
+            state.job = Some(job.clone());
+        }
+        emit_job(&job);
+
+        let state = Arc::clone(&self.state);
+        let cancel = self.cancel.clone();
+        let thread_job = job.clone();
+        if let Err(error) = thread::Builder::new()
+            .name(format!("download-{}", entry.name))
+            .spawn(move || run_install(state, incoming, entry, thread_job, cancel))
+        {
+            let mut guard = match self.state.lock() {
+                Ok(guard) => guard,
+                Err(_) => return ToolOutcome::error("下载线程启动失败"),
+            };
+            if let Some(current) = guard.job.as_mut() {
+                if current.id == id {
+                    current.phase = "error".into();
+                    current.message = format!("下载线程启动失败: {error}");
+                    current.done = true;
+                }
+            }
+            return ToolOutcome::error(format!("下载线程启动失败: {error}"));
+        }
+
+        ToolOutcome::text(json!({ "job": job_json(&job), "path": job.path }).to_string())
+    }
+
+    fn download_status(&self) -> ToolOutcome {
+        let state = match self.state.lock() {
+            Ok(state) => state,
+            Err(_) => return ToolOutcome::error("状态锁不可用"),
+        };
+        ToolOutcome::text(json!({ "job": state.job.as_ref().map(job_json) }).to_string())
+    }
+
+    /// Cancel a host-owned download. The job may be ready (host has not read
+    /// it yet) or still downloading; the target package and its transfer belong
+    /// to this job, so both go away.
+    fn download_cancel(&self) -> ToolOutcome {
+        let job = {
+            let mut state = match self.state.lock() {
+                Ok(state) => state,
+                Err(_) => return ToolOutcome::error("状态锁不可用"),
+            };
+            let job = match state.job.as_ref() {
+                Some(job) => job.clone(),
+                None => return ToolOutcome::error("没有可取消的下载任务"),
+            };
+            if !can_delete(&job) {
+                return ToolOutcome::error("下载已经交给宿主，无法取消");
+            }
+            state.job = None;
+            job
+        };
+        if let Some(path) = &job.path {
+            let path = PathBuf::from(path);
+            remove_download(&path);
+            if let Some(directory) = path.parent() {
+                let transfer = job_transfer_path(directory, &job);
+                remove_if_idle(&transfer);
+                remove_if_idle(&net::part_path(&transfer));
+            }
+        } else {
+            let package = self.download_dir.join(package_file_parts(
+                &job.name,
+                &job.version,
+                &job.platform,
+                job.device.as_deref(),
+            ));
+            remove_download(&package);
+            let transfer = job_transfer_path(&self.download_dir, &job);
+            remove_if_idle(&transfer);
+            remove_if_idle(&net::part_path(&transfer));
+        }
         svcd_plugin::emit("plugin-store/install", json!({ "job": null }));
         ToolOutcome::text(json!({ "ok": true }).to_string())
     }
@@ -764,9 +923,7 @@ impl PluginStore {
     fn download(&self, arguments: &Value) -> ToolOutcome {
         match resource_kind(arguments) {
             Ok("core") => self.download_core(arguments),
-            Ok("plugin") => {
-                ToolOutcome::error("download(kind=plugin) 由宿主 install job 接线后启用")
-            }
+            Ok("plugin") => self.start_download(arguments),
             Ok(_) => unreachable!("resource_kind only returns plugin or core"),
             Err(error) => ToolOutcome::error(error),
         }
@@ -1046,6 +1203,7 @@ fn job_json(job: &Job) -> Value {
         "done": job.done,
         "ok": job.ok,
         "started_at": job.started_at,
+        "path": job.path,
     })
 }
 
@@ -2181,6 +2339,7 @@ mod tests {
             done: false,
             ok: false,
             started_at: 0,
+            path: None,
         }
     }
 
@@ -2231,6 +2390,7 @@ mod tests {
             done: false,
             ok: false,
             started_at: 0,
+            path: None,
         };
         let store = store_with(&dir, job);
         let package = dir.join("hysteria-16.0.0-armv7-unknown-linux-musleabihf.spk");
@@ -2454,6 +2614,7 @@ mod tests {
             done: false,
             ok: false,
             started_at: 0,
+            path: None,
         };
         let store = store_with(&dir, job);
         store.state.lock().unwrap().entries.push(package_entry(
