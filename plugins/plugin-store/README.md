@@ -72,7 +72,7 @@ raw 排第一：它给的就是分支当前内容，没有配额。2、3 是两�
 
 ### 宿主 install job 的下载
 
-宿主 `/api/v1/installs` 不通过浏览器取字节：它调用 `download({kind:"plugin", name, version, platform, device})`，插件把包直接写到 `$SVCD_TEMP_DIR/incoming/<包名>`，返回 `{job, path}`；`download_status` 返回同一 job 的进度与 path，`download_cancel` 取消并删除目标文件。宿主拿到 path 后自己验签/平台/空间并用 `plugin.install` 安装，完成后调 `download_cancel` 清掉 store 的任务槽。公开工具只剩 `search`/`detail`/`refresh`/`download`/`download_status`/`download_cancel`；商店页也走宿主 job，旧的 install 方法只留在测试夹具，待清理。
+宿主 `/api/v1/installs` 不通过浏览器取字节：它调用 `download({kind:"plugin", name, version, platform, device})`，插件把包直接写到 `$SVCD_TEMP_DIR/incoming/<包名>`，返回 `{job, path}`；`download_status` 返回同一 job 的进度与 path，`download_cancel` 取消并删除目标文件。宿主拿到 path 后自己验签/平台/空间并用 `plugin.install` 安装，完成后调 `download_cancel` 清掉 store 的任务槽。公开工具只剩 `search`/`detail`/`refresh`/`download`/`download_status`/`download_cancel`；商店页也走宿主 job，旧的 install 方法与页面死代码已删除。
 
 ### 命令行批量下载
 
@@ -214,21 +214,7 @@ download({ "kind": "core", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip" })
   用本地 HTTP 假 transport 覆盖：下载文件与响应体逐字节一致，`.part` 已清理，路径在
   `incoming/` 下；不依赖外网。限流响应另有一条本地假 403 用例，直接驱动 `net::fetch_json`
   验证 `x-ratelimit-*` 头与可读文案。
-- 安装收尾：`a_failed_install_drops_the_downloaded_package` 断言失败报告后 `.spk` 与本任务的 `.download`（含 `.part`） 都不在了，且更新任务的文件原样保留。
 - 删除重下（#18）：`a_deleted_download_does_not_break_the_next_one` 用分块放行的本地服务器复现「下载中删除 → 立刻重下」，断言第二个任务走到 `ready` 而不是 `...spk: No such file or directory (os error 2)`；`startup_clears_transfers_but_keeps_the_cache` 覆盖启动清理。
-- 空间与选根的判断（页面里的 `diskPlan` → `spacePlan` / `placePlan` / `rootRows`）有一条不依赖浏览器的用例：
-  `node plugins/plugin-store/tests/disk-plan.mjs`（`test` 工作流会跑）。它从页面源码里抽出真实函数，用假 `fetch` 跑
-  十七种情形：单根/多根/哪都不够、设备上的升级（旧版 15.7 MiB、空闲 17.5 MiB → 弹框）、
-  两份额度都够、连新包都装不下、老宿主没有 `/api/v1/disk` 时不拦安装；开关关或只有一个根不弹框；
-  开关开时默认选装得下的最小根、升级留在记录里的根、卷没挂上的根不会被选中、一次安装只问一次、取消即取消。
-  选根弹框本身也对着一个最小假 DOM 跑（行、禁用原因、预选、确认、取消），`rootRows` 的
-  「放不下 / 没挂上 / 换根要先卸载」三种原因各有断言。注入验证：POST 里去掉 `root`、去掉一次安装结束后的
-  记忆清理、忽略开关、把默认根改成「最大空闲」，都能让它变红。页面结构改了标记位置时它会直接报错，
-  而不是悄悄什么都没测。
-- 失败提示只报真实原因（#21）：\`package_blob\` 插件侧报错时 \`invokeResult\` 不抛异常，旧代码只看
-  \`structuredContent.\$blob\`，于是任何原因都变成「宿主没有返回安装包 blob」；现在 \`isError\` 直接把插件的话
-  抛出来。报失败前还会问一次宿主（\`GET /api/v1/services\`）：这个插件的版本已经是目标版本就当成功——
-  自升级在 POST 之后就把包搬走了，重试再叫 \`package_blob\` 只会得到「文件还没有下载完成」，那不该被报成失败。
 - 认证与缓存：`an_etag_turns_a_repeated_check_into_a_cached_304`、
   `a_configured_token_is_sent_as_a_bearer_header`、`a_token_file_is_read_trimmed_and_never_beats_the_environment`
   与 `a_rate_limited_answer_points_at_the_token_file` 都用本地 TCP 假服务器覆盖，

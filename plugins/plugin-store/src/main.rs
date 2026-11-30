@@ -185,8 +185,7 @@ struct Job {
     done: bool,
     ok: bool,
     started_at: u64,
-    /// The package file a host-owned download wrote; `None` for the legacy
-    /// page-owned install that hands bytes off with `package_blob`.
+    /// The package file a host-owned download wrote.
     path: Option<String>,
 }
 
@@ -206,8 +205,8 @@ struct PluginStore {
     /// The user's config file: GitHub token and release-cache window.
     settings: settings::Settings,
     data_dir: PathBuf,
-    /// Transient package downloads live under the plugin root, not beside the
-    /// host's data root.
+    /// Legacy store temp root. New downloads go straight to host temp; this is
+    /// only read to report whether an old cached package is still here.
     download_dir: PathBuf,
     temp_dir: PathBuf,
     own_id: String,
@@ -421,154 +420,8 @@ impl PluginStore {
         }
     }
 
-    #[allow(dead_code)]
-    fn start_install(&self, arguments: &Value) -> ToolOutcome {
-        let (name, version, platform) = match (
-            required(arguments, "name"),
-            required(arguments, "version"),
-            required(arguments, "platform"),
-        ) {
-            (Ok(name), Ok(version), Ok(platform)) => (name, version, platform),
-            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-                return ToolOutcome::error(error)
-            }
-        };
-        let device = arguments
-            .get("device")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let entry = {
-            let state = match self.state.lock() {
-                Ok(state) => state,
-                Err(_) => return ToolOutcome::error("状态锁不可用"),
-            };
-            if let Some(job) = state.job.as_ref() {
-                if !job.done && job.phase != "ready" {
-                    return ToolOutcome::error(format!(
-                        "已有安装任务在运行：{}（{}）",
-                        job.name, job.phase
-                    ));
-                }
-            }
-            match state
-                .entries
-                .iter()
-                .find(|entry| {
-                    entry.name == name
-                        && entry.version == version
-                        && entry.platform == platform
-                        && entry.device.as_deref().unwrap_or("") == device
-                })
-                .cloned()
-            {
-                Some(entry) => entry,
-                None => {
-                    return ToolOutcome::error("目录里找不到这个包，请先刷新列表");
-                }
-            }
-        };
-
-        let id = next_job_id();
-        let job = Job {
-            id,
-            name: entry.name.clone(),
-            version: entry.version.clone(),
-            platform: entry.platform.clone(),
-            device: entry.device.clone(),
-            phase: "queued".into(),
-            downloaded: 0,
-            total: (entry.size_bytes > 0).then_some(entry.size_bytes),
-            message: "排队中".into(),
-            done: false,
-            ok: false,
-            started_at: now_secs(),
-            path: None,
-        };
-        {
-            let mut state = match self.state.lock() {
-                Ok(state) => state,
-                Err(_) => return ToolOutcome::error("状态锁不可用"),
-            };
-            state.job = Some(job.clone());
-        }
-        emit_job(&job);
-
-        let state = Arc::clone(&self.state);
-        let download_dir = self.download_dir.clone();
-        let cancel = self.cancel.clone();
-        let thread_job = job.clone();
-        if let Err(error) = thread::Builder::new()
-            .name(format!("install-{}", entry.name))
-            .spawn(move || run_install(state, download_dir, entry, thread_job, cancel))
-        {
-            let mut guard = match self.state.lock() {
-                Ok(guard) => guard,
-                Err(_) => return ToolOutcome::error("安装线程启动失败"),
-            };
-            if let Some(current) = guard.job.as_mut() {
-                if current.id == id {
-                    current.phase = "error".into();
-                    current.message = format!("安装线程启动失败: {error}");
-                    current.done = true;
-                }
-            }
-            return ToolOutcome::error(format!("安装线程启动失败: {error}"));
-        }
-
-        ToolOutcome::text(json!({ "job": job_json(&job) }).to_string())
-    }
-
-    #[allow(dead_code)]
-    fn install_status(&self) -> ToolOutcome {
-        let state = match self.state.lock() {
-            Ok(state) => state,
-            Err(_) => return ToolOutcome::error("状态锁不可用"),
-        };
-        ToolOutcome::text(json!({ "job": state.job.as_ref().map(job_json) }).to_string())
-    }
-
-    /// Delete the current job: stop an in-flight download, remove the cached
-    /// package, and drop the job so the page starts from a clean state. Once
-    /// the bytes are with the host there is nothing left to call back, so the
-    /// installing phase refuses.
-    #[allow(dead_code)]
-    fn cancel_install(&self) -> ToolOutcome {
-        let job = {
-            let mut state = match self.state.lock() {
-                Ok(state) => state,
-                Err(_) => return ToolOutcome::error("状态锁不可用"),
-            };
-            let job = match state.job.as_ref() {
-                Some(job) => job.clone(),
-                None => return ToolOutcome::error("没有可删除的安装任务"),
-            };
-            if !can_delete(&job) {
-                return ToolOutcome::error("安装已经交给宿主，无法删除");
-            }
-            state.job = None;
-            job
-        };
-        // Clearing the job is what makes the download thread stop between read
-        // chunks; its handle may take a moment to close on Windows.
-        let package = self.download_dir.join(package_file_parts(
-            &job.name,
-            &job.version,
-            &job.platform,
-            job.device.as_deref(),
-        ));
-        remove_download(&package);
-        // The transfer belongs to the download thread, which may still hold the
-        // handle (Windows): best effort here, the thread removes its own file.
-        let transfer = job_transfer_path(&self.download_dir, &job);
-        remove_if_idle(&transfer);
-        remove_if_idle(&net::part_path(&transfer));
-        svcd_plugin::emit("plugin-store/install", json!({ "job": null }));
-        ToolOutcome::text(json!({ "ok": true }).to_string())
-    }
-
     /// Download one catalog package straight into host temp for the host
-    /// install job. This is the host-facing replacement for `install` +
-    /// `package_blob`: the store never hands bytes to the browser.
+    /// install job. The store never hands bytes to the browser.
     fn start_download(&self, arguments: &Value) -> ToolOutcome {
         let (name, version, platform) = match (
             required(arguments, "name"),
@@ -701,154 +554,9 @@ impl PluginStore {
                 remove_if_idle(&transfer);
                 remove_if_idle(&net::part_path(&transfer));
             }
-        } else {
-            let package = self.download_dir.join(package_file_parts(
-                &job.name,
-                &job.version,
-                &job.platform,
-                job.device.as_deref(),
-            ));
-            remove_download(&package);
-            let transfer = job_transfer_path(&self.download_dir, &job);
-            remove_if_idle(&transfer);
-            remove_if_idle(&net::part_path(&transfer));
         }
         svcd_plugin::emit("plugin-store/install", json!({ "job": null }));
         ToolOutcome::text(json!({ "ok": true }).to_string())
-    }
-
-    /// Copy the cached package into the host's incoming directory and return it
-    /// as a blob result. The browser then POSTs the blob to the existing
-    /// /api/v1/plugins endpoint, so the daemon performs the signature and
-    /// platform checks exactly as it does for the management page.
-    #[allow(dead_code)]
-    fn package_blob(&self, arguments: &Value) -> ToolOutcome {
-        let (name, version, platform) = match (
-            required(arguments, "name"),
-            required(arguments, "version"),
-            required(arguments, "platform"),
-        ) {
-            (Ok(name), Ok(version), Ok(platform)) => (name, version, platform),
-            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-                return ToolOutcome::error(error)
-            }
-        };
-        let device = arguments
-            .get("device")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let entry = {
-            let state = match self.state.lock() {
-                Ok(state) => state,
-                Err(_) => return ToolOutcome::error("状态锁不可用"),
-            };
-            match state
-                .entries
-                .iter()
-                .find(|entry| {
-                    entry.name == name
-                        && entry.version == version
-                        && entry.platform == platform
-                        && entry.device.as_deref().unwrap_or("") == device
-                })
-                .cloned()
-            {
-                Some(entry) => entry,
-                None => return ToolOutcome::error("目录里找不到这个包"),
-            }
-        };
-        let package = self.download_dir.join(package_file(&entry));
-        if !package
-            .metadata()
-            .map(|meta| meta.is_file() && meta.len() > 0)
-            .unwrap_or(false)
-        {
-            return ToolOutcome::error("文件还没有下载完成");
-        }
-        let incoming = self.temp_dir.join("incoming");
-        if let Err(error) = fs::create_dir_all(&incoming) {
-            return ToolOutcome::error(format!("{}: {error}", incoming.display()));
-        }
-        let target = incoming.join(package_file(&entry));
-        if let Err(error) = hand_off(&package, &target) {
-            return ToolOutcome::error(error);
-        }
-        let updated_job = {
-            if let Ok(mut state) = self.state.lock() {
-                if let Some(job) = state.job.as_mut() {
-                    if job.name == entry.name
-                        && job.version == entry.version
-                        && job.platform == entry.platform
-                        && job.device.as_deref().unwrap_or("") == device
-                    {
-                        job.phase = "installing".into();
-                        job.message = "已交给宿主安装".into();
-                        Some(job.clone())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        };
-        if let Some(job) = updated_job {
-            emit_job(&job);
-        }
-        ToolOutcome::Blob {
-            path: target,
-            name: package_file(&entry),
-            mime_type: "application/octet-stream".into(),
-        }
-    }
-
-    #[allow(dead_code)]
-    fn install_result(&self, arguments: &Value) -> ToolOutcome {
-        let ok = arguments
-            .get("ok")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let message = arguments
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or(if ok {
-                "已安装并启动"
-            } else {
-                "安装失败"
-            })
-            .to_string();
-        let mut state = match self.state.lock() {
-            Ok(state) => state,
-            Err(_) => return ToolOutcome::error("状态锁不可用"),
-        };
-        let Some(job) = state.job.as_mut() else {
-            return ToolOutcome::error("没有安装任务");
-        };
-        job.phase = if ok { "done".into() } else { "error".into() };
-        job.message = message;
-        job.done = true;
-        job.ok = ok;
-        let job = job.clone();
-        drop(state);
-        emit_job(&job);
-        // 安装一结束就删掉下载副本：`download_dir` 是传输暂存，不是仓库。
-        // 只在成功时删，失败时留一份「重试不用再下载」会把小卷占满——34 MB
-        // 的 OpenWrt 上，一次失败的 15.7 MiB 安装就让 temp 一直不清。
-        let downloaded = self.download_dir.join(package_file_parts(
-            &job.name,
-            &job.version,
-            &job.platform,
-            job.device.as_deref(),
-        ));
-        remove_download(&downloaded);
-        // The transfer is named after the job, so a newer download of the same
-        // package keeps its own file.
-        let transfer = job_transfer_path(&self.download_dir, &job);
-        remove_download(&transfer);
-        remove_download(&net::part_path(&transfer));
-        ToolOutcome::text(json!({ "job": job_json(&job) }).to_string())
     }
 
     fn refresh(&self) -> ToolOutcome {
@@ -1223,36 +931,6 @@ fn job_is_current(state: &Arc<Mutex<State>>, id: u64) -> bool {
 
 /// Remove a downloaded package or its `.part`, tolerating a download thread
 /// that is still closing the handle: Windows refuses to unlink an open file.
-/// Move the downloaded package into the host's incoming directory.
-///
-/// The download lives under the plugin data root and `$SVCD_TEMP_DIR/incoming`
-/// is normally the same filesystem, so a rename is enough — and it matters:
-/// copying a 15.7 MiB package needs a second 15.7 MiB, which a small `/data`
-/// volume does not have; a failed copy also used to leave a partial file in
-/// `incoming/` that nothing cleaned. A cross-device rename falls back to copy,
-/// and any partial target is removed on failure.
-#[allow(dead_code)]
-fn hand_off(package: &Path, target: &Path) -> Result<(), String> {
-    match fs::remove_file(target) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("{}: {error}", target.display())),
-    }
-    if fs::rename(package, target).is_ok() {
-        return Ok(());
-    }
-    match fs::copy(package, target) {
-        Ok(_) => {
-            remove_download(package);
-            Ok(())
-        }
-        Err(error) => {
-            let _ = fs::remove_file(target);
-            Err(format!("{}: {error}", target.display()))
-        }
-    }
-}
-
 fn remove_download(path: &Path) {
     for attempt in 0..20 {
         match fs::remove_file(path) {
@@ -1907,6 +1585,49 @@ mod tests {
     }
 
     #[test]
+    fn legacy_install_code_is_gone() {
+        let page = include_str!("../package/payload/web/index.html");
+        for needle in [
+            "call('install_status'",
+            "call('install_result'",
+            "package_blob",
+            "function startPolling(",
+            "function maybeHandoff(",
+            "function handoff(",
+            "function diskPlan(",
+            "function spacePlan(",
+            "function placePlan(",
+            "function releaseBlob(",
+            "rootChoice",
+        ] {
+            assert!(
+                !page.contains(needle),
+                "legacy install code is still on the page: {needle}"
+            );
+        }
+        let source = include_str!("main.rs");
+        for name in [
+            "start_install",
+            "install_status",
+            "cancel_install",
+            "package_blob",
+            "install_result",
+            "hand_off",
+        ] {
+            let needle = format!("fn {name}(");
+            assert!(
+                !source.contains(&needle),
+                "legacy store method is still present: {needle}"
+            );
+        }
+        let allow = concat!("#[allow(", "dead_code)]");
+        assert!(
+            !source.contains(allow),
+            "legacy dead-code allowance remains"
+        );
+    }
+
+    #[test]
     fn declared_capabilities_match_the_manifest() {
         let mut declared = svcd_plugin::declared_capabilities(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -2383,67 +2104,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_install_drops_the_downloaded_package() {
-        let dir = std::env::temp_dir().join(format!(
-            "plugin-store-failed-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let job = Job {
-            id: 7,
-            name: "hysteria".into(),
-            version: "16.0.0".into(),
-            platform: "armv7-unknown-linux-musleabihf".into(),
-            device: None,
-            phase: "installing".into(),
-            downloaded: 15,
-            total: Some(15),
-            message: String::new(),
-            done: false,
-            ok: false,
-            started_at: 0,
-            path: None,
-        };
-        let store = store_with(&dir, job);
-        let package = dir.join("hysteria-16.0.0-armv7-unknown-linux-musleabihf.spk");
-        fs::write(&package, b"spk").unwrap();
-        let transfer = dir.join("hysteria-16.0.0-armv7-unknown-linux-musleabihf.spk.7.download");
-        fs::write(&transfer, b"spk").unwrap();
-        fs::write(net::part_path(&transfer), b"part").unwrap();
-        // A newer job's transfer must survive: cleanup owns one job, not a path.
-        let newer = dir.join("hysteria-16.0.0-armv7-unknown-linux-musleabihf.spk.8.download");
-        fs::write(&newer, b"spk").unwrap();
-
-        let outcome = store.install_result(&json!({"ok": false, "message": "安装失败"}));
-        assert!(
-            !matches!(outcome, svcd_plugin::ToolOutcome::Error(_)),
-            "install_result must succeed for a job that exists"
-        );
-        assert!(
-            !package.exists(),
-            "a failed install must not keep the downloaded package"
-        );
-        assert!(!transfer.exists(), "its transfer belongs to the same job");
-        assert!(
-            !net::part_path(&transfer).exists(),
-            "its .part belongs to the same transfer"
-        );
-        assert!(
-            newer.exists(),
-            "a newer job's transfer is not ours to delete"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// #18: a deleted job must not unlink the bytes of the job after it.
-    ///
-    /// 删除 clears `state.job`, but the download thread only notices at its next
-    /// chunk — seconds later on a stalled link. The next job starts meanwhile,
-    /// and the old thread's path-based cleanup used to unlink the shared
-    /// `<file>.spk.part`: the new download climbed to 100% and then
-    /// `rename(part, dest)` failed with "No such file or directory".
-    #[test]
     fn a_deleted_download_does_not_break_the_next_one() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
@@ -2520,7 +2180,7 @@ mod tests {
         wait_for(&store, first, |job| job.downloaded > 0);
         // Give the first thread time to park in its read.
         thread::sleep(Duration::from_millis(100));
-        assert!(matches!(store.cancel_install(), ToolOutcome::Text(_)));
+        assert!(matches!(store.download_cancel(), ToolOutcome::Text(_)));
 
         let second = start(&store);
         // Progress is published every 250 ms, so wait for the phase and give the
@@ -2541,9 +2201,13 @@ mod tests {
             finished.message
         );
         assert_eq!(
-            fs::read(dir.join("hysteria-1.0.0-android-arm64.spk")).unwrap(),
+            fs::read(
+                dir.join("incoming")
+                    .join("hysteria-1.0.0-android-arm64.spk")
+            )
+            .unwrap(),
             body,
-            "缓存里必须是完整的包"
+            "宿主临时目录里必须是完整的包"
         );
 
         server.join().unwrap();
@@ -2551,14 +2215,15 @@ mod tests {
     }
 
     fn start(store: &PluginStore) -> u64 {
-        let outcome = store.start_install(&json!({
+        let outcome = store.start_download(&json!({
+            "kind": "plugin",
             "name": "hysteria",
             "version": "1.0.0",
             "platform": "android-arm64"
         }));
         assert!(
             !matches!(outcome, ToolOutcome::Error(_)),
-            "start_install must accept a new job"
+            "start_download must accept a new job"
         );
         store
             .state
@@ -2588,80 +2253,6 @@ mod tests {
         let (lock, ready) = gate;
         lock.lock().unwrap().push(index);
         ready.notify_all();
-    }
-
-    fn package_entry(name: &str, version: &str, platform: &str) -> catalog::Entry {
-        catalog::Entry {
-            name: name.into(),
-            version: version.into(),
-            platform: platform.into(),
-            size: "15.7 MiB".into(),
-            size_bytes: 15,
-            url: "https://example.com/x.spk".into(),
-            device: None,
-            meta: Default::default(),
-        }
-    }
-
-    /// #291: the handoff moves the download instead of copying it (a second
-    /// 15.7 MiB does not fit a small `/data`), and a stale target from an
-    /// earlier attempt is replaced rather than left next to the real package.
-    #[test]
-    fn package_blob_moves_the_download_into_incoming() {
-        let dir = std::env::temp_dir().join(format!(
-            "plugin-store-blob-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let job = Job {
-            id: 1,
-            name: "hysteria".into(),
-            version: "16.0.0".into(),
-            platform: "armv7-unknown-linux-musleabihf".into(),
-            device: None,
-            phase: "ready".into(),
-            downloaded: 3,
-            total: Some(3),
-            message: String::new(),
-            done: false,
-            ok: false,
-            started_at: 0,
-            path: None,
-        };
-        let store = store_with(&dir, job);
-        store.state.lock().unwrap().entries.push(package_entry(
-            "hysteria",
-            "16.0.0",
-            "armv7-unknown-linux-musleabihf",
-        ));
-        let package = dir.join("hysteria-16.0.0-armv7-unknown-linux-musleabihf.spk");
-        fs::write(&package, b"spk").unwrap();
-        let incoming = dir.join("incoming");
-        fs::create_dir_all(&incoming).unwrap();
-        let stale = incoming.join("hysteria-16.0.0-armv7-unknown-linux-musleabihf.spk");
-        fs::write(&stale, b"stale").unwrap();
-
-        let outcome = store.package_blob(&json!({
-            "name": "hysteria",
-            "version": "16.0.0",
-            "platform": "armv7-unknown-linux-musleabihf"
-        }));
-        match outcome {
-            svcd_plugin::ToolOutcome::Blob { path, .. } => {
-                assert_eq!(
-                    fs::read(&path).unwrap(),
-                    b"spk",
-                    "the stale target must be replaced by the download"
-                );
-            }
-            _ => panic!("package_blob must hand the package over as a blob"),
-        }
-        assert!(
-            !package.exists(),
-            "the download is moved into incoming, not copied"
-        );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn store_with_settings(dir: &Path, job: Job, settings: settings::Settings) -> PluginStore {
@@ -2922,53 +2513,6 @@ mod tests {
             }
             _ => panic!("expected an error"),
         }
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn cancel_install_clears_the_job_and_its_files() {
-        let dir = std::env::temp_dir().join(format!(
-            "plugin-store-cancel-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let store = store_with(&dir, job("downloading"));
-        let package = dir.join("meow-1.0.1-x86_64-unknown-linux-gnu.spk");
-        fs::write(&package, b"spk").unwrap();
-        let transfer = dir.join("meow-1.0.1-x86_64-unknown-linux-gnu.spk.1.download");
-        fs::write(&transfer, b"spk").unwrap();
-        fs::write(net::part_path(&transfer), b"spk").unwrap();
-
-        match store.cancel_install() {
-            ToolOutcome::Text(text) => assert!(text.contains("\"ok\":true"), "{text}"),
-            _ => panic!("expected a text result"),
-        }
-        assert!(store.state.lock().unwrap().job.is_none());
-        assert!(!package.exists());
-        assert!(!transfer.exists());
-        assert!(!net::part_path(&transfer).exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn cancel_install_is_refused_once_the_host_installs() {
-        let dir = std::env::temp_dir().join(format!(
-            "plugin-store-installing-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let store = store_with(&dir, job("installing"));
-
-        match store.cancel_install() {
-            ToolOutcome::Error(text) => assert!(text.contains("无法删除"), "{text}"),
-            _ => panic!("expected an error result"),
-        }
-        assert_eq!(
-            store.state.lock().unwrap().job.as_ref().map(|job| job.id),
-            Some(1)
-        );
         let _ = fs::remove_dir_all(&dir);
     }
 

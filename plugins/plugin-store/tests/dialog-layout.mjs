@@ -30,7 +30,7 @@ function check(name, condition, detail) {
 }
 
 const start = body.indexOf('  function jobPercent(job)');
-const end = body.indexOf('  function startPolling()', start);
+const end = body.indexOf('  async function responseError(', start);
 if (start < 0 || end < 0) throw new Error('page markers moved: job progress');
 const updateSource = body.slice(start, end);
 

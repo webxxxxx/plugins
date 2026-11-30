@@ -75,7 +75,7 @@ check(
 );
 check(
   'the unfiltered view still asks for the current page',
-  body.includes("call('list', listArgs(state.page))"),
+  body.includes("call('search', listArgs(state.page))"),
 );
 
 if (failures > 0) {
