@@ -32,7 +32,7 @@
   "capabilities": [
     {
       "name": "search",
-      "desc": "检索资源：kind=plugin 分页/搜索插件目录；kind=core 返回 svcd 最新发布清单",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录；kind=core 返回 svcd 最新发布清单（refresh=true 跳过本地缓存）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -60,6 +60,10 @@
           "repo": {
             "type": "string",
             "default": "webxxxxx/plugin-manager"
+          },
+          "refresh": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": ["kind"],

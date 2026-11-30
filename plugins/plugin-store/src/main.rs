@@ -615,12 +615,17 @@ impl PluginStore {
     /// its archive from `assets` by target suffix and refuses the upgrade
     /// when `sumsAsset` is null. The bytes are fetched with `download`.
     fn search_core(&self, arguments: &Value) -> ToolOutcome {
+        let refresh = match arguments.get("refresh") {
+            None => false,
+            Some(Value::Bool(refresh)) => *refresh,
+            Some(_) => return ToolOutcome::error("refresh 必须是布尔"),
+        };
         let repo = match optional(arguments, "repo") {
             Ok(Some(repo)) => repo,
             Ok(None) => release::DEFAULT_REPO,
             Err(error) => return ToolOutcome::error(error),
         };
-        let release = match self.daemon_release(repo) {
+        let release = match self.daemon_release(repo, refresh) {
             Ok(release) => release,
             Err(error) => return ToolOutcome::error(error),
         };
@@ -652,7 +657,9 @@ impl PluginStore {
             Ok(None) => return ToolOutcome::error("download(kind=core) 必须给 asset 文件名"),
             Err(error) => return ToolOutcome::error(error),
         };
-        let release = match self.daemon_release(repo) {
+        // The check that produced the asset name already refreshed the listing;
+        // the download only needs its cached body.
+        let release = match self.daemon_release(repo, false) {
             Ok(release) => release,
             Err(error) => return ToolOutcome::error(error),
         };
@@ -680,11 +687,11 @@ impl PluginStore {
     /// a mirror without an `svcd` section falls back to GitHub, and the fallback
     /// is logged — the two sources can disagree about what is newest, and that
     /// disagreement is exactly what a user needs to see.
-    fn daemon_release(&self, repo: &str) -> Result<release::Release, String> {
+    fn daemon_release(&self, repo: &str, refresh: bool) -> Result<release::Release, String> {
         let mirror = self.settings.catalog_source == settings::CatalogSource::Qiniu
             && self.settings.qiniu_base.is_some();
         if mirror && repo == release::DEFAULT_REPO {
-            match self.mirrored_svcd() {
+            match self.mirrored_svcd(refresh) {
                 Ok(release) => {
                     log_info!(
                         "svcd {} 来自镜像（{}）；宿主仍按同源 SHA256SUMS 校验字节",
@@ -696,38 +703,43 @@ impl PluginStore {
                 Err(error) => log_warn!("镜像里取不到 svcd（{error}），改用 GitHub"),
             }
         }
-        self.github_svcd(repo)
+        self.github_svcd(repo, refresh)
     }
 
     /// The mirror's `index.json`, parsed into the release the host understands.
     ///
     /// No GitHub token is attached: this host is not GitHub, and a PAT must not
     /// travel to a mirror.
-    fn mirrored_svcd(&self) -> Result<release::Release, String> {
+    fn mirrored_svcd(&self, refresh: bool) -> Result<release::Release, String> {
         let base = self
             .settings
             .qiniu_base
             .as_deref()
             .ok_or("没有配置 qiniu_base")?;
         let url = format!("{}/index.json", base.trim_end_matches('/'));
-        let body = net::fetch_json(
-            &url,
-            None,
-            Some(self.data_dir.as_path()),
-            self.settings.cache_ttl,
-        )?;
+        let ttl = self.release_cache_ttl(refresh);
+        let body = net::fetch_json(&url, None, Some(self.data_dir.as_path()), ttl)?;
         release::from_index(&body)
     }
 
-    /// A read-only token lifts the anonymous 60/hour to 5000/hour, and the cache
-    /// answers a repeat from disk: within the window no request is made at all,
-    /// after it the ETag turns the check into a free 304.
-    fn github_svcd(&self, repo: &str) -> Result<release::Release, String> {
+    /// A read-only token lifts the anonymous 60/hour to 5000/hour. `refresh`
+    /// skips the fresh-cache shortcut so a release published a moment ago is
+    /// visible now; the request still carries the cached ETag, and a 304 reuses
+    /// the body without spending quota.
+    fn github_svcd(&self, repo: &str, refresh: bool) -> Result<release::Release, String> {
         let token = net::github_token(self.settings.github_token.as_deref(), &self.data_dir);
-        let ttl = self.settings.cache_ttl;
+        let ttl = self.release_cache_ttl(refresh);
         release::fetch_at(&self.api_base, repo, &|url| {
             net::fetch_json(url, token.as_deref(), Some(self.data_dir.as_path()), ttl)
         })
+    }
+
+    fn release_cache_ttl(&self, refresh: bool) -> Duration {
+        if refresh {
+            Duration::ZERO
+        } else {
+            self.settings.cache_ttl
+        }
     }
 }
 
@@ -2709,6 +2721,109 @@ mod tests {
             }
             _ => panic!("download must answer with a blob"),
         }
+
+        stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_core_revalidates_even_while_the_cache_is_fresh() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let version = Arc::new(AtomicUsize::new(5));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_version = Arc::clone(&version);
+        let server_requests = Arc::clone(&requests);
+        let server_stop = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            while !server_stop.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                server_requests.fetch_add(1, Ordering::SeqCst);
+                let patch = server_version.load(Ordering::SeqCst);
+                let file = format!("svcd-0.1.{patch}-x86_64-pc-windows-msvc.zip");
+                let index = json!({
+                    "schema": 1,
+                    "svcd": [{
+                        "version": format!("0.1.{patch}"),
+                        "target": "x86_64-pc-windows-msvc",
+                        "file": file,
+                        "size": 10,
+                        "url": format!("http://{address}/{file}")
+                    }]
+                })
+                .to_string();
+                let body = index.into_bytes();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"v{patch}\"\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-core-refresh-{}-{}",
+            std::process::id(),
+            address.port()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let store = PluginStore {
+            settings: settings::Settings {
+                catalog_source: settings::CatalogSource::Qiniu,
+                qiniu_base: Some(format!("http://{address}")),
+                ..settings::Settings::default()
+            },
+            ..store_with(&dir, job("done"))
+        };
+
+        let first = match store.search(&json!({ "kind": "core" })) {
+            ToolOutcome::Text(text) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                value["version"].as_str().unwrap().to_string()
+            }
+            _ => panic!("the metadata call must answer with JSON text"),
+        };
+        assert_eq!(first, "0.1.5");
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+        // The cache is still fresh (15 minutes), so an ordinary repeat answers
+        // from disk...
+        version.store(6, Ordering::SeqCst);
+        let cached = match store.search(&json!({ "kind": "core" })) {
+            ToolOutcome::Text(text) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                value["version"].as_str().unwrap().to_string()
+            }
+            _ => panic!("the metadata call must answer with JSON text"),
+        };
+        assert_eq!(cached, "0.1.5");
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+        // ...but a check that says `refresh` must see the release published a
+        // moment ago: self-upgrade cannot wait out `release_cache_minutes`.
+        let second = match store.search(&json!({ "kind": "core", "refresh": true })) {
+            ToolOutcome::Text(text) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                value["version"].as_str().unwrap().to_string()
+            }
+            _ => panic!("the metadata call must answer with JSON text"),
+        };
+        assert_eq!(second, "0.1.6");
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
 
         stop.store(true, Ordering::SeqCst);
         server.join().unwrap();
