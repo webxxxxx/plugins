@@ -142,8 +142,8 @@ plugin editconfig plugin-store --reset           # 回到模板
   base 是 https，索引里出现 http 链接会被拒绝——抓列表走的是 https，就不该把下载降级回明文。
   包本身有签名，http 能保证"字节没被换"，保证不了"目录没被改"；能开证书就别停在 http。
 - `github_token`：只读 PAT（读公开 release，`public_repo` 就够）。留空表示不认证。
-  宿主写入的活动配置在 Linux 上是 0640；插件不会把 token 打进日志、错误文案或 `/list` 结果。
-- `release_cache_minutes`：`release_asset` 结果的重用窗口，默认 15，上限 1440；
+  宿主写入的活动配置在 Linux 上是 0640；插件不会把 token 打进日志、错误文案或 `search` 结果。
+- `release_cache_minutes`：`search(kind="core")` 结果的重用窗口，默认 15，上限 1440；
   设 0 表示每次检查都带 `If-None-Match` 校验。
 
 优先级：配置文件 > `GITHUB_TOKEN` > `GH_TOKEN` > `<插件目录>/data/github-token`。配置文件给服务
@@ -151,7 +151,7 @@ plugin editconfig plugin-store --reset           # 回到模板
 
 所有 JSON 来源共用 `catalog.json` 缓存，Markdown 兜底写 `catalog.md`；启动时优先读配置所选来源的
 缓存，读不到再读另一份。所以切换来源不会让页面先空一次，也不会把两种格式喂给同一个解析器。
-`list` 结果里的 `catalog_source` 回显当前选择，`source_url` 回显这份列表实际来自哪个地址。
+`search(kind="plugin")` 结果里的 `catalog_source` 回显当前选择，`source_url` 回显这份列表实际来自哪个地址。
 
 切到 Gitee 的一步操作：
 
@@ -171,11 +171,11 @@ plugin editconfig plugin-store --file cfg.json
 plugin restart plugin-store
 ```
 
-## 自升级查询：release_asset
+## 自升级查询：search(kind="core") + download
 
-svcd 自己不链 TLS，检查与下载 svcd 本体由 plugin-store 代劳。`release_asset`
+svcd 自己不链 TLS，检查与下载 svcd 本体由 plugin-store 代劳。`search(kind="core")`
 查的是 `webxxxxx/plugin-manager` 的最新**稳定** release（prerelease/draft 直接拒绝），
-`repo` 省略时就用它。
+`repo` 省略时就用它；`download(kind="core")` 按精确文件名取一个资产，每次一个 blob。
 
 来源跟着 `catalog_source` 走：配成 `qiniu` 时先读七牛 `index.json` 的 `svcd[]`
 （`svcd_sums_url` 指向根目录的 `SHA256SUMS`），镜像里没有 `svcd` 小节才退回 GitHub，
@@ -184,8 +184,9 @@ PAT 不该出现在那里。
 
 ```jsonc
 // 1) 只查：返回全部资产与校验清单是否存在，不产生下载流量
-release_asset({ "download": false })
+search({ "kind": "core" })
 -> {
+     "kind": "core",
      "tag": "v0.1.5",
      "version": "0.1.5",
      "assets": [
@@ -196,16 +197,16 @@ release_asset({ "download": false })
    }
 
 // 2) 按精确文件名取一个文件；每个调用只回一个 blob
-release_asset({ "download": true, "asset": "SHA256SUMS" })
-release_asset({ "download": true, "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip" })
+download({ "kind": "core", "asset": "SHA256SUMS" })
+download({ "kind": "core", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip" })
 -> { "$blobPath": "…", "name": "…", "mimeType": "application/octet-stream" }
 ```
 
-- 宿主侧流程：`download: false` 拿版本与资产清单 → 按 target 后缀挑归档、`sumsAsset`
-  为 null 直接拒绝 → `download: true` 分别取归档与 `SHA256SUMS` → 用 SUMS 里该行
+- 宿主侧流程：`search(kind="core")` 拿版本与资产清单 → 按 target 后缀挑归档、`sumsAsset`
+  为 null 直接拒绝 → `download(kind="core")` 分别取归档与 `SHA256SUMS` → 用 SUMS 里该行
   的 sha256 校验归档 → 才走 `svcd upgrade --file`。
-- `download: true` 的结果只有 blob，**不带** `tag`/`version`/`assets`；元数据一律来自
-  第一次查询。`asset` 必须是 `assets[].name` 里的精确名字，未知名字报错并列出候选。
+- `download` 的结果只有 blob，**不带** `tag`/`version`/`assets`；元数据一律来自
+  `search(kind="core")`。`asset` 必须是 `assets[].name` 里的精确名字，未知名字报错并列出候选。
 - 列出可下载的资产（GitHub 标记为 `uploaded` 且带文件名/大小/下载地址的那些）；单文件超过
   256 MiB 直接拒绝，不截断。
 - 查询带 `User-Agent: plugin-store/<version>`，匿名配额 60 次/小时；403/429 只有在
@@ -218,11 +219,10 @@ release_asset({ "download": true, "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zi
 - 缓存：第一次成功查询把响应体、`ETag` 和写入时间存进 `<插件目录>/data/release-cache.json`
   （按 URL 区分）。`release_cache_minutes`（默认 15 分钟）内的重复查询**不发请求**，直接从
   磁盘回；超出窗口才带 `If-None-Match`，GitHub 的 304 不计配额。窗口设 0 表示每次都校验。
-  `download: true` 不读缓存，永远取最新字节。
 - 下载复用直连 + DoH 回退与代理，但**不走** `PLUGIN_STORE_MIRROR`：那个前缀代理可以决定插件包，
   不该再无条件决定 svcd 的字节。走七牛那条是显式选择（`catalog_source`），代价见下：镜像同时
   提供字节和 `SHA256SUMS`，它能决定「升到哪一版」，伪造不了字节。版本不缓存，每次升级都重新查、
-  重新下；失败时清掉 `.part`。
+  重新下；失败时清掉 `.part`。`download` 不读缓存，永远取最新字节。
 - 不做签名；校验链由宿主用 `SHA256SUMS` 的 sha256 完成，插件只负责把字节交回。
 
 本地手测（2026-11-23，Windows）：
