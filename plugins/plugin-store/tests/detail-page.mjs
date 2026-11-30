@@ -71,7 +71,13 @@ check(
     body.includes("if (EMBEDDED) document.body.classList.add('embedded');") &&
     page.includes('body.embedded #detailmodal {') &&
     page.includes('body.embedded .detail-card {') &&
-    page.includes('body.embedded .detail-close { display: none; }'),
+    !page.includes('body.embedded .detail-close { display: none; }') &&
+    page.includes('id="detailclose"'),
+);
+check(
+  'the detail close X matches the console size and hover',
+  /\.detail-close \{[^}]*width: 32px;[^}]*height: 32px;[^}]*border-radius: 8px;/.test(page) &&
+    /\.detail-close:hover:not\(:disabled\) \{[^}]*background: var\(--bg\);[^}]*color: var\(--ink\);/.test(page),
 );
 check(
   'a running job keeps the detail action disabled and names the phase',

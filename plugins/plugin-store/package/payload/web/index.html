@@ -272,12 +272,11 @@
   .detail-loading { color: var(--muted); font-size: 13px; padding: 10px 0; }
   /* Opened as `?plugin=` inside the console's window, the detail is the page:
      no dimmed list behind it and no floating card, so the iframe content and
-     the console's window chrome read as one frame. That window owns the close
-     button (and Esc), so this copy has no ×. */
+     the console's window chrome read as one frame. The detail keeps its own ×
+     in the header, matching the console's catalog detail. */
   body.embedded #detailmodal { padding: 0; background: var(--panel); }
   body.embedded .detail-card { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
   body.embedded main > header, body.embedded main > .toolbar, body.embedded main > .panel { display: none; }
-  body.embedded .detail-close { display: none; }
   body.embedded .detail-scroll { padding-bottom: 24px; }
   /* README tables: GFM renders them, so they get a real table style. */
   .markdown-table-wrap { margin: 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
