@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-01T17:51:01Z",
+  "generated_at": "2026-12-01T18:04:57Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -755,13 +755,13 @@
     },
     {
       "plugin": "webbind",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "platform": "aarch64-unknown-linux-musl",
       "device": "sr6110",
-      "file": "webbind-1.0.5-aarch64-unknown-linux-musl-sr6110.spk",
+      "file": "webbind-1.0.6-aarch64-unknown-linux-musl-sr6110.spk",
       "size": 28160,
-      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.12/webbind-1.0.5-aarch64-unknown-linux-musl-sr6110.spk",
-      "released": "2026-11-29T19:42:54Z",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/webbind-v1.0.6/webbind-1.0.6-aarch64-unknown-linux-musl-sr6110.spk",
+      "released": "2026-12-01T18:04:56Z",
       "id": "webbind",
       "name": "厂商后台插件入口",
       "desc": "把插件页与「应用插件」菜单接进厂商 httpd：bind mount + app.js 菜单注入，停止时还原原厂后台",

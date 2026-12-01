@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "webbind",
+  "generated_at": "2026-12-01T18:05:02Z",
+  "releases": [
+    {
+      "version": "1.0.6",
+      "released": "2026-12-01T18:04:56Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/plugin-store-v0.1.60...webbind-v1.0.6"
+    }
+  ]
+}
