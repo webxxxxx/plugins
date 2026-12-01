@@ -40,7 +40,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: tools/docker
-          file: rust-cross.Dockerfile
+          file: tools/docker/rust-cross.Dockerfile
           build-args: BASE_IMAGE=debian:trixie-slim
           push: true
           tags: |
@@ -49,7 +49,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: tools/docker
-          file: rust-cross.Dockerfile
+          file: tools/docker/rust-cross.Dockerfile
           build-args: BASE_IMAGE=debian:bookworm-slim
           push: true
           tags: |
