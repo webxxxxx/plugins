@@ -67,15 +67,30 @@ const CATALOG_URLS: &[&str] = &[
 /// by the release workflow, mirrored to Gitee and uploaded to Qiniu beside
 /// `index.json`. Reading it here — instead of calling the GitHub API — is what
 /// lets a network where github.com is unreachable still show release notes.
-const CHANGELOG_URLS: &[&str] = &[
-    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/changelog.json",
-    "https://raw.githack.com/webxxxxx/plugins/main/docs/changelog.json",
-    "https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/changelog.json",
-    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/changelog.json",
-    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/changelog.json",
-    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/changelog.json",
-    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/changelog.json",
+/// One file per plugin: `plugins/<id>/changelog.json` in the source tree,
+/// `changelog/<id>.json` under the Qiniu bucket. A per-plugin file keeps one
+/// plugin's notes from growing into a catalog-wide document a reader would
+/// download whole to show five lines (#448).
+const CHANGELOG_TEMPLATES: &[&str] = &[
+    "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/{id}/changelog.json",
+    "https://raw.githack.com/webxxxxx/plugins/main/plugins/{id}/changelog.json",
+    "https://cdn.statically.io/gh/webxxxxx/plugins/main/plugins/{id}/changelog.json",
+    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/plugins/{id}/changelog.json",
+    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/plugins/{id}/changelog.json",
+    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/plugins/{id}/changelog.json",
+    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/plugins/{id}/changelog.json",
 ];
+
+/// The plugin id lands in a URL path, so it gets the same shape the host gives
+/// a plugin id: no slashes, no dots, nothing that could point at another file.
+fn valid_plugin_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
 
 /// One place a catalog can come from, with the parser its bytes need.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,22 +176,22 @@ fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
 }
 
 /// The same priority-then-fallback order as the catalog, for `changelog.json`.
-fn changelog_sources(settings: &settings::Settings) -> Vec<String> {
+fn changelog_sources(settings: &settings::Settings, id: &str) -> Vec<String> {
     let github = || {
-        CHANGELOG_URLS
+        CHANGELOG_TEMPLATES
             .iter()
-            .map(|url| (*url).to_string())
+            .map(|template| template.replace("{id}", id))
             .collect::<Vec<_>>()
     };
     let gitee = || {
         let base = settings.gitee_base.trim_end_matches('/');
-        vec![format!("{base}/raw/main/docs/changelog.json")]
+        vec![format!("{base}/raw/main/plugins/{id}/changelog.json")]
     };
     let qiniu = || {
         settings
             .qiniu_base
             .as_ref()
-            .map(|base| vec![format!("{}/changelog.json", base.trim_end_matches('/'))])
+            .map(|base| vec![format!("{}/changelog/{id}.json", base.trim_end_matches('/'))])
             .unwrap_or_default()
     };
     let mut urls = match settings.catalog_source {
@@ -201,12 +216,10 @@ fn changelog_sources(settings: &settings::Settings) -> Vec<String> {
     urls
 }
 
-/// The releases for one plugin out of the changelog document, newest first.
-fn changelog_releases(document: &Value, name: &str, limit: usize) -> Vec<Value> {
+/// The releases out of one plugin's changelog, newest first.
+fn changelog_releases(document: &Value, limit: usize) -> Vec<Value> {
     document
-        .get("plugins")
-        .and_then(Value::as_object)
-        .and_then(|plugins| plugins.get(name))
+        .get("releases")
         .and_then(Value::as_array)
         .map(|entries| entries.iter().take(limit).cloned().collect())
         .unwrap_or_default()
@@ -505,12 +518,15 @@ impl PluginStore {
             Ok(name) => name,
             Err(error) => return ToolOutcome::error(error),
         };
+        if !valid_plugin_id(name) {
+            return ToolOutcome::error(format!("插件 id 不合法：{name}"));
+        }
         let limit = arguments
             .get("limit")
             .and_then(Value::as_u64)
             .unwrap_or(20)
             .clamp(1, 50) as usize;
-        let urls = changelog_sources(&self.settings);
+        let urls = changelog_sources(&self.settings, name);
         let references: Vec<&str> = urls.iter().map(String::as_str).collect();
         let (text, url) = match net::fetch_text(&references) {
             Ok(pair) => pair,
@@ -526,7 +542,7 @@ impl PluginStore {
                 return ToolOutcome::error(format!("更新日志不是合法 JSON：{error}"));
             }
         };
-        let releases = changelog_releases(&document, name, limit);
+        let releases = changelog_releases(&document, limit);
         ToolOutcome::text(
             json!({
                 "name": name,
@@ -1778,58 +1794,68 @@ mod tests {
     }
 
     #[test]
-    fn the_changelog_keeps_only_the_named_plugin_and_respects_the_limit() {
+    fn a_plugin_changelog_respects_the_limit_and_survives_bad_documents() {
         let document = json!({
             "schema": 1,
-            "plugins": {
-                "demo": [
-                    {"version": "1.2.0", "released": "2026-11-03T00:00:00Z", "notes": "- c"},
-                    {"version": "1.1.0", "released": "2026-11-02T00:00:00Z", "notes": "- b"},
-                    {"version": "1.0.0", "released": "2026-11-01T00:00:00Z", "notes": "- a"}
-                ],
-                "other": [{"version": "9.9.9", "notes": "- x"}]
-            }
+            "id": "demo",
+            "releases": [
+                {"version": "1.2.0", "released": "2026-11-03T00:00:00Z", "notes": "- c"},
+                {"version": "1.1.0", "released": "2026-11-02T00:00:00Z", "notes": "- b"},
+                {"version": "1.0.0", "released": "2026-11-01T00:00:00Z", "notes": "- a"}
+            ]
         });
-        let releases = changelog_releases(&document, "demo", 2);
+        let releases = changelog_releases(&document, 2);
         assert_eq!(releases.len(), 2);
         assert_eq!(releases[0]["version"], "1.2.0");
         assert_eq!(releases[1]["version"], "1.1.0");
-        assert!(changelog_releases(&document, "missing", 5).is_empty());
-        // A document with no plugins object (an older mirror, or an error
-        // page that still parsed) degrades to "no releases", never a panic.
-        assert!(changelog_releases(&json!({"schema": 1}), "demo", 5).is_empty());
+        // A document without a releases array (an error page that still parsed,
+        // or a file that vanished) degrades to "no releases", never a panic.
+        assert!(changelog_releases(&json!({"schema": 1}), 5).is_empty());
+    }
+
+    #[test]
+    fn a_plugin_id_must_look_like_a_plugin_id() {
+        assert!(valid_plugin_id("plugin-store"));
+        assert!(valid_plugin_id("meow"));
+        assert!(valid_plugin_id("ddns2"));
+        for bad in ["", "../etc", "Plugin", "a_b", "a/b", "a.b", "-lead"] {
+            assert!(!valid_plugin_id(bad), "{bad} must be rejected");
+        }
     }
 
     #[test]
     fn the_changelog_follows_the_configured_catalog_source() {
-        let github = changelog_sources(&settings::Settings::default());
-        assert!(github[0].starts_with("https://raw.githubusercontent.com/"));
+        let github = changelog_sources(&settings::Settings::default(), "demo");
+        assert_eq!(
+            github[0],
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/demo/changelog.json"
+        );
+        assert!(github.iter().all(|url| url.contains("/plugins/demo/changelog.json")));
         assert!(github
             .iter()
-            .any(|url| url.ends_with("gitee.com/webxxxxx/plugins/raw/main/docs/changelog.json")));
+            .any(|url| url == "https://gitee.com/webxxxxx/plugins/raw/main/plugins/demo/changelog.json"));
 
-        let gitee = changelog_sources(&settings::Settings {
-            catalog_source: settings::CatalogSource::Gitee,
-            ..settings::Settings::default()
-        });
+        let gitee = changelog_sources(
+            &settings::Settings {
+                catalog_source: settings::CatalogSource::Gitee,
+                ..settings::Settings::default()
+            },
+            "demo",
+        );
         assert_eq!(
             gitee[0],
-            "https://gitee.com/webxxxxx/plugins/raw/main/docs/changelog.json"
+            "https://gitee.com/webxxxxx/plugins/raw/main/plugins/demo/changelog.json"
         );
 
-        let qiniu = changelog_sources(&settings::Settings {
-            catalog_source: settings::CatalogSource::Qiniu,
-            qiniu_base: Some("https://dl.example.com".into()),
-            ..settings::Settings::default()
-        });
-        assert_eq!(qiniu[0], "https://dl.example.com/changelog.json");
-        // No qiniu_base configured means no qiniu candidate, not an empty list.
-        assert!(changelog_sources(&settings::Settings {
-            catalog_source: settings::CatalogSource::Qiniu,
-            ..settings::Settings::default()
-        })
-        .iter()
-        .all(|url| !url.contains("changelog.json") || url.starts_with("https://")));
+        let qiniu = changelog_sources(
+            &settings::Settings {
+                catalog_source: settings::CatalogSource::Qiniu,
+                qiniu_base: Some("https://dl.example.com".into()),
+                ..settings::Settings::default()
+            },
+            "demo",
+        );
+        assert_eq!(qiniu[0], "https://dl.example.com/changelog/demo.json");
     }
 
     #[test]

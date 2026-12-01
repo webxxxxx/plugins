@@ -252,8 +252,8 @@ class CatalogEnrichment(unittest.TestCase):
             release(f"demo-v1.{index}.0", f"2026-11-{index + 1:02d}T00:00:00Z", "x" * 9000)
             for index in range(8)
         ]
-        document = catalog.build_changelog(catalog.collect_changelog(releases))
-        entries = document["plugins"]["demo"]
+        by_plugin = catalog.collect_changelog(releases)
+        entries = catalog.build_changelog("demo", by_plugin["demo"])["releases"]
         self.assertEqual(
             [item["version"] for item in entries],
             ["1.7.0", "1.6.0", "1.5.0", "1.4.0", "1.3.0"],
@@ -281,8 +281,7 @@ class CatalogEnrichment(unittest.TestCase):
         # hand-written notes and the oldest has no predecessor to diff against.
         self.assertEqual(len(queries), 1, "one compare call for the one blank entry")
         self.assertIn("/compare/demo-v0.9.0...demo-v1.0.0", queries[0])
-        document = catalog.build_changelog(by_plugin)
-        entries = document["plugins"]["demo"]
+        entries = catalog.build_changelog("demo", by_plugin["demo"])["releases"]
         self.assertEqual(entries[0]["notes"], "- 手写的说明")
         self.assertEqual(entries[1]["notes"], "- feat: 加配置\n- fix: 修崩溃")
         self.assertEqual(entries[2]["notes"], "", "the first release has nothing to compare against")
@@ -306,7 +305,7 @@ class CatalogEnrichment(unittest.TestCase):
             ]
         )
         catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
-        notes = catalog.build_changelog(by_plugin)["plugins"]["demo"][0]["notes"]
+        notes = catalog.build_changelog("demo", by_plugin["demo"])["releases"][0]["notes"]
         self.assertEqual(notes, "- feat(demo): 真正的改动\n- fix(demo): 另一处")
 
     def test_a_first_release_keeps_its_notes_and_asks_for_no_compare(self) -> None:
@@ -317,18 +316,41 @@ class CatalogEnrichment(unittest.TestCase):
             [release("demo-v1.0.0", "2026-11-01T00:00:00Z", "**Full Changelog**: https://example.com/compare/a...b")]
         )
         catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
-        entries = catalog.build_changelog(by_plugin)["plugins"]["demo"]
+        entries = catalog.build_changelog("demo", by_plugin["demo"])["releases"]
         self.assertIn("Full Changelog", entries[0]["notes"])
 
-    def test_the_changelog_document_keeps_its_contract(self) -> None:
-        document = catalog.build_changelog(
-            catalog.collect_changelog([release("demo-v1.0.0", "2026-11-01T00:00:00Z", "first")])
+    def test_one_file_per_plugin_keeps_the_document_contract(self) -> None:
+        by_plugin = catalog.collect_changelog(
+            [release("demo-v1.0.0", "2026-11-01T00:00:00Z", "first")]
         )
+        document = catalog.build_changelog("demo", by_plugin["demo"])
         self.assertEqual(document["schema"], 1)
+        self.assertEqual(document["id"], "demo")
         self.assertEqual(
-            document["plugins"],
-            {"demo": [{"version": "1.0.0", "released": "2026-11-01T00:00:00Z", "notes": "first"}]},
+            document["releases"],
+            [{"version": "1.0.0", "released": "2026-11-01T00:00:00Z", "notes": "first"}],
         )
+
+    def test_changelogs_land_in_the_plugin_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "demo").mkdir()
+            (root / "old").mkdir()
+            (root / "old" / "changelog.json").write_text("{}", encoding="utf-8")
+            by_plugin = catalog.collect_changelog(
+                [
+                    release("demo-v1.0.0", "2026-11-01T00:00:00Z", "first"),
+                    release("ghost-v1.0.0", "2026-11-02T00:00:00Z", "gone"),
+                ]
+            )
+            written = catalog.write_changelogs(root, by_plugin)
+            self.assertEqual(written, 1, "a plugin without a source directory is skipped")
+            self.assertFalse((root / "ghost").exists())
+            document = json.loads((root / "demo" / "changelog.json").read_text(encoding="utf-8"))
+            self.assertEqual(document["id"], "demo")
+            self.assertEqual(document["releases"][0]["version"], "1.0.0")
+            # A plugin that no longer has releases loses its file.
+            self.assertFalse((root / "old" / "changelog.json").exists())
 
     def test_the_document_and_markdown_keep_their_contract(self) -> None:
         rows = catalog.enrich_rows([row("demo", "1.0.0")], {}, {}, self.icons)

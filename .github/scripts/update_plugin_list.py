@@ -493,23 +493,26 @@ def fill_compare_notes(by_plugin: dict[str, list[dict[str, object]]], repo: str,
                 entry["notes"] = notes
 
 
-def build_changelog(by_plugin: dict[str, list[dict[str, object]]]) -> dict[str, object]:
-    plugins: dict[str, list[dict[str, object]]] = {}
-    for plugin, entries in by_plugin.items():
-        plugins[plugin] = [
+def build_changelog(plugin: str, entries: list[dict[str, object]]) -> dict[str, object]:
+    """One document per plugin: a plugin's notes stay next to its source.
+
+    A single catalog-wide file would grow with every plugin and every release,
+    and a reader would pay for all of it to show one plugin (#448).
+    """
+    return {
+        "schema": 1,
+        "id": plugin,
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "releases": [
             {
                 "version": entry["version"],
                 "released": entry["released"],
                 "notes": _clamp_notes(str(entry.get("notes") or "")),
             }
             for entry in entries
-        ]
-    return {
-        "schema": 1,
-        "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        ),
-        "plugins": plugins,
+        ],
     }
 
 
@@ -580,6 +583,30 @@ def write_json(path: Path, document: dict[str, object]) -> None:
     os.replace(tmp, path)
 
 
+def write_changelogs(root: Path, by_plugin: dict[str, list[dict[str, object]]]) -> int:
+    """Write `plugins/<id>/changelog.json`, one per plugin.
+
+    A plugin whose directory is not in the checkout is a tag from a plugin that
+    moved or was removed; skip it instead of creating a directory that is not a
+    source tree. Files of plugins with no releases are removed, so the mirror
+    never serves notes for a plugin the catalog does not have.
+    """
+    written = 0
+    for plugin, entries in sorted(by_plugin.items()):
+        directory = root / plugin
+        if not directory.is_dir():
+            print(f"warning: no source directory for {plugin}; changelog skipped", file=sys.stderr)
+            continue
+        write_json(directory / "changelog.json", build_changelog(plugin, entries))
+        written += 1
+    if root.is_dir():
+        for stale in sorted(root.glob("*/changelog.json")):
+            if stale.parent.name not in by_plugin:
+                stale.unlink()
+                print(f"removed stale changelog: {stale.relative_to(root.parent)}", file=sys.stderr)
+    return written
+
+
 def collect_latest(releases) -> list[dict[str, object]]:
     """The newest stable .spk per plugin/platform/device triple.
 
@@ -644,9 +671,10 @@ def main() -> None:
         help="previous catalog used to carry metadata forward (default: the JSON output)",
     )
     parser.add_argument(
-        "--changelog-output",
+        "--changelog-dir",
         default=None,
-        help="release notes per plugin (default: changelog.json next to the Markdown file)",
+        help="directory holding plugins/<id>/, each getting its own changelog.json "
+        "(default: the plugin sources under --repo-root)",
     )
     args = parser.parse_args()
 
@@ -670,18 +698,16 @@ def main() -> None:
     tmp.write_text(render_markdown(args.repo, enriched), encoding="utf-8", newline="\n")
     os.replace(tmp, output)
     write_json(json_output, build_document(enriched, args.repo))
-    changelog_output = (
-        Path(args.changelog_output)
-        if args.changelog_output
-        else output.parent / "changelog.json"
+    changelog_root = (
+        Path(args.changelog_dir) if args.changelog_dir else Path(args.repo_root) / "plugins"
     )
     changelog = collect_changelog(releases)
     fill_compare_notes(changelog, args.repo, token)
-    write_json(changelog_output, build_changelog(changelog))
+    written = write_changelogs(changelog_root, changelog)
     print(
-        f"wrote {output}, {json_output} and {changelog_output} "
+        f"wrote {output}, {json_output} and {written} changelog file(s) under {changelog_root} "
         f"({len(enriched)} packages, {sum(1 for row in enriched if row.get('icon'))} icons, "
-        f"{len(changelog)} changelogs)"
+        f"{len(changelog)} plugins with notes)"
     )
 
 

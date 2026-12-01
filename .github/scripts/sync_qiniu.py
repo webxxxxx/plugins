@@ -48,12 +48,12 @@ from update_plugin_list import parse_asset  # noqa: E402
 
 INDEX_KEY = "index.json"
 SUMS_KEY = "SHA256SUMS"
-CHANGELOG_KEY = "changelog.json"
+CHANGELOG_PREFIX = "changelog/"
 KEY_FILES = ("signing.pub", "release-key.pub")
 HISTORY_PREFIX = "history/"
 ICONS_PREFIX = "icons/"
 # Never moved to history: they are not versions, they describe the root itself.
-ROOT_METADATA = {INDEX_KEY, SUMS_KEY, CHANGELOG_KEY, *KEY_FILES}
+ROOT_METADATA = {INDEX_KEY, SUMS_KEY, *KEY_FILES}
 
 TOOLS_RE = re.compile(
     r"^plugin-tools-(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)-"
@@ -368,22 +368,38 @@ def iso_time(put_time: object) -> str | None:
 # --- the artifacts --------------------------------------------------------
 
 
-def collect_changelog(path: Path | None) -> list[dict]:
-    """`changelog.json` describes every plugin, so it is root metadata.
+def collect_changelog(directory: Path | None) -> list[dict]:
+    """One file per plugin under `changelog/<id>.json`.
 
-    It carries no version: `plan_moves` archives versions a release replaces,
-    and a changelog replaced by a changelog has nothing to archive.
+    The prefix keeps them out of the version slots: a changelog replaced by a
+    changelog has nothing to archive, and `plan_moves` only looks at the root.
     """
-    if path is None or not path.is_file():
+    if directory is None or not directory.is_dir():
         return []
-    return [
-        {
-            "key": CHANGELOG_KEY,
-            "path": path,
-            "version": "",
-            "size": path.stat().st_size,
-        }
-    ]
+    uploads: list[dict] = []
+    for path in sorted(directory.glob("*/changelog.json")):
+        plugin = path.parent.name
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", plugin):
+            continue
+        uploads.append(
+            {
+                "key": f"{CHANGELOG_PREFIX}{plugin}.json",
+                "path": path,
+                "version": "",
+                "size": path.stat().st_size,
+            }
+        )
+    return uploads
+
+
+def stale_changelog_keys(existing: list[str], uploads: list[dict]) -> list[str]:
+    """Changelog keys in the bucket that no plugin sources any more."""
+    keep = {str(upload["key"]) for upload in uploads}
+    return sorted(
+        key
+        for key in existing
+        if key.startswith(CHANGELOG_PREFIX) and key not in keep
+    )
 
 
 def collect_icons(directory: Path | None) -> list[dict]:
@@ -750,9 +766,9 @@ def main(argv: list[str] | None = None) -> int:
         help="directory of catalog icons to upload under icons/ (png/svg/webp)",
     )
     parser.add_argument(
-        "--changelog",
+        "--changelog-dir",
         type=Path,
-        help="docs/changelog.json; uploaded as root metadata so every mirror serves it",
+        help="plugins/; each <id>/changelog.json is uploaded as changelog/<id>.json",
     )
     args = parser.parse_args(argv)
 
@@ -765,7 +781,8 @@ def main(argv: list[str] | None = None) -> int:
     # Icons are not package versions: they go under icons/, never into history.
     icon_uploads = collect_icons(args.icons)
     uploads.extend(icon_uploads)
-    uploads.extend(collect_changelog(args.changelog))
+    changelog_uploads = collect_changelog(args.changelog_dir)
+    uploads.extend(changelog_uploads)
     for upload in uploads:
         upload["sha256"] = sha256_of(upload["path"])
     catalog = load_catalog(args.catalog)
@@ -859,6 +876,17 @@ def main(argv: list[str] | None = None) -> int:
             kodo.delete(key)
             print(f"  removed stale icon {key}")
 
+    # A changelog keeps its name across releases, unlike a content-addressed
+    # icon: a plugin that left the sources leaves a key nothing references, and
+    # the key that stays has to be purged from the edge below.
+    if args.changelog_dir is not None and args.changelog_dir.is_dir():
+        existing_changelog = [
+            str(item.get("key") or "") for item in kodo.list_prefix(CHANGELOG_PREFIX)
+        ]
+        for key in stale_changelog_keys(existing_changelog, changelog_uploads):
+            kodo.delete(key)
+            print(f"  removed stale changelog {key}")
+
     with tempfile.TemporaryDirectory(prefix="qiniu-") as scratch:
         staged = Path(scratch)
         # Re-list instead of reasoning about the moves: the checksum list and
@@ -879,7 +907,9 @@ def main(argv: list[str] | None = None) -> int:
 
         # The edge cached the previous copy for a year; without this the list a
         # client reads would still describe the last release.
-        for url in (f"{domain}/{INDEX_KEY}", f"{domain}/{SUMS_KEY}"):
+        refresh_urls = [f"{domain}/{INDEX_KEY}", f"{domain}/{SUMS_KEY}"]
+        refresh_urls.extend(f"{domain}/{upload['key']}" for upload in changelog_uploads)
+        for url in refresh_urls:
             problem = kodo.refresh([url])
             if problem is None:
                 print(f"  refreshed {url}")

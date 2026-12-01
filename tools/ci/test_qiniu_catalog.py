@@ -128,25 +128,39 @@ class QiniuCatalogMerge(unittest.TestCase):
             ["icons/demo-abc.svg", "icons/demo-def.png"],
         )
 
-    def test_the_changelog_is_root_metadata_not_a_version(self) -> None:
-        # A changelog replaced by a changelog has nothing to archive: the key is
-        # root metadata, so plan_moves leaves it alone.
-        self.assertIn("changelog.json", mirror.ROOT_METADATA)
-        moves, leftovers = mirror.plan_moves(["changelog.json"], [], "v0.2.13")
+    def test_a_changelog_is_never_archived_as_a_version(self) -> None:
+        # `changelog/` is a prefix, so plan_moves (which only looks at the root)
+        # never archives one behind another.
+        self.assertNotIn("changelog.json", mirror.ROOT_METADATA)
+        moves, leftovers = mirror.plan_moves(
+            ["changelog/demo.json", "demo-1.0.0-x86_64-unknown-linux-musl.spk"], [], "v0.2.13"
+        )
         self.assertEqual(moves, [])
-        self.assertEqual(leftovers, [])
+        # The root package is untouched by this plan; the prefixed changelog is
+        # not even a candidate, so it is neither moved nor reported.
+        self.assertEqual(leftovers, ["demo-1.0.0-x86_64-unknown-linux-musl.spk"])
 
-    def test_a_changelog_file_becomes_one_root_upload(self) -> None:
+    def test_each_plugin_directory_becomes_one_changelog_key(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "changelog.json"
-            path.write_text('{"schema": 1, "plugins": {}}', encoding="utf-8")
-            uploads = mirror.collect_changelog(path)
-            self.assertEqual(len(uploads), 1)
-            self.assertEqual(uploads[0]["key"], "changelog.json")
-            self.assertEqual(uploads[0]["version"], "")
-            self.assertEqual(uploads[0]["size"], path.stat().st_size)
-            self.assertEqual(mirror.collect_changelog(None), [])
-            self.assertEqual(mirror.collect_changelog(Path(directory) / "missing.json"), [])
+            root = Path(directory)
+            (root / "demo").mkdir()
+            (root / "demo" / "changelog.json").write_text('{"schema": 1}', encoding="utf-8")
+            (root / "other").mkdir()
+            (root / "other" / "changelog.json").write_text('{"schema": 1}', encoding="utf-8")
+            (root / "other" / "README.md").write_text("no", encoding="utf-8")
+            uploads = mirror.collect_changelog(root)
+        self.assertEqual(
+            sorted(upload["key"] for upload in uploads),
+            ["changelog/demo.json", "changelog/other.json"],
+        )
+        self.assertTrue(all(upload["version"] == "" for upload in uploads))
+        self.assertEqual(mirror.collect_changelog(None), [])
+        self.assertEqual(mirror.collect_changelog(Path(directory) / "missing"), [])
+
+    def test_changelog_keys_no_plugin_sources_are_stale(self) -> None:
+        uploads = [{"key": "changelog/demo.json", "path": Path("x"), "version": "", "size": 1}]
+        existing = ["changelog/demo.json", "changelog/gone.json", "icons/demo.svg"]
+        self.assertEqual(mirror.stale_changelog_keys(existing, uploads), ["changelog/gone.json"])
 
     def test_an_unreadable_catalog_is_empty_not_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
