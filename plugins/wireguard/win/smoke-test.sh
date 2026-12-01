@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 手工验收：把构建产物当插件根里的 payload/bin/wireguard.exe，跑一遍生命周期和
-# 五个钩子。需要管理员权限的部分（netsh 设地址、防火墙、WinTun 适配器）不在这里跑，
-# 那些只能在一台真正以管理员身份装了包的机器上验。
+# 手工验收：把构建产物装成插件根里的 payload/bin/wg-tool.exe（发布包的名字），跑一遍
+# 生命周期和五个钩子。需要管理员权限的部分（netsh 设地址、防火墙、WinTun 适配器）不在
+# 这里跑，那些只能在一台真正以管理员身份装了包的机器上验。
 #
 #   cargo build --release --target x86_64-pc-windows-msvc \
 #       --manifest-path plugins/wireguard/win/Cargo.toml
@@ -16,8 +16,8 @@ fi
 ROOT="${TEMP:-/tmp}/wg-smoke-$$"
 ROOT=$(cygpath -m "$ROOT" 2>/dev/null || printf '%s' "$ROOT")
 mkdir -p "$ROOT/payload/bin"
-cp "$EXE" "$ROOT/payload/bin/wireguard.exe"
-RUN="$ROOT/payload/bin/wireguard.exe"
+cp "$EXE" "$ROOT/payload/bin/wg-tool.exe"
+RUN="$ROOT/payload/bin/wg-tool.exe"
 export SVCD_PLUGIN_DIR="$ROOT"
 trap 'rm -rf "$ROOT"' EXIT
 

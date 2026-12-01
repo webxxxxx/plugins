@@ -106,10 +106,26 @@ fn status_json(paths: &Paths, settings: &Settings) -> Value {
 }
 
 fn guardian_running(paths: &Paths) -> bool {
-    match tunnel::read_pid(&paths.guardian_pid()) {
-        Some(pid) => tunnel::process_running(pid, "wireguard.exe"),
-        None => false,
+    let Some(pid) = tunnel::read_pid(&paths.guardian_pid()) else {
+        return false;
+    };
+    if !tunnel::process_running(pid, &crate::paths::image_name()) {
+        return false;
     }
+    beat_is_fresh(&paths.guardian_beat(), std::time::SystemTime::now())
+}
+
+/// 看守每 5 秒写一次心跳；三个 tick 没动就按「在跑但卡住」处理，而不是只看 pid。
+const GUARDIAN_BEAT_FRESH: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn beat_is_fresh(beat: &std::path::Path, now: std::time::SystemTime) -> bool {
+    let Ok(modified) = std::fs::metadata(beat).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    // 时间倒退（时钟校正）时把未来的 mtime 当成刚写过，不要误报成卡住。
+    now.duration_since(modified)
+        .map(|age| age <= GUARDIAN_BEAT_FRESH)
+        .unwrap_or(true)
 }
 
 fn save_settings(paths: &Paths, args: &Value) -> Result<String, String> {
@@ -403,5 +419,30 @@ mod tests {
         assert_eq!(value["dns"], "");
         assert_eq!(value["allowed_ips"], "0.0.0.0/0,::/0");
         assert_eq!(value["keepalive"], 25);
+    }
+
+    #[test]
+    fn a_stalled_guardian_is_not_reported_as_running() {
+        let beat = std::env::temp_dir().join(format!("wg-beat-{}", std::process::id()));
+        std::fs::write(&beat, b"1").expect("beat");
+        let modified = std::fs::metadata(&beat)
+            .and_then(|meta| meta.modified())
+            .expect("mtime");
+
+        assert!(beat_is_fresh(
+            &beat,
+            modified + std::time::Duration::from_secs(5)
+        ));
+        assert!(!beat_is_fresh(
+            &beat,
+            modified + std::time::Duration::from_secs(16)
+        ));
+        assert!(beat_is_fresh(&beat, modified), "clock skew is not a stall");
+        assert!(!beat_is_fresh(
+            &std::env::temp_dir().join("wg-beat-does-not-exist"),
+            modified
+        ));
+
+        let _ = std::fs::remove_file(&beat);
     }
 }

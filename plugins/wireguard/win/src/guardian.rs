@@ -24,6 +24,8 @@ pub fn run(paths: &Paths) -> Result<(), String> {
     paths.ensure_data_dir()?;
     let guardian_pid = paths.guardian_pid();
     write_pid(&guardian_pid)?;
+    let beat = paths.guardian_beat();
+    touch_beat(&beat);
     let settings = settings::load(paths)?;
 
     let mut last_replay = Instant::now();
@@ -43,6 +45,8 @@ pub fn run(paths: &Paths) -> Result<(), String> {
         if !guardian_pid.exists() {
             let _ = write_pid(&guardian_pid);
         }
+        // 心跳：status 用它区分「在看守」和「pid 还在但卡住了」。
+        touch_beat(&beat);
 
         if !tunnel::gotatun_alive(paths) {
             let now = Instant::now();
@@ -77,4 +81,10 @@ pub fn run(paths: &Paths) -> Result<(), String> {
 fn write_pid(path: &std::path::Path) -> Result<(), String> {
     fs::write(path, format!("{}\n", std::process::id()))
         .map_err(|e| format!("写不了 {}：{e}", path.display()))
+}
+
+/// 心跳只写内容不看内容，status 读 mtime。失败不致命：页面会把 guardian 报成
+/// false，但看守本身仍继续跑（下一次覆盖写入可能就成功）。
+fn touch_beat(path: &std::path::Path) {
+    let _ = fs::write(path, b"1\n");
 }

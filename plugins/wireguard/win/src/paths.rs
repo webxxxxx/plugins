@@ -16,6 +16,23 @@
 
 use std::path::PathBuf;
 
+/// 发布包里的映像名。`build.sh` 把 Cargo 产出的 `wireguard.exe` 改名成
+/// `wg-tool.exe`（清单里 exec / lifecycle / hook 都指它），`tasklist` 报的也是
+/// 这个名字，所以看守存活检查不能再写死 Cargo 的 bin 名。
+pub fn image_name() -> String {
+    std::env::current_exe()
+        .ok()
+        .map(|path| image_name_from(&path))
+        .unwrap_or_else(|| "wg-tool.exe".to_string())
+}
+
+fn image_name_from(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "wg-tool.exe".to_string())
+}
+
 #[derive(Clone, Debug)]
 pub struct Paths {
     /// 数据/配置的根：`SVCD_PLUGIN_DIR`，没有就是版本目录。
@@ -90,6 +107,12 @@ impl Paths {
         self.data().join("guardian.pid")
     }
 
+    /// 看守每轮的存活心跳。`status.guardian` 不只看 pid，还要看它是否在动：
+    /// 卡在 netsh / 管道里的看守 pid 还在，但已经不是「在跑」。
+    pub fn guardian_beat(&self) -> PathBuf {
+        self.data().join("guardian.beat")
+    }
+
     /// gotatun 自己写的日志（`--log`）。每次重建隧道会先删掉，只留这一次的。
     pub fn gotatun_log(&self) -> PathBuf {
         self.data().join("gotatun.log")
@@ -157,5 +180,24 @@ mod tests {
             Path::new(r"D:\tmp\wireguard\payload\bin\gotatun.exe")
         );
         assert_eq!(paths.data(), Path::new(r"D:\tmp\wireguard\data"));
+    }
+
+    #[test]
+    fn the_guardian_beat_sits_next_to_the_pid() {
+        let paths = Paths::from_roots(Path::new(r"D:\svcd\plugins\wireguard"), Path::new(r"D:\v"));
+        assert_eq!(
+            paths.guardian_beat(),
+            Path::new(r"D:\svcd\plugins\wireguard\data\guardian.beat")
+        );
+    }
+
+    #[test]
+    fn the_image_name_follows_the_shipped_file_name() {
+        assert_eq!(
+            image_name_from(Path::new(r"D:\svcd\payload\bin\wg-tool.exe")),
+            "wg-tool.exe",
+            "build.sh renames wireguard.exe; tasklist reports wg-tool.exe"
+        );
+        assert_eq!(image_name_from(Path::new("")), "wg-tool.exe");
     }
 }
