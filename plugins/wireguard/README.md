@@ -1,9 +1,9 @@
 # wireguard — WireGuard 隧道
 
-把旧固件里 `autostart/10-wireguard` + `sh/wg-start.sh` + `sh/wg-lan-fix.sh` 合成一个
-svcd 插件。隧道、密钥、peer 和管理页面都在插件里，生命周期交给宿主。
+WireGuard 隧道插件：服务端密钥、peer 列表、客户端二维码和管理页面都在插件里，接口的
+上下线由宿主按生命周期驱动。一份代码出七个平台的包，启动时按包里带的后端建接口。
 
-**一个插件，三种入口，按包里的二进制和平台自动选：**
+**后端按包里的二进制和平台自动选：**
 
 | 包 | 后端 | 接口怎么来 | 入口 |
 |---|---|---|---|
@@ -28,14 +28,14 @@ Linux 的 `gotatun` 静态链、`wg` 静态链；macOS 的 `wg` 跟系统 libc �
 ## 产物
 
 ```
-wireguard-1.2.13-x86_64-unknown-linux-musl.spk
-wireguard-1.2.13-aarch64-unknown-linux-musl.spk
-wireguard-1.2.13-armv7-unknown-linux-musleabihf.spk
-wireguard-1.2.13-x86_64-unknown-linux-gnu.spk
-wireguard-1.2.13-aarch64-apple-darwin.spk
-wireguard-1.2.13-x86_64-apple-darwin.spk
-wireguard-1.2.13-x86_64-pc-windows-msvc.spk
-wireguard-1.2.13-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
+wireguard-1.2.15-x86_64-unknown-linux-musl.spk
+wireguard-1.2.15-aarch64-unknown-linux-musl.spk
+wireguard-1.2.15-armv7-unknown-linux-musleabihf.spk
+wireguard-1.2.15-x86_64-unknown-linux-gnu.spk
+wireguard-1.2.15-aarch64-apple-darwin.spk
+wireguard-1.2.15-x86_64-apple-darwin.spk
+wireguard-1.2.15-x86_64-pc-windows-msvc.spk
+wireguard-1.2.15-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
 ```
 
 设备后缀来自该包 manifest 的 `compat.devices[0]`。通用包没有 `compat`，任何设备都能装；
@@ -54,22 +54,9 @@ wireguard-1.2.13-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["s
 | NAT（对端出网） | iptables MASQUERADE | **不做**，交给宿主自己的 pf | **不做** |
 | 生命周期自愈 | `wg-lan-fix.sh` 每 30 秒 | 只看 gotatun 活没活 | 看 gotatun + 每 30 秒重放 peer |
 
-macOS 上没有内核模块，也没有 `wg-lan-fix.sh`（那三个坑是厂商固件特有的），所以
+macOS 上既没有内核模块也不跑 `wg-lan-fix.sh`（LAN 自愈只针对 sr6110 的内核后端），所以
 `WG_LAN_FIX` 在 macOS / Windows 上不起作用。两边也都**不写 NAT 规则**：对端能到
 宿主所在的 LAN（靠转发），要对端从宿主出网就在宿主机自己的 pf / ICS 里配。
-
-
-
-```
-wireguard-1.2.13-x86_64-unknown-linux-musl.spk
-wireguard-1.2.13-aarch64-unknown-linux-musl.spk
-wireguard-1.2.13-armv7-unknown-linux-musleabihf.spk
-wireguard-1.2.13-x86_64-unknown-linux-gnu.spk
-wireguard-1.2.13-aarch64-unknown-linux-musl-sr6110.spk   ← compat.devices: ["sr6110"]
-```
-
-设备后缀来自该包 manifest 的 `compat.devices[0]`。通用包没有 `compat`，任何设备都能装；
-`sr6110` 变体只装到兼容标识为 `sr6110` 的设备。
 
 ## 布局
 
@@ -115,10 +102,10 @@ LAN 自愈只给 `sr6110` 的包，`gotatun` 只给通用包——放错地方�
 
 | 动作 | 做什么 |
 |---|---|
-| `lifecycle.start`（`wireguard.sh prepare`） | 生成服务端密钥、迁移旧配置、等 LAN 口拿到 IPv4、解析 `WG_LAN_IF=auto`。必须退出，不建接口。 |
+| `lifecycle.start`（`wireguard.sh prepare`） | 生成服务端密钥、等 LAN 口拿到 IPv4、解析 `WG_LAN_IF=auto`。必须退出，不建接口。 |
 | `exec`（`wireguardd.sh start`） | **被监督进程**：启动时 `wireguard.sh up` 把隧道拉起来（gotatun 因此是它的子进程，宿主停服按进程组收走），然后在前台看守。没有协议通道（`exec.ready` 是 `exec`）。 |
 | 能力钩子（`wireguardd.sh hook <能力>`） | 管理页面的 `state` / `save_settings` / `add_peer` / `remove_peer` / `peer_config`：宿主每次 `tools/call` 起一次本脚本，`arguments` 从 stdin 读，stdout 就是这次调用的文本结果（svcd #342）。 |
-| 看守循环 | 内核后端：每 30 秒做一拍 `wg-lan-fix.sh --once`（厂商固件会刷回 `rp_filter` / 策略路由），跑完就退，不留常驻子 shell；用户态后端：`gotatun` 死了就重建。所以**内核后端稳定态就这一个进程**，用户态多一个 `gotatun`（VPN 引擎本身）。 |
+| 看守循环 | 内核后端：每 30 秒做一拍 `wg-lan-fix.sh --once`（sr6110 的内核会把 `rp_filter` / 策略路由刷回原样），跑完就退，不留常驻子 shell；用户态后端：`gotatun` 死了就重建。所以**内核后端稳定态就这一个进程**，用户态多一个 `gotatun`（VPN 引擎本身）。 |
 | 保存设置 | `save_settings` 只把设置落盘；动了接口 / 端口 / 网段 / 地址 / MTU 时回 `{"restart":true}`，由页面调 `POST /api/v1/services/wireguard/restart`，宿主停整组 → `stop` 撤干净 → `start` → 重新起看守。钩子自己既不起进程也不杀进程组。 |
 | `lifecycle.stop` | 进程消失**之后**收尾：撤规则、清 `ip rule` / table 200、停 gotatun、`ip link del wg0`。 |
 | `lifecycle.status` | 一行 JSON（`running` / `impl` / `listen_port` / `peers` / `lan`），给 `svc status` 的 probe 用。 |
@@ -177,7 +164,7 @@ LAN 自愈只给 `sr6110` 的包，`gotatun` 只给通用包——放错地方�
 通用包直接装（`compat` 为空，任何设备可装）：
 
 ```sh
-plugin install wireguard-1.2.13-aarch64-unknown-linux-musl.spk
+plugin install wireguard-1.2.15-aarch64-unknown-linux-musl.spk
 plugin start wireguard
 ```
 
@@ -185,7 +172,7 @@ SR6110 用变体包，并且要先写设备兼容标识（只做一次）：
 
 ```sh
 svc compat init --device sr6110
-plugin install wireguard-1.2.13-aarch64-unknown-linux-musl-sr6110.spk
+plugin install wireguard-1.2.15-aarch64-unknown-linux-musl-sr6110.spk
 plugin start wireguard
 ```
 
@@ -201,9 +188,6 @@ install-service` 或 `sudo svcd --install`）。普通用户 `svcd run` 下 TUN 
 
 打开管理页面，先填“客户端连接地址”（客户端要连的公网域名/IP），保存；然后添加
 peer、扫码。
-
-**和旧服务不要同时开**：旧固件的 `svc wireguard start` 也会建 `wg0` 和同一组规则。
-切换时先 `svc wireguard stop && svc wireguard disable`，再启动插件。
 
 ## 构建
 
@@ -242,18 +226,10 @@ arm64 的 runner 上用 `clang -arch x86_64` 交叉。Windows 的包要在 Windo
 
 - 后端由**包里带了什么**决定：`wireguard.ko`（sr6110 变体）走内核，`gotatun`（通用包）
   走用户态。不探测宿主是否碰巧加载了 wireguard 模块——同一台机器上行为不该漂移。
-- `WG_LAN_FIX=auto`：只有**内核后端**跑 `wg-lan-fix.sh`。那段逻辑是给厂商固件的三个
-  坑写的（网桥数据通路、`rp_filter`、策略路由被刷回），用户态后端不需要。
+- `WG_LAN_FIX=auto`：只有**内核后端**跑 `wg-lan-fix.sh`。那段逻辑只处理 sr6110 内核
+  后端的三件事（网桥数据通路、`rp_filter`、策略路由被刷回），用户态后端不需要。
 - `WG_LAN_FIX=on/off` 可强制；`WG_IMPL=kernel/userspace` 可强制后端（排障用）。
 - 两个值都在 `data/settings` 里，管理页面不暴露；改完重启插件生效。
-
-## 从 1.0 / 1.1 升级
-
-- 1.0 的 `<插件目录>/config` 只在还没有 `data/settings` 时读一次；之后只认管理页面。
-- 1.0 单套对端密钥 `data/wg/peer.key` / `peer.pub` 会自动迁成 `peers.tsv` 的一条
-  “旧客户端”，地址按新网段分配。
-- 1.1 的 `data/settings` 没有 `WG_IMPL` / `WG_LAN_FIX`，升级后按默认 `auto` 处理；
-  SR6110 上仍走内核模块。
 
 ## 已知取舍
 
