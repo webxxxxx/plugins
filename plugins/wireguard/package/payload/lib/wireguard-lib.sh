@@ -142,10 +142,27 @@ tun_present() {
 }
 
 log() { echo "wireguard: $*" >&2; }
+last_error() { cat "$DATA/last_error" 2>/dev/null || true; }
+# 能力类错误（TUN 权限）不会自愈：看守据此把重试间隔拉长，别每 30 秒刷一次。
+capability_error() {
+    case "$(last_error)" in
+    *CAP_NET_ADMIN* | *Operation\ not\ permitted* | *权限*) return 0 ;;
+    esac
+    return 1
+}
+# TUN 需要 CAP_NET_ADMIN：root 直接有；非 root 只认 capsh 查到的有效能力。
+# setcap 过的文件不是可靠信号——svcd 以服务方式跑时继承的是进程的 euid。
+net_admin_ok() {
+    [ "$(id -u)" = 0 ] && return 0
+    command -v capsh >/dev/null 2>&1 && capsh --has-p=cap_net_admin >/dev/null 2>&1
+}
 # 生命周期脚本里 fail 只写日志；在能力钩子（WIREGUARD_CAPABILITY=1）里同时写到
 # stdout，宿主的 tools/call 才会把这段话作为 isError 的文本带给管理页面。
 fail() {
     log "$*"
+    # 最后一次失败留给 status / 管理页面；成功路径会清掉它。
+    mkdir -p "$DATA" 2>/dev/null || true
+    printf '%s\n' "$*" > "$DATA/last_error" 2>/dev/null || true
     [ "${WIREGUARD_CAPABILITY:-0}" = 1 ] && printf '%s\n' "$*"
     return 1
 }
@@ -371,9 +388,14 @@ start_gotatun() {
         fail "没有 /dev/net/tun：内核缺 TUN 支持，gotatun 起不来"
         return 1
     fi
+    if [ "$WG_PLATFORM" = linux ] && ! net_admin_ok; then
+        fail "没有 CAP_NET_ADMIN：svcd 以普通用户运行时 TUN 建不起来。用 root 跑 svcd（sudo svcd install-service 或 sudo svcd --install），或给 svcd 进程补 cap_net_admin"
+        return 1
+    fi
     gotatun_alive && return 0
     mkdir -p "$DATA" "$WG_RUN_DIR" 2>/dev/null || true
     rm -f "$WG_SOCK" 2>/dev/null || true
+    rm -f "$DATA/gotatun.err.log" 2>/dev/null || true
     # stdout 是宿主的协议通道：gotatun 的日志一律改道 stderr，由宿主写进
     # <logs>/wireguard.log。--disable-drop-privileges 是旧平台脚本的用法，
     # 保留 root 才能设 fwmark / 改路由。
@@ -383,11 +405,11 @@ start_gotatun() {
     if [ "$WG_PLATFORM" = darwin ]; then
         rm -f "$TUN_NAME_FILE"
         "$GOTATUN" --foreground --disable-drop-privileges --verbosity error \
-            --tun-name-file "$TUN_NAME_FILE" utun 1>&2 &
+            --tun-name-file "$TUN_NAME_FILE" utun 1>&2 2>>"$DATA/gotatun.err.log" &
         _pid=$!
     else
         "$GOTATUN" --foreground --disable-drop-privileges --verbosity error \
-            "$WG_IF" 1>&2 &
+            "$WG_IF" 1>&2 2>>"$DATA/gotatun.err.log" &
         _pid=$!
     fi
     printf '%s\n' "$_pid" > "$GOTATUN_PID" 2>/dev/null || true
@@ -405,7 +427,12 @@ start_gotatun() {
         sleep 1
         _n=$((_n + 1))
     done
-    fail "gotatun 没有在 10 秒内起来（$WG_IF，UAPI $WG_SOCK）"
+    _detail=$(tail -n 3 "$DATA/gotatun.err.log" 2>/dev/null | tr '\n' ' ')
+    if [ -n "$_detail" ]; then
+        fail "gotatun 起不来（$WG_IF）：$_detail"
+    else
+        fail "gotatun 没有在 10 秒内起来（$WG_IF，UAPI $WG_SOCK）"
+    fi
     stop_gotatun
     return 1
 }
