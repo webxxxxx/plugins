@@ -754,7 +754,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 | `configCheck` | 否 | 跨字段语义校验；见 §7.7 |
 | `ui` | 否 | `{type, entry?}`；见 §5.5 |
 | `icons` | 否 | `{png?, ico?, icns?, svg?}`；见 §5.5 |
-| `tray` | 否 | 桌面托盘项，**单个对象**（不是数组）；见 §5.5 |
+| `tray` | 否 | 桌面托盘项，**一个对象**；可用 `items[]` 声明多个菜单动作；见 §5.5 |
 | `hooks` | 否 | 安装/卸载 hook，不是 lifecycle；见 §8.9 |
 | `compat` | 否 | `{devices: [...]}`；见 §5.6 |
 | `files` | 打包器写 | 源清单不要写 |
@@ -892,22 +892,62 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - 桌面打包器用 png/ico/icns；网页商店优先 png，没有 png 时用 svg；
 - 不做转格式/转尺寸，作者自备合适尺寸。
 
-`tray`（桌面客户端可选）：
+`tray`（桌面客户端可选；每个插件一个 `tray` 对象，内部可声明多个菜单动作）：
+
+桌面客户端会为**每个**声明了 `tray` 的插件各建一个托盘图标；同一个图标下的右键菜单由 `items` 声明。两种形式共用同一个 `tray` 键，不能混用。
+
+**legacy 单命令形式**（没有 `items`）：
 
 ```json
 "tray": {
-  "name": "我的插件",
+  "name": "打开面板",
   "command": "svc ui --plugin my-plugin",
   "default": "svc ui --plugin my-plugin"
 }
 ```
 
-- `name` 非空，≤64 字符，无控制字符；
-- `command` / `default` 非空，≤2048 字符，无 NUL。
+- `command` 必填，是唯一的右键菜单项；`default` 是双击时执行的 shell 命令行，省略时是 `svc ui --plugin <id>`；两者都是非空、≤2048 字符、无 NUL；
+- 这一形式不能写 `items`，也不能写 `state`；
+- `name` 是菜单标签和托盘 tooltip。
 
-> 当前 manifest 的 `tray` 是**单个对象**，不是数组：一个插件只能声明一个托盘项（一个 `name`、一个 `command`、一个可选 `default`）。桌面客户端会为**每个**声明了 `tray` 的插件各建一个托盘图标——所以“多个 tray”来自多个插件，不是同一个插件里写多个。`Tray` 在宿主里是 `deny_unknown_fields`，把 `tray` 写成数组会在解析阶段失败。
+**菜单形式**（有 `items`，可多条动作）：
 
-`command` 不是可选的装饰：托盘图标本身只负责显示，右键菜单项需要一个动作；宿主不会因为你声明了 `tray` 就自动推断“打开 UI”还是“启动后台任务”。`name` 是菜单项标签，也用作托盘 tooltip；`command` 是右键菜单执行的动作；`default` 只决定双击动作，省略时才是 `svc ui --plugin <id>`。如果只想要“点击打开 UI”，把 `command` 和 `default` 都写成 `svc ui --plugin my-plugin` 即可——但 `command` 仍然必须写。一个托盘图标下挂多个菜单动作，当前 manifest 模型不支持；那需要改宿主侧的 `Tray` 模型，不是插件写法问题。
+```json
+"tray": {
+  "name": "WireGuard",
+  "default": "tun",
+  "state": "tray_state",
+  "items": [
+    {
+      "id": "off",
+      "label": "关闭",
+      "call": "mode",
+      "args": { "mode": "off" },
+      "group": "mode",
+      "checked": true
+    },
+    {
+      "id": "tun",
+      "label": "TUN",
+      "call": "mode",
+      "args": { "mode": "tun" },
+      "group": "mode"
+    },
+    { "id": "open", "label": "打开面板", "action": "open" },
+    { "id": "stop", "label": "停止", "action": "stop" }
+  ]
+}
+```
+
+- `name` 是托盘 tooltip；非空，≤64 字符，无控制字符。
+- `items` 是**一层扁平菜单**（没有子菜单），按声明顺序显示，1..16 项；每项 `id` 匹配 `[a-z][a-z0-9_-]{0,31}`，同一菜单内唯一；`label` 非空、≤64 字符、无控制字符。
+- 每项必须**恰好一种投递**：`call`、`action`、`command` 三选一。
+- `call`：必须是 `capabilities[].name` 里已声明的能力；点击时调用 `<id>.<call>`，`args` 是可选的 JSON 对象（≤4096 字节），省略为 `{}`。`start` 可选，默认 `true`：先调 `<id>.start`（45 秒），再调能力（30 秒）；`start: false` 时插件未运行则这次点击失败，不会自动启动。`args` / `start` 只能和 `call` 一起用。
+- `action`：桌面客户端内置动作，只认 `open` / `stop`。`open` 打开插件窗口，要求 manifest 有 `ui`（实际要能打开页面，所以用 `web`/`gui`；`headerless` 没有页面）；`stop` 停止插件，永不启动。内置动作不能加入 `group`。
+- `command`：shell 逃生口；在插件版本目录执行，环境带 `SVCD_PLUGIN_ID` / `SVCD_PLUGIN_DIR`，stdio 丢弃；不要求插件在运行。非空、≤2048 字符、无 NUL。
+- `group`：单选组，匹配 `[a-z][a-z0-9_-]{0,31}`；`checked` 只能和 `group` 一起用，同一组最多一个 `checked`。`checked` 只是初始提示；桌面客户端自己维护点击后的选中状态。`call` / `command` 项可以进组，`action` 项不能。
+- `default`：菜单形式里必须是某个 item 的 `id`；省略时，有可打开页面（`web`/`gui`）的插件双击打开 UI，没有页面的插件双击第一项。legacy 形式的 `default` 是 shell 命令行，省略时是 `svc ui --plugin <id>`。
+- `state`：可选能力名，必须已在 `capabilities[]` 声明，且菜单至少有一个分组项。桌面客户端以空参数调用它，期望返回 `{"checked": {"<group>": "<item id>"}}`（直接结果、`structuredContent` 或文本 JSON 都可以）；在启动、托盘动作后和慢定时器上刷新，未知 group/item 会被忽略；插件不在运行时读取失败按空处理，保留当前选择。适合“当前模式”这类需要和插件真实状态同步的勾选组。
 
 ### 5.6 `compat` 与设备变体
 
@@ -971,6 +1011,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - `exec.path`、`config`、`configSchema`、`configCheck.path`、`lifecycle.*.path`、`capabilities[].hook.path`、`icons.*`、`ui.entry` 都必须在 `files[]` 里；
 - `interpreter` 存在时必须有脚本 payload；
 - `hooks.postInstall` / `preRemove` 路径必须在 `hooks/` 下并且可执行（host 校验）；
+- `tray` 的 `name`、item `id`/`label`/`group`、`items` 数量、`call` 指向已声明能力、`args` 是对象且 ≤4096 字节、`action: open` 需要可打开的 `ui`、`state` 已声明且至少有一个分组项，都会在验包时检查；
 - 包 ≤512 MiB，文件数 ≤4096。
 
 未知字段通常会被忽略，但不要依赖这个行为；清单是签名契约，写进去的字段就要能解释。
@@ -2032,6 +2073,8 @@ http://127.0.0.1:8787/plugin-ui/my-plugin/<token>/
 
 在页面里调用能力。没有 UI 的插件可以用 MCP 客户端，或直接对页面/RPC 发请求；开发期最省事的是先用 UI 验证后端，再看协议。
 
+如果声明了 `tray`，用 `svc ui` 打开桌面客户端验证托盘：图标是否出现、菜单项顺序、`call` 项是否调用了能力、`action: open` 是否打开窗口、`state` 分组勾选是否刷新。托盘是桌面客户端能力，服务器/无桌面环境不会显示。
+
 ### 9.6 配置与配置校验
 
 ```bash
@@ -2162,6 +2205,8 @@ sh tools/config-check-test.sh
 | 本机打包找不到 `cc` / `<triple>-gcc` | 没走 `tools/cross-env.sh`，或交叉工具链没装 |
 | 配置页打开原文 | 配置文件解析不了或格式能力不够；看 §7.5 的回退原因 |
 | 数组增删报“暂不支持” | TOML/YAML 数组元素里还有嵌套对象/数组；改原文或换 JSON |
+| 托盘图标不出现 / 菜单被跳过 | `tray.name`/`items` 不合法；`action: "open"` 但没有可打开的 web/gui；`call`/`state` 指向未声明能力 |
+| 托盘点击失败 | `start: false` 且插件没运行；`call` 能力返回错误；菜单形式的 `default` 不是 item id |
 | 改了 SDK 但插件没变 | vendored 副本没同步；`plugin-tools sync` |
 | UI 的 `/raw` 连不上 | 插件不是 `protocol: 3`，或还在用协议 1 的 `serve` |
 

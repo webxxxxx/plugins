@@ -264,13 +264,37 @@ await ui.restartSelf();                             // 改完启动配置后让�
 | `config` / `configSchema` / `configCheck` | 见 §6 |
 | `ui` | `{type: web|gui|headerless, entry?}`；页面在 `payload/web/` |
 | `icons` | `{png|ico|icns|svg: 包内路径}`；单张 ≤1 MiB，总计 ≤2 MiB |
-| `tray` | **单个对象**，不是数组：`{name, command, default?}`；多个插件各自一个托盘图标 |
+| `tray` | 一个对象；legacy `{name, command, default?}` 或 menu `{name, items:[...], default?, state?}`；items 1..16 |
 | `author` / `homepage` / `detailUrl` / `license` | 发布建议写全；`detailUrl` 仅 https |
 | `compat` | `{devices:[…]}`；含 `.ko` 必须写；`variants` 在 `.plugin.json` |
 
 不要写 `platform` / `files[]` / `signature.json`，它们是打包器生成的。包上限 512 MiB、4096 个文件。
 
-`tray.command` 是右键菜单动作，`default` 是双击动作；`command` 不是可选装饰，单托盘图标下挂多个菜单动作当前不支持。
+`tray` 有两种形式，不能混用：
+
+- **legacy**（无 `items`）：`command` 必填，是唯一下拉项；`default` 是双击 shell 命令，省略时 `svc ui --plugin <id>`；不能有 `state`。
+- **menu**（有 `items`）：一层扁平菜单，`items` 1..16，按声明顺序显示；每项恰好一种投递：
+  - `call`：调用已声明的 `<id>.<call>`；`args` 是 JSON 对象（≤4096 字节）；`start` 默认 `true`，先调 `<id>.start`（45s）再调能力（30s），`false` 则插件未运行就失败；
+  - `action`：内置 `open`（需要可打开的 web/gui 页面）或 `stop`（永不启动），不能进 `group`；
+  - `command`：shell 逃生口（cwd 版本目录，环境带 `SVCD_PLUGIN_ID` / `SVCD_PLUGIN_DIR`）。
+- item `id` 匹配 `[a-z][a-z0-9_-]{0,31}`，`label` 1..64；`group` 是单选组，`checked` 只是初始提示，同组最多一个；`default` 必须是 item id，省略时有 web/gui 双击开 UI、无页面双击第一项。
+- `state` 可选：已声明的能力名，菜单至少有一个分组项；返回 `{"checked":{"<group>":"<item>"}}`，客户端在启动、动作后和慢定时器刷新。
+
+```json
+"tray": {
+  "name": "Demo",
+  "default": "tun",
+  "state": "tray_state",
+  "items": [
+    { "id": "off", "label": "关闭", "call": "mode", "args": { "mode": "off" }, "group": "mode", "checked": true },
+    { "id": "tun", "label": "TUN", "call": "mode", "args": { "mode": "tun" }, "group": "mode" },
+    { "id": "open", "label": "打开", "action": "open" },
+    { "id": "stop", "label": "停止", "action": "stop" }
+  ]
+}
+```
+
+多个插件各自一个托盘图标；一个图标内可以有多个 item。优先用 `call`，`command` 只做逃生口。
 
 能力名不能是 `start`，不能以 `svc.` 开头，同一插件内唯一。**宿主不按 `inputSchema` 校验参数**，自己的 handler 必须校验；`outputSchema` 只做 MCP 投影，不做运行期校验。
 
@@ -399,6 +423,7 @@ plugin uninstall <id>
 - [ ] 每个能力至少调用一次，错误参数返回 `isError` 而不是崩溃；
 - [ ] 有配置则保存一次，`configCheck` 好/坏用例都试过；
 - [ ] 有生命周期则 start/stop 各跑一次，stop 后没有残留进程/规则；
+- [ ] 有托盘则用 `svc ui` 打开桌面客户端，至少点一次菜单项；`call` 能启动并调用，`state` 分组能刷新；
 - [ ] `package/` 没有源码/构建产物；脚本有可执行位；stdout 没有日志；
 - [ ] manifest 能力与代码分支一致。
 
@@ -447,6 +472,8 @@ gh pr checks --watch
 | `configCheck` 总拒绝 | 读的是 `SVCD_CONFIG` 吗；有副作用吗；stderr 有原因吗 |
 | hook 加载失败 | 脚本 hook 没声明 `interpreter` |
 | hook 超时 | 默认 10s/最大 300s； `started` 默认 15s |
+| tray 菜单不出现/被跳过 | `name`/`items` 不合法；`action: open` 没有可打开的 web/gui；`call` 指向未声明能力 |
+| tray 点击失败 | `start: false` 且插件没运行；`call` 能力报错；菜单形式的 `default` 不是 item id |
 | 改了配置没生效 | 能力 hook 只改状态；页面要调 `restartSelf()` |
 | `/raw` 连不上 | 插件不是协议 3，或没用 `multiplex::serve` |
 | Windows `exit=9009` | `interpreter.name` 写了 `python3`；用 `python`/`py` |
