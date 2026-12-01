@@ -1,6 +1,6 @@
 # webbind — 厂商后台插件入口
 
-把厂商后台左侧的「应用插件」菜单注入原厂后台。`/home/httpd/public` 是只读 jffs2，
+把SR6110路由器厂商后台左侧的「应用插件」菜单注入原厂后台。`/home/httpd/public` 是只读 jffs2，
 写不进去：本插件用自带的 `menu.js` 生成 `app.*.js` 的覆盖副本，再 `mount --bind`
 到原厂同名文件上。
 
