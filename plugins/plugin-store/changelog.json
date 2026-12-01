@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-01T15:53:05Z",
+  "generated_at": "2026-12-01T16:18:20Z",
   "releases": [
+    {
+      "version": "0.1.59",
+      "released": "2026-12-01T16:18:13Z",
+      "notes": "- feat(plugin-store): 详情与 svcd 对齐（页脚动作、体积、更新日志），changelog 调用带预算与缓存 (#449)"
+    },
     {
       "version": "0.1.58",
       "released": "2026-12-01T15:52:57Z",
@@ -22,11 +27,6 @@
       "version": "0.1.55",
       "released": "2026-12-01T12:58:51Z",
       "notes": "- docs(wireguard): README 按全新实现描述，去掉旧固件/旧版本的来历\n- fix(plugin-store): 图标在 raw 不可达时重试 githack 镜像 (#41)\n- merge #41: 商店图标 raw 不可达时回退 githack"
-    },
-    {
-      "version": "0.1.54",
-      "released": "2026-12-01T12:44:07Z",
-      "notes": "- fix(meow): 切回 pc/off 保留 dns.listen 端口，5353 冲突时迁到 1053（#39）\n- merge #39: meow dns.listen 端口保留与 5353 迁移\n- merge origin/main into main (docs plugin list)\n- fix(wireguard): 看守存活检查按发布名 wg-tool.exe，并加心跳（#37）\n- merge #37: wireguard 看守状态按发布映像名与心跳判断\n- fix(wireguard): Linux 权限预检、桌面跳过网桥等待、能力错误退避（#38）\n- merge #38: wireguard Linux 权限预检与桌面启动修复\n- feat(plugin-store): 顶部页头重排，刷新并入工具栏，窗口内不重复标题 (#40)"
     }
   ]
 }
