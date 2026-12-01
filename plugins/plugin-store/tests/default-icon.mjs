@@ -37,6 +37,10 @@ check(
 check('an old row without the flag defaults to headless', defaultIconFor({}) === 'default-headless.svg');
 check('a missing entry cannot break the fallback', defaultIconFor(null) === 'default-headless.svg');
 check(
+  'an unreachable raw icon retries the githack mirror',
+  /image\.onerror = \(\) => \{[\s\S]*raw\.githack\.com[\s\S]*letterIcon/.test(page),
+);
+check(
   'only a real boolean counts as UI',
   defaultIconFor({ has_ui: 'true' }) === 'default-headless.svg',
 );
