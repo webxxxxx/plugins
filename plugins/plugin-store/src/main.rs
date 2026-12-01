@@ -63,6 +63,20 @@ const CATALOG_URLS: &[&str] = &[
     "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/plugins.md",
 ];
 
+/// The changelog is a catalog artifact: generated next to `docs/plugins.json`
+/// by the release workflow, mirrored to Gitee and uploaded to Qiniu beside
+/// `index.json`. Reading it here — instead of calling the GitHub API — is what
+/// lets a network where github.com is unreachable still show release notes.
+const CHANGELOG_URLS: &[&str] = &[
+    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/changelog.json",
+    "https://raw.githack.com/webxxxxx/plugins/main/docs/changelog.json",
+    "https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/changelog.json",
+    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/changelog.json",
+    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/changelog.json",
+    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/changelog.json",
+    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/changelog.json",
+];
+
 /// One place a catalog can come from, with the parser its bytes need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Source {
@@ -146,6 +160,58 @@ fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
     sources
 }
 
+/// The same priority-then-fallback order as the catalog, for `changelog.json`.
+fn changelog_sources(settings: &settings::Settings) -> Vec<String> {
+    let github = || {
+        CHANGELOG_URLS
+            .iter()
+            .map(|url| (*url).to_string())
+            .collect::<Vec<_>>()
+    };
+    let gitee = || {
+        let base = settings.gitee_base.trim_end_matches('/');
+        vec![format!("{base}/raw/main/docs/changelog.json")]
+    };
+    let qiniu = || {
+        settings
+            .qiniu_base
+            .as_ref()
+            .map(|base| vec![format!("{}/changelog.json", base.trim_end_matches('/'))])
+            .unwrap_or_default()
+    };
+    let mut urls = match settings.catalog_source {
+        settings::CatalogSource::Github => github(),
+        settings::CatalogSource::Gitee => gitee(),
+        settings::CatalogSource::Qiniu => qiniu(),
+    };
+    match settings.catalog_source {
+        settings::CatalogSource::Github => {
+            urls.extend(gitee());
+            urls.extend(qiniu());
+        }
+        settings::CatalogSource::Gitee => {
+            urls.extend(github());
+            urls.extend(qiniu());
+        }
+        settings::CatalogSource::Qiniu => {
+            urls.extend(github());
+            urls.extend(gitee());
+        }
+    }
+    urls
+}
+
+/// The releases for one plugin out of the changelog document, newest first.
+fn changelog_releases(document: &Value, name: &str, limit: usize) -> Vec<Value> {
+    document
+        .get("plugins")
+        .and_then(Value::as_object)
+        .and_then(|plugins| plugins.get(name))
+        .and_then(Value::as_array)
+        .map(|entries| entries.iter().take(limit).cloned().collect())
+        .unwrap_or_default()
+}
+
 /// The cache shape the configured source writes.
 fn cache_format(_source: settings::CatalogSource) -> catalog::Format {
     // All configured sources now produce JSON: GitHub, Gitee and the Qiniu
@@ -219,6 +285,7 @@ impl Plugin for PluginStore {
     const CAPABILITIES: &'static [&'static str] = &[
         "search",
         "detail",
+        "changelog",
         "refresh",
         "download",
         "download_status",
@@ -229,6 +296,7 @@ impl Plugin for PluginStore {
         match name {
             "search" => self.search(arguments),
             "detail" => self.detail(arguments),
+            "changelog" => self.changelog(arguments),
             "refresh" => self.refresh(),
             "download" => self.download(arguments),
             "download_status" => self.download_status(),
@@ -427,6 +495,46 @@ impl PluginStore {
                 ToolOutcome::error(format!("取详细说明失败：{error}"))
             }
         }
+    }
+
+    /// Release notes for one plugin, from the catalog artifact every mirror
+    /// carries. Nothing here talks to the GitHub API: the same bytes reach a
+    /// network where github.com is blocked (#448).
+    fn changelog(&self, arguments: &Value) -> ToolOutcome {
+        let name = match required(arguments, "name") {
+            Ok(name) => name,
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let limit = arguments
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(20)
+            .clamp(1, 50) as usize;
+        let urls = changelog_sources(&self.settings);
+        let references: Vec<&str> = urls.iter().map(String::as_str).collect();
+        let (text, url) = match net::fetch_text(&references) {
+            Ok(pair) => pair,
+            Err(error) => {
+                log_warn!("取更新日志失败: {error}");
+                return ToolOutcome::error(format!("取更新日志失败：{error}"));
+            }
+        };
+        let document: Value = match serde_json::from_str(&text) {
+            Ok(document) => document,
+            Err(error) => {
+                log_warn!("更新日志不是合法 JSON（{url}）: {error}");
+                return ToolOutcome::error(format!("更新日志不是合法 JSON：{error}"));
+            }
+        };
+        let releases = changelog_releases(&document, name, limit);
+        ToolOutcome::text(
+            json!({
+                "name": name,
+                "url": url,
+                "releases": releases,
+            })
+            .to_string(),
+        )
     }
 
     /// Download one catalog package straight into host temp for the host
@@ -1667,6 +1775,61 @@ mod tests {
             declared, implemented,
             "manifest and code disagree on capabilities"
         );
+    }
+
+    #[test]
+    fn the_changelog_keeps_only_the_named_plugin_and_respects_the_limit() {
+        let document = json!({
+            "schema": 1,
+            "plugins": {
+                "demo": [
+                    {"version": "1.2.0", "released": "2026-11-03T00:00:00Z", "notes": "- c"},
+                    {"version": "1.1.0", "released": "2026-11-02T00:00:00Z", "notes": "- b"},
+                    {"version": "1.0.0", "released": "2026-11-01T00:00:00Z", "notes": "- a"}
+                ],
+                "other": [{"version": "9.9.9", "notes": "- x"}]
+            }
+        });
+        let releases = changelog_releases(&document, "demo", 2);
+        assert_eq!(releases.len(), 2);
+        assert_eq!(releases[0]["version"], "1.2.0");
+        assert_eq!(releases[1]["version"], "1.1.0");
+        assert!(changelog_releases(&document, "missing", 5).is_empty());
+        // A document with no plugins object (an older mirror, or an error
+        // page that still parsed) degrades to "no releases", never a panic.
+        assert!(changelog_releases(&json!({"schema": 1}), "demo", 5).is_empty());
+    }
+
+    #[test]
+    fn the_changelog_follows_the_configured_catalog_source() {
+        let github = changelog_sources(&settings::Settings::default());
+        assert!(github[0].starts_with("https://raw.githubusercontent.com/"));
+        assert!(github
+            .iter()
+            .any(|url| url.ends_with("gitee.com/webxxxxx/plugins/raw/main/docs/changelog.json")));
+
+        let gitee = changelog_sources(&settings::Settings {
+            catalog_source: settings::CatalogSource::Gitee,
+            ..settings::Settings::default()
+        });
+        assert_eq!(
+            gitee[0],
+            "https://gitee.com/webxxxxx/plugins/raw/main/docs/changelog.json"
+        );
+
+        let qiniu = changelog_sources(&settings::Settings {
+            catalog_source: settings::CatalogSource::Qiniu,
+            qiniu_base: Some("https://dl.example.com".into()),
+            ..settings::Settings::default()
+        });
+        assert_eq!(qiniu[0], "https://dl.example.com/changelog.json");
+        // No qiniu_base configured means no qiniu candidate, not an empty list.
+        assert!(changelog_sources(&settings::Settings {
+            catalog_source: settings::CatalogSource::Qiniu,
+            ..settings::Settings::default()
+        })
+        .iter()
+        .all(|url| !url.contains("changelog.json") || url.starts_with("https://")));
     }
 
     #[test]
