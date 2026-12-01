@@ -225,6 +225,44 @@ fn changelog_releases(document: &Value, limit: usize) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A changelog changes once per release, so the answer is cached like the
+/// README is: an opened section must not hit the network twice, and a mirror
+/// that is briefly unreachable still shows the last copy (#448).
+const CHANGELOG_TTL_SECS: u64 = 600;
+const CHANGELOG_BUDGET_SECS: u64 = 6;
+
+fn changelog_cache_path(data_dir: &std::path::Path, id: &str) -> std::path::PathBuf {
+    data_dir.join("changelog").join(format!("{id}.json"))
+}
+
+fn read_changelog_cache(path: &std::path::Path) -> Option<(u64, Value)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let document: Value = serde_json::from_str(&text).ok()?;
+    let fetched_at = document.get("fetched_at").and_then(Value::as_u64)?;
+    let body = document.get("document")?.clone();
+    Some((fetched_at, body))
+}
+
+fn write_changelog_cache(path: &std::path::Path, document: &Value) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| format!("{parent:?}: {error}"))?;
+    }
+    let fetched_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let payload = json!({ "fetched_at": fetched_at, "document": document });
+    std::fs::write(path, payload.to_string()).map_err(|error| format!("{path:?}: {error}"))
+}
+
+fn changelog_is_fresh(fetched_at: u64) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    now.saturating_sub(fetched_at) < CHANGELOG_TTL_SECS
+}
+
 /// The cache shape the configured source writes.
 fn cache_format(_source: settings::CatalogSource) -> catalog::Format {
     // All configured sources now produce JSON: GitHub, Gitee and the Qiniu
@@ -526,13 +564,44 @@ impl PluginStore {
             .and_then(Value::as_u64)
             .unwrap_or(20)
             .clamp(1, 50) as usize;
+        let cache_path = changelog_cache_path(&self.data_dir, name);
+        let cached = read_changelog_cache(&cache_path);
+        if let Some((fetched_at, document)) = cached.as_ref() {
+            if changelog_is_fresh(*fetched_at) {
+                return ToolOutcome::text(
+                    json!({
+                        "name": name,
+                        "url": "",
+                        "cached": true,
+                        "releases": changelog_releases(document, limit),
+                    })
+                    .to_string(),
+                );
+            }
+        }
         let urls = changelog_sources(&self.settings, name);
         let references: Vec<&str> = urls.iter().map(String::as_str).collect();
-        let (text, url) = match net::fetch_text(&references) {
+        let fetched = net::fetch_text_budgeted(
+            &references,
+            std::time::Duration::from_secs(CHANGELOG_BUDGET_SECS),
+        );
+        let (text, url) = match fetched {
             Ok(pair) => pair,
             Err(error) => {
-                log_warn!("取更新日志失败: {error}");
-                return ToolOutcome::error(format!("取更新日志失败：{error}"));
+                log_warn!("取更新日志失败（{name}）: {error}");
+                return match cached {
+                    Some((_, document)) => ToolOutcome::text(
+                        json!({
+                            "name": name,
+                            "url": "",
+                            "cached": true,
+                            "warning": error,
+                            "releases": changelog_releases(&document, limit),
+                        })
+                        .to_string(),
+                    ),
+                    None => ToolOutcome::error(format!("取更新日志失败：{error}")),
+                };
             }
         };
         let document: Value = match serde_json::from_str(&text) {
@@ -542,11 +611,15 @@ impl PluginStore {
                 return ToolOutcome::error(format!("更新日志不是合法 JSON：{error}"));
             }
         };
+        if let Err(error) = write_changelog_cache(&cache_path, &document) {
+            log_warn!("更新日志缓存写入失败（{name}）: {error}");
+        }
         let releases = changelog_releases(&document, limit);
         ToolOutcome::text(
             json!({
                 "name": name,
                 "url": url,
+                "cached": false,
                 "releases": releases,
             })
             .to_string(),
@@ -1811,6 +1884,26 @@ mod tests {
         // A document without a releases array (an error page that still parsed,
         // or a file that vanished) degrades to "no releases", never a panic.
         assert!(changelog_releases(&json!({"schema": 1}), 5).is_empty());
+    }
+
+    #[test]
+    fn a_changelog_is_cached_per_plugin_and_served_while_fresh() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-changelog-cache-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let path = changelog_cache_path(&dir, "demo");
+        let document = json!({"schema": 1, "id": "demo", "releases": [{"version": "1.0.0"}]});
+        write_changelog_cache(&path, &document).expect("cache write");
+        let (fetched_at, cached) = read_changelog_cache(&path).expect("cache read");
+        assert!(changelog_is_fresh(fetched_at));
+        assert_eq!(cached["releases"][0]["version"], "1.0.0");
+        // A file that predates the TTL still reads: it is the stale fallback a
+        // blocked mirror serves instead of an error.
+        assert!(!changelog_is_fresh(fetched_at.saturating_sub(CHANGELOG_TTL_SECS + 1)));
+        assert!(read_changelog_cache(&changelog_cache_path(&dir, "missing")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

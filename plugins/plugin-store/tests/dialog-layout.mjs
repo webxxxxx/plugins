@@ -155,6 +155,27 @@ check('opening a detail does not fetch the README', openStart >= 0 && resetAt > 
 const loadStart = body.indexOf('  function loadDetailMore(');
 const skeletonAt = body.indexOf('  function detailMoreSkeleton(', loadStart);
 const loadSource = body.slice(loadStart, skeletonAt);
+// The changelog is the console's second closed row: same shape, same lazy
+// rule, and it sits under the README (#449).
+check(
+  'the changelog row sits under the README row',
+  page.indexOf('id="detailchangelog"') > page.indexOf('id="detailmore"'),
+);
+check(
+  'the changelog toggle is a collapsed, described button',
+  /id="detailchangelogtoggle"[^>]*aria-expanded="false"/.test(page) &&
+    /aria-controls="detailchangelogbody"/.test(page) &&
+    page.includes('id="detailchangelogbody" hidden'),
+);
+check(
+  'opening a detail does not fetch the changelog',
+  !openSource.includes("call('changelog'"),
+);
+check(
+  'the changelog is fetched only from its closed row',
+  body.slice(body.indexOf('  function loadDetailChangelog(')).includes("call('changelog'"),
+);
+
 check('the README is fetched only from the closed row', loadStart >= 0 && skeletonAt > loadStart && loadSource.includes("call('detail'"));
 check('the README toggle is a collapsed, described button',
   /id="detailmoretoggle"[^>]*aria-expanded="false"/.test(page) &&

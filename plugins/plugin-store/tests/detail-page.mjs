@@ -56,14 +56,20 @@ check(
     body.includes('if (!window.parent || window.parent === window) return false;'),
 );
 check(
-  'the install action sits in the detail header, above the scrolling README',
-  page.indexOf('id="detailinstall"') > page.indexOf('<div class="detail-actions">') &&
-    page.indexOf('id="detailinstall"') < page.indexOf('<div class="detail-scroll"'),
+  'the install action sits in the footer, below the scrolling body',
+  page.indexOf('id="detailinstall"') > page.indexOf('<div class="detail-scroll"') &&
+    page.indexOf('id="detailinstall"') > page.indexOf('<div class="detail-foot">') &&
+    page.indexOf('id="detailfootclose"') > page.indexOf('<div class="detail-foot">') &&
+    page.indexOf('id="detailfootclose"') < page.indexOf('id="detailinstall"'),
 );
 const detailMarkup = page.slice(page.indexOf('<div id="detailmodal"'), page.indexOf('</main>'));
 check(
-  'the detail no longer has a second close/install row at the bottom',
-  !detailMarkup.includes('id="detailclose2"') && !detailMarkup.includes('modal-actions'),
+  'the footer is the only action row, and the head only closes',
+  detailMarkup.includes('<div class="detail-foot">') &&
+    detailMarkup.includes('id="detailfootclose"') &&
+    !detailMarkup.includes('id="detailclose2"') &&
+    !detailMarkup.includes('modal-actions') &&
+    !detailMarkup.includes('id="detailinstall" class="primary small">安装</button>\n          <button id="detailclose"'),
 );
 check(
   'an embedded detail is the page, not a card over the list',
@@ -81,17 +87,20 @@ check(
     /\.detail-close:hover:not\(:disabled\) \{[^}]*background: var\(--bg\);[^}]*color: var\(--ink\);/.test(page) &&
     page.includes('id="detailclose"') &&
     page.includes('<svg viewBox="0 0 24 24"') &&
-    page.includes('.detail-actions button:not(.detail-close) { padding: 8px 12px; }'),
+    page.includes('.detail-foot button { padding: 8px 14px; }'),
 );
 check(
-  'a failed detail is logged and hidden, with the summary kept above it',
+  'an unavailable detail leaves a quiet note, with the summary kept above it',
   page.indexOf('id="detailsummary"') < page.indexOf('id="detailbody"') &&
-    body.includes('if (result.warning || !result.markdown)') &&
-    body.includes('detailBody.hidden = true') &&
+    body.includes('if (!result || result.warning || !result.markdown)') &&
     body.includes("console.warn('详细说明不可用：'") &&
-    !body.includes("详细说明来自最后一次成功的抓取") &&
-    !body.includes("mutedText('详细说明加载失败：") &&
-    !body.includes("mutedText('这个插件没有提供详细说明。')"),
+    !body.includes('详细说明来自最后一次成功的抓取'),
+);
+check(
+  'a failed detail stays inline with a retry',
+  body.includes("row.className = 'detail-more-error'") &&
+    body.includes("retry.textContent = '重试'") &&
+    body.includes('retry.onclick = () => {'),
 );
 check(
   'a running job keeps the detail action disabled and names the phase',

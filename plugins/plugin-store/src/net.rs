@@ -60,6 +60,36 @@ fn proxy_from_env() -> Option<ureq::Proxy> {
     None
 }
 
+/// Fetch the first URL that works, inside a total budget.
+///
+/// `fetch_text` is for the catalog, where a minute of retries is a price worth
+/// paying for a list the whole page depends on. A capability call is different:
+/// the store answers one call at a time, so a changelog fetch that walks seven
+/// mirrors with the catalog timeouts would block installs and searches behind
+/// it (#448). Short per-request timeouts plus a deadline keep every call short.
+pub fn fetch_text_budgeted(urls: &[&str], budget: Duration) -> Result<(String, String), String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(3))
+        .timeout_read(Duration::from_secs(4))
+        .timeout_write(Duration::from_secs(4))
+        .redirects(6)
+        .user_agent(USER_AGENT)
+        .build();
+    let deadline = std::time::Instant::now() + budget;
+    let mut errors = Vec::new();
+    for url in urls {
+        if std::time::Instant::now() >= deadline {
+            errors.push(format!("{url}: budget exhausted"));
+            break;
+        }
+        match text_from(&agent, url) {
+            Ok(text) => return Ok((text, (*url).to_string())),
+            Err(error) => errors.push(error),
+        }
+    }
+    Err(errors.join("；"))
+}
+
 /// Fetch the first URL that works. Both the body and the URL that produced it
 /// are returned so the UI can say where the list came from.
 pub fn fetch_text(urls: &[&str]) -> Result<(String, String), String> {

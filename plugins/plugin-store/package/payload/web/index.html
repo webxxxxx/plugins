@@ -268,7 +268,17 @@
   .detail-head-links:empty { display: none; }
   .detail-head-links a { color: var(--accent); }
   .detail-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; margin-left: auto; }
-  .detail-actions button:not(.detail-close) { padding: 7px 14px; font-size: 12.5px; border-radius: 8px; }
+  /* The actions live in a fixed footer, the same shape the console's detail
+     uses: the head only closes, the body scrolls, the footer decides (#449). */
+  .detail-foot { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--line); }
+  .detail-foot button { padding: 7px 16px; font-size: 12.5px; border-radius: 8px; }
+  .detail-changelog-list { display: flex; flex-direction: column; gap: 14px; }
+  .detail-changelog-entry { border-left: 2px solid var(--line); padding: 2px 0 2px 12px; }
+  .detail-changelog-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+  .detail-changelog-version { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; font-weight: 650; }
+  .detail-changelog-date { color: var(--muted); font-size: 11.5px; }
+  .detail-changelog-notes { font-size: 12.5px; line-height: 1.65; }
+  .detail-changelog-notes ul { margin: 0; padding-left: 18px; }
   .detail-close { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); font-size: 0; line-height: 1; border-radius: 8px; }
   .detail-close svg { display: block; width: 16px; height: 16px; }
   .detail-close:hover:not(:disabled) { background: var(--bg); color: var(--ink); border-color: transparent; }
@@ -404,7 +414,8 @@
     .detail-head { gap: 10px; padding: 14px 14px 12px; }
     .detail-head .plugin-icon { width: 44px; height: 44px; border-radius: 10px; }
     .detail-head-text { flex-basis: 150px; }
-    .detail-actions button:not(.detail-close) { padding: 8px 12px; }
+    .detail-foot { padding: 10px 14px 12px; }
+    .detail-foot button { padding: 8px 14px; }
     .detail-close { width: 36px; height: 36px; }
     .detail-scroll { padding: 12px 14px 18px; }
     .job { max-height: calc(100dvh - 24px); padding: 16px; }
@@ -502,7 +513,6 @@
           <div class="detail-head-links" id="detailheadlinks"></div>
         </div>
         <div class="detail-actions">
-          <button id="detailinstall" class="primary small">安装</button>
           <button id="detailclose" class="detail-close" aria-label="关闭" title="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
         </div>
       </div>
@@ -523,6 +533,23 @@
             <div class="detail-body" id="detailbody"></div>
           </div>
         </section>
+        <section class="detail-more" id="detailchangelog" hidden>
+          <button type="button" class="detail-more-toggle" id="detailchangelogtoggle" aria-expanded="false" aria-controls="detailchangelogbody">
+            <span class="detail-more-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg></span>
+            <span class="detail-more-text">
+              <span class="detail-more-title">更新日志</span>
+              <span class="detail-more-sub">来自插件商店的发布记录</span>
+            </span>
+            <svg class="detail-more-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="detail-more-body" id="detailchangelogbody" hidden>
+            <div class="detail-changelog-list" id="detailchangeloglist"></div>
+          </div>
+        </section>
+      </div>
+      <div class="detail-foot">
+        <button id="detailfootclose" class="small">关闭</button>
+        <button id="detailinstall" class="primary small">安装</button>
       </div>
     </div>
   </div>
@@ -569,6 +596,11 @@
   const detailMoreBody = $('detailmorebody');
   const detailMoreSource = $('detailmoresource');
   const detailBody = $('detailbody');
+  const detailFootClose = $('detailfootclose');
+  const detailChangelog = $('detailchangelog');
+  const detailChangelogToggle = $('detailchangelogtoggle');
+  const detailChangelogBody = $('detailchangelogbody');
+  const detailChangelogList = $('detailchangeloglist');
   const detailHeadLinks = $('detailheadlinks');
   const detailInstall = $('detailinstall');
   const detailClose = $('detailclose');
@@ -653,6 +685,11 @@
   detailMoreToggle.addEventListener('click', () => {
     if (detailMore.hidden) return;
     setDetailMoreOpen(detailMore.dataset.open !== 'true');
+  });
+
+  detailChangelogToggle.addEventListener('click', () => {
+    if (detailChangelog.hidden) return;
+    setDetailChangelogOpen(detailChangelog.dataset.open !== 'true');
   });
 
   function text(value) {
@@ -1124,6 +1161,7 @@
     detailTitle.textContent = entry.display_name || row.name;
     const facts = [entry.name, entry.version, entry.platform];
     if (entry.device) facts.push(entry.device + ' 专用');
+    if (entry.size) facts.push(entry.size);
     detailSub.textContent = facts.join(' · ');
     // The header sizes its icon from CSS, so the phone layout can shrink it.
     const icon = iconNode(entry, 52);
@@ -1169,6 +1207,7 @@
     if (feedback) detailHeadLinks.appendChild(feedback);
 
     syncDetailAction();
+    detailFootClose.onclick = () => closeDetail();
     detailInstall.onclick = () => {
       if (!EMBEDDED) closeDetail();
       startInstall(entry);
@@ -1177,6 +1216,7 @@
     };
 
     resetDetailMore();
+    resetDetailChangelog(entry);
     const source = safeHref(entry.detail_url);
     detailMore.hidden = !source;
     if (!source) {
@@ -1286,6 +1326,79 @@
     node.className = 'detail-more-note';
     node.textContent = message;
     return node;
+  }
+
+  // The changelog is a closed row for the same reason the README is: the
+  // dialog paints from the catalog, and only an opened row asks the store for
+  // more. It mirrors the console's section so the two details read alike (#449).
+  let detailChangelogState = 'idle';
+
+  function resetDetailChangelog(entry) {
+    detailChangelog.dataset.open = 'false';
+    detailChangelogToggle.setAttribute('aria-expanded', 'false');
+    detailChangelogBody.hidden = true;
+    detailChangelogList.replaceChildren();
+    detailChangelogState = 'idle';
+    detailChangelog.hidden = !entry || !entry.name;
+  }
+
+  function setDetailChangelogOpen(open) {
+    detailChangelog.dataset.open = open ? 'true' : 'false';
+    detailChangelogToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    detailChangelogBody.hidden = !open;
+    if (open && detailChangelogState === 'idle') loadDetailChangelog();
+  }
+
+  function loadDetailChangelog() {
+    if (!detailEntry) return;
+    const entry = detailEntry;
+    const request = detailRequest;
+    detailChangelogState = 'loading';
+    const status = document.createElement('div');
+    status.className = 'detail-more-status';
+    status.setAttribute('role', 'status');
+    status.textContent = '正在加载更新日志…';
+    detailChangelogList.replaceChildren(status);
+    call('changelog', { name: entry.name, limit: 20 }, 20000).then((result) => {
+      if (request !== detailRequest) return;
+      const releases = (result && result.releases) || [];
+      if (!releases.length) {
+        detailChangelogState = 'empty';
+        detailChangelogList.replaceChildren(detailMoreNote('插件商店还没有这个插件的发布记录。'));
+        return;
+      }
+      detailChangelogState = 'ready';
+      detailChangelogList.replaceChildren(...releases.map(changelogEntry));
+    }).catch((error) => {
+      if (request !== detailRequest) return;
+      detailChangelogState = 'failed';
+      const message = error && error.message ? error.message : String(error);
+      console.warn('更新日志加载失败：' + message);
+      detailChangelogList.replaceChildren(detailMoreNote('更新日志加载失败：' + message));
+    });
+  }
+
+  function changelogEntry(release) {
+    const item = document.createElement('section');
+    item.className = 'detail-changelog-entry';
+    const head = document.createElement('div');
+    head.className = 'detail-changelog-head';
+    const version = document.createElement('span');
+    version.className = 'detail-changelog-version';
+    version.textContent = 'v' + release.version;
+    head.appendChild(version);
+    if (release.released) {
+      const when = document.createElement('span');
+      when.className = 'detail-changelog-date';
+      when.textContent = String(release.released).slice(0, 10);
+      head.appendChild(when);
+    }
+    item.appendChild(head);
+    const notes = document.createElement('div');
+    notes.className = 'detail-changelog-notes';
+    renderMarkdown(notes, release.notes || '', null);
+    item.appendChild(notes);
+    return item;
   }
 
   function renderDetailMore(result) {
