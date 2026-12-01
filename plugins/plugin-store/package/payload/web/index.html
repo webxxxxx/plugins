@@ -52,14 +52,18 @@
     -webkit-font-smoothing: antialiased;
   }
   main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 56px; }
-  header { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
+  header { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: space-between; margin-bottom: 14px; }
   .brand { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
   .brand-icon { width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto; box-shadow: 0 8px 18px -10px rgba(47, 111, 237, .7); }
   .brand > div { min-width: 0; }
   h1 { margin: 0; font-size: 24px; line-height: 1.25; letter-spacing: -.01em; }
   .sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   .sub code { font-size: 12px; }
-  .actions { display: flex; gap: 8px; align-items: center; }
+  /* One meta line under the title: platform, catalog source and its age. The
+     old two-line sub block said 设备 twice and wrapped badly (#40). */
+  .meta { display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline; margin-top: 6px; }
+  .meta-item { display: inline-flex; gap: 6px; align-items: baseline; min-width: 0; }
+  .meta-key { flex: 0 0 auto; color: var(--muted); font-size: 12px; }
   button {
     border: 1px solid var(--line);
     background: var(--panel);
@@ -89,7 +93,7 @@
   button.small { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
   button.danger { color: var(--bad); }
   button.danger:hover:not(:disabled) { border-color: var(--bad); }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 14px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0 12px; }
   .search { position: relative; flex: 1 1 320px; min-width: 0; }
   .search input {
     width: 100%;
@@ -105,10 +109,15 @@
   .search::before { content: "⌕"; position: absolute; left: 12px; top: 50%; transform: translateY(-52%); color: var(--muted); font-size: 19px; pointer-events: none; }
   /* Installing is what the page is for, so "已安装 / 未安装" is a first-class
      filter next to search, not a buried option in a menu. */
-  .segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
-  .segmented button { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 7px; font-size: 13px; }
-  .segmented button:hover:not(:disabled) { color: var(--ink); border: 0; }
-  .segmented button.active { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, .12); }
+  .segmented { display: inline-flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+  .segmented button { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .segmented button:hover:not(:disabled) { color: var(--accent); border: 0; }
+  .segmented button.active { background: var(--panel); color: var(--accent); box-shadow: 0 1px 3px rgba(16, 24, 40, .12); }
+  /* The refresh action sits with the other list controls, not alone in the
+     header: the header is identity + where the list came from (#40). */
+  .refresh-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 10px; color: var(--muted); }
+  .refresh-icon:hover:not(:disabled) { color: var(--accent); }
+  .refresh-icon svg { display: block; width: 17px; height: 17px; }
   label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); white-space: nowrap; }
   .notice { border-radius: 8px; padding: 9px 12px; margin: 10px 0; font-size: 13px; }
   .notice.warn { color: var(--warn); background: var(--warn-bg); }
@@ -327,7 +336,12 @@
      in the header, matching the console's catalog detail. */
   body.embedded #detailmodal { padding: 0; background: var(--panel); }
   body.embedded .detail-card { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
-  body.embedded main > header, body.embedded main > .toolbar, body.embedded main > .panel { display: none; }
+  body.embedded main > header, body.embedded main > .toolbar, body.embedded main > .panel, body.embedded main > footer { display: none; }
+  /* Inside the console's plugin window the chrome already names the plugin, so
+     the page skips its own title block; the toolbar and the list stay (#40). */
+  body.framed main > header { display: none; }
+  body.framed main { padding-top: 16px; }
+  body.framed main > footer { display: none; }
   body.embedded .detail-scroll { padding-bottom: 24px; }
   /* README tables: GFM renders them, so they get a real table style. */
   .markdown-table-wrap { margin: 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -341,19 +355,15 @@
     main { padding: 18px 12px 30px; }
     header { gap: 8px; flex-wrap: nowrap; }
     .brand { gap: 10px; flex: 1 1 auto; }
-    .actions { flex: 0 0 auto; }
     .brand-icon { width: 38px; height: 38px; border-radius: 10px; }
     h1 { font-size: 22px; }
     .sub { font-size: 12px; }
-    /* The refresh action is the only thing in the header tools; on a phone it
-       becomes a square icon button so the title keeps the full width. */
-    .actions button { width: 38px; height: 38px; padding: 0; font-size: 0; border-radius: 10px; }
-    .actions button::before { content: "↻"; display: block; font-size: 19px; line-height: 1; }
+    .refresh-icon { width: 42px; height: 42px; }
     .toolbar { gap: 8px; margin: 14px 0 10px; }
     .search { flex: 1 1 100%; }
     .search input { height: 42px; font-size: 15px; }
-    .segmented { width: 100%; }
-    .segmented button { flex: 1 1 0; padding: 8px 6px; }
+    .segmented { flex: 1 1 auto; }
+    .segmented button { flex: 1 1 0; padding: 0 6px; }
     /* The list shell drops its own frame on a phone: every plugin is one card
        of its own, so the five-column table never needs a horizontal scroll and
        the rows stop reading as lines on one sheet. */
@@ -410,12 +420,11 @@
       <img class="brand-icon" src="spk.svg" alt="" width="42" height="42">
       <div>
         <h1>插件商店</h1>
-        <p class="sub">只显示当前设备可用的包 · 安装由 svcd 校验签名与平台</p>
-        <p class="sub">设备 <code id="target">读取中…</code> · 列表 <span id="source">…</span></p>
+        <p class="sub meta">
+          <span class="meta-item"><span class="meta-key">平台</span> <code id="target">读取中…</code></span>
+          <span class="meta-item"><span class="meta-key">目录</span> <span id="source">…</span></span>
+        </p>
       </div>
-    </div>
-    <div class="actions">
-      <button id="refresh" title="重新获取 docs/plugins.md">刷新列表</button>
     </div>
   </header>
 
@@ -433,6 +442,9 @@
       <button type="button" data-filter="installed" aria-pressed="false">已安装</button>
       <button type="button" data-filter="missing" aria-pressed="false">未安装</button>
     </div>
+    <button id="refresh" class="refresh-icon" type="button" title="刷新列表" aria-label="刷新列表">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+    </button>
   </div>
 
   <section class="panel" aria-label="插件列表">
@@ -515,9 +527,7 @@
     </div>
   </div>
 
-  <!-- <footer> -->
-  <!--   数据源：<a href="https://github.com/webxxxxx/plugins/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">docs/plugins.md</a>。 -->
-  <!-- </footer> -->
+  <footer class="store-foot">只显示当前设备可用的包；安装由 svcd 校验签名与平台。</footer>
 </main>
 
 <script type="module">
@@ -572,6 +582,11 @@
   // a floating dialog reads as a box inside a box.
   const EMBEDDED = DEEP_LINK && window.parent !== window;
   if (EMBEDDED) document.body.classList.add('embedded');
+  // A plain iframe embed (the console's plugin window) has nothing naming the
+  // plugin above the page, but the window chrome does; drop the page title the
+  // same way the embedded detail does (#40).
+  const FRAMED = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
+  if (FRAMED && !EMBEDDED) document.body.classList.add('framed');
 
   function finishInstall() {
     if (!DEEP_LINK) return false;
@@ -898,7 +913,7 @@
     const data = state.data;
     if (!data) return;
     let target = data.target || '未知';
-    target += ' · ' + (data.device || 'device 未配置');
+    if (data.device) target += ' · ' + data.device;
     targetLabel.textContent = target;
     const source = SOURCE[data.source] || data.source || '未知';
     let sourceText = source;

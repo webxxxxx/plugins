@@ -169,6 +169,10 @@ jobs:
       - name: plugin-store 移动端卡片
         run: node plugins/plugin-store/tests/mobile-cards.mjs
 
+      # 顶部只留一行 meta；刷新按钮跟列表控件在一起；在控制台窗口里不重复标题。
+      - name: plugin-store 顶部布局
+        run: node plugins/plugin-store/tests/header-layout.mjs
+
       # 已安装/未安装筛选在页面里过滤；全量读取后自行分页，不能让页码和
       # 「共 N 个」跟着当前页撒谎。
       - name: plugin-store 安装状态筛选
