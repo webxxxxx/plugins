@@ -57,5 +57,43 @@
         "additionalProperties": false
       }
     }
-  ]
+  ],
+  "tray": {
+    "name": "meow 代理",
+    "items": [
+      {
+        "id": "off",
+        "label": "off",
+        "call": "mode",
+        "args": {
+          "mode": "off"
+        },
+        "group": "mode",
+        "checked": true
+      },
+      {
+        "id": "tun",
+        "label": "tun",
+        "call": "mode",
+        "args": {
+          "mode": "tun"
+        },
+        "group": "mode"
+      },
+      {
+        "id": "tproxy",
+        "label": "tproxy",
+        "call": "mode",
+        "args": {
+          "mode": "tproxy"
+        },
+        "group": "mode"
+      },
+      {
+        "id": "quit",
+        "label": "退出",
+        "action": "stop"
+      }
+    ]
+  }
 }
