@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-01T15:45:09Z",
+  "generated_at": "2026-12-01T15:53:05Z",
   "releases": [
+    {
+      "version": "0.1.58",
+      "released": "2026-12-01T15:52:57Z",
+      "notes": "- fix(release): qiniu 镜像取本次发布刚生成的目录与更新日志 (#448)\n- refactor(catalog): 每个插件一份 changelog.json，Qiniu 放 changelog/ 前缀 (#448)"
+    },
     {
       "version": "0.1.57",
       "released": "2026-12-01T15:30:20Z",
@@ -22,11 +27,6 @@
       "version": "0.1.54",
       "released": "2026-12-01T12:44:07Z",
       "notes": "- fix(meow): 切回 pc/off 保留 dns.listen 端口，5353 冲突时迁到 1053（#39）\n- merge #39: meow dns.listen 端口保留与 5353 迁移\n- merge origin/main into main (docs plugin list)\n- fix(wireguard): 看守存活检查按发布名 wg-tool.exe，并加心跳（#37）\n- merge #37: wireguard 看守状态按发布映像名与心跳判断\n- fix(wireguard): Linux 权限预检、桌面跳过网桥等待、能力错误退避（#38）\n- merge #38: wireguard Linux 权限预检与桌面启动修复\n- feat(plugin-store): 顶部页头重排，刷新并入工具栏，窗口内不重复标题 (#40)"
-    },
-    {
-      "version": "0.1.53",
-      "released": "2026-12-01T05:05:10Z",
-      "notes": "- feat(store): load the detail README only after 详细说明 is opened (#431)\n- merge #431: load the store README only after 详细说明 is opened"
     }
   ]
 }
