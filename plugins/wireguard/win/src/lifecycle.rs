@@ -37,6 +37,7 @@ pub fn stop(paths: &Paths) -> Result<(), String> {
     tunnel::stop_gotatun(paths);
     let _ = std::fs::remove_file(paths.gotatun_pid());
     let _ = std::fs::remove_file(paths.guardian_pid());
+    let _ = std::fs::remove_file(paths.guardian_beat());
     crate::log("已停止");
     Ok(())
 }
