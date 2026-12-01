@@ -11,7 +11,7 @@
 5. 本地构建未签名包，安装到本机宿主上测试；
 6. 跑检查、提交 PR。
 
-读完之后，你应该能独立完成一个“能被宿主安装、启动、调用、显示、配置、停止”的插件。更深的协议细节和边界在 [`skills/svcd-plugin/SKILL.md`](skills/svcd-plugin/SKILL.md)，发布与镜像流程在 [`docs/release.md`](docs/release.md)。
+读完之后，你应该能独立完成一个“能被宿主安装、启动、调用、显示、配置、停止”的插件。想快速执行时先看 [`skills/svcd-plugin/SKILL.md`](skills/svcd-plugin/SKILL.md) 的决策表和验收命令；完整细节和边界在本 README。发布与镜像流程在 [`docs/release.md`](docs/release.md)。
 
 阅读路线：
 
@@ -84,7 +84,7 @@ icons/...              可选：包图标
 | `tools/pack.sh` | 在 docker 里构建打包（给 `build.sh` 的信号是 `SVCD_DOCKER=1`） |
 | `tools/tag.py` | 发布打 tag、改版本 |
 | `tools/check-shell.py` / `check-vendor.py` | 仓库守卫：脚本换行/可执行位、vendor 里不许提交二进制 |
-| `skills/svcd-plugin/SKILL.md` | 给 AI/开发者的协议与边界速查 |
+| `skills/svcd-plugin/SKILL.md` | 给 AI/开发者的快速执行手册：决策表、脚手架、验收命令、失败速查 |
 
 模板是唯一真源。`samples/hello-*` 是手写参考实现，不要为了迁就样例去改模板；由模板生成的项目也不要在模板目录里手改。
 
@@ -2316,7 +2316,7 @@ python tools/tag.py all patch              # v*
 
 辅助文档：
 
-- [`skills/svcd-plugin/SKILL.md`](skills/svcd-plugin/SKILL.md)：协议、SDK、schema、边界速查；
+- [`skills/svcd-plugin/SKILL.md`](skills/svcd-plugin/SKILL.md)：AI 快速执行手册（决策表、脚手架、验收命令、失败速查）；
 - [`GLOSSARY.md`](GLOSSARY.md)：术语（id、显示名、协议 3、控制流等）；
 - [`docs/adr/`](docs/adr/)：本仓库的架构决策；
 - [`docs/release.md`](docs/release.md)：发布、签名、镜像；

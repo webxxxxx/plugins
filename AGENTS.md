@@ -27,4 +27,4 @@ Single-context: one root `GLOSSARY.md` plus ADRs in `docs/adr/`. See `docs/agent
 
 ## 写插件
 
-新增插件、改插件代码、改 `sdk/` 之前读 `skills/svcd-plugin/SKILL.md`：支持的语言、toolkit 用法、以及会让包直接失效的边界。
+新增插件、改插件代码、改 `sdk/` 之前先读 `skills/svcd-plugin/SKILL.md` 的决策表和验收命令；完整细节、SDK 与边界在 `README.md`。
