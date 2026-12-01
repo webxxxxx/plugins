@@ -1020,7 +1020,18 @@
     image.referrerPolicy = 'no-referrer';
     image.style.width = size + 'px';
     image.style.height = size + 'px';
-    image.onerror = () => image.replaceWith(letterIcon(entry, size));
+    image.onerror = () => {
+      const failed = String(image.src);
+      // The catalog's own source is reachable through the githack mirror on
+      // networks where raw.githubusercontent.com is not; retry there before
+      // settling for the letter tile. A default (relative) asset has no
+      // mirror to try, so it still falls straight back to the letter.
+      if (failed.indexOf('raw.githubusercontent.com') >= 0) {
+        image.src = failed.replace('raw.githubusercontent.com', 'raw.githack.com');
+        return;
+      }
+      image.replaceWith(letterIcon(entry, size));
+    };
     return image;
   }
 
