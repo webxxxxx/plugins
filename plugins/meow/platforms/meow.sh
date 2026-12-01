@@ -917,14 +917,50 @@ remove_tproxy_listener() {
     return 0
 }
 
+# 5353/udp 是 mDNS（avahi）的常用端口。老版本把 dns.listen 硬改成 127.0.0.1:5353，
+# 桌面上一开 meow 就 EADDRINUSE；发现这个端口已被别人占用时迁到模板端口 1053。
+# 用户自己选的其它端口不动；meow 自己还活着（重启中）时不算占用。
+dns_port_free() {
+    _dns=$(dns_listen)
+    _port=${_dns#* }
+    [ -n "$_port" ] && [ "$_port" != "$_dns" ] || return 0
+    if [ -f "$PIDFILE" ]; then
+        _pid=$(cat "$PIDFILE" 2>/dev/null) || _pid=
+        if [ -n "${_pid:-}" ] && kill -0 "$_pid" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    command -v ss >/dev/null 2>&1 || return 0
+    ss -lun 2>/dev/null | grep -q ":$_port " && return 1
+    return 0
+}
+
 # router 形态还会把 dns.listen 改成 0.0.0.0:<dns-port>（劫持 LAN 的 DNS）。切回 pc / off 时
-# 还原成模板的 127.0.0.1:5353：本机的解析器不该一直开给整个 LAN。
+# 只把地址收回 127.0.0.1，端口原样保留：本机的解析器不该开给整个 LAN，但用户配置的端口
+# 也不该被写死成 5353（那是 mDNS/avahi 的常用端口，桌面上一开就撞）。
 clear_router_leftovers() {
     remove_tproxy_listener
-    _addr=$(dns_listen | awk '{print $1}')
+    _dns=$(dns_listen)
+    _addr=${_dns%% *}
+    _port=${_dns#* }
     case "$_addr" in
-        0.0.0.0|::) set_block_key "$CONFIG" dns listen 127.0.0.1:5353 ;;
+        0.0.0.0|::)
+            if [ -n "$_port" ] && [ "$_port" != "$_dns" ]; then
+                set_block_key "$CONFIG" dns listen "127.0.0.1:$_port"
+            fi
+            ;;
     esac
+    if ! dns_port_free; then
+        _dns=$(dns_listen)
+        _port=${_dns#* }
+        if [ "$_port" = 5353 ]; then
+            set_block_key "$CONFIG" dns listen 127.0.0.1:1053
+            echo "meow: 5353/udp 已被占用（常见是 avahi/mDNS），dns.listen 迁到 127.0.0.1:1053" >&2
+        else
+            echo "meow: dns.listen 的端口 $_port 已被占用；换一个 dns.listen 端口再试" >&2
+            return 1
+        fi
+    fi
     return 0
 }
 
@@ -936,10 +972,9 @@ apply_settings() {
     # 整个 LAN。off / pc 才需要这个口。
     [ "$_mode" = router ] || set_key "$CONFIG" mixed-port "$_port"
     # 订阅里带进来的 tun 块要关掉：三种形态的透明代理都不靠订阅自带的 tun。
-    # "tun: null"（meow 序列化出来的空段）本来就是没开，不用改写它。
-    if grep -qE '^tun:[ \t]*$' "$CONFIG"; then
-        set_block_key "$CONFIG" tun enable false
-    fi
+    # "tun: null" 与缺段时 set_block_key 会补出 `tun:` 块；留着 enable: true 会让
+    # 非 root 的桌面启动去开真 TUN 然后半死不活，所以无条件写成 false。
+    set_block_key "$CONFIG" tun enable false
 
     case "$_mode" in
     off)

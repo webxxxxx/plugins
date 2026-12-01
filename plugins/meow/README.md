@@ -215,7 +215,9 @@ Windows 上 pwsh 不能 `exec`，那边仍是 `ready: notify` + 协议 1 通道 
   切回网关形态时补回来：**端口用上次那个**（记在 `state` 的 `tproxy-port`），不会重置成默认
   的 `7893`；`max-connections` 给到 `4096`（监听器自己的缺省是 256，几个家庭设备就打满）。
   你在那条入口里手加的其它字段（`udp`、`cipher`…）在切形态时会被重写掉——那里是插件生成的；
-- `dns.listen` 跟着形态走：`off` / `pc` 是 `127.0.0.1:5353`，网关是 `0.0.0.0:<dns-port>`；
+- `dns.listen` 跟着形态走：`off` / `pc` 把地址收回 `127.0.0.1`、**端口保留你配的那个**（模板是
+  `1053`），网关是 `0.0.0.0:<dns-port>`。老版本曾在切回 `off` / `pc` 时把端口硬写成 `5353`；
+  现在不会了，而且启动前发现 `5353/udp` 已被别人（常见是 avahi/mDNS）占用时会迁到 `1053`；
 - `tproxy-port` / `routing-mark` 在 `off` 下会被删掉，切回 `pc` / 网关时按配置或 `state` 的
   值补回来（值会回来，原来那行的行尾注释不会）。
 `mixed-port` 以你写的为准：插件只在你没写的时候补 `7890`。`routing-mark` 也一样：配置里是
@@ -319,9 +321,10 @@ dns-port: 1053          # 劫持 LAN DNS 用的端口
 切形态就一条路：页面上选一下（写 `state` → 重启 meow，几秒钟，插件本身不用重启）。
 从 `router` 切回 `pc` / `off` 时，网关形态留下的东西会一起收掉：`stop` 先撤残留的 nat
 规则（不留指向死端口的劫持），下一轮再摘掉 `listeners:` 里那条 `tproxy` 入口、把
-`dns.listen` 从 `0.0.0.0:<dns-port>` 还原成 `127.0.0.1:5353`——那条入口留着，`pc` 的
+`dns.listen` 从 `0.0.0.0:<dns-port>` 还原成 `127.0.0.1:<同一个端口>`——那条入口留着，`pc` 的
 顶层 `tproxy-port` 就和它抢同一个端口，meow 会报 `port 7893 already used by listener`
-直接起不来。
+直接起不来。注意 `dns.listen` 的端口是桌面上的常用冲突点：`5353/udp` 通常被 avahi 占着，
+模板因此用 `1053`；自定义端口被占用时插件会报错让你换，而不是静默降级。
 
 **选中的形态起不来就自动降成 `off`**：TUN 没权限、`listeners` 冲突、端口被占、配置校验
 不过，这些都会让 meow 起不来，宿主重启还是同一堵墙，插件和页面于是永远打不开。这时插件
@@ -389,7 +392,8 @@ routing-mark: 9527     # meow 自己出向的 SO_MARK，以及 iptables 的放�
   ```
 
   要用 fake-ip 的话，meow **不会**替你劫持本机 `:53`：把 `dns.enhanced-mode`
-  设成 `fake-ip`，再把系统 DNS 指到 `dns.listen`（默认 `127.0.0.1:5353`）。
+  设成 `fake-ip`，再把系统 DNS 指到 `dns.listen`（模板是 `1053`，`off` / `pc` 下监听
+  `127.0.0.1:1053`；不要用 `5353`——它通常被 avahi/mDNS 占着）。
 - 验证：
   - 有 nft：`nft list tables | grep meow_tproxy` 有表。
   - 无 nft：`iptables -t nat -L MEOW_PC -n -v` 能看到 mark / 上游代理放行和
