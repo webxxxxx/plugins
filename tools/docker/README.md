@@ -3,6 +3,9 @@
 一个镜像 + 两个脚本，解决「在 Windows 上不想装 rust/cmake/MSVC/libclang，又要把 Rust 产物
 编到 Linux 和 Windows」这件事：
 
+**镜像本身怎么用**（`docker run`、要挂什么、两个 tag 的区别、常见坑）单独一份：
+[rust-cross.README.md](rust-cross.README.md)。下面这份讲的是仓库里的脚本。
+
 | 脚本 | 干什么 |
 | --- | --- |
 | `tools/docker/docker-build.sh` | 在镜像里跑**任意命令**（cargo build、插件的 build.sh、plugin-tools 自己），任何仓库都能用 |
@@ -147,7 +150,8 @@ Actions 页面手点一次 `docker-image` 就行。
 第一次推完，GHCR 上的包默认 private：GitHub → Packages → `rust-cross` → Package settings
 改成 public，别人才能免登录拉；私有包也照用，拉之前 `docker login` 一次。
 
-用发布出来的镜像（`image.sh` 认得出 `ghcr.io/...`，本地没有就先 pull，拉不到才本地建）：
+用发布出来的镜像（`image.sh` 认得出 `ghcr.io/...`，本地没有就先 pull，拉不到才本地建；
+`docker run` 的完整写法见 [rust-cross.README.md](rust-cross.README.md)）：
 
 ```sh
 SVCD_CROSS_IMAGE=ghcr.io/<owner>/rust-cross:1.98.1 \
