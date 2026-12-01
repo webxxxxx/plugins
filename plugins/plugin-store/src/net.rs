@@ -67,11 +67,14 @@ fn proxy_from_env() -> Option<ureq::Proxy> {
 /// the store answers one call at a time, so a changelog fetch that walks seven
 /// mirrors with the catalog timeouts would block installs and searches behind
 /// it (#448). Short per-request timeouts plus a deadline keep every call short.
-pub fn fetch_text_budgeted(urls: &[&str], budget: Duration) -> Result<(String, String), String> {
+pub fn fetch_text_budgeted(
+    urls: &[&str],
+    budget: Duration,
+) -> Result<(String, String), FetchFailure> {
     let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(3))
-        .timeout_read(Duration::from_secs(4))
-        .timeout_write(Duration::from_secs(4))
+        .timeout_connect(Duration::from_secs(2))
+        .timeout_read(Duration::from_secs(3))
+        .timeout_write(Duration::from_secs(3))
         .redirects(6)
         .user_agent(USER_AGENT)
         .build();
@@ -82,16 +85,41 @@ pub fn fetch_text_budgeted(urls: &[&str], budget: Duration) -> Result<(String, S
             errors.push(format!("{url}: budget exhausted"));
             break;
         }
-        match text_from(&agent, url) {
+        match text_from_statused(&agent, url) {
             Ok(text) => return Ok((text, (*url).to_string())),
-            Err(error) => errors.push(error),
+            // A 404 is an answer, not a reason to walk every mirror: the file
+            // is not published. The caller reports "no releases" instead of
+            // spending the whole budget proving it nine times.
+            Err((Some(404), _)) => return Err(FetchFailure::Missing((*url).to_string())),
+            Err((_, error)) => errors.push(error),
         }
     }
-    Err(errors.join("；"))
+    Err(FetchFailure::Other(errors.join("；")))
 }
 
-/// Fetch the first URL that works. Both the body and the URL that produced it
-/// are returned so the UI can say where the list came from.
+/// Why a budgeted fetch has no text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchFailure {
+    /// The primary source answered 404: there is nothing to fetch.
+    Missing(String),
+    /// Network, TLS, timeout or a non-404 status.
+    Other(String),
+}
+
+fn text_from_statused(agent: &ureq::Agent, url: &str) -> Result<String, (Option<u16>, String)> {
+    match agent
+        .get(url)
+        .set("Cache-Control", "no-cache")
+        .set("Pragma", "no-cache")
+        .set("Accept", "application/json, */*")
+        .call()
+    {
+        Ok(response) => read_body(response.into_reader(), url).map_err(|error| (None, error)),
+        Err(ureq::Error::Status(code, _)) => Err((Some(code), format!("{url}: status code {code}"))),
+        Err(error) => Err((None, format!("{url}: {error}"))),
+    }
+}
+
 pub fn fetch_text(urls: &[&str]) -> Result<(String, String), String> {
     let mut errors = Vec::new();
     let direct = agent();
@@ -1226,6 +1254,43 @@ mod tests {
             candidates("https://github.com/x", None),
             vec!["https://github.com/x".to_string()]
         );
+    }
+
+    #[test]
+    fn a_budgeted_fetch_stops_at_the_first_missing_file() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            write!(
+                stream,
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+
+        // A second URL is offered on purpose: the 404 must end the walk, so the
+        // server sees exactly one request and the failure says "missing".
+        let result = fetch_text_budgeted(
+            &[
+                &format!("http://{address}/changelog/demo.json"),
+                "http://127.0.0.1:9/never.json",
+            ],
+            Duration::from_secs(5),
+        );
+        assert_eq!(
+            result,
+            Err(FetchFailure::Missing(format!(
+                "http://{address}/changelog/demo.json"
+            )))
+        );
+        server.join().unwrap();
     }
 
     #[test]

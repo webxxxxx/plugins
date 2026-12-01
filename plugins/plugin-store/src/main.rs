@@ -587,7 +587,21 @@ impl PluginStore {
         );
         let (text, url) = match fetched {
             Ok(pair) => pair,
-            Err(error) => {
+            Err(net::FetchFailure::Missing(url)) => {
+                // No file published for this plugin: an empty answer, not an
+                // error, and no walk through the other mirrors.
+                log_warn!("这个插件没有更新日志（{url}）");
+                return ToolOutcome::text(
+                    json!({
+                        "name": name,
+                        "url": url,
+                        "missing": true,
+                        "releases": [],
+                    })
+                    .to_string(),
+                );
+            }
+            Err(net::FetchFailure::Other(error)) => {
                 log_warn!("取更新日志失败（{name}）: {error}");
                 return match cached {
                     Some((_, document)) => ToolOutcome::text(
