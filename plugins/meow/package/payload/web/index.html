@@ -577,6 +577,15 @@
       say('等 meow 起来超时，稍后刷新页面', 'bad');
     }
 
+    // 页面改完模式后通知宿主立刻刷新托盘（桌面客户端才有 window.ipc）。
+    function tellTray() {
+      try {
+        window.ipc?.postMessage(JSON.stringify({ type: 'tray.state' }));
+      } catch {
+        // 浏览器直接打开 /plugin-ui/ 时没有 ipc，忽略。
+      }
+    }
+
     modeSwitch.addEventListener('click', async (event) => {
       const button = event.target.closest('button[data-mode]');
       if (!button || button.disabled || button.dataset.mode === last.mode) return;
@@ -593,6 +602,7 @@
           syncModeAvailability();
           syncModeButtons(result.mode);
           say(`没能切到 ${NAMES[wanted] || wanted}，已退回 ${NAMES[result.mode] || result.mode}；原因见插件日志`, 'bad');
+          tellTray();
           return;
         }
         if (result.restart) {
@@ -605,9 +615,11 @@
         syncModeAvailability();
         syncModeButtons(wanted);
         say(`已保存，但没能生效：${error.message}。重开插件或刷新页面后应该就好了`, 'bad');
+        tellTray();
         return;
       }
       await waitReady();
+      tellTray();
     });
 
     try {

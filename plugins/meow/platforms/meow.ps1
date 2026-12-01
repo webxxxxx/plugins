@@ -1016,6 +1016,9 @@ function Import-Config($Arguments) {
 function Invoke-Capability($Name, $Arguments) {
     try {
         if ($Name -eq 'import') { return (Import-Config $Arguments) }
+        if ($Name -eq 'tray_state') {
+            return @{ Text = ('{"checked":{"mode":"' + (Get-ModeLabel (Get-Mode)) + '"}}'); Error = $false }
+        }
         if ($Name -ne 'mode') { return @{ Text = "unknown tool: $Name"; Error = $true } }
         $label = ''
         # 宿主给的是 ConvertFrom-Json 的 PSCustomObject，测试里给的是 hashtable，两种都认。
@@ -1136,7 +1139,7 @@ switch ($Action) {
         Start-Watchdog
         # 常驻：从 stdin 收帧、往 stdout 回结果，直到宿主 shutdown（或看门狗结束本进程）。
         try {
-            Invoke-SvcdPlugin -Handler ${function:Invoke-Capability} -Capabilities @('mode', 'import')
+            Invoke-SvcdPlugin -Handler ${function:Invoke-Capability} -Capabilities @('mode', 'import', 'tray_state')
         } finally {
             $null = Stop-Meow
         }

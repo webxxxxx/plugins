@@ -56,6 +56,15 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "tray_state",
+      "desc": "托盘单选态：返回 {\"checked\":{\"mode\":\"off|tun|tproxy\"}}，与页面顶部的代理类型同一个来源。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     }
   ],
   "tray": {
@@ -94,6 +103,7 @@
         "label": "退出",
         "action": "stop"
       }
-    ]
+    ],
+    "state": "tray_state"
   }
 }

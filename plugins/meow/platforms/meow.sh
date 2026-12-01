@@ -1332,9 +1332,17 @@ do_set_mode() {
 handle() {
     case "$1" in
     mode) handle_mode "$2" ;;
+    tray_state) handle_tray_state ;;
     import) handle_import "$2" ;;
     *) echo "unknown tool: $1" >&2; return 1 ;;
     esac
+}
+
+# 托盘单选态（tray.state）：返回 {"checked":{"mode":"off|tun|tproxy"}}，
+# 与页面顶部的代理类型读的是同一个 proxy-mode。
+handle_tray_state() {
+    _tray_mode=$(mode_of) || _tray_mode=off
+    printf '{"checked":{"mode":"%s"}}\n' "$(label_of "$_tray_mode")"
 }
 
 # 导入一份旧的 config.yaml：只取 proxies / proxy-groups / rules 三块，合进运行时那份
