@@ -682,16 +682,6 @@
   let detailMoreKey = '';
   let detailMoreState = 'idle';
 
-  detailMoreToggle.addEventListener('click', () => {
-    if (detailMore.hidden) return;
-    setDetailMoreOpen(detailMore.dataset.open !== 'true');
-  });
-
-  detailChangelogToggle.addEventListener('click', () => {
-    if (detailChangelog.hidden) return;
-    setDetailChangelogOpen(detailChangelog.dataset.open !== 'true');
-  });
-
   function text(value) {
     const node = document.createElement('span');
     node.textContent = value == null ? '' : String(value);
@@ -2096,6 +2086,19 @@
       clearTimeout(timer);
     }
   }
+
+  // 两个折叠开关的点击绑定放在最底下：tests/notice.mjs 和 tests/variants.mjs 会把
+  // 页面中间某一段源码整段抠出来跑，段里不能有立刻执行的 DOM 引用；脚本执行到这儿
+  // 时 DOM 引用都已就绪，用户还没可能点。
+  detailMoreToggle.addEventListener('click', () => {
+    if (detailMore.hidden) return;
+    setDetailMoreOpen(detailMore.dataset.open !== 'true');
+  });
+
+  detailChangelogToggle.addEventListener('click', () => {
+    if (detailChangelog.hidden) return;
+    setDetailChangelogOpen(detailChangelog.dataset.open !== 'true');
+  });
 
   loadCompat().then(() => load()).then(() => {
     resumeHostJob();
