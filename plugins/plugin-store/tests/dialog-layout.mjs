@@ -175,7 +175,8 @@ check(
   'a failed changelog says one sentence and offers a retry',
   body.includes("console.warn('更新日志加载失败：' + message)") &&
     body.includes("'更新日志加载失败，请稍后再试'") &&
-    !body.includes("'更新日志加载失败：' + message)") &&
+    !body.includes("detailMoreNote('更新日志加载失败：'") &&
+    !body.includes("text('更新日志加载失败：' + message)") &&
     body.includes("retry.onclick = () => {") &&
     body.includes('loadDetailChangelog();'),
 );
