@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-01T16:18:20Z",
+  "generated_at": "2026-12-01T17:51:05Z",
   "releases": [
+    {
+      "version": "0.1.60",
+      "released": "2026-12-01T17:51:00Z",
+      "notes": "- fix(plugin-store): 更新日志 404 立即收手、请求预算收紧、结果按插件缓存 (#448)"
+    },
     {
       "version": "0.1.59",
       "released": "2026-12-01T16:18:13Z",
@@ -22,11 +27,6 @@
       "version": "0.1.56",
       "released": "2026-12-01T13:49:20Z",
       "notes": "- docs(plugin-store): 说明商店可以自我升级，删除“页面拒绝自身安装”的错误描述 (#40)"
-    },
-    {
-      "version": "0.1.55",
-      "released": "2026-12-01T12:58:51Z",
-      "notes": "- docs(wireguard): README 按全新实现描述，去掉旧固件/旧版本的来历\n- fix(plugin-store): 图标在 raw 不可达时重试 githack 镜像 (#41)\n- merge #41: 商店图标 raw 不可达时回退 githack"
     }
   ]
 }
