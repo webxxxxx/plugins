@@ -194,6 +194,11 @@ Windows 建 wintun 适配器），宿主以服务身份跑时天然满足。Wind
 普通用户起的，wintun 会报 `拒绝访问 (0x5)`：在管理员终端里跑一次
 `svcd install-service --target scm` 再 `sc start svcd`，插件数据留在原地。
 
+Linux 的 userspace 后端（gotatun）要 CAP_NET_ADMIN：用 root 跑 svcd（`sudo svcd
+install-service` 或 `sudo svcd --install`）。普通用户 `svcd run` 下 TUN 会报
+`Operation not permitted`，插件现在会在启动前明确报「没有 CAP_NET_ADMIN」，并把原因
+写进状态页，而不是循环重试。
+
 打开管理页面，先填“客户端连接地址”（客户端要连的公网域名/IP），保存；然后添加
 peer、扫码。
 

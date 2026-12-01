@@ -181,8 +181,8 @@ status_json() {
     guardian_running && _guard=true
     _active=0
     [ "$_up" = true ] && _active=$(active_peers)
-    printf '{"interface_up":%s,"impl":"%s","guardian":%s,"active_peers":%s,"listen_port":%s}' \
-        "$_up" "$(wg_impl)" "$_guard" "$_active" "$WG_PORT"
+    printf '{"interface_up":%s,"impl":"%s","guardian":%s,"active_peers":%s,"listen_port":%s,"last_error":"%s"}' \
+        "$_up" "$(wg_impl)" "$_guard" "$_active" "$WG_PORT" "$(json_str "$(last_error)")"
 }
 
 state() {
@@ -346,6 +346,17 @@ peer_config_text() {
 #   kernel    -> 周期跑 wg-lan-fix.sh（厂商固件会刷回 rp_filter / 策略路由）
 # 前台看守：内核后端每 30 秒做一拍 LAN 自愈（wg-lan-fix.sh --once，跑完就退，
 # 不留常驻子 shell），用户态后端看 gotatun 还活着没有。它就是这个进程的主体。
+# 重建失败后的等待：能力类错误（没有 CAP_NET_ADMIN）不会因为再等 25 秒就好，
+# 退到 5 分钟，别每 30 秒刷一次同样的报错。
+backoff_after_up_failure() {
+    if capability_error; then
+        log "能力不足，5 分钟后再试（原因见状态页）"
+        sleep 300
+    else
+        sleep 25
+    fi
+}
+
 guard() {
     _last_fix=0
     while :; do
@@ -365,14 +376,16 @@ guard() {
                 fi
             else
                 # 接口被删 / 模块被卸载：重建。失败时隔久一点再试，别刷屏。
-                WG_SKIP_WAIT=1 sh "$HERE/wireguard.sh" up >&2 || sleep 25
+                WG_SKIP_WAIT=1 sh "$HERE/wireguard.sh" up >&2 ||
+                    backoff_after_up_failure
                 _last_fix=0
             fi
             ;;
         userspace)
             if ! gotatun_alive; then
                 log "gotatun 不在了，重建隧道"
-                WG_SKIP_WAIT=1 sh "$HERE/wireguard.sh" up >&2 || sleep 25
+                WG_SKIP_WAIT=1 sh "$HERE/wireguard.sh" up >&2 ||
+                    backoff_after_up_failure
             fi
             ;;
         esac

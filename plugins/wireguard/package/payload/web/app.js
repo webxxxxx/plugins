@@ -109,11 +109,11 @@ function statusPill(status) {
     text.textContent = message;
   };
   if (!status || !status.interface_up) {
-    show('bad', '接口未运行');
+    show('bad', status?.last_error ? `接口未运行：${status.last_error}` : '接口未运行');
     return;
   }
   if (!status.guardian) {
-    show('warn', '接口在，看守循环未运行');
+    show('warn', status?.last_error ? `接口在，看守循环未运行：${status.last_error}` : '接口在，看守循环未运行');
     return;
   }
   show('ok', `运行中 · ${status.active_peers} 个活动 peer · ${implLabel(status.impl)}`);

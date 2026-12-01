@@ -61,6 +61,15 @@ wait_lan_auto() {
     return 1
 }
 
+# 桌面没有 br0 / br-lan：auto 模式再等也只是白等 20 秒。只有系统里真有网桥
+# （路由器 / 厂商固件）才走「等网桥的 IPv4」那条路。
+any_bridge() {
+    for _bridge in /sys/class/net/*/bridge; do
+        [ -d "$_bridge" ] && return 0
+    done
+    return 1
+}
+
 add() {
     tbl=$1
     chain=$2
@@ -133,7 +142,13 @@ do_prepare() {
         log "跳过 LAN 等待（管理页面保存时重建）"
     else
         case "$WG_LAN_IF" in
-        '' | auto) wait_lan_auto || log "等待 LAN 网桥的 IPv4 超时（20 秒），继续启动" ;;
+        '' | auto)
+            if any_bridge; then
+                wait_lan_auto || log "等待 LAN 网桥的 IPv4 超时（20 秒），继续启动"
+            else
+                log "系统里没有网桥，跳过 LAN 等待（按默认路由口继续）"
+            fi
+            ;;
         *) wait_lan || log "等待 $WG_LAN_IF 的 IPv4 超时（20 秒），继续启动" ;;
         esac
     fi
@@ -203,6 +218,7 @@ do_up() {
     forward_on
 
     rules_add
+    rm -f "$DATA/last_error" 2>/dev/null || true
     log "启动完成：$WG_IF $WG_ADDR/$PREFIX 端口 $WG_PORT，后端 $(wg_impl)，lan=$WG_LAN_IF"
     return 0
 }
