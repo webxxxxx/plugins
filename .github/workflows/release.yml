@@ -621,6 +621,17 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+      - name: Take the catalog this release regenerated
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The checkout is the tag, but the catalog is regenerated on main by
+          # the publish job once the release exists. Mirroring the tag's copy
+          # would publish the previous release's packages and notes next to
+          # today's bytes until the next release replaces them.
+          git fetch origin main --depth=1
+          git checkout FETCH_HEAD -- docs/plugins.json docs/changelog.json
+          ls -l docs/plugins.json docs/changelog.json
       - uses: actions/download-artifact@v5
         with:
           path: dist
