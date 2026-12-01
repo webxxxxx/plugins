@@ -284,6 +284,42 @@
   .detail-body a { color: var(--accent); }
   .detail-body img.markdown-image { max-width: 100%; height: auto; border-radius: 8px; }
   .detail-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  /* README is lazy (#431): opening a detail renders catalog data only, and
+     this closed row is the one control that asks the store for `detail`. It
+     reads as part of the card instead of a second dialog. */
+  .detail-more { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+  .detail-more-toggle {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 9px 12px; border: 0; border-radius: 0; background: transparent;
+    color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  }
+  .detail-more-toggle:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .detail-more-toggle:focus-visible { outline: 2px solid rgba(47, 111, 237, .4); outline-offset: -2px; }
+  .detail-more-icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--accent);
+  }
+  .detail-more-icon svg { display: block; width: 15px; height: 15px; }
+  .detail-more-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
+  .detail-more-title { font-size: 13px; font-weight: 600; }
+  .detail-more-sub { font-size: 11.5px; color: var(--muted); }
+  .detail-more-chevron { flex: 0 0 auto; width: 15px; height: 15px; color: var(--muted); transition: transform .18s ease; }
+  .detail-more[data-open="true"] .detail-more-chevron { transform: rotate(180deg); }
+  .detail-more-body { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 12px 12px; }
+  .detail-more-tools { display: flex; justify-content: flex-end; margin-bottom: 8px; font-size: 12px; }
+  .detail-more-tools a { color: var(--accent); text-decoration: none; }
+  .detail-more-tools a:hover { text-decoration: underline; }
+  .detail-more .detail-body { margin-top: 0; padding-top: 0; border-top: 0; }
+  .detail-more-status { color: var(--muted); font-size: 12px; }
+  .detail-more-skeleton { display: grid; gap: 8px; margin-top: 10px; }
+  .detail-more-line { display: block; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--line) 20%, color-mix(in srgb, var(--line) 45%, var(--panel)) 38%, var(--line) 56%); background-size: 300% 100%; animation: detail-shimmer 1.3s ease-in-out infinite; }
+  .detail-more-line:nth-child(2) { width: 86%; }
+  .detail-more-line:nth-child(3) { width: 62%; }
+  @keyframes detail-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { .detail-more-line { animation: none; } }
+  .detail-more-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--bad); font-size: 12.5px; }
+  .detail-more-note { color: var(--muted); font-size: 12.5px; line-height: 1.7; overflow-wrap: anywhere; }
   .detail-loading { color: var(--muted); font-size: 13px; padding: 10px 0; }
   /* Opened as `?plugin=` inside the console's window, the detail is the page:
      no dimmed list behind it and no floating card, so the iframe content and
@@ -461,7 +497,20 @@
       <div class="detail-scroll" id="detailscroll">
         <div class="detail-meta" id="detailmeta"></div>
         <div class="detail-summary" id="detailsummary"></div>
-        <div class="detail-body" id="detailbody"></div>
+        <section class="detail-more" id="detailmore" hidden>
+          <button type="button" class="detail-more-toggle" id="detailmoretoggle" aria-expanded="false" aria-controls="detailmorebody">
+            <span class="detail-more-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h4"/></svg></span>
+            <span class="detail-more-text">
+              <span class="detail-more-title">详细说明</span>
+              <span class="detail-more-sub">来自插件主页</span>
+            </span>
+            <svg class="detail-more-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="detail-more-body" id="detailmorebody" hidden>
+            <div class="detail-more-tools"><a id="detailmoresource" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">原文 ↗</a></div>
+            <div class="detail-body" id="detailbody"></div>
+          </div>
+        </section>
       </div>
     </div>
   </div>
@@ -505,6 +554,10 @@
   const detailSub = $('detailsub');
   const detailMeta = $('detailmeta');
   const detailSummary = $('detailsummary');
+  const detailMore = $('detailmore');
+  const detailMoreToggle = $('detailmoretoggle');
+  const detailMoreBody = $('detailmorebody');
+  const detailMoreSource = $('detailmoresource');
   const detailBody = $('detailbody');
   const detailHeadLinks = $('detailheadlinks');
   const detailInstall = $('detailinstall');
@@ -575,6 +628,17 @@
   let detailRequest = 0;
   let detailRow = null;
   let detailEntry = null;
+  // The README is fetched on demand: until the reader opens 详细说明 the
+  // dialog only paints catalog data. A cached answer paints at once, so
+  // collapsing and reopening the same release never flashes a skeleton.
+  const detailCache = new Map();
+  let detailMoreKey = '';
+  let detailMoreState = 'idle';
+
+  detailMoreToggle.addEventListener('click', () => {
+    if (detailMore.hidden) return;
+    setDetailMoreOpen(detailMore.dataset.open !== 'true');
+  });
 
   function text(value) {
     const node = document.createElement('span');
@@ -995,7 +1059,7 @@
     detailRow = null;
     detailEntry = null;
     detailModal.classList.add('hidden');
-    detailBody.replaceChildren();
+    resetDetailMore();
   }
 
   // The detail header carries the install action, so its label follows the job:
@@ -1028,7 +1092,6 @@
     detailRow = row;
     detailEntry = entry;
     detailRequest += 1;
-    const request = detailRequest;
     detailModal.classList.remove('hidden');
     detailScroll.scrollTop = 0;
 
@@ -1087,14 +1150,50 @@
       // list when it sets that state, and `render` refreshes this button.
     };
 
-    detailBody.hidden = false;
-    detailBody.replaceChildren();
-    if (!entry.detail_url) {
-      detailBody.hidden = true;
+    resetDetailMore();
+    const source = safeHref(entry.detail_url);
+    detailMore.hidden = !source;
+    if (!source) {
       console.warn('详细说明不可用：目录项没有 detailUrl（' + entry.name + '）');
+    } else {
+      detailMoreSource.href = source;
+      detailMoreKey = [entry.name, entry.version, entry.platform, entry.device || ''].join('\u0000');
+    }
+  }
+
+  function resetDetailMore() {
+    detailMore.dataset.open = 'false';
+    detailMore.hidden = true;
+    detailMoreToggle.setAttribute('aria-expanded', 'false');
+    detailMoreBody.hidden = true;
+    detailMoreSource.removeAttribute('href');
+    detailBody.removeAttribute('aria-busy');
+    detailBody.replaceChildren();
+    detailMoreState = 'idle';
+    detailMoreKey = '';
+  }
+
+  function setDetailMoreOpen(open) {
+    detailMore.dataset.open = open ? 'true' : 'false';
+    detailMoreToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    detailMoreBody.hidden = !open;
+    if (open && detailMoreState === 'idle') loadDetailMore();
+  }
+
+  function loadDetailMore() {
+    if (!detailEntry || !detailMoreKey) return;
+    const cached = detailCache.get(detailMoreKey);
+    if (cached) {
+      detailMoreState = 'ready';
+      renderDetailMore(cached);
       return;
     }
-    detailBody.appendChild(mutedText('正在加载详细说明…'));
+    const entry = detailEntry;
+    const key = detailMoreKey;
+    const request = detailRequest;
+    detailMoreState = 'loading';
+    detailBody.setAttribute('aria-busy', 'true');
+    detailBody.replaceChildren(...detailMoreSkeleton());
 
     call('detail', {
       name: entry.name,
@@ -1102,43 +1201,90 @@
       platform: entry.platform,
       device: entry.device || '',
     }, 20000).then((result) => {
-      if (request !== detailRequest) return;
-      // The summary already sits above this block. A failed or stale-only
-      // fetch is logged, not turned into error prose inside the README pane.
-      if (result.warning || !result.markdown) {
-        detailBody.hidden = true;
-        detailBody.replaceChildren();
+      if (request !== detailRequest || key !== detailMoreKey) return;
+      detailBody.removeAttribute('aria-busy');
+      // The summary already sits above this block. A stale-only or empty
+      // answer leaves a quiet note; it never becomes a second wall of text.
+      if (!result || result.warning || !result.markdown) {
+        detailMoreState = 'empty';
+        detailBody.replaceChildren(detailMoreNote(
+          '详细说明暂不可用' + (result && result.warning ? '：' + result.warning : '') + '。'));
         console.warn('详细说明不可用：' + (entry.detail_url || '') +
-          (result.warning ? '（' + result.warning + '）' : ''));
+          (result && result.warning ? '（' + result.warning + '）' : ''));
         return;
       }
-      detailBody.hidden = false;
-      const parts = [];
-      const body = document.createElement('div');
-      const outcome = renderMarkdown(body, result.markdown, result.url || entry.detail_url);
-      parts.push(body);
-      if (result.truncated || outcome.truncated) {
-        const note = document.createElement('div');
-        note.className = 'notice warn';
-        note.textContent = entry.homepage
-          ? '详细说明过长，已截断；完整内容见上方「项目主页」。'
-          : '详细说明过长，已截断。';
-        parts.push(note);
-      }
-      if (result.fetched_at) {
-        const stamp = document.createElement('div');
-        stamp.className = 'muted';
-        stamp.style.marginTop = '10px';
-        stamp.textContent = (result.cached ? '缓存于 ' : '抓取于 ') + fmtTime(result.fetched_at);
-        parts.push(stamp);
-      }
-      detailBody.replaceChildren(...parts);
+      detailCache.set(key, result);
+      detailMoreState = 'ready';
+      renderDetailMore(result);
     }).catch((error) => {
-      if (request !== detailRequest) return;
-      detailBody.hidden = true;
-      detailBody.replaceChildren();
-      console.warn('详细说明加载失败：' + (error && error.message ? error.message : String(error)));
+      if (request !== detailRequest || key !== detailMoreKey) return;
+      detailBody.removeAttribute('aria-busy');
+      detailMoreState = 'failed';
+      const message = error && error.message ? error.message : String(error);
+      console.warn('详细说明加载失败：' + message);
+      const row = document.createElement('div');
+      row.className = 'detail-more-error';
+      row.title = message;
+      row.append(text('详细说明加载失败'));
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'small';
+      retry.textContent = '重试';
+      retry.onclick = () => {
+        detailMoreState = 'idle';
+        loadDetailMore();
+      };
+      row.appendChild(retry);
+      detailBody.replaceChildren(row);
     });
+  }
+
+  function detailMoreSkeleton() {
+    const status = document.createElement('div');
+    status.className = 'detail-more-status';
+    status.setAttribute('role', 'status');
+    status.textContent = '正在加载详细说明…';
+    const lines = document.createElement('div');
+    lines.className = 'detail-more-skeleton';
+    lines.setAttribute('aria-hidden', 'true');
+    for (let index = 0; index < 3; index += 1) {
+      const line = document.createElement('span');
+      line.className = 'detail-more-line';
+      lines.appendChild(line);
+    }
+    return [status, lines];
+  }
+
+  function detailMoreNote(message) {
+    const node = document.createElement('div');
+    node.className = 'detail-more-note';
+    node.textContent = message;
+    return node;
+  }
+
+  function renderDetailMore(result) {
+    const entry = detailEntry;
+    if (!entry) return;
+    const parts = [];
+    const body = document.createElement('div');
+    const outcome = renderMarkdown(body, result.markdown, result.url || entry.detail_url);
+    parts.push(body);
+    if (result.truncated || outcome.truncated) {
+      const note = document.createElement('div');
+      note.className = 'notice warn';
+      note.textContent = entry.homepage
+        ? '详细说明过长，已截断；完整内容见上方「项目主页」。'
+        : '详细说明过长，已截断。';
+      parts.push(note);
+    }
+    if (result.fetched_at) {
+      const stamp = document.createElement('div');
+      stamp.className = 'muted';
+      stamp.style.marginTop = '10px';
+      stamp.textContent = (result.cached ? '缓存于 ' : '抓取于 ') + fmtTime(result.fetched_at);
+      parts.push(stamp);
+    }
+    detailBody.replaceChildren(...parts);
   }
 
   function renderRow(row) {

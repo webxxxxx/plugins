@@ -145,6 +145,32 @@ check('the detail card does not scroll as a whole', /overflow:\s*hidden/.test(de
 check('only the detail body scrolls', /overflow-y:\s*auto/.test(detailScrollRule ? detailScrollRule[1] : ''));
 check('opening a detail starts at the top', body.includes('detailScroll.scrollTop = 0'));
 
+// The README is lazy (#431): the dialog paints catalog data, and only the
+// closed 详细说明 row asks the store for `detail`. A regression that fetches
+// on open is invisible in a fast local test, so pin the shape here.
+const openStart = body.indexOf('  function openDetail(');
+const resetAt = body.indexOf('  function resetDetailMore(', openStart);
+const openSource = body.slice(openStart, resetAt);
+check('opening a detail does not fetch the README', openStart >= 0 && resetAt > openStart && !openSource.includes("call('detail'"));
+const loadStart = body.indexOf('  function loadDetailMore(');
+const skeletonAt = body.indexOf('  function detailMoreSkeleton(', loadStart);
+const loadSource = body.slice(loadStart, skeletonAt);
+check('the README is fetched only from the closed row', loadStart >= 0 && skeletonAt > loadStart && loadSource.includes("call('detail'"));
+check('the README toggle is a collapsed, described button',
+  /id="detailmoretoggle"[^>]*aria-expanded="false"/.test(page) &&
+    /aria-controls="detailmorebody"/.test(page));
+const moreAt = page.indexOf('<section class="detail-more"');
+check('the README row sits inside the scrolling detail', moreAt > detailScrollAt && moreAt < page.indexOf('id="detailmorebody"'));
+check('the README body starts hidden', /id="detailmorebody"[^>]*hidden/.test(page));
+check('the README is cached per release',
+  loadSource.includes('detailCache.get(detailMoreKey)') && loadSource.includes('detailCache.set(key, result)'));
+check('a failed README stays inline with a retry', loadSource.includes("retry.textContent = '重试'"));
+const moreRule = css.match(/\.detail-more\s*\{([^}]*)\}/);
+check('the README row uses the page background', /background:\s*var\(--bg\)/.test(moreRule ? moreRule[1] : ''));
+const moreBodyRule = css.match(/\.detail-more-body\s*\{([^}]*)\}/);
+check('the expanded README is separated from the row', /border-top:\s*1px solid var\(--line\)/.test(moreBodyRule ? moreBodyRule[1] : ''));
+check('the README shrinks on reduced motion', /prefers-reduced-motion[\s\S]{0,120}\.detail-more-line/.test(css));
+
 // -- the rendered dialog ----------------------------------------------------
 
 const idle = updater();
