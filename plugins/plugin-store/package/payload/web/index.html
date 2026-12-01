@@ -1373,8 +1373,23 @@
       if (request !== detailRequest) return;
       detailChangelogState = 'failed';
       const message = error && error.message ? error.message : String(error);
+      // The mirror chain answers with a page of DNS/status text; the dialog gets
+      // one sentence and a retry, the console keeps the detail (#449).
       console.warn('更新日志加载失败：' + message);
-      detailChangelogList.replaceChildren(detailMoreNote('更新日志加载失败：' + message));
+      const row = document.createElement('div');
+      row.className = 'detail-more-error';
+      row.title = message;
+      row.append(text('更新日志加载失败，请稍后再试'));
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'small';
+      retry.textContent = '重试';
+      retry.onclick = () => {
+        detailChangelogState = 'idle';
+        loadDetailChangelog();
+      };
+      row.appendChild(retry);
+      detailChangelogList.replaceChildren(row);
     });
   }
 

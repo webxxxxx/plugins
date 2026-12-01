@@ -172,6 +172,15 @@ check(
   !openSource.includes("call('changelog'"),
 );
 check(
+  'a failed changelog says one sentence and offers a retry',
+  body.includes("console.warn('更新日志加载失败：' + message)") &&
+    body.includes("'更新日志加载失败，请稍后再试'") &&
+    !body.includes("'更新日志加载失败：' + message)") &&
+    body.includes("retry.onclick = () => {") &&
+    body.includes('loadDetailChangelog();'),
+);
+
+check(
   'the changelog is fetched only from its closed row',
   body.slice(body.indexOf('  function loadDetailChangelog(')).includes("call('changelog'"),
 );
