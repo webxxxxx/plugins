@@ -58,6 +58,17 @@ def manifest(version: str, extras: dict[str, object] | None = None) -> dict[str,
     return value
 
 
+def release(tag: str, published: str, body: str = "", **extra: object) -> dict[str, object]:
+    return {
+        "tag_name": tag,
+        "published_at": published,
+        "body": body,
+        "draft": False,
+        "prerelease": False,
+        **extra,
+    }
+
+
 class CatalogEnrichment(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -209,6 +220,115 @@ class CatalogEnrichment(unittest.TestCase):
         )
         self.assertIsNone(catalog.author_field({"author": {"name": "a\nb"}}))
         self.assertIsNone(catalog.author_field({"author": {"name": "   "}}))
+
+    def test_the_changelog_groups_stable_plugin_releases_newest_first(self) -> None:
+        changelog = catalog.collect_changelog(
+            [
+                release("demo-v1.0.0", "2026-11-01T00:00:00Z", "first"),
+                release("demo-v1.2.0", "2026-11-03T00:00:00Z", "third"),
+                release("demo-v1.1.0", "2026-11-02T00:00:00Z", "second"),
+                release("other-v2.0.0", "2026-11-04T00:00:00Z", "other"),
+            ]
+        )
+        self.assertEqual(sorted(changelog), ["demo", "other"])
+        self.assertEqual([item["version"] for item in changelog["demo"]], ["1.2.0", "1.1.0", "1.0.0"])
+        self.assertEqual(changelog["demo"][0]["notes"], "third")
+        self.assertEqual(changelog["demo"][0]["released"], "2026-11-03T00:00:00Z")
+
+    def test_the_changelog_skips_prereleases_drafts_and_tool_bundles(self) -> None:
+        changelog = catalog.collect_changelog(
+            [
+                release("demo-v1.0.0", "2026-11-01T00:00:00Z", "stable"),
+                release("demo-v1.1.0", "2026-11-02T00:00:00Z", "beta", prerelease=True),
+                release("demo-v1.2.0", "2026-11-03T00:00:00Z", "draft", draft=True),
+                release("v0.2.12", "2026-11-04T00:00:00Z", "tooling only"),
+                release("demo-v1.2.0-rc1", "2026-11-05T00:00:00Z", "rc"),
+            ]
+        )
+        self.assertEqual([item["version"] for item in changelog["demo"]], ["1.0.0"])
+
+    def test_the_changelog_keeps_the_last_versions_and_trims_long_notes(self) -> None:
+        releases = [
+            release(f"demo-v1.{index}.0", f"2026-11-{index + 1:02d}T00:00:00Z", "x" * 9000)
+            for index in range(8)
+        ]
+        document = catalog.build_changelog(catalog.collect_changelog(releases))
+        entries = document["plugins"]["demo"]
+        self.assertEqual(
+            [item["version"] for item in entries],
+            ["1.7.0", "1.6.0", "1.5.0", "1.4.0", "1.3.0"],
+        )
+        notes = entries[0]["notes"]
+        self.assertLessEqual(len(notes), catalog.CHANGELOG_NOTES_LIMIT + 4)
+        self.assertTrue(notes.endswith("..."))
+
+    def test_link_only_notes_become_one_bullet_per_commit(self) -> None:
+        queries: list[str] = []
+
+        def fetch(url: str, token: str | None) -> object:
+            queries.append(url)
+            return {"commits": [{"commit": {"message": "feat: 加配置\n\n长正文"}}, {"commit": {"message": "fix: 修崩溃"}}]}
+
+        by_plugin = catalog.collect_changelog(
+            [
+                release("demo-v0.9.0", "2026-10-01T00:00:00Z", ""),
+                release("demo-v1.0.0", "2026-11-01T00:00:00Z", "**Full Changelog**: https://github.com/o/r/compare/a...b"),
+                release("demo-v1.1.0", "2026-11-02T00:00:00Z", "- 手写的说明"),
+            ]
+        )
+        catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
+        # Only the link-only middle release gets a compare: the newest has
+        # hand-written notes and the oldest has no predecessor to diff against.
+        self.assertEqual(len(queries), 1, "one compare call for the one blank entry")
+        self.assertIn("/compare/demo-v0.9.0...demo-v1.0.0", queries[0])
+        document = catalog.build_changelog(by_plugin)
+        entries = document["plugins"]["demo"]
+        self.assertEqual(entries[0]["notes"], "- 手写的说明")
+        self.assertEqual(entries[1]["notes"], "- feat: 加配置\n- fix: 修崩溃")
+        self.assertEqual(entries[2]["notes"], "", "the first release has nothing to compare against")
+
+    def test_catalog_and_version_bump_commits_stay_out_of_the_notes(self) -> None:
+        def fetch(url: str, token: str | None) -> object:
+            return {
+                "commits": [
+                    {"commit": {"message": "docs: update plugin list"}},
+                    {"commit": {"message": "chore(release): demo v1.1.0"}},
+                    {"commit": {"message": "feat(demo): 真正的改动"}},
+                    {"commit": {"message": "feat(demo): 真正的改动"}},
+                    {"commit": {"message": "fix(demo): 另一处"}},
+                ]
+            }
+
+        by_plugin = catalog.collect_changelog(
+            [
+                release("demo-v1.0.0", "2026-11-01T00:00:00Z", ""),
+                release("demo-v1.1.0", "2026-11-02T00:00:00Z", ""),
+            ]
+        )
+        catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
+        notes = catalog.build_changelog(by_plugin)["plugins"]["demo"][0]["notes"]
+        self.assertEqual(notes, "- feat(demo): 真正的改动\n- fix(demo): 另一处")
+
+    def test_a_first_release_keeps_its_notes_and_asks_for_no_compare(self) -> None:
+        def fetch(url: str, token: str | None) -> object:
+            raise AssertionError("a first release has no previous tag")
+
+        by_plugin = catalog.collect_changelog(
+            [release("demo-v1.0.0", "2026-11-01T00:00:00Z", "**Full Changelog**: https://example.com/compare/a...b")]
+        )
+        catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
+        entries = catalog.build_changelog(by_plugin)["plugins"]["demo"]
+        self.assertIn("Full Changelog", entries[0]["notes"])
+
+    def test_the_changelog_document_keeps_its_contract(self) -> None:
+        document = catalog.build_changelog(
+            catalog.collect_changelog([release("demo-v1.0.0", "2026-11-01T00:00:00Z", "first")])
+        )
+        self.assertEqual(document["schema"], 1)
+        self.assertEqual(
+            document["plugins"],
+            {"demo": [{"version": "1.0.0", "released": "2026-11-01T00:00:00Z", "notes": "first"}]},
+        )
 
     def test_the_document_and_markdown_keep_their_contract(self) -> None:
         rows = catalog.enrich_rows([row("demo", "1.0.0")], {}, {}, self.icons)

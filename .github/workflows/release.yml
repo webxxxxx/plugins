@@ -528,10 +528,10 @@ jobs:
           # summary, author, detail URL, icon); the Markdown table stays the
           # human/back-compat view. Icons are content-addressed, so a rewrite is
           # a no-op unless the bytes changed.
-          git add docs/plugins.md docs/plugins.json
+          git add docs/plugins.md docs/plugins.json docs/changelog.json
           if [ -d docs/icons ]; then git add docs/icons; fi
           if git diff --cached --quiet; then
-            echo "docs/plugins.md and docs/plugins.json are up to date"
+            echo "docs/plugins.md, docs/plugins.json and docs/changelog.json are up to date"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -713,4 +713,5 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/qiniu/bin/python" .github/scripts/sync_qiniu.py \
-            --dir dist --tag "$tag" --catalog docs/plugins.json --icons docs/icons
+            --dir dist --tag "$tag" --catalog docs/plugins.json --icons docs/icons \
+            --changelog docs/changelog.json

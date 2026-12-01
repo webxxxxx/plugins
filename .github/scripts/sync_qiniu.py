@@ -48,11 +48,12 @@ from update_plugin_list import parse_asset  # noqa: E402
 
 INDEX_KEY = "index.json"
 SUMS_KEY = "SHA256SUMS"
+CHANGELOG_KEY = "changelog.json"
 KEY_FILES = ("signing.pub", "release-key.pub")
 HISTORY_PREFIX = "history/"
 ICONS_PREFIX = "icons/"
 # Never moved to history: they are not versions, they describe the root itself.
-ROOT_METADATA = {INDEX_KEY, SUMS_KEY, *KEY_FILES}
+ROOT_METADATA = {INDEX_KEY, SUMS_KEY, CHANGELOG_KEY, *KEY_FILES}
 
 TOOLS_RE = re.compile(
     r"^plugin-tools-(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)-"
@@ -365,6 +366,24 @@ def iso_time(put_time: object) -> str | None:
 
 
 # --- the artifacts --------------------------------------------------------
+
+
+def collect_changelog(path: Path | None) -> list[dict]:
+    """`changelog.json` describes every plugin, so it is root metadata.
+
+    It carries no version: `plan_moves` archives versions a release replaces,
+    and a changelog replaced by a changelog has nothing to archive.
+    """
+    if path is None or not path.is_file():
+        return []
+    return [
+        {
+            "key": CHANGELOG_KEY,
+            "path": path,
+            "version": "",
+            "size": path.stat().st_size,
+        }
+    ]
 
 
 def collect_icons(directory: Path | None) -> list[dict]:
@@ -730,6 +749,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="directory of catalog icons to upload under icons/ (png/svg/webp)",
     )
+    parser.add_argument(
+        "--changelog",
+        type=Path,
+        help="docs/changelog.json; uploaded as root metadata so every mirror serves it",
+    )
     args = parser.parse_args(argv)
 
     directory = Path(args.dir)
@@ -741,6 +765,7 @@ def main(argv: list[str] | None = None) -> int:
     # Icons are not package versions: they go under icons/, never into history.
     icon_uploads = collect_icons(args.icons)
     uploads.extend(icon_uploads)
+    uploads.extend(collect_changelog(args.changelog))
     for upload in uploads:
         upload["sha256"] = sha256_of(upload["path"])
     catalog = load_catalog(args.catalog)

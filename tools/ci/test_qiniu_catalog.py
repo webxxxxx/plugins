@@ -128,6 +128,26 @@ class QiniuCatalogMerge(unittest.TestCase):
             ["icons/demo-abc.svg", "icons/demo-def.png"],
         )
 
+    def test_the_changelog_is_root_metadata_not_a_version(self) -> None:
+        # A changelog replaced by a changelog has nothing to archive: the key is
+        # root metadata, so plan_moves leaves it alone.
+        self.assertIn("changelog.json", mirror.ROOT_METADATA)
+        moves, leftovers = mirror.plan_moves(["changelog.json"], [], "v0.2.13")
+        self.assertEqual(moves, [])
+        self.assertEqual(leftovers, [])
+
+    def test_a_changelog_file_becomes_one_root_upload(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "changelog.json"
+            path.write_text('{"schema": 1, "plugins": {}}', encoding="utf-8")
+            uploads = mirror.collect_changelog(path)
+            self.assertEqual(len(uploads), 1)
+            self.assertEqual(uploads[0]["key"], "changelog.json")
+            self.assertEqual(uploads[0]["version"], "")
+            self.assertEqual(uploads[0]["size"], path.stat().st_size)
+            self.assertEqual(mirror.collect_changelog(None), [])
+            self.assertEqual(mirror.collect_changelog(Path(directory) / "missing.json"), [])
+
     def test_an_unreadable_catalog_is_empty_not_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plugins.json"

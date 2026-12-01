@@ -49,6 +49,16 @@ PUBLISHER = {
 # The store renders a small list icon, not a wallpaper. The host's own ceiling
 # (1 MiB) is about desktop icon sets; a catalog icon above this is a mistake.
 MAX_ICON_BYTES = 256 * 1024
+
+# The console's 更新日志 section reads this file, never the GitHub API: a user
+# behind a blocked github.com and the Qiniu/Gitee mirrors must read the same
+# text (#448). Five versions and 4 KiB of notes keep the file small; older
+# entries live in the releases page.
+CHANGELOG_KEEP = 5
+CHANGELOG_NOTES_LIMIT = 4096
+PLUGIN_TAG_RE = re.compile(
+    r"^(?P<plugin>[a-z0-9][a-z0-9-]*)-v(?P<version>\d+\.\d+\.\d+)$"
+)
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
@@ -388,6 +398,127 @@ def prune_icons(icons_dir: Path, rows: list[dict[str, object]]) -> list[str]:
     return removed
 
 
+def version_key(entry: dict[str, object]) -> tuple[int, ...]:
+    return tuple(int(part) for part in str(entry["version"]).split("."))
+
+
+# `gh release create --generate-notes` only writes a compare link when the tag
+# has no pull requests, which is exactly how these plugins are released. Notes
+# of that shape are worse than none: the changelog section then points at a URL
+# a blocked reader cannot open. The compare endpoint turns them into one bullet
+# per commit instead (#448).
+COMPARE_LINK_RE = re.compile(r"^\**Full Changelog\**\s*:?\s*\S*compare\S*\s*$")
+# Catalog and version-bump commits say nothing a reader of the changelog wants;
+# the compare range between two plugin tags is full of them.
+NOTE_NOISE_RE = re.compile(
+    r"^(?:docs: update plugin list|chore\(release\):|Update plugin list"
+    r"|Merge remote-tracking branch|Merge branch|Merge pull request)"
+)
+
+
+def notes_are_useful(notes: str) -> bool:
+    for line in notes.splitlines():
+        stripped = line.strip()
+        if stripped and not COMPARE_LINK_RE.match(stripped):
+            return True
+    return False
+
+
+def commit_note(repo: str, previous: str, tag: str, token: str | None, fetch) -> str:
+    url = f"https://api.github.com/repos/{repo}/compare/{previous}...{tag}"
+    try:
+        document = fetch(url, token)
+    except (urllib.error.HTTPError, urllib.error.URLError, ValueError):
+        return ""
+    commits = document.get("commits") if isinstance(document, dict) else None
+    lines: list[str] = []
+    for commit in commits or []:
+        message = str(((commit or {}).get("commit") or {}).get("message") or "")
+        subject = message.splitlines()[0].strip() if message else ""
+        if not subject or NOTE_NOISE_RE.match(subject):
+            continue
+        line = f"- {subject}"
+        if line not in lines:
+            lines.append(line)
+    return "\n".join(lines[:40])
+
+
+def collect_changelog(releases) -> dict[str, list[dict[str, object]]]:
+    """Stable per-plugin release notes, newest version first.
+
+    Only tags shaped `<plugin>-v<version>` carry a plugin's story; the
+    repository-wide `v<version>` bundles the toolchain and has no plugin page.
+    Prereleases and drafts are skipped: they are not what the catalog offers.
+    """
+    by_plugin: dict[str, list[dict[str, object]]] = {}
+    for release in releases:
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        tag = str(release.get("tag_name") or "")
+        matched = PLUGIN_TAG_RE.match(tag)
+        if matched is None:
+            continue
+        notes = str(release.get("body") or "").strip()
+        by_plugin.setdefault(matched.group("plugin"), []).append(
+            {
+                "version": matched.group("version"),
+                "released": str(release.get("published_at") or ""),
+                "notes": notes,
+                "tag": tag,
+            }
+        )
+    for entries in by_plugin.values():
+        entries.sort(key=version_key, reverse=True)
+        # The entry that follows is the previous release of this plugin: it is
+        # what the compare call diffs against, even when it falls outside the
+        # window this file keeps.
+        for index, entry in enumerate(entries):
+            entry["previous_tag"] = entries[index + 1]["tag"] if index + 1 < len(entries) else ""
+        del entries[CHANGELOG_KEEP:]
+    return by_plugin
+
+
+def fill_compare_notes(by_plugin: dict[str, list[dict[str, object]]], repo: str, token: str | None, fetch=None) -> None:
+    """Replace link-only release notes with one bullet per commit."""
+    fetch = fetch or api_get
+    for entries in by_plugin.values():
+        for entry in entries:
+            if notes_are_useful(str(entry.get("notes") or "")):
+                continue
+            previous = str(entry.get("previous_tag") or "")
+            if not previous:
+                continue
+            notes = commit_note(repo, previous, str(entry["tag"]), token, fetch)
+            if notes:
+                entry["notes"] = notes
+
+
+def build_changelog(by_plugin: dict[str, list[dict[str, object]]]) -> dict[str, object]:
+    plugins: dict[str, list[dict[str, object]]] = {}
+    for plugin, entries in by_plugin.items():
+        plugins[plugin] = [
+            {
+                "version": entry["version"],
+                "released": entry["released"],
+                "notes": _clamp_notes(str(entry.get("notes") or "")),
+            }
+            for entry in entries
+        ]
+    return {
+        "schema": 1,
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "plugins": plugins,
+    }
+
+
+def _clamp_notes(notes: str) -> str:
+    if len(notes) <= CHANGELOG_NOTES_LIMIT:
+        return notes
+    return notes[:CHANGELOG_NOTES_LIMIT].rstrip() + "\n..."
+
+
 def build_document(rows: list[dict[str, object]], repo: str) -> dict[str, object]:
     return {
         "schema": 1,
@@ -512,6 +643,11 @@ def main() -> None:
         default=None,
         help="previous catalog used to carry metadata forward (default: the JSON output)",
     )
+    parser.add_argument(
+        "--changelog-output",
+        default=None,
+        help="release notes per plugin (default: changelog.json next to the Markdown file)",
+    )
     args = parser.parse_args()
 
     if not args.repo:
@@ -523,7 +659,8 @@ def main() -> None:
     previous_path = Path(args.previous_json) if args.previous_json else json_output
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    rows = collect_latest(iter_releases(args.repo, token))
+    releases = list(iter_releases(args.repo, token))
+    rows = collect_latest(releases)
     sources = load_sources(Path(args.repo_root))
     previous = load_previous(previous_path)
     enriched = enrich_rows(rows, sources, previous, icons_dir)
@@ -533,9 +670,18 @@ def main() -> None:
     tmp.write_text(render_markdown(args.repo, enriched), encoding="utf-8", newline="\n")
     os.replace(tmp, output)
     write_json(json_output, build_document(enriched, args.repo))
+    changelog_output = (
+        Path(args.changelog_output)
+        if args.changelog_output
+        else output.parent / "changelog.json"
+    )
+    changelog = collect_changelog(releases)
+    fill_compare_notes(changelog, args.repo, token)
+    write_json(changelog_output, build_changelog(changelog))
     print(
-        f"wrote {output} and {json_output} ({len(enriched)} packages, "
-        f"{sum(1 for row in enriched if row.get('icon'))} icons)"
+        f"wrote {output}, {json_output} and {changelog_output} "
+        f"({len(enriched)} packages, {sum(1 for row in enriched if row.get('icon'))} icons, "
+        f"{len(changelog)} changelogs)"
     )
 
 
