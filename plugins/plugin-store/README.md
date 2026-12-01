@@ -247,4 +247,5 @@ download({ "kind": "core", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip" })
 - 安装包必须已签名并被宿主的 trust.d 信任；未签名包需要开发机的 allow_insecure_install = on。
   发布包的签名 keyId 是 `signing`，公钥文件必须叫 `signing.pub`。发布公钥由 `svcd --install`
   写到 `<config>/trust.d/signing.pub`，商店自己不再分发公钥。
-- 插件不能更新自己（页面会拒绝 plugin-store 自身的安装），避免安装过程中把自己重启掉。
+- 插件商店可以更新自己：列表里自己的「升级」同样走宿主 install job，由宿主替换进程后页面重新连接并刷新；
+  空间不足时只提示，不卸载自身。
