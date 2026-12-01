@@ -6,7 +6,8 @@
 | 脚本 | 干什么 |
 | --- | --- |
 | `tools/docker/docker-build.sh` | 在镜像里跑**任意命令**（cargo build、插件的 build.sh、plugin-tools 自己），任何仓库都能用 |
-| `tools/docker/image.sh` | 按目标挑镜像变体（gnu → bookworm 老 glibc，其余 → trixie），缺了现建，把镜像名打到 stdout |
+| `tools/docker/image.sh` | 按目标挑镜像变体（gnu → bookworm 老 glibc，其余 → trixie），缺了现建（或先拉），把镜像名打到 stdout |
+| `tools/docker/publish.sh` | 把两个变体推到 registry（默认 `ghcr.io/<owner>/rust-cross`），打 `<tag>` / `<tag>-bookworm` / `latest` |
 | `tools/cross-env.sh` | 目标三元组 → C 交叉工具链的**唯一一张表**：插件的 build.sh 和容器入口都 source 它 |
 | `tools/pack.sh` | 打包插件：编 + staging + bundle，产物统一拷到 `dist/` |
 
@@ -41,8 +42,8 @@ loader 在老 glibc 上直接拒绝执行——trixie 编出来的 gnu 包在 De
 反过来的约束在 MSVC 那边：xwin 带下来的 MSVC STL 要求 Clang ≥ 19，bookworm 只有 14，
 所以 windows 目标也只能 trixie。
 
-平时不用记这些：`tools/docker/image.sh <triple>` 按目标挑，缺了现建（第一次几分钟）；
-`pack.sh` 每个平台打之前都会问它一次。
+平时不用记这些：`tools/docker/image.sh <triple>` 按目标挑，缺了先试 `docker pull`（发布过的
+`ghcr.io/...` 才拉），拉不到再现建（第一次几分钟）；`pack.sh` 每个平台打之前都会问它一次。
 
 ## 挂载：路径都在 WSL 里，别用 /mnt/d 当编译目录
 
@@ -117,6 +118,44 @@ sh tools/docker/image.sh x86_64-unknown-linux-gnu   # → rust-cross:1.98.1-book
 
 两个都可以手建（`--build-arg BASE_IMAGE=debian:bookworm-slim` 那份见 Dockerfile 头注释），
 平时交给 `image.sh` 就行，缺哪个建哪个。
+
+### 发布镜像（GHCR）
+
+镜像里只有编译依赖，内容不变就一直有效；推到 registry 之后，新机器/CI 直接 `docker pull`，
+不用再等几分钟的 `apt-get install`。两个变体是两个 tag：
+
+```sh
+sh tools/docker/publish.sh                 # ghcr.io/<git 远端 owner>/rust-cross
+sh tools/docker/publish.sh --dry-run       # 只打印 tag 和 push 命令
+sh tools/docker/publish.sh docker.io/you   # 换 Docker Hub
+```
+
+推 `<tag>`（trixie，musl / windows-msvc）、`<tag>-bookworm`（gnu），默认变体再推 `latest`。
+版本号只在 `image.sh` 的 `SVCD_CROSS_TAG` 里改，两个 tag 和 CI 都跟着它走。
+
+第一次推要先登录：GHCR 用带 `write:packages` 的 PAT（`gh auth login` 自带的 token 不够），
+Docker Hub 用 `docker login`：
+
+```sh
+echo "$GH_TOKEN" | docker login ghcr.io -u <user> --password-stdin
+```
+
+CI 不用这个脚本：`.github/workflows/docker-image.yml` 在 `tools/docker/rust-cross.Dockerfile`
+改动后自动 buildx 推 GHCR（用 `GITHUB_TOKEN`，`packages: write`）；改了别的想重推，
+Actions 页面手点一次 `docker-image` 就行。
+
+第一次推完，GHCR 上的包默认 private：GitHub → Packages → `rust-cross` → Package settings
+改成 public，别人才能免登录拉；私有包也照用，拉之前 `docker login` 一次。
+
+用发布出来的镜像（`image.sh` 认得出 `ghcr.io/...`，本地没有就先 pull，拉不到才本地建）：
+
+```sh
+SVCD_CROSS_IMAGE=ghcr.io/<owner>/rust-cross:1.98.1 \
+SVCD_CROSS_IMAGE_GNU=ghcr.io/<owner>/rust-cross:1.98.1-bookworm \
+    sh tools/pack.sh meow all
+```
+
+想长期默认用它，就把这两行放进 shell 的 rc；不设环境变量时还是本地 `rust-cross:<tag>`。
 
 ### 编一个二进制
 

@@ -25,7 +25,7 @@
 #   -p TRIPLE 目标平台：容器里按 tools/cross-env.sh 配好 CC / AR / 链接器和 PATH，
 #             省得 cargo 报「linker cc not found」（不写就从命令里的 --target 读）
 #   -t IMAGE  镜像；不写就按目标挑：x86_64-unknown-linux-gnu 用 bookworm（glibc 2.36），
-#             其余用 trixie。两个变体见 tools/docker/image.sh，缺了会现建
+#             其余用 trixie。两个变体见 tools/docker/image.sh，缺了先拉（发布过的）再现建
 #   -j N      并行度（默认 4）：cargo / cmake / make 都按它来
 #   -m SIZE   容器内存上限（如 3g、4g）：默认取虚拟机内存的 3/4，见下面「资源上限」
 #   --memory-swap SIZE  容器内存 + swap 的上限；默认内存再给 1/4 的 swap
