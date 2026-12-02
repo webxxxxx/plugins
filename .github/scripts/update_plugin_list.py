@@ -29,6 +29,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote
 
 ASSET_RE = re.compile(
     r"^(?P<plugin>.+?)-(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)-"
@@ -59,6 +60,12 @@ CHANGELOG_NOTES_LIMIT = 4096
 PLUGIN_TAG_RE = re.compile(
     r"^(?P<plugin>[a-z0-9][a-z0-9-]*)-v(?P<version>\d+\.\d+\.\d+)$"
 )
+# svcd's own releases are `v<version>` and belong to the whole repository, so
+# the core changelog has no path filter. It keeps more versions than a plugin:
+# the check-update dialog shows everything between the installed and the latest
+# version, and the daemon releases far more often than a plugin.
+CORE_TAG_RE = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)$")
+CORE_CHANGELOG_KEEP = 20
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
@@ -409,9 +416,12 @@ def version_key(entry: dict[str, object]) -> tuple[int, ...]:
 # per commit instead (#448).
 COMPARE_LINK_RE = re.compile(r"^\**Full Changelog\**\s*:?\s*\S*compare\S*\s*$")
 # Catalog and version-bump commits say nothing a reader of the changelog wants;
-# the compare range between two plugin tags is full of them.
+# the compare range between two plugin tags is full of them. The generated
+# changelog file sits inside each plugin's directory, so the commit that writes
+# it also lands in every plugin's path-filtered history — filter that scope too.
 NOTE_NOISE_RE = re.compile(
     r"^(?:docs: update plugin list|chore\(release\):|Update plugin list"
+    r"|(?:feat|fix|refactor|docs|test|chore)\((?:catalog|release)\):"
     r"|Merge remote-tracking branch|Merge branch|Merge pull request)"
 )
 
@@ -424,17 +434,86 @@ def notes_are_useful(notes: str) -> bool:
     return False
 
 
-def commit_note(repo: str, previous: str, tag: str, token: str | None, fetch) -> str:
-    url = f"https://api.github.com/repos/{repo}/compare/{previous}...{tag}"
-    try:
-        document = fetch(url, token)
-    except (urllib.error.HTTPError, urllib.error.URLError, ValueError):
-        return ""
+def notes_are_generated(notes: str) -> bool:
+    """A `--generate-notes` body always carries a compare link.
+
+    It may also list pull requests, but those are repository-wide: the range
+    starts at the previous release *of any plugin*. Such a body cannot describe
+    one plugin, so it is rebuilt from that plugin's own commits.
+    """
+    return any(
+        COMPARE_LINK_RE.match(line.strip())
+        for line in notes.splitlines()
+        if line.strip()
+    )
+
+
+def commit_subject(commit: object) -> str:
+    message = str(((commit or {}).get("commit") or {}).get("message") or "")
+    return message.splitlines()[0].strip() if message else ""
+
+
+def path_commits(
+    repo: str, ref: str, path: str, token: str | None, fetch
+) -> dict[str, str]:
+    """`sha -> subject` for commits reachable from `ref` that touched `path`.
+
+    Two snapshots — the tag and the previous release of the same plugin — are
+    subtracted into exactly the commits this release brought. A single compare
+    cannot do that: its range starts at the previous release of the whole
+    repository, which may belong to another plugin.
+    """
+    subjects: dict[str, str] = {}
+    page = 1
+    while True:
+        url = (
+            f"https://api.github.com/repos/{repo}/commits"
+            f"?sha={quote(ref, safe='')}&path={quote(path, safe='')}"
+            f"&per_page=100&page={page}"
+        )
+        batch = fetch(url, token)
+        if not isinstance(batch, list):
+            break
+        for commit in batch:
+            sha = str((commit or {}).get("sha") or "")
+            if sha:
+                subjects[sha] = commit_subject(commit)
+        if len(batch) < 100:
+            break
+        page += 1
+    return subjects
+
+
+def compare_commits(
+    repo: str, previous: str, tag: str, token: str | None, fetch
+) -> list[str]:
+    """Every subject in `previous...tag`; svcd's range is its own repository."""
+    url = (
+        f"https://api.github.com/repos/{repo}/compare/"
+        f"{quote(previous, safe='')}...{quote(tag, safe='')}"
+    )
+    document = fetch(url, token)
     commits = document.get("commits") if isinstance(document, dict) else None
+    return [commit_subject(commit) for commit in commits or []]
+
+
+def commit_note(
+    repo: str,
+    previous: str,
+    tag: str,
+    path: str | None,
+    token: str | None,
+    fetch,
+) -> str:
+    """Bullets for what one release brought, filtered to `path` when given."""
+    if path is None:
+        subjects = compare_commits(repo, previous, tag, token, fetch)
+    else:
+        current = path_commits(repo, tag, path, token, fetch)
+        before = path_commits(repo, previous, path, token, fetch) if previous else {}
+        subjects = [subject for sha, subject in current.items() if sha not in before]
     lines: list[str] = []
-    for commit in commits or []:
-        message = str(((commit or {}).get("commit") or {}).get("message") or "")
-        subject = message.splitlines()[0].strip() if message else ""
+    for subject in subjects:
         if not subject or NOTE_NOISE_RE.match(subject):
             continue
         line = f"- {subject}"
@@ -479,18 +558,67 @@ def collect_changelog(releases) -> dict[str, list[dict[str, object]]]:
 
 
 def fill_compare_notes(by_plugin: dict[str, list[dict[str, object]]], repo: str, token: str | None, fetch=None) -> None:
-    """Replace link-only release notes with one bullet per commit."""
+    """Replace generated notes with commits that touched this plugin's directory."""
     fetch = fetch or api_get
-    for entries in by_plugin.values():
+    for plugin, entries in by_plugin.items():
+        path = f"plugins/{plugin}"
         for entry in entries:
-            if notes_are_useful(str(entry.get("notes") or "")):
+            notes = str(entry.get("notes") or "")
+            if notes_are_useful(notes) and not notes_are_generated(notes):
                 continue
             previous = str(entry.get("previous_tag") or "")
             if not previous:
                 continue
-            notes = commit_note(repo, previous, str(entry["tag"]), token, fetch)
-            if notes:
-                entry["notes"] = notes
+            bullets = commit_note(repo, previous, str(entry["tag"]), path, token, fetch)
+            if bullets:
+                entry["notes"] = bullets
+
+
+def collect_core_changelog(releases) -> list[dict[str, object]]:
+    """svcd's stable releases, newest first, as the same document shape.
+
+    The core repository has one release line (`v<version>`), and its commits all
+    belong to the daemon, so the notes need no path filter — only the same
+    generated-body rebuild and noise filtering the plugin files get.
+    """
+    entries: list[dict[str, object]] = []
+    for release in releases:
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        tag = str(release.get("tag_name") or "")
+        matched = CORE_TAG_RE.match(tag)
+        if matched is None:
+            continue
+        entries.append(
+            {
+                "version": matched.group("version"),
+                "released": str(release.get("published_at") or ""),
+                "notes": str(release.get("body") or "").strip(),
+                "tag": tag,
+            }
+        )
+    entries.sort(key=version_key, reverse=True)
+    for index, entry in enumerate(entries):
+        # The next entry is the previous daemon release: the compare range the
+        # notes are rebuilt from.
+        entry["previous_tag"] = entries[index + 1]["tag"] if index + 1 < len(entries) else ""
+    del entries[CORE_CHANGELOG_KEEP:]
+    return entries
+
+
+def fill_core_notes(entries: list[dict[str, object]], repo: str, token: str | None, fetch=None) -> None:
+    """Replace generated svcd notes with one bullet per commit in the range."""
+    fetch = fetch or api_get
+    for entry in entries:
+        notes = str(entry.get("notes") or "")
+        if notes_are_useful(notes) and not notes_are_generated(notes):
+            continue
+        previous = str(entry.get("previous_tag") or "")
+        if not previous:
+            continue
+        bullets = commit_note(repo, previous, str(entry["tag"]), None, token, fetch)
+        if bullets:
+            entry["notes"] = bullets
 
 
 def build_changelog(plugin: str, entries: list[dict[str, object]]) -> dict[str, object]:
@@ -676,7 +804,44 @@ def main() -> None:
         help="directory holding plugins/<id>/, each getting its own changelog.json "
         "(default: the plugin sources under --repo-root)",
     )
+    parser.add_argument(
+        "--core-repo",
+        default=os.environ.get("GH_CORE_REPO") or None,
+        help="svcd's repository (owner/name); when set, its changelog is written too",
+    )
+    parser.add_argument(
+        "--core-changelog",
+        default=None,
+        help="svcd changelog path (default: <repo-root>/changelog/svcd.json)",
+    )
+    parser.add_argument(
+        "--core-only",
+        action="store_true",
+        help="regenerate only the svcd changelog and exit (the mirror job uses this)",
+    )
     args = parser.parse_args()
+
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    core_path = (
+        Path(args.core_changelog)
+        if args.core_changelog
+        else Path(args.repo_root) / "changelog" / "svcd.json"
+    )
+
+    def write_core_changelog() -> int:
+        if not args.core_repo:
+            raise SystemExit("--core-repo is required to write the svcd changelog")
+        core_releases = list(iter_releases(args.core_repo, token))
+        entries = collect_core_changelog(core_releases)
+        fill_core_notes(entries, args.core_repo, token)
+        core_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(core_path, build_changelog("svcd", entries))
+        return len(entries)
+
+    if args.core_only:
+        count = write_core_changelog()
+        print(f"wrote {core_path} ({count} svcd releases)")
+        return
 
     if not args.repo:
         raise SystemExit("--repo (or GH_REPO/GITHUB_REPOSITORY) is required")
@@ -686,7 +851,6 @@ def main() -> None:
     icons_dir = Path(args.icons_dir) if args.icons_dir else output.parent / "icons"
     previous_path = Path(args.previous_json) if args.previous_json else json_output
 
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     releases = list(iter_releases(args.repo, token))
     rows = collect_latest(releases)
     sources = load_sources(Path(args.repo_root))
@@ -709,6 +873,9 @@ def main() -> None:
         f"({len(enriched)} packages, {sum(1 for row in enriched if row.get('icon'))} icons, "
         f"{len(changelog)} plugins with notes)"
     )
+    if args.core_repo:
+        count = write_core_changelog()
+        print(f"wrote {core_path} ({count} svcd releases)")
 
 
 if __name__ == "__main__":
