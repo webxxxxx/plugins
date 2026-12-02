@@ -593,17 +593,20 @@ cp "$_plugin/config" "$WORK/duplicate-null.once"
 run_meow mode >/dev/null
 cmp -s "$WORK/duplicate-null.once" "$_plugin/config" || fail 'duplicate-null: 第二次跑改了文件'
 
-# ---- 只有 "tun: null"：本来就是没开，一个字都不用改 ----
-# 只认真块头（"tun:"），null / ~ 这种空段是 meow 序列化出来的，别去动它——改了反而多出
-# 几行噪音，下次它重写又变回 null。
+# ---- 只有 "tun: null"：空段补成真块，tun.enable 写成 false ----
+# "tun: null" 是 meow 对「这个段没设过」的序列化；留着也能跑，但订阅里带进来的 tun 块
+# 必须关掉（非 root 的桌面去开真 TUN 会半死不活），所以统一补出 `tun:` 块并写 false。
+# Windows 那份用例（tools/meow-config-test.ps1 的 null-only）盯的是同一条。
 fixture "$WORK/null-only"
 cat > "$_plugin/config" <<'NUL'
 mixed-port: 7891
 tun: null
 NUL
-cp "$_plugin/config" "$WORK/null-only.before"
 run_meow mode >/dev/null
-cmp -s "$WORK/null-only.before" "$_plugin/config" || fail 'null-only: 配置被改了'
+[ "$(grep -c '^tun:' "$_plugin/config")" -eq 1 ] || fail 'null-only: tun 写成了两份'
+grep -A1 -x 'tun:' "$_plugin/config" | grep -qx '  enable: false' ||
+    fail 'null-only: tun.enable 没写成 false'
+grep -q 'tun: null' "$_plugin/config" && fail 'null-only: null 还留着'
 
 # ---- router 形态碰到 "dns: null"：同样换成真块头，不能补出第二个 dns ----
 fixture "$WORK/dns-null"
@@ -687,11 +690,11 @@ cp "$_plugin/config" "$WORK/once.yaml"
 run_meow fw status >/dev/null
 cmp -s "$WORK/once.yaml" "$_plugin/config" || fail 'router: 第二次跑改了文件'
 
-# ---- router 切回 pc / off：listeners 里那条 tproxy 要摘掉，dns.listen 要还原 ----
+# ---- router 切回 pc / off：listeners 里那条 tproxy 要摘掉，dns.listen 收回 loopback ----
 # 留着那条 tproxy，pc 形态的顶层 tproxy-port 就和它抢同一个端口：meow 报
 # "port 7893 already used by listener 'tproxy'"，插件直接起不来（页面上先选 tproxy 再选
-# tun 就撞这个）。dns.listen 也一样：0.0.0.0:1053 是给 LAN 用的，切走之后本机的解析器
-# 不该一直开给整个 LAN。
+# tun 就撞这个）。dns.listen 只把地址收回 127.0.0.1，端口保留（见 #39：写死 5353 会和
+# mDNS/avahi 撞），所以这里认 127.0.0.1:1053 而不是 5353。
 fixture "$WORK/router-leave"
 printf 'proxy-mode: router\n' > "$_plugin/state"
 run_meow mode >/dev/null
@@ -700,19 +703,22 @@ grep -qx '  listen: 0.0.0.0:1053' "$_plugin/config" || fail 'router-leave: dns.l
 printf 'proxy-mode: pc\n' > "$_plugin/state"
 run_meow mode >/dev/null
 grep -q 'type: tproxy' "$_plugin/config" && fail 'router-leave: 切回 pc 之后 tproxy 入口还在'
-grep -qx '  listen: 127.0.0.1:5353' "$_plugin/config" || fail 'router-leave: 切回 pc 之后 dns.listen 没还原'
+grep -qx '  listen: 127.0.0.1:1053' "$_plugin/config" ||
+    fail "router-leave: 切回 pc 之后 dns.listen 没收回 loopback（$(grep '  listen:' "$_plugin/config" | head -1)）"
 grep -qx 'tproxy-port: 7893' "$_plugin/config" || fail 'router-leave: pc 的 tproxy-port 没写进去'
 printf 'proxy-mode: router\n' > "$_plugin/state"
 run_meow mode >/dev/null
 printf 'proxy-mode: off\n' > "$_plugin/state"
 run_meow mode >/dev/null
 grep -q 'type: tproxy' "$_plugin/config" && fail 'router-leave: 切到 off 之后 tproxy 入口还在'
-grep -qx '  listen: 127.0.0.1:5353' "$_plugin/config" || fail 'router-leave: 切到 off 之后 dns.listen 没还原'
+grep -qx '  listen: 127.0.0.1:1053' "$_plugin/config" ||
+    fail "router-leave: 切到 off 之后 dns.listen 没收回 loopback（$(grep '  listen:' "$_plugin/config" | head -1)）"
 grep -qx 'tproxy-port:.*' "$_plugin/config" && fail 'router-leave: 切到 off 之后 tproxy-port 还在'
 
-# ---- 手写的网关配置：格式原样保留，只改该改的那两行 ----
+# ---- 手写的网关配置：格式原样保留，只改该改的那几行 ----
 # 路由器上那份是顶格写 listeners、带行尾注释、routing-mark / tun: null 都在的写法。
-# 插件只该动 behavior 和 provider 的绝对路径，别重排缩进、别补第二条入口、别删 mark。
+# 插件只该动 behavior、provider 的绝对路径，再把空段 tun: null 补成真块（tun.enable
+# 必须写成 false）；别重排缩进、别补第二条入口、别删 mark。
 fixture "$WORK/surgical"
 cat > "$_plugin/config" <<'SG'
 mixed-port: null                                   # 网关不需要 LAN 侧 HTTP/SOCKS
@@ -755,7 +761,9 @@ grep -qx '    behavior: classical' "$_plugin/config" || fail 'surgical: behavior
 grep -qx '    path: cn_domains.yaml' "$_plugin/config" || fail 'surgical: provider 的绝对路径没换'
 [ "$(grep -c '^mixed-port: 7890' "$_plugin/config")" = 0 ] || fail 'surgical: 网关形态不该塞 mixed-port'
 grep -q '^  listen: "0.0.0.0:1053"' "$_plugin/config" || fail 'surgical: dns.listen 被重写了'
-grep -qx 'tun: null' "$_plugin/config" || fail 'surgical: tun: null 被改写了'
+grep -q 'tun: null' "$_plugin/config" && fail 'surgical: tun: null 还留着'
+grep -A1 -x 'tun:' "$_plugin/config" | grep -qx '  enable: false' ||
+    fail 'surgical: tun: null 没补成 tun.enable: false'
 
 # ---- 1.3.11/1.3.12 模板里那套 DNS fallback：国内连不上，境外域名卡满 5 秒还返回空答案 ----
 # fallback-filter 把默认解析器给的境外答案判成「该走 fallback」，于是每条查询都等 fallback
@@ -805,10 +813,15 @@ dns:
   fallback-filter:
     geoip: false
 FBO
-cp "$_plugin/config" "$WORK/dns-fallback-own.before"
 run_meow mode >/dev/null
-cmp -s "$WORK/dns-fallback-own.before" "$_plugin/config" ||
-    fail 'dns-fallback-own: 用户自己的 fallback 被删了'
+# off 形态会把 tun 补成真块（enable: false），所以整份文件不再和刚才一模一样；
+# 这里盯的是「用户自己写的那几行一个字不动」，以及重复跑幂等。
+grep -q 'doh\.example' "$_plugin/config" || fail 'dns-fallback-own: 用户自己的 fallback 被删了'
+grep -q 'fallback-filter' "$_plugin/config" || fail 'dns-fallback-own: 用户自己的 fallback-filter 被删了'
+cp "$_plugin/config" "$WORK/dns-fallback-own.once"
+run_meow mode >/dev/null
+cmp -s "$WORK/dns-fallback-own.once" "$_plugin/config" ||
+    fail 'dns-fallback-own: 第二次跑改了文件'
 
 # ---- provider 的 path 是 '...' 包着的绝对路径：引号不能挡住就地改写 ----
 # 模板里写的是 path: '@DATA@/cn_domains.yaml'，渲染完是带引号的绝对路径。只认裸绝对路径的
