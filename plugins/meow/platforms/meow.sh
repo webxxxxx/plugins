@@ -1591,17 +1591,23 @@ do_started() {
     # 厂商网络服务可能在别处把 ip_forward 刷回 0（meow-fw.sh up 里也会再设一次）。
     echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null \
         || echo "meow: 无法打开 ip_forward" >&2
+    # 端口一般 1–2 秒就起来了：前 3 秒按 0.1 秒问一次，之后按 1 秒一问，仍然封顶 60 秒。
     n=0
-    while [ "$n" -lt 60 ]; do
+    while [ "$n" -lt 600 ]; do
         port_listening "$TPROXY_PORT" && break
         if ! running; then
             echo "meow: 进程在监听前退出（配置或端口有问题）" >&2
             return 1
         fi
-        sleep 1
-        n=$((n + 1))
+        if [ "$n" -lt 30 ]; then
+            sleep 0.1
+            n=$((n + 1))
+        else
+            sleep 1
+            n=$((n + 10))
+        fi
     done
-    if [ "$n" -ge 60 ]; then
+    if [ "$n" -ge 600 ]; then
         echo "meow: 60s 内 :$TPROXY_PORT 没有监听" >&2
         return 1
     fi

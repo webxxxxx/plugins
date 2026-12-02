@@ -187,6 +187,12 @@ Windows 上 pwsh 不能 `exec`，那边仍是 `ready: notify` + 协议 1 通道 
 强杀整棵树），`stop` 只收尾——先撤 TProxy 规则，再删掉强杀留下的 pidfile，它不杀进程；
 `status` 输出一行 JSON。
 
+启动等待是**事件驱动**的，不是固定睡眠：拉起子进程后每 100 ms 问一次——`off` 形态等
+`mixed-port` 能连上（meow 通常 60 ms 就在监听了），`pc` 形态等 `meow-tun*` 上的路由真的出现；
+进程没了立刻算失败，`pc` 3 秒还没见到 TUN 网卡也直接放弃（没提权 / 没 Wintun 就不用等满 10 秒）。
+TUN 的收尾（撤 `auto-route` 装的路由、把被 meow 改成 loopback 的网卡 DNS 恢复回去）也只在
+「上一次或这一次是 `pc`」时才做——`off` 形态起停都不再为那几次 CIM 查询付 0.5 s 的冷启动。
+
 ## 配置
 
 三个文件，各管各的：

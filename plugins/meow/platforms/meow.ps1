@@ -628,14 +628,40 @@ function Get-RunningPid {
     return $parsed
 }
 
+# meow 的 TUN 网卡在不在。用 NetworkInterface（新进程里 ~20 ms）而不是 Get-NetAdapter
+# ——后者第一次调用要建 CIM 会话，实测 0.5 s，而每次起停都要问一次。
+function Get-TunAdapter {
+    return @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+        Where-Object { $_.Name -like 'meow-tun*' })
+}
+
 # 停掉 meow 时它是被强杀的，来不及撤 auto-route 装的路由；TUN 适配器是持久的，
 # 这些路由会留下并把整机流量导进一个没人读的网卡（表现就是“停止后上不了网”）。
-# 所以每次 start 之前和 stop 之后都清一遍。
+# 网卡不在就没有路由可清：先问一句，off 形态一次 CIM 都不用碰。
 function Clear-TunRoutes {
-    $adapters = Get-NetAdapter -Name 'meow-tun*' -ErrorAction SilentlyContinue
-    foreach ($adapter in $adapters) {
-        Get-NetRoute -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue |
+    foreach ($adapter in (Get-TunAdapter)) {
+        Get-NetRoute -InterfaceAlias $adapter.Name -ErrorAction SilentlyContinue |
             Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
+    }
+}
+
+# 起停时的网络收尾：只有 TUN（pc）形态会装路由、改网卡 DNS，off 形态从来不动这两样。
+# 先花 20 ms 问一句「上一次碰没碰过」——网卡还在、state 还是 pc、或者这次要切 pc；
+# 都不是就直接返回，不再为一次普通重启付 0.5 s 的 CIM 冷启动。
+function Reset-NetworkState([string]$Mode) {
+    $touched = (@(Get-TunAdapter).Count -gt 0) -or ((Get-Mode) -eq 'pc') -or ($Mode -eq 'pc')
+    if (-not $touched) { return }
+    try {
+        # 不留半套路由：宁可直连，也别把整机流量导进死网卡。
+        Clear-TunRoutes
+    } catch {
+        Write-Note "清理 TUN 路由失败：$($_.Exception.Message)"
+    }
+    try {
+        # 强杀时 meow 的 DnsGuard 来不及恢复，网卡 DNS 会停在 loopback，整机就没法解析域名了。
+        Restore-DnsState
+    } catch {
+        Write-Note "恢复网卡 DNS 失败：$($_.Exception.Message)"
     }
 }
 
@@ -742,18 +768,63 @@ function Get-FakeIpPrefix {
 function Test-TunReady {
     try {
         $fake = Get-FakeIpPrefix
-        $routes = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object {
-                if ($_.InterfaceAlias -notlike 'meow-tun*') { return $false }
+        foreach ($adapter in (Get-TunAdapter)) {
+            foreach ($route in @(Get-NetRoute -InterfaceAlias $adapter.Name -ErrorAction SilentlyContinue)) {
+                $prefix = [string]$route.DestinationPrefix
                 # mihomo 的 0/1 + 128/1 也接受，兼容以后切到全局路由。
-                if ($_.DestinationPrefix -eq '0.0.0.0/1' -or $_.DestinationPrefix -eq '128.0.0.0/1') { return $true }
-                if ($fake) { return ($_.DestinationPrefix -eq $fake) }
-                return ($_.DestinationPrefix -match '/16$')
+                if ($prefix -eq '0.0.0.0/1' -or $prefix -eq '128.0.0.0/1') { return $true }
+                if ($fake) {
+                    if ($prefix -eq $fake) { return $true }
+                } elseif ($prefix -match '/16$') {
+                    return $true
+                }
             }
-        return [bool]$routes
+        }
+        return $false
     } catch {
         return $false
     }
+}
+
+# 端口探针：比「睡够 1.5 秒再看进程」准，也比 Get-NetTCPConnection（新进程里冷启动 0.65 s）
+# 便宜。连不上就是没监听——meow 绑的是 0.0.0.0，127.0.0.1 一定连得到。
+function Test-PortOpen([int]$Port, [int]$TimeoutMs = 200) {
+    if (-not $Port) { return $false }
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        if (-not $task.Wait($TimeoutMs)) { return $false }
+        return [bool]$client.Connected
+    } catch {
+        return $false
+    } finally {
+        try { $client.Close() } catch { }
+    }
+}
+
+# 起来 != 起来了：等它真的在监听（off）或者真的接管了（pc）。以前是固定睡 6×250 ms，
+# pc 形态 40×250 ms——meow 其实 60 ms 就监听了，那 1.5–10 秒全在空等。
+# 每 100 ms 看一次：进程没了立刻失败，端口/路由一出现立刻成功。
+function Wait-MeowReady($Process, [string]$Mode, [int]$MixedPort) {
+    $wantTun = ($Mode -eq 'pc')
+    $limit = if ($wantTun) { 100 } else { 30 }   # pc 10 s（建 Wintun 要几秒）；off 3 s
+    for ($i = 0; $i -lt $limit; $i++) {
+        if (-not (Get-Process -Id $Process.Id -ErrorAction SilentlyContinue)) { return $false }
+        if ($wantTun) {
+            if (Test-TunReady) { return $true }
+            # 3 秒还没见到 TUN 网卡，说明它根本没建起来（没提权 / Wintun 不可用），
+            # 再等满 10 秒只是让用户多等。
+            if ($i -ge 30 -and @(Get-TunAdapter).Count -eq 0) { return $false }
+        } elseif ($MixedPort -le 0) {
+            # mixed-port 0 是「关掉这个监听」的写法，没端口可探：活过 1.5 秒就算起来了，
+            # 和固定睡眠那版一致（否则会把一个正常的 TUN-only 配置判成起不来）。
+            if ($i -ge 15) { return $true }
+        } elseif (Test-PortOpen $MixedPort) {
+            return $true
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
 }
 
 function Start-MeowChild {
@@ -808,26 +879,13 @@ function Start-MeowChild {
     Write-Utf8 $PIDFILE ("{0}`n" -f $proc.Id)
     # 起来了不等于起来了：没提权（TUN 要 Wintun）或网卡被占时 meow 会秒退；更隐蔽的是
     # TUN listener 失败后进程不退出、只回滚 tun.enable，页面和 status 却还会报 tun。
-    # pc 形态等 meow-tun* 上的 0/1 + 128/1 路由真的出现，最多 10 秒；没出现就停掉它，
-    # 让调用方退回 off，别把「没接管」当成「已接管」。
-    $ready = $false
+    # pc 形态等 meow-tun* 上的 0/1 + 128/1 路由真的出现，off 形态等 mixed-port 能连上；
+    # 两者都是一出现就返回，进程没了也立刻失败——不再固定睡满。
     $wantTun = ($mode -eq 'pc')
-    # off 也要看一眼：端口被占（例如旧的 meow 还没退干净）时进程会秒退，
-    # 不能刚 Start 完就报 running。
-    $minTicks = if ($wantTun) { 40 } else { 7 }
-    for ($i = 0; $i -lt $minTicks; $i++) {
-        if (-not (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) { break }
-        if ($wantTun) {
-            if (Test-TunReady) {
-                $ready = $true
-                break
-            }
-        } elseif ($i -ge 6) {
-            $ready = $true
-            break
-        }
-        Start-Sleep -Milliseconds 250
-    }
+    $mixedPort = 0
+    $mixedText = Get-ConfigValue $CONFIG 'mixed-port'
+    if ($mixedText -match '^\d+$') { $mixedPort = [int]$mixedText }
+    $ready = [bool](Wait-MeowReady $proc $mode $mixedPort)
     if (-not $ready) {
         if ($wantTun) {
             Write-Note 'TUN 没建起来（需要管理员权限、Wintun 可用；也可能网卡被占）'
@@ -931,9 +989,12 @@ function Switch-Mode([string]$Label) {
         Set-ModeCache $target
         $null = Stop-Meow
         if (-not (Apply-Settings (Get-Mode))) { return $false }
-        $null = Clear-TunRoutes
-        $null = Restore-DnsState
-        $null = Save-DnsState
+        # 切形态时 state 已经指向新形态了，但旧形态可能刚留下路由/DNS：按目标形态再收一遍
+        # （网卡还在的话 Reset-NetworkState 自己也会认出来）。
+        Reset-NetworkState $target
+        if ($target -eq 'pc') {
+            try { $null = Save-DnsState } catch { Write-Note "备份网卡 DNS 失败：$($_.Exception.Message)" }
+        }
         return [bool](Start-WithFallback)
     } catch {
         # 切形态时任何一步抛异常都不能让服务直接退出：先尽量回到 off，保住
@@ -1045,19 +1106,8 @@ function Invoke-Capability($Name, $Arguments) {
 # 这里不发任何信号：宿主负责终止，pidfile 里的 pid 可能早就被复用了。
 function Stop-Cleanup {
     Remove-Item -LiteralPath $PIDFILE -ErrorAction SilentlyContinue
-    # 清理是收尾动作，任何一条 cmdlet 失败都不该把服务/页面一起带走。
-    try {
-        # 不留半套路由：宁可直连，也别把整机流量导进死网卡。
-        Clear-TunRoutes
-    } catch {
-        Write-Note "清理 TUN 路由失败：$($_.Exception.Message)"
-    }
-    try {
-        # 强杀时 meow 的 DnsGuard 来不及恢复，网卡 DNS 会停在 loopback，整机就没法解析域名了。
-        Restore-DnsState
-    } catch {
-        Write-Note "恢复网卡 DNS 失败：$($_.Exception.Message)"
-    }
+    # 收尾要看「上一次碰没碰过 TUN」：off 形态起停都不该扫路由、枚举网卡 DNS。
+    Reset-NetworkState ''
 }
 
 # 结束孩子进程：只给「我们自己要重启它」的路径用（切代理类型、通道结束）。宿主停止
@@ -1128,12 +1178,13 @@ switch ($Action) {
             exit 1
         }
         # 上一次被强杀留下的路由和 loopback DNS 先清掉，否则新的 tun 起来也接管不了，
-        # 而且残留的 DNS 会让这台机器看起来“彻底断网”。清理是 best-effort：单个网卡/
-        # 路由删不掉时不能把服务带崩。
-        try { $null = Clear-TunRoutes } catch { Write-Note "清理 TUN 路由失败：$($_.Exception.Message)" }
-        try { $null = Restore-DnsState } catch { Write-Note "恢复网卡 DNS 失败：$($_.Exception.Message)" }
-        # 记下启动前真实的 DNS，停止（或崩溃）后用它恢复。必须在 meow 改 DNS 之前。
-        try { $null = Save-DnsState } catch { Write-Note "备份网卡 DNS 失败：$($_.Exception.Message)" }
+        # 而且残留的 DNS 会让这台机器看起来“彻底断网”。off 形态这两样都不会有，
+        # Reset-NetworkState 问一句就返回（省掉 0.9 s 的 CIM 冷启动）。
+        Reset-NetworkState $mode
+        # 只有 pc 形态会让 meow 去改网卡 DNS；off 形态没必要枚举一遍再写备份。
+        if ($mode -eq 'pc') {
+            try { $null = Save-DnsState } catch { Write-Note "备份网卡 DNS 失败：$($_.Exception.Message)" }
+        }
         Remove-Item -LiteralPath (Join-Path $DATA 'switching') -ErrorAction SilentlyContinue
         if (-not (Start-WithFallback)) { exit 1 }
         Start-Watchdog

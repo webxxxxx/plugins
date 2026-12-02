@@ -130,9 +130,12 @@ if ((Get-FakeIpPrefix) -ne '10.99.0.0/24') {
     Fail "fake-ip-prefix: 10.99.0.7/24 没有正规化成 10.99.0.0/24"
 }
 
-# TUN 就绪要认 fake-ip 网段，不是只看进程。用假 Get-NetRoute 模拟真实路由表。
+# TUN 就绪要认 fake-ip 网段，不是只看进程。用假 Get-TunAdapter / Get-NetRoute 模拟真实
+# 路由表：现在只问 meow-tun 网卡自己的路由，不再全表扫一遍再过滤。
+function Get-TunAdapter { return @([pscustomobject]@{ Name = 'meow-tun' }) }
 function Get-NetRoute {
-    param([string]$AddressFamily)
+    param([string]$InterfaceAlias, [string]$AddressFamily)
+    if ($InterfaceAlias -ne 'meow-tun') { return @() }
     return @([pscustomobject]@{
         DestinationPrefix = '198.18.0.0/16'
         InterfaceAlias    = 'meow-tun'
@@ -143,6 +146,7 @@ if (-not (Test-TunReady)) { Fail 'tun-ready: 198.18.0.0/16 路由没被认成 TU
 Write-Text $CONFIG (@('dns:', '  fake-ip-range: 10.99.0.7/24') -join "`n")
 if (Test-TunReady) { Fail 'tun-ready: 非 fake-ip 路由不该被认成 TUN 就绪' }
 Remove-Item Function:\Get-NetRoute -ErrorAction SilentlyContinue
+Remove-Item Function:\Get-TunAdapter -ErrorAction SilentlyContinue
 
 # ---- 缺省 off：刚装好不接管流量，tun 关掉、tproxy 不开 ----
 # 缺省要是 pc（tun），没有订阅、没有可用出口时整机流量会被导进一个转不出去的内核，
@@ -615,6 +619,9 @@ if ($calls -notmatch 'set:eth0=192\.168\.1\.1') { Fail "dns: 没按备份恢复�
 Write-Output 'meow dns guard (windows): ok'
 
 # ---- pidfile：宿主强杀之后 pidfile 会留下，pid 被复用时不能当成 meow；收尾不杀进程 ----
+# 收尾会先问一句「有没有 meow-tun 网卡」。测试机可能真开着 tun，钉成没有，免得跑一遍
+# 测试把用户的路由删了。
+function Get-TunAdapter { return @() }
 $plugin = New-Fixture 'pidfile'
 $self = (Get-Process -Id $PID).Path
 $decoy = Start-Process -FilePath $self -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 60"' -PassThru
@@ -655,5 +662,101 @@ $null = Apply-Settings 'pc'
 function Start-MeowChild { return 4242 }
 if (-not (Start-WithFallback)) { Fail 'fallback-ok: 起来时不该报失败' }
 if ((Get-Mode) -ne 'pc') { Fail 'fallback-ok: 起来了还把代理类型降级了' }
+
+# ---- 启动等待：端口一开就返回，不再固定睡 1.5 秒 ----
+# meow 60 ms 就监听了，旧实现 6×250 ms 全在空等；这里钉住「事件驱动」。
+$listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback), 0
+$listener.Start()
+$openPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+if (-not (Test-PortOpen $openPort 500)) { Fail "wait-ready: 监听中的 :$openPort 没认出来" }
+
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+if (-not (Wait-MeowReady (Get-Process -Id $PID) 'off' $openPort)) { Fail 'wait-ready: 端口开着还说没起来' }
+if ($clock.ElapsedMilliseconds -gt 800) { Fail "wait-ready: 端口已开还等了 $($clock.ElapsedMilliseconds) ms" }
+
+$listener.Stop()
+if (Test-PortOpen $openPort 200) { Fail 'wait-ready: 端口关掉了还当成开着' }
+
+# 进程没了：立刻失败，不等满超时。
+$dead = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile -Command "exit 0"' -PassThru
+$dead.WaitForExit()
+$clock.Restart()
+if (Wait-MeowReady $dead 'off' $openPort) { Fail 'wait-ready: 进程没了还报起来' }
+if ($clock.ElapsedMilliseconds -gt 800) { Fail "wait-ready: 进程没了还磨了 $($clock.ElapsedMilliseconds) ms" }
+
+# pc 形态：TUN 路由一出现就返回。
+function Test-TunReady { return $true }
+if (-not (Wait-MeowReady (Get-Process -Id $PID) 'pc' 0)) { Fail 'wait-ready: pc 形态 TUN 就绪后没返回' }
+
+# pc 形态建不起网卡（没提权 / 没 Wintun）：3 秒就放弃，不再等满 10 秒。
+function Test-TunReady { return $false }
+function Get-TunAdapter { return @() }
+$clock.Restart()
+if (Wait-MeowReady (Get-Process -Id $PID) 'pc' 0) { Fail 'wait-ready: 没有 TUN 网卡还报就绪' }
+if ($clock.ElapsedMilliseconds -gt 5000) { Fail "wait-ready: TUN 没建起来还等满 $($clock.ElapsedMilliseconds) ms" }
+
+Write-Output 'meow startup wait (windows): ok'
+
+# ---- 清路由只看 meow-tun 网卡：别人的路由一个字不动 ----
+$script:ROUTE_QUERIES = New-Object System.Collections.Generic.List[string]
+$script:ROUTE_REMOVED = New-Object System.Collections.Generic.List[string]
+function Get-TunAdapter { return @([pscustomobject]@{ Name = 'meow-tun' }, [pscustomobject]@{ Name = 'meow-tun-2' }) }
+function Get-NetRoute {
+    [CmdletBinding()] param([string]$InterfaceAlias, [string]$AddressFamily)
+    $script:ROUTE_QUERIES.Add([string]$InterfaceAlias)
+    return @([pscustomobject]@{ DestinationPrefix = '198.18.0.0/16'; InterfaceAlias = $InterfaceAlias })
+}
+function Remove-NetRoute {
+    [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, [switch]$Confirm)
+    process { if ($InputObject) { $script:ROUTE_REMOVED.Add([string]$InputObject.InterfaceAlias) } }
+}
+Clear-TunRoutes
+if (($script:ROUTE_QUERIES -join ',') -ne 'meow-tun,meow-tun-2') {
+    Fail "clear-routes: 没按网卡查（$($script:ROUTE_QUERIES -join ',')）"
+}
+if (($script:ROUTE_REMOVED -join ',') -ne 'meow-tun,meow-tun-2') {
+    Fail "clear-routes: 没删掉 tun 网卡上的路由（$($script:ROUTE_REMOVED -join ',')）"
+}
+
+Write-Output 'meow tun routes (windows): ok'
+
+# ---- 起停收尾只看「碰没碰过 TUN」：off 形态不再扫路由 / 枚举网卡 DNS ----
+$script:NET_CALLS = New-Object System.Collections.Generic.List[string]
+function Clear-TunRoutes { $script:NET_CALLS.Add('routes') }
+function Restore-DnsState { $script:NET_CALLS.Add('dns') }
+function Get-TunAdapter { return @() }
+$plugin = New-Fixture 'net-state'
+
+Set-ModeCache 'off'
+$script:NET_CALLS.Clear()
+Reset-NetworkState 'off'
+if ($script:NET_CALLS.Count -ne 0) {
+    Fail "net-state: off 形态不该扫路由/DNS（$($script:NET_CALLS -join ',')）"
+}
+
+Set-ModeCache 'pc'
+$script:NET_CALLS.Clear()
+Reset-NetworkState 'off'
+if (($script:NET_CALLS -join ',') -ne 'routes,dns') {
+    Fail "net-state: 上一次是 pc 时要清（$($script:NET_CALLS -join ',')）"
+}
+
+Set-ModeCache 'off'
+function Get-TunAdapter { return @([pscustomobject]@{ Name = 'meow-tun' }) }
+$script:NET_CALLS.Clear()
+Reset-NetworkState 'off'
+if (($script:NET_CALLS -join ',') -ne 'routes,dns') {
+    Fail "net-state: 网卡还在时要清（$($script:NET_CALLS -join ',')）"
+}
+
+Set-ModeCache 'off'
+function Get-TunAdapter { return @() }
+$script:NET_CALLS.Clear()
+Reset-NetworkState 'pc'
+if (($script:NET_CALLS -join ',') -ne 'routes,dns') {
+    Fail "net-state: 要切 pc 时要清（$($script:NET_CALLS -join ',')）"
+}
+
+Write-Output 'meow network cleanup gate (windows): ok'
 
 Remove-Item -Recurse -Force $Work
