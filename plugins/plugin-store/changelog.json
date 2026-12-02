@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-02T21:47:20Z",
+  "generated_at": "2026-12-02T22:02:54Z",
   "releases": [
+    {
+      "version": "0.1.63",
+      "released": "2026-12-02T22:02:44Z",
+      "notes": "- feat(plugin-store): 去掉列表下的说明行，列表铺到窗口底部 (#43)"
+    },
     {
       "version": "0.1.62",
       "released": "2026-12-02T21:47:11Z",
@@ -22,11 +27,6 @@
       "version": "0.1.59",
       "released": "2026-12-01T16:18:13Z",
       "notes": "- feat(plugin-store): 详情与 svcd 对齐（页脚动作、体积、更新日志），changelog 调用带预算与缓存 (#449)"
-    },
-    {
-      "version": "0.1.58",
-      "released": "2026-12-01T15:52:57Z",
-      "notes": "- fix(release): qiniu 镜像取本次发布刚生成的目录与更新日志 (#448)\n- refactor(catalog): 每个插件一份 changelog.json，Qiniu 放 changelog/ 前缀 (#448)"
     }
   ]
 }
