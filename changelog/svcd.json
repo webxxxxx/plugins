@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-02T22:23:52Z",
+  "generated_at": "2026-12-02T22:30:51Z",
   "releases": [
+    {
+      "version": "0.1.87",
+      "released": "2026-12-02T22:30:20Z",
+      "notes": "- feat(console): 检查更新弹框显示 svcd 更新日志\n- merge #479: 检查更新弹框显示 svcd 更新日志"
+    },
     {
       "version": "0.1.86",
       "released": "2026-12-02T22:05:06Z",
@@ -97,11 +102,6 @@
       "version": "0.1.58",
       "released": "2026-12-01T06:21:08Z",
       "notes": "**Full Changelog**: https://github.com/webxxxxx/plugin-manager/compare/v0.1.57...v0.1.58"
-    },
-    {
-      "version": "0.1.57",
-      "released": "2026-12-01T06:06:42Z",
-      "notes": "- fix(console): 窄屏页头的退出与更多靠右，不再换行靠左（#434）\n- merge #434: 窄屏页头操作区靠右"
     }
   ]
 }
