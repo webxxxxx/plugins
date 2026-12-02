@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-02T20:35:56Z",
+  "generated_at": "2026-12-02T21:47:20Z",
   "releases": [
+    {
+      "version": "0.1.62",
+      "released": "2026-12-02T21:47:11Z",
+      "notes": "- feat(plugin-store): 列表铺满窗口，包少时不再浮在大片空背景上 (#42)"
+    },
     {
       "version": "0.1.61",
       "released": "2026-12-02T20:35:50Z",
@@ -22,11 +27,6 @@
       "version": "0.1.58",
       "released": "2026-12-01T15:52:57Z",
       "notes": "- fix(release): qiniu 镜像取本次发布刚生成的目录与更新日志 (#448)\n- refactor(catalog): 每个插件一份 changelog.json，Qiniu 放 changelog/ 前缀 (#448)"
-    },
-    {
-      "version": "0.1.57",
-      "released": "2026-12-01T15:30:20Z",
-      "notes": "- feat(catalog): 生成 docs/changelog.json，随目录分发到 GitHub/Gitee/Qiniu (#448)\n- feat(plugin-store): 新增 changelog 能力，从目录产物读更新日志 (#448)"
     }
   ]
 }
