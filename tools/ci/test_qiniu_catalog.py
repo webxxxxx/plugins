@@ -162,6 +162,21 @@ class QiniuCatalogMerge(unittest.TestCase):
         existing = ["changelog/demo.json", "changelog/gone.json", "icons/demo.svg"]
         self.assertEqual(mirror.stale_changelog_keys(existing, uploads), ["changelog/gone.json"])
 
+    def test_the_svcd_changelog_lands_next_to_the_plugin_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "svcd.json"
+            path.write_text('{"schema": 1}', encoding="utf-8")
+            uploads = mirror.collect_core_changelog(path)
+        self.assertEqual([upload["key"] for upload in uploads], ["changelog/svcd.json"])
+        self.assertEqual(uploads[0]["version"], "")
+        # A plugin changelog with the same id must not make svcd's key stale.
+        self.assertEqual(
+            mirror.stale_changelog_keys(["changelog/demo.json", "changelog/svcd.json"], uploads),
+            ["changelog/demo.json"],
+        )
+        self.assertEqual(mirror.collect_core_changelog(None), [])
+        self.assertEqual(mirror.collect_core_changelog(Path(directory) / "missing"), [])
+
     def test_an_unreadable_catalog_is_empty_not_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plugins.json"

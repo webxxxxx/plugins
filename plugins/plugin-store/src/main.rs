@@ -81,6 +81,19 @@ const CHANGELOG_TEMPLATES: &[&str] = &[
     "https://github.com/webxxxxx/plugins/raw/refs/heads/main/plugins/{id}/changelog.json",
 ];
 
+/// svcd's own notes are the same artifact shape, served from `changelog/svcd.json`
+/// beside the plugin files: the path is identical on GitHub, Gitee and the
+/// Qiniu bucket, so the check-update dialog reads it through one chain.
+const CORE_CHANGELOG_TEMPLATES: &[&str] = &[
+    "https://raw.githubusercontent.com/webxxxxx/plugins/main/changelog/svcd.json",
+    "https://raw.githack.com/webxxxxx/plugins/main/changelog/svcd.json",
+    "https://cdn.statically.io/gh/webxxxxx/plugins/main/changelog/svcd.json",
+    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/changelog/svcd.json",
+    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/changelog/svcd.json",
+    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/changelog/svcd.json",
+    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/changelog/svcd.json",
+];
+
 /// The plugin id lands in a URL path, so it gets the same shape the host gives
 /// a plugin id: no slashes, no dots, nothing that could point at another file.
 fn valid_plugin_id(id: &str) -> bool {
@@ -176,22 +189,40 @@ fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
 }
 
 /// The same priority-then-fallback order as the catalog, for `changelog.json`.
-fn changelog_sources(settings: &settings::Settings, id: &str) -> Vec<String> {
+fn changelog_sources(settings: &settings::Settings, id: &str, core: bool) -> Vec<String> {
     let github = || {
-        CHANGELOG_TEMPLATES
-            .iter()
-            .map(|template| template.replace("{id}", id))
-            .collect::<Vec<_>>()
+        if core {
+            CORE_CHANGELOG_TEMPLATES
+                .iter()
+                .map(|url| (*url).to_string())
+                .collect::<Vec<_>>()
+        } else {
+            CHANGELOG_TEMPLATES
+                .iter()
+                .map(|template| template.replace("{id}", id))
+                .collect::<Vec<_>>()
+        }
     };
     let gitee = || {
         let base = settings.gitee_base.trim_end_matches('/');
-        vec![format!("{base}/raw/main/plugins/{id}/changelog.json")]
+        if core {
+            vec![format!("{base}/raw/main/changelog/svcd.json")]
+        } else {
+            vec![format!("{base}/raw/main/plugins/{id}/changelog.json")]
+        }
     };
     let qiniu = || {
         settings
             .qiniu_base
             .as_ref()
-            .map(|base| vec![format!("{}/changelog/{id}.json", base.trim_end_matches('/'))])
+            .map(|base| {
+                let base = base.trim_end_matches('/');
+                if core {
+                    vec![format!("{base}/changelog/svcd.json")]
+                } else {
+                    vec![format!("{base}/changelog/{id}.json")]
+                }
+            })
             .unwrap_or_default()
     };
     let mut urls = match settings.catalog_source {
@@ -552,24 +583,37 @@ impl PluginStore {
     /// carries. Nothing here talks to the GitHub API: the same bytes reach a
     /// network where github.com is blocked (#448).
     fn changelog(&self, arguments: &Value) -> ToolOutcome {
-        let name = match required(arguments, "name") {
-            Ok(name) => name,
+        let core = match changelog_kind(arguments) {
+            Ok(core) => core,
             Err(error) => return ToolOutcome::error(error),
+        };
+        let name = if core {
+            "svcd"
+        } else {
+            match required(arguments, "name") {
+                Ok(name) => name,
+                Err(error) => return ToolOutcome::error(error),
+            }
         };
         if !valid_plugin_id(name) {
             return ToolOutcome::error(format!("插件 id 不合法：{name}"));
         }
+        let kind = if core { "core" } else { "plugin" };
         let limit = arguments
             .get("limit")
             .and_then(Value::as_u64)
             .unwrap_or(20)
             .clamp(1, 50) as usize;
-        let cache_path = changelog_cache_path(&self.data_dir, name);
+        // `_core` cannot collide with a plugin id: a valid id starts with a
+        // lowercase letter or a digit.
+        let cache_key = if core { "_core" } else { name };
+        let cache_path = changelog_cache_path(&self.data_dir, cache_key);
         let cached = read_changelog_cache(&cache_path);
         if let Some((fetched_at, document)) = cached.as_ref() {
             if changelog_is_fresh(*fetched_at) {
                 return ToolOutcome::text(
                     json!({
+                        "kind": kind,
                         "name": name,
                         "url": "",
                         "cached": true,
@@ -579,7 +623,7 @@ impl PluginStore {
                 );
             }
         }
-        let urls = changelog_sources(&self.settings, name);
+        let urls = changelog_sources(&self.settings, name, core);
         let references: Vec<&str> = urls.iter().map(String::as_str).collect();
         let fetched = net::fetch_text_budgeted(
             &references,
@@ -593,6 +637,7 @@ impl PluginStore {
                 log_warn!("这个插件没有更新日志（{url}）");
                 return ToolOutcome::text(
                     json!({
+                        "kind": kind,
                         "name": name,
                         "url": url,
                         "missing": true,
@@ -606,6 +651,7 @@ impl PluginStore {
                 return match cached {
                     Some((_, document)) => ToolOutcome::text(
                         json!({
+                            "kind": kind,
                             "name": name,
                             "url": "",
                             "cached": true,
@@ -631,6 +677,7 @@ impl PluginStore {
         let releases = changelog_releases(&document, limit);
         ToolOutcome::text(
             json!({
+                "kind": kind,
                 "name": name,
                 "url": url,
                 "cached": false,
@@ -980,6 +1027,20 @@ fn resource_kind(arguments: &Value) -> Result<&str, String> {
         Some(Value::String(kind)) => Err(format!("kind 只能是 plugin 或 core，收到 {kind}")),
         Some(_) => Err("kind 只能是 plugin 或 core".into()),
         None => Err("缺少参数 kind（plugin 或 core）".into()),
+    }
+}
+
+/// `changelog.kind`: absent means a plugin; `core` asks for svcd's own notes.
+///
+/// The two documents share one shape, but not one path: a plugin is addressed
+/// by id (`plugins/<id>/changelog.json`) and svcd by name (`changelog/svcd.json`).
+fn changelog_kind(arguments: &Value) -> Result<bool, String> {
+    match arguments.get("kind") {
+        None => Ok(false),
+        Some(Value::String(kind)) if kind == "plugin" => Ok(false),
+        Some(Value::String(kind)) if kind == "core" => Ok(true),
+        Some(Value::String(kind)) => Err(format!("kind 只能是 plugin 或 core，收到 {kind}")),
+        Some(_) => Err("kind 只能是 plugin 或 core".into()),
     }
 }
 
@@ -1932,7 +1993,7 @@ mod tests {
 
     #[test]
     fn the_changelog_follows_the_configured_catalog_source() {
-        let github = changelog_sources(&settings::Settings::default(), "demo");
+        let github = changelog_sources(&settings::Settings::default(), "demo", false);
         assert_eq!(
             github[0],
             "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/demo/changelog.json"
@@ -1948,6 +2009,7 @@ mod tests {
                 ..settings::Settings::default()
             },
             "demo",
+            false,
         );
         assert_eq!(
             gitee[0],
@@ -1961,8 +2023,44 @@ mod tests {
                 ..settings::Settings::default()
             },
             "demo",
+            false,
         );
         assert_eq!(qiniu[0], "https://dl.example.com/changelog/demo.json");
+        assert!(qiniu.iter().all(|url| !url.contains("/changelog/svcd.json")));
+    }
+
+    #[test]
+    fn the_core_changelog_reads_the_same_mirror_prefix() {
+        let github = changelog_sources(&settings::Settings::default(), "svcd", true);
+        assert_eq!(
+            github[0],
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/changelog/svcd.json"
+        );
+        assert!(github.iter().all(|url| url.ends_with("/changelog/svcd.json")));
+        assert!(github
+            .iter()
+            .any(|url| url == "https://gitee.com/webxxxxx/plugins/raw/main/changelog/svcd.json"));
+
+        let qiniu = changelog_sources(
+            &settings::Settings {
+                catalog_source: settings::CatalogSource::Qiniu,
+                qiniu_base: Some("https://dl.example.com".into()),
+                ..settings::Settings::default()
+            },
+            "svcd",
+            true,
+        );
+        assert_eq!(qiniu[0], "https://dl.example.com/changelog/svcd.json");
+        assert!(qiniu.iter().all(|url| url.contains("/changelog/svcd.json")));
+    }
+
+    #[test]
+    fn the_changelog_kind_defaults_to_plugin_and_rejects_unknown_values() {
+        assert!(!changelog_kind(&json!({"name": "demo"})).expect("absent kind is a plugin"));
+        assert!(!changelog_kind(&json!({"kind": "plugin", "name": "demo"})).expect("plugin"));
+        assert!(changelog_kind(&json!({"kind": "core"})).expect("core"));
+        assert!(changelog_kind(&json!({"kind": "Core"})).is_err());
+        assert!(changelog_kind(&json!({"kind": 1})).is_err());
     }
 
     #[test]

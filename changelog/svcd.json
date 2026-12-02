@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "id": "svcd",
+  "generated_at": "2026-12-02T22:09:36Z",
+  "releases": [
+    {
+      "version": "0.1.86",
+      "released": "2026-12-02T22:05:06Z",
+      "notes": "- fix(mcp): /mcp follows the bind-derived admission rule (#463)\n- fix(auth): local authority is not split by control endpoint (#464)\n- fix(console): 插件根新增行置底、配置弹框去掉三段说明，关窗行为 tip 去数字 (#467)\n- merge: 设置页收尾 (#467)\n- fix(config): 校验失败给人话：第几行、哪个字段、违背哪条规则 (#468)\n- merge: 配置校验失败给人话 (#468)\n- fix(console): 插件根输入框文字与上面的路径文字对齐 (#469)\n- merge: 插件根输入文字对齐 (#469)\n- feat(config): 校验提示用 schema 标签，原文弹框去掉说明、保存统一提示重启 (#470)\n- merge: 配置校验用 schema 标签 (#470)\n- fix(console): 配置分组标题与卡片共用一块底板 (#471)\n- merge: 配置分组底板 (#471)\n- fix(console): 配置分组底板换成 #f1f5fa，边框 #e3e9f3 (#472)\n- merge: 配置分组底板配色 (#472)\n- fix(console): 详情里的链接统一成顶部那种浅蓝 (#473)\n- merge: 详情链接统一 (#473)\n- fix(console): 组件按钮的 hover 不再被全局 button:hover 盖掉 (#474)\n- merge: 组件 hover 特异性 (#474)\n- refactor(console): 弹框共用外壳，删掉没有引用的样式 (#475)\n- merge: 控制台清理 (#475)\n- fix(console): 顶栏一行放下三位计数，桌面版铺满窗口 (#476)\n- merge: 顶栏一行放下三位计数，桌面版铺满窗口 (#476)\n- fix(daemon): 升级前在跑的插件，升级完自己跑起来 (#477)\n- test(http): 行内删除按钮带上图标后，ui 测试的断言跟上\n- merge: 升级前在跑的插件，升级完自己跑起来 (#477)"
+    },
+    {
+      "version": "0.1.77",
+      "released": "2026-12-02T09:49:44Z",
+      "notes": "- feat(#462): 插件用 minSvcd 声明宿主最低版本\n- merge #462: 插件声明宿主最低版本 minSvcd"
+    },
+    {
+      "version": "0.1.76",
+      "released": "2026-12-02T08:00:28Z",
+      "notes": "- feat(#449): 托盘菜单多一级项、能力调用投递与单选组\n- merge #449: 托盘菜单多一级项、能力调用投递与单选组\n- feat(#450): 托盘选中态可由插件上报（tray.state 轮询）\n- merge #450: 托盘选中态可由插件上报（tray.state 轮询）\n- feat(#451): 托盘 default 缺省时双击打开插件主界面\n- merge #451: 托盘 default 缺省时双击打开插件主界面\n- feat(#452): 插件 UI 启动时补建托盘；退出收起图标并关窗\n- merge #452: 插件 UI 启动时补建托盘；退出收起图标并关窗\n- feat(#453): 插件页可通知宿主立刻刷新托盘\n- merge #453: 插件页可通知宿主立刻刷新托盘\n- fix(#454): 托盘退出失败也收起；托盘动作后按需退出客户端\n- merge #454: 托盘退出失败也收起；托盘动作后按需退出客户端\n- feat(#455): 控制通道 User 端点对本地普通用户开放\n- merge #455: 控制通道 User 端点对本地普通用户开放\n- fix(#456): 卸载后清理残留进程并按临时副本删除自身\n- merge #456: 卸载后清理残留进程并按临时副本删除自身\n- feat(#457): 普通用户可启停 svcd；安装时重启旧进程\n- merge #457: 普通用户可启停 svcd；安装时重启旧进程\n- feat(#458): Linux polkit 允许本地活动会话启停 svcd\n- merge #458: Linux polkit 允许本地活动会话启停 svcd\n- fix(#459): 卸载前缀边界、user-mode 清理、托盘动作在途与重装重建\n- refactor(#459): 共享投递规则、Checked、请求/状态读取与 URL 判断收口\n- merge #459: code-review 收口（卸载前缀/托盘 busy/Checked/共享投递规则）\n- fix(#460): 控制端点 ACL 由安装模式决定\n- merge #460: 控制端点 ACL 由安装模式决定\n- fix(#461): 启动时只建对应快捷方式的托盘\n- merge #461: 启动时只建对应快捷方式的托盘"
+    },
+    {
+      "version": "0.1.75",
+      "released": "2026-12-01T17:44:52Z",
+      "notes": "- fix(console): 更新日志失败只显示一句话并带重试，原始错误进控制台 (#447)"
+    },
+    {
+      "version": "0.1.74",
+      "released": "2026-12-01T17:33:42Z",
+      "notes": "- fix(console): 商店调用 5 秒超时，超时提示稍后再试 (#447)"
+    },
+    {
+      "version": "0.1.73",
+      "released": "2026-12-01T17:30:55Z",
+      "notes": "- fix(console): closeDetail 递归导致详情关不掉 (#447)"
+    },
+    {
+      "version": "0.1.72",
+      "released": "2026-12-01T16:14:24Z",
+      "notes": "- fix(console): 详情单实例、等目录有界、商店调用带超时并先拉起商店 (#447)"
+    },
+    {
+      "version": "0.1.71",
+      "released": "2026-12-01T15:51:36Z",
+      "notes": "- feat(console): 可安装行的图标与名称也打开详情 (#447)"
+    },
+    {
+      "version": "0.1.70",
+      "released": "2026-12-01T15:11:06Z",
+      "notes": "- fix(console): 详情去掉已安装明细行与打开/配置按钮，只在可升级时给升级按钮 (#447)"
+    },
+    {
+      "version": "0.1.69",
+      "released": "2026-12-01T15:03:08Z",
+      "notes": "- fix(console): 打开已安装详情前等目录加载完，避免退回纯链接 (#447)\n- fix(console): 详情查目录用全量索引，已安装的插件也能拿到 README (#447)"
+    },
+    {
+      "version": "0.1.67",
+      "released": "2026-12-01T14:58:49Z",
+      "notes": "- feat(console): 版本号可点，统一详情按 manifest 出事实、按商店能力出说明与日志 (#447)\n- merge #447: 版本号可点 + 统一详情"
+    },
+    {
+      "version": "0.1.66",
+      "released": "2026-12-01T14:18:47Z",
+      "notes": "- fix(console): 插件令牌 401 自己换新令牌重试，不再当成会话过期 (#446)\n- merge #446: 插件令牌 401 自愈，不再跳登录"
+    },
+    {
+      "version": "0.1.64",
+      "released": "2026-12-01T13:58:36Z",
+      "notes": "- docs(readme): 控制台截图换成新版界面\n- feat(console): 下拉框自绘箭头、关窗动作去序号、未设置占位对齐 (#445)\n- merge #445: 下拉框三处打磨"
+    },
+    {
+      "version": "0.1.63",
+      "released": "2026-12-01T13:33:24Z",
+      "notes": "- docs(mcp): list the 23 svcd.* management tools with method, tier and arguments (#442)\n- fix(console): 插件根编辑区改成图标行卡，详情弹层只留一个滚动区 (#443, #444)\n- feat(console): 可安装详情按商店详情布局，图标头 + 胶囊信息 (#444)"
+    },
+    {
+      "version": "0.1.62",
+      "released": "2026-12-01T13:14:41Z",
+      "notes": "- fix(console): 主列表回到 1120 宽度，自启开关类名避开配置表单的 .switch (#441)"
+    },
+    {
+      "version": "0.1.61",
+      "released": "2026-12-01T12:39:42Z",
+      "notes": "- feat(console): 主列表按设计稿重做，可用改名可安装，可安装列表不显示插件 id (#441)\n- merge #441: 控制台主列表按设计稿重做"
+    },
+    {
+      "version": "0.1.60",
+      "released": "2026-12-01T10:31:36Z",
+      "notes": "- refactor(selfinstall): 二进制替换搬进 upgrade/swap.rs (#440)\n- fix(selfinstall): 把运行中的镜像挪到空闲槽位，第二次自升级不再撞 os error 5 (#440)\n- merge #440: 自升级第二次不再被上一版挪开的 .old 镜像挡住"
+    },
+    {
+      "version": "0.1.59",
+      "released": "2026-12-01T08:31:04Z",
+      "notes": "- fix(desktop): .desktop 的 Icon= 不再尾随字面 \\n（#436）\n- merge #436: .desktop 的 Icon= 不再尾随字面 \\n\n- feat(desktop): Linux 每个插件窗口独立 WM_CLASS，.desktop 写 StartupWMClass（#437）\n- merge #437: Linux 每插件窗口独立 WM_CLASS 与 StartupWMClass\n- fix(desktop): SVG 文字在缺 Windows 字体的宿主上不再被丢弃（#438）\n- fix(supervise): 插件子进程 cwd 固定为插件根，避免继承已删除目录（#439）\n- merge #438: SVG 文字按宿主字体回退\n- merge #439: 插件子进程 cwd 固定为插件根"
+    },
+    {
+      "version": "0.1.58",
+      "released": "2026-12-01T06:21:08Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugin-manager/compare/v0.1.57...v0.1.58"
+    },
+    {
+      "version": "0.1.57",
+      "released": "2026-12-01T06:06:42Z",
+      "notes": "- fix(console): 窄屏页头的退出与更多靠右，不再换行靠左（#434）\n- merge #434: 窄屏页头操作区靠右"
+    }
+  ]
+}

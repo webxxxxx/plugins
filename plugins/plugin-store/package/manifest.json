@@ -87,14 +87,14 @@
     },
     {
       "name": "changelog",
-      "desc": "取一个插件的更新日志（读目录随附的 docs/changelog.json：GitHub/Gitee/Qiniu 按 catalog_source 择优回退，不访问 GitHub API）",
+      "desc": "取更新日志：kind=plugin（缺省）按插件 id 读 plugins/<id>/changelog.json；kind=core 读 svcd 自己的 changelog/svcd.json。两者都按 catalog_source 在 GitHub/Gitee/Qiniu 间择优回退，不访问 GitHub API",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "kind": { "type": "string", "enum": ["plugin", "core"], "default": "plugin" },
           "name": { "type": "string" },
           "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
         },
-        "required": ["name"],
         "additionalProperties": false
       }
     },
