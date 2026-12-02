@@ -51,7 +51,19 @@
     font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 56px; }
+  /* The page is the window: one column that fills the viewport, so a short list
+     is a short panel stretched to the bottom instead of a card floating over a
+     large empty background. The list takes the room the header and toolbar
+     leave, and the pager stays on the panel's bottom edge. */
+  main {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 32px 20px 56px;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+  main > header, main > .toolbar, main > footer { flex: 0 0 auto; }
   header { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: space-between; margin-bottom: 14px; }
   .brand { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
   .brand-icon { width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto; box-shadow: 0 8px 18px -10px rgba(47, 111, 237, .7); }
@@ -155,7 +167,11 @@
   }
   @media (prefers-reduced-motion: reduce) { #notice { animation: none; } }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
-  .table-wrap { overflow-x: auto; }
+  /* The list shell takes the leftover height; the table keeps its rows at the
+     top and the pager sits on the panel's bottom edge, so a four-row catalog
+     reads as one full panel instead of a card with dead space under it. */
+  main > .panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  .table-wrap { flex: 1 1 auto; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; min-width: 720px; }
   th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
   th { color: var(--muted); font-weight: 600; font-size: 11.5px; letter-spacing: .05em; background: color-mix(in srgb, var(--bg) 55%, var(--panel)); text-transform: uppercase; }
@@ -175,7 +191,7 @@
   .cell-action .action-button { width: 76px; }
   .empty { padding: 42px 20px; text-align: center; color: var(--muted); }
   .empty strong { display: block; color: var(--ink); margin-bottom: 6px; }
-  .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .pager { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .pager .info { color: var(--muted); font-size: 13px; }
   .pager .buttons { display: flex; gap: 8px; align-items: center; }
   /* The job card sits in the same centered modal layer as the other dialogs:

@@ -173,6 +173,11 @@ jobs:
       - name: plugin-store 顶部布局
         run: node plugins/plugin-store/tests/header-layout.mjs
 
+      # 页面是一列铺满窗口：列表占掉页头和工具栏剩下的高度，分页条贴在面板
+      # 底边，包少的时候不再是「一张卡浮在大片空背景上」。
+      - name: plugin-store 列表铺满窗口
+        run: node plugins/plugin-store/tests/list-fills-window.mjs
+
       # 已安装/未安装筛选在页面里过滤；全量读取后自行分页，不能让页码和
       # 「共 N 个」跟着当前页撒谎。
       - name: plugin-store 安装状态筛选
