@@ -47,6 +47,18 @@ check(
   'the header row hides itself when a plugin has no links',
   page.includes('.detail-head-links:empty { display: none; }'),
 );
+check(
+  'every detail link shares one colour and one hover state',
+  page.includes(
+    '.detail-card a, .detail-card a:visited { color: var(--accent); text-decoration: none; }',
+  ) &&
+    page.includes('.detail-card a:hover {') &&
+    page.includes('text-decoration: underline;'),
+);
+check(
+  'a bare anchor in the facts pills no longer keeps the browser default',
+  !page.includes('.detail-fact a {'),
+);
 
 if (failures > 0) {
   console.log(failures + ' check(s) failed');

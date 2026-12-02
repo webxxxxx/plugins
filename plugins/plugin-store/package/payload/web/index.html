@@ -301,6 +301,10 @@
   .detail-body p code, .detail-body li code { background: var(--bg); border-radius: 4px; padding: 1px 4px; }
   .detail-body blockquote { margin: 10px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
   .detail-body a { color: var(--accent); }
+  /* One link colour in the detail, the same the console uses (#473): accent,
+     no underline until hover; header, facts pills and README agree. */
+  .detail-card a, .detail-card a:visited { color: var(--accent); text-decoration: none; }
+  .detail-card a:hover { color: color-mix(in srgb, var(--accent) 84%, #000); text-decoration: underline; }
   .detail-body img.markdown-image { max-width: 100%; height: auto; border-radius: 8px; }
   .detail-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   /* README is lazy (#431): opening a detail renders catalog data only, and
