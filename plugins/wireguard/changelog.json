@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "wireguard",
-  "generated_at": "2026-12-02T22:09:11Z",
+  "generated_at": "2026-12-02T22:23:22Z",
   "releases": [
     {
       "version": "1.2.15",
