@@ -523,15 +523,17 @@ jobs:
           set -euo pipefail
           git fetch origin main --depth=1
           git checkout -B main origin/main
-          python3 .github/scripts/update_plugin_list.py docs/plugins.md
+          python3 .github/scripts/update_plugin_list.py docs/plugins.md \
+            --core-repo webxxxxx/plugin-manager
           # The JSON carries the fields the store renders (display name,
           # summary, author, detail URL, icon); the Markdown table stays the
           # human/back-compat view. Icons are content-addressed, so a rewrite is
           # a no-op unless the bytes changed.
           git add docs/plugins.md docs/plugins.json plugins/*/changelog.json
+          git add changelog/svcd.json
           if [ -d docs/icons ]; then git add docs/icons; fi
           if git diff --cached --quiet; then
-            echo "docs/plugins.md, docs/plugins.json and plugins/*/changelog.json are up to date"
+            echo "docs/plugins.md, docs/plugins.json, plugins/*/changelog.json and changelog/svcd.json are up to date"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -632,6 +634,9 @@ jobs:
           git fetch origin main --depth=1
           git checkout FETCH_HEAD -- docs/plugins.json
           git checkout FETCH_HEAD -- ':(glob)plugins/*/changelog.json'
+          # svcd's own changelog is written by the same publish step; an older
+          # main simply has no such file yet, and the sync skips it.
+          git checkout FETCH_HEAD -- changelog/svcd.json 2>/dev/null || true
           ls -l docs/plugins.json plugins/*/changelog.json
       - uses: actions/download-artifact@v5
         with:
@@ -726,4 +731,4 @@ jobs:
           fi
           "$RUNNER_TEMP/qiniu/bin/python" .github/scripts/sync_qiniu.py \
             --dir dist --tag "$tag" --catalog docs/plugins.json --icons docs/icons \
-            --changelog-dir plugins
+            --changelog-dir plugins --core-changelog changelog/svcd.json

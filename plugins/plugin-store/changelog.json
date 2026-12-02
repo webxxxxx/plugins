@@ -1,13 +1,8 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-02T22:18:55Z",
+  "generated_at": "2026-12-02T22:09:11Z",
   "releases": [
-    {
-      "version": "0.1.64",
-      "released": "2026-12-02T22:18:50Z",
-      "notes": "- feat(plugin-store): 桌面窗口里页面铺满窗口，去掉浮在大片背景上的卡片 (#45)"
-    },
     {
       "version": "0.1.63",
       "released": "2026-12-02T22:02:44Z",
@@ -21,12 +16,17 @@
     {
       "version": "0.1.61",
       "released": "2026-12-02T20:35:50Z",
-      "notes": "- fix(plugin-store): 更新日志失败只给一句话，并带重试 (#449)\n- test(plugin-store): 锁定更新日志失败只说一句话 (#449)\n- fix: webbind readme\n- docs(skill): make svcd-plugin an executable AI playbook\n- feat(meow): 托盘菜单 off/tun/tproxy 单选组 + 退出\n- feat(docker): rust-cross 打包镜像可以发布到 registry（GHCR）\n- fix(plugin-store): 折叠开关的监听挪到启动处，notice/variants 测试不再炸\n- feat(meow): tray_state 能力，托盘单选态跟随当前模式\n- fix(ci): docker-image 的 Dockerfile 路径按工作区写全\n- docs(docker): rust-cross 镜像单独一份 README（docker run 怎么用）\n- docs: document the new tray menu model\n- feat(meow): declare minSvcd 0.1.77 for the tray-items manifest\n- docs: document minSvcd in the plugin manifest\n- fix(plugin-store): 详情页链接统一成一种颜色 (#473)"
+      "notes": "- fix(plugin-store): 详情页链接统一成一种颜色 (#473)\n- fix(plugin-store): 折叠开关的监听挪到启动处，notice/variants 测试不再炸\n- test(plugin-store): 锁定更新日志失败只说一句话 (#449)\n- fix(plugin-store): 更新日志失败只给一句话，并带重试 (#449)"
     },
     {
       "version": "0.1.60",
       "released": "2026-12-01T17:51:00Z",
       "notes": "- fix(plugin-store): 更新日志 404 立即收手、请求预算收紧、结果按插件缓存 (#448)"
+    },
+    {
+      "version": "0.1.59",
+      "released": "2026-12-01T16:18:13Z",
+      "notes": "- feat(plugin-store): 详情与 svcd 对齐（页脚动作、体积、更新日志），changelog 调用带预算与缓存 (#449)"
     }
   ]
 }

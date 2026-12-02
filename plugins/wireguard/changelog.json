@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "id": "wireguard",
-  "generated_at": "2026-12-02T22:18:55Z",
+  "generated_at": "2026-12-02T22:09:11Z",
   "releases": [
     {
       "version": "1.2.15",
       "released": "2026-12-01T08:33:59Z",
-      "notes": "- fix(plugin-store): 空间不足提示框改用统一弹框 (#421)\n- merge plugin-store space dialog layout (#421)\n- fix(plugin-store): 核心发布检查支持 refresh 跳过缓存 (#424)\n- merge plugin-store core refresh (#424)\n- feat(store): load the detail README only after 详细说明 is opened (#431)\n- merge #431: load the store README only after 详细说明 is opened\n- fix(meow): 切回 pc/off 保留 dns.listen 端口，5353 冲突时迁到 1053（#39）\n- merge #39: meow dns.listen 端口保留与 5353 迁移\n- merge origin/main into main (docs plugin list)\n- fix(wireguard): 看守存活检查按发布名 wg-tool.exe，并加心跳（#37）\n- merge #37: wireguard 看守状态按发布映像名与心跳判断\n- fix(wireguard): Linux 权限预检、桌面跳过网桥等待、能力错误退避（#38）\n- merge #38: wireguard Linux 权限预检与桌面启动修复"
+      "notes": "- fix(wireguard): Linux 权限预检、桌面跳过网桥等待、能力错误退避（#38）\n- fix(wireguard): 看守存活检查按发布名 wg-tool.exe，并加心跳（#37）"
     },
     {
       "version": "1.2.14",

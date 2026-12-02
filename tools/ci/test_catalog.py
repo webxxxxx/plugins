@@ -267,7 +267,13 @@ class CatalogEnrichment(unittest.TestCase):
 
         def fetch(url: str, token: str | None) -> object:
             queries.append(url)
-            return {"commits": [{"commit": {"message": "feat: 加配置\n\n长正文"}}, {"commit": {"message": "fix: 修崩溃"}}]}
+            if "sha=demo-v1.0.0" in url:
+                return [
+                    {"sha": "sha-new", "commit": {"message": "feat: 加配置\n\n长正文"}},
+                    {"sha": "sha-fix", "commit": {"message": "fix: 修崩溃"}},
+                ]
+            self.assertIn("sha=demo-v0.9.0", url)
+            return [{"sha": "sha-old", "commit": {"message": "feat: 旧改动"}}]
 
         by_plugin = catalog.collect_changelog(
             [
@@ -277,10 +283,14 @@ class CatalogEnrichment(unittest.TestCase):
             ]
         )
         catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
-        # Only the link-only middle release gets a compare: the newest has
-        # hand-written notes and the oldest has no predecessor to diff against.
-        self.assertEqual(len(queries), 1, "one compare call for the one blank entry")
-        self.assertIn("/compare/demo-v0.9.0...demo-v1.0.0", queries[0])
+        # Only the link-only middle release is rebuilt: the newest has
+        # hand-written notes and the oldest has no predecessor. The rebuild asks
+        # for two path-filtered snapshots (the tag and the previous tag).
+        self.assertEqual(len(queries), 2, "two snapshots for the one rebuilt entry")
+        for url in queries:
+            self.assertIn("path=plugins%2Fdemo", url)
+        self.assertIn("sha=demo-v1.0.0", queries[0])
+        self.assertIn("sha=demo-v0.9.0", queries[1])
         entries = catalog.build_changelog("demo", by_plugin["demo"])["releases"]
         self.assertEqual(entries[0]["notes"], "- 手写的说明")
         self.assertEqual(entries[1]["notes"], "- feat: 加配置\n- fix: 修崩溃")
@@ -288,15 +298,15 @@ class CatalogEnrichment(unittest.TestCase):
 
     def test_catalog_and_version_bump_commits_stay_out_of_the_notes(self) -> None:
         def fetch(url: str, token: str | None) -> object:
-            return {
-                "commits": [
-                    {"commit": {"message": "docs: update plugin list"}},
-                    {"commit": {"message": "chore(release): demo v1.1.0"}},
-                    {"commit": {"message": "feat(demo): 真正的改动"}},
-                    {"commit": {"message": "feat(demo): 真正的改动"}},
-                    {"commit": {"message": "fix(demo): 另一处"}},
-                ]
-            }
+            if "sha=demo-v1.0.0" in url:
+                return [{"sha": "sha-old", "commit": {"message": "feat(demo): 上一版"}}]
+            return [
+                {"sha": "sha-docs", "commit": {"message": "docs: update plugin list"}},
+                {"sha": "sha-bump", "commit": {"message": "chore(release): demo v1.1.0"}},
+                {"sha": "sha-a", "commit": {"message": "feat(demo): 真正的改动"}},
+                {"sha": "sha-b", "commit": {"message": "feat(demo): 真正的改动"}},
+                {"sha": "sha-c", "commit": {"message": "fix(demo): 另一处"}},
+            ]
 
         by_plugin = catalog.collect_changelog(
             [
@@ -307,6 +317,56 @@ class CatalogEnrichment(unittest.TestCase):
         catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
         notes = catalog.build_changelog("demo", by_plugin["demo"])["releases"][0]["notes"]
         self.assertEqual(notes, "- feat(demo): 真正的改动\n- fix(demo): 另一处")
+
+    def test_a_generated_body_with_pull_requests_is_rebuilt_per_plugin(self) -> None:
+        body = (
+            "## What's Changed\n"
+            "* feat(other): 别的插件 by @x in https://github.com/o/r/pull/1\n"
+            "**Full Changelog**: https://github.com/o/r/compare/demo-v1.0.0...demo-v1.1.0"
+        )
+
+        def fetch(url: str, token: str | None) -> object:
+            if "sha=demo-v1.1.0" in url:
+                return [{"sha": "sha-demo", "commit": {"message": "feat(demo): 本插件"}}]
+            return []
+
+        by_plugin = catalog.collect_changelog(
+            [
+                release("demo-v1.0.0", "2026-11-01T00:00:00Z", ""),
+                release("demo-v1.1.0", "2026-11-02T00:00:00Z", body),
+            ]
+        )
+        catalog.fill_compare_notes(by_plugin, "webxxxxx/plugins", None, fetch)
+        notes = catalog.build_changelog("demo", by_plugin["demo"])["releases"][0]["notes"]
+        self.assertEqual(notes, "- feat(demo): 本插件")
+
+    def test_the_core_changelog_keeps_svcd_releases_and_skips_plugin_tags(self) -> None:
+        entries = catalog.collect_core_changelog(
+            [
+                release("v0.1.84", "2026-12-01T00:00:00Z", "**Full Changelog**: https://github.com/o/r/compare/v0.1.83...v0.1.84"),
+                release("v0.1.85", "2026-12-02T00:00:00Z", "**Full Changelog**: https://github.com/o/r/compare/v0.1.84...v0.1.85"),
+                release("plugin-store-v0.1.63", "2026-12-03T00:00:00Z", "plugin release"),
+                release("v0.1.86-rc1", "2026-12-04T00:00:00Z", "rc", prerelease=True),
+            ]
+        )
+        self.assertEqual([entry["version"] for entry in entries], ["0.1.85", "0.1.84"])
+        self.assertEqual(entries[0]["previous_tag"], "v0.1.84")
+        self.assertEqual(entries[1]["previous_tag"], "")
+
+        def fetch(url: str, token: str | None) -> object:
+            self.assertIn("/compare/v0.1.84...v0.1.85", url)
+            return {
+                "commits": [
+                    {"commit": {"message": "feat: 新功能"}},
+                    {"commit": {"message": "chore(release): bump version to 0.1.85"}},
+                ]
+            }
+
+        catalog.fill_core_notes(entries, "webxxxxx/plugin-manager", None, fetch)
+        self.assertEqual(entries[0]["notes"], "- feat: 新功能")
+        document = catalog.build_changelog("svcd", entries)
+        self.assertEqual(document["id"], "svcd")
+        self.assertEqual(document["releases"][0]["version"], "0.1.85")
 
     def test_a_first_release_keeps_its_notes_and_asks_for_no_compare(self) -> None:
         def fetch(url: str, token: str | None) -> object:

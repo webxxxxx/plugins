@@ -402,6 +402,25 @@ def stale_changelog_keys(existing: list[str], uploads: list[dict]) -> list[str]:
     )
 
 
+def collect_core_changelog(path: Path | None) -> list[dict]:
+    """svcd's own changelog joins the plugin files under the same prefix.
+
+    The file is generated in the checkout (`changelog/svcd.json`) and uploaded
+    as `changelog/svcd.json`, so the store can serve the daemon's notes with the
+    exact URL shape it already uses for plugins.
+    """
+    if path is None or not path.is_file():
+        return []
+    return [
+        {
+            "key": f"{CHANGELOG_PREFIX}svcd.json",
+            "path": path,
+            "version": "",
+            "size": path.stat().st_size,
+        }
+    ]
+
+
 def collect_icons(directory: Path | None) -> list[dict]:
     """Catalog icons live under `icons/`, never at the root.
 
@@ -770,6 +789,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="plugins/; each <id>/changelog.json is uploaded as changelog/<id>.json",
     )
+    parser.add_argument(
+        "--core-changelog",
+        type=Path,
+        help="changelog/svcd.json; uploaded as changelog/svcd.json",
+    )
     args = parser.parse_args(argv)
 
     directory = Path(args.dir)
@@ -782,6 +806,7 @@ def main(argv: list[str] | None = None) -> int:
     icon_uploads = collect_icons(args.icons)
     uploads.extend(icon_uploads)
     changelog_uploads = collect_changelog(args.changelog_dir)
+    changelog_uploads.extend(collect_core_changelog(args.core_changelog))
     uploads.extend(changelog_uploads)
     for upload in uploads:
         upload["sha256"] = sha256_of(upload["path"])

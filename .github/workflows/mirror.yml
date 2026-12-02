@@ -14,7 +14,7 @@ on:
     types: [svcd-released]
 
 permissions:
-  contents: read
+  contents: write
 
 # The same group the release pipeline uses: both rewrite the bucket root, and
 # index.json is a read-modify-write, so they must not overlap.
@@ -88,6 +88,53 @@ jobs:
             --pattern 'svcd-*' --dir dist --clobber
           ls -1 dist
 
+      - name: Refresh svcd's changelog
+        if: steps.current.outputs.skip == 'false'
+        # The daemon archives are the job's reason to exist; a GitHub hiccup
+        # while reading release notes must not leave the mirror behind.
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The daemon's notes are a catalog artifact in this checkout, not a
+          # field of its release: the store reads `changelog/svcd.json` beside
+          # the plugin files on GitHub, Gitee and Qiniu alike. Regenerating it
+          # on a daemon release keeps that file at the version being mirrored
+          # instead of waiting for the next plugin release.
+          git fetch origin main --depth=1
+          git checkout -B main FETCH_HEAD
+          python3 .github/scripts/update_plugin_list.py \
+            --core-only --core-repo webxxxxx/plugin-manager --repo-root . \
+            --core-changelog changelog/svcd.json
+          git add changelog/svcd.json
+          if git diff --cached --quiet; then
+            echo "changelog/svcd.json is up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: update svcd changelog"
+          pushed=0
+          for attempt in 1 2 3; do
+            if ! git pull --rebase origin main; then
+              git rebase --abort 2>/dev/null || true
+              sleep 3
+              continue
+            fi
+            if git push origin HEAD:main; then
+              pushed=1
+              break
+            fi
+            sleep 3
+          done
+          if [ "$pushed" != 1 ]; then
+            # The Qiniu copy below is still refreshed from the working file;
+            # only the GitHub/Gitee raw copies wait for the next plugin release.
+            echo "::warning::could not push changelog/svcd.json; the Qiniu copy is still refreshed"
+          fi
+
       - name: Install the Qiniu SDK
         if: steps.current.outputs.skip == 'false'
         run: |
@@ -115,4 +162,5 @@ jobs:
           # `history/` keeps one scheme: one directory per release of either
           # repository.
           "$RUNNER_TEMP/qiniu/bin/python" .github/scripts/sync_qiniu.py \
-            --dir dist --tag "svcd-$TAG" --catalog docs/plugins.json --icons docs/icons
+            --dir dist --tag "svcd-$TAG" --catalog docs/plugins.json --icons docs/icons \
+            --core-changelog changelog/svcd.json
