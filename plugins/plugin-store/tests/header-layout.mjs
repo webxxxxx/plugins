@@ -31,8 +31,8 @@ check('refresh sits between the toolbar and the list', (() => {
   return toolbar >= 0 && refresh > toolbar && refresh < panel;
 })());
 check('inside a frame the page title is hidden', page.includes('body.framed main > header { display: none; }'));
-check('the note moved into the footer',
-  page.includes('<footer class="store-foot">只显示当前设备可用的包；安装由 svcd 校验签名与平台。</footer>'));
+check('the page carries no note under the list',
+  !page.includes('只显示当前设备可用的包') && !page.includes('store-foot'));
 check('the frame flag is separate from the embedded detail',
   page.includes("if (FRAMED && !EMBEDDED) document.body.classList.add('framed');"));
 check('the meta no longer prints an empty device', !page.includes("'device 未配置'"));

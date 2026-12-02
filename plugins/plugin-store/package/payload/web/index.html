@@ -54,16 +54,18 @@
   /* The page is the window: one column that fills the viewport, so a short list
      is a short panel stretched to the bottom instead of a card floating over a
      large empty background. The list takes the room the header and toolbar
-     leave, and the pager stays on the panel's bottom edge. */
+     leave, and the pager stays on the panel's bottom edge. The bottom margin
+     matches the top one, so the panel's last edge sits as far from the window
+     edge as its first. */
   main {
     max-width: 1120px;
     margin: 0 auto;
-    padding: 32px 20px 56px;
+    padding: 32px 20px;
     display: flex;
     flex-direction: column;
     min-height: 100dvh;
   }
-  main > header, main > .toolbar, main > footer { flex: 0 0 auto; }
+  main > header, main > .toolbar { flex: 0 0 auto; }
   header { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: space-between; margin-bottom: 14px; }
   .brand { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
   .brand-icon { width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto; box-shadow: 0 8px 18px -10px rgba(47, 111, 237, .7); }
@@ -105,7 +107,9 @@
   button.small { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
   button.danger { color: var(--bad); }
   button.danger:hover:not(:disabled) { border-color: var(--bad); }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0 12px; }
+  /* One vertical rhythm: header, toolbar and list are separated by the same
+     14px, so the gap above the list matches the one above the toolbar. */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
   .search { position: relative; flex: 1 1 320px; min-width: 0; }
   .search input {
     width: 100%;
@@ -223,7 +227,6 @@
   }
   @keyframes job-pulse { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { .job-reopen-dot { animation: none; } }
-  footer { margin-top: 18px; color: var(--muted); font-size: 12px; line-height: 1.7; }
   .hidden { display: none !important; }
   /* One confirmation dialog exists: the space one. Where a plugin lands is the
      host's decision (smallest volume that fits), so nothing here asks for a
@@ -366,12 +369,11 @@
      in the header, matching the console's catalog detail. */
   body.embedded #detailmodal { padding: 0; background: var(--panel); }
   body.embedded .detail-card { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
-  body.embedded main > header, body.embedded main > .toolbar, body.embedded main > .panel, body.embedded main > footer { display: none; }
+  body.embedded main > header, body.embedded main > .toolbar, body.embedded main > .panel { display: none; }
   /* Inside the console's plugin window the chrome already names the plugin, so
      the page skips its own title block; the toolbar and the list stay (#40). */
   body.framed main > header { display: none; }
-  body.framed main { padding-top: 16px; }
-  body.framed main > footer { display: none; }
+  body.framed main { padding-top: 16px; padding-bottom: 16px; }
   body.embedded .detail-scroll { padding-bottom: 24px; }
   /* README tables: GFM renders them, so they get a real table style. */
   .markdown-table-wrap { margin: 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -389,7 +391,7 @@
     h1 { font-size: 22px; }
     .sub { font-size: 12px; }
     .refresh-icon { width: 42px; height: 42px; }
-    .toolbar { gap: 8px; margin: 14px 0 10px; }
+    .toolbar { gap: 8px; margin: 14px 0; }
     .search { flex: 1 1 100%; }
     .search input { height: 42px; font-size: 15px; }
     .segmented { flex: 1 1 auto; }
@@ -440,7 +442,6 @@
     .detail-scroll { padding: 12px 14px 18px; }
     .job { max-height: calc(100dvh - 24px); padding: 16px; }
     .job-reopen { right: 12px; bottom: 12px; }
-    footer { margin-top: 14px; }
   }
 </style>
 </head>
@@ -573,8 +574,6 @@
       </div>
     </div>
   </div>
-
-  <footer class="store-foot">只显示当前设备可用的包；安装由 svcd 校验签名与平台。</footer>
 </main>
 
 <script type="module">

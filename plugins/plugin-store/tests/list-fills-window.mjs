@@ -32,9 +32,12 @@ const main = rule('main');
 check('the page column fills the viewport', /min-height:\s*100dvh/.test(main), main.trim());
 check('main lays its children out in a column', /display:\s*flex/.test(main) && /flex-direction:\s*column/.test(main), main.trim());
 check(
-  'the header, toolbar and footer keep their height',
-  /main > header, main > \.toolbar, main > footer \{ flex: 0 0 auto; \}/.test(page),
+  'the header and toolbar keep their height',
+  /main > header, main > \.toolbar \{ flex: 0 0 auto; \}/.test(page),
 );
+check('the column has the same margin at the top and the bottom', /padding:\s*32px 20px;/.test(main), main.trim());
+check('the note under the list is gone', !page.includes('store-foot') && !page.includes('只显示当前设备可用的包'));
+check('one vertical rhythm above the list', /\.toolbar \{[^}]*margin:\s*14px 0;/.test(page), rule('.toolbar').trim());
 
 const panel = rule('main > .panel');
 check('the list panel takes the leftover height', /flex:\s*1 1 auto/.test(panel), panel.trim());
