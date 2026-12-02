@@ -457,6 +457,22 @@ Rust 模板的 `Cargo.toml` 用 path 依赖 `../../sdk/rust`，前提是项目�
 
 后面 §5 逐字段讲约束。
 
+#### `minSvcd`：声明宿主最低版本
+
+如果插件用到了**某个 svcd 版本才引入的清单特征**（例如 `tray.items` 是 0.1.76 才有的），在源清单里加：
+
+```json
+"minSvcd": "0.1.77"
+```
+
+- 值必须是 `x.y.z`，不带 `v`（写 `v0.1.77` 会被拒绝）。
+- 宿主在反序列化清单之前先读它；自身版本低于声明值时直接拒绝安装：
+  `plugin requires svcd >= 0.1.78; this daemon is 0.1.77 — upgrade svcd first`。
+  这样老宿主不会先在某个新字段上报 `unknown field`。
+- 只有**旧宿主无法正确运行该插件**时才提升；普通字段变更或旧宿主能忽略的改动不需要动它。
+- 这条 preflight 从 0.1.77 起才有；更老的宿主会忽略 `minSvcd`，行为与没有声明相同（仍可能报 `unknown field`，商店需要按此字段过滤）。
+- 发布前手写确定：`tools/tag.py` 只 bump `version`，不会推导 `minSvcd`；它会随清单一起进 `.spk`。
+
 ### 3.4 `platforms/`：按平台覆盖清单
 
 `package/manifest.json` 只写**所有平台共享**的字段。需要按平台换入口、解释器或生命周期时，在项目根放：
