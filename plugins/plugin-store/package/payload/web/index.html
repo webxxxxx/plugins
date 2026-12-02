@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="spk.svg">
 <title>插件商店</title>
+<!-- The desktop shell defines window.ipc before any page script runs. Marking
+     the root here lets the page drop its margins and run to the window edges
+     from the first paint instead of flashing the browser's inset card (#45). -->
+<script>if (typeof window.ipc !== 'undefined') document.documentElement.classList.add('desktop');</script>
 <style>
   :root {
     color-scheme: light dark;
@@ -374,6 +378,21 @@
      the page skips its own title block; the toolbar and the list stay (#40). */
   body.framed main > header { display: none; }
   body.framed main { padding-top: 16px; padding-bottom: 16px; }
+  /* The desktop window is the frame: the page drops its own margins and the
+     list's rounded card, so one white surface runs to the window edges with the
+     header and toolbar as hairline-separated rows — the shape the console uses
+     in its window (#45). A browser tab keeps the centred card above, and a
+     window narrow enough for the phone card list keeps that layout too. */
+  @media (min-width: 721px) {
+    html.desktop body { background: var(--panel); }
+    html.desktop main { max-width: none; padding: 0; }
+    /* Two rows, two hairlines — the console's page head and catalog bar. */
+    html.desktop main > header { padding: 16px 20px 14px; margin-bottom: 0; border-bottom: 1px solid var(--line-soft); }
+    html.desktop main > .toolbar { padding: 12px 20px; margin: 0; border-bottom: 1px solid var(--line-soft); }
+    html.desktop main > .panel { border: 0; border-radius: 0; box-shadow: none; }
+    html.desktop th, html.desktop td { padding-left: 20px; padding-right: 20px; }
+    html.desktop .pager { padding-left: 20px; padding-right: 20px; }
+  }
   body.embedded .detail-scroll { padding-bottom: 24px; }
   /* README tables: GFM renders them, so they get a real table style. */
   .markdown-table-wrap { margin: 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -384,7 +403,7 @@
   .markdown-table code { background: var(--bg); border-radius: 4px; padding: 0 3px; }
 
   @media (max-width: 720px) {
-    main { padding: 18px 12px 30px; }
+    main { padding: 18px 12px; }
     header { gap: 8px; flex-wrap: nowrap; }
     .brand { gap: 10px; flex: 1 1 auto; }
     .brand-icon { width: 38px; height: 38px; border-radius: 10px; }
