@@ -2064,6 +2064,56 @@ mod tests {
     }
 
     #[test]
+    fn the_core_changelog_answers_from_the_mirror_without_a_plugin_id() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-core-changelog-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let document = r#"{"schema":1,"id":"svcd","releases":[{"version":"0.1.86","released":"2026-12-02T22:05:06Z","notes":"- feat: 新功能"}]}"#;
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                document.len(),
+                document
+            )
+            .unwrap();
+        });
+        let store = store_with_settings(
+            &dir,
+            job("done"),
+            settings::Settings {
+                catalog_source: settings::CatalogSource::Qiniu,
+                qiniu_base: Some(format!("http://{address}")),
+                ..settings::Settings::default()
+            },
+        );
+        match store.changelog(&json!({"kind": "core", "limit": 5})) {
+            ToolOutcome::Text(text) => {
+                let body: Value = serde_json::from_str(&text).expect("changelog returns JSON");
+                assert_eq!(body["kind"], "core");
+                assert_eq!(body["name"], "svcd");
+                assert_eq!(body["releases"][0]["version"], "0.1.86");
+                assert_eq!(body["releases"][0]["notes"], "- feat: 新功能");
+            }
+            _ => panic!("expected a text result"),
+        }
+        server.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_configured_source_comes_first_and_the_other_stays_a_fallback() {
         // github only: the enriched JSON chain first, the Markdown table behind
         // it as the back-compat fallback. Gitee is a second fallback, Qiniu
