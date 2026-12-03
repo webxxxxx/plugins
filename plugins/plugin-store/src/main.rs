@@ -256,14 +256,35 @@ fn changelog_releases(document: &Value, limit: usize) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Rebuildable answers — a plugin's changelog and its README detail — live in
+/// the host's temp directory, so `temp_retention_secs` sweeps them. They are a
+/// cache, not data: the next open fetches whatever is missing. The store keeps
+/// one subdirectory there so it never collides with the host's own layout
+/// (`incoming/`, blobs, transfer parts).
+fn cache_root(temp_dir: &std::path::Path) -> std::path::PathBuf {
+    temp_dir.join("plugin-store")
+}
+
 /// A changelog changes once per release, so the answer is cached like the
 /// README is: an opened section must not hit the network twice, and a mirror
 /// that is briefly unreachable still shows the last copy (#448).
 const CHANGELOG_TTL_SECS: u64 = 600;
 const CHANGELOG_BUDGET_SECS: u64 = 6;
 
-fn changelog_cache_path(data_dir: &std::path::Path, id: &str) -> std::path::PathBuf {
-    data_dir.join("changelog").join(format!("{id}.json"))
+fn changelog_cache_path(root: &std::path::Path, id: &str) -> std::path::PathBuf {
+    root.join("changelog").join(format!("{id}.json"))
+}
+
+/// Drop caches written before they moved into the host temp directory: the temp
+/// GC never looks inside `data/`, so they would stay there forever. Only the
+/// two cache directories are touched; the catalog and the plugins stay.
+fn sweep_legacy_caches(data_dir: &std::path::Path) {
+    for legacy in ["changelog", "details"] {
+        let stale = data_dir.join(legacy);
+        if stale.is_dir() {
+            let _ = std::fs::remove_dir_all(&stale);
+        }
+    }
 }
 
 fn read_changelog_cache(path: &std::path::Path) -> Option<(u64, Value)> {
@@ -555,7 +576,7 @@ impl PluginStore {
             return ToolOutcome::error("这个插件没有提供详细说明");
         };
         let url = self.settings.display_url(&url);
-        match net::fetch_detail(&url, &self.data_dir) {
+        match net::fetch_detail(&url, &cache_root(&self.temp_dir)) {
             Ok(detail) => {
                 if let Some(warning) = detail.stale_error.as_deref() {
                     log_warn!("取详细说明失败（{url}），使用上次缓存: {warning}");
@@ -607,7 +628,7 @@ impl PluginStore {
         // `_core` cannot collide with a plugin id: a valid id starts with a
         // lowercase letter or a digit.
         let cache_key = if core { "_core" } else { name };
-        let cache_path = changelog_cache_path(&self.data_dir, cache_key);
+        let cache_path = changelog_cache_path(&cache_root(&self.temp_dir), cache_key);
         let cached = read_changelog_cache(&cache_path);
         if let Some((fetched_at, document)) = cached.as_ref() {
             if changelog_is_fresh(*fetched_at) {
@@ -1773,6 +1794,7 @@ fn main() -> Exit {
     let exe = std::env::current_exe().ok();
     let plugin_dir = context.plugin_dir().map(PathBuf::from);
     let data_dir = plugin_data_dir(exe.as_deref(), plugin_dir.as_deref(), OWN_ID);
+    sweep_legacy_caches(&data_dir);
     // The catalog cache and the in-flight downloads both live in `data/`, which
     // the host keeps across upgrades; the version directories do not survive.
     let download_dir = data_dir.join("temp");
@@ -1962,13 +1984,54 @@ mod tests {
     }
 
     #[test]
+    fn the_answer_caches_live_under_the_host_temp_root() {
+        let temp = std::path::PathBuf::from("host-temp");
+        let root = cache_root(&temp);
+        assert_eq!(root, temp.join("plugin-store"));
+        assert_eq!(
+            changelog_cache_path(&root, "ddns"),
+            root.join("changelog").join("ddns.json")
+        );
+        assert!(root.join("changelog").join("ddns.json").starts_with(&temp));
+    }
+
+    #[test]
+    fn legacy_caches_are_swept_and_real_data_is_kept() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-legacy-caches-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        std::fs::create_dir_all(dir.join("changelog")).unwrap();
+        std::fs::create_dir_all(dir.join("details")).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::write(dir.join("changelog").join("demo.json"), "{}").unwrap();
+        sweep_legacy_caches(&dir);
+        assert!(
+            !dir.join("changelog").exists(),
+            "old changelog cache must go"
+        );
+        assert!(!dir.join("details").exists(), "old detail cache must go");
+        assert!(
+            dir.join("plugins").is_dir(),
+            "the sweep must spare real data"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_changelog_is_cached_per_plugin_and_served_while_fresh() {
         let dir = std::env::temp_dir().join(format!(
             "plugin-store-changelog-cache-{}-{}",
             std::process::id(),
             now_millis()
         ));
-        let path = changelog_cache_path(&dir, "demo");
+        let root = cache_root(&dir);
+        let path = changelog_cache_path(&root, "demo");
+        assert_eq!(
+            path,
+            dir.join("plugin-store").join("changelog").join("demo.json")
+        );
         let document = json!({"schema": 1, "id": "demo", "releases": [{"version": "1.0.0"}]});
         write_changelog_cache(&path, &document).expect("cache write");
         let (fetched_at, cached) = read_changelog_cache(&path).expect("cache read");
@@ -1977,7 +2040,7 @@ mod tests {
         // A file that predates the TTL still reads: it is the stale fallback a
         // blocked mirror serves instead of an error.
         assert!(!changelog_is_fresh(fetched_at.saturating_sub(CHANGELOG_TTL_SECS + 1)));
-        assert!(read_changelog_cache(&changelog_cache_path(&dir, "missing")).is_none());
+        assert!(read_changelog_cache(&changelog_cache_path(&root, "missing")).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -115,7 +115,9 @@ fn text_from_statused(agent: &ureq::Agent, url: &str) -> Result<String, (Option<
         .call()
     {
         Ok(response) => read_body(response.into_reader(), url).map_err(|error| (None, error)),
-        Err(ureq::Error::Status(code, _)) => Err((Some(code), format!("{url}: status code {code}"))),
+        Err(ureq::Error::Status(code, _)) => {
+            Err((Some(code), format!("{url}: status code {code}")))
+        }
         Err(error) => Err((None, format!("{url}: {error}"))),
     }
 }
@@ -1141,6 +1143,30 @@ mod tests {
         assert_eq!(
             apply_mirror("https://gh.example/", "https://github.com/x"),
             "https://gh.example/https://github.com/x"
+        );
+    }
+
+    #[test]
+    fn detail_cache_lives_under_the_root_the_caller_gives() {
+        let root = std::path::Path::new("host-temp").join("plugin-store");
+        let path = detail_cache_path(&root, "https://example.com/readme.md");
+        assert!(
+            path.starts_with(&root),
+            "the cache must sit under the caller's root"
+        );
+        assert_eq!(
+            path.parent().and_then(|dir| dir.file_name()),
+            Some("details".as_ref())
+        );
+        assert_eq!(
+            path,
+            detail_cache_path(&root, "https://example.com/readme.md"),
+            "the same URL must land on the same file"
+        );
+        assert_ne!(
+            path,
+            detail_cache_path(&root, "https://example.com/other.md"),
+            "a different URL must not share the entry"
         );
     }
 
