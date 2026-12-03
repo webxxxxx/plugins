@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-03T04:06:12Z",
+  "generated_at": "2026-12-03T04:30:22Z",
   "releases": [
+    {
+      "version": "0.1.67",
+      "released": "2026-12-03T04:30:05Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/meow-v1.3.31...plugin-store-v0.1.67"
+    },
     {
       "version": "0.1.66",
       "released": "2026-12-03T03:54:50Z",
@@ -22,11 +27,6 @@
       "version": "0.1.63",
       "released": "2026-12-02T22:02:44Z",
       "notes": "- feat(plugin-store): 去掉列表下的说明行，列表铺到窗口底部 (#43)"
-    },
-    {
-      "version": "0.1.62",
-      "released": "2026-12-02T21:47:11Z",
-      "notes": "- feat(plugin-store): 列表铺满窗口，包少时不再浮在大片空背景上 (#42)"
     }
   ]
 }
