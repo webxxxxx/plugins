@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-03T05:01:57Z",
+  "generated_at": "2026-12-03T06:06:38Z",
   "releases": [
+    {
+      "version": "0.1.91",
+      "released": "2026-12-03T06:06:05Z",
+      "notes": "- fix(desktop): read close_action again at every window close (#481)\n- merge #481: 关窗行为在每次关闭时重读配置\n- fix(console): 手机断点让顶栏控制区换行，别把整页撑到 525px (#482)\n- merge #482: 手机断点让顶栏控制区换行\n- fix(console): 数组卡片标题行只在放不下时换行 (#483)\n- merge #483: 数组卡片标题行只在放不下时换行"
+    },
     {
       "version": "0.1.89",
       "released": "2026-12-03T05:01:24Z",
@@ -97,11 +102,6 @@
       "version": "0.1.61",
       "released": "2026-12-01T12:39:42Z",
       "notes": "- feat(console): 主列表按设计稿重做，可用改名可安装，可安装列表不显示插件 id (#441)\n- merge #441: 控制台主列表按设计稿重做"
-    },
-    {
-      "version": "0.1.60",
-      "released": "2026-12-01T10:31:36Z",
-      "notes": "- refactor(selfinstall): 二进制替换搬进 upgrade/swap.rs (#440)\n- fix(selfinstall): 把运行中的镜像挪到空闲槽位，第二次自升级不再撞 os error 5 (#440)\n- merge #440: 自升级第二次不再被上一版挪开的 .old 镜像挡住"
     }
   ]
 }
