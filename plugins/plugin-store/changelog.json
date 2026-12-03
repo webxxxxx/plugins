@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-02T22:23:22Z",
+  "generated_at": "2026-12-02T22:32:41Z",
   "releases": [
+    {
+      "version": "0.1.65",
+      "released": "2026-12-02T22:32:30Z",
+      "notes": "- merge #44: 更新日志按插件过滤，新增 svcd changelog 产物\n- test(plugin-store): core 更新日志从镜像读取的端到端用例\n- feat(plugin-store): svcd 更新日志产物与 changelog(kind=core)\n- fix(changelog): 每个插件的更新日志只收碰过自己目录的提交"
+    },
     {
       "version": "0.1.64",
       "released": "2026-12-02T22:18:50Z",
@@ -22,11 +27,6 @@
       "version": "0.1.61",
       "released": "2026-12-02T20:35:50Z",
       "notes": "- fix(plugin-store): 详情页链接统一成一种颜色 (#473)\n- fix(plugin-store): 折叠开关的监听挪到启动处，notice/variants 测试不再炸\n- test(plugin-store): 锁定更新日志失败只说一句话 (#449)\n- fix(plugin-store): 更新日志失败只给一句话，并带重试 (#449)"
-    },
-    {
-      "version": "0.1.60",
-      "released": "2026-12-01T17:51:00Z",
-      "notes": "- fix(plugin-store): 更新日志 404 立即收手、请求预算收紧、结果按插件缓存 (#448)"
     }
   ]
 }
