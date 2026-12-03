@@ -521,37 +521,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          git fetch origin main --depth=1
-          git checkout -B main origin/main
-          python3 .github/scripts/update_plugin_list.py docs/plugins.md \
-            --core-repo webxxxxx/plugin-manager
           # The JSON carries the fields the store renders (display name,
           # summary, author, detail URL, icon); the Markdown table stays the
           # human/back-compat view. Icons are content-addressed, so a rewrite is
           # a no-op unless the bytes changed.
-          git add docs/plugins.md docs/plugins.json plugins/*/changelog.json
-          git add changelog/svcd.json
-          if [ -d docs/icons ]; then git add docs/icons; fi
-          if git diff --cached --quiet; then
-            echo "docs/plugins.md, docs/plugins.json, plugins/*/changelog.json and changelog/svcd.json are up to date"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "docs: update plugin list"
-            pushed=0
-            for attempt in 1 2 3; do
-              git pull --rebase origin main
-              if git push origin HEAD:main; then
-                pushed=1
-                break
-              fi
-              sleep 3
-            done
-            if [ "$pushed" != 1 ]; then
-              echo "::error::failed to push the plugin list"
-              exit 1
-            fi
-          fi
+          #
+          # 提交和推送交给 push_catalog.sh：它每次都从最新的 main 重新生成再 push，
+          # 不 rebase——别的 release 同时也在改同一批文件，生成物在 rebase 里必然
+          # 冲突（脚本里有详细说明）。
+          bash .github/scripts/push_catalog.sh \
+            "docs: update plugin list" fail \
+            docs 'plugins/*/changelog.json' changelog/svcd.json -- \
+            python3 .github/scripts/update_plugin_list.py docs/plugins.md \
+              --core-repo webxxxxx/plugin-manager
           # The store's mirror is jsDelivr, whose branch URLs are cached for a
           # week (max-age=604800). Purge both files after every rewrite so a
           # plugin released today is not listed as last week's version there.

@@ -103,37 +103,16 @@ jobs:
           # the plugin files on GitHub, Gitee and Qiniu alike. Regenerating it
           # on a daemon release keeps that file at the version being mirrored
           # instead of waiting for the next plugin release.
-          git fetch origin main --depth=1
-          git checkout -B main FETCH_HEAD
-          python3 .github/scripts/update_plugin_list.py \
-            --core-only --core-repo webxxxxx/plugin-manager --repo-root . \
-            --core-changelog changelog/svcd.json
-          git add changelog/svcd.json
-          if git diff --cached --quiet; then
-            echo "changelog/svcd.json is up to date"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "docs: update svcd changelog"
-          pushed=0
-          for attempt in 1 2 3; do
-            if ! git pull --rebase origin main; then
-              git rebase --abort 2>/dev/null || true
-              sleep 3
-              continue
-            fi
-            if git push origin HEAD:main; then
-              pushed=1
-              break
-            fi
-            sleep 3
-          done
-          if [ "$pushed" != 1 ]; then
-            # The Qiniu copy below is still refreshed from the working file;
-            # only the GitHub/Gitee raw copies wait for the next plugin release.
-            echo "::warning::could not push changelog/svcd.json; the Qiniu copy is still refreshed"
-          fi
+          # 和 release 里的目录更新同一个道理：交给 push_catalog.sh，从最新的 main
+          # 重新生成再 push，不 rebase（生成物在 rebase 里会冲突）。
+          # 推不上去只记 warning：下面的 Qiniu 副本仍然用工作区里这份刷新，只有
+          # GitHub/Gitee 的 raw 副本要等下一次 release。
+          bash .github/scripts/push_catalog.sh \
+            "docs: update svcd changelog" warn \
+            changelog/svcd.json -- \
+            python3 .github/scripts/update_plugin_list.py \
+              --core-only --core-repo webxxxxx/plugin-manager --repo-root . \
+              --core-changelog changelog/svcd.json
 
       - name: Install the Qiniu SDK
         if: steps.current.outputs.skip == 'false'
