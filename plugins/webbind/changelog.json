@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webbind",
-  "generated_at": "2026-12-02T22:32:41Z",
+  "generated_at": "2026-12-03T03:54:51Z",
   "releases": [
+    {
+      "version": "1.0.7",
+      "released": "2026-12-03T03:54:40Z",
+      "notes": "- fix(changelog): 每个插件的更新日志只收碰过自己目录的提交"
+    },
     {
       "version": "1.0.6",
       "released": "2026-12-01T18:04:56Z",
