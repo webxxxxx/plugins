@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-03T03:54:51Z",
+  "generated_at": "2026-12-03T04:06:12Z",
   "releases": [
+    {
+      "version": "0.1.66",
+      "released": "2026-12-03T03:54:50Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/plugin-store-v0.1.65...plugin-store-v0.1.66"
+    },
     {
       "version": "0.1.65",
       "released": "2026-12-02T22:32:30Z",
@@ -22,11 +27,6 @@
       "version": "0.1.62",
       "released": "2026-12-02T21:47:11Z",
       "notes": "- feat(plugin-store): 列表铺满窗口，包少时不再浮在大片空背景上 (#42)"
-    },
-    {
-      "version": "0.1.61",
-      "released": "2026-12-02T20:35:50Z",
-      "notes": "- fix(plugin-store): 详情页链接统一成一种颜色 (#473)\n- fix(plugin-store): 折叠开关的监听挪到启动处，notice/variants 测试不再炸\n- test(plugin-store): 锁定更新日志失败只说一句话 (#449)\n- fix(plugin-store): 更新日志失败只给一句话，并带重试 (#449)"
     }
   ]
 }

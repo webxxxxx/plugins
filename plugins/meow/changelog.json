@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "meow",
-  "generated_at": "2026-12-03T03:54:51Z",
+  "generated_at": "2026-12-03T04:06:12Z",
   "releases": [
+    {
+      "version": "1.3.31",
+      "released": "2026-12-03T04:05:59Z",
+      "notes": "- perf(meow): 启动等端口/路由真出现，off 形态不再扫 TUN 收尾\n- fix(changelog): 每个插件的更新日志只收碰过自己目录的提交"
+    },
     {
       "version": "1.3.30",
       "released": "2026-12-02T10:00:24Z",
