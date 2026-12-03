@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "plugin-store",
-  "generated_at": "2026-12-03T04:56:26Z",
+  "generated_at": "2026-12-03T06:51:00Z",
   "releases": [
+    {
+      "version": "0.1.68",
+      "released": "2026-12-03T06:50:43Z",
+      "notes": "- fix(plugin-store): changelog 与 details 缓存放宿主 temp，交给 GC 回收 (#46)"
+    },
     {
       "version": "0.1.67",
       "released": "2026-12-03T04:30:05Z",
@@ -22,11 +27,6 @@
       "version": "0.1.64",
       "released": "2026-12-02T22:18:50Z",
       "notes": "- feat(plugin-store): 桌面窗口里页面铺满窗口，去掉浮在大片背景上的卡片 (#45)"
-    },
-    {
-      "version": "0.1.63",
-      "released": "2026-12-02T22:02:44Z",
-      "notes": "- feat(plugin-store): 去掉列表下的说明行，列表铺到窗口底部 (#43)"
     }
   ]
 }
