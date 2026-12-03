@@ -641,6 +641,8 @@ Write-Output 'meow pidfile/stop (windows): ok'
 # ---- 选中的形态起不来：自动降成 off，别让插件一直起不来 ----
 # pc（页面上的 tun）在没提权 / 网卡被占时一起来就退；宿主重启后撞的还是同一堵墙，插件和
 # 页面于是永远打不开。这时先把代理类型降成 off 起一个普通的 mixed-port，修好再重选。
+# 这一段假定有权限（没权限的拦截在最后单独测）：让 Start-WithFallback 真的去试 pc。
+function Test-Elevated { return $true }
 $plugin = New-Fixture 'fallback'
 Prepare-Config
 Set-ModeCache 'pc'
@@ -758,5 +760,28 @@ if (($script:NET_CALLS -join ',') -ne 'routes,dns') {
 }
 
 Write-Output 'meow network cleanup gate (windows): ok'
+
+# ---- 没提权就切 tun：立刻说清楚，别让 meow 白撞 5 个网卡名（每个 ~0.5 s）再回退 ----
+# 实测：非管理员下 meow 建 Wintun 网卡是 5 次「拒绝访问」，插件再等 3 秒才判失败，
+# 页面看到的就是「切 tun 卡 4 秒又弹回 off」。提权与否一眼就能看出来，没必要让孩子跑。
+$plugin = New-Fixture 'tun-no-admin'
+Prepare-Config
+Set-ModeCache 'off'
+function Test-Elevated { return $false }
+if ((Get-TunBlockReason) -eq '') { Fail 'tun-no-admin: 没提权时应该给出阻止原因' }
+if (Switch-Mode 'tun') { Fail 'tun-no-admin: 没提权时 Switch-Mode 不该成功' }
+if ((Get-Mode) -ne 'off') { Fail 'tun-no-admin: 没提权时不该把 tun 落进 state' }
+$refused = Invoke-Capability 'mode' @{ mode = 'tun' }
+if (-not ($refused -is [hashtable])) { Fail 'tun-no-admin: 能力返回值应该仍是 hashtable' }
+if ($refused.Error) { Fail 'tun-no-admin: 应该按「模式没变成想要的那个」返回，不是报错（页面靠它展示原因）' }
+if ($refused.Text -notmatch '"mode":"off"') { Fail "tun-no-admin: 返回里没报出还是 off（$($refused.Text)）" }
+if ($refused.Text -notmatch '"note":"[^"]*管理员') { Fail "tun-no-admin: 返回里没带上原因（$($refused.Text)）" }
+if ((Read-Text $STATE) -match 'proxy-mode: pc') { Fail 'tun-no-admin: state 被写成 pc 了' }
+
+# 提权（管理员，或装成服务后的 LocalSystem）之后不该再拦。
+function Test-Elevated { return $true }
+if ((Get-TunBlockReason) -ne '') { Fail 'tun-no-admin: 提权之后不该再拦 tun' }
+
+Write-Output 'meow tun permission preflight (windows): ok'
 
 Remove-Item -Recurse -Force $Work

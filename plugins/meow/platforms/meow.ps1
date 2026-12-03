@@ -726,10 +726,21 @@ function Restore-DnsState {
     Write-Note '已把 meow 改过的网卡 DNS 恢复回去'
 }
 
+# Wintun 建网卡要管理员。以服务（LocalSystem）跑的 svcd 不算 UAC 意义上的「提权」，
+# 但权限够——所以 SYSTEM 也要放行，否则装成服务之后 TUN 反而被我们挡住。
 function Test-Elevated {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($identity.IsSystem) { return $true }
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# TUN 起不来的前置条件，能一眼看出来就别让孩子去撞：没提权时 meow 会把 meow-tun…meow-tun-4
+# 这 5 个名字挨个建一遍（每次 ~0.5 s）才回滚 tun.enable，用户看到的是「切 tun 卡 4 秒又弹
+# 回 off」。返回空串表示可以试。
+function Get-TunBlockReason {
+    if (Test-Elevated) { return '' }
+    return 'svcd 不是以管理员身份运行的，Wintun 建不了网卡：用管理员身份重启 svcd（或 svcd install-service 装成服务）后再选 tun'
 }
 
 function Quote-Arg([string]$Value) {
@@ -832,10 +843,6 @@ function Start-MeowChild {
         Write-Note "missing $MEOW"
         return 0
     }
-    if (-not (Test-Elevated)) {
-        Write-Note '需要管理员权限：TUN/Wintun 适配器要提权，否则 meow 会起不来'
-    }
-
     # 先渲染：meow 跑的是 data\config.yaml，不直接读我们那份。
     if (-not (Render-Runtime)) { return 0 }
 
@@ -921,6 +928,16 @@ function Start-MeowChild {
 # 页面于是永远打不开）。返回 $true 表示已经起来了，可能是降级成 off 起来的。
 function Start-WithFallback {
     $mode = Get-Mode
+    if ($mode -eq 'pc') {
+        $blocked = Get-TunBlockReason
+        if ($blocked) {
+            Write-Note "TUN 不试了：$blocked"
+            Write-Note '代理类型已经降成 off（插件照常起；提权之后再在页面上重新选 tun）'
+            Set-ModeCache 'off'
+            if (-not (Apply-Settings 'off')) { return $false }
+            return [bool](Start-MeowChild)
+        }
+    }
     if (Start-MeowChild) { return $true }
     if ($mode -eq 'off') { return $false }
     Write-Note "$mode 形态没起来，代理类型已经降成 off（插件照常起；修好之后在页面上重新选 tun）"
@@ -982,6 +999,14 @@ function Switch-Mode([string]$Label) {
         return $false
     }
     if ((Get-Mode) -eq $target -and (Get-RunningPid)) { return $true }
+    if ($target -eq 'pc') {
+        # 没提权时别切：先杀掉正在跑的 off 内核、再让 pc 撞 5 次、再回退，白白折腾 4 秒。
+        $blocked = Get-TunBlockReason
+        if ($blocked) {
+            Write-Note "不切 tun：$blocked"
+            return $false
+        }
+    }
 
     $hold = Join-Path $DATA 'switching'
     New-Item -ItemType File -Force -Path $hold | Out-Null
@@ -1091,6 +1116,15 @@ function Invoke-Capability($Name, $Arguments) {
             }
         }
         if (-not $label) { return (Get-ModeJson) }
+        $blocked = ''
+        if ((Get-ModeFromLabel $label) -eq 'pc') { $blocked = Get-TunBlockReason }
+        if ($blocked) {
+            # 页面靠「返回的 mode 和想要的不一样」展示回退；把原因一并带回去，别只让它说
+            # 「见日志」。这里不落 state、也不重启：内核都没动过，按钮可以立刻恢复。
+            Write-Note "不切 tun：$blocked"
+            $note = $blocked.Replace('\', '\\').Replace('"', '\"')
+            return @{ Text = ('{"mode":"' + (Get-ModeLabel (Get-Mode)) + '","note":"' + $note + '"}'); Error = $false }
+        }
         if (-not (Switch-Mode $label)) { return @{ Text = '切换代理类型失败（原因见日志）'; Error = $true } }
         return (Get-ModeJson)
     } catch {

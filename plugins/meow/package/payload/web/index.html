@@ -603,7 +603,9 @@
           last.mode = result.mode;
           syncModeAvailability();
           syncModeButtons(result.mode);
-          say(`没能切到 ${NAMES[wanted] || wanted}，已退回 ${NAMES[result.mode] || result.mode}；原因见插件日志`, 'bad');
+          // 插件会带上回退原因（比如 svcd 没提权、Wintun 建不了网卡）；没带才让人去看日志。
+          const why = result.note ? `：${result.note}` : '；原因见插件日志';
+          say(`没能切到 ${NAMES[wanted] || wanted}，已退回 ${NAMES[result.mode] || result.mode}${why}`, 'bad');
           tellTray();
           return;
         }

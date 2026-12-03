@@ -190,6 +190,8 @@ Windows 上 pwsh 不能 `exec`，那边仍是 `ready: notify` + 协议 1 通道 
 启动等待是**事件驱动**的，不是固定睡眠：拉起子进程后每 100 ms 问一次——`off` 形态等
 `mixed-port` 能连上（meow 通常 60 ms 就在监听了），`pc` 形态等 `meow-tun*` 上的路由真的出现；
 进程没了立刻算失败，`pc` 3 秒还没见到 TUN 网卡也直接放弃（没提权 / 没 Wintun 就不用等满 10 秒）。
+提权与否在**起内核之前**就看（管理员，或以服务方式跑的 LocalSystem）：没提权时 tun 根本不试，
+页面立刻拿到原因，不用等 meow 把 5 个网卡名挨个撞完（实测那一下要 4 秒）。
 TUN 的收尾（撤 `auto-route` 装的路由、把被 meow 改成 loopback 的网卡 DNS 恢复回去）也只在
 「上一次或这一次是 `pc`」时才做——`off` 形态起停都不再为那几次 CIM 查询付 0.5 s 的冷启动。
 
@@ -439,10 +441,12 @@ dns:
   fake-ip-range: 198.18.0.1/16
 ```
 
-- 宿主进程要以管理员运行（Wintun 适配器要提权）。没提权或 Wintun 不可用时，meow
-  可能不退出、只在内存里把 `tun.enable` 回滚成 false；插件会等 `meow-tun*` 上的
-  fake-ip 网段路由（默认 `198.18.0.0/16`）真的出现（最多 10 秒），没出现就停掉它
-  并降回 `off`，页面会显示“未能切到 tun，已退回 off”，不再谎报接管成功。
+- 宿主进程要以管理员运行（Wintun 适配器要提权）。没提权时插件**不会去起** `pc` 形态：
+  切换前先查一次权限，页面直接显示“没能切到 tun”和原因（用管理员重启 svcd，或
+  `svcd install-service` 装成服务——服务是 LocalSystem，权限够）。
+- 有权限但 TUN 仍建不起来时，meow 可能不退出、只在内存里把 `tun.enable` 回滚成 false；
+  插件会等 `meow-tun*` 上的 fake-ip 网段路由（默认 `198.18.0.0/16`）真的出现（最多 10 秒），
+  没出现就停掉它并降回 `off`，页面同样显示回退，不会谎报接管成功。
 - 选 `off` 就把 `tun.enable` 关掉：不建 TUN 适配器、不动路由和 DNS，只有 `mixed-port` 能代理。
 - `mixed-port` 以 `config` 里的为准，没写时插件补 `7890`。
 - 订阅里带进来的 `tproxy-port` / `routing-mark` 会被删掉：那是 Linux nftables / pf 的路。
