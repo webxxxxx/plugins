@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-03T04:56:35Z",
+  "generated_at": "2026-12-03T05:01:57Z",
   "releases": [
+    {
+      "version": "0.1.89",
+      "released": "2026-12-03T05:01:24Z",
+      "notes": "- fix(manage): manifest view keeps inputSchema so the console can gate kind=core (#480)\n- merge #480: 检查更新弹框的 svcd 更新日志（manifest 视图保留 inputSchema）"
+    },
     {
       "version": "0.1.88",
       "released": "2026-12-03T04:47:33Z",
@@ -97,11 +102,6 @@
       "version": "0.1.60",
       "released": "2026-12-01T10:31:36Z",
       "notes": "- refactor(selfinstall): 二进制替换搬进 upgrade/swap.rs (#440)\n- fix(selfinstall): 把运行中的镜像挪到空闲槽位，第二次自升级不再撞 os error 5 (#440)\n- merge #440: 自升级第二次不再被上一版挪开的 .old 镜像挡住"
-    },
-    {
-      "version": "0.1.59",
-      "released": "2026-12-01T08:31:04Z",
-      "notes": "- fix(desktop): .desktop 的 Icon= 不再尾随字面 \\n（#436）\n- merge #436: .desktop 的 Icon= 不再尾随字面 \\n\n- feat(desktop): Linux 每个插件窗口独立 WM_CLASS，.desktop 写 StartupWMClass（#437）\n- merge #437: Linux 每插件窗口独立 WM_CLASS 与 StartupWMClass\n- fix(desktop): SVG 文字在缺 Windows 字体的宿主上不再被丢弃（#438）\n- fix(supervise): 插件子进程 cwd 固定为插件根，避免继承已删除目录（#439）\n- merge #438: SVG 文字按宿主字体回退\n- merge #439: 插件子进程 cwd 固定为插件根"
     }
   ]
 }
