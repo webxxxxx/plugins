@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "meow",
-  "generated_at": "2026-12-03T04:30:22Z",
+  "generated_at": "2026-12-03T04:56:26Z",
   "releases": [
+    {
+      "version": "1.3.32",
+      "released": "2026-12-03T04:56:08Z",
+      "notes": "- fix(meow): 没提权时切 tun 直接说原因，别让 meow 撞满 5 次再回退"
+    },
     {
       "version": "1.3.31",
       "released": "2026-12-03T04:05:59Z",
@@ -22,11 +27,6 @@
       "version": "1.3.28",
       "released": "2026-12-01T08:40:42Z",
       "notes": "- fix(meow): 切回 pc/off 保留 dns.listen 端口，5353 冲突时迁到 1053（#39）"
-    },
-    {
-      "version": "1.3.27",
-      "released": "2026-12-01T04:51:09Z",
-      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/plugin-store-v0.1.51...meow-v1.3.27"
     }
   ]
 }
