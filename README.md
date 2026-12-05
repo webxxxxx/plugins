@@ -1005,7 +1005,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
   "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/my-plugin",
   "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/my-plugin/README.md",
   "license": "Apache-2.0",
-  "category": "network"
+  "category": "tools"
 }
 ```
 
@@ -1014,7 +1014,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - `detailUrl` 只能是 https；商店抓取并渲染 Markdown，不执行 HTML。
 - `author` 是声明的归属，不是验证过的身份；`publisher` 不写进清单，由签名 key 决定。
 - `license` 写 SPDX 短名（如 `Apache-2.0`）。
-- `category` 可选：商城与编辑器分组/筛选用的小写 slug（`[a-z][a-z0-9-]{0,31}`），宿主只校验形态、不闭集合，`builtin` 保留给内置能力；目录只为**声明了**的行写这个字段，缺省显示为 `other`。`docs/plugins.md` 是人读表，不加分类列。
+- `category` 可选：商城与编辑器分组/筛选用的小写 slug（`[a-z][a-z0-9-]{0,31}`），宿主只校验形态、不闭集合，`builtin` 保留给内置能力；目录只为**声明了**的行写这个字段，缺省显示为 `other`。商城把固定词表平铺成「图标 + 两字名」（工具/游戏/影音/社交/生活/理财，另有「全部」），显示名与图标由商城维护。`docs/plugins.md` 是人读表，不加分类列。
 - 每个插件目录应有一份自己的 `README.md`；`detailUrl` 指向它在 `main` 上的 raw 地址，商店详情页会渲染这份 Markdown。
 
 目录侧有一个时序：生成器只在清单版本等于已发布行的版本时才用清单里的展示字段，否则沿用上一版目录行。改完字段要跟着一次发布（或重新生成目录）才会出现在 `docs/plugins.json`。

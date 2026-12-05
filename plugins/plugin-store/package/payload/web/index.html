@@ -138,18 +138,33 @@
   .refresh-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 10px; color: var(--muted); }
   .refresh-icon:hover:not(:disabled) { color: var(--accent); }
   .refresh-icon svg { display: block; width: 17px; height: 17px; }
-  /* 分类是服务端筛选：控件只列目录报过的分类，选择后重新检索第一页。 */
-  .category-select {
-    flex: 0 1 180px;
-    height: 40px;
-    padding: 0 10px;
+  /* 分类是服务端筛选：词表固定、图标内联，横向平铺一行；窄屏可横向滚动。
+     选中态用实心主色，和搜索/安装状态两个控件拉开层级。 */
+  .category-bar {
+    display: flex;
+    gap: 8px;
+    margin: -4px 0 14px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .category-bar::-webkit-scrollbar { display: none; }
+  .category-tab {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 14px 0 10px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: var(--panel);
-    color: var(--ink);
-    font: inherit;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
   }
-  .category-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 111, 237, .12); }
+  .category-tab:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+  .category-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .category-tab svg { display: block; width: 16px; height: 16px; }
   label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); white-space: nowrap; }
   .notice { border-radius: 8px; padding: 9px 12px; margin: 10px 0; font-size: 13px; }
   .notice.warn { color: var(--warn); background: var(--warn-bg); }
@@ -505,13 +520,12 @@
       <button type="button" data-filter="installed" aria-pressed="false">已安装</button>
       <button type="button" data-filter="missing" aria-pressed="false">未安装</button>
     </div>
-    <select id="category" class="category-select" aria-label="按分类筛选" hidden>
-      <option value="">全部分类</option>
-    </select>
     <button id="refresh" class="refresh-icon" type="button" title="刷新列表" aria-label="刷新列表">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
     </button>
   </div>
+
+  <nav id="category-bar" class="category-bar" role="tablist" aria-label="按分类筛选" hidden></nav>
 
   <section class="panel" aria-label="插件列表">
     <div class="table-wrap">
@@ -622,7 +636,7 @@
   const noticeClose = $('noticeclose');
   const queryInput = $('query');
   const filterBar = $('installed-filter');
-  const categorySelect = $('category');
+  const categoryBar = $('category-bar');
   const refreshButton = $('refresh');
   const prevButton = $('prev');
   const nextButton = $('next');
@@ -863,26 +877,69 @@
     };
   }
 
+  // 商城分类：固定词表（两字名 + 内联图标），服务端按 slug 过滤。
+  // 目录报告了词表外的 slug 时追加在后面，用通用图标兜底。
+  const CATEGORY_TABS = [
+    { slug: '', label: '全部' },
+    { slug: 'tools', label: '工具' },
+    { slug: 'game', label: '游戏' },
+    { slug: 'media', label: '影音' },
+    { slug: 'social', label: '社交' },
+    { slug: 'life', label: '生活' },
+    { slug: 'finance', label: '理财' },
+  ];
+  const CATEGORY_SHAPES = {
+    '': '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
+    tools: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    game: '<rect x="2.5" y="7" width="19" height="10" rx="5"/><path d="M7.5 10.5v3"/><path d="M6 12h3"/><path d="M16.5 11h.01"/><path d="M18.5 13h.01"/>',
+    media: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.6 15.6 12 10 15.4z"/>',
+    social: '<path d="M20 14.5a3.5 3.5 0 0 1-3.5 3.5H9l-4 3v-3.6A3.5 3.5 0 0 1 4 14.5v-6A3.5 3.5 0 0 1 7.5 5h9A3.5 3.5 0 0 1 20 8.5z"/>',
+    life: '<path d="M4 10.5 12 4l8 6.5"/><path d="M6.5 9.5V19h11V9.5"/>',
+    finance: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 3.5-4 3 2.5L19 8"/>',
+    more: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/><path d="M12 8.5v7"/>',
+  };
+
+  function categoryLabel(slug) {
+    const known = CATEGORY_TABS.find((tab) => tab.slug === slug);
+    return known ? known.label : slug;
+  }
+
   /**
-   * 分类筛选器由目录自己报告的分类构成（`categories`），客户端不猜词表。
-   * 老目录没有这个字段时整个控件隐藏，页面回到「全部分类」。
+   * 分类栏展示完整词表（两字名 + 图标），目录报告的词表外 slug 追加在后面。
+   * 老 store 不认 `category` 参数（响应里没有 `categories` 字段）时整条栏隐藏。
    */
-  function syncCategories(data) {
-    const list = Array.isArray(data && data.categories) ? data.categories : [];
-    const names = list
+  function renderCategoryBar(data) {
+    const supported = Array.isArray(data && data.categories);
+    categoryBar.hidden = !supported;
+    if (!supported) return;
+    const reported = (data.categories || [])
       .map((item) => item && item.name)
       .filter((name) => typeof name === 'string' && name);
-    if (state.category && !names.includes(state.category)) state.category = '';
-    categorySelect.hidden = names.length === 0;
-    if (names.length === 0) return;
-    const options = [''].concat(names).map((name) => {
-      const option = document.createElement('option');
-      option.value = name;
-      option.textContent = name || '全部分类';
-      option.selected = name === state.category;
-      return option;
-    });
-    categorySelect.replaceChildren(...options);
+    const known = new Set(CATEGORY_TABS.map((tab) => tab.slug));
+    const extra = reported.filter((name) => !known.has(name)).slice(0, 6);
+    if (state.category && !known.has(state.category) && !extra.includes(state.category)) {
+      state.category = '';
+    }
+    const tabs = CATEGORY_TABS.concat(extra.map((slug) => ({ slug, label: categoryLabel(slug) })));
+    categoryBar.replaceChildren(
+      ...tabs.map((tab) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'category-tab' + (tab.slug === state.category ? ' active' : '');
+        button.dataset.category = tab.slug;
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-selected', String(tab.slug === state.category));
+        const icon = document.createElement('span');
+        icon.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          (CATEGORY_SHAPES[tab.slug] || CATEGORY_SHAPES.more) +
+          '</svg>';
+        const label = document.createElement('span');
+        label.textContent = tab.label;
+        button.append(icon, label);
+        return button;
+      }),
+    );
   }
 
   /**
@@ -958,7 +1015,7 @@
       }
       if (installed) state.installed = installed;
       state.data = data;
-      syncCategories(data);
+      renderCategoryBar(data);
       if (data.self) state.selfId = data.self;
       state.page = data.page || 1;
       render();
@@ -1046,20 +1103,24 @@
       const strong = document.createElement('strong');
       strong.textContent = state.query
         ? '没有匹配的插件'
-        : state.filter === 'installed'
-          ? '还没有已安装的插件'
-          : state.filter === 'missing'
-            ? '没有未安装的插件'
-            : '当前设备没有可安装的包';
+        : state.category
+          ? categoryLabel(state.category) + '分类还没有插件'
+          : state.filter === 'installed'
+            ? '还没有已安装的插件'
+            : state.filter === 'missing'
+              ? '没有未安装的插件'
+              : '当前设备没有可安装的包';
       td.appendChild(strong);
       const hint = document.createElement('div');
       hint.textContent = state.query
         ? '换个名称试试，或清空搜索框。'
-        : state.filter === 'installed'
-          ? '切到「全部」，从目录里挑一个装上。'
-          : state.filter === 'missing'
-            ? '这个设备可用的包都已经装上了。'
-            : '设备平台：' + (data.target || '未知') + (data.device ? ' · ' + data.device : '') + '。目录里没有这个平台的包。';
+        : state.category
+          ? '切到「全部」看看，或等这个分类有插件。'
+          : state.filter === 'installed'
+            ? '切到「全部」，从目录里挑一个装上。'
+            : state.filter === 'missing'
+              ? '这个设备可用的包都已经装上了。'
+              : '设备平台：' + (data.target || '未知') + (data.device ? ' · ' + data.device : '') + '。目录里没有这个平台的包。';
       td.appendChild(hint);
       tr.appendChild(td);
       rows.appendChild(tr);
@@ -2026,8 +2087,10 @@
     }, 250);
   });
 
-  categorySelect.addEventListener('change', () => {
-    state.category = categorySelect.value;
+  categoryBar.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-category]');
+    if (!button || button.dataset.category === state.category) return;
+    state.category = button.dataset.category;
     state.page = 1;
     load({ quiet: true });
   });
