@@ -6,7 +6,8 @@
 #   sh tools/pack.sh sshd                           # 别的插件（它的 build.sh 支持 SVCD_DOCKER 就行）
 #
 # 宿主只需要：docker（当前用户在 docker 组）+ 宿主的 `plugin` 二进制（bundle 用）。
-# plugin-tools（打包器）缺失时会在容器里现编，编好的副本放 bin/。
+# plugin-tools（打包器）缺失、太旧或跑不起来时会在容器里现编，编好的副本放 bin/。
+# 那份副本在本机跑，所以固定编成静态 musl：容器镜像的 glibc 比本机新也不影响启动。
 set -eu
 
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -84,19 +85,38 @@ fi
 command -v docker >/dev/null 2>&1 || die "找不到 docker"
 docker info >/dev/null 2>&1 || die "连不上 docker daemon（当前用户在 docker 组里吗？重开一个 WSL 会话）"
 # 镜像按平台挑，缺了现建：x86_64-unknown-linux-gnu 用 bookworm（glibc 2.36，老发行版能跑），
-# 其余用 trixie。plugin-tools 是纯 Rust，用默认那个就够。
+# 其余用 trixie。plugin-tools 是纯 Rust，用默认那个就够——拷出来的是静态 musl，
+# 跟镜像的 glibc 无关（见下面 build_tools）。
 IMAGE=$(sh "$REPO/tools/docker/image.sh") || die "镜像准备失败"
 export SVCD_CROSS_IMAGE=$IMAGE
 
-# ---- plugin-tools：优先用已有的副本，没有（或太旧）就在容器里编一个 ----
+# ---- plugin-tools：优先用已有的副本，没有（太旧 / 本机跑不起来）就在容器里编一个 ----
+# 这个二进制在**本机**跑：units 摊单元、build 起 docker，只有真正编译那一步进容器。
+# 所以它得跟本机的 libc 合得上。容器里编出来的动态链接副本跟着**镜像**的 glibc 走：
+# 默认 trixie 是 2.41，拷到 Debian 12（2.36）上 loader 直接拒绝（GLIBC_2.39 not found）。
+# 固定编静态 musl：跟宿主发行版无关，拷到哪台同架构 Linux 上都能跑。
 TOOLS=${PLUGIN_TOOLS:-$REPO/bin/plugin-tools}
+case "$(uname -s)/$(uname -m)" in
+Linux/x86_64 | Linux/amd64) TOOLS_TARGET=x86_64-unknown-linux-musl ;;
+Linux/aarch64 | Linux/arm64) TOOLS_TARGET=aarch64-unknown-linux-musl ;;
+*) TOOLS_TARGET= ;; # 非 Linux 宿主（MSYS 等）：照老样子编，产物本来就只给同架构同 libc 用
+esac
 
 build_tools() {
-    echo "pack: 在容器里编 plugin-tools…" >&2
-    sh "$REPO/tools/docker/docker-build.sh" -r "$REPO" -w tools/cli -n plugin-tools -- cargo build --release --locked ||
-        die "plugin-tools 编译失败"
+    if [ -n "$TOOLS_TARGET" ]; then
+        echo "pack: 在容器里编 plugin-tools（静态 $TOOLS_TARGET）…" >&2
+        sh "$REPO/tools/docker/docker-build.sh" -r "$REPO" -w tools/cli -n plugin-tools -- \
+            cargo build --release --locked --target "$TOOLS_TARGET" || die "plugin-tools 编译失败"
+        _built=$WORKSPACE/plugin-tools/target/$TOOLS_TARGET/release/plugin-tools
+    else
+        echo "pack: 在容器里编 plugin-tools…" >&2
+        sh "$REPO/tools/docker/docker-build.sh" -r "$REPO" -w tools/cli -n plugin-tools -- \
+            cargo build --release --locked || die "plugin-tools 编译失败"
+        _built=$WORKSPACE/plugin-tools/target/release/plugin-tools
+    fi
+    [ -f "$_built" ] || die "plugin-tools 编完了但找不到 $_built"
     mkdir -p "$REPO/bin"
-    cp "$WORKSPACE/plugin-tools/target/release/plugin-tools" "$REPO/bin/plugin-tools"
+    cp "$_built" "$REPO/bin/plugin-tools"
     TOOLS=$REPO/bin/plugin-tools
 }
 
@@ -115,17 +135,24 @@ if [ "$TOOLS" = "$REPO/bin/plugin-tools" ] && [ -x "$TOOLS" ]; then
     fi
 fi
 
-# bin/ 里那份是某次编出来的副本，可能比源码旧：`units` 是后加的子命令，旧副本只回一句
-# "unknown verb units"，然后这里报「读不到 … 的单元」——看起来像插件配错了，其实是工具旧了。
-# 认不出这个子命令就重编一份；别的失败照实报出来（别把真正的错误盖成"工具旧"）。
-if ! _probe=$("$TOOLS" units --dir "$REPO/plugins/$NAME" 2>&1); then
+# bin/ 里那份是某次编出来的副本，可能是两种"看起来像插件配错、其实是工具不对"的情况：
+#   - 太旧：`units` 是后加的子命令，旧副本只回一句 "unknown verb units"；
+#   - 跟本机 glibc 对不上：trixie 里编的动态副本在 Debian 12 上回 "GLIBC_2.39 not found"。
+# 两种都重编一份再试；别的失败照实报出来（别把真正的错误盖成"工具不对"）。
+probe_units() { "$TOOLS" units --dir "$REPO/plugins/$NAME" 2>&1; }
+_rebuild=
+if ! _probe=$(probe_units); then
     case "$_probe" in
-    *"unknown verb"*)
-        echo "pack: $TOOLS 太旧（不认 units），重编一个…" >&2
-        rm -f "$TOOLS"
-        build_tools ;;
+    *"unknown verb"*) _rebuild="太旧（不认 units）" ;;
+    *GLIBC_* | *"error while loading shared libraries"* | *"cannot execute"* | *"Exec format error"* | *"No such file or directory"*)
+        _rebuild="跟本机的库对不上" ;;
     *) die "plugin-tools units 失败：$_probe" ;;
     esac
+fi
+if [ -n "$_rebuild" ]; then
+    echo "pack: $TOOLS $_rebuild，重编一个能跑的副本…" >&2
+    build_tools
+    _probe=$(probe_units) || die "plugin-tools units 失败：$_probe"
 fi
 
 # ---- 宿主的 plugin（bundle 用） ----

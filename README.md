@@ -2016,6 +2016,12 @@ sh tools/pack.sh my-plugin x86_64-unknown-linux-musl
 
 它在 docker 里跑构建，需要 docker 和一个叫 `plugin` 的 svcd 副本（multicall 按 `argv[0]` 分派）。
 
+打包器自己（`plugin-tools`）是**在宿主机上**跑的：摊单元、起容器、收产物都在宿主机，只有真正编译那一步进 docker。所以 `pack.sh` 放在 `bin/plugin-tools` 的那份副本固定编成静态 musl——容器镜像的 glibc 比宿主机新也不影响启动（动态副本在 Debian 12 上会报 `GLIBC_2.39 not found`）。副本缺失、比源码旧、或跟本机库对不上时会自动重编；想用手上已有的：
+
+```bash
+PLUGIN_TOOLS=/path/to/plugin-tools sh tools/pack.sh my-plugin x86_64-pc-windows-msvc
+```
+
 ### 9.3 验证包
 
 ```bash
