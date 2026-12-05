@@ -37,6 +37,7 @@ def catalog_row() -> dict[str, object]:
         "homepage": "https://example.com/demo",
         "detailUrl": "https://example.com/demo/README.md",
         "license": "MIT",
+        "category": "tools",
         "icon": "icons/demo-abc.svg",
         "size": 1024,
         "url": "https://example.com/demo-1.0.0.spk",
@@ -97,6 +98,9 @@ class QiniuCatalogMerge(unittest.TestCase):
         self.assertEqual(document["packages"][0]["name"], "演示")
         self.assertEqual(document["packages"][0]["icon"], "icons/demo-abc.svg")
         self.assertEqual(document["packages"][0]["ui"], True)
+        # The category is what the store's category filter reads; losing it in
+        # the merge silently broke the filter (the bar showed, nothing matched).
+        self.assertEqual(document["packages"][0]["category"], "tools")
         self.assertEqual(document["packages"][0]["url"], "https://dl.example.com/demo-1.0.0-x86_64-unknown-linux-gnu.spk")
         # A package with no catalog row still lists with the facts a name carries.
         self.assertNotIn("name", document["packages"][1])

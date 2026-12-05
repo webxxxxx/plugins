@@ -199,6 +199,7 @@ def history_key(key: str, tag: str) -> str:
 CATALOG_FIELDS = (
     "kind",
     "id",
+    "category",
     "name",
     "desc",
     "ui",

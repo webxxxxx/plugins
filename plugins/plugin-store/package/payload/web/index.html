@@ -416,6 +416,9 @@
     /* Two rows, two hairlines — the console's page head and catalog bar. */
     html.desktop main > header { padding: 16px 20px 14px; margin-bottom: 0; border-bottom: 1px solid var(--line-soft); }
     html.desktop main > .toolbar { padding: 12px 20px; margin: 0; border-bottom: 1px solid var(--line-soft); }
+    /* The category bar is a sibling of the toolbar, so it needs the same
+       inset: without it the first chip sits flush against the window edge. */
+    html.desktop main > .category-bar { padding: 12px 20px 0; margin: 0 0 14px; }
     html.desktop main > .panel { border: 0; border-radius: 0; box-shadow: none; }
     html.desktop th, html.desktop td { padding-left: 20px; padding-right: 20px; }
     html.desktop .pager { padding-left: 20px; padding-right: 20px; }
