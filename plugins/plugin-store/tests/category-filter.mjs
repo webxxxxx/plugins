@@ -139,6 +139,15 @@ check(
   'an empty category gets its own empty state',
   body.includes("categoryLabel(state.category) + '分类还没有插件'"),
 );
+check(
+  'hovering an active category tab keeps its white label',
+  /\.category-tab:hover:not\(:disabled\):not\(\.active\)/.test(page) &&
+    /\.category-tab\.active\s*\{[^}]*color:\s*#fff/.test(page),
+);
+check(
+  'the old hover rule that repaints the active label is gone',
+  !/\.category-tab:hover:not\(:disabled\)\s*\{[^}]*color:\s*var\(--accent\)/.test(page),
+);
 
 if (failures > 0) {
   console.log(failures + ' failure(s)');

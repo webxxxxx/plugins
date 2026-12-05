@@ -162,7 +162,9 @@
     font-size: 13px;
     font-weight: 600;
   }
-  .category-tab:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+  /* Active tabs are already accent-filled; hovering one must not repaint the
+     label accent-on-accent. Only the inactive tabs take the hover tint. */
+  .category-tab:hover:not(:disabled):not(.active) { color: var(--accent); border-color: var(--accent); }
   .category-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
   .category-tab svg { display: block; width: 16px; height: 16px; }
   label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); white-space: nowrap; }
