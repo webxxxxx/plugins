@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "sshfs",
   "name": "SSHFS 挂载",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
   "category": "tools",
   "author": {
