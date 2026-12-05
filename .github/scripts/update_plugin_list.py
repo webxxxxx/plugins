@@ -68,6 +68,10 @@ CORE_TAG_RE = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)$")
 CORE_CHANGELOG_KEEP = 20
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
+# 展示分类的形态（决定在 plugin-manager 仓：#513 / ADR-0048）。目录只携带
+# 消费者能用来筛选的值；`builtin` 是宿主保留值，作者声明它不算数。
+CATEGORY_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+
 
 def api_get(url: str, token: str | None) -> object:
     headers = {
@@ -193,6 +197,25 @@ def ui_surface(manifest: dict[str, object]) -> bool:
     return isinstance(ui, dict) and ui.get("type") != "headerless"
 
 
+def category_field(manifest: dict[str, object]) -> str | None:
+    """The author's display category, or None when absent or unusable.
+
+    The host validates the same slug shape; the catalog carries only what a
+    consumer can filter on, so an invalid value is warned about and dropped
+    (the store then shows ``other``) — never repaired into something else.
+    """
+    value = manifest.get("category")
+    if value is None:
+        return None
+    if isinstance(value, str) and CATEGORY_RE.fullmatch(value) and value != "builtin":
+        return value
+    print(
+        f"warning: {manifest.get('id')}: ignoring invalid category {value!r}",
+        file=sys.stderr,
+    )
+    return None
+
+
 def author_field(manifest: dict[str, object]) -> dict[str, str] | None:
     author = manifest.get("author")
     if not isinstance(author, dict):
@@ -300,6 +323,9 @@ def metadata_for(
                 # uses it to pick its default icon; it is not a security fact.
                 "ui": ui_surface(manifest),
             }
+            category = category_field(manifest)
+            if category:
+                fields["category"] = category
             author = author_field(manifest)
             if author:
                 fields["author"] = author
@@ -324,6 +350,7 @@ def metadata_for(
         "name",
         "desc",
         "ui",
+        "category",
         "author",
         "homepage",
         "detailUrl",

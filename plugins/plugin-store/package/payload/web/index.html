@@ -138,6 +138,18 @@
   .refresh-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 10px; color: var(--muted); }
   .refresh-icon:hover:not(:disabled) { color: var(--accent); }
   .refresh-icon svg { display: block; width: 17px; height: 17px; }
+  /* 分类是服务端筛选：控件只列目录报过的分类，选择后重新检索第一页。 */
+  .category-select {
+    flex: 0 1 180px;
+    height: 40px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--ink);
+    font: inherit;
+  }
+  .category-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 111, 237, .12); }
   label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); white-space: nowrap; }
   .notice { border-radius: 8px; padding: 9px 12px; margin: 10px 0; font-size: 13px; }
   .notice.warn { color: var(--warn); background: var(--warn-bg); }
@@ -493,6 +505,9 @@
       <button type="button" data-filter="installed" aria-pressed="false">已安装</button>
       <button type="button" data-filter="missing" aria-pressed="false">未安装</button>
     </div>
+    <select id="category" class="category-select" aria-label="按分类筛选" hidden>
+      <option value="">全部分类</option>
+    </select>
     <button id="refresh" class="refresh-icon" type="button" title="刷新列表" aria-label="刷新列表">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
     </button>
@@ -607,6 +622,7 @@
   const noticeClose = $('noticeclose');
   const queryInput = $('query');
   const filterBar = $('installed-filter');
+  const categorySelect = $('category');
   const refreshButton = $('refresh');
   const prevButton = $('prev');
   const nextButton = $('next');
@@ -684,7 +700,7 @@
     error: '失败',
   };
 
-  const state = { page: 1, query: '', filter: 'all', data: null, job: null, installed: new Map(), loading: false, pending: false, selfId: null };
+  const state = { page: 1, query: '', filter: 'all', category: '', data: null, job: null, installed: new Map(), loading: false, pending: false, selfId: null };
   // The variant (device id, '' for the portable build) the operator picked for
   // a row, per plugin. The installed variant wins over this once the host
   // reports one; this only remembers a deliberate switch.
@@ -843,7 +859,30 @@
       scope: 'device',
       platform: HOST.platform || undefined,
       device: HOST.device || undefined,
+      category: state.category || undefined,
     };
+  }
+
+  /**
+   * 分类筛选器由目录自己报告的分类构成（`categories`），客户端不猜词表。
+   * 老目录没有这个字段时整个控件隐藏，页面回到「全部分类」。
+   */
+  function syncCategories(data) {
+    const list = Array.isArray(data && data.categories) ? data.categories : [];
+    const names = list
+      .map((item) => item && item.name)
+      .filter((name) => typeof name === 'string' && name);
+    if (state.category && !names.includes(state.category)) state.category = '';
+    categorySelect.hidden = names.length === 0;
+    if (names.length === 0) return;
+    const options = [''].concat(names).map((name) => {
+      const option = document.createElement('option');
+      option.value = name;
+      option.textContent = name || '全部分类';
+      option.selected = name === state.category;
+      return option;
+    });
+    categorySelect.replaceChildren(...options);
   }
 
   /**
@@ -919,6 +958,7 @@
       }
       if (installed) state.installed = installed;
       state.data = data;
+      syncCategories(data);
       if (data.self) state.selfId = data.self;
       state.page = data.page || 1;
       render();
@@ -1984,6 +2024,12 @@
       state.page = 1;
       load({ quiet: true });
     }, 250);
+  });
+
+  categorySelect.addEventListener('change', () => {
+    state.category = categorySelect.value;
+    state.page = 1;
+    load({ quiet: true });
   });
 
   // The segmented filter is a view of the same rows, not a second request:

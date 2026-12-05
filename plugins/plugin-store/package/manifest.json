@@ -4,6 +4,7 @@
   "name": "插件商店",
   "version": "0.1.68",
   "desc": "浏览、搜索并安装插件",
+  "category": "management",
   "author": {
     "name": "webxxxxx",
     "url": "https://github.com/webxxxxx"
@@ -32,7 +33,7 @@
   "capabilities": [
     {
       "name": "search",
-      "desc": "检索资源：kind=plugin 分页/搜索插件目录；kind=core 返回 svcd 最新发布清单（refresh=true 跳过本地缓存）",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=core 返回 svcd 最新发布清单（refresh=true 跳过本地缓存）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -56,6 +57,10 @@
           },
           "device": {
             "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 32
           },
           "repo": {
             "type": "string",

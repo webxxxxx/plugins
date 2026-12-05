@@ -4,6 +4,7 @@
   "name": "厂商后台插件入口",
   "version": "1.0.7",
   "desc": "把插件页与「应用插件」菜单接进厂商 httpd：bind mount + app.js 菜单注入，停止时还原原厂后台",
+  "category": "network",
   "author": {
     "name": "webxxxxx",
     "url": "https://github.com/webxxxxx"

@@ -473,12 +473,30 @@ impl PluginStore {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty() && value.len() <= 128);
+        // 分类是可选的筛选条件；空串等于没给。目录里缺字段的行归 `other`。
+        let category = arguments
+            .get("category")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && value.len() <= 32);
 
         let state = match self.state.lock() {
             Ok(state) => state,
             Err(_) => return ToolOutcome::error("状态锁不可用"),
         };
-        let page = catalog::select(&state.entries, target, device, scope, &query, page);
+        let page = catalog::select(
+            &state.entries,
+            target,
+            device,
+            scope,
+            &query,
+            category,
+            page,
+        );
+        let categories: Vec<Value> = catalog::categories(&state.entries)
+            .into_iter()
+            .map(|(name, count)| json!({"name": name, "count": count}))
+            .collect();
         // One row per install slot: `variants` are the artifacts that share an
         // id, a version and a platform (a device-restricted build next to the
         // portable one). The page picks the variant that matches what is
@@ -521,6 +539,8 @@ impl PluginStore {
             "self": self.own_id,
             "device": device,
             "scope": scope,
+            "category": category,
+            "categories": categories,
             "source": state.source.clone(),
             "source_url": state.source_url.clone(),
             "catalog_source": self.settings.catalog_source.as_str(),
@@ -1174,6 +1194,7 @@ fn entry_json(
         "issues_url": issues_url(entry),
         "license": entry.meta.license,
         "has_ui": entry.meta.has_ui,
+        "category": entry.meta.category.as_deref().unwrap_or(catalog::DEFAULT_CATEGORY),
         "icon_url": icon_url,
         "version": entry.version,
         "platform": entry.platform,
@@ -2848,6 +2869,74 @@ mod tests {
     }
 
     #[test]
+    fn search_plugins_filters_by_category_and_reports_the_vocabulary() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-category-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = store_with(&dir, job("done"));
+        let entry = |name: &str, category: Option<&str>| catalog::Entry {
+            name: name.into(),
+            version: "1.0.0".into(),
+            platform: "x86_64-unknown-linux-gnu".into(),
+            size: "1.0 MiB".into(),
+            size_bytes: 1024 * 1024,
+            url: format!("https://example.test/{name}-1.0.0.spk"),
+            device: None,
+            meta: catalog::Meta {
+                category: category.map(str::to_string),
+                ..catalog::Meta::default()
+            },
+        };
+        {
+            let mut state = store.state.lock().unwrap();
+            state.job = None;
+            state.entries = vec![
+                entry("network-one", Some("network")),
+                entry("network-two", Some("network")),
+                entry("plain", None),
+            ];
+        }
+
+        let search = |arguments: Value| match store.search(&arguments) {
+            ToolOutcome::Text(text) => serde_json::from_str::<Value>(&text).expect("JSON"),
+            _ => panic!("expected a text result"),
+        };
+        let all = search(json!({ "kind": "plugin", "scope": "all" }));
+        assert_eq!(all["total"], 3);
+        assert_eq!(
+            all["categories"],
+            json!([{"name": "network", "count": 2}]),
+            "{all}"
+        );
+        assert_eq!(
+            all["items"][0]["variants"][0]["category"], "network",
+            "the row carries what the catalog declared"
+        );
+        let plain = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "plain")
+            .expect("plain row");
+        assert_eq!(plain["variants"][0]["category"], "other");
+
+        let network = search(json!({ "kind": "plugin", "scope": "all", "category": "network" }));
+        assert_eq!(network["total"], 2);
+        assert!(network["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["variants"][0]["category"] == "network"));
+
+        let other = search(json!({ "kind": "plugin", "scope": "all", "category": "other" }));
+        assert_eq!(other["total"], 1, "unlabelled rows are the other bucket");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn list_exposes_display_fields_and_resolves_the_icon_against_the_catalog() {
         let dir = std::env::temp_dir().join(format!(
             "plugin-store-list-meta-{}-{}",
@@ -2871,6 +2960,7 @@ mod tests {
                 url: "https://example.test/demo-1.0.0.spk".into(),
                 device: None,
                 meta: catalog::Meta {
+                    category: None,
                     id: Some("demo".into()),
                     display_name: Some("演示".into()),
                     summary: Some("一句话简介".into()),
@@ -2948,6 +3038,7 @@ mod tests {
                 url: "https://github.com/webxxxxx/plugins/releases/download/v1/demo.spk".into(),
                 device: None,
                 meta: catalog::Meta {
+                    category: None,
                     id: Some("demo".into()),
                     display_name: Some("演示".into()),
                     summary: Some("一句话简介".into()),

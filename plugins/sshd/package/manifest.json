@@ -4,6 +4,7 @@
   "name": "SSH 与 SFTP 服务",
   "version": "1.0.3",
   "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
+  "category": "remote",
   "author": {
     "name": "webxxxxx",
     "url": "https://github.com/webxxxxx"
