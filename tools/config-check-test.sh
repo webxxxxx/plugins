@@ -128,10 +128,8 @@ token = "t"
 EOF
         ;;
     plugin-store)
-        cat >"$_path" <<'EOF'
-{"catalog_source": "github", "gitee_base": "https://gitee.com/webxxxxx/plugins",
- "qiniu_base": "", "github_token": "", "release_cache_minutes": 15}
-EOF
+        # 四个基地址都有默认值：不填也能用，所以「好配置」就是模板原样。
+        cp "$REPO/plugins/plugin-store/package/config/config.json" "$_path"
         ;;
     sshd)
         cp "$REPO/plugins/sshd/package/config/config" "$_path"
@@ -163,8 +161,8 @@ bad_fixture() { # $1=插件 → 打印路径
         sed 's/token = "t"/token = "t"\nrecord_type = "AAAAA"/' "$WORK/$1.good" >"$_path"
         ;;
     plugin-store)
-        # qiniu 源没有桶地址：运行时会悄悄退回 GitHub 列表。
-        printf '{"catalog_source": "qiniu"}\n' >"$_path"
+        # 基地址必须是 http(s)：这不是「退回默认」，而是拼不出 URL 的错。
+        printf '{"qiniu_base": "ftp://example.com"}\n' >"$_path"
         ;;
     sshd)
         printf 'port = 70000\n' >"$_path"

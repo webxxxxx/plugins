@@ -254,15 +254,6 @@ fn changelog_is_fresh(fetched_at: u64) -> bool {
     now.saturating_sub(fetched_at) < CHANGELOG_TTL_SECS
 }
 
-/// The cache shape the chain writes.
-///
-/// Every hop produces JSON: the bucket's `index.json`, Gitee's
-/// `raw/main/docs/index.json` and GitHub's `docs/index.json` share the
-/// `packages[]` rows. The Markdown table is documentation, not a data source.
-fn cache_format() -> catalog::Format {
-    catalog::Format::Json
-}
-
 fn other_format(format: catalog::Format) -> catalog::Format {
     match format {
         catalog::Format::Markdown => catalog::Format::Json,
