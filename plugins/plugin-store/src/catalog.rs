@@ -1,12 +1,12 @@
-//! The catalog travels as a generated Markdown table or a JSON document in the
-//! plugins repository.
+//! The catalog travels as one generated JSON document (`index.json`) in the
+//! plugins repository and its mirrors.
 //!
-//! The Markdown table is the contract the release workflow has always written
-//! and stays the back-compat view; the JSON file adds the fields the store
-//! renders (display name, summary, author, publisher, detail URL, icon). A
-//! parser is strict about the fields it needs to install a package, but an
-//! optional display field that is malformed is dropped rather than failing the
-//! whole list: one bad icon must not hide every plugin.
+//! The document carries the fields the store renders (display name, summary,
+//! author, publisher, detail URL, icon) and the `kind` that keeps host-managed
+//! core packages out of the plugin list. The parser is strict about the fields
+//! it needs to install a package, but an optional display field that is
+//! malformed is dropped rather than failing the whole list: one bad icon must
+//! not hide every plugin.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,8 +68,8 @@ pub struct Publisher {
 }
 
 /// Display-only facts about one package variant. Everything is optional: a row
-/// generated from the old Markdown table has none of it, and the store falls
-/// back to the asset name and the download facts.
+/// whose generator did not write them falls back to the asset name and the
+/// download facts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
     pub id: Option<String>,
@@ -78,7 +78,7 @@ pub struct Meta {
     pub author: Option<Author>,
     pub publisher: Option<Publisher>,
     pub homepage: Option<String>,
-    /// The Markdown page the detail view fetches. https only.
+    /// The page the detail view fetches. https only.
     pub detail_url: Option<String>,
     pub license: Option<String>,
     /// Whether the package declares a browser/GUI surface. The store picks its
@@ -144,104 +144,6 @@ pub struct Page {
     pub total: usize,
     pub page: usize,
     pub pages: usize,
-}
-
-/// The two shapes a catalog travels in.
-///
-/// `docs/plugins.md` is the Markdown table the GitHub workflow has always
-/// written; `index.json` is the navigation file the Qiniu mirror keeps in its
-/// bucket root. They carry the same rows, so everything above this module —
-/// cache, freshness guard, UI — works with whichever one answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Format {
-    Markdown,
-    Json,
-}
-
-impl Format {
-    pub fn parse(self, text: &str) -> Result<Vec<Entry>, String> {
-        match self {
-            Format::Markdown => parse(text),
-            Format::Json => parse_json(text),
-        }
-    }
-
-    /// One cache file per format: switching sources must not feed yesterday's
-    /// bytes to today's parser.
-    pub fn extension(self) -> &'static str {
-        match self {
-            Format::Markdown => "md",
-            Format::Json => "json",
-        }
-    }
-}
-
-pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
-    let mut header = false;
-    let mut entries = Vec::new();
-
-    for (number, raw) in text.lines().enumerate() {
-        let line = raw.trim();
-        if !line.starts_with('|') || !line.ends_with('|') {
-            continue;
-        }
-        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-        if cells.len() < 5 {
-            continue;
-        }
-        if !header {
-            if cells[0] == "插件" {
-                header = true;
-            }
-            continue;
-        }
-        if is_separator(cells[0]) {
-            continue;
-        }
-
-        let name = cells[0];
-        let version = cells[1];
-        let platform = cells[2];
-        let size = cells[3];
-        let url = extract_link(cells[4])
-            .ok_or_else(|| format!("第 {} 行的下载地址不是链接: {}", number + 1, cells[4]))?;
-
-        if name.is_empty() || version.is_empty() || platform.is_empty() {
-            return Err(format!("第 {} 行的插件/版本/平台为空", number + 1));
-        }
-        if !is_download_url(url) {
-            return Err(format!(
-                "第 {} 行的下载地址不是 http(s) .spk: {}",
-                number + 1,
-                url
-            ));
-        }
-
-        entries.push(Entry {
-            kind: Kind::Plugin,
-            name: name.to_string(),
-            version: version.to_string(),
-            platform: platform.to_string(),
-            size: if size.is_empty() {
-                "-".into()
-            } else {
-                size.to_string()
-            },
-            size_bytes: parse_size(size).unwrap_or(0),
-            device: device_from_asset(url, name, version, platform),
-            url: url.to_string(),
-            meta: Meta::default(),
-        });
-    }
-
-    if !header {
-        return Err("找不到插件表头".into());
-    }
-    if entries.is_empty() {
-        return Err("插件表里没有数据行".into());
-    }
-
-    Ok(canonicalize(entries))
 }
 
 /// Parse the Qiniu mirror's `index.json` (`schema: 1`) and the repository's
@@ -526,24 +428,6 @@ pub fn check_scheme(entries: &[Entry], require_https: bool) -> Result<(), String
     ))
 }
 
-fn is_separator(cell: &str) -> bool {
-    !cell.is_empty()
-        && cell
-            .chars()
-            .all(|character| character == '-' || character == ':' || character.is_whitespace())
-}
-
-fn extract_link(cell: &str) -> Option<&str> {
-    let start = cell.find("](")? + 2;
-    let rest = &cell[start..];
-    let end = rest.find(')')?;
-    Some(rest[..end].trim())
-}
-
-/// svcd names a device-restricted asset
-/// <name>-<version>-<platform>-<device>.spk. The suffix is a human hint; the
-/// host still re-checks manifest compat, but for the list it is the only
-/// device fact the generated table exposes.
 fn device_from_asset(url: &str, name: &str, version: &str, platform: &str) -> Option<String> {
     let file = url.split('/').next_back()?.split('?').next()?;
     let stem = file.strip_suffix(".spk")?;
@@ -593,22 +477,7 @@ fn valid_device(device: &str) -> Option<String> {
     Some(device.to_string())
 }
 
-fn parse_size(text: &str) -> Option<u64> {
-    let (number, unit) = text.trim().split_once(' ')?;
-    let value: f64 = number.parse().ok()?;
-    let multiplier = match unit {
-        "B" => 1.0,
-        "KiB" => 1024.0,
-        "MiB" => 1024.0 * 1024.0,
-        "GiB" => 1024.0 * 1024.0 * 1024.0,
-        _ => return None,
-    };
-    let bytes = value * multiplier;
-    (bytes.is_finite() && bytes >= 0.0).then_some(bytes as u64)
-}
-
-/// The `15.5 MiB` label the Markdown table carries as text and `index.json`
-/// carries as a byte count.
+/// The `15.5 MiB` label rendered from the byte count `index.json` carries.
 fn human_size(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
@@ -822,19 +691,26 @@ pub fn select(
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = r#"
-# 插件下载
-
-| 插件 | 版本 | 平台 | 大小 | 下载地址 |
-| --- | --- | --- | ---: | --- |
-| meow | 1.0.1 | x86_64-unknown-linux-musl | 14.7 MiB | [meow.spk](https://github.com/webxxxxx/plugins/releases/download/meow-v1.0.1/meow-1.0.1-x86_64-unknown-linux-musl.spk) |
-| sshd | 1.0.0 | x86_64-unknown-linux-gnu | 2.7 MiB | [sshd.spk](https://github.com/webxxxxx/plugins/releases/download/v0.1.1/sshd-1.0.0-x86_64-unknown-linux-gnu.spk) |
-| meow | 1.0.1 | x86_64-unknown-linux-gnu | 14.5 MiB | [meow.spk](https://github.com/webxxxxx/plugins/releases/download/meow-v1.0.1/meow-1.0.1-x86_64-unknown-linux-gnu.spk) |
-"#;
+    /// The rows the generator writes; every test that used to read the Markdown
+    /// table now reads the same facts from here.
+    const SAMPLE: &str = r#"{
+      "schema": 1,
+      "packages": [
+        {"plugin":"meow","version":"1.0.1","platform":"x86_64-unknown-linux-musl",
+         "size":15414067,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/meow-v1.0.1/meow-1.0.1-x86_64-unknown-linux-musl.spk"},
+        {"plugin":"sshd","version":"1.0.0","platform":"x86_64-unknown-linux-gnu",
+         "size":2831155,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/v0.1.1/sshd-1.0.0-x86_64-unknown-linux-gnu.spk"},
+        {"plugin":"meow","version":"1.0.1","platform":"x86_64-unknown-linux-gnu",
+         "size":15204352,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/meow-v1.0.1/meow-1.0.1-x86_64-unknown-linux-gnu.spk"}
+      ]
+    }"#;
 
     #[test]
-    fn parses_the_generated_table() {
-        let entries = parse(SAMPLE).unwrap();
+    fn parses_the_generated_index() {
+        let entries = parse_json(SAMPLE).unwrap();
         assert_eq!(entries.len(), 3);
         let meow = entries
             .iter()
@@ -843,6 +719,15 @@ mod tests {
         assert_eq!(meow.name, "meow");
         assert_eq!(meow.size_bytes, 15_414_067);
         assert!(meow.url.ends_with(".spk"));
+    }
+
+    /// The Markdown table is documentation, not a data source: feeding it to the
+    /// parser must fail instead of half-working.
+    #[test]
+    fn the_markdown_table_is_not_a_catalog() {
+        let table = "# 插件下载\n\n| 插件 | 版本 | 平台 | 大小 | 下载地址 |\n| --- | --- | --- | ---: | --- |\n";
+        let error = parse_json(table).expect_err("markdown is not JSON");
+        assert!(error.contains("JSON"), "{error}");
     }
 
     const INDEX: &str = r#"{
@@ -889,9 +774,9 @@ mod tests {
         assert_eq!(sshd.device.as_deref(), Some("router1"));
         assert_eq!(sshd.size, "625.0 KiB");
 
-        let markdown = parse(SAMPLE).unwrap();
-        assert!(!is_older(&entries, &markdown));
-        assert!(!is_older(&markdown, &entries));
+        let same = parse_json(SAMPLE).unwrap();
+        assert!(!is_older(&entries, &same));
+        assert!(!is_older(&same, &entries));
     }
 
     #[test]
@@ -944,24 +829,14 @@ mod tests {
         assert!(error.contains("a-1.0.0"), "{error}");
 
         // An https-only list passes both.
-        let https = parse(SAMPLE).unwrap();
+        let https = parse_json(SAMPLE).unwrap();
         assert!(check_scheme(&https, true).is_ok());
         assert!(check_scheme(&https, false).is_ok());
     }
 
     #[test]
-    fn the_format_keeps_one_parser_per_wire_shape() {
-        assert!(Format::Markdown.parse(SAMPLE).is_ok());
-        assert!(Format::Markdown.parse(INDEX).is_err());
-        assert!(Format::Json.parse(INDEX).is_ok());
-        assert!(Format::Json.parse(SAMPLE).is_err());
-        assert_eq!(Format::Markdown.extension(), "md");
-        assert_eq!(Format::Json.extension(), "json");
-    }
-
-    #[test]
     fn filters_to_the_device_and_searches_by_name() {
-        let entries = parse(SAMPLE).unwrap();
+        let entries = parse_json(SAMPLE).unwrap();
         let page = select(
             &entries,
             Kind::Plugin,
@@ -1151,24 +1026,23 @@ mod tests {
         assert_eq!((page.page, page.items.len()), (3, 20));
     }
 
-    const DEVICE_SAMPLE: &str = r#"
-| 插件 | 版本 | 平台 | 大小 | 下载地址 |
-| --- | --- | --- | ---: | --- |
-| universal | 1.0.0 | x86_64-unknown-linux-gnu | 1.0 MiB | [universal.spk](https://github.com/webxxxxx/plugins/releases/download/v1/universal-1.0.0-x86_64-unknown-linux-gnu.spk) |
-| sshd | 1.0.0 | x86_64-unknown-linux-gnu | 2.8 MiB | [sshd.spk](https://github.com/webxxxxx/plugins/releases/download/v1/sshd-1.0.0-x86_64-unknown-linux-gnu-sr6110.spk) |
-| sshd | 1.0.0 | x86_64-unknown-linux-gnu | 2.8 MiB | [sshd.spk](https://github.com/webxxxxx/plugins/releases/download/v1/sshd-1.0.0-x86_64-unknown-linux-gnu-sr6110-v2.spk) |
-"#;
+    const DEVICE_SAMPLE: &str = r#"{"schema":1,"packages":[
+        {"plugin":"universal","version":"1.0.0","platform":"x86_64-unknown-linux-gnu","size":1048576,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/v1/universal-1.0.0-x86_64-unknown-linux-gnu.spk"},
+        {"plugin":"sshd","version":"1.0.0","platform":"x86_64-unknown-linux-gnu","size":2936012,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/v1/sshd-1.0.0-x86_64-unknown-linux-gnu-sr6110.spk"},
+        {"plugin":"sshd","version":"1.0.0","platform":"x86_64-unknown-linux-gnu","size":2936012,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/v1/sshd-1.0.0-x86_64-unknown-linux-gnu-sr6110-v2.spk"}]}"#;
 
-    const NAME_DEVICE_SAMPLE: &str = r#"
-| 插件 | 版本 | 平台 | 大小 | 下载地址 |
-| --- | --- | --- | ---: | --- |
-| sshd-sr6110 | 1.0.0 | x86_64-unknown-linux-gnu | 2.8 MiB | [sshd.spk](https://github.com/webxxxxx/plugins/releases/download/v1/sshd-1.0.0-x86_64-unknown-linux-gnu.spk) |
-| sshd | 1.0.0 | x86_64-unknown-linux-gnu | 2.8 MiB | [sshd.spk](https://github.com/webxxxxx/plugins/releases/download/v1/sshd-sr6110-1.0.0-x86_64-unknown-linux-gnu.spk) |
-"#;
+    const NAME_DEVICE_SAMPLE: &str = r#"{"schema":1,"packages":[
+        {"plugin":"sshd-sr6110","version":"1.0.0","platform":"x86_64-unknown-linux-gnu","size":2936012,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/v1/sshd-1.0.0-x86_64-unknown-linux-gnu.spk"},
+        {"plugin":"sshd","version":"1.0.0","platform":"x86_64-unknown-linux-gnu","size":2936012,
+         "url":"https://github.com/webxxxxx/plugins/releases/download/v1/sshd-sr6110-1.0.0-x86_64-unknown-linux-gnu.spk"}]}"#;
 
     #[test]
     fn finds_a_device_marker_on_either_side_of_the_version() {
-        let entries = parse(NAME_DEVICE_SAMPLE).unwrap();
+        let entries = parse_json(NAME_DEVICE_SAMPLE).unwrap();
         assert_eq!(entries.len(), 2);
         assert!(entries
             .iter()
@@ -1177,7 +1051,7 @@ mod tests {
 
     #[test]
     fn parses_and_filters_the_device_encoded_in_the_asset_name() {
-        let entries = parse(DEVICE_SAMPLE).unwrap();
+        let entries = parse_json(DEVICE_SAMPLE).unwrap();
         let restricted: Vec<&Entry> = entries
             .iter()
             .filter(|entry| entry.device.is_some())
@@ -1234,14 +1108,14 @@ mod tests {
     fn a_universal_and_a_device_build_are_one_row() {
         // The real shape of a variant release: same id, same version, same
         // platform — one install slot, so one row with two variants.
-        let sample = r#"
-| 插件 | 版本 | 平台 | 大小 | 下载地址 |
-| --- | --- | --- | ---: | --- |
-| wireguard | 1.2.4 | aarch64-unknown-linux-musl | 4.1 MiB | [wireguard.spk](https://github.com/webxxxxx/plugins/releases/download/wireguard-v1.2.4/wireguard-1.2.4-aarch64-unknown-linux-musl.spk) |
-| wireguard | 1.2.4 | aarch64-unknown-linux-musl | 566 KiB | [wireguard.spk](https://github.com/webxxxxx/plugins/releases/download/wireguard-v1.2.4/wireguard-1.2.4-aarch64-unknown-linux-musl-sr6110.spk) |
-| meow | 1.3.12 | aarch64-unknown-linux-musl | 11.8 MiB | [meow.spk](https://github.com/webxxxxx/plugins/releases/download/meow-v1.3.12/meow-1.3.12-aarch64-unknown-linux-musl.spk) |
-"#;
-        let entries = parse(sample).unwrap();
+        let sample = r#"{"schema":1,"packages":[
+            {"plugin":"wireguard","version":"1.2.4","platform":"aarch64-unknown-linux-musl","size":4299162,
+             "url":"https://github.com/webxxxxx/plugins/releases/download/wireguard-v1.2.4/wireguard-1.2.4-aarch64-unknown-linux-musl.spk"},
+            {"plugin":"wireguard","version":"1.2.4","platform":"aarch64-unknown-linux-musl","size":579584,
+             "url":"https://github.com/webxxxxx/plugins/releases/download/wireguard-v1.2.4/wireguard-1.2.4-aarch64-unknown-linux-musl-sr6110.spk"},
+            {"plugin":"meow","version":"1.3.12","platform":"aarch64-unknown-linux-musl","size":12373196,
+             "url":"https://github.com/webxxxxx/plugins/releases/download/meow-v1.3.12/meow-1.3.12-aarch64-unknown-linux-musl.spk"}]}"#;
+        let entries = parse_json(sample).unwrap();
         assert_eq!(entries.len(), 3);
 
         let page = select(
@@ -1293,17 +1167,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_broken_download_cell() {
-        let bad = "| 插件 | 版本 | 平台 | 大小 | 下载地址 |\n| --- | --- | --- | --- | --- |\n| x | 1.0.0 | p | 1 MiB | nope |\n";
-        assert!(parse(bad).unwrap_err().contains("下载地址"));
-    }
-
-    #[test]
-    fn parses_units() {
-        assert_eq!(parse_size("15.5 MiB"), Some(16_252_928));
-        assert_eq!(parse_size("2.7 MiB"), Some(2_831_155));
-        assert_eq!(parse_size("512 B"), Some(512));
-        assert_eq!(parse_size("nope"), None);
+    fn renders_byte_counts_the_way_the_catalog_does() {
+        assert_eq!(human_size(16_252_928), "15.5 MiB");
+        assert_eq!(human_size(2_831_155), "2.7 MiB");
+        assert_eq!(human_size(512), "512 B");
     }
 
     fn entry(name: &str, version: &str, platform: &str) -> Entry {

@@ -119,11 +119,11 @@ fn valid_plugin_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// One place a catalog can come from, with the parser its bytes need.
+/// One place a catalog can come from. Every hop answers with `index.json`, so
+/// there is no per-source parser to pick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Source {
     url: String,
-    format: catalog::Format,
 }
 
 impl Source {
@@ -144,16 +144,13 @@ impl Source {
 fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
     let mut sources = vec![Source {
         url: format!("{}/index.json", settings.qiniu_base.trim_end_matches('/')),
-        format: catalog::Format::Json,
     }];
     let gitee = settings.gitee_base.trim_end_matches('/');
     sources.push(Source {
         url: format!("{gitee}/raw/main/docs/index.json"),
-        format: catalog::Format::Json,
     });
     sources.extend(CATALOG_TEMPLATES.iter().map(|template| Source {
         url: expand(template, settings),
-        format: catalog::Format::Json,
     }));
     sources
 }
@@ -252,13 +249,6 @@ fn changelog_is_fresh(fetched_at: u64) -> bool {
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     now.saturating_sub(fetched_at) < CHANGELOG_TTL_SECS
-}
-
-fn other_format(format: catalog::Format) -> catalog::Format {
-    match format {
-        catalog::Format::Markdown => catalog::Format::Json,
-        catalog::Format::Json => catalog::Format::Markdown,
-    }
 }
 
 const TARGET: &str = match option_env!("SVCD_PLUGIN_TARGET") {
@@ -452,6 +442,7 @@ impl PluginStore {
             .map(|row| {
                 json!({
                     "name": row.name,
+                    "kind": row.kind.as_str(),
                     "version": row.version,
                     "platform": row.platform,
                     "variants": row
@@ -474,7 +465,7 @@ impl PluginStore {
             .map(|fetched| now_secs().saturating_sub(fetched) > REFRESH_AFTER.as_secs())
             .unwrap_or(true);
         let body = json!({
-            "kind": "plugin",
+            "kind": kind.as_str(),
             "items": items,
             "total": page.total,
             "page": page.page,
@@ -1468,26 +1459,21 @@ fn source_matches_settings(settings: &settings::Settings, url: &str) -> bool {
 }
 
 fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
-    let preferred = catalog::Format::Json;
     // A cached http list is fine while the chain starts at an http bucket, and
     // stale the moment the bucket moves to https.
     let require_https = settings.qiniu_base.starts_with("https://");
-    // Either cache is valid data; the configured one is merely preferred, so a
-    // user who switches sources still starts from the last known list. A cache
-    // written by a different source is still shown, but its freshness is
-    // cleared so the refresher fetches the newly selected source immediately
-    // instead of waiting out the six-hour refresh window.
-    for format in [preferred, other_format(preferred)] {
-        if let Some(mut state) = cached_state(data_dir, format, require_https) {
-            if state
-                .source_url
-                .as_deref()
-                .is_none_or(|url| !source_matches_settings(settings, url))
-            {
-                state.fetched_at = None;
-            }
-            return state;
+    // The cache from a base that is still configured starts the page; one from
+    // a base that moved is still shown, but its freshness is cleared so the
+    // refresher goes out immediately instead of waiting out the window.
+    if let Some(mut state) = cached_state(data_dir, require_https) {
+        if state
+            .source_url
+            .as_deref()
+            .is_none_or(|url| !source_matches_settings(settings, url))
+        {
+            state.fetched_at = None;
         }
+        return state;
     }
     let entries = catalog::parse_json(SNAPSHOT).unwrap_or_else(|error| {
         log_error!("内置插件列表无法解析: {error}");
@@ -1504,10 +1490,10 @@ fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
     }
 }
 
-fn cached_state(data_dir: &Path, format: catalog::Format, require_https: bool) -> Option<State> {
-    let cache = data_dir.join(format!("catalog.{}", format.extension()));
+fn cached_state(data_dir: &Path, require_https: bool) -> Option<State> {
+    let cache = data_dir.join("catalog.json");
     let text = fs::read_to_string(&cache).ok()?;
-    match format.parse(&text) {
+    match catalog::parse_json(&text) {
         Ok(entries) => {
             if let Err(error) = catalog::check_scheme(&entries, require_https) {
                 log_warn!("忽略 catalog 缓存 {}: {error}", cache.display());
@@ -1521,11 +1507,10 @@ fn cached_state(data_dir: &Path, format: catalog::Format, require_https: bool) -
             // Icon paths are relative to the catalog. The URL that produced
             // the cached text is what resolves them; without it the list still
             // works, it just has no icons.
-            let source_url =
-                fs::read_to_string(data_dir.join(format!("catalog.{}.url", format.extension())))
-                    .ok()
-                    .map(|url| url.trim().to_string())
-                    .filter(|url| url.starts_with("http"));
+            let source_url = fs::read_to_string(data_dir.join("catalog.json.url"))
+                .ok()
+                .map(|url| url.trim().to_string())
+                .filter(|url| url.starts_with("http"));
             Some(State {
                 entries,
                 source: "cache".into(),
@@ -1604,12 +1589,7 @@ fn do_refresh(
     guard.refreshing = false;
     match fetched {
         Ok(fetched) => {
-            let Fetched {
-                entries,
-                text,
-                url,
-                format,
-            } = fetched;
+            let Fetched { entries, text, url } = fetched;
             // The list may have been replaced while this fetch was in flight.
             if catalog::is_older(&entries, &guard.entries) {
                 let error = format!("{url} 返回的列表比当前这份旧，已忽略");
@@ -1618,7 +1598,7 @@ fn do_refresh(
                 log_warn!("{error}");
                 return Err(error);
             }
-            if let Err(error) = write_cache(data_dir, &text, format, &url) {
+            if let Err(error) = write_cache(data_dir, &text, &url) {
                 log_warn!("写入 catalog 缓存失败: {error}");
             }
             let count = entries.len();
@@ -1655,7 +1635,6 @@ struct Fetched {
     entries: Vec<catalog::Entry>,
     text: String,
     url: String,
-    format: catalog::Format,
 }
 
 fn fetch_catalog(
@@ -1670,7 +1649,7 @@ fn fetch_from(current: &[catalog::Entry], sources: &[Source]) -> Result<Fetched,
     let mut errors = Vec::new();
     for source in sources {
         match net::fetch_text(&[source.url.as_str()]) {
-            Ok((text, url)) => match source.format.parse(&text) {
+            Ok((text, url)) => match catalog::parse_json(&text) {
                 Ok(entries) => {
                     if let Err(error) = catalog::check_scheme(&entries, source.requires_https()) {
                         errors.push(format!("{url}: {error}"));
@@ -1684,12 +1663,7 @@ fn fetch_from(current: &[catalog::Entry], sources: &[Source]) -> Result<Fetched,
                         errors.push(format!("{url}: 返回的列表比当前这份旧，换下一个源"));
                         continue;
                     }
-                    return Ok(Fetched {
-                        entries,
-                        text,
-                        url,
-                        format: source.format,
-                    });
+                    return Ok(Fetched { entries, text, url });
                 }
                 Err(error) => errors.push(format!("{url}: {error}")),
             },
@@ -1699,14 +1673,9 @@ fn fetch_from(current: &[catalog::Entry], sources: &[Source]) -> Result<Fetched,
     Err(errors.join("；"))
 }
 
-fn write_cache(
-    data_dir: &Path,
-    text: &str,
-    format: catalog::Format,
-    url: &str,
-) -> Result<(), String> {
+fn write_cache(data_dir: &Path, text: &str, url: &str) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|error| format!("{}: {error}", data_dir.display()))?;
-    let name = format!("catalog.{}", format.extension());
+    let name = "catalog.json";
     let temporary = data_dir.join(format!("{name}.tmp"));
     let target = data_dir.join(&name);
     fs::write(&temporary, text).map_err(|error| format!("{}: {error}", temporary.display()))?;
@@ -2165,9 +2134,7 @@ mod tests {
             "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json"
         );
         assert_eq!(urls.len(), 2 + CATALOG_TEMPLATES.len());
-        assert!(urls
-            .iter()
-            .all(|source| source.format == catalog::Format::Json));
+        assert!(urls.iter().all(|source| source.url.ends_with("index.json")));
 
         // Moving a base is a config edit; the CDN templates follow the repo.
         let moved = settings::Settings {
@@ -2246,12 +2213,10 @@ mod tests {
 
         let sources = vec![Source {
             url: format!("http://{address}/index.json"),
-            format: catalog::Format::Json,
         }];
         let fetched = fetch_from(&[], &sources).expect("the local index answers");
         server.join().unwrap();
 
-        assert_eq!(fetched.format, catalog::Format::Json);
         assert_eq!(fetched.text, body);
         assert_eq!(fetched.url, format!("http://{address}/index.json"));
         assert_eq!(fetched.entries.len(), 1);
@@ -2288,7 +2253,6 @@ mod tests {
         // bargain and are not refused.
         let sources = vec![Source {
             url: format!("http://{address}/index.json"),
-            format: catalog::Format::Json,
         }];
         let fetched = fetch_from(&[], &sources).expect("plaintext mirror is usable");
         server.join().unwrap();
@@ -2303,8 +2267,8 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("catalog.json"), &body).unwrap();
-        assert!(cached_state(&dir, catalog::Format::Json, false).is_some());
-        assert!(cached_state(&dir, catalog::Format::Json, true).is_none());
+        assert!(cached_state(&dir, false).is_some());
+        assert!(cached_state(&dir, true).is_none());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2333,7 +2297,6 @@ mod tests {
 
         let sources = vec![Source {
             url: format!("http://{address}/index.json"),
-            format: catalog::Format::Json,
         }];
         let error = fetch_from(&[], &sources).unwrap_err();
         server.join().unwrap();
@@ -2341,7 +2304,7 @@ mod tests {
     }
 
     #[test]
-    fn the_json_cache_is_preferred_and_the_markdown_cache_is_a_fallback() {
+    fn the_cache_is_json_and_a_leftover_markdown_one_is_ignored() {
         let dir = std::env::temp_dir().join(format!(
             "plugin-store-cache-{}-{}",
             std::process::id(),
@@ -2366,11 +2329,13 @@ mod tests {
         assert_eq!(state.source, "cache");
         assert_eq!(state.entries[0].name, "from-json");
 
-        // A store that has only the old Markdown cache still starts from it
-        // until the next refresh replaces it (the parser is #49's removal).
+        // A leftover Markdown cache from an older store is not data any more:
+        // with no JSON cache the built-in snapshot answers instead of a parser
+        // that no longer exists.
         fs::remove_file(dir.join("catalog.json")).unwrap();
         let state = initial_state(&dir, &settings::Settings::default());
-        assert_eq!(state.entries[0].name, "from-markdown");
+        assert_eq!(state.source, "snapshot");
+        assert_ne!(state.entries[0].name, "from-markdown");
 
         fs::remove_dir_all(&dir).unwrap();
     }

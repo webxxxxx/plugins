@@ -1,4 +1,4 @@
-//! `plugin-store download`: fetch every package listed in docs/plugins.md.
+//! `plugin-store download`: fetch every package listed in docs/index.json.
 //!
 //! This deliberately calls the same `net::download` path the store uses for
 //! installs, so proxy support, the DoH fallback for poisoned GitHub asset DNS,
@@ -99,7 +99,7 @@ pub fn print_help() {
 
 把 docs/index.json 里的所有 .spk 下载到 dist/。
 
-  --manifest <path>  插件列表 Markdown（默认 {DEFAULT_MANIFEST}）
+  --manifest <path>  目录 JSON（默认 {DEFAULT_MANIFEST}）
   --output <dir>     下载目录（默认 {DEFAULT_OUTPUT}）
   --only <text>      只下载插件名/版本/平台/文件名包含该文本的包；可重复，匹配任一
   --force            重新下载已存在的包
@@ -117,19 +117,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     let text = fs::read_to_string(&options.manifest)
         .map_err(|error| format!("读取 {} 失败：{error}", options.manifest.display()))?;
-    // The table is Markdown; a Qiniu `index.json` works too, picked by suffix
-    // so `--manifest` stays one option instead of a second flag.
-    let format = if options
-        .manifest
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
-    {
-        catalog::Format::Json
-    } else {
-        catalog::Format::Markdown
-    };
-    let entries = format
-        .parse(&text)
+    let entries = catalog::parse_json(&text)
         .map_err(|error| format!("解析 {} 失败：{error}", options.manifest.display()))?;
 
     let mut packages = Vec::with_capacity(entries.len());
@@ -379,8 +367,8 @@ mod tests {
         .unwrap();
         assert_eq!(options.manifest, PathBuf::from("docs/plugins.md"));
 
-        // The catalog data file is the default; the Markdown table is not a
-        // source any more.
+        // An explicit path wins; the default is the catalog data file. A
+        // Markdown table is documentation, not a manifest.
         let defaults = Options::parse(&[]).unwrap();
         assert_eq!(defaults.manifest, PathBuf::from(DEFAULT_MANIFEST));
         assert_eq!(DEFAULT_MANIFEST, "docs/index.json");

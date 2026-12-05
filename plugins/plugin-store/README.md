@@ -36,7 +36,7 @@
 
 目录和包都走同一条固定顺序：**七牛 → Gitee → GitHub**。顺序不可配，三个基地址都可配
 （见「配置」）：一个基地址写错只会退到下一跳，不会变成空页。数据只有一份 `index.json`
-（`docs/plugins.md` 是人读的下载表，不是数据源）。
+（`docs/plugins.md` 是人读的下载表，store 不再解析它）。
 
 1. `{qiniu_base}/index.json` —— 七牛空间根目录
 2. `{gitee_base}/raw/main/docs/index.json` —— Gitee 镜像
@@ -232,13 +232,13 @@ download({ "kind": "release", "name": "svcd", "asset": "svcd-0.1.5-x86_64-pc-win
 
 发布时按 .plugin.json 的 7 个平台各自构建。build.rs 会：
 
-- 把 docs/plugins.md 复制成编译期快照（include_str!）；
+- 把 docs/index.json 复制成编译期快照（include_str!）；
 - 把 cargo 的 TARGET 写进 SVCD_PLUGIN_TARGET，作为设备过滤依据。
 
 ## 边界
 
-- 目录格式只认 `docs/plugins.md` 的 Markdown 表和七牛的 `index.json`（`schema: 1`）；表头、缺字段、
-  下载地址不是 https 的 `.spk` 都会拒绝解析并保留旧缓存。
+- 目录格式只认 `index.json`（`schema: 1`）；缺字段、`packages` 为空、下载地址不是 http(s) 的
+  `.spk` 都会拒绝解析并保留旧缓存。Markdown 表（`docs/plugins.md`）是人读文档，store 不解析它。
 - 目录里没有 Windows 包时，Windows 上的默认页是空的，这是正确结果。
 - platform 与文件名 device 后缀是列表侧过滤；manifest 里完整的 compat.devices 仍会在安装时由 svcd 再次校验。
 - 安装包必须已签名并被宿主的 trust.d 信任；未签名包需要开发机的 allow_insecure_install = on。
