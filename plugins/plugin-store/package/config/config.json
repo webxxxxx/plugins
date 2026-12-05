@@ -1,7 +1,8 @@
 {
-  "catalog_source": "github",
+  "qiniu_base": "http://spk.webx.xin",
   "gitee_base": "https://gitee.com/webxxxxx/plugins",
-  "qiniu_base": "",
+  "github_base": "https://github.com/webxxxxx/plugins",
+  "github_raw_base": "https://raw.githubusercontent.com/webxxxxx/plugins/main",
   "github_token": "",
   "release_cache_minutes": 15
 }

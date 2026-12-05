@@ -1,6 +1,6 @@
 # plugin-store — 插件商店
 
-一个 Rust 插件：读取 CI 生成的富目录 `docs/plugins.json`（读不到时回退 `docs/plugins.md`），只显示当前设备平台可安装的包，支持按名称搜索、每页 50 个、下载后安装。
+一个 Rust 插件：读取 CI 生成的富目录 `index.json`（七牛桶根 / Gitee / GitHub 的 `docs/index.json` 同一份行），只显示当前设备平台可安装的包，支持按名称搜索、每页 50 个、下载后安装。
 
 ## 界面
 
@@ -23,7 +23,7 @@
 
 ## 详情
 
-- 列表优先读 `docs/plugins.json`（和 `docs/plugins.md` 同一份 CI 产物），读不到时回退 Markdown。JSON 行可带 `icon`、`name`（显示名）、`desc`、`ui`、`author`、`publisher`、`homepage`、`detailUrl`、`license`、`category`；老目录没有这些字段也能照常列出和安装（`category` 缺省按 `other`）。
+- 列表读 `index.json`（七牛 → Gitee → GitHub，见「数据与下载」），三处是同一份 CI 产物的行。JSON 行可带 `icon`、`name`（显示名）、`desc`、`ui`、`author`、`publisher`、`homepage`、`detailUrl`、`license`、`category`；老目录没有这些字段也能照常列出和安装（`category` 缺省按 `other`）。
 - 图标取包清单的 `icons`（优先 `png`，其次 `svg`），发布 CI 复制到 `docs/icons/`，目录里写相对路径。没有图标时按 `ui` 选内置默认图：有网页/GUI 用 `default-ui.svg`，无 UI 用 `default-headless.svg`；默认图也加载失败才显示插件名首字母。
 - 点行或「详情」打开详情：显示名、id/版本/平台/变体、作者、发布者、许可和详细说明。发布者来自签名 key 的归属，安装时宿主仍验签。
 - 「项目主页」「问题反馈」在详情头部，不跟着长说明滚下去；问题反馈按 `homepage`（没有就退回发布包下载地址）推导出 GitHub 仓库的 `/issues`，非 GitHub 或没有仓库信息时不显示。
@@ -34,23 +34,19 @@
 
 ## 数据与下载
 
-列表有两个来源，由配置里的 `catalog_source` 选优先级：GitHub 的 `docs/plugins.md`
-（下面那串地址）或七牛空间根目录的 `index.json`（`qiniu_base`）。选中的先问，另一个排在它后面
-当兜底——所以 `qiniu_base` 写错或 GitHub 不可达时，商店退化到另一份列表，而不是变成空页。
+目录和包都走同一条固定顺序：**七牛 → Gitee → GitHub**。顺序不可配，三个基地址都可配
+（见「配置」）：一个基地址写错只会退到下一跳，不会变成空页。数据只有一份 `index.json`
+（`docs/plugins.md` 是人读的下载表，不是数据源）。
 
-GitHub 这份的地址按顺序尝试，取**第一个不比手里这份旧**的：
+1. `{qiniu_base}/index.json` —— 七牛空间根目录
+2. `{gitee_base}/raw/main/docs/index.json` —— Gitee 镜像
+3. GitHub：`{github_raw_base}/docs/index.json`，再加 CDN 代理
+   （raw.githack.com / cdn.statically.io / cdn.jsdelivr.net / fastly / gcore /
+   `github.com/{owner}/{repo}/raw/refs/heads/main`）
 
-1. https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.md
-2. https://raw.githack.com/webxxxxx/plugins/main/docs/plugins.md
-3. https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/plugins.md
-4. https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.md
-5. https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.md
-6. https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.md
-7. https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/plugins.md
-
-raw 排第一：它给的就是分支当前内容，没有配额。2、3 是两个无状态的 raw 代理，GitHub 不通时
-它们通常还能用。jsDelivr 放在最后：它的分支地址按 `max-age=604800` 缓存一周，实测即便发布
-流程调了 `purge.jsdelivr.net` 清理，它仍可能继续发一周前的表（有时干脆 301 回 raw）——
+raw 排第一：它给的就是分支当前内容，没有配额。CDN 里的 statically/githack 是无状态代理，
+GitHub 不通时通常还能用。jsDelivr 放在最后：它的分支地址按 `max-age=604800` 缓存一周，实测
+即便发布流程调了 `purge.jsdelivr.net` 清理，它仍可能继续发一周前的表（有时干脆 301 回 raw）——
 留着它只是「别的源全都不通时至少还有一份旧表」。
 
 插件侧还有两道保险：请求带 `Cache-Control` / `Pragma: no-cache`；抓回来的表如果每一行都
@@ -61,7 +57,7 @@ raw 排第一：它给的就是分支当前内容，没有配额。2、3 是两�
 未认证调用还有每小时 60 次的配额，而 `docs/plugins.md` 本来就是从那些 release 生成的，
 走 API 只是把同一份数据重新解析一遍。
 
-成功结果写到插件自己的数据目录 `$SVCD_PLUGIN_DIR/data/catalog.md`，6 小时后后台再刷新；首次启动/离线时用编译时嵌入的 docs/plugins.md 快照。插件目录优先取宿主导出的 `SVCD_PLUGIN_DIR`，没有就按运行中的 payload 路径往上推（`<插件>/<版本>/payload/bin/<exe>` 往上四级）——插件进程只拿 `SVCD_PLUGIN_DIR` / `SVCD_LOG_DIR` / `SVCD_TEMP_DIR` 三个目录；手动运行二进制时退到系统临时目录。页面顶部的「列表」会显示这条在线结果来自哪个域名。
+成功结果写到插件自己的数据目录 `$SVCD_PLUGIN_DIR/data/catalog.json`，6 小时后后台再刷新；首次启动/离线时用编译时嵌入的 `docs/index.json` 快照。插件目录优先取宿主导出的 `SVCD_PLUGIN_DIR`，没有就按运行中的 payload 路径往上推（`<插件>/<版本>/payload/bin/<exe>` 往上四级）——插件进程只拿 `SVCD_PLUGIN_DIR` / `SVCD_LOG_DIR` / `SVCD_TEMP_DIR` 三个目录；手动运行二进制时退到系统临时目录。页面顶部的「列表」会显示这条在线结果来自哪个域名。
 
 插件包只服务宿主 install job：`download(kind="plugin")` 直落 `$SVCD_TEMP_DIR/incoming`，宿主安装完删除；页面不再经 store 数据目录缓存、`$blob` 或浏览器 POST 字节，空间/选根由宿主预检。下载顺序：
 
@@ -78,13 +74,13 @@ raw 排第一：它给的就是分支当前内容，没有配额。2、3 是两�
 
 ### 命令行批量下载
 
-同一个二进制也能把 `docs/plugins.md` 里的包全部拉到 `dist/`，供本地安装或归档：
+同一个二进制也能把 `index.json` 里的包全部拉到 `dist/`，供本地安装或归档：
 
 ```bash
 cargo run --release --manifest-path plugins/plugin-store/Cargo.toml -- download
 ```
 
-它直接调用上面的 `net::download`，所以代理、DoH 回退和 `PLUGIN_STORE_MIRROR` 都会生效。默认读 `docs/plugins.md`、写 `dist/`；已存在文件跳过，`--force` 重下，`--dry-run` 只看清单，`--manifest` / `--output` 可换路径。`--only meow` 只下这个插件的包，`--only <完整文件名>` 只下一个包；不区分大小写，可重复。
+它直接调用上面的 `net::download`，所以代理、DoH 回退和 `PLUGIN_STORE_MIRROR` 都会生效。默认读 `docs/index.json`、写 `dist/`；已存在文件跳过，`--force` 重下，`--dry-run` 只看清单，`--manifest` / `--output` 可换路径。`--only meow` 只下这个插件的包，`--only <完整文件名>` 只下一个包；不区分大小写，可重复。
 
 ## 配置
 
@@ -99,29 +95,36 @@ plugin editconfig plugin-store --reset           # 回到模板
 
 ```json
 {
-  "catalog_source": "github",
+  "qiniu_base": "http://spk.webx.xin",
   "gitee_base": "https://gitee.com/webxxxxx/plugins",
-  "qiniu_base": "",
+  "github_base": "https://github.com/webxxxxx/plugins",
+  "github_raw_base": "https://raw.githubusercontent.com/webxxxxx/plugins/main",
   "github_token": "github_pat_…",
   "release_cache_minutes": 15
 }
 ```
 
-- `catalog_source`：`github`、`gitee` 或 `qiniu`，决定先问哪一份列表，默认 `github`。另一个来源不会消失，
-  只排在后面兜底。`gitee` 读 Gitee 镜像里的 `docs/plugins.json`，并把目录里的 GitHub 详情/主页/
-  作者链接改写成 Gitee 地址——网络里 GitHub 全不通时，列表和详情都还能用。`qiniu` 同样改写这些
-  显示链接：七牛只放列表（`index.json`）和包，不放源码树与 README，所以列表/下载走七牛，
-  详情/主页/作者仍指向 Gitee。
+- 三个基地址都有默认值，**不填也能用**：`qiniu_base` = `http://spk.webx.xin`、
+  `gitee_base` = `https://gitee.com/webxxxxx/plugins`、`github_base` =
+  `https://github.com/webxxxxx/plugins`、`github_raw_base` =
+  `https://raw.githubusercontent.com/webxxxxx/plugins/main`。空字符串等于「用默认值」。
+- **取数顺序固定**：安装包资源（目录 + 包下载）走七牛 → Gitee → GitHub；其它资源
+  （项目主页、`detailUrl`、issue、作者链接）走 Gitee → GitHub——目录里的 GitHub 链接会被
+  改写成 Gitee，抓详细说明时先试 Gitee，失败才回落到原地址。
+- **写死的是路径形状，可配的是基地址**：`/index.json`、`/raw/main/docs/index.json`、
+  `/docs/index.json`、`plugins/<id>/changelog.json` 这些是代码里的常量；CDN 主机名也是
+  常量，`{owner}` / `{repo}` 由 `github_base` 推出。换镜像只改配置，不用重编。
 - `gitee_base`：Gitee 仓库地址，默认 `https://gitee.com/webxxxxx/plugins`；必须是
   `https://gitee.com/<owner>/<repo>`（只写账号页不够，后面要拼 `/raw/main/...`）。
   **包下载地址仍取目录里的 `url` 字段**；当前 Gitee 镜像只同步代码和 `docs/`，没有 release
   附件，所以 Gitee 源解决的是列表/图标/详情，下载仍走 GitHub 或你自己的代理。
-- `qiniu_base`：七牛空间的公开域名，例如 `https://dl.example.com`（`http` 和 `https` 都行，
-  末尾斜杠可有可无，粘 `…/index.json` 也认）。只有配了它，七牛来源才存在；配了 `qiniu_base`
-  却仍留 `catalog_source: "github"`，七牛就只是 GitHub 全都不通时的最后一条路。
+- `qiniu_base`：七牛空间的公开域名，默认 `http://spk.webx.xin`（`http` 和 `https` 都行，
+  末尾斜杠可有可无，粘 `…/index.json` 也认）。它就是第一跳，不再需要「选来源」的开关。
   用 `http` 时解析规则跟着 base 走：base 是 http，索引里的 http 链接就放行（并记一条警告）；
   base 是 https，索引里出现 http 链接会被拒绝——抓列表走的是 https，就不该把下载降级回明文。
   包本身有签名，http 能保证"字节没被换"，保证不了"目录没被改"；能开证书就别停在 http。
+- `github_base` / `github_raw_base`：GitHub 仓库地址与它的 raw 端点，默认官方仓库；换成
+  fork 时两者一起改（CDN 的 `{owner}` / `{repo}` 点位由 `github_base` 推出）。
 - `github_token`：只读 PAT（读公开 release，`public_repo` 就够）。留空表示不认证。
   宿主写入的活动配置在 Linux 上是 0640；插件不会把 token 打进日志、错误文案或 `search` 结果。
 - `release_cache_minutes`：`search(kind="release")` 结果的重用窗口，默认 15，上限 1440；
@@ -130,24 +133,14 @@ plugin editconfig plugin-store --reset           # 回到模板
 优先级：配置文件 > `GITHUB_TOKEN` > `GH_TOKEN` > `<插件目录>/data/github-token`。配置文件给服务
 安装用，环境变量留给临时调试。配置解析失败只记一条警告，插件仍按默认值继续跑。
 
-所有 JSON 来源共用 `catalog.json` 缓存，Markdown 兜底写 `catalog.md`；启动时优先读配置所选来源的
-缓存，读不到再读另一份。所以切换来源不会让页面先空一次，也不会把两种格式喂给同一个解析器。
-`search(kind="plugin")` 结果里的 `catalog_source` 回显当前选择，`source_url` 回显这份列表实际来自哪个地址。
+所有来源共用一个 `catalog.json` 缓存（数据只有 JSON 一种形态；Markdown 表是文档，不是数据源）。
+`search(kind="plugin")` 结果里的 `source_url` 回显这份列表实际来自哪个地址。
 
-切到 Gitee 的一步操作：
-
-```bash
-plugin editconfig plugin-store --print > cfg.json
-# 编辑 cfg.json：catalog_source=gitee；需要换镜像时再改 gitee_base
-plugin editconfig plugin-store --file cfg.json
-plugin restart plugin-store
-```
-
-切到七牛的一步操作（改完 `plugin restart plugin-store`）：
+换镜像只改基地址（改完 `plugin restart plugin-store`）：
 
 ```bash
 plugin editconfig plugin-store --print > cfg.json   # 拿到当前值
-# 编辑 cfg.json：catalog_source=qiniu、qiniu_base=https://你的空间域名
+# 编辑 cfg.json：qiniu_base=https://你的空间域名（或把 gitee_base/github_base 换成你的 fork）
 plugin editconfig plugin-store --file cfg.json
 plugin restart plugin-store
 ```
@@ -161,7 +154,7 @@ svcd 自己不链 TLS，检查与下载 svcd 本体由 plugin-store 代劳。`se
 `kind=core` 是**宿主托管的 core 包**目录（`plugin-manager` 的 ADR-0050），本 store 还没接入：
 现在它返回一条可操作的错误，core 包由宿主预装或用 `plugin install --core` 安装。
 
-来源跟着 `catalog_source` 走：配成 `qiniu` 时先读七牛 `index.json` 的 `svcd[]`
+来源固定：先读七牛 `index.json` 的 `svcd[]`
 （`svcd_sums_url` 指向根目录的 `SHA256SUMS`），镜像里没有 `svcd` 小节才退回 GitHub，
 退回会记一条 `log_warn!`。镜像这一路不带 `github_token`——那不是 GitHub 的域名，
 PAT 不该出现在那里。

@@ -390,10 +390,7 @@ mod tests {
             "svcd-0.1.5-x86_64-unknown-linux-gnu.tar.gz"
         );
         assert_eq!(release.assets[1].size, 7_654_321);
-        assert_eq!(
-            release_json(&release)["sumsAsset"],
-            "SHA256SUMS"
-        );
+        assert_eq!(release_json(&release)["sumsAsset"], "SHA256SUMS");
     }
 
     #[test]

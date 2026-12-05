@@ -4,27 +4,32 @@
   "format": "json",
   "fields": [
     {
-      "key": "catalog_source",
-      "label": "目录来源",
-      "type": "enum",
-      "options": [
-        { "value": "github", "label": "GitHub" },
-        { "value": "gitee", "label": "Gitee" },
-        { "value": "qiniu", "label": "七牛镜像" }
-      ],
-      "default": "github"
+      "key": "qiniu_base",
+      "label": "七牛镜像地址",
+      "type": "string",
+      "default": "http://spk.webx.xin",
+      "description": "安装包目录与下载的第一跳；不填用默认镜像。"
     },
     {
       "key": "gitee_base",
       "label": "Gitee 仓库地址",
       "type": "string",
-      "default": "https://gitee.com/webxxxxx/plugins"
+      "default": "https://gitee.com/webxxxxx/plugins",
+      "description": "目录与包的第二跳；项目主页、detailUrl、issue 链接的首选。"
     },
     {
-      "key": "qiniu_base",
-      "label": "七牛镜像地址",
+      "key": "github_base",
+      "label": "GitHub 仓库地址",
       "type": "string",
-      "placeholder": "https://..."
+      "default": "https://github.com/webxxxxx/plugins",
+      "description": "最后一跳；展示链接的原始形态与 CDN 点位都由它推出。"
+    },
+    {
+      "key": "github_raw_base",
+      "label": "GitHub raw 地址",
+      "type": "string",
+      "default": "https://raw.githubusercontent.com/webxxxxx/plugins/main",
+      "description": "GitHub 侧内容树（目录、更新日志、详细说明）的第一跳。"
     },
     {
       "key": "github_token",

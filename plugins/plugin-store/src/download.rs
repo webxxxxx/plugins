@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const DEFAULT_MANIFEST: &str = "docs/plugins.md";
+const DEFAULT_MANIFEST: &str = "docs/index.json";
 const DEFAULT_OUTPUT: &str = "dist";
 
 struct Options {
@@ -97,7 +97,7 @@ pub fn print_help() {
     println!(
         "usage: plugin-store download [options]
 
-把 docs/plugins.md 里的所有 .spk 下载到 dist/。
+把 docs/index.json 里的所有 .spk 下载到 dist/。
 
   --manifest <path>  插件列表 Markdown（默认 {DEFAULT_MANIFEST}）
   --output <dir>     下载目录（默认 {DEFAULT_OUTPUT}）
@@ -377,6 +377,12 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(options.manifest, PathBuf::from("docs/plugins.md"));
+
+        // The catalog data file is the default; the Markdown table is not a
+        // source any more.
+        let defaults = Options::parse(&[]).unwrap();
+        assert_eq!(defaults.manifest, PathBuf::from(DEFAULT_MANIFEST));
+        assert_eq!(DEFAULT_MANIFEST, "docs/index.json");
         assert_eq!(options.output, PathBuf::from("dist"));
         assert!(options.force);
     }

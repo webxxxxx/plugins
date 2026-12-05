@@ -43,24 +43,17 @@ const REFRESH_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
 /// detail URL and icon. It is generated next to the Markdown table and has the
 /// same rows, so a store that cannot reach it falls back to the old view rather
 /// than to an empty page.
-const CATALOG_JSON_URLS: &[&str] = &[
-    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json",
-    "https://raw.githack.com/webxxxxx/plugins/main/docs/index.json",
-    "https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/index.json",
-    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/index.json",
-    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/index.json",
-    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/index.json",
-    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/index.json",
-];
-
-const CATALOG_URLS: &[&str] = &[
-    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.md",
-    "https://raw.githack.com/webxxxxx/plugins/main/docs/plugins.md",
-    "https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/plugins.md",
-    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.md",
-    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.md",
-    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.md",
-    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/plugins.md",
+/// The GitHub tier of the catalog chain. `{raw}` is `github_raw_base`, while the
+/// CDN hosts keep their invariant host name and take `{owner}` / `{repo}`: a
+/// mirror that moves only needs a config edit for the first hop.
+const CATALOG_TEMPLATES: &[&str] = &[
+    "{raw}/docs/index.json",
+    "https://raw.githack.com/{owner}/{repo}/main/docs/index.json",
+    "https://cdn.statically.io/gh/{owner}/{repo}/main/docs/index.json",
+    "https://cdn.jsdelivr.net/gh/{owner}/{repo}@main/docs/index.json",
+    "https://fastly.jsdelivr.net/gh/{owner}/{repo}@main/docs/index.json",
+    "https://gcore.jsdelivr.net/gh/{owner}/{repo}@main/docs/index.json",
+    "https://github.com/{owner}/{repo}/raw/refs/heads/main/docs/index.json",
 ];
 
 /// The changelog is a catalog artifact: generated next to `docs/index.json`
@@ -72,27 +65,48 @@ const CATALOG_URLS: &[&str] = &[
 /// plugin's notes from growing into a catalog-wide document a reader would
 /// download whole to show five lines (#448).
 const CHANGELOG_TEMPLATES: &[&str] = &[
-    "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/{id}/changelog.json",
-    "https://raw.githack.com/webxxxxx/plugins/main/plugins/{id}/changelog.json",
-    "https://cdn.statically.io/gh/webxxxxx/plugins/main/plugins/{id}/changelog.json",
-    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/plugins/{id}/changelog.json",
-    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/plugins/{id}/changelog.json",
-    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/plugins/{id}/changelog.json",
-    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/plugins/{id}/changelog.json",
+    "{raw}/plugins/{id}/changelog.json",
+    "https://raw.githack.com/{owner}/{repo}/main/plugins/{id}/changelog.json",
+    "https://cdn.statically.io/gh/{owner}/{repo}/main/plugins/{id}/changelog.json",
+    "https://cdn.jsdelivr.net/gh/{owner}/{repo}@main/plugins/{id}/changelog.json",
+    "https://fastly.jsdelivr.net/gh/{owner}/{repo}@main/plugins/{id}/changelog.json",
+    "https://gcore.jsdelivr.net/gh/{owner}/{repo}@main/plugins/{id}/changelog.json",
+    "https://github.com/{owner}/{repo}/raw/refs/heads/main/plugins/{id}/changelog.json",
 ];
 
 /// svcd's own notes are the same artifact shape, served from `changelog/svcd.json`
 /// beside the plugin files: the path is identical on GitHub, Gitee and the
 /// Qiniu bucket, so the check-update dialog reads it through one chain.
 const CORE_CHANGELOG_TEMPLATES: &[&str] = &[
-    "https://raw.githubusercontent.com/webxxxxx/plugins/main/changelog/svcd.json",
-    "https://raw.githack.com/webxxxxx/plugins/main/changelog/svcd.json",
-    "https://cdn.statically.io/gh/webxxxxx/plugins/main/changelog/svcd.json",
-    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/changelog/svcd.json",
-    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/changelog/svcd.json",
-    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/changelog/svcd.json",
-    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/changelog/svcd.json",
+    "{raw}/changelog/svcd.json",
+    "https://raw.githack.com/{owner}/{repo}/main/changelog/svcd.json",
+    "https://cdn.statically.io/gh/{owner}/{repo}/main/changelog/svcd.json",
+    "https://cdn.jsdelivr.net/gh/{owner}/{repo}@main/changelog/svcd.json",
+    "https://fastly.jsdelivr.net/gh/{owner}/{repo}@main/changelog/svcd.json",
+    "https://gcore.jsdelivr.net/gh/{owner}/{repo}@main/changelog/svcd.json",
+    "https://github.com/{owner}/{repo}/raw/refs/heads/main/changelog/svcd.json",
 ];
+
+/// `(owner, repo)` of the configured GitHub base, for the CDN templates.
+fn repo_parts(settings: &settings::Settings) -> (String, String) {
+    let base = settings.github_base.trim_end_matches('/');
+    match base.rsplit_once('/').and_then(|(rest, repo)| {
+        rest.rsplit_once('/')
+            .map(|(_, owner)| (owner.to_string(), repo.to_string()))
+    }) {
+        Some(parts) => parts,
+        None => ("webxxxxx".into(), "plugins".into()),
+    }
+}
+
+/// Fill `{raw}` / `{owner}` / `{repo}` in a source template.
+fn expand(template: &str, settings: &settings::Settings) -> String {
+    let (owner, repo) = repo_parts(settings);
+    template
+        .replace("{raw}", settings.github_raw_base.trim_end_matches('/'))
+        .replace("{owner}", &owner)
+        .replace("{repo}", &repo)
+}
 
 /// The plugin id lands in a URL path, so it gets the same shape the host gives
 /// a plugin id: no slashes, no dots, nothing that could point at another file.
@@ -120,130 +134,55 @@ impl Source {
     }
 }
 
-/// The configured source first, every other one as a safety net.
+/// Where the package catalog comes from, in a fixed order:
+/// **Qiniu → Gitee → GitHub**.
 ///
-/// `catalog_source` sets priority, not exclusivity: a typo in `qiniu_base` or a
-/// network where GitHub is unreachable must degrade the store to the other
-/// list, never to an empty page. `catalog::is_older` still decides whether an
-/// answer is fresh enough to replace what is already in hand.
+/// Package bytes follow the list they came from, so this order is also where
+/// packages are downloaded from. It is not configurable: a wrong base must
+/// degrade to the next hop, never to an empty page — `catalog::is_older` still
+/// decides whether an answer is fresh enough to replace what is in hand.
 fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
-    let github = || {
-        let mut sources: Vec<Source> = CATALOG_JSON_URLS
-            .iter()
-            .map(|url| Source {
-                url: (*url).to_string(),
-                format: catalog::Format::Json,
-            })
-            .collect();
-        sources.extend(CATALOG_URLS.iter().map(|url| Source {
-            url: (*url).to_string(),
-            format: catalog::Format::Markdown,
-        }));
-        sources
-    };
-    let gitee = || {
-        let base = settings.gitee_base.trim_end_matches('/');
-        vec![
-            Source {
-                url: format!("{base}/raw/main/docs/index.json"),
-                format: catalog::Format::Json,
-            },
-            Source {
-                url: format!("{base}/raw/main/docs/plugins.md"),
-                format: catalog::Format::Markdown,
-            },
-        ]
-    };
-    let qiniu = || {
-        settings
-            .qiniu_base
-            .as_ref()
-            .map(|base| {
-                vec![Source {
-                    url: format!("{base}/index.json"),
-                    format: catalog::Format::Json,
-                }]
-            })
-            .unwrap_or_default()
-    };
-    let mut sources = match settings.catalog_source {
-        settings::CatalogSource::Github => github(),
-        settings::CatalogSource::Gitee => gitee(),
-        settings::CatalogSource::Qiniu => qiniu(),
-    };
-    match settings.catalog_source {
-        settings::CatalogSource::Github => {
-            sources.extend(gitee());
-            sources.extend(qiniu());
-        }
-        settings::CatalogSource::Gitee => {
-            sources.extend(github());
-            sources.extend(qiniu());
-        }
-        settings::CatalogSource::Qiniu => {
-            sources.extend(github());
-            sources.extend(gitee());
-        }
-    }
+    let mut sources = vec![Source {
+        url: format!("{}/index.json", settings.qiniu_base.trim_end_matches('/')),
+        format: catalog::Format::Json,
+    }];
+    let gitee = settings.gitee_base.trim_end_matches('/');
+    sources.push(Source {
+        url: format!("{gitee}/raw/main/docs/index.json"),
+        format: catalog::Format::Json,
+    });
+    sources.extend(CATALOG_TEMPLATES.iter().map(|template| Source {
+        url: expand(template, settings),
+        format: catalog::Format::Json,
+    }));
     sources
 }
 
-/// The same priority-then-fallback order as the catalog, for `changelog.json`.
+/// The same fixed order as the catalog, for `changelog.json`:
+/// **Qiniu → Gitee → GitHub**.
 fn changelog_sources(settings: &settings::Settings, id: &str, core: bool) -> Vec<String> {
-    let github = || {
-        if core {
-            CORE_CHANGELOG_TEMPLATES
-                .iter()
-                .map(|url| (*url).to_string())
-                .collect::<Vec<_>>()
-        } else {
-            CHANGELOG_TEMPLATES
-                .iter()
-                .map(|template| template.replace("{id}", id))
-                .collect::<Vec<_>>()
-        }
+    let templates = if core {
+        CORE_CHANGELOG_TEMPLATES
+    } else {
+        CHANGELOG_TEMPLATES
     };
-    let gitee = || {
-        let base = settings.gitee_base.trim_end_matches('/');
-        if core {
-            vec![format!("{base}/raw/main/changelog/svcd.json")]
-        } else {
-            vec![format!("{base}/raw/main/plugins/{id}/changelog.json")]
-        }
-    };
-    let qiniu = || {
-        settings
-            .qiniu_base
-            .as_ref()
-            .map(|base| {
-                let base = base.trim_end_matches('/');
-                if core {
-                    vec![format!("{base}/changelog/svcd.json")]
-                } else {
-                    vec![format!("{base}/changelog/{id}.json")]
-                }
-            })
-            .unwrap_or_default()
-    };
-    let mut urls = match settings.catalog_source {
-        settings::CatalogSource::Github => github(),
-        settings::CatalogSource::Gitee => gitee(),
-        settings::CatalogSource::Qiniu => qiniu(),
-    };
-    match settings.catalog_source {
-        settings::CatalogSource::Github => {
-            urls.extend(gitee());
-            urls.extend(qiniu());
-        }
-        settings::CatalogSource::Gitee => {
-            urls.extend(github());
-            urls.extend(qiniu());
-        }
-        settings::CatalogSource::Qiniu => {
-            urls.extend(github());
-            urls.extend(gitee());
-        }
-    }
+    let qiniu = settings.qiniu_base.trim_end_matches('/');
+    let gitee = settings.gitee_base.trim_end_matches('/');
+    let mut urls = vec![if core {
+        format!("{qiniu}/changelog/svcd.json")
+    } else {
+        format!("{qiniu}/changelog/{id}.json")
+    }];
+    urls.push(if core {
+        format!("{gitee}/raw/main/changelog/svcd.json")
+    } else {
+        format!("{gitee}/raw/main/plugins/{id}/changelog.json")
+    });
+    urls.extend(
+        templates
+            .iter()
+            .map(|template| expand(template, settings).replace("{id}", id)),
+    );
     urls
 }
 
@@ -315,11 +254,12 @@ fn changelog_is_fresh(fetched_at: u64) -> bool {
     now.saturating_sub(fetched_at) < CHANGELOG_TTL_SECS
 }
 
-/// The cache shape the configured source writes.
-fn cache_format(_source: settings::CatalogSource) -> catalog::Format {
-    // All configured sources now produce JSON: GitHub, Gitee and the Qiniu
-    // index share the `packages[]` shape. The Markdown table remains a
-    // fallback cache written only when JSON was unreachable.
+/// The cache shape the chain writes.
+///
+/// Every hop produces JSON: the bucket's `index.json`, Gitee's
+/// `raw/main/docs/index.json` and GitHub's `docs/index.json` share the
+/// `packages[]` rows. The Markdown table is documentation, not a data source.
+fn cache_format() -> catalog::Format {
     catalog::Format::Json
 }
 
@@ -338,7 +278,7 @@ const TARGET: &str = match option_env!("SVCD_PLUGIN_TARGET") {
 /// exec payload, so Context::id() falls back to "plugin"; the crate name is the
 /// same string the manifest is built with, and is stable across hosts.
 const OWN_ID: &str = env!("CARGO_PKG_NAME");
-const SNAPSHOT: &str = include_str!(concat!(env!("OUT_DIR"), "/catalog_snapshot.md"));
+const SNAPSHOT: &str = include_str!(concat!(env!("OUT_DIR"), "/catalog_snapshot.json"));
 
 #[derive(Clone)]
 struct Job {
@@ -546,7 +486,6 @@ impl PluginStore {
             "categories": categories,
             "source": state.source.clone(),
             "source_url": state.source_url.clone(),
-            "catalog_source": self.settings.catalog_source.as_str(),
             "fetched_at": state.fetched_at,
             "stale": stale,
             "refreshing": state.refreshing,
@@ -598,8 +537,26 @@ impl PluginStore {
             log_warn!("目录项没有 detailUrl: {name}");
             return ToolOutcome::error("这个插件没有提供详细说明");
         };
-        let url = self.settings.display_url(&url);
-        match net::fetch_detail(&url, &cache_root(&self.temp_dir)) {
+        // Display links go Gitee first and GitHub second: the catalog is
+        // generated for GitHub, and Gitee is the mirror that answers where
+        // github.com does not. The original URL is the one retried.
+        let preferred = self.settings.display_url(&url);
+        let (url, fetched) = if preferred == url {
+            let cache = cache_root(&self.temp_dir);
+            let fetched = net::fetch_detail(&url, &cache);
+            (url, fetched)
+        } else {
+            match net::fetch_detail(&preferred, &cache_root(&self.temp_dir)) {
+                Ok(detail) => (preferred, Ok(detail)),
+                Err(error) => {
+                    log_warn!("Gitee 上没有详细说明（{preferred}），改用 GitHub: {error}");
+                    let cache = cache_root(&self.temp_dir);
+                    let fetched = net::fetch_detail(&url, &cache);
+                    (url, fetched)
+                }
+            }
+        };
+        match fetched {
             Ok(detail) => {
                 if let Some(warning) = detail.stale_error.as_deref() {
                     log_warn!("取详细说明失败（{url}），使用上次缓存: {warning}");
@@ -965,9 +922,7 @@ impl PluginStore {
         };
         let asset_name = match optional(arguments, "asset") {
             Ok(Some(name)) => name,
-            Ok(None) => {
-                return ToolOutcome::error("download(kind=release) 必须给 asset 文件名")
-            }
+            Ok(None) => return ToolOutcome::error("download(kind=release) 必须给 asset 文件名"),
             Err(error) => return ToolOutcome::error(error),
         };
         // The check that produced the asset name already refreshed the listing;
@@ -994,22 +949,20 @@ impl PluginStore {
 }
 
 impl PluginStore {
-    /// svcd's release, from whichever source the user configured.
+    /// svcd's release, from the mirror first and GitHub after it.
     ///
-    /// A mirror is preferred when `catalog_source` picks it, but never blindly:
-    /// a mirror without an `svcd` section falls back to GitHub, and the fallback
-    /// is logged — the two sources can disagree about what is newest, and that
-    /// disagreement is exactly what a user needs to see.
+    /// The bucket is the first hop like every other package resource, but never
+    /// blindly: a mirror without an `svcd` section falls back to GitHub, and the
+    /// fallback is logged — the two sources can disagree about what is newest,
+    /// and that disagreement is exactly what a user needs to see.
     fn daemon_release(&self, repo: &str, refresh: bool) -> Result<release::Release, String> {
-        let mirror = self.settings.catalog_source == settings::CatalogSource::Qiniu
-            && self.settings.qiniu_base.is_some();
-        if mirror && repo == release::DEFAULT_REPO {
+        if repo == release::DEFAULT_REPO {
             match self.mirrored_svcd(refresh) {
                 Ok(release) => {
                     log_info!(
                         "svcd {} 来自镜像（{}）；宿主仍按同源 SHA256SUMS 校验字节",
                         release.version,
-                        self.settings.qiniu_base.as_deref().unwrap_or_default()
+                        self.settings.qiniu_base.as_str()
                     );
                     return Ok(release);
                 }
@@ -1024,12 +977,10 @@ impl PluginStore {
     /// No GitHub token is attached: this host is not GitHub, and a PAT must not
     /// travel to a mirror.
     fn mirrored_svcd(&self, refresh: bool) -> Result<release::Release, String> {
-        let base = self
-            .settings
-            .qiniu_base
-            .as_deref()
-            .ok_or("没有配置 qiniu_base")?;
-        let url = format!("{}/index.json", base.trim_end_matches('/'));
+        let url = format!(
+            "{}/index.json",
+            self.settings.qiniu_base.trim_end_matches('/')
+        );
         let ttl = self.release_cache_ttl(refresh);
         let body = net::fetch_json(&url, None, Some(self.data_dir.as_path()), ttl)?;
         release::from_index(&body)
@@ -1086,7 +1037,9 @@ fn resource_kind(arguments: &Value) -> Result<&str, String> {
         Some(Value::String(kind)) if kind == "plugin" || kind == "release" || kind == "core" => {
             Ok(kind.as_str())
         }
-        Some(Value::String(kind)) => Err(format!("kind 只能是 plugin、release 或 core，收到 {kind}")),
+        Some(Value::String(kind)) => {
+            Err(format!("kind 只能是 plugin、release 或 core，收到 {kind}"))
+        }
         Some(_) => Err("kind 只能是 plugin、release 或 core".into()),
         None => Err("缺少参数 kind（plugin、release 或 core）".into()),
     }
@@ -1505,40 +1458,22 @@ fn safe_part(value: &str) -> String {
     }
 }
 
-/// Whether a cached catalog was written by the currently configured source.
+/// Whether a cached catalog was written by a base that is still configured.
 ///
-/// The cache is a single JSON file shared by every source. After a source
-/// switch it is still useful as a first paint, but it must not satisfy the
-/// six-hour freshness check, or the user would wait half a day to see the
-/// source they just chose.
+/// The cache is a single file shared by every source. After a base changes it is
+/// still useful as a first paint, but it must not satisfy the six-hour freshness
+/// check, or the user would wait half a day to see the new base.
 fn source_matches_settings(settings: &settings::Settings, url: &str) -> bool {
-    match settings.catalog_source {
-        settings::CatalogSource::Github => CATALOG_JSON_URLS
-            .iter()
-            .chain(CATALOG_URLS)
-            .any(|candidate| *candidate == url),
-        settings::CatalogSource::Gitee => {
-            let base = settings.gitee_base.trim_end_matches('/');
-            url.starts_with(&format!("{base}/raw/main/"))
-        }
-        settings::CatalogSource::Qiniu => settings
-            .qiniu_base
-            .as_ref()
-            .is_some_and(|base| url == format!("{base}/index.json")),
-    }
+    catalog_sources(settings)
+        .iter()
+        .any(|candidate| candidate.url == url)
 }
 
 fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
-    let preferred = cache_format(settings.catalog_source);
-    // A cached http list is fine while the configured source is http, and
-    // stale the moment it is https again.
-    let require_https = match settings.catalog_source {
-        settings::CatalogSource::Github | settings::CatalogSource::Gitee => true,
-        settings::CatalogSource::Qiniu => settings
-            .qiniu_base
-            .as_deref()
-            .is_none_or(|base| base.starts_with("https://")),
-    };
+    let preferred = catalog::Format::Json;
+    // A cached http list is fine while the chain starts at an http bucket, and
+    // stale the moment the bucket moves to https.
+    let require_https = settings.qiniu_base.starts_with("https://");
     // Either cache is valid data; the configured one is merely preferred, so a
     // user who switches sources still starts from the last known list. A cache
     // written by a different source is still shown, but its freshness is
@@ -1556,7 +1491,7 @@ fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
             return state;
         }
     }
-    let entries = catalog::parse(SNAPSHOT).unwrap_or_else(|error| {
+    let entries = catalog::parse_json(SNAPSHOT).unwrap_or_else(|error| {
         log_error!("内置插件列表无法解析: {error}");
         Vec::new()
     });
@@ -2094,7 +2029,9 @@ mod tests {
         assert_eq!(cached["releases"][0]["version"], "1.0.0");
         // A file that predates the TTL still reads: it is the stale fallback a
         // blocked mirror serves instead of an error.
-        assert!(!changelog_is_fresh(fetched_at.saturating_sub(CHANGELOG_TTL_SECS + 1)));
+        assert!(!changelog_is_fresh(
+            fetched_at.saturating_sub(CHANGELOG_TTL_SECS + 1)
+        ));
         assert!(read_changelog_cache(&changelog_cache_path(&root, "missing")).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2110,66 +2047,51 @@ mod tests {
     }
 
     #[test]
-    fn the_changelog_follows_the_configured_catalog_source() {
-        let github = changelog_sources(&settings::Settings::default(), "demo", false);
+    fn the_changelog_chain_is_qiniu_then_gitee_then_github() {
+        let urls = changelog_sources(&settings::Settings::default(), "demo", false);
         assert_eq!(
-            github[0],
-            "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/demo/changelog.json"
-        );
-        assert!(github.iter().all(|url| url.contains("/plugins/demo/changelog.json")));
-        assert!(github
-            .iter()
-            .any(|url| url == "https://gitee.com/webxxxxx/plugins/raw/main/plugins/demo/changelog.json"));
-
-        let gitee = changelog_sources(
-            &settings::Settings {
-                catalog_source: settings::CatalogSource::Gitee,
-                ..settings::Settings::default()
-            },
-            "demo",
-            false,
+            urls[0], "http://spk.webx.xin/changelog/demo.json",
+            "the bucket is the first hop"
         );
         assert_eq!(
-            gitee[0],
+            urls[1],
             "https://gitee.com/webxxxxx/plugins/raw/main/plugins/demo/changelog.json"
         );
+        assert_eq!(
+            urls[2],
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/demo/changelog.json"
+        );
+        assert!(urls
+            .iter()
+            .skip(1)
+            .all(|url| url.contains("/plugins/demo/changelog.json")));
 
-        let qiniu = changelog_sources(
+        // A different bucket is a config edit, not a rebuild.
+        let urls = changelog_sources(
             &settings::Settings {
-                catalog_source: settings::CatalogSource::Qiniu,
-                qiniu_base: Some("https://dl.example.com".into()),
+                qiniu_base: "https://dl.example.com".into(),
                 ..settings::Settings::default()
             },
             "demo",
             false,
         );
-        assert_eq!(qiniu[0], "https://dl.example.com/changelog/demo.json");
-        assert!(qiniu.iter().all(|url| !url.contains("/changelog/svcd.json")));
+        assert_eq!(urls[0], "https://dl.example.com/changelog/demo.json");
+        assert!(urls.iter().all(|url| !url.contains("/changelog/svcd.json")));
     }
 
     #[test]
-    fn the_core_changelog_reads_the_same_mirror_prefix() {
-        let github = changelog_sources(&settings::Settings::default(), "svcd", true);
+    fn the_core_changelog_reads_the_same_chain() {
+        let urls = changelog_sources(&settings::Settings::default(), "svcd", true);
+        assert_eq!(urls[0], "http://spk.webx.xin/changelog/svcd.json");
         assert_eq!(
-            github[0],
+            urls[1],
+            "https://gitee.com/webxxxxx/plugins/raw/main/changelog/svcd.json"
+        );
+        assert_eq!(
+            urls[2],
             "https://raw.githubusercontent.com/webxxxxx/plugins/main/changelog/svcd.json"
         );
-        assert!(github.iter().all(|url| url.ends_with("/changelog/svcd.json")));
-        assert!(github
-            .iter()
-            .any(|url| url == "https://gitee.com/webxxxxx/plugins/raw/main/changelog/svcd.json"));
-
-        let qiniu = changelog_sources(
-            &settings::Settings {
-                catalog_source: settings::CatalogSource::Qiniu,
-                qiniu_base: Some("https://dl.example.com".into()),
-                ..settings::Settings::default()
-            },
-            "svcd",
-            true,
-        );
-        assert_eq!(qiniu[0], "https://dl.example.com/changelog/svcd.json");
-        assert!(qiniu.iter().all(|url| url.contains("/changelog/svcd.json")));
+        assert!(urls.iter().all(|url| url.ends_with("/changelog/svcd.json")));
     }
 
     #[test]
@@ -2212,8 +2134,7 @@ mod tests {
             &dir,
             job("done"),
             settings::Settings {
-                catalog_source: settings::CatalogSource::Qiniu,
-                qiniu_base: Some(format!("http://{address}")),
+                qiniu_base: format!("http://{address}"),
                 ..settings::Settings::default()
             },
         );
@@ -2232,111 +2153,71 @@ mod tests {
     }
 
     #[test]
-    fn the_configured_source_comes_first_and_the_other_stays_a_fallback() {
-        // github only: the enriched JSON chain first, the Markdown table behind
-        // it as the back-compat fallback. Gitee is a second fallback, Qiniu
-        // (when configured) the last one.
+    fn the_catalog_chain_is_qiniu_then_gitee_then_github() {
+        // Fixed order, no setting: the bucket first, Gitee second, then GitHub
+        // through its raw endpoint and the CDN proxies.
         let urls = catalog_sources(&settings::Settings::default());
-        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 2);
-        assert_eq!(urls[0].format, catalog::Format::Json);
-        assert_eq!(
-            urls[CATALOG_JSON_URLS.len() - 1].format,
-            catalog::Format::Json
-        );
-        assert_eq!(
-            urls[CATALOG_JSON_URLS.len()].format,
-            catalog::Format::Markdown
-        );
-        assert!(urls.iter().all(
-            |source| source.url.ends_with(".json") == (source.format == catalog::Format::Json)
-        ));
-
-        // qiniu chosen: index.json first, GitHub behind it.
-        let qiniu = settings::Settings {
-            catalog_source: settings::CatalogSource::Qiniu,
-            qiniu_base: Some("https://dl.example.com".into()),
-            ..settings::Settings::default()
-        };
-        let urls = catalog_sources(&qiniu);
-        assert_eq!(urls[0].url, "https://dl.example.com/index.json");
-        assert_eq!(urls[0].format, catalog::Format::Json);
-        assert_eq!(urls[1].format, catalog::Format::Json);
-        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 3);
-
-        // qiniu chosen but not configured: GitHub and Gitee, no empty first
-        // entry.
-        let broken = settings::Settings {
-            catalog_source: settings::CatalogSource::Qiniu,
-            ..settings::Settings::default()
-        };
-        let urls = catalog_sources(&broken);
-        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 2);
-        assert_eq!(urls[0].format, catalog::Format::Json);
-
-        // gitee chosen: its JSON first, its Markdown next, then GitHub.
-        let gitee = settings::Settings {
-            catalog_source: settings::CatalogSource::Gitee,
-            ..settings::Settings::default()
-        };
-        let urls = catalog_sources(&gitee);
-        assert_eq!(
-            urls[0].url,
-            format!("{}/raw/main/docs/index.json", settings::GITEE_BASE)
-        );
-        assert_eq!(urls[0].format, catalog::Format::Json);
+        assert_eq!(urls[0].url, "http://spk.webx.xin/index.json");
         assert_eq!(
             urls[1].url,
-            format!("{}/raw/main/docs/plugins.md", settings::GITEE_BASE)
+            "https://gitee.com/webxxxxx/plugins/raw/main/docs/index.json"
         );
-        assert_eq!(urls[1].format, catalog::Format::Markdown);
-        assert_eq!(urls[2].url, CATALOG_JSON_URLS[0]);
-        assert_eq!(urls.len(), CATALOG_JSON_URLS.len() + CATALOG_URLS.len() + 2);
+        assert_eq!(
+            urls[2].url,
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json"
+        );
+        assert_eq!(urls.len(), 2 + CATALOG_TEMPLATES.len());
+        assert!(urls
+            .iter()
+            .all(|source| source.format == catalog::Format::Json));
 
-        // github chosen with a base: the mirror is still worth a try when raw
-        // is blocked, so it goes last.
-        let both = settings::Settings {
-            qiniu_base: Some("https://dl.example.com".into()),
+        // Moving a base is a config edit; the CDN templates follow the repo.
+        let moved = settings::Settings {
+            qiniu_base: "https://dl.example.com".into(),
+            github_base: "https://github.com/acme/widgets".into(),
             ..settings::Settings::default()
         };
-        let urls = catalog_sources(&both);
-        assert_eq!(urls[0].format, catalog::Format::Json);
-        assert_eq!(
-            urls.last().map(|source| source.url.as_str()),
-            Some("https://dl.example.com/index.json")
-        );
+        let urls = catalog_sources(&moved);
+        assert_eq!(urls[0].url, "https://dl.example.com/index.json");
+        assert!(urls
+            .iter()
+            .skip(2)
+            .any(|source| source.url.contains("acme/widgets")));
+        assert!(!urls[0].requires_https() || urls[0].url.starts_with("https://"));
     }
 
     #[test]
-    fn a_cache_from_another_source_does_not_count_as_fresh() {
-        let github = settings::Settings::default();
-        assert!(source_matches_settings(&github, CATALOG_JSON_URLS[0]));
-
-        let gitee = settings::Settings {
-            catalog_source: settings::CatalogSource::Gitee,
-            ..settings::Settings::default()
-        };
-        assert!(!source_matches_settings(&gitee, CATALOG_JSON_URLS[0]));
+    fn a_cache_from_another_base_does_not_count_as_fresh() {
+        let default = settings::Settings::default();
         assert!(source_matches_settings(
-            &gitee,
-            &format!("{}/raw/main/docs/index.json", settings::GITEE_BASE)
+            &default,
+            "http://spk.webx.xin/index.json"
         ));
         assert!(source_matches_settings(
-            &gitee,
-            &format!("{}/raw/main/docs/plugins.md", settings::GITEE_BASE)
+            &default,
+            "https://gitee.com/webxxxxx/plugins/raw/main/docs/index.json"
+        ));
+        assert!(!source_matches_settings(
+            &default,
+            "https://dl.example.com/index.json"
         ));
 
-        let qiniu = settings::Settings {
-            catalog_source: settings::CatalogSource::Qiniu,
-            qiniu_base: Some("https://dl.example.com".into()),
+        // The same cache row is fresh again once the bucket is configured back.
+        let moved = settings::Settings {
+            qiniu_base: "https://dl.example.com".into(),
             ..settings::Settings::default()
         };
         assert!(source_matches_settings(
-            &qiniu,
+            &moved,
             "https://dl.example.com/index.json"
         ));
         assert!(!source_matches_settings(
-            &qiniu,
+            &moved,
             "https://dl.example.com/elsewhere.json"
+        ));
+        assert!(!source_matches_settings(
+            &moved,
+            "http://spk.webx.xin/index.json"
         ));
     }
 
@@ -2482,20 +2363,13 @@ mod tests {
         )
         .unwrap();
 
-        // Both sources now produce JSON; the JSON cache is what starts the page.
-        for settings in [
-            settings::Settings::default(),
-            settings::Settings {
-                catalog_source: settings::CatalogSource::Qiniu,
-                ..settings::Settings::default()
-            },
-        ] {
-            let state = initial_state(&dir, &settings);
-            assert_eq!(state.source, "cache");
-            assert_eq!(state.entries[0].name, "from-json");
-        }
+        // The data file is JSON; that cache is what starts the page.
+        let state = initial_state(&dir, &settings::Settings::default());
+        assert_eq!(state.source, "cache");
+        assert_eq!(state.entries[0].name, "from-json");
 
-        // A store that has only the old Markdown cache must keep working.
+        // A store that has only the old Markdown cache still starts from it
+        // until the next refresh replaces it (the parser is #49's removal).
         fs::remove_file(dir.join("catalog.json")).unwrap();
         let state = initial_state(&dir, &settings::Settings::default());
         assert_eq!(state.entries[0].name, "from-markdown");
@@ -2518,20 +2392,24 @@ mod tests {
                 "url":"https://example.com/demo-1.0.0-x86_64-unknown-linux-gnu.spk"}]}"#,
         )
         .unwrap();
-        fs::write(dir.join("catalog.json.url"), CATALOG_JSON_URLS[0]).unwrap();
+        fs::write(
+            dir.join("catalog.json.url"),
+            "http://spk.webx.xin/index.json",
+        )
+        .unwrap();
 
-        let github = settings::Settings::default();
-        let state = initial_state(&dir, &github);
-        assert!(state.fetched_at.is_some(), "the same source is fresh");
+        let default = settings::Settings::default();
+        let state = initial_state(&dir, &default);
+        assert!(state.fetched_at.is_some(), "a configured base is fresh");
 
-        let gitee = settings::Settings {
-            catalog_source: settings::CatalogSource::Gitee,
+        let moved = settings::Settings {
+            qiniu_base: "https://dl.example.com".into(),
             ..settings::Settings::default()
         };
-        let state = initial_state(&dir, &gitee);
+        let state = initial_state(&dir, &moved);
         assert!(
             state.fetched_at.is_none(),
-            "a cache from GitHub must not suppress the first Gitee refresh"
+            "a cache from a base that is no longer configured must not count as fresh"
         );
         assert_eq!(state.entries[0].name, "demo");
         let _ = fs::remove_dir_all(&dir);
@@ -3050,14 +2928,7 @@ mod tests {
             now_millis()
         ));
         fs::create_dir_all(&dir).unwrap();
-        let store = store_with_settings(
-            &dir,
-            job("done"),
-            settings::Settings {
-                catalog_source: settings::CatalogSource::Gitee,
-                ..settings::Settings::default()
-            },
-        );
+        let store = store_with_settings(&dir, job("done"), settings::Settings::default());
         {
             let mut state = store.state.lock().unwrap();
             state.job = None;
@@ -3371,8 +3242,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let store = PluginStore {
             settings: settings::Settings {
-                catalog_source: settings::CatalogSource::Qiniu,
-                qiniu_base: Some(format!("http://{address}")),
+                qiniu_base: format!("http://{address}"),
                 ..settings::Settings::default()
             },
             ..store_with(&dir, job("done"))
@@ -3461,8 +3331,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let store = PluginStore {
             settings: settings::Settings {
-                catalog_source: settings::CatalogSource::Qiniu,
-                qiniu_base: Some(format!("http://{address}")),
+                qiniu_base: format!("http://{address}"),
                 ..settings::Settings::default()
             },
             ..store_with(&dir, job("done"))
@@ -3565,8 +3434,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let store = PluginStore {
             settings: settings::Settings {
-                catalog_source: settings::CatalogSource::Qiniu,
-                qiniu_base: Some(format!("http://{address}")),
+                qiniu_base: format!("http://{address}"),
                 ..settings::Settings::default()
             },
             api_base: format!("http://{address}"),
@@ -3662,6 +3530,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let store = PluginStore {
             api_base: format!("http://{address}"),
+            // The bucket is the first hop; a closed port stands in for a mirror
+            // that does not answer, which must fall through to GitHub.
+            settings: settings::Settings {
+                qiniu_base: "http://127.0.0.1:1".into(),
+                ..settings::Settings::default()
+            },
             ..store_with(&dir, job("done"))
         };
 
@@ -3705,7 +3579,7 @@ mod tests {
 
     #[test]
     fn builtin_snapshot_has_rows() {
-        let entries = catalog::parse(SNAPSHOT).expect("snapshot parses");
+        let entries = catalog::parse_json(SNAPSHOT).expect("snapshot parses");
         assert!(entries.len() >= 3);
     }
 }
