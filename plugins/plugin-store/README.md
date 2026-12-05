@@ -124,7 +124,7 @@ plugin editconfig plugin-store --reset           # 回到模板
   包本身有签名，http 能保证"字节没被换"，保证不了"目录没被改"；能开证书就别停在 http。
 - `github_token`：只读 PAT（读公开 release，`public_repo` 就够）。留空表示不认证。
   宿主写入的活动配置在 Linux 上是 0640；插件不会把 token 打进日志、错误文案或 `search` 结果。
-- `release_cache_minutes`：`search(kind="core")` 结果的重用窗口，默认 15，上限 1440；
+- `release_cache_minutes`：`search(kind="release")` 结果的重用窗口，默认 15，上限 1440；
   设 0 表示每次检查都带 `If-None-Match` 校验。
 
 优先级：配置文件 > `GITHUB_TOKEN` > `GH_TOKEN` > `<插件目录>/data/github-token`。配置文件给服务
@@ -152,11 +152,14 @@ plugin editconfig plugin-store --file cfg.json
 plugin restart plugin-store
 ```
 
-## 自升级查询：search(kind="core") + download
+## 自升级查询：search(kind="release", name="svcd") + download
 
-svcd 自己不链 TLS，检查与下载 svcd 本体由 plugin-store 代劳。`search(kind="core")`
+svcd 自己不链 TLS，检查与下载 svcd 本体由 plugin-store 代劳。`search(kind="release", name="svcd")`
 查的是 `webxxxxx/plugin-manager` 的最新**稳定** release（prerelease/draft 直接拒绝），
-`repo` 省略时就用它；`download(kind="core")` 按精确文件名取一个资产，每次一个 blob。
+`repo` 省略时就用它；`download(kind="release", name="svcd")` 按精确文件名取一个资产，每次一个 blob。
+
+`kind=core` 是**宿主托管的 core 包**目录（`plugin-manager` 的 ADR-0050），本 store 还没接入：
+现在它返回一条可操作的错误，core 包由宿主预装或用 `plugin install --core` 安装。
 
 来源跟着 `catalog_source` 走：配成 `qiniu` 时先读七牛 `index.json` 的 `svcd[]`
 （`svcd_sums_url` 指向根目录的 `SHA256SUMS`），镜像里没有 `svcd` 小节才退回 GitHub，
@@ -165,9 +168,10 @@ PAT 不该出现在那里。
 
 ```jsonc
 // 1) 只查：返回全部资产与校验清单是否存在，不产生下载流量
-search({ "kind": "core" })
+search({ "kind": "release", "name": "svcd" })
 -> {
-     "kind": "core",
+     "kind": "release",
+     "name": "svcd",
      "tag": "v0.1.5",
      "version": "0.1.5",
      "assets": [
@@ -178,16 +182,16 @@ search({ "kind": "core" })
    }
 
 // 2) 按精确文件名取一个文件；每个调用只回一个 blob
-download({ "kind": "core", "asset": "SHA256SUMS" })
-download({ "kind": "core", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip" })
+download({ "kind": "release", "name": "svcd", "asset": "SHA256SUMS" })
+download({ "kind": "release", "name": "svcd", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip" })
 -> { "$blobPath": "…", "name": "…", "mimeType": "application/octet-stream" }
 ```
 
-- 宿主侧流程：`search(kind="core")` 拿版本与资产清单 → 按 target 后缀挑归档、`sumsAsset`
-  为 null 直接拒绝 → `download(kind="core")` 分别取归档与 `SHA256SUMS` → 用 SUMS 里该行
+- 宿主侧流程：`search(kind="release", name="svcd")` 拿版本与资产清单 → 按 target 后缀挑归档、`sumsAsset`
+  为 null 直接拒绝 → `download(kind="release")` 分别取归档与 `SHA256SUMS` → 用 SUMS 里该行
   的 sha256 校验归档 → 才走 `svcd upgrade --file`。
 - `download` 的结果只有 blob，**不带** `tag`/`version`/`assets`；元数据一律来自
-  `search(kind="core")`。`asset` 必须是 `assets[].name` 里的精确名字，未知名字报错并列出候选。
+  `search(kind="release")`。`asset` 必须是 `assets[].name` 里的精确名字，未知名字报错并列出候选。
 - 列出可下载的资产（GitHub 标记为 `uploaded` 且带文件名/大小/下载地址的那些）；单文件超过
   256 MiB 直接拒绝，不截断。
 - 查询带 `User-Agent: plugin-store/<version>`，匿名配额 60 次/小时；403/429 只有在

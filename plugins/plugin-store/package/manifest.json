@@ -33,11 +33,16 @@
   "capabilities": [
     {
       "name": "search",
-      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=core 返回 svcd 最新发布清单（refresh=true 跳过本地缓存）",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存）；kind=core 是宿主托管的 core 包目录（尚未接入）",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["plugin", "core"] },
+          "kind": { "type": "string", "enum": ["plugin", "release", "core"] },
+          "name": {
+            "type": "string",
+            "enum": ["svcd"],
+            "description": "kind=release 时选哪条发布流；目前只有 svcd"
+          },
           "page": {
             "type": "integer",
             "minimum": 1,
@@ -114,14 +119,18 @@
     },
     {
       "name": "download",
-      "desc": "把资源下载到 host temp：kind=core 下载 svcd 发布资产并返回 blob；kind=plugin 启动插件包下载 job，返回 {job,path}",
+      "desc": "把资源下载到 host temp：kind=release 下载某条发布流的资产并返回 blob（name=svcd，asset 必填）；kind=plugin 启动插件包下载 job，返回 {job,path}；kind=core 尚未接入",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["core", "plugin"] },
+          "kind": { "type": "string", "enum": ["plugin", "release", "core"] },
           "repo": { "type": "string", "default": "webxxxxx/plugin-manager" },
           "asset": { "type": "string" },
-          "name": { "type": "string" },
+          "name": {
+            "type": "string",
+            "enum": ["svcd"],
+            "description": "kind=release 时选哪条发布流（svcd）；kind=plugin 时是插件名"
+          },
           "version": { "type": "string" },
           "platform": { "type": "string" },
           "device": { "type": "string" }

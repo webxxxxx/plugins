@@ -421,13 +421,16 @@ impl Plugin for PluginStore {
 
 impl PluginStore {
     /// Search resources. `kind` picks the source: `plugin` is the generated
-    /// catalog, `core` is the latest svcd release. The host calls `core` for
-    /// self-upgrade; the console and the store page call `plugin`.
+    /// catalog, `release` is a project's release listing (`name=svcd` today).
+    /// The host calls `release` for self-upgrade; the console and the store
+    /// page call `plugin`. `core` names the host-managed core package catalog
+    /// (ADR-0050 in `plugin-manager`), which this store does not serve yet.
     fn search(&self, arguments: &Value) -> ToolOutcome {
         match resource_kind(arguments) {
             Ok("plugin") => self.search_plugins(arguments),
-            Ok("core") => self.search_core(arguments),
-            Ok(_) => unreachable!("resource_kind only returns plugin or core"),
+            Ok("release") => self.search_release(arguments),
+            Ok("core") => ToolOutcome::error(CORE_PACKAGES_PENDING),
+            Ok(_) => unreachable!("resource_kind only returns plugin, release or core"),
             Err(error) => ToolOutcome::error(error),
         }
     }
@@ -907,13 +910,17 @@ impl PluginStore {
         ToolOutcome::text(json!({ "ok": true, "started": true, "entries": entries }).to_string())
     }
 
-    /// The latest svcd release, as a resource listing.
+    /// One release stream, as a resource listing.
     ///
-    /// `kind=core` is the self-upgrade half of the resource API: it returns
-    /// `{kind, tag, version, assets:[{name,size}], sumsAsset}`. The host picks
-    /// its archive from `assets` by target suffix and refuses the upgrade
+    /// `kind=release` is the self-upgrade half of the resource API: it returns
+    /// `{kind, name, tag, version, assets:[{name,size}], sumsAsset}`. The host
+    /// picks its archive from `assets` by target suffix and refuses the upgrade
     /// when `sumsAsset` is null. The bytes are fetched with `download`.
-    fn search_core(&self, arguments: &Value) -> ToolOutcome {
+    fn search_release(&self, arguments: &Value) -> ToolOutcome {
+        let name = match release_name(arguments) {
+            Ok(name) => name,
+            Err(error) => return ToolOutcome::error(error),
+        };
         let refresh = match arguments.get("refresh") {
             None => false,
             Some(Value::Bool(refresh)) => *refresh,
@@ -929,23 +936,28 @@ impl PluginStore {
             Err(error) => return ToolOutcome::error(error),
         };
         let mut value = release::release_json(&release);
-        value["kind"] = json!("core");
+        value["kind"] = json!("release");
+        value["name"] = json!(name);
         ToolOutcome::text(value.to_string())
     }
 
-    /// Download a resource into host temp. `kind=core` downloads one exact
-    /// svcd release asset (archive or `SHA256SUMS`); the host materializes one
-    /// blob per call, so the two assets are two calls.
+    /// Download a resource into host temp. `kind=release` downloads one exact
+    /// release asset (archive or `SHA256SUMS`); the host materializes one blob
+    /// per call, so the two assets are two calls.
     fn download(&self, arguments: &Value) -> ToolOutcome {
         match resource_kind(arguments) {
-            Ok("core") => self.download_core(arguments),
+            Ok("release") => self.download_release(arguments),
             Ok("plugin") => self.start_download(arguments),
-            Ok(_) => unreachable!("resource_kind only returns plugin or core"),
+            Ok("core") => ToolOutcome::error(CORE_PACKAGES_PENDING),
+            Ok(_) => unreachable!("resource_kind only returns plugin, release or core"),
             Err(error) => ToolOutcome::error(error),
         }
     }
 
-    fn download_core(&self, arguments: &Value) -> ToolOutcome {
+    fn download_release(&self, arguments: &Value) -> ToolOutcome {
+        if let Err(error) = release_name(arguments) {
+            return ToolOutcome::error(error);
+        }
         let repo = match optional(arguments, "repo") {
             Ok(Some(repo)) => repo,
             Ok(None) => release::DEFAULT_REPO,
@@ -953,7 +965,9 @@ impl PluginStore {
         };
         let asset_name = match optional(arguments, "asset") {
             Ok(Some(name)) => name,
-            Ok(None) => return ToolOutcome::error("download(kind=core) 必须给 asset 文件名"),
+            Ok(None) => {
+                return ToolOutcome::error("download(kind=release) 必须给 asset 文件名")
+            }
             Err(error) => return ToolOutcome::error(error),
         };
         // The check that produced the asset name already refreshed the listing;
@@ -1062,12 +1076,32 @@ fn optional<'a>(arguments: &'a Value, key: &str) -> Result<Option<&'a str>, Stri
 }
 
 /// The one discriminant shared by `search` and `download`.
+/// The resource kinds this store serves. `core` is recognized but not served:
+/// host-managed core packages arrive by preinstall or a local install until
+/// this catalog exists (#47 in `webxxxxx/plugins`).
+const CORE_PACKAGES_PENDING: &str = "core 包目录还没接入：宿主托管的 core 包用预装或 `plugin install --core` 安装；svcd 自己的发布请用 kind=release, name=svcd";
+
 fn resource_kind(arguments: &Value) -> Result<&str, String> {
     match arguments.get("kind") {
-        Some(Value::String(kind)) if kind == "plugin" || kind == "core" => Ok(kind.as_str()),
-        Some(Value::String(kind)) => Err(format!("kind 只能是 plugin 或 core，收到 {kind}")),
-        Some(_) => Err("kind 只能是 plugin 或 core".into()),
-        None => Err("缺少参数 kind（plugin 或 core）".into()),
+        Some(Value::String(kind)) if kind == "plugin" || kind == "release" || kind == "core" => {
+            Ok(kind.as_str())
+        }
+        Some(Value::String(kind)) => Err(format!("kind 只能是 plugin、release 或 core，收到 {kind}")),
+        Some(_) => Err("kind 只能是 plugin、release 或 core".into()),
+        None => Err("缺少参数 kind（plugin、release 或 core）".into()),
+    }
+}
+
+/// Which release stream a `kind=release` call asks about.
+///
+/// Only svcd publishes a release stream today; the name is explicit so `core`
+/// can mean the host-managed core package catalog instead (ADR-0050).
+fn release_name(arguments: &Value) -> Result<&str, String> {
+    match arguments.get("name") {
+        None => Ok("svcd"),
+        Some(Value::String(name)) if name == "svcd" => Ok(name.as_str()),
+        Some(Value::String(name)) => Err(format!("name 只支持 svcd，收到 {name}")),
+        Some(_) => Err("name 必须是字符串（svcd）".into()),
     }
 }
 
@@ -3205,7 +3239,7 @@ mod tests {
         for arguments in [
             json!({}),
             json!({ "kind": "nope" }),
-            json!({ "kind": "core", "repo": 7 }),
+            json!({ "kind": "release", "repo": 7 }),
         ] {
             match store.search(&arguments) {
                 ToolOutcome::Error(text) => assert!(!text.is_empty(), "{arguments}"),
@@ -3215,9 +3249,9 @@ mod tests {
         }
         for arguments in [
             json!({ "kind": "plugin" }),
-            json!({ "kind": "core" }),
-            json!({ "kind": "core", "asset": 3 }),
-            json!({ "kind": "core", "asset": "  " }),
+            json!({ "kind": "release" }),
+            json!({ "kind": "release", "asset": 3 }),
+            json!({ "kind": "release", "asset": "  " }),
         ] {
             match store.download(&arguments) {
                 ToolOutcome::Error(text) => assert!(!text.is_empty(), "{arguments}"),
@@ -3229,8 +3263,54 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// `kind` routes three ways: the plugin catalog, one release stream, and the
+    /// host-managed core package catalog. `name` picks the release stream (svcd
+    /// today), so `core` is free to mean the package catalog instead.
     #[test]
-    fn search_core_can_read_the_daemon_from_the_mirror() {
+    fn resource_kind_routes_three_ways_and_name_picks_the_release_stream() {
+        assert_eq!(resource_kind(&json!({"kind": "plugin"})), Ok("plugin"));
+        assert_eq!(resource_kind(&json!({"kind": "release"})), Ok("release"));
+        assert_eq!(resource_kind(&json!({"kind": "core"})), Ok("core"));
+        assert!(resource_kind(&json!({"kind": "Core"})).is_err());
+        assert!(resource_kind(&json!({})).is_err());
+
+        assert_eq!(release_name(&json!({})), Ok("svcd"));
+        assert_eq!(release_name(&json!({"name": "svcd"})), Ok("svcd"));
+        assert!(release_name(&json!({"name": "meow"})).is_err());
+        assert!(release_name(&json!({"name": 3})).is_err());
+    }
+
+    /// A host core install asks the store for `kind=core`. That catalog does not
+    /// exist yet, and the answer must send the caller to the real path instead
+    /// of "unknown kind" (which would send it to the wrong place).
+    #[test]
+    fn the_core_package_catalog_answers_with_a_pointer() {
+        let dir = std::env::temp_dir().join(format!(
+            "plugin-store-core-catalog-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let store = store_with(&dir, job("done"));
+
+        for outcome in [
+            store.search(&json!({"kind": "core"})),
+            store.download(&json!({"kind": "core"})),
+        ] {
+            match outcome {
+                ToolOutcome::Error(text) => {
+                    assert!(text.contains("core 包目录还没接入"), "{text}");
+                    assert!(text.contains("plugin install --core"), "{text}");
+                }
+                ToolOutcome::Text(text) => panic!("kind=core must stay unimplemented: {text}"),
+                ToolOutcome::Blob { .. } => panic!("kind=core must stay unimplemented"),
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_release_can_read_the_daemon_from_the_mirror() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -3298,10 +3378,10 @@ mod tests {
             ..store_with(&dir, job("done"))
         };
 
-        match store.search(&json!({ "kind": "core" })) {
+        match store.search(&json!({ "kind": "release" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
-                assert_eq!(value["kind"], "core");
+                assert_eq!(value["kind"], "release");
                 assert_eq!(value["tag"], "v0.1.5");
                 assert_eq!(value["version"], "0.1.5");
                 assert_eq!(value["sumsAsset"], "SHA256SUMS");
@@ -3311,7 +3391,7 @@ mod tests {
         }
 
         match store
-            .download(&json!({"kind": "core", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip"}))
+            .download(&json!({"kind": "release", "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip"}))
         {
             ToolOutcome::Blob { path, name, .. } => {
                 assert_eq!(name, "svcd-0.1.5-x86_64-pc-windows-msvc.zip");
@@ -3326,7 +3406,7 @@ mod tests {
     }
 
     #[test]
-    fn search_core_revalidates_even_while_the_cache_is_fresh() {
+    fn search_release_revalidates_even_while_the_cache_is_fresh() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -3388,7 +3468,7 @@ mod tests {
             ..store_with(&dir, job("done"))
         };
 
-        let first = match store.search(&json!({ "kind": "core" })) {
+        let first = match store.search(&json!({ "kind": "release" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
                 value["version"].as_str().unwrap().to_string()
@@ -3401,7 +3481,7 @@ mod tests {
         // The cache is still fresh (15 minutes), so an ordinary repeat answers
         // from disk...
         version.store(6, Ordering::SeqCst);
-        let cached = match store.search(&json!({ "kind": "core" })) {
+        let cached = match store.search(&json!({ "kind": "release" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
                 value["version"].as_str().unwrap().to_string()
@@ -3413,7 +3493,7 @@ mod tests {
 
         // ...but a check that says `refresh` must see the release published a
         // moment ago: self-upgrade cannot wait out `release_cache_minutes`.
-        let second = match store.search(&json!({ "kind": "core", "refresh": true })) {
+        let second = match store.search(&json!({ "kind": "release", "refresh": true })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
                 value["version"].as_str().unwrap().to_string()
@@ -3493,11 +3573,11 @@ mod tests {
             ..store_with(&dir, job("done"))
         };
 
-        match store.search(&json!({ "kind": "core" })) {
+        match store.search(&json!({ "kind": "release" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
                 // The mirror had nothing, so the answer came from GitHub.
-                assert_eq!(value["kind"], "core");
+                assert_eq!(value["kind"], "release");
                 assert_eq!(value["tag"], "v0.2.0");
                 assert_eq!(
                     value["assets"][0]["name"],
@@ -3513,7 +3593,7 @@ mod tests {
     }
 
     #[test]
-    fn download_core_returns_exactly_one_blob_per_asset() {
+    fn download_release_returns_exactly_one_blob_per_asset() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -3585,10 +3665,10 @@ mod tests {
             ..store_with(&dir, job("done"))
         };
 
-        match store.search(&json!({ "kind": "core" })) {
+        match store.search(&json!({ "kind": "release" })) {
             ToolOutcome::Text(text) => {
                 let value: Value = serde_json::from_str(&text).unwrap();
-                assert_eq!(value["kind"], "core");
+                assert_eq!(value["kind"], "release");
                 assert_eq!(value["tag"], "v0.1.5");
                 assert_eq!(value["version"], "0.1.5");
                 assert_eq!(value["sumsAsset"], "SHA256SUMS");
@@ -3598,7 +3678,7 @@ mod tests {
         }
 
         match store.download(&json!({
-            "kind": "core",
+            "kind": "release",
             "asset": "svcd-0.1.5-x86_64-pc-windows-msvc.zip"
         })) {
             ToolOutcome::Blob {
@@ -3613,7 +3693,7 @@ mod tests {
             _ => panic!("a download must be exactly one blob"),
         }
 
-        match store.download(&json!({ "kind": "core", "asset": "SHA256SUMS" })) {
+        match store.download(&json!({ "kind": "release", "asset": "SHA256SUMS" })) {
             ToolOutcome::Blob { path, .. } => assert_eq!(fs::read(path).unwrap(), sums),
             _ => panic!("the checksum list must be exactly one blob"),
         }
