@@ -345,6 +345,7 @@ mod tests {
     #[test]
     fn matches_name_file_and_platform_case_insensitively() {
         let entry = catalog::Entry {
+            kind: catalog::Kind::Plugin,
             name: "meow".into(),
             version: "1.0.1".into(),
             platform: "x86_64-pc-windows-msvc".into(),

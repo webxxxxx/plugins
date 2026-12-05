@@ -360,13 +360,23 @@ impl PluginStore {
         match resource_kind(arguments) {
             Ok("plugin") => self.search_plugins(arguments),
             Ok("release") => self.search_release(arguments),
-            Ok("core") => ToolOutcome::error(CORE_PACKAGES_PENDING),
+            Ok("core") => self.search_core(arguments),
             Ok(_) => unreachable!("resource_kind only returns plugin, release or core"),
             Err(error) => ToolOutcome::error(error),
         }
     }
 
     fn search_plugins(&self, arguments: &Value) -> ToolOutcome {
+        self.search_entries(arguments, catalog::Kind::Plugin)
+    }
+
+    /// The host-managed core packages: same catalog, other list. A core package
+    /// never shows up in `search(kind="plugin")` (ADR-0050).
+    fn search_core(&self, arguments: &Value) -> ToolOutcome {
+        self.search_entries(arguments, catalog::Kind::Core)
+    }
+
+    fn search_entries(&self, arguments: &Value, kind: catalog::Kind) -> ToolOutcome {
         let page = arguments
             .get("page")
             .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
@@ -420,6 +430,7 @@ impl PluginStore {
         };
         let page = catalog::select(
             &state.entries,
+            kind,
             target,
             device,
             scope,
@@ -468,6 +479,7 @@ impl PluginStore {
             "total": page.total,
             "page": page.page,
             "pages": page.pages,
+            "kind": kind.as_str(),
             "page_size": PAGE_SIZE,
             "target": target,
             "self": self.own_id,
@@ -895,8 +907,7 @@ impl PluginStore {
     fn download(&self, arguments: &Value) -> ToolOutcome {
         match resource_kind(arguments) {
             Ok("release") => self.download_release(arguments),
-            Ok("plugin") => self.start_download(arguments),
-            Ok("core") => ToolOutcome::error(CORE_PACKAGES_PENDING),
+            Ok("plugin") | Ok("core") => self.start_download(arguments),
             Ok(_) => unreachable!("resource_kind only returns plugin, release or core"),
             Err(error) => ToolOutcome::error(error),
         }
@@ -1018,11 +1029,6 @@ fn optional<'a>(arguments: &'a Value, key: &str) -> Result<Option<&'a str>, Stri
 }
 
 /// The one discriminant shared by `search` and `download`.
-/// The resource kinds this store serves. `core` is recognized but not served:
-/// host-managed core packages arrive by preinstall or a local install until
-/// this catalog exists (#47 in `webxxxxx/plugins`).
-const CORE_PACKAGES_PENDING: &str = "core 包目录还没接入：宿主托管的 core 包用预装或 `plugin install --core` 安装；svcd 自己的发布请用 kind=release, name=svcd";
-
 fn resource_kind(arguments: &Value) -> Result<&str, String> {
     match arguments.get("kind") {
         Some(Value::String(kind)) if kind == "plugin" || kind == "release" || kind == "core" => {
@@ -1162,6 +1168,7 @@ fn entry_json(
         .and_then(|icon| resolve_icon(base, icon));
     json!({
         "name": entry.name,
+        "kind": entry.kind.as_str(),
         "id": entry.meta.id,
         "display_name": entry.meta.display_name,
         "summary": entry.meta.summary,
@@ -2496,6 +2503,7 @@ mod tests {
     #[test]
     fn package_file_keeps_the_device_suffix() {
         let entry = catalog::Entry {
+            kind: catalog::Kind::Plugin,
             name: "sshd".into(),
             version: "1.0.0".into(),
             platform: "x86_64-unknown-linux-gnu".into(),
@@ -2617,6 +2625,7 @@ mod tests {
             let mut state = store.state.lock().unwrap();
             state.job = None;
             state.entries = vec![catalog::Entry {
+                kind: catalog::Kind::Plugin,
                 name: "hysteria".into(),
                 version: "1.0.0".into(),
                 platform: "android-arm64".into(),
@@ -2747,6 +2756,7 @@ mod tests {
             let mut state = store.state.lock().unwrap();
             state.job = None;
             state.entries = vec![catalog::Entry {
+                kind: catalog::Kind::Plugin,
                 name: "plugin-store".into(),
                 version: "0.1.9".into(),
                 platform: "x86_64-unknown-linux-gnu".into(),
@@ -2781,6 +2791,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let store = store_with(&dir, job("done"));
         let entry = |name: &str, category: Option<&str>| catalog::Entry {
+            kind: catalog::Kind::Plugin,
             name: name.into(),
             version: "1.0.0".into(),
             platform: "x86_64-unknown-linux-gnu".into(),
@@ -2855,6 +2866,7 @@ mod tests {
                 "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json".into(),
             );
             state.entries = vec![catalog::Entry {
+                kind: catalog::Kind::Plugin,
                 name: "demo".into(),
                 version: "1.0.0".into(),
                 platform: "x86_64-unknown-linux-gnu".into(),
@@ -2926,6 +2938,7 @@ mod tests {
             state.source_url =
                 Some("https://gitee.com/webxxxxx/plugins/raw/main/docs/index.json".into());
             state.entries = vec![catalog::Entry {
+                kind: catalog::Kind::Plugin,
                 name: "demo".into(),
                 version: "1.0.0".into(),
                 platform: "x86_64-unknown-linux-gnu".into(),
@@ -3008,6 +3021,7 @@ mod tests {
             let mut state = store.state.lock().unwrap();
             state.job = None;
             state.entries = vec![catalog::Entry {
+                kind: catalog::Kind::Plugin,
                 name: "demo".into(),
                 version: "1.0.0".into(),
                 platform: "x86_64-unknown-linux-gnu".into(),
@@ -3142,11 +3156,11 @@ mod tests {
         assert!(release_name(&json!({"name": 3})).is_err());
     }
 
-    /// A host core install asks the store for `kind=core`. That catalog does not
-    /// exist yet, and the answer must send the caller to the real path instead
-    /// of "unknown kind" (which would send it to the wrong place).
+    /// A catalog row marked `kind: core` is a host-managed package: it belongs
+    /// to `search(kind="core")` and must never appear in the plugin list
+    /// (ADR-0050 in plugin-manager).
     #[test]
-    fn the_core_package_catalog_answers_with_a_pointer() {
+    fn a_core_row_is_served_by_the_core_view_only() {
         let dir = std::env::temp_dir().join(format!(
             "plugin-store-core-catalog-{}-{}",
             std::process::id(),
@@ -3154,19 +3168,76 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         let store = store_with(&dir, job("done"));
+        {
+            let mut state = store.state.lock().unwrap();
+            state.job = None;
+            state.entries = vec![
+                catalog::Entry {
+                    kind: catalog::Kind::Plugin,
+                    name: "demo".into(),
+                    version: "1.0.0".into(),
+                    platform: "x86_64-unknown-linux-gnu".into(),
+                    size: "1 KiB".into(),
+                    size_bytes: 1024,
+                    url: "https://example.com/demo-1.0.0-x86_64-unknown-linux-gnu.spk".into(),
+                    device: None,
+                    meta: catalog::Meta::default(),
+                },
+                catalog::Entry {
+                    kind: catalog::Kind::Core,
+                    name: "mcp".into(),
+                    version: "0.2.0".into(),
+                    platform: "x86_64-unknown-linux-gnu".into(),
+                    size: "2 KiB".into(),
+                    size_bytes: 2048,
+                    url: "https://example.com/mcp-0.2.0-x86_64-unknown-linux-gnu.spk".into(),
+                    device: None,
+                    meta: catalog::Meta::default(),
+                },
+            ];
+        }
 
-        for outcome in [
-            store.search(&json!({"kind": "core"})),
-            store.download(&json!({"kind": "core"})),
-        ] {
+        let body = |outcome: ToolOutcome| -> Value {
             match outcome {
-                ToolOutcome::Error(text) => {
-                    assert!(text.contains("core 包目录还没接入"), "{text}");
-                    assert!(text.contains("plugin install --core"), "{text}");
-                }
-                ToolOutcome::Text(text) => panic!("kind=core must stay unimplemented: {text}"),
-                ToolOutcome::Blob { .. } => panic!("kind=core must stay unimplemented"),
+                ToolOutcome::Text(text) => serde_json::from_str(&text).expect("search is JSON"),
+                _ => panic!("search must answer with JSON text"),
             }
+        };
+
+        let plugins = body(store.search(&json!({"kind": "plugin", "scope": "all"})));
+        let names: Vec<&str> = plugins["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter_map(|row| row["name"].as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["demo"],
+            "a core row must not reach the plugin view"
+        );
+        assert_eq!(plugins["kind"], "plugin");
+
+        let cores = body(store.search(&json!({"kind": "core", "scope": "all"})));
+        let names: Vec<&str> = cores["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter_map(|row| row["name"].as_str())
+            .collect();
+        assert_eq!(names, vec!["mcp"]);
+        assert_eq!(cores["kind"], "core");
+        assert_eq!(cores["items"][0]["variants"][0]["kind"], "core");
+
+        // The bytes are fetched the same way; the host only needs the job.
+        match store.download(&json!({
+            "kind": "core",
+            "name": "mcp",
+            "version": "0.2.0",
+            "platform": "x86_64-unknown-linux-gnu"
+        })) {
+            ToolOutcome::Text(_) | ToolOutcome::Blob { .. } => {}
+            ToolOutcome::Error(error) => panic!("a core download must start: {error}"),
         }
         let _ = fs::remove_dir_all(&dir);
     }

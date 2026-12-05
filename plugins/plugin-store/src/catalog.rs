@@ -14,6 +14,38 @@ use serde_json::Value;
 
 pub const PAGE_SIZE: usize = 50;
 
+/// Which install domain a catalog row belongs to (ADR-0050 in plugin-manager).
+///
+/// The package format is the same; the difference is where the host puts it and
+/// what it is allowed to do there. The store serves both lists from one catalog
+/// and keeps them apart here, so a core package can never appear in the plugin
+/// view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Plugin,
+    Core,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Plugin => "plugin",
+            Kind::Core => "core",
+        }
+    }
+
+    /// An absent `kind` is a plugin; an unknown one is treated as a plugin too,
+    /// so one bad row cannot hide the whole catalog (the same tolerance the
+    /// other optional fields get).
+    pub fn parse(raw: Option<&str>) -> Kind {
+        match raw.map(str::trim) {
+            Some("core") => Kind::Core,
+            _ => Kind::Plugin,
+        }
+    }
+}
+
 /// 没声明分类的行归属的桶（#513 契约）。目录里缺字段与显式 `other` 等价。
 pub const DEFAULT_CATEGORY: &str = "other";
 
@@ -61,6 +93,8 @@ pub struct Meta {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
+    /// Which list this row belongs to.
+    pub kind: Kind,
     pub name: String,
     pub version: String,
     pub platform: String,
@@ -83,6 +117,7 @@ pub struct Entry {
 /// name cannot say which one is installed, and both end up offering "upgrade".
 #[derive(Debug, Clone)]
 pub struct Row {
+    pub kind: Kind,
     pub name: String,
     pub platform: String,
     pub version: String,
@@ -94,6 +129,7 @@ pub struct Row {
 impl Row {
     fn from_entry(entry: Entry) -> Row {
         Row {
+            kind: entry.kind,
             name: entry.name.clone(),
             platform: entry.platform.clone(),
             version: entry.version.clone(),
@@ -182,6 +218,7 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
         }
 
         entries.push(Entry {
+            kind: Kind::Plugin,
             name: name.to_string(),
             version: version.to_string(),
             platform: platform.to_string(),
@@ -407,6 +444,7 @@ pub fn parse_json(text: &str) -> Result<Vec<Entry>, String> {
             .and_then(valid_device)
             .or_else(|| device_from_asset(&url, &name, &version, &platform));
         entries.push(Entry {
+            kind: Kind::parse(row.get("kind").and_then(Value::as_str)),
             name,
             version,
             platform,
@@ -678,6 +716,7 @@ pub fn categories(entries: &[Entry]) -> Vec<(String, usize)> {
 
 pub fn select(
     entries: &[Entry],
+    kind: Kind,
     target: &str,
     device: Option<&str>,
     scope: &str,
@@ -689,6 +728,7 @@ pub fn select(
     let category = category.map(str::trim).filter(|value| !value.is_empty());
     let matched = entries
         .iter()
+        .filter(|entry| entry.kind == kind)
         .filter(|entry| {
             if scope == "all" {
                 return true;
@@ -924,6 +964,7 @@ mod tests {
         let entries = parse(SAMPLE).unwrap();
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -937,6 +978,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -949,6 +991,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-pc-windows-msvc",
             None,
             "all",
@@ -973,6 +1016,7 @@ mod tests {
             assert_eq!(
                 select(
                     &entries,
+                    Kind::Plugin,
                     "x86_64-unknown-linux-gnu",
                     None,
                     "all",
@@ -988,6 +1032,7 @@ mod tests {
         assert_eq!(
             select(
                 &entries,
+                Kind::Plugin,
                 "x86_64-unknown-linux-gnu",
                 None,
                 "all",
@@ -1023,6 +1068,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -1038,6 +1084,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -1058,6 +1105,7 @@ mod tests {
     fn cuts_fifty_rows_per_page_and_clamps() {
         let entries: Vec<Entry> = (0..120)
             .map(|index| Entry {
+                kind: Kind::Plugin,
                 name: format!("plugin-{index:03}"),
                 version: "1.0.0".into(),
                 platform: "x86_64-unknown-linux-gnu".into(),
@@ -1070,6 +1118,7 @@ mod tests {
             .collect();
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -1080,6 +1129,7 @@ mod tests {
         assert_eq!((page.total, page.pages, page.items.len()), (120, 3, 50));
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -1090,6 +1140,7 @@ mod tests {
         assert_eq!((page.page, page.items.len()), (3, 20));
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -1137,6 +1188,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             Some("sr6110"),
             "device",
@@ -1153,6 +1205,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             Some("other"),
             "device",
@@ -1165,6 +1218,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "x86_64-unknown-linux-gnu",
             None,
             "device",
@@ -1192,6 +1246,7 @@ mod tests {
 
         let page = select(
             &entries,
+            Kind::Plugin,
             "aarch64-unknown-linux-musl",
             Some("sr6110"),
             "device",
@@ -1219,6 +1274,7 @@ mod tests {
         // Another device sees only the universal artifact, still one row.
         let page = select(
             &entries,
+            Kind::Plugin,
             "aarch64-unknown-linux-musl",
             Some("other"),
             "device",
@@ -1252,6 +1308,7 @@ mod tests {
 
     fn entry(name: &str, version: &str, platform: &str) -> Entry {
         Entry {
+            kind: Kind::Plugin,
             name: name.into(),
             version: version.into(),
             platform: platform.into(),
@@ -1391,4 +1448,97 @@ mod tests {
         assert!(with("icons/../x.png")[0].meta.icon.is_none());
         assert!(with("javascript:alert(1)")[0].meta.icon.is_none());
     }
+}
+
+#[test]
+fn parse_json_reads_the_kind_and_defaults_to_plugin() {
+    let text = r#"{"schema":1,"packages":[
+            {"plugin":"demo","version":"1.0.0","platform":"x86_64-unknown-linux-gnu",
+             "size":1024,"url":"https://example.com/demo-1.0.0-x86_64-unknown-linux-gnu.spk"},
+            {"plugin":"mcp","version":"0.2.0","platform":"x86_64-unknown-linux-gnu",
+             "size":2048,"kind":"core",
+             "url":"https://example.com/mcp-0.2.0-x86_64-unknown-linux-gnu.spk"},
+            {"plugin":"odd","version":"1.0.0","platform":"x86_64-unknown-linux-gnu",
+             "size":512,"kind":"builtin",
+             "url":"https://example.com/odd-1.0.0-x86_64-unknown-linux-gnu.spk"}]}"#;
+    let entries = parse_json(text).expect("json parses");
+    assert_eq!(entries.len(), 3);
+    let kind = |name: &str| {
+        entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .map(|entry| entry.kind)
+    };
+    assert_eq!(kind("demo"), Some(Kind::Plugin), "no kind means a plugin");
+    assert_eq!(kind("mcp"), Some(Kind::Core));
+    assert_eq!(
+        kind("odd"),
+        Some(Kind::Plugin),
+        "an unknown kind is a plugin"
+    );
+}
+
+/// A core row is invisible to the plugin view even when it shares a name and
+/// platform: one install domain per row, never both.
+#[test]
+fn select_keeps_the_two_kinds_apart() {
+    let core = Entry {
+        kind: Kind::Core,
+        name: "demo".into(),
+        version: "1.0.0".into(),
+        platform: "x86_64-unknown-linux-gnu".into(),
+        size: "1 KiB".into(),
+        size_bytes: 1024,
+        url: "https://example.com/demo.spk".into(),
+        device: None,
+        meta: Meta::default(),
+    };
+    let plugin = Entry {
+        kind: Kind::Plugin,
+        ..core.clone()
+    };
+    let entries = vec![plugin, core];
+    assert_eq!(
+        select(
+            &entries,
+            Kind::Plugin,
+            "x86_64-unknown-linux-gnu",
+            None,
+            "device",
+            "",
+            None,
+            1
+        )
+        .total,
+        1
+    );
+    assert_eq!(
+        select(
+            &entries,
+            Kind::Core,
+            "x86_64-unknown-linux-gnu",
+            None,
+            "device",
+            "",
+            None,
+            1
+        )
+        .total,
+        1
+    );
+    assert_eq!(
+        select(
+            &entries,
+            Kind::Plugin,
+            "x86_64-unknown-linux-gnu",
+            None,
+            "device",
+            "",
+            None,
+            1
+        )
+        .items[0]
+            .kind,
+        Kind::Plugin
+    );
 }
