@@ -1,7 +1,7 @@
-// Category filter: the catalog tool filters server-side, so the page only has
-// to (a) pass the selected category with every search and (b) build its options
-// from the vocabulary the catalog reports. These checks run those two helpers
-// plus the control wiring.
+// Category bar: the catalog tool filters server-side, so the page only has to
+// (a) pass the selected category with every search and (b) lay the fixed
+// vocabulary out as flat icon+label tabs. These checks run those helpers plus
+// the control wiring.
 //
 //   node plugins/plugin-store/tests/category-filter.mjs
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ const body = page.split('<script type="module">')[1].split('</script>')[0];
 
 const start = body.indexOf('  function listArgs');
 const end = body.indexOf('  /**\n   * The installed/not filter', start);
-if (start < 0 || end < 0) throw new Error('page markers moved: category filter');
+if (start < 0 || end < 0) throw new Error('page markers moved: category bar');
 const source = body.slice(start, end);
 
 let failures = 0;
@@ -30,22 +30,34 @@ function check(name, condition, detail) {
 function harness(category) {
   const state = { category };
   const HOST = { platform: 'x86_64-unknown-linux-gnu', device: 'sr6110' };
-  const selected = [];
-  const categorySelect = {
+  const tabs = [];
+  const categoryBar = {
     hidden: true,
-    replaceChildren: (...options) => selected.splice(0, selected.length, ...options),
+    replaceChildren: (...buttons) => tabs.splice(0, tabs.length, ...buttons),
   };
   const document = {
-    createElement: () => ({ value: '', textContent: '', selected: false }),
+    createElement: () => ({
+      type: '',
+      className: '',
+      dataset: {},
+      attrs: {},
+      children: [],
+      setAttribute(name, value) {
+        this.attrs[name] = value;
+      },
+      append(...children) {
+        this.children.push(...children);
+      },
+    }),
   };
-  const { listArgs, syncCategories } = new Function(
+  const module = new Function(
     'state',
     'HOST',
-    'categorySelect',
+    'categoryBar',
     'document',
-    source + '\nreturn { listArgs, syncCategories };',
-  )(state, HOST, categorySelect, document);
-  return { state, listArgs, syncCategories, categorySelect, selected };
+    source + '\nreturn { listArgs, CATEGORY_TABS, categoryLabel, renderCategoryBar };',
+  )(state, HOST, categoryBar, document);
+  return { state, categoryBar, tabs, ...module };
 }
 
 {
@@ -59,44 +71,73 @@ function harness(category) {
 }
 
 {
-  const { listArgs } = harness('network');
-  check('the selected category travels with the search', listArgs(2).category === 'network', listArgs(2));
+  const { listArgs } = harness('tools');
+  check('the selected category travels with the search', listArgs(2).category === 'tools', listArgs(2));
 }
 
 {
-  const { state, syncCategories, categorySelect, selected } = harness('');
-  syncCategories({ categories: [{ name: 'network', count: 2 }, { name: 'remote', count: 1 }] });
-  check('the control appears once the catalog reports categories', categorySelect.hidden === false);
+  const { CATEGORY_TABS } = harness('');
+  const labels = CATEGORY_TABS.filter((tab) => tab.slug).map((tab) => tab.label);
+  check('the vocabulary is six two-character buckets', labels.join(',') === '工具,游戏,影音,社交,生活,理财', labels);
   check(
-    'options are 全部分类 plus every reported category',
-    selected.map((option) => option.value).join(',') === ',network,remote',
-    selected.map((option) => option.value),
+    'the vocabulary slugs match the manifest contract',
+    CATEGORY_TABS.map((tab) => tab.slug).join(',') === ',tools,game,media,social,life,finance',
+    CATEGORY_TABS.map((tab) => tab.slug),
   );
-  check('an unselected state highlights 全部分类', selected[0].selected && !selected[1].selected);
+}
 
-  state.category = 'remote';
-  syncCategories({ categories: [{ name: 'network', count: 2 }, { name: 'remote', count: 1 }] });
+{
+  const { state, renderCategoryBar, categoryBar, tabs } = harness('');
+  renderCategoryBar({ categories: [{ name: 'tools', count: 8 }] });
+  check('the bar appears when the store reports categories', categoryBar.hidden === false);
+  check('every vocabulary tab is laid out flat', tabs.length === 7, tabs.length);
   check(
-    'the current category stays selected across reloads',
-    selected[2].selected && !selected[1].selected,
+    'each tab carries an icon and a label',
+    tabs.every((tab) => tab.children.length === 2),
+    tabs.map((tab) => tab.children.length),
   );
+  check(
+    'the first tab is 全部 and is selected by default',
+    tabs[0].dataset.category === '' && tabs[0].className.includes('active'),
+    tabs[0].className,
+  );
+
+  state.category = 'game';
+  renderCategoryBar({ categories: [] });
+  const game = tabs.find((tab) => tab.dataset.category === 'game');
+  check('the selected category is highlighted', game && game.className.includes('active'), game && game.className);
+
+  state.category = 'network';
+  renderCategoryBar({ categories: [{ name: 'network', count: 1 }] });
+  check(
+    'a category the store reports but the vocabulary lacks is appended',
+    tabs.some((tab) => tab.dataset.category === 'network'),
+    tabs.map((tab) => tab.dataset.category),
+  );
+  check('and it keeps the selection', tabs.find((tab) => tab.dataset.category === 'network').className.includes('active'));
 
   state.category = 'gone';
-  syncCategories({ categories: [{ name: 'network', count: 2 }] });
-  check('a category the catalog no longer reports falls back to 全部', state.category === '');
+  renderCategoryBar({ categories: [{ name: 'tools', count: 8 }] });
+  check('an unknown selection falls back to 全部', state.category === '');
 }
 
 {
-  const { syncCategories, categorySelect, selected } = harness('');
-  syncCategories({});
-  check('an old catalog without categories hides the control', categorySelect.hidden === true);
-  check('and leaves no stale options', selected.length === 0);
+  const { renderCategoryBar, categoryBar, tabs } = harness('');
+  renderCategoryBar({});
+  check('an old store without `categories` hides the whole bar', categoryBar.hidden === true);
+  check('and lays out nothing', tabs.length === 0);
 }
 
-check('the page has the category control', /id="category"/.test(page));
+check('the page has the flat category bar', /id="category-bar"/.test(page) && !/id="category"/.test(page));
 check(
-  'switching the category resets to page 1 and reloads',
-  body.includes('state.category = categorySelect.value;') && body.includes('load({ quiet: true });'),
+  'clicking a tab resets to page 1 and reloads',
+  body.includes('button.dataset.category = tab.slug;') &&
+    body.includes('state.category = button.dataset.category;') &&
+    body.includes('load({ quiet: true });'),
+);
+check(
+  'an empty category gets its own empty state',
+  body.includes("categoryLabel(state.category) + '分类还没有插件'"),
 );
 
 if (failures > 0) {
