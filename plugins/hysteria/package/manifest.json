@@ -4,6 +4,7 @@
   "name": "Hysteria2 服务端",
   "version": "1.0.6",
   "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
+  "category": "network",
   "author": {
     "name": "webxxxxx",
     "url": "https://github.com/webxxxxx"

@@ -128,16 +128,32 @@ class CatalogEnrichment(unittest.TestCase):
         rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
         self.assertEqual(rows[0]["ui"], False)
 
+    def test_a_category_is_copied_and_an_invalid_one_is_dropped(self) -> None:
+        package = self.root / "plugins" / "demo" / "package"
+        for value, expected in [
+            ("network", "network"),
+            ("Network", None),
+            ("builtin", None),
+            ("a" * 33, None),
+        ]:
+            (package / "manifest.json").write_text(
+                json.dumps(manifest("1.0.0", {"category": value})), encoding="utf-8"
+            )
+            sources = catalog.load_sources(self.root)
+            rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
+            self.assertEqual(rows[0].get("category"), expected, value)
+
     def test_a_version_mismatch_carries_the_previous_row_forward(self) -> None:
         sources = catalog.load_sources(self.root)
         previous_row = row("demo", "0.9.0")
-        previous_row.update({"desc": "旧版简介", "icon": "icons/demo-00000000.png"})
+        previous_row.update({"desc": "旧版简介", "icon": "icons/demo-00000000.png", "category": "network"})
         previous = {catalog.row_key(previous_row): previous_row}
 
         # The checkout is at 1.0.0; the released row is the older 0.9.0.
         rows = catalog.enrich_rows([row("demo", "0.9.0")], sources, previous, self.icons)
         self.assertEqual(rows[0]["desc"], "旧版简介")
         self.assertEqual(rows[0]["icon"], "icons/demo-00000000.png")
+        self.assertEqual(rows[0]["category"], "network")
         self.assertNotIn("homepage", rows[0])
 
     def test_a_row_without_a_manifest_keeps_only_the_release_facts(self) -> None:
