@@ -44,13 +44,13 @@ const REFRESH_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
 /// same rows, so a store that cannot reach it falls back to the old view rather
 /// than to an empty page.
 const CATALOG_JSON_URLS: &[&str] = &[
-    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json",
-    "https://raw.githack.com/webxxxxx/plugins/main/docs/plugins.json",
-    "https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/plugins.json",
-    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.json",
-    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.json",
-    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/plugins.json",
-    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/plugins.json",
+    "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json",
+    "https://raw.githack.com/webxxxxx/plugins/main/docs/index.json",
+    "https://cdn.statically.io/gh/webxxxxx/plugins/main/docs/index.json",
+    "https://cdn.jsdelivr.net/gh/webxxxxx/plugins@main/docs/index.json",
+    "https://fastly.jsdelivr.net/gh/webxxxxx/plugins@main/docs/index.json",
+    "https://gcore.jsdelivr.net/gh/webxxxxx/plugins@main/docs/index.json",
+    "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/index.json",
 ];
 
 const CATALOG_URLS: &[&str] = &[
@@ -63,7 +63,7 @@ const CATALOG_URLS: &[&str] = &[
     "https://github.com/webxxxxx/plugins/raw/refs/heads/main/docs/plugins.md",
 ];
 
-/// The changelog is a catalog artifact: generated next to `docs/plugins.json`
+/// The changelog is a catalog artifact: generated next to `docs/index.json`
 /// by the release workflow, mirrored to Gitee and uploaded to Qiniu beside
 /// `index.json`. Reading it here — instead of calling the GitHub API — is what
 /// lets a network where github.com is unreachable still show release notes.
@@ -145,7 +145,7 @@ fn catalog_sources(settings: &settings::Settings) -> Vec<Source> {
         let base = settings.gitee_base.trim_end_matches('/');
         vec![
             Source {
-                url: format!("{base}/raw/main/docs/plugins.json"),
+                url: format!("{base}/raw/main/docs/index.json"),
                 format: catalog::Format::Json,
             },
             Source {
@@ -2281,7 +2281,7 @@ mod tests {
         let urls = catalog_sources(&gitee);
         assert_eq!(
             urls[0].url,
-            format!("{}/raw/main/docs/plugins.json", settings::GITEE_BASE)
+            format!("{}/raw/main/docs/index.json", settings::GITEE_BASE)
         );
         assert_eq!(urls[0].format, catalog::Format::Json);
         assert_eq!(
@@ -2318,7 +2318,7 @@ mod tests {
         assert!(!source_matches_settings(&gitee, CATALOG_JSON_URLS[0]));
         assert!(source_matches_settings(
             &gitee,
-            &format!("{}/raw/main/docs/plugins.json", settings::GITEE_BASE)
+            &format!("{}/raw/main/docs/index.json", settings::GITEE_BASE)
         ));
         assert!(source_matches_settings(
             &gitee,
@@ -2555,14 +2555,14 @@ mod tests {
         .unwrap();
         fs::write(
             dir.join("catalog.json.url"),
-            "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json",
+            "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json",
         )
         .unwrap();
 
         let state = initial_state(&dir, &settings::Settings::default());
         assert_eq!(
             state.source_url.as_deref(),
-            Some("https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json")
+            Some("https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json")
         );
         let entry = &state.entries[0];
         assert_eq!(
@@ -2983,7 +2983,7 @@ mod tests {
             let mut state = store.state.lock().unwrap();
             state.job = None;
             state.source_url = Some(
-                "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/plugins.json".into(),
+                "https://raw.githubusercontent.com/webxxxxx/plugins/main/docs/index.json".into(),
             );
             state.entries = vec![catalog::Entry {
                 name: "demo".into(),
@@ -3062,7 +3062,7 @@ mod tests {
             let mut state = store.state.lock().unwrap();
             state.job = None;
             state.source_url =
-                Some("https://gitee.com/webxxxxx/plugins/raw/main/docs/plugins.json".into());
+                Some("https://gitee.com/webxxxxx/plugins/raw/main/docs/index.json".into());
             state.entries = vec![catalog::Entry {
                 name: "demo".into(),
                 version: "1.0.0".into(),
