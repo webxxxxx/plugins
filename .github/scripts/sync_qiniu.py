@@ -193,10 +193,11 @@ def history_key(key: str, tag: str) -> str:
     return f"{HISTORY_PREFIX}{tag}/{key}"
 
 
-# The display fields `docs/plugins.json` contributes to an index row. The
+# The display fields `docs/index.json` contributes to an index row. The
 # bucket listing owns identity, size, URL and checksum; these are only what the
 # storefront renders.
 CATALOG_FIELDS = (
+    "kind",
     "id",
     "name",
     "desc",
@@ -235,7 +236,7 @@ def catalog_from_document(
 
 
 def load_catalog(path: Path | None) -> dict[tuple[str, str, str, str], dict[str, object]]:
-    """Index `docs/plugins.json` by release identity, keeping display fields."""
+    """Index `docs/index.json` by release identity, keeping display fields."""
     if path is None or not path.is_file():
         return {}
     try:
@@ -255,7 +256,7 @@ def render_index(
 ) -> str:
     """Build the navigation file from what the bucket actually holds.
 
-    The display fields come from `docs/plugins.json` when the same release is
+    The display fields come from `docs/index.json` when the same release is
     in that catalog; the bucket listing remains the authority for what exists
     and where it is. A bucket object with no catalog row still lists, with only
     the facts a file name carries.
@@ -777,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--catalog",
         type=Path,
-        help="docs/plugins.json; its display fields are merged into matching package rows",
+        help="docs/index.json; its display fields are merged into matching package rows",
     )
     parser.add_argument(
         "--icons",
@@ -841,7 +842,7 @@ def main(argv: list[str] | None = None) -> int:
         previous = index_digests(previous_document)
 
     # Preserve the display fields the index already had when this run has no
-    # docs/plugins.json (the svcd mirror path): rebuilding from the listing must
+    # docs/index.json (the svcd mirror path): rebuilding from the listing must
     # not strip name/icon/detail from rows the bucket still holds.
     if not catalog:
         catalog = catalog_from_document(previous_document)

@@ -443,3 +443,61 @@ class CatalogEnrichment(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CatalogKind(unittest.TestCase):
+    """`kind` is a package fact the packaging descriptor owns, and it decides
+    how the row is rendered and where the host installs it later."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        package = self.root / "plugins" / "demo" / "package"
+        (package / "payload" / "icons").mkdir(parents=True)
+        (package / "payload" / "icons" / "icon.png").write_bytes(PNG)
+        (package / "manifest.json").write_text(json.dumps(manifest("1.0.0")), encoding="utf-8")
+        self.plugin_dir = self.root / "plugins" / "demo"
+        self.icons = self.root / "docs" / "icons"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def write_build(self, document: object) -> None:
+        (self.plugin_dir / "build.json").write_text(json.dumps(document), encoding="utf-8")
+
+    def test_a_plugin_without_a_descriptor_is_a_plugin(self) -> None:
+        self.assertEqual(catalog.build_kind(self.plugin_dir), "plugin")
+        sources = catalog.load_sources(self.root)
+        rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
+        self.assertEqual(rows[0]["kind"], "plugin")
+
+    def test_a_descriptor_marks_a_core_package(self) -> None:
+        self.write_build({"kind": "core"})
+        self.assertEqual(catalog.build_kind(self.plugin_dir), "core")
+        sources = catalog.load_sources(self.root)
+        rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
+        self.assertEqual(rows[0]["kind"], "core")
+
+    def test_an_unknown_kind_falls_back_to_plugin(self) -> None:
+        for document in ({"kind": "builtin"}, {"kind": 3}, ["core"], {}):
+            self.write_build(document)
+            self.assertEqual(catalog.build_kind(self.plugin_dir), "plugin", document)
+
+    def test_a_row_without_a_source_keeps_the_default_kind(self) -> None:
+        rows = catalog.enrich_rows([row("ghost", "1.0.0")], {}, {}, self.icons)
+        self.assertEqual(rows[0]["kind"], "plugin")
+
+    def test_the_download_table_marks_core_packages_and_keeps_type_last(self) -> None:
+        rows = [
+            {**row("demo", "1.0.0"), "kind": "plugin", "file": "demo.spk",
+             "url": "https://example.com/demo.spk"},
+            {**row("mcp", "0.2.0"), "plugin": "mcp", "kind": "core", "file": "mcp.spk",
+             "url": "https://example.com/mcp.spk"},
+        ]
+        text = catalog.render_markdown("webxxxxx/plugins", rows)
+        header = next(line for line in text.splitlines() if line.startswith("| 插件"))
+        self.assertTrue(header.endswith("| 类型 |"), header)
+        demo = next(line for line in text.splitlines() if "demo.spk" in line)
+        mcp = next(line for line in text.splitlines() if "mcp.spk" in line)
+        self.assertTrue(demo.endswith("| 插件 |"), demo)
+        self.assertTrue(mcp.endswith("| 系统组件 |"), mcp)
+

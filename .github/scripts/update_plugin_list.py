@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/plugins.md and docs/plugins.json from the latest stable
+"""Generate docs/plugins.md (docs) and docs/index.json (data) from the latest stable
 GitHub release assets, enriched with the plugin's own manifest.
 
 The page lists the newest .spk for every plugin/platform/device triple. A
@@ -154,8 +154,41 @@ def load_sources(root: Path) -> dict[str, dict[str, object]]:
                 file=sys.stderr,
             )
             continue
-        sources[plugin_id] = {"manifest": manifest, "package": package}
+        sources[plugin_id] = {
+            "manifest": manifest,
+            "package": package,
+            "kind": build_kind(entry),
+        }
     return sources
+
+
+# The catalog kind a package carries. A package manifest may not declare it
+# (the host derives trust from the install domain, ADR-0050 in plugin-manager),
+# so the packaging descriptor says where the package belongs.
+KINDS = ("plugin", "core")
+DEFAULT_KIND = "plugin"
+
+
+def build_kind(directory: Path) -> str:
+    """`plugins/<id>/build.json`'s `kind`, defaulting to a plugin."""
+    path = directory / "build.json"
+    if not path.is_file():
+        return DEFAULT_KIND
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"warning: cannot read {path}: {error}", file=sys.stderr)
+        return DEFAULT_KIND
+    kind = document.get("kind") if isinstance(document, dict) else None
+    if kind is None:
+        return DEFAULT_KIND
+    if kind not in KINDS:
+        print(
+            f"warning: {path}: kind must be one of {KINDS}, got {kind!r}; using {DEFAULT_KIND}",
+            file=sys.stderr,
+        )
+        return DEFAULT_KIND
+    return str(kind)
 
 
 def load_previous(path: Path) -> dict[tuple[str, str, str, str], dict[str, object]]:
@@ -383,10 +416,16 @@ def enrich_rows(
         item.update(metadata_for(row, sources, previous, icons_dir))
         # UI presence is a package-shape fact, not a version detail: a row whose
         # release is older than the checkout still gets the right default icon.
+        source = sources.get(str(row["plugin"]))
         if "ui" not in item:
-            source = sources.get(str(row["plugin"]))
             if source is not None:
                 item["ui"] = isinstance(source["manifest"].get("ui"), dict)
+        # `kind` is a package-level fact too: the checkout answers it, and a
+        # plugin no longer in the tree keeps the previous catalog's answer.
+        if source is not None:
+            item["kind"] = source["kind"]
+        else:
+            item.setdefault("kind", DEFAULT_KIND)
         item["publisher"] = PUBLISHER
         enriched.append(item)
     enriched.sort(
@@ -713,14 +752,17 @@ def render_markdown(repo: str, rows: list[dict[str, object]]) -> str:
         "",
         f"最后更新：{updated} · 共 {len(ordered)} 个包",
         "",
-        "| 插件 | 版本 | 平台 | 大小 | 下载地址 |",
-        "| --- | --- | --- | ---: | --- |",
+        # `类型` is the LAST column on purpose: readers that parse this table by
+        # column position keep working, and the data itself lives in index.json.
+        "| 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |",
+        "| --- | --- | --- | ---: | --- | --- |",
     ]
 
     for row in ordered:
+        kind = "系统组件" if str(row.get("kind")) == "core" else "插件"
         lines.append(
             f"| {row['plugin']} | {row['version']} | {row['platform']} | "
-            f"{human_size(int(row['size']))} | [{row['file']}]({row['url']}) |"
+            f"{human_size(int(row['size']))} | [{row['file']}]({row['url']}) | {kind} |"
         )
 
     lines.append("")
@@ -813,7 +855,7 @@ def main() -> None:
     parser.add_argument(
         "--json-output",
         default=None,
-        help="enriched catalog (default: plugins.json next to the Markdown file)",
+        help="enriched catalog (default: index.json next to the Markdown file)",
     )
     parser.add_argument(
         "--icons-dir",
@@ -874,7 +916,7 @@ def main() -> None:
         raise SystemExit("--repo (or GH_REPO/GITHUB_REPOSITORY) is required")
 
     output = Path(args.output)
-    json_output = Path(args.json_output) if args.json_output else output.parent / "plugins.json"
+    json_output = Path(args.json_output) if args.json_output else output.parent / "index.json"
     icons_dir = Path(args.icons_dir) if args.icons_dir else output.parent / "icons"
     previous_path = Path(args.previous_json) if args.previous_json else json_output
 

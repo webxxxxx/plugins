@@ -1,5 +1,5 @@
 #!/bin/sh
-# 提交并推送「推导出来的」目录文件（docs/plugins.json、各插件 changelog 等）。
+# 提交并推送「推导出来的」目录文件（docs/index.json、各插件 changelog 等）。
 #
 # 这些文件的内容只取决于 main 上的清单和 GitHub 上的 release，而每个 release 的流水线
 # 都会改同一批文件（不同 tag 的 concurrency 组是分开的，会同时跑）。所以每次都从最新的

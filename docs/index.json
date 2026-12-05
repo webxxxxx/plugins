@@ -36,7 +36,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "ddns",
@@ -65,7 +66,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "ddns",
@@ -94,7 +96,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "ddns",
@@ -123,7 +126,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "ddns",
@@ -152,7 +156,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "hysteria",
@@ -180,7 +185,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "hysteria",
@@ -208,7 +214,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "hysteria",
@@ -236,7 +243,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "hysteria",
@@ -264,7 +272,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "meow",
@@ -293,7 +302,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "meow",
@@ -322,7 +332,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "meow",
@@ -351,7 +362,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "meow",
@@ -380,7 +392,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "meow",
@@ -409,7 +422,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "plugin-store",
@@ -438,7 +452,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "plugin-store",
@@ -467,7 +482,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "plugin-store",
@@ -496,7 +512,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "plugin-store",
@@ -525,7 +542,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "plugin-store",
@@ -554,7 +572,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshd",
@@ -582,7 +601,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshd",
@@ -610,7 +630,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshd",
@@ -638,7 +659,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshd",
@@ -666,7 +688,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshfs",
@@ -694,7 +717,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshfs",
@@ -722,7 +746,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshfs",
@@ -750,7 +775,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "sshfs",
@@ -778,7 +804,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "webbind",
@@ -806,7 +833,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "wireguard",
@@ -835,7 +863,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "wireguard",
@@ -864,7 +893,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "wireguard",
@@ -893,7 +923,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "wireguard",
@@ -922,7 +953,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "wireguard",
@@ -951,7 +983,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     },
     {
       "plugin": "wireguard",
@@ -980,7 +1013,8 @@
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      }
+      },
+      "kind": "plugin"
     }
   ]
 }

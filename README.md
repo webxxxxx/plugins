@@ -421,6 +421,7 @@ Shell / PowerShell / script 模板：
 - `build.command` 在**项目根**执行，非空数组；`build.artifact` 必填。
 - 占位符：`{name}` 是插件 **id**（不是显示名），`{version}` 是清单版本，`{platform}` 是目标三元组，`{device}` 是设备变体（通用包为空串），`{cc}` 是 C 编译器（`$CC` 优先，否则 `gcc`）。
 - `build.env` 可选，按 `"*"` 或具体三元组分层；命令运行时还会拿到 `SVCD_DEVICE`。
+- `build.kind` 可选：`"core"` 表示这个包是**宿主托管的系统组件**（装到 `data/cores`、只升级、不进插件列表），缺省 `plugin`。它只影响目录行的 `kind`；包本身仍是同一种 .spk，清单里写 `kind` 会被拒装。
 - 构建完成后，`artifact` 会被复制到 `package/payload/bin/`；上一个平台留下的同名产物（`demo` ↔ `demo.exe`）会先被清掉，避免两个架构一起进包。
 - Windows 上如果产物名是 `<exec 文件名>.exe`，构建会在**副本**里把 `exec.path` 改成实际文件名；源 `package/manifest.json` 不变。
 - `build: null` 表示没有编译步骤。Shell/PowerShell 脚本本身已经在 `package/` 里，直接打包。
@@ -1017,7 +1018,11 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - `category` 可选：商城与编辑器分组/筛选用的小写 slug（`[a-z][a-z0-9-]{0,31}`），宿主只校验形态、不闭集合，`builtin` 保留给内置能力；目录只为**声明了**的行写这个字段，缺省显示为 `other`。商城把固定词表平铺成「图标 + 两字名」（工具/游戏/影音/社交/生活/理财，另有「全部」），显示名与图标由商城维护。`docs/plugins.md` 是人读表，不加分类列。
 - 每个插件目录应有一份自己的 `README.md`；`detailUrl` 指向它在 `main` 上的 raw 地址，商店详情页会渲染这份 Markdown。
 
-目录侧有一个时序：生成器只在清单版本等于已发布行的版本时才用清单里的展示字段，否则沿用上一版目录行。改完字段要跟着一次发布（或重新生成目录）才会出现在 `docs/plugins.json`。
+目录侧有一个时序：生成器只在清单版本等于已发布行的版本时才用清单里的展示字段，否则沿用上一版目录行。改完字段要跟着一次发布（或重新生成目录）才会出现在 `docs/index.json`。
+
+目录的**数据**只有一份：`docs/index.json`（GitHub 侧）与桶根的 `index.json`（镜像侧），每行带 `kind`（`plugin` / `core`）。`docs/plugins.md` 是人读的下载表，不是数据源；`kind` 这一列排在最后，按列位置读它的老客户端仍然能读。
+
+`kind` 从包目录的 `build.json` 来（`plugins/<id>/build.json` 的 `"kind": "core"`，缺省 `plugin`）——清单不许自封 `kind`（信任由安装域推导，见 plugin-manager 的 ADR-0050），所以“这是不是一个宿主托管的 core 包”由打包描述文件回答。
 
 ### 5.9 清单校验与包上限
 
