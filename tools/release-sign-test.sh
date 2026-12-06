@@ -85,7 +85,11 @@ bundle)
     else
         printf '{}\n' >"$_dir/manifest.json"
     fi
-    if [ "${FAKE_NO_MANIFEST:-}" = "1" ]; then
+    if [ "${FAKE_CORRUPT:-}" = "1" ]; then
+        # A truncated / non-tar .spk: the reader must say "cannot read", not
+        # "no manifest.json".
+        printf 'not a tar archive\n' >"$out"
+    elif [ "${FAKE_NO_MANIFEST:-}" = "1" ]; then
         tar -C "$_dir" -cf "$out" signature.json
     else
         tar -C "$_dir" -cf "$out" manifest.json signature.json
@@ -312,5 +316,17 @@ if FAKE_NO_MANIFEST=1 FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" \
 fi
 grep -q 'has no manifest.json at the archive root' "$WORK/sign.log" ||
     fail "缺 manifest.json 时没报清楚：$(cat "$WORK/sign.log")"
+
+# ---- 13. 包本身读不了（截断 / 不是 tar）：报「读不了」，不是「缺 manifest」----
+corrupt="$WORK/corrupt"
+make_pkg "$corrupt/pkg-mcp-x86_64-unknown-linux-musl/pkg.tgz" \
+    mcp 0.1.3 payload/bin/mcp x86_64-unknown-linux-musl ""
+if FAKE_CORRUPT=1 FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" \
+    TRUST_PUB="$TRUST_PUB" PATH="$PATH_WITH_STUBS" \
+    bash "$SCRIPT" "$corrupt" "$corrupt/dist" "$WORK/bin/plugin" >"$WORK/sign.log" 2>&1; then
+    fail "读不了的包也签出去了"
+fi
+grep -q 'cannot read' "$WORK/sign.log" ||
+    fail "坏包没报成读不了：$(cat "$WORK/sign.log")"
 
 echo "release-sign-test: OK"
