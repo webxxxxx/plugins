@@ -2366,7 +2366,7 @@ gh pr checks --watch
 PR 只做构建校验。发布由维护者在 `main` 上打 tag：
 
 ```bash
-python tools/tag.py plugin-store patch     # <plugin>-v*
+python tools/tag.py store-ui patch        # <plugin>-v*
 python tools/tag.py all patch              # v*
 ```
 
@@ -2409,7 +2409,7 @@ python tools/tag.py all patch              # v*
 | [`plugins/ddns`](plugins/ddns) | TOML 配置、v2 schema、`configCheck`、协议 1、headerless |
 | [`plugins/hysteria`](plugins/hysteria) | shell + 外部 Go 内核、`lifecycle.stop/status`、独立 `configCheck` 二进制 |
 | [`plugins/meow`](plugins/meow) | 最复杂的真实插件：web UI、capability hook、完整 lifecycle、平台覆盖、证书/规则/自愈 |
-| [`plugins/plugin-store`](plugins/plugin-store) | `ready: notify` 的通道插件、web UI、用 `$blob` 安装包 |
+| [`plugins/store`](plugins/store) / [`plugins/store-ui`](plugins/store-ui) | core 后端（目录/下载）+ `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
 | [`plugins/sshd`](plugins/sshd) / [`plugins/sshfs`](plugins/sshfs) | shell 常驻服务、`exec`、`lifecycle.stop/status`、`configCheck` |
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
 | [`plugins/webbind`](plugins/webbind) | 单设备 `compat.devices` 的挂载型插件 |

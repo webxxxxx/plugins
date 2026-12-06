@@ -7,7 +7,7 @@
 插件商店自带一个批量下载子命令，复用安装时那条下载路径（代理、GitHub 资产 DNS 被污染时的 DoH 回退、`PLUGIN_STORE_MIRROR` 镜像都生效）：
 
 ```bash
-cargo run --release --manifest-path plugins/plugin-store/Cargo.toml -- download
+cargo run --release --manifest-path plugins/store/Cargo.toml -- download
 ```
 
 默认读取 `docs/plugins.md`，把其中每个 `.spk` 下载到 `dist/`。已存在的文件默认跳过；`--force` 重新下载，`--dry-run` 只打印清单，`--manifest` / `--output` 换输入和目录。下载先写临时文件再改名，中断不会留下半个包；`dist/` 已在 `.gitignore` 里。
@@ -16,10 +16,10 @@ cargo run --release --manifest-path plugins/plugin-store/Cargo.toml -- download
 
 ```powershell
 # 这个插件的所有平台
-.\plugin-store.exe download --only meow
+.\store.exe download --only meow
 
 # 精确到一个包
-.\plugin-store.exe download --only plugin-store-0.1.0-x86_64-pc-windows-msvc
+.\store.exe download --only store-ui-0.1.0-x86_64-pc-windows-msvc
 ```
 
 `--only` 不区分大小写，可重复；匹配插件名、版本、平台、设备或文件名。
@@ -36,7 +36,7 @@ cargo run --release --manifest-path plugins/plugin-store/Cargo.toml -- download
 
 ```bash
 python tools/tag.py all patch             # 全量发布：plugin-tools 0.2.10 -> 0.2.11，每个插件各升一版，tag v0.2.11
-python tools/tag.py plugin-store patch    # 单插件发布：0.1.17 -> 0.1.18，tag plugin-store-v0.1.18
+python tools/tag.py store-ui patch         # 单插件发布：0.1.0 -> 0.1.1，tag store-ui-v0.1.1
 python tools/tag.py sshd 1.0.1 --dry-run  # 指定版本，只打印会改哪些文件
 ```
 
