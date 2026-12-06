@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "mcp",
   "name": "MCP 出站客户端",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
   "category": "tools",
   "author": {
