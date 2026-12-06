@@ -2132,21 +2132,18 @@
   refreshButton.onclick = async () => {
     refreshButton.disabled = true;
     clearNotice();
-    showNotice('正在刷新插件列表…', 'warn');
+    showNotice('正在同步插件目录…', 'warn');
     try {
-      // The proxy waits for the core's fetch and answers with what it produced:
-      // `entries` on success, `error` when the mirror refused, or `pending` when
-      // the fetch outlived its budget. A bare "started" would leave the click
-      // without an answer (#58).
-      const result = await call('refresh', {}, 30000);
+      // `cache: false` makes the core fetch the remote catalog before it
+      // answers, so this call ends with the newest listing and its entry count
+      // (or with the reason the fetch could not run) — one call, one answer
+      // (#59).
+      const fresh = await call('search', { kind: 'plugin', page: 1, scope: 'device', cache: false }, 30000);
       await load({ quiet: true, refreshInstalled: true });
-      if (result.pending) {
-        showNotice('刷新还在后台进行，完成后列表会自动更新', 'warn');
-      } else if (result.error) {
-        showNotice('刷新失败：' + result.error + '（仍在使用本地缓存）', 'bad');
+      if (fresh.error) {
+        showNotice('刷新失败：' + fresh.error + '（仍在使用本地缓存）', 'bad');
       } else {
-        const count = typeof result.entries === 'number' ? '：' + result.entries + ' 个包' : '';
-        showNotice('插件列表已更新' + count, 'ok');
+        showNotice('插件列表已更新：' + (fresh.total || 0) + ' 个包', 'ok');
       }
     } catch (error) {
       showNotice('刷新失败：' + (error.message || error), 'bad');
@@ -2215,7 +2212,8 @@
   ui.subscribe({
     // No `store/catalog` branch: that notification is emitted by the store core,
     // and the host routes notifications per plugin, so it never reaches this
-    // page. The refresh button gets its outcome from `refresh` itself (#58).
+    // page. The refresh button asks for fresh data with `search(cache: false)`
+    // and reads the answer directly (#59).
     onReset() {
       load({ quiet: true });
     },
