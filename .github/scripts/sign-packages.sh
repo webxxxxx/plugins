@@ -125,7 +125,15 @@ while IFS= read -r -d '' -u 3 archive; do
     # The field is what the host routes on: a package in CORE_LIST that did not
     # get the declaration would install as a plugin, and an ordinary plugin in
     # data/cores would be refused. Fail here, where the cause is obvious.
-    signed_kind=$(tar -xOf "$out" manifest.json | jq -r '.kind // empty')
+    # The bundler always writes manifest.json at the archive root; a package
+    # without it is not installable, so say that instead of letting tar's own
+    # "Not found in archive" end the job.
+    signed_manifest=$(tar -xOf "$out" manifest.json 2>/dev/null) || {
+        echo "::error::$out has no manifest.json at the archive root"
+        echo "::error::the host reads the package manifest; rebuild it with the current bundler"
+        exit 1
+    }
+    signed_kind=$(printf '%s' "$signed_manifest" | jq -r '.kind // empty')
     if is_core "$id"; then
         if [ "$signed_kind" != "core" ]; then
             echo "::error::$out is listed in CORE_LIST but its manifest kind is '$signed_kind'"
