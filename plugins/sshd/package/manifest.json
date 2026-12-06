@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "sshd",
   "name": "SSH 与 SFTP 服务",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
   "category": "tools",
   "author": {

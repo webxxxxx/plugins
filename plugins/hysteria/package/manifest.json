@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "hysteria",
   "name": "Hysteria2 服务端",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
   "category": "tools",
   "author": {
