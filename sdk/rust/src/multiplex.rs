@@ -290,6 +290,7 @@ where
     // Stop accepting work, give the accepted calls the stop budget, then let the
     // raw thread and the writer drain what they already hold.
     context.cancel().cancel();
+    context.peer().close();
     pool.drain(STOP_BUDGET);
     drop(raw_sender);
     if let Ok(handle) = raw_thread {

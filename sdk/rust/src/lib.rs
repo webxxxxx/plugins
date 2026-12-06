@@ -18,9 +18,11 @@
 //! speaks protocol 3) and nothing else.
 
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -44,6 +46,9 @@ pub const WORKER_THREADS: usize = 4;
 pub const QUEUE_DEPTH: usize = 64;
 /// The graceful-stop budget the host gives before SIGKILL.
 pub const STOP_BUDGET: Duration = Duration::from_secs(9);
+/// How long a core call waits for the host's reply before giving up. The host
+/// owns the real call timeout; this is only the plugin-side safety net.
+pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The return type of a plugin's `main`. A plugin that wants a non-zero exit
 /// status calls [`std::process::exit`] itself; a normal stop is exit code 0.
@@ -119,6 +124,7 @@ pub struct Context {
     log_dir: Option<PathBuf>,
     temp_dir: Option<PathBuf>,
     cancel: Cancel,
+    peer: Peer,
 }
 
 impl Context {
@@ -146,6 +152,7 @@ impl Context {
             log_dir: env("SVCD_LOG_DIR").map(PathBuf::from),
             temp_dir: env("SVCD_TEMP_DIR").map(PathBuf::from),
             cancel: Cancel::default(),
+            peer: Peer::from_token(env("SVCD_PLUGIN_TOKEN")),
         }
     }
 
@@ -192,6 +199,16 @@ impl Context {
         self.cancel.clone()
     }
 
+    /// A handle for calling host-managed core capabilities (#52).
+    ///
+    /// Take it before [`serve`] and keep it in the plugin struct: a capability
+    /// runs on a worker thread and needs the same handle. Outside a host (no
+    /// `SVCD_PLUGIN_TOKEN`) every call fails with
+    /// [`CallError::Unavailable`]; core services never hold a token.
+    pub fn peer(&self) -> Peer {
+        self.peer.clone()
+    }
+
     /// Parse the active config file. Missing file is not an error: it means the
     /// user has not edited the copy yet and the packaged template still applies.
     pub fn config_json(&self) -> Result<Option<Value>, String> {
@@ -205,6 +222,218 @@ impl Context {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(format!("{}: {}", path.display(), error)),
         }
+    }
+}
+
+/// A plugin's handle to host-managed core capabilities (#52).
+///
+/// The host's `svcd.call` bridge is the only way a plugin reaches a core
+/// service; this handle sends the request on the plugin's own stdio channel and
+/// waits for the host's reply. It carries the spawn token the host put in
+/// `SVCD_PLUGIN_TOKEN`, so a plugin without a token — or a core service, which
+/// never gets one — cannot call anything.
+#[derive(Clone)]
+pub struct Peer {
+    inner: Arc<PeerInner>,
+}
+
+struct PeerInner {
+    token: Option<String>,
+    next: AtomicU64,
+    pending: Mutex<HashMap<u64, SyncSender<Result<Value, CallError>>>>,
+    closed: AtomicBool,
+}
+
+impl Peer {
+    fn from_token(token: Option<String>) -> Peer {
+        Peer {
+            inner: Arc::new(PeerInner {
+                token,
+                next: AtomicU64::new(0),
+                pending: Mutex::new(HashMap::new()),
+                closed: AtomicBool::new(false),
+            }),
+        }
+    }
+
+    /// Call one core capability and wait for its value.
+    ///
+    /// `service` is a core service id (for example `store`) and `capability`
+    /// one of its declared names. The call fails fast when the plugin has no
+    /// host token; the host's own call timeout still applies to the reply.
+    pub fn call(
+        &self,
+        service: &str,
+        capability: &str,
+        arguments: Value,
+    ) -> Result<Value, CallError> {
+        self.call_with_timeout(service, capability, arguments, DEFAULT_CALL_TIMEOUT)
+    }
+
+    /// [`Peer::call`] with an explicit plugin-side deadline.
+    pub fn call_with_timeout(
+        &self,
+        service: &str,
+        capability: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, CallError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(CallError::Closed);
+        }
+        let Some(token) = self.inner.token.clone() else {
+            return Err(CallError::Unavailable);
+        };
+        let id = self.inner.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        {
+            let mut pending = locked(&self.inner.pending);
+            if self.inner.closed.load(Ordering::SeqCst) {
+                return Err(CallError::Closed);
+            }
+            pending.insert(id, sender);
+        }
+        let frame = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "svcd.call",
+            "params": {
+                "token": token,
+                "service": service,
+                "capability": capability,
+                "arguments": arguments,
+            }
+        });
+        if !write_json(&frame) {
+            locked(&self.inner.pending).remove(&id);
+            return Err(CallError::Unavailable);
+        }
+        match receiver.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                locked(&self.inner.pending).remove(&id);
+                Err(CallError::Timeout)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(CallError::Closed),
+        }
+    }
+
+    /// Route one host reply (a frame without `method`) to its waiter. The read
+    /// loop calls this before dispatch; `false` means no call is waiting for
+    /// that id, which is ignored rather than answered.
+    pub(crate) fn deliver(&self, frame: &Value) -> bool {
+        let Some(id) = frame.get("id").and_then(Value::as_u64) else {
+            return false;
+        };
+        let Some(sender) = locked(&self.inner.pending).remove(&id) else {
+            return false;
+        };
+        let reply = match frame.get("result") {
+            Some(result) => Ok(result.clone()),
+            None => Err(call_error(frame)),
+        };
+        let _ = sender.send(reply);
+        true
+    }
+
+    /// Wake every waiter and refuse new calls; the read loop is gone.
+    pub(crate) fn close(&self) {
+        self.inner.closed.store(true, Ordering::SeqCst);
+        let pending = {
+            let mut pending = locked(&self.inner.pending);
+            std::mem::take(&mut *pending)
+        };
+        for (_, sender) in pending {
+            let _ = sender.send(Err(CallError::Closed));
+        }
+    }
+}
+
+/// Why a core call did not return a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallError {
+    /// No host token, no sink, or the host said it has no bridge.
+    Unavailable,
+    /// `-32001`: the token is invalid or the target service does not exist.
+    Unauthorized,
+    /// `-32601`: the target is not a core capability, or it does not exist.
+    NotCapability,
+    /// `-32602`: the request shape was rejected.
+    Invalid(String),
+    /// A call-level failure; `failure` is the host's retry category, when given.
+    Failed {
+        code: i64,
+        failure: Option<String>,
+        message: String,
+    },
+    /// The plugin-side deadline passed before the host answered.
+    Timeout,
+    /// The stdio channel closed while the call was in flight.
+    Closed,
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallError::Unavailable => {
+                write!(
+                    formatter,
+                    "core calls are unavailable: no host token or bridge"
+                )
+            }
+            CallError::Unauthorized => write!(
+                formatter,
+                "core call unauthorized: the token is invalid or the service is missing"
+            ),
+            CallError::NotCapability => write!(formatter, "the target is not a core capability"),
+            CallError::Invalid(message) => write!(formatter, "invalid core call: {message}"),
+            CallError::Failed {
+                code,
+                failure,
+                message,
+            } => match failure {
+                Some(failure) => write!(formatter, "{message} ({failure}, code {code})"),
+                None => write!(formatter, "{message} (code {code})"),
+            },
+            CallError::Timeout => write!(formatter, "the core call timed out"),
+            CallError::Closed => write!(formatter, "the host channel closed during the core call"),
+        }
+    }
+}
+
+impl std::error::Error for CallError {}
+
+fn call_error(frame: &Value) -> CallError {
+    let error = frame.get("error");
+    let code = error
+        .and_then(|error| error.get("code"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let message = error
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("core call failed")
+        .to_string();
+    let failure = error
+        .and_then(|error| error.pointer("/data/failure"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    match code {
+        -32001 => CallError::Unauthorized,
+        -32601 => CallError::NotCapability,
+        -32602 => CallError::Invalid(message),
+        _ => CallError::Failed {
+            code,
+            failure,
+            message,
+        },
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
     }
 }
 
@@ -273,24 +502,40 @@ pub trait Plugin: Send + 'static {
 
 /// Serve protocol 1 until stdin closes or the host asks us to stop.
 pub fn serve<P: Plugin>(context: Context, plugin: P) -> Exit {
+    serve_on(io::stdin(), io::stdout(), context, plugin)
+}
+
+/// [`serve`] over an explicit reader/writer pair. Public for tests and for
+/// embeddings that do not own the process stdio; the runtime is the same one
+/// production plugins use, including the core-call reply routing.
+pub fn serve_on<P, R, W>(reader: R, writer: W, context: Context, plugin: P) -> Exit
+where
+    P: Plugin,
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
     install_panic_hook();
-    install_sink(Sink::Lines(Mutex::new(io::stdout())));
+    install_sink(Sink::Lines(Mutex::new(Box::new(writer))));
 
     let plugin = Arc::new(Mutex::new(plugin));
     let pool = runtime::Pool::new(Arc::clone(&plugin), context.id());
 
-    read_loop(&context, &pool, &plugin);
+    read_loop(BufReader::new(reader), &context, &pool, &plugin);
 
-    // Stop accepting work, tell the workers, and give them the stop budget to
-    // fold their loops and finish what was already accepted. The host kills the
-    // process group after 10 s regardless.
+    // Stop accepting work, tell the workers, refuse any core call still in
+    // flight, and give them the stop budget to fold their loops and finish what
+    // was already accepted. The host kills the process group after 10 s.
     context.cancel().cancel();
+    context.peer().close();
     pool.drain(STOP_BUDGET);
 }
 
-fn read_loop<P: Plugin>(context: &Context, pool: &runtime::Pool, plugin: &Arc<Mutex<P>>) {
-    let stdin = io::stdin();
-    let mut reader = stdin.lock();
+fn read_loop<P: Plugin, R: BufRead>(
+    mut reader: R,
+    context: &Context,
+    pool: &runtime::Pool,
+    plugin: &Arc<Mutex<P>>,
+) {
     let mut line = String::new();
 
     loop {
@@ -365,8 +610,8 @@ pub fn declared_capabilities(path: impl AsRef<Path>) -> Result<Vec<String>, Stri
 /// Where `emit` and every reply go. One sink per process: a plugin speaks one
 /// protocol, and the runtime that starts it installs the sink before reading.
 pub(crate) enum Sink {
-    /// Protocol 1: one JSON value per line on stdout.
-    Lines(Mutex<io::Stdout>),
+    /// Protocol 1: one JSON value per line.
+    Lines(Mutex<Box<dyn Write + Send>>),
     /// Protocol 3: stream-0 frames through the multiplex writer.
     Multiplex(multiplex::Streams),
 }
@@ -389,28 +634,23 @@ fn sink() -> Option<Arc<Sink>> {
     slot.clone()
 }
 
-fn write_json(value: &Value) {
+fn write_json(value: &Value) -> bool {
     let text = value.to_string();
     if text.contains('\n') || text.len() > MAX_FRAME_BYTES {
         log_error!("refusing to write an invalid frame");
-        return;
+        return false;
     }
     let Some(sink) = sink() else {
-        return;
+        return false;
     };
     match &*sink {
         Sink::Lines(writer) => {
-            let mut out = match writer.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            let _ = out.write_all(text.as_bytes());
-            let _ = out.write_all(b"\n");
-            let _ = out.flush();
+            let mut out = locked(writer);
+            out.write_all(text.as_bytes()).is_ok()
+                && out.write_all(b"\n").is_ok()
+                && out.flush().is_ok()
         }
-        Sink::Multiplex(streams) => {
-            let _ = streams.json(&text);
-        }
+        Sink::Multiplex(streams) => streams.json(&text).is_ok(),
     }
 }
 
@@ -487,5 +727,76 @@ mod tests {
         let cancel = Cancel::default();
         cancel.cancel();
         assert!(cancel.sleep(Duration::from_secs(30)));
+    }
+
+    #[derive(Clone)]
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedWriter {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            locked(&self.0).extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Two calls can be in flight together and the replies may come back in any
+    /// order; this is what a capability that calls core from its own threads
+    /// relies on. The tools/call worker pool itself serializes on the plugin
+    /// lock, so the peer is exercised without the runtime here.
+    #[test]
+    fn peer_calls_keep_their_own_replies_out_of_order() {
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        install_sink(Sink::Lines(Mutex::new(Box::new(SharedWriter(Arc::clone(
+            &shared,
+        ))))));
+        let peer = Peer::from_token(Some("test-token".into()));
+
+        let mut callers = Vec::new();
+        for n in 1..=2u64 {
+            let peer = peer.clone();
+            callers.push(thread::spawn(move || {
+                peer.call_with_timeout("store", "search", json!({ "n": n }), Duration::from_secs(5))
+            }));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut requests = Vec::new();
+        while requests.len() < 2 {
+            let text = String::from_utf8(locked(&shared).clone()).expect("utf8 frames");
+            requests = text
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .map(|frame| {
+                    let id = frame["id"].as_u64().expect("numeric id");
+                    let n = frame["params"]["arguments"]["n"].as_u64().expect("n");
+                    (id, n)
+                })
+                .collect();
+            if requests.len() >= 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "peer calls were not written");
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        for (id, n) in requests.iter().rev() {
+            assert!(peer.deliver(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "n": n }
+            })));
+        }
+
+        let mut got = Vec::new();
+        for caller in callers {
+            let value = caller.join().expect("caller thread").expect("core value");
+            got.push(value["n"].as_u64().expect("n"));
+        }
+        got.sort_unstable();
+        assert_eq!(got, vec![1, 2]);
     }
 }

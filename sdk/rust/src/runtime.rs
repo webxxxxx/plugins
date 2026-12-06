@@ -132,6 +132,13 @@ pub(crate) fn dispatch<P: Plugin>(
     let method = frame.get("method").and_then(Value::as_str).unwrap_or("");
     let params = frame.get("params").cloned().unwrap_or(Value::Null);
 
+    // A frame without a method is the host answering an outbound `svcd.call`;
+    // it belongs to the peer's pending table, not to the request dispatcher.
+    if frame.get("method").is_none() {
+        context.peer().deliver(frame);
+        return Action::Continue;
+    }
+
     match method {
         "svcd.ping" => reply_result(&id, json!({ "ok": true })),
         "svcd.status" => {

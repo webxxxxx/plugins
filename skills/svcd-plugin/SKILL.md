@@ -160,6 +160,7 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 | `Plugin::call(name, args)` | 能力实现；返回 `ToolOutcome` |
 | `ToolOutcome::{text, error, Blob}` | 文本 / 错误 / `$blobPath` 大结果 |
 | `Context::{config_json, config_path, data_dir, temp_dir, cancel}` | 配置、目录、取消令牌 |
+| `Context::peer()` + `Peer::call(service, capability, args)` | 调宿主托管的 core 能力；无票据时 `Unavailable`，默认 60s 插件侧超时 |
 | `emit(method, params)` | 推送 SSE/WS |
 | `log_info!/warn!/error!` | 只写 stderr |
 | `blob_argument` / `BlobWriter` | `$blob` 输入 / 大结果输出 |
