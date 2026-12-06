@@ -127,9 +127,9 @@ records = ["@", "home"]
 token = "t"
 EOF
         ;;
-    plugin-store)
+    store)
         # 四个基地址都有默认值：不填也能用，所以「好配置」就是模板原样。
-        cp "$REPO/plugins/plugin-store/package/config/config.json" "$_path"
+        cp "$REPO/plugins/store/package/config/config.json" "$_path"
         ;;
     mcp)
         # 空 servers 合法；这份模板就是一份可用的好配置。
@@ -164,7 +164,7 @@ bad_fixture() { # $1=插件 → 打印路径
         # record_type 写错以前会静默变成 A 记录。
         sed 's/token = "t"/token = "t"\nrecord_type = "AAAAA"/' "$WORK/$1.good" >"$_path"
         ;;
-    plugin-store)
+    store)
         # 基地址必须是 http(s)：这不是「退回默认」，而是拼不出 URL 的错。
         printf '{"qiniu_base": "ftp://example.com"}\n' >"$_path"
         ;;
@@ -326,8 +326,8 @@ check_plugin meow "$meow_cfg" check
 ddns_bin=$(cargo_bin plugins/ddns ddns)
 check_plugin ddns "$ddns_bin" --check-config
 
-store_bin=$(cargo_bin plugins/plugin-store plugin-store)
-check_plugin plugin-store "$store_bin" --check-config
+store_bin=$(cargo_bin plugins/store store)
+check_plugin store "$store_bin" --check-config
 
 mcp_bin=$(cargo_bin plugins/mcp mcp)
 check_plugin mcp "$mcp_bin" --check-config
@@ -368,8 +368,8 @@ template_passes hysteria "$certgen" \
     "$REPO/plugins/hysteria/package/config/config" check
 template_passes meow "$meow_cfg" \
     "$REPO/plugins/meow/package/payload/config.yaml" check
-template_passes plugin-store "$store_bin" \
-    "$REPO/plugins/plugin-store/package/config/config.json" --check-config
+template_passes store "$store_bin" \
+    "$REPO/plugins/store/package/config/config.json" --check-config
 template_passes mcp "$mcp_bin" \
     "$REPO/plugins/mcp/package/config/config.json" --check-config
 template_refused ddns "$ddns_bin" \

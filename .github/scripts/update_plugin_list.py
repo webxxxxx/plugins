@@ -7,7 +7,7 @@ The page lists the newest .spk for every plugin/platform/device triple. A
 per-plugin release therefore only replaces that plugin's rows, while other
 plugins keep their current build.
 
-The JSON file is what plugin-store reads: the same rows plus the display name,
+The JSON file is what the store component reads: the same rows plus the display name,
 summary, author, project page, long-description URL, license and icon that the
 manifest declares. The Markdown table stays the human/back-compat view and keeps
 its five columns.
@@ -881,6 +881,19 @@ def collect_latest(releases) -> list[dict[str, object]]:
     return list(latest.values())
 
 
+def checkout_rows(
+    rows: list[dict[str, object]], sources: dict[str, dict[str, object]]
+) -> list[dict[str, object]]:
+    """The rows whose package is still in the checkout.
+
+    Release assets are never deleted, so a retired package would otherwise come
+    back on the next regeneration from the releases it still has (ADR-0037: a
+    retired id gets no alias). The catalog follows the tree, like the changelog
+    files below do.
+    """
+    return [row for row in rows if str(row["plugin"]) in sources]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", nargs="?", default="docs/plugins.md")
@@ -965,6 +978,7 @@ def main() -> None:
     releases = list(iter_releases(args.repo, token))
     rows = collect_latest(releases)
     sources = load_sources(Path(args.repo_root))
+    rows = checkout_rows(rows, sources)
     previous = load_previous(previous_path)
     enriched = enrich_rows(rows, sources, previous, icons_dir)
 
@@ -976,7 +990,7 @@ def main() -> None:
     write_json(json_output, build_document(enriched, args.repo, stamp))
     # The core subset is written after the full catalog, from the same enriched
     # rows and with the same stamp: `index.json` keeps every row, so nothing
-    # that reads it (plugin-store, the download command) changes behaviour.
+    # that reads it (store, the download command) changes behaviour.
     cores = core_rows(enriched)
     core_output = json_output.with_name(CORE_CATALOG_NAME)
     write_json(core_output, build_document(cores, args.repo, stamp))

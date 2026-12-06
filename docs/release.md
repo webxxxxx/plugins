@@ -4,7 +4,7 @@
 
 ## 下载全部发布包
 
-插件商店自带一个批量下载子命令，复用安装时那条下载路径（代理、GitHub 资产 DNS 被污染时的 DoH 回退、`PLUGIN_STORE_MIRROR` 镜像都生效）：
+`store` 系统组件自带一个批量下载子命令，复用安装时那条下载路径（代理、GitHub 资产 DNS 被污染时的 DoH 回退、`PLUGIN_STORE_MIRROR` 镜像都生效）：
 
 ```bash
 cargo run --release --manifest-path plugins/store/Cargo.toml -- download
@@ -36,7 +36,7 @@ cargo run --release --manifest-path plugins/store/Cargo.toml -- download
 
 ```bash
 python tools/tag.py all patch             # 全量发布：plugin-tools 0.2.10 -> 0.2.11，每个插件各升一版，tag v0.2.11
-python tools/tag.py store-ui patch         # 单插件发布：0.1.0 -> 0.1.1，tag store-ui-v0.1.1
+python tools/tag.py store-ui patch        # 单插件发布：0.1.0 -> 0.1.1，tag store-ui-v0.1.1
 python tools/tag.py sshd 1.0.1 --dry-run  # 指定版本，只打印会改哪些文件
 ```
 

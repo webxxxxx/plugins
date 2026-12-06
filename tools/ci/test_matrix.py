@@ -134,7 +134,7 @@ class MatrixTests(unittest.TestCase):
         by_plugin: dict[str, list[str]] = {}
         for row in rows:
             by_plugin.setdefault(row["plugin"], row["toolchains"])
-        for name in ("ddns", "plugin-store", "meow", "wireguard"):
+        for name in ("ddns", "store", "store-ui", "meow", "wireguard"):
             self.assertIn("rust", by_plugin[name], name)
         self.assertIn("go", by_plugin["hysteria"])
         self.assertNotIn("rust", by_plugin["hysteria"])

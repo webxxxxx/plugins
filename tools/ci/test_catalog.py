@@ -532,6 +532,16 @@ class CoreCatalogFile(unittest.TestCase):
         self.assertEqual(core["packages"], [])
 
 
+class CheckoutOnlyRows(unittest.TestCase):
+    def test_a_retired_package_drops_out_of_the_catalog(self) -> None:
+        # Release assets outlive the package: plugin-store's old .spk files stay
+        # on v0.2.15, so the generator has to follow the checkout or the retired
+        # rows come back on the next regeneration.
+        rows = [row("demo", "1.0.0"), row("plugin-store", "0.1.71")]
+        kept = catalog.checkout_rows(rows, {"demo": {}})
+        self.assertEqual([item["plugin"] for item in kept], ["demo"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
