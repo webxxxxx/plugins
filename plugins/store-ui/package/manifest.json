@@ -1,0 +1,218 @@
+{
+  "schema": 1,
+  "id": "store-ui",
+  "name": "插件商店",
+  "version": "0.1.0",
+  "minSvcd": "0.1.91",
+  "desc": "浏览、搜索并安装插件（界面；后端是系统组件 store）",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
+  "license": "Apache-2.0",
+  "icons": {
+    "svg": "payload/web/spk.svg"
+  },
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/store-ui",
+    "ready": "notify"
+  },
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  },
+  "capabilities": [
+    {
+      "name": "search",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存）；kind=core 是宿主托管的 core 包目录（尚未接入）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "release",
+              "core"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "svcd"
+            ],
+            "description": "kind=release 时选哪条发布流；目前只有 svcd"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "device",
+              "all"
+            ],
+            "default": "device"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "repo": {
+            "type": "string",
+            "default": "webxxxxx/plugin-manager"
+          },
+          "refresh": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "detail",
+      "desc": "取一个插件包的详细说明（Markdown），由本机抓取 detailUrl 并缓存",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "platform"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "changelog",
+      "desc": "取更新日志：kind=plugin（缺省）按插件 id 读 plugins/<id>/changelog.json；kind=core 读 svcd 自己的 changelog/svcd.json。两者都按 catalog_source 在 GitHub/Gitee/Qiniu 间择优回退，不访问 GitHub API",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "core"
+            ],
+            "default": "plugin"
+          },
+          "name": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "refresh",
+      "desc": "立即从远程刷新插件目录并写入本地缓存",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "download",
+      "desc": "把资源下载到 host temp：kind=release 下载某条发布流的资产并返回 blob（name=svcd，asset 必填）；kind=plugin 启动插件包下载 job，返回 {job,path}；kind=core 尚未接入",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "release",
+              "core"
+            ]
+          },
+          "repo": {
+            "type": "string",
+            "default": "webxxxxx/plugin-manager"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "svcd"
+            ],
+            "description": "kind=release 时选哪条发布流（svcd）；kind=plugin 时是插件名"
+          },
+          "version": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "download_status",
+      "desc": "查询 kind=plugin 的下载 job（含 path）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "download_cancel",
+      "desc": "取消 kind=plugin 的下载 job，删除 host temp 目标文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  ]
+}

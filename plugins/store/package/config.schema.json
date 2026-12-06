@@ -1,0 +1,51 @@
+{
+  "schema": 2,
+  "title": "插件商店",
+  "format": "json",
+  "fields": [
+    {
+      "key": "qiniu_base",
+      "label": "七牛镜像地址",
+      "type": "string",
+      "default": "http://spk.webx.xin",
+      "description": "安装包目录与下载的第一跳；不填用默认镜像。"
+    },
+    {
+      "key": "gitee_base",
+      "label": "Gitee 仓库地址",
+      "type": "string",
+      "default": "https://gitee.com/webxxxxx/plugins",
+      "description": "目录与包的第二跳；项目主页、detailUrl、issue 链接的首选。"
+    },
+    {
+      "key": "github_base",
+      "label": "GitHub 仓库地址",
+      "type": "string",
+      "default": "https://github.com/webxxxxx/plugins",
+      "description": "最后一跳；展示链接的原始形态与 CDN 点位都由它推出。"
+    },
+    {
+      "key": "github_raw_base",
+      "label": "GitHub raw 地址",
+      "type": "string",
+      "default": "https://raw.githubusercontent.com/webxxxxx/plugins/main",
+      "description": "GitHub 侧内容树（目录、更新日志、详细说明）的第一跳。"
+    },
+    {
+      "key": "github_token",
+      "label": "GitHub Token",
+      "type": "string",
+      "secret": true,
+      "description": "只用于商店自己的安装请求；留空则用环境变量或 data/github-token。"
+    },
+    {
+      "key": "release_cache_minutes",
+      "label": "Release 缓存（分钟）",
+      "type": "integer",
+      "min": 0,
+      "max": 1440,
+      "default": 15,
+      "description": "0 表示每次都带 ETag 重新校验；上限 1440。"
+    }
+  ]
+}

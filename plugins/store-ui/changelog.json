@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "store-ui",
+  "generated_at": "2026-12-06T15:00:00Z",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "released": "2026-12-06T15:00:00Z",
+      "notes": "- 首个版本：沿用原商店页面，`search`/`detail`/`changelog`/`refresh`/`download`/`download_status`/`download_cancel` 经 `svcd.call` 转给 `store` core。"
+    }
+  ]
+}
