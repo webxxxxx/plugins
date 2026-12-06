@@ -156,6 +156,11 @@ jobs:
       - name: store-ui 弹框布局
         run: node plugins/store-ui/tests/dialog-layout.mjs
 
+      # 宿主开了「手动选择安装位置」且根不止一个时，商店页也要先问装到哪个根；
+      # 升级不问（根记录在 plugin-locations 里），507 重试沿用同一个根。
+      - name: store-ui 安装位置
+        run: node plugins/store-ui/tests/manual-root.mjs
+
       # 顶部通知是「刚发生」的状态行，最多 10 秒就消失，不能一直占着位置。
       - name: store-ui 通知自动消失
         run: node plugins/store-ui/tests/notice.mjs

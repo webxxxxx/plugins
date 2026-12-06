@@ -175,7 +175,9 @@ mod tests {
         for needle in [
             "fetch('/api/v1/installs'",
             "startHostPoll(result.job.job)",
-            "hostSpaceRefusal(response, entry)",
+            "await askInstallRoot(entry)",
+            "if (root) body.root = root;",
+            "hostSpaceRefusal(response, entry, root)",
             "method: 'DELETE'",
         ] {
             assert!(page.contains(needle), "page is missing {needle}");

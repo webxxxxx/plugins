@@ -261,9 +261,9 @@
   @keyframes job-pulse { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { .job-reopen-dot { animation: none; } }
   .hidden { display: none !important; }
-  /* One confirmation dialog exists: the space one. Where a plugin lands is the
-     host's decision (smallest volume that fits), so nothing here asks for a
-     directory. */
+  /* Two confirmation dialogs: the space one, and the install root when the host
+     asked the operator to choose (`manual_install_root`). Where a package lands
+     is otherwise the host's decision (smallest volume that fits). */
   .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
   /* The detail stays open under these dialogs when the page is the console's
      window (there is no list to fall back to), so they sit one layer above it. */
@@ -272,6 +272,15 @@
   .modal-title { font-weight: 650; font-size: 15px; }
   .modal-text { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 8px 0 0; overflow-wrap: anywhere; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  /* The install-root picker: one row per configured root, the host's own pick
+     preselected so confirming it is the same as letting the host decide. */
+  .root-list { display: flex; flex-direction: column; gap: 6px; margin: 14px 0 0; }
+  .root-row { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); cursor: pointer; }
+  .root-row:has(input:disabled) { opacity: .55; cursor: default; }
+  .root-row input { margin: 2px 0 0; flex: 0 0 auto; }
+  .root-row-main { min-width: 0; }
+  .root-row-path { display: block; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  .root-row-note { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
   /* The 507 dialog: the same card as the detail, with a warning badge and the
      numbers the operator needs (need / installed / free) as equal tiles. */
   .space-card { width: min(480px, 100%); }
@@ -1715,7 +1724,7 @@
     return tr;
   }
 
-  async function startInstall(entry) {
+  async function startInstall(entry, root) {
     if (state.job && !state.job.done) return;
     const isSelf = Boolean(state.selfId) && entry.name === state.selfId;
     const confirmed = Boolean(selfConfirm) && selfConfirm.version === entry.version &&
@@ -1740,6 +1749,13 @@
       showNotice('目录缺少包大小，无法安装', 'bad');
       return;
     }
+    // 宿主开了「手动选择安装位置」时，新装的包要先问装到哪个根（#61）。升级
+    // 不问：已装插件的根记录在 plugin-locations 里，换根会被宿主按冲突拒掉。
+    if (root === undefined) {
+      const picked = await askInstallRoot(entry);
+      if (picked === null) return;
+      if (picked !== undefined) root = picked;
+    }
     const body = {
       source: 'catalog',
       store: 'store',
@@ -1750,6 +1766,7 @@
       size: size,
     };
     if (entry.device) body.device = entry.device;
+    if (root) body.root = root;
     try {
       const response = await fetch('/api/v1/installs', {
         method: 'POST',
@@ -1758,7 +1775,7 @@
         body: JSON.stringify(body),
       });
       if (response.status === 507) {
-        await hostSpaceRefusal(response, entry);
+        await hostSpaceRefusal(response, entry, root);
         return;
       }
       if (!response.ok) throw new Error(await responseError(response));
@@ -1770,6 +1787,115 @@
     } catch (error) {
       showNotice('安装失败：' + (error.message || error), 'bad');
     }
+  }
+
+  /// 新装一个包时装到哪个根，宿主说「要问」才问（#61）。
+  ///
+  /// 返回 `undefined` 表示不用问（开关关着、只有一个根，或这个插件已经装过——
+  /// 升级留在记录在案的根上）；`null` 表示操作员取消了；字符串是选中的根。
+  /// 预选「最小能装下的根」，与宿主自动挑的一致，所以直接确认等于原来的行为。
+  async function askInstallRoot(entry) {
+    const id = entry.id || entry.name;
+    if (state.installed.has(id) || state.installed.has(entry.name)) return undefined;
+    let disk = null;
+    try {
+      const response = await fetch('/api/v1/disk', { credentials: 'same-origin' });
+      if (response.ok) disk = await response.json();
+    } catch (_) {
+      disk = null;
+    }
+    const roots = (disk && disk.roots) || [];
+    if (!disk || !disk.manualInstallRoot || roots.length < 2) return undefined;
+    const size = Number(entry.size_bytes || 0);
+    const fits = roots.filter((root) => root.freeBytes === null || root.freeBytes >= size);
+    const smallest = fits.reduce((best, root) => {
+      if (best === null) return root;
+      if (root.freeBytes === null) return best;
+      return root.freeBytes < best.freeBytes ? root : best;
+    }, null);
+    let chosen = smallest ? smallest.root : (roots[0] || {}).root;
+    return new Promise((resolve) => {
+      const previous = document.activeElement;
+      const modal = document.createElement('div');
+      modal.className = 'modal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-labelledby', 'roottitle');
+      const card = document.createElement('div');
+      card.className = 'modal-card';
+      const title = document.createElement('h2');
+      title.className = 'modal-title';
+      title.id = 'roottitle';
+      title.textContent = '装到哪个插件根？';
+      const hint = document.createElement('p');
+      hint.className = 'modal-text';
+      hint.textContent = '包 ' + entry.name + ' ' + entry.version + '（' + fmtBytes(size) +
+        '）。默认选中宿主本来会选的那个根；可以在宿主设置里关掉「手动选择安装位置」。';
+      card.append(title, hint);
+      const list = document.createElement('div');
+      list.className = 'root-list';
+      roots.forEach((root) => {
+        const label = document.createElement('label');
+        label.className = 'root-row';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'install-root';
+        radio.value = root.root;
+        radio.checked = root.root === chosen;
+        const usable = root.freeBytes === null || root.freeBytes >= size;
+        radio.disabled = !usable;
+        radio.onchange = () => { chosen = root.root; };
+        const main = document.createElement('span');
+        main.className = 'root-row-main';
+        const path = document.createElement('span');
+        path.className = 'root-row-path';
+        path.textContent = root.root + (root.default ? '（默认）' : '');
+        const note = document.createElement('span');
+        note.className = 'root-row-note';
+        note.textContent = (root.freeBytes === null ? '空间未知（卷可能没挂上）' : fmtBytes(root.freeBytes) + ' 空闲') +
+          ' · 已装 ' + (root.plugins || 0) + ' 个' + (usable ? '' : ' · 放不下');
+        main.append(path, note);
+        label.append(radio, main);
+        list.appendChild(label);
+      });
+      card.appendChild(list);
+      const actions = document.createElement('div');
+      actions.className = 'modal-actions';
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.textContent = '取消';
+      cancel.onclick = () => finish(null);
+      const confirm = document.createElement('button');
+      confirm.type = 'button';
+      confirm.className = 'primary';
+      confirm.textContent = '安装到这个根';
+      confirm.onclick = () => finish(chosen);
+      actions.append(cancel, confirm);
+      card.appendChild(actions);
+      modal.appendChild(card);
+      function close() {
+        if (!modal.isConnected) return;
+        modal.remove();
+        document.removeEventListener('keydown', onKey, true);
+        if (previous && typeof previous.focus === 'function') previous.focus();
+      }
+      function finish(value) {
+        close();
+        resolve(value);
+      }
+      function onKey(event) {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        finish(null);
+      }
+      // The detail stays open under this card when the page is the console's
+      // window, so the card takes its own click and Escape first.
+      modal.onclick = (event) => { if (event.target === modal) finish(null); };
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(modal);
+      confirm.focus();
+    });
   }
 
   function hostJobState(job) {
@@ -1881,7 +2007,7 @@
 
   let spaceDialogOpen = false;
 
-  async function hostSpaceRefusal(response, entry) {
+  async function hostSpaceRefusal(response, entry, root) {
     if (spaceDialogOpen) return;
     spaceDialogOpen = true;
     let refusal = { message: '空间不足', data: null };
@@ -1966,7 +2092,9 @@
             headers: { 'X-Svcd-Csrf': '1' },
           });
           if (!removed.ok) throw new Error(await responseError(removed));
-          startInstall(entry);
+          // 重试沿用同一个根：这次拒绝的正是那个根的空间，换成自动挑的根
+          // 会让「卸载旧版再装」落到别处（#61）。
+          startInstall(entry, root);
         } catch (error) {
           showNotice('卸载失败：' + (error.message || error), 'bad');
         }
