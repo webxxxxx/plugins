@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "id": "store",
-  "generated_at": "2026-12-06T15:00:00Z",
+  "generated_at": "2026-12-06T11:38:41Z",
   "releases": [
     {
-      "version": "0.2.0",
-      "released": "2026-12-06T15:00:00Z",
-      "notes": "- 拆分：`plugin-store` 的后端成为宿主托管的 `store` core 包（检索/详情/更新日志/下载）；界面移到 `store-ui`，经 `svcd.call` 代理。"
+      "version": "0.2.2",
+      "released": "2026-12-06T11:38:24Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/v0.2.16...store-v0.2.2"
     }
   ]
 }

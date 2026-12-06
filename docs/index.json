@@ -1,10 +1,13 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-06T09:08:43Z",
+  "generated_at": "2026-12-06T11:38:26Z",
   "repo": "https://github.com/webxxxxx/plugins",
-  "base_url": "http://spk.webx.xin",
-  "history_prefix": "history/",
-  "sums_url": "http://spk.webx.xin/SHA256SUMS",
+  "publisher": {
+    "vendorId": "webxxxxx",
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx",
+    "keyId": "signing"
+  },
   "packages": [
     {
       "plugin": "ddns",
@@ -13,29 +16,28 @@
       "device": null,
       "file": "ddns-0.1.18-aarch64-unknown-linux-musl.spk",
       "size": 1861632,
-      "sha256": "af34c09175674b746fa567b91a0ae13a5566bf36eec8bcde74b454be8a010c86",
-      "url": "http://spk.webx.xin/ddns-0.1.18-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:02:09Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/ddns-0.1.18-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "ddns",
-      "category": "tools",
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/ddns-bb252d8f.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/ddns-bb252d8f.svg"
+      }
     },
     {
       "plugin": "ddns",
@@ -44,29 +46,28 @@
       "device": null,
       "file": "ddns-0.1.18-armv7-unknown-linux-musleabihf.spk",
       "size": 1617920,
-      "sha256": "76709884b4ce842a0e2ec165884d4013360cd7acbf9871f5feac7cca96866623",
-      "url": "http://spk.webx.xin/ddns-0.1.18-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:02:11Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/ddns-0.1.18-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "ddns",
-      "category": "tools",
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/ddns-bb252d8f.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/ddns-bb252d8f.svg"
+      }
     },
     {
       "plugin": "ddns",
@@ -75,29 +76,28 @@
       "device": null,
       "file": "ddns-0.1.18-x86_64-pc-windows-msvc.spk",
       "size": 1805312,
-      "sha256": "d9e691c83f2cc3b181a45e50fde8e56163dfe8fb401881d728c79b574e023724",
-      "url": "http://spk.webx.xin/ddns-0.1.18-x86_64-pc-windows-msvc.spk",
-      "released": "2026-12-06T09:02:13Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/ddns-0.1.18-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "ddns",
-      "category": "tools",
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/ddns-bb252d8f.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/ddns-bb252d8f.svg"
+      }
     },
     {
       "plugin": "ddns",
@@ -106,29 +106,28 @@
       "device": null,
       "file": "ddns-0.1.18-x86_64-unknown-linux-gnu.spk",
       "size": 2123776,
-      "sha256": "40cc6281a8d04fab55b8478a7e216bdd8997d607462250c790d1198308e08071",
-      "url": "http://spk.webx.xin/ddns-0.1.18-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:02:15Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/ddns-0.1.18-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "ddns",
-      "category": "tools",
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/ddns-bb252d8f.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/ddns-bb252d8f.svg"
+      }
     },
     {
       "plugin": "ddns",
@@ -137,40 +136,28 @@
       "device": null,
       "file": "ddns-0.1.18-x86_64-unknown-linux-musl.spk",
       "size": 2247168,
-      "sha256": "afe269510e2fadce7f2dff3b067b889e33142495973793b6719e8fc10d873566",
-      "url": "http://spk.webx.xin/ddns-0.1.18-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:02:17Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/ddns-0.1.18-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "ddns",
-      "category": "tools",
       "name": "动态 DNS",
       "desc": "把本机公网 IP 同步到 Cloudflare / 阿里云 DNS 记录（ddns-rs 的 svcd 插件版）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/ddns-bb252d8f.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ddns",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ddns/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/ddns-bb252d8f.svg"
-    },
-    {
-      "plugin": "hysteria",
-      "version": "1.0.0",
-      "platform": "aarch64-apple-darwin",
-      "device": null,
-      "file": "hysteria-1.0.0-aarch64-apple-darwin.spk",
-      "size": 16236544,
-      "sha256": "a0ec9e5a04b8d901bc2532272d5719ff8d480d8e5041de3b26eec6a9a02e6f3a",
-      "url": "http://spk.webx.xin/hysteria-1.0.0-aarch64-apple-darwin.spk",
-      "released": "2026-11-23T12:10:06Z"
+      }
     },
     {
       "plugin": "hysteria",
@@ -179,28 +166,27 @@
       "device": null,
       "file": "hysteria-1.0.10-aarch64-unknown-linux-musl.spk",
       "size": 19745792,
-      "sha256": "f5d50110de4c0de92fc058a691d544d8b0adbd427d312ded12c8f41b2603a24d",
-      "url": "http://spk.webx.xin/hysteria-1.0.10-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:02:22Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/hysteria-1.0.10-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "hysteria",
-      "category": "tools",
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "hysteria",
@@ -209,39 +195,27 @@
       "device": null,
       "file": "hysteria-1.0.10-armv7-unknown-linux-musleabihf.spk",
       "size": 20007936,
-      "sha256": "4bce36c7bc83420f4be4622d7db4dff4c5bd0941593e9b569131e35d18b09971",
-      "url": "http://spk.webx.xin/hysteria-1.0.10-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:02:28Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/hysteria-1.0.10-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "hysteria",
-      "category": "tools",
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
-      "license": "Apache-2.0"
-    },
-    {
-      "plugin": "hysteria",
-      "version": "1.0.0",
-      "platform": "x86_64-apple-darwin",
-      "device": null,
-      "file": "hysteria-1.0.0-x86_64-apple-darwin.spk",
-      "size": 17273856,
-      "sha256": "29dc8ed1a7671469735f60aaa0a58c3b33fd4df001c6e6b8a54ae694913953c1",
-      "url": "http://spk.webx.xin/hysteria-1.0.0-x86_64-apple-darwin.spk",
-      "released": "2026-11-23T12:10:16Z"
+      }
     },
     {
       "plugin": "hysteria",
@@ -250,28 +224,27 @@
       "device": null,
       "file": "hysteria-1.0.10-x86_64-unknown-linux-gnu.spk",
       "size": 20966400,
-      "sha256": "e6f4d76270d76c0b9af7ea05aaf545081c31f31f366a2d047aec1f0b787be77a",
-      "url": "http://spk.webx.xin/hysteria-1.0.10-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:02:41Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/hysteria-1.0.10-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "hysteria",
-      "category": "tools",
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "hysteria",
@@ -280,28 +253,27 @@
       "device": null,
       "file": "hysteria-1.0.10-x86_64-unknown-linux-musl.spk",
       "size": 20966400,
-      "sha256": "495abc5f12c2288e22920e516b6d7326c9f355fe0792fafe2636016b032469a7",
-      "url": "http://spk.webx.xin/hysteria-1.0.10-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:02:46Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/hysteria-1.0.10-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "hysteria",
-      "category": "tools",
       "name": "Hysteria2 服务端",
       "desc": "Hysteria2 服务端（mini-sb-agent / sing-box 内核）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/hysteria",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/hysteria/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "mcp",
@@ -310,28 +282,27 @@
       "device": null,
       "file": "mcp-0.1.3-aarch64-unknown-linux-musl.spk",
       "size": 1632256,
-      "sha256": "94ac4739b0a5c0fda2b0a56e305a54b75737362096f1acdf8b07b238d26a23c7",
-      "url": "http://spk.webx.xin/mcp-0.1.3-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:02:47Z",
-      "kind": "core",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/mcp-0.1.3-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "mcp",
-      "category": "tools",
       "name": "MCP 出站客户端",
       "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "mcp",
@@ -340,28 +311,27 @@
       "device": null,
       "file": "mcp-0.1.3-armv7-unknown-linux-musleabihf.spk",
       "size": 1389056,
-      "sha256": "72a7244b0dd741b924fb9eee322ad87bca718e0d606bf1cd8e35d6f413b41648",
-      "url": "http://spk.webx.xin/mcp-0.1.3-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:02:49Z",
-      "kind": "core",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/mcp-0.1.3-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "mcp",
-      "category": "tools",
       "name": "MCP 出站客户端",
       "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "mcp",
@@ -370,28 +340,27 @@
       "device": null,
       "file": "mcp-0.1.3-x86_64-pc-windows-msvc.spk",
       "size": 1558528,
-      "sha256": "6271244dca5e208bdb5a2be293b12076446b5d853886102c3652fe83582f414a",
-      "url": "http://spk.webx.xin/mcp-0.1.3-x86_64-pc-windows-msvc.spk",
-      "released": "2026-12-06T09:02:51Z",
-      "kind": "core",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/mcp-0.1.3-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "mcp",
-      "category": "tools",
       "name": "MCP 出站客户端",
       "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "mcp",
@@ -400,28 +369,27 @@
       "device": null,
       "file": "mcp-0.1.3-x86_64-unknown-linux-gnu.spk",
       "size": 1841664,
-      "sha256": "3cbec7dc3c542207df1ec83da330c97b1809bc748c8e754e744015accc12a790",
-      "url": "http://spk.webx.xin/mcp-0.1.3-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:02:52Z",
-      "kind": "core",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/mcp-0.1.3-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "mcp",
-      "category": "tools",
       "name": "MCP 出站客户端",
       "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "mcp",
@@ -430,39 +398,27 @@
       "device": null,
       "file": "mcp-0.1.3-x86_64-unknown-linux-musl.spk",
       "size": 1964544,
-      "sha256": "587672eab628f70db5db04840459ad1a17252e10d0fa73e27c0e4abef1134ea4",
-      "url": "http://spk.webx.xin/mcp-0.1.3-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:02:54Z",
-      "kind": "core",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/mcp-0.1.3-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "mcp",
-      "category": "tools",
       "name": "MCP 出站客户端",
       "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
-      "license": "Apache-2.0"
-    },
-    {
-      "plugin": "meow",
-      "version": "1.0.1",
-      "platform": "aarch64-apple-darwin",
-      "device": null,
-      "file": "meow-1.0.1-aarch64-apple-darwin.spk",
-      "size": 10365440,
-      "sha256": "59216b04ff572327711d4e3afeb585b9ba5934d06b52a5c8ef2480ca8703c848",
-      "url": "http://spk.webx.xin/meow-1.0.1-aarch64-apple-darwin.spk",
-      "released": "2026-11-23T12:10:24Z"
+      }
     },
     {
       "plugin": "meow",
@@ -471,29 +427,28 @@
       "device": null,
       "file": "meow-1.3.36-aarch64-unknown-linux-musl.spk",
       "size": 12919296,
-      "sha256": "290beebe1beaaffa318897f87994b4358fd8ca9736fd4563f33aade51a805006",
-      "url": "http://spk.webx.xin/meow-1.3.36-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:02:57Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/meow-1.3.36-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "meow",
-      "category": "tools",
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/meow-b98094cf.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/meow-b98094cf.svg"
+      }
     },
     {
       "plugin": "meow",
@@ -502,40 +457,28 @@
       "device": null,
       "file": "meow-1.3.36-armv7-unknown-linux-musleabihf.spk",
       "size": 12935168,
-      "sha256": "1949e34640856842887e90eeff11a2ab52286489e8ca2f9099fbbe97c346187d",
-      "url": "http://spk.webx.xin/meow-1.3.36-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:03:01Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/meow-1.3.36-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "meow",
-      "category": "tools",
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/meow-b98094cf.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/meow-b98094cf.svg"
-    },
-    {
-      "plugin": "meow",
-      "version": "1.0.1",
-      "platform": "x86_64-apple-darwin",
-      "device": null,
-      "file": "meow-1.0.1-x86_64-apple-darwin.spk",
-      "size": 12597248,
-      "sha256": "9e5941f324cdf96ae48535f930295b06902415d3ec5b1a65840ce71a45006f89",
-      "url": "http://spk.webx.xin/meow-1.0.1-x86_64-apple-darwin.spk",
-      "released": "2026-11-23T12:10:30Z"
+      }
     },
     {
       "plugin": "meow",
@@ -544,29 +487,28 @@
       "device": null,
       "file": "meow-1.3.36-x86_64-pc-windows-msvc.spk",
       "size": 16184320,
-      "sha256": "a64f54b1566fa467ce51a8278ebf40ee9e96730030278379c15b3183dc29f21d",
-      "url": "http://spk.webx.xin/meow-1.3.36-x86_64-pc-windows-msvc.spk",
-      "released": "2026-12-06T09:03:06Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/meow-1.3.36-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "meow",
-      "category": "tools",
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/meow-b98094cf.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/meow-b98094cf.svg"
+      }
     },
     {
       "plugin": "meow",
@@ -575,29 +517,28 @@
       "device": null,
       "file": "meow-1.3.36-x86_64-unknown-linux-gnu.spk",
       "size": 15790080,
-      "sha256": "9d5c548f6737415aa39c292ba0763784341f5964e71d5bea820e6624d1bf4c39",
-      "url": "http://spk.webx.xin/meow-1.3.36-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:03:11Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/meow-1.3.36-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "meow",
-      "category": "tools",
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/meow-b98094cf.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/meow-b98094cf.svg"
+      }
     },
     {
       "plugin": "meow",
@@ -606,29 +547,28 @@
       "device": null,
       "file": "meow-1.3.36-x86_64-unknown-linux-musl.spk",
       "size": 16045568,
-      "sha256": "5bd54dab864a9763f2a074122582b60129b23a5153ca124993b6b824c990d02e",
-      "url": "http://spk.webx.xin/meow-1.3.36-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:17Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/meow-1.3.36-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "meow",
-      "category": "tools",
       "name": "meow 代理",
       "desc": "meow 代理：mihomo 兼容内核，本页顶部切代理类型（off / tun / tproxy），下面嵌 YACD 面板",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/meow-b98094cf.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/meow",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/meow/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/meow-b98094cf.svg"
+      }
     },
     {
       "plugin": "sshd",
@@ -637,28 +577,27 @@
       "device": null,
       "file": "sshd-1.0.7-aarch64-unknown-linux-musl.spk",
       "size": 586752,
-      "sha256": "cb6c28471274aa2e33ebb857f78005750ecb4e9fb6cb6aac607352c70740506d",
-      "url": "http://spk.webx.xin/sshd-1.0.7-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:22Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshd-1.0.7-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshd",
-      "category": "tools",
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "sshd",
@@ -667,28 +606,27 @@
       "device": null,
       "file": "sshd-1.0.7-armv7-unknown-linux-musleabihf.spk",
       "size": 536064,
-      "sha256": "e61733632d23cc890e1421e8a58bb4b95267762d3670a206eb79d6e82ebec4f5",
-      "url": "http://spk.webx.xin/sshd-1.0.7-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:03:22Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshd-1.0.7-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshd",
-      "category": "tools",
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "sshd",
@@ -697,28 +635,27 @@
       "device": null,
       "file": "sshd-1.0.7-x86_64-unknown-linux-gnu.spk",
       "size": 3035136,
-      "sha256": "2f8196fa355efe647601717cc0b949fd8224713b38b818f1fb36532077748f3f",
-      "url": "http://spk.webx.xin/sshd-1.0.7-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:03:24Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshd-1.0.7-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshd",
-      "category": "tools",
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "sshd",
@@ -727,28 +664,27 @@
       "device": null,
       "file": "sshd-1.0.7-x86_64-unknown-linux-musl.spk",
       "size": 537600,
-      "sha256": "157751c534ce4304db553facff15084e53e4c7c62ad3a508bfbb8f280ce00cd8",
-      "url": "http://spk.webx.xin/sshd-1.0.7-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:26Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshd-1.0.7-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshd",
-      "category": "tools",
       "name": "SSH 与 SFTP 服务",
       "desc": "dropbear + sftp-server：SSH 与 SFTP 服务",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshd",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshd/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "sshfs",
@@ -757,28 +693,27 @@
       "device": null,
       "file": "sshfs-1.2.7-aarch64-unknown-linux-musl.spk",
       "size": 2005504,
-      "sha256": "df2b005e3ef2cc22d49afa5c1cc232b7c756178241da391ad969558619b8617e",
-      "url": "http://spk.webx.xin/sshfs-1.2.7-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:32Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshfs-1.2.7-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshfs",
-      "category": "tools",
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "sshfs",
@@ -787,28 +722,27 @@
       "device": null,
       "file": "sshfs-1.2.7-armv7-unknown-linux-musleabihf.spk",
       "size": 1763840,
-      "sha256": "17590cc265b1e7a69576467a0358a9e1e20c3a4a8c10fd7b59000547ef5a15f0",
-      "url": "http://spk.webx.xin/sshfs-1.2.7-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:03:34Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshfs-1.2.7-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshfs",
-      "category": "tools",
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "sshfs",
@@ -817,28 +751,27 @@
       "device": null,
       "file": "sshfs-1.2.7-x86_64-unknown-linux-gnu.spk",
       "size": 1567744,
-      "sha256": "d294c0dc752d6ed7d5ed64862019490b2db7630c8963fa810f6cb8c47ed057e9",
-      "url": "http://spk.webx.xin/sshfs-1.2.7-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:03:35Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshfs-1.2.7-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshfs",
-      "category": "tools",
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "sshfs",
@@ -847,183 +780,177 @@
       "device": null,
       "file": "sshfs-1.2.7-x86_64-unknown-linux-musl.spk",
       "size": 1891840,
-      "sha256": "f6a2ad588107663f0c0afa6cf304173095b669fa65689df08aebe7fc4a7c8ba1",
-      "url": "http://spk.webx.xin/sshfs-1.2.7-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:37Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshfs-1.2.7-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "sshfs",
-      "category": "tools",
       "name": "SSHFS 挂载",
       "desc": "通过 sshfs 挂载远端目录：四个二进制打包前从源码编译，Linux 全平台通用",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
-      },
-      "publisher": {
-        "vendorId": "webxxxxx",
-        "name": "webxxxxx",
-        "url": "https://github.com/webxxxxx",
-        "keyId": "signing"
       },
       "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/sshfs",
       "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/sshfs/README.md",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
     },
     {
       "plugin": "store",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "platform": "aarch64-unknown-linux-musl",
       "device": null,
-      "file": "store-0.2.1-aarch64-unknown-linux-musl.spk",
-      "size": 1752576,
-      "sha256": "5140af0da4177aa2ea31d5f2f42808ea89667f76021f42211254366e0a9c18db",
-      "url": "http://spk.webx.xin/store-0.2.1-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:39Z",
-      "kind": "core",
+      "file": "store-0.2.2-aarch64-unknown-linux-musl.spk",
+      "size": 1768960,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/store-v0.2.2/store-0.2.2-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T11:38:24Z",
       "id": "store",
-      "category": "tools",
       "name": "插件商店后端",
       "desc": "宿主托管的商店后端：检索插件/core 目录、详情、更新日志与下载",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-89df9c5b.svg",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "platform": "armv7-unknown-linux-musleabihf",
       "device": null,
-      "file": "store-0.2.1-armv7-unknown-linux-musleabihf.spk",
-      "size": 1513472,
-      "sha256": "54de3c7b363c1a5efbc863a98f46ea25af3ab702c56579f95aae915dbff5be9d",
-      "url": "http://spk.webx.xin/store-0.2.1-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:03:39Z",
-      "kind": "core",
+      "file": "store-0.2.2-armv7-unknown-linux-musleabihf.spk",
+      "size": 1533952,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/store-v0.2.2/store-0.2.2-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T11:38:24Z",
       "id": "store",
-      "category": "tools",
       "name": "插件商店后端",
       "desc": "宿主托管的商店后端：检索插件/core 目录、详情、更新日志与下载",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-89df9c5b.svg",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "platform": "x86_64-pc-windows-msvc",
       "device": null,
-      "file": "store-0.2.1-x86_64-pc-windows-msvc.spk",
-      "size": 1664000,
-      "sha256": "b4f6ed06b035c2ade3a5bd45d970f8401e5f9794fcf9b30122f4505c5244b7e1",
-      "url": "http://spk.webx.xin/store-0.2.1-x86_64-pc-windows-msvc.spk",
-      "released": "2026-12-06T09:03:40Z",
-      "kind": "core",
+      "file": "store-0.2.2-x86_64-pc-windows-msvc.spk",
+      "size": 1686016,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/store-v0.2.2/store-0.2.2-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-06T11:38:24Z",
       "id": "store",
-      "category": "tools",
       "name": "插件商店后端",
       "desc": "宿主托管的商店后端：检索插件/core 目录、详情、更新日志与下载",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-89df9c5b.svg",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "platform": "x86_64-unknown-linux-gnu",
       "device": null,
-      "file": "store-0.2.1-x86_64-unknown-linux-gnu.spk",
-      "size": 1984512,
-      "sha256": "e29ce8a65bbbfe376adcca41498ad38bc4f6a8efc39aef2eda0fe61e19053948",
-      "url": "http://spk.webx.xin/store-0.2.1-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:03:42Z",
-      "kind": "core",
+      "file": "store-0.2.2-x86_64-unknown-linux-gnu.spk",
+      "size": 2007040,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/store-v0.2.2/store-0.2.2-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T11:38:24Z",
       "id": "store",
-      "category": "tools",
       "name": "插件商店后端",
       "desc": "宿主托管的商店后端：检索插件/core 目录、详情、更新日志与下载",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-89df9c5b.svg",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "platform": "x86_64-unknown-linux-musl",
       "device": null,
-      "file": "store-0.2.1-x86_64-unknown-linux-musl.spk",
-      "size": 2105344,
-      "sha256": "fcfaa32294eaea0c5792955c15f93dd0a7c5eb3ea8f5852026fe2ddf47c7c47c",
-      "url": "http://spk.webx.xin/store-0.2.1-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:44Z",
-      "kind": "core",
+      "file": "store-0.2.2-x86_64-unknown-linux-musl.spk",
+      "size": 2125824,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/store-v0.2.2/store-0.2.2-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T11:38:24Z",
       "id": "store",
-      "category": "tools",
       "name": "插件商店后端",
       "desc": "宿主托管的商店后端：检索插件/core 目录、详情、更新日志与下载",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-89df9c5b.svg",
+      "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store-ui",
@@ -1032,29 +959,28 @@
       "device": null,
       "file": "store-ui-0.1.1-aarch64-unknown-linux-musl.spk",
       "size": 619008,
-      "sha256": "d88a035bbd59af073cff2ac89e5bb2c75843d0314465d61ba34f7138cd869158",
-      "url": "http://spk.webx.xin/store-ui-0.1.1-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:45Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/store-ui-0.1.1-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "store-ui",
-      "category": "tools",
       "name": "插件商店",
       "desc": "浏览、搜索并安装插件（界面；后端是系统组件 store）",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-ui-89df9c5b.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-ui-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store-ui",
@@ -1063,29 +989,28 @@
       "device": null,
       "file": "store-ui-0.1.1-armv7-unknown-linux-musleabihf.spk",
       "size": 588800,
-      "sha256": "35bf33ed305b2272395421e4394e3319f837b92e17a77151deb93ddefd37a337",
-      "url": "http://spk.webx.xin/store-ui-0.1.1-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:03:46Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/store-ui-0.1.1-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "store-ui",
-      "category": "tools",
       "name": "插件商店",
       "desc": "浏览、搜索并安装插件（界面；后端是系统组件 store）",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-ui-89df9c5b.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-ui-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store-ui",
@@ -1094,29 +1019,28 @@
       "device": null,
       "file": "store-ui-0.1.1-x86_64-pc-windows-msvc.spk",
       "size": 383488,
-      "sha256": "03b9f63ff2017fd7796b3e574714751f470192e9af6eb025b0b4e5275512325b",
-      "url": "http://spk.webx.xin/store-ui-0.1.1-x86_64-pc-windows-msvc.spk",
-      "released": "2026-12-06T09:03:47Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/store-ui-0.1.1-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "store-ui",
-      "category": "tools",
       "name": "插件商店",
       "desc": "浏览、搜索并安装插件（界面；后端是系统组件 store）",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-ui-89df9c5b.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-ui-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store-ui",
@@ -1125,29 +1049,28 @@
       "device": null,
       "file": "store-ui-0.1.1-x86_64-unknown-linux-gnu.spk",
       "size": 573952,
-      "sha256": "6daa290b6bfe051d9e29aa9ec14e8fcacdb0381c69ff5ba44b98243bbde520c4",
-      "url": "http://spk.webx.xin/store-ui-0.1.1-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:03:48Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/store-ui-0.1.1-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "store-ui",
-      "category": "tools",
       "name": "插件商店",
       "desc": "浏览、搜索并安装插件（界面；后端是系统组件 store）",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-ui-89df9c5b.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-ui-89df9c5b.svg"
+      }
     },
     {
       "plugin": "store-ui",
@@ -1156,29 +1079,28 @@
       "device": null,
       "file": "store-ui-0.1.1-x86_64-unknown-linux-musl.spk",
       "size": 672768,
-      "sha256": "a0591126e9dcd07fd0bc054af83b5f06db945cf812efc700857ae38cc27e6d5e",
-      "url": "http://spk.webx.xin/store-ui-0.1.1-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:03:49Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/store-ui-0.1.1-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "store-ui",
-      "category": "tools",
       "name": "插件商店",
       "desc": "浏览、搜索并安装插件（界面；后端是系统组件 store）",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/store-ui-89df9c5b.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/store-ui",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/store-ui-89df9c5b.svg"
+      }
     },
     {
       "plugin": "webbind",
@@ -1187,28 +1109,27 @@
       "device": "sr6110",
       "file": "webbind-1.0.11-aarch64-unknown-linux-musl-sr6110.spk",
       "size": 28160,
-      "sha256": "e48198ac782e9faff4db3c3646ea3590564a0a23e662659f6e00c7b37ee93a29",
-      "url": "http://spk.webx.xin/webbind-1.0.11-aarch64-unknown-linux-musl-sr6110.spk",
-      "released": "2026-12-06T09:03:59Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/webbind-1.0.11-aarch64-unknown-linux-musl-sr6110.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "webbind",
-      "category": "tools",
       "name": "厂商后台插件入口",
       "desc": "把插件页与「应用插件」菜单接进厂商 httpd：bind mount + app.js 菜单注入，停止时还原原厂后台",
       "ui": false,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/webbind",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/webbind/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/webbind",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/webbind/README.md",
-      "license": "Apache-2.0"
+      }
     },
     {
       "plugin": "wireguard",
@@ -1217,29 +1138,28 @@
       "device": null,
       "file": "wireguard-1.2.19-aarch64-unknown-linux-musl.spk",
       "size": 3274752,
-      "sha256": "51d3e5ee3217db0e638fb5f960bf8bd9db4f5a47f7d42f9aa317d5b780ac683b",
-      "url": "http://spk.webx.xin/wireguard-1.2.19-aarch64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:04:01Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "wireguard",
-      "category": "tools",
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/wireguard-83a48c43.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/wireguard-83a48c43.svg"
+      }
     },
     {
       "plugin": "wireguard",
@@ -1248,29 +1168,28 @@
       "device": "sr6110",
       "file": "wireguard-1.2.19-aarch64-unknown-linux-musl-sr6110.spk",
       "size": 607232,
-      "sha256": "a322ac4eeb9f62bea77fa5a8d8da07a735ac304f62ad7012f2563482552f130d",
-      "url": "http://spk.webx.xin/wireguard-1.2.19-aarch64-unknown-linux-musl-sr6110.spk",
-      "released": "2026-12-06T09:03:59Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-aarch64-unknown-linux-musl-sr6110.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "wireguard",
-      "category": "tools",
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/wireguard-83a48c43.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/wireguard-83a48c43.svg"
+      }
     },
     {
       "plugin": "wireguard",
@@ -1279,29 +1198,28 @@
       "device": null,
       "file": "wireguard-1.2.19-armv7-unknown-linux-musleabihf.spk",
       "size": 3204608,
-      "sha256": "561803df1cb0fac69783f5fc85183287654eb6644f82e1e6644b6e56c41741b1",
-      "url": "http://spk.webx.xin/wireguard-1.2.19-armv7-unknown-linux-musleabihf.spk",
-      "released": "2026-12-06T09:04:03Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "wireguard",
-      "category": "tools",
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/wireguard-83a48c43.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/wireguard-83a48c43.svg"
+      }
     },
     {
       "plugin": "wireguard",
@@ -1310,29 +1228,28 @@
       "device": null,
       "file": "wireguard-1.2.19-x86_64-pc-windows-msvc.spk",
       "size": 3772416,
-      "sha256": "1e294e8c43879a506aee6773ddd8ddde0b1d136681af236241b45d6fb0e2e184",
-      "url": "http://spk.webx.xin/wireguard-1.2.19-x86_64-pc-windows-msvc.spk",
-      "released": "2026-12-06T09:04:05Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "wireguard",
-      "category": "tools",
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/wireguard-83a48c43.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/wireguard-83a48c43.svg"
+      }
     },
     {
       "plugin": "wireguard",
@@ -1341,29 +1258,28 @@
       "device": null,
       "file": "wireguard-1.2.19-x86_64-unknown-linux-gnu.spk",
       "size": 4276224,
-      "sha256": "b5c4800ecc1d2d7209492e056d84e50d2cc4c34be4e7a2551465a8dcb7cf72e3",
-      "url": "http://spk.webx.xin/wireguard-1.2.19-x86_64-unknown-linux-gnu.spk",
-      "released": "2026-12-06T09:04:06Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "wireguard",
-      "category": "tools",
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/wireguard-83a48c43.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/wireguard-83a48c43.svg"
+      }
     },
     {
       "plugin": "wireguard",
@@ -1372,138 +1288,28 @@
       "device": null,
       "file": "wireguard-1.2.19-x86_64-unknown-linux-musl.spk",
       "size": 3332096,
-      "sha256": "8de062df1c9c11b79b5fe47207faad096876d8a9dd8d610a28de813c0d96d492",
-      "url": "http://spk.webx.xin/wireguard-1.2.19-x86_64-unknown-linux-musl.spk",
-      "released": "2026-12-06T09:04:08Z",
-      "kind": "plugin",
+      "url": "https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T09:01:06Z",
       "id": "wireguard",
-      "category": "tools",
       "name": "WireGuard 隧道",
       "desc": "WireGuard 隧道：内核模块或 gotatun 用户态实现随包，多 peer 管理页面与二维码",
       "ui": true,
+      "category": "tools",
       "author": {
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx"
       },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/wireguard-83a48c43.svg",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",
         "url": "https://github.com/webxxxxx",
         "keyId": "signing"
-      },
-      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/wireguard",
-      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/wireguard/README.md",
-      "license": "Apache-2.0",
-      "icon": "icons/wireguard-83a48c43.svg"
-    }
-  ],
-  "tools": [
-    {
-      "version": "0.2.2",
-      "target": "universal2-apple-darwin",
-      "file": "plugin-tools-0.2.2-universal2-apple-darwin.tar.gz",
-      "size": 838263,
-      "sha256": "8711deaf97bc3fc875a052c11c3aaf4c4e30adf18694b208f547cfdbf63e6d36",
-      "url": "http://spk.webx.xin/plugin-tools-0.2.2-universal2-apple-darwin.tar.gz",
-      "released": "2026-11-23T12:10:46Z"
-    },
-    {
-      "version": "0.2.16",
-      "target": "x86_64-pc-windows-msvc",
-      "file": "plugin-tools-0.2.16-x86_64-pc-windows-msvc.zip",
-      "size": 478307,
-      "sha256": "c824072179c7dc85f3b12de378fb0141bb4567c89258308c4ff5a2f787618331",
-      "url": "http://spk.webx.xin/plugin-tools-0.2.16-x86_64-pc-windows-msvc.zip",
-      "released": "2026-12-06T09:03:18Z"
-    },
-    {
-      "version": "0.2.16",
-      "target": "x86_64-unknown-linux-gnu",
-      "file": "plugin-tools-0.2.16-x86_64-unknown-linux-gnu.tar.gz",
-      "size": 594918,
-      "sha256": "62a7e5a04397ad53169f65cccddbccf2f397b0a6b00a6470e802360db5bbe2d6",
-      "url": "http://spk.webx.xin/plugin-tools-0.2.16-x86_64-unknown-linux-gnu.tar.gz",
-      "released": "2026-12-06T09:03:19Z"
-    }
-  ],
-  "svcd": [
-    {
-      "version": "0.1.92",
-      "target": "aarch64-unknown-linux-gnu",
-      "file": "svcd-0.1.92-aarch64-unknown-linux-gnu.tar.gz",
-      "size": 2334918,
-      "sha256": "a4e748689fb475c102194b6fa4055d947c8d5a6c9be2947b034b8fa77d4cc1b9",
-      "url": "http://spk.webx.xin/svcd-0.1.92-aarch64-unknown-linux-gnu.tar.gz",
-      "released": "2026-12-06T09:08:21Z"
-    },
-    {
-      "version": "0.1.92",
-      "target": "aarch64-unknown-linux-musl",
-      "file": "svcd-0.1.92-aarch64-unknown-linux-musl.tar.gz",
-      "size": 4303504,
-      "sha256": "06f6599aa5762b2c6c4115f96f34a88a2b45bcb9a939e66e7e4b76c24b8ebb57",
-      "url": "http://spk.webx.xin/svcd-0.1.92-aarch64-unknown-linux-musl.tar.gz",
-      "released": "2026-12-06T09:08:23Z"
-    },
-    {
-      "version": "0.1.92",
-      "target": "armv7-unknown-linux-musleabihf",
-      "file": "svcd-0.1.92-armv7-unknown-linux-musleabihf.tar.gz",
-      "size": 3755287,
-      "sha256": "eadf92d5e2ae3b34250d757fee6baa5c309585d1c64bf7c782405abf22916d30",
-      "url": "http://spk.webx.xin/svcd-0.1.92-armv7-unknown-linux-musleabihf.tar.gz",
-      "released": "2026-12-06T09:08:25Z"
-    },
-    {
-      "version": "0.1.49",
-      "target": "universal2-apple-darwin",
-      "file": "svcd-0.1.49-universal2-apple-darwin.tar.gz",
-      "size": 2192957,
-      "sha256": "2550effde7d6409c615eebd7e9e4b560fac133255fb42857a13a2cbef9f483ce",
-      "url": "http://spk.webx.xin/svcd-0.1.49-universal2-apple-darwin.tar.gz",
-      "released": "2026-11-30T18:36:05Z"
-    },
-    {
-      "version": "0.1.92",
-      "target": "x86_64-pc-windows-msvc",
-      "file": "svcd-0.1.92-x86_64-pc-windows-msvc.zip",
-      "size": 4909932,
-      "sha256": "50d8be816a19afba287655413efd3929ee9dba8197cf9599c8153cfe5593f3f0",
-      "url": "http://spk.webx.xin/svcd-0.1.92-x86_64-pc-windows-msvc.zip",
-      "released": "2026-12-06T09:08:27Z"
-    },
-    {
-      "version": "0.1.92",
-      "target": "x86_64-unknown-linux-gnu",
-      "file": "svcd-0.1.92-x86_64-unknown-linux-gnu.tar.gz",
-      "size": 5423877,
-      "sha256": "2a8536e10d648760a55c5a449fe3942d276c508ac3c988c8a0b36192ddd8442e",
-      "url": "http://spk.webx.xin/svcd-0.1.92-x86_64-unknown-linux-gnu.tar.gz",
-      "released": "2026-12-06T09:08:32Z"
-    },
-    {
-      "version": "0.1.92",
-      "target": "x86_64-unknown-linux-musl",
-      "file": "svcd-0.1.92-x86_64-unknown-linux-musl.tar.gz",
-      "size": 4546098,
-      "sha256": "c22760e050b9079bb995dadbcb05c1dd9f1974e6c85f2fbd382ecc58df1558aa",
-      "url": "http://spk.webx.xin/svcd-0.1.92-x86_64-unknown-linux-musl.tar.gz",
-      "released": "2026-12-06T09:08:34Z"
-    }
-  ],
-  "svcd_sums_url": "http://spk.webx.xin/SHA256SUMS",
-  "keys": [
-    {
-      "file": "release-key.pub",
-      "size": 113,
-      "sha256": "948f216c2c55a583748aa5aa28fca1f22ad05b83f28c84f3830921dc1540f6d4",
-      "url": "http://spk.webx.xin/release-key.pub"
-    },
-    {
-      "file": "signing.pub",
-      "size": 113,
-      "sha256": "948f216c2c55a583748aa5aa28fca1f22ad05b83f28c84f3830921dc1540f6d4",
-      "url": "http://spk.webx.xin/signing.pub"
+      }
     }
   ]
 }
