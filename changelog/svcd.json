@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-06T09:01:33Z",
+  "generated_at": "2026-12-06T09:08:11Z",
   "releases": [
+    {
+      "version": "0.1.92",
+      "released": "2026-12-06T09:07:40Z",
+      "notes": "- feat(flow): 每 target 并发名额 flow_target_concurrency 与 queue_ms (#585)\n- merge #585: 每 target 并发名额（flow_target_concurrency + queue_ms）\n- feat(flow): 人工闸门 gate + paused 状态 + flow.approve (#591)\n- fix(flow): #585/#587 review 修复：partial、LoopFailure.detail、空配置、预算耗尽后的 fill 死循环\n- merge #591: 人工闸门（gate + paused + flow.approve）；含 #585/#587 review 修复\n- feat(flow): repeat 条件循环 until + max + interval_ms (#592)\n- merge #592: repeat 条件循环（until + max + interval_ms）\n- feat(flow): 从任意 step 重跑（resumed_step + retry 计划放宽到已结束 run）(#593)；含 #591/#592 review 修复\n- merge #593: 从任意 step 重跑；含 #591/#592 review 修复\n- feat(flow): step 级缓存 cache + 磁盘 LRU + flow_cache_max (#594)\n- merge #594: step 级缓存（cache + 磁盘 LRU + flow_cache_max）\n- feat(flow): 表达式算子 $concat/$join/$reduce (#588)\n- merge #588: 表达式算子 $concat/$join/$reduce\n- fix(flow): #594 review 修复：缓存键含契约版本、命中不释放名额、命中先于门禁\n- merge #594 review 修复：缓存键版本、命中名额、门禁顺序\n- feat(flow): 子流父子记录与取消传播 (#589)\n- merge #589: 子流父子记录与取消传播\n- fix(flow): #589 review 修复：queued/paused 子 run 取消、父引用接线测试、reduce init 上限\n- merge #589 review 修复\n- fix(flow): #588 review 修复：文档失败表、作用域文案、算子边界测试、样例格式\n- merge #588 review 修复\n- feat(flow): 子流准入与深度：flow_max_runs 只数根 run、静态深度上限 8 (#590)\n- merge #590: 子流准入与深度\n- fix(flow): #590 review 修复：深度删除级联、配置口径、准入测试补强\n- merge #590 review 修复\n- refactor(flow): admit/approve 复用根 run 与每流计数谓词 (#590 review)\n- merge #590 review 补修：准入计数谓词复用\n- feat(flow): run 记录存输入预览 input_preview/input_truncated/input_blob (#579)\n- feat(flow): flow.run.input 控制方法与 GET /api/v1/runs/{id}/input (#579)\n- fix(flow): #579 review 修复：blob 按引用回收、删除即清、错误区分、MCP/列表面补全\n- merge #579: run 记录存输入预览（preview/truncated/blob + flow.run.input）\n- test(size): 4 个测试文件搬回预算 (#596)\n- merge #596: 4 个测试文件搬回预算\n- feat(flow): flow stats 按 flow/target 聚合耗时与调用次数 (#580)\n- merge #580: flow stats 按 flow/target 聚合\n- refactor(size): 整块搬动 api.rs 的 impl Face 与 config_doc 的 CONF_KEYS (#597)\n- merge #597: 整块搬动 api.rs 的 impl Face 与 config_doc 的 CONF_KEYS\n- feat(flow): dry-run 预检 validate --estimate（扇出/目标/预算静态估计）(#581)\n- merge #581: dry-run 预检 validate --estimate\n- fix(review): #596 review 收口：测试文件标记、arch-map 与注释"
+    },
     {
       "version": "0.1.91",
       "released": "2026-12-03T06:06:05Z",
@@ -97,11 +102,6 @@
       "version": "0.1.62",
       "released": "2026-12-01T13:14:41Z",
       "notes": "- fix(console): 主列表回到 1120 宽度，自启开关类名避开配置表单的 .switch (#441)"
-    },
-    {
-      "version": "0.1.61",
-      "released": "2026-12-01T12:39:42Z",
-      "notes": "- feat(console): 主列表按设计稿重做，可用改名可安装，可安装列表不显示插件 id (#441)\n- merge #441: 控制台主列表按设计稿重做"
     }
   ]
 }
