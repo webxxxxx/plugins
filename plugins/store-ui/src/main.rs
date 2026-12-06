@@ -14,6 +14,10 @@
 use serde_json::Value;
 use svcd_plugin::{CallError, Context, Exit, Peer, Plugin, ToolOutcome};
 
+/// The host-managed core this proxy forwards to. The manifest's `dependencies`
+/// must name the same id; the test below fails if the two drift apart.
+const STORE: &str = "store";
+
 const CAPABILITIES: &[&str] = &[
     "search",
     "detail",
@@ -35,7 +39,7 @@ impl Plugin for StoreUi {
         if !CAPABILITIES.contains(&name) {
             return ToolOutcome::error(format!("unknown tool: {name}"));
         }
-        match self.peer.call("store", name, arguments.clone()) {
+        match self.peer.call(STORE, name, arguments.clone()) {
             Ok(result) => project(result),
             Err(error) => ToolOutcome::error(store_error(error)),
         }
@@ -109,8 +113,8 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).expect("manifest")).expect("json");
         assert_eq!(
             manifest["dependencies"],
-            json!(["store"]),
-            "store-ui must declare its core dependency so the host refuses to start it without store"
+            json!([STORE]),
+            "store-ui must declare the core it forwards to, so the host refuses to start it without that component"
         );
     }
 
@@ -124,7 +128,7 @@ mod tests {
             );
             serde_json::from_str(&std::fs::read_to_string(path).expect("manifest")).expect("json")
         };
-        let core = read("store");
+        let core = read(STORE);
         let ui = read("store-ui");
         assert_eq!(
             core["capabilities"], ui["capabilities"],

@@ -3,7 +3,7 @@
   "id": "store-ui",
   "name": "插件商店",
   "version": "0.1.0",
-  "minSvcd": "0.1.91",
+  "minSvcd": "0.1.92",
   "dependencies": [
     "store"
   ],
@@ -31,7 +31,7 @@
   "capabilities": [
     {
       "name": "search",
-      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存）；kind=core 是宿主托管的 core 包目录（尚未接入）",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存）；kind=core 是宿主托管的 core 包目录",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -157,7 +157,7 @@
     },
     {
       "name": "download",
-      "desc": "把资源下载到 host temp：kind=release 下载某条发布流的资产并返回 blob（name=svcd，asset 必填）；kind=plugin 启动插件包下载 job，返回 {job,path}；kind=core 尚未接入",
+      "desc": "把资源下载到 host temp：kind=release 下载某条发布流的资产并返回 blob（name=svcd，asset 必填）；kind=plugin 启动插件包下载 job，返回 {job,path}；kind=core 启动系统组件包下载 job，返回 {job,path}",
       "inputSchema": {
         "type": "object",
         "properties": {

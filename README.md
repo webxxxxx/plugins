@@ -2409,7 +2409,7 @@ python tools/tag.py all patch              # v*
 | [`plugins/ddns`](plugins/ddns) | TOML 配置、v2 schema、`configCheck`、协议 1、headerless |
 | [`plugins/hysteria`](plugins/hysteria) | shell + 外部 Go 内核、`lifecycle.stop/status`、独立 `configCheck` 二进制 |
 | [`plugins/meow`](plugins/meow) | 最复杂的真实插件：web UI、capability hook、完整 lifecycle、平台覆盖、证书/规则/自愈 |
-| [`plugins/store`](plugins/store) / [`plugins/store-ui`](plugins/store-ui) | core 后端（目录/下载）+ `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
+| [`plugins/store`](plugins/store)（kind=core） / [`plugins/store-ui`](plugins/store-ui) | 宿主托管的目录/下载后端 + `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
 | [`plugins/sshd`](plugins/sshd) / [`plugins/sshfs`](plugins/sshfs) | shell 常驻服务、`exec`、`lifecycle.stop/status`、`configCheck` |
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
 | [`plugins/webbind`](plugins/webbind) | 单设备 `compat.devices` 的挂载型插件 |
