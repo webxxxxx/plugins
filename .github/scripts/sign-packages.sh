@@ -38,6 +38,19 @@ chmod +x "$plugin"
 # 用 `mktemp` 平铺出来会得到 `/tmp/tmp.XXXXXX`，keyId 就成了 `tmp`，签出的包
 # 全部设备拒收（`unknown keyId tmp`，webbind 1.0.3 / plugin-store 0.1.42-0.1.43
 # 就是这么废的）。文件名的约定太脆，下面再把 keyId 显式传给 `bundle` 并事后核对。
+# 哪些包是系统组件：发布 CI 的一个变量（`CORE_LIST=mcp,store`）说了算，命中的包在
+# bundle 时写 `"kind": "core"`，其余保持缺省（= 插件）。宿主按 manifest 的这个字段
+# 路由（plugin-manager 的 ADR-0050 修订），所以它必须和 docs/core.json 的 kind 行
+# 一致——目录生成读的是同一个变量。
+core_list=$(printf '%s' "${CORE_LIST:-}" | tr ',' ' ')
+is_core() {
+    local want
+    for want in $core_list; do
+        if [ "$want" = "$1" ]; then return 0; fi
+    done
+    return 1
+}
+
 trust_pub=${TRUST_PUB:-docs/signing.pub}
 if [ ! -f "$trust_pub" ]; then
     echo "::error::trust anchor $trust_pub is missing; the device looks up trust.d/<keyId>.pub"
@@ -104,9 +117,25 @@ while IFS= read -r -d '' -u 3 archive; do
     suffix=""
     if [ -n "$device" ]; then suffix="-$device"; fi
     out="$dist/${id}-${version}-${platform}${suffix}.spk"
+    kind_args=()
+    if is_core "$id"; then kind_args=(--kind core); fi
     "$plugin" bundle "$tmp/package" --platform "$platform" --id "$id" --exec "$exec_path" \
-        --key "$key" --key-id "$keyid" -o "$out"
+        --key "$key" --key-id "$keyid" "${kind_args[@]}" -o "$out"
     "$plugin" verify "$out" --pubkey "$pub"
+    # The field is what the host routes on: a package in CORE_LIST that did not
+    # get the declaration would install as a plugin, and an ordinary plugin in
+    # data/cores would be refused. Fail here, where the cause is obvious.
+    signed_kind=$(tar -xOf "$out" manifest.json | jq -r '.kind // empty')
+    if is_core "$id"; then
+        if [ "$signed_kind" != "core" ]; then
+            echo "::error::$out is listed in CORE_LIST but its manifest kind is '$signed_kind'"
+            echo "::error::the host routes on this field; rebuild the host CLI with --kind support"
+            exit 1
+        fi
+    elif [ "$signed_kind" = "core" ]; then
+        echo "::error::$out declares kind: core but is not in CORE_LIST"
+        exit 1
+    fi
     # 包里的 keyId 才是设备拿去查信任锚的那个字符串；密钥对不对由上面那条 verify 管，
     # 这里管"设备会不会认得它"。
     signed_keyid=$(tar -xOf "$out" signature.json | jq -r '.keyId // empty')

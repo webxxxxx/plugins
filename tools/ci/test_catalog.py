@@ -10,10 +10,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "scripts" / "update_plugin_list.py"
@@ -565,6 +567,16 @@ class CatalogKind(unittest.TestCase):
         sources = catalog.load_sources(self.root)
         rows = catalog.enrich_rows([row("demo", "1.0.0")], sources, {}, self.icons)
         self.assertEqual(rows[0]["kind"], "core")
+
+    def test_the_release_core_list_overrides_the_descriptor(self) -> None:
+        # The release CI signs `kind: core` from CORE_LIST, so the catalog has to
+        # agree with the signed manifests rather than the checkout's build.json.
+        with mock.patch.dict(os.environ, {"CORE_LIST": "other,mcp"}, clear=False):
+            self.assertEqual(catalog.build_kind(self.plugin_dir), "plugin")
+        with mock.patch.dict(os.environ, {"CORE_LIST": "demo"}, clear=False):
+            self.assertEqual(catalog.build_kind(self.plugin_dir), "core")
+        with mock.patch.dict(os.environ, {"CORE_LIST": ""}, clear=False):
+            self.assertEqual(catalog.build_kind(self.plugin_dir), "plugin")
 
     def test_an_unknown_kind_falls_back_to_plugin(self) -> None:
         for document in ({"kind": "builtin"}, {"kind": 3}, ["core"], {}):

@@ -36,6 +36,7 @@ out=""
 last=""
 key=""
 keyid=""
+kind=""
 while [ $# -gt 0 ]; do
     case "$1" in
     -o)
@@ -53,6 +54,16 @@ while [ $# -gt 0 ]; do
         shift 2
         continue
         ;;
+    --kind)
+        kind=$2
+        shift 2
+        continue
+        ;;
+    --kind=*)
+        kind=${1#--kind=}
+        shift
+        continue
+        ;;
     esac
     last=$1
     shift
@@ -66,9 +77,18 @@ bundle)
     _id=$keyid
     if [ "${FAKE_BAD_KEYID:-}" = "1" ]; then _id="tmp"; fi
     printf '{"alg":"ed25519","keyId":"%s","sig":""}\n' "$_id" >"$_dir/signature.json"
-    tar -C "$_dir" -cf "$out" signature.json
+    # The real bundler writes `kind` only when asked, and a plugin package has no
+    # field at all. FAKE_IGNORE_KIND models a bundle that never learned --kind.
+    if [ -n "$kind" ] && [ "${FAKE_IGNORE_KIND:-}" != "1" ]; then
+        printf '{"kind":"%s"}\n' "$kind" >"$_dir/manifest.json"
+    fi
+    if [ -f "$_dir/manifest.json" ]; then
+        tar -C "$_dir" -cf "$out" manifest.json signature.json
+    else
+        tar -C "$_dir" -cf "$out" signature.json
+    fi
     rm -rf "$_dir"
-    printf 'bundle %s keyid=%s key=%s\n' "$out" "$keyid" "$(basename "$key")" >>"${FAKE_PLUGIN_LOG:?}"
+    printf 'bundle %s keyid=%s key=%s kind=%s\n' "$out" "$keyid" "$(basename "$key")" "${kind:-none}" >>"${FAKE_PLUGIN_LOG:?}"
     ;;
 verify)
     [ -f "$last" ] || { echo "verify: no such file: $last" >&2; exit 2; }
@@ -152,7 +172,8 @@ make_pkg() {
 
 run_sign() {
     : >"$LOG"
-    FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" TRUST_PUB="$TRUST_PUB" PATH="$PATH_WITH_STUBS" \
+    FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" TRUST_PUB="$TRUST_PUB" \
+        CORE_LIST="${CORE_LIST:-}" PATH="$PATH_WITH_STUBS" \
         bash "$SCRIPT" "$1" "$2" "$WORK/bin/plugin" >"$WORK/sign.log" 2>&1 ||
         fail "sign-packages.sh 退出非零：$(cat "$WORK/sign.log")"
 }
@@ -180,7 +201,7 @@ expect_signed() {
     [ "$(grep -c '^verify ' "$LOG" || true)" = "$#" ] ||
         fail "verify 次数不对：$(cat "$LOG")"
     # keyId 从私钥文件名推时是 `tmp`，设备按 trust.d/tmp.pub 找不到钥就整包拒收。
-    [ "$(grep -c 'keyid=signing key=signing.pem$' "$LOG" || true)" = "$#" ] ||
+    [ "$(grep -c 'keyid=signing key=signing.pem ' "$LOG" || true)" = "$#" ] ||
         fail "keyId / 私钥名不对（设备只认 trust.d/signing.pub）：$(cat "$LOG")"
 }
 
@@ -257,5 +278,22 @@ grep -q "trust anchor is 'signing'" "$WORK/sign.log" ||
 run_sign_expecting_failure "$flat" "$WORK/noanchor-dist" "$WORK/noanchor/signing.pub"
 grep -q 'trust anchor' "$WORK/sign.log" ||
     fail "缺信任锚时没报 trust anchor：$(cat "$WORK/sign.log")"
+
+# ---- 10. CORE_LIST 命中：包里必须带 kind: core，宿主按它路由 ----
+core="$WORK/corelist"
+make_pkg "$core/pkg-mcp-x86_64-unknown-linux-musl/pkg.tgz" \
+    mcp 0.1.3 payload/bin/mcp x86_64-unknown-linux-musl ""
+CORE_LIST="mcp,store" run_sign "$core" "$core/dist"
+expect_signed "$core/dist" mcp-0.1.3-x86_64-unknown-linux-musl.spk
+grep -q 'kind=core$' "$LOG" || fail "CORE_LIST 命中却没给 bundle 加 --kind core：$(cat "$LOG")"
+
+# ---- 11. 清单里的 kind 和 CORE_LIST 对不上：不许签出去 ----
+if FAKE_IGNORE_KIND=1 CORE_LIST="mcp" FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" \
+    TRUST_PUB="$TRUST_PUB" PATH="$PATH_WITH_STUBS" \
+    bash "$SCRIPT" "$core" "$core/dist2" "$WORK/bin/plugin" >"$WORK/sign.log" 2>&1; then
+    fail "CORE_LIST 的包没写 kind 也签出去了"
+fi
+grep -q 'is listed in CORE_LIST' "$WORK/sign.log" ||
+    fail "kind 与 CORE_LIST 不一致时没报清楚：$(cat "$WORK/sign.log")"
 
 echo "release-sign-test: OK"

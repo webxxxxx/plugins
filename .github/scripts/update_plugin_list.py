@@ -172,15 +172,32 @@ def load_sources(root: Path) -> dict[str, dict[str, object]]:
     return sources
 
 
-# The catalog kind a package carries. A package manifest may not declare it
-# (the host derives trust from the install domain, ADR-0050 in plugin-manager),
-# so the packaging descriptor says where the package belongs.
+# The catalog kind a package carries. The release CI's `CORE_LIST` names the
+# system components (`mcp,store,...`) and also writes the manifest's `kind`; the
+# host routes on that field, so when the variable is set it is authoritative for
+# both. Without it (a local regeneration) the packaging descriptor answers.
 KINDS = ("plugin", "core")
 DEFAULT_KIND = "plugin"
+CORE_LIST_ENV = "CORE_LIST"
+
+
+def core_ids() -> set[str] | None:
+    """The ids `CORE_LIST` marks as system components; `None` when unset."""
+    raw = os.environ.get(CORE_LIST_ENV)
+    if raw is None:
+        return None
+    return {item for item in raw.replace(",", " ").split() if item}
 
 
 def build_kind(directory: Path) -> str:
-    """`plugins/<id>/build.json`'s `kind`, defaulting to a plugin."""
+    """`plugins/<id>/build.json`'s `kind`, defaulting to a plugin.
+
+    A set `CORE_LIST` overrides the descriptor: the release signs those packages
+    as `kind: core`, and the catalog has to agree with the signed manifests.
+    """
+    claimed = core_ids()
+    if claimed is not None:
+        return "core" if directory.name in claimed else DEFAULT_KIND
     path = directory / "build.json"
     if not path.is_file():
         return DEFAULT_KIND
