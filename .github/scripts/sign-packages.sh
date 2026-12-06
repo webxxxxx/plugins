@@ -127,12 +127,22 @@ while IFS= read -r -d '' -u 3 archive; do
     # data/cores would be refused. Fail here, where the cause is obvious.
     # The bundler always writes manifest.json at the archive root; a package
     # without it is not installable, so say that instead of letting tar's own
-    # "Not found in archive" end the job.
-    signed_manifest=$(tar -xOf "$out" manifest.json 2>/dev/null) || {
+    # error end the job. Listing first keeps the two failures apart: tar's
+    # "Not found in archive" also appears for a truncated / non-tar file, which
+    # is a broken package, not a bundler that skipped the manifest.
+    if ! tar -tf "$out" >"$tmp/entries" 2>"$tmp/tar.err"; then
+        echo "::error::cannot read $out: $(tr '\n' ' ' <"$tmp/tar.err")"
+        exit 1
+    fi
+    if ! sed 's|^\./||' "$tmp/entries" | grep -qx 'manifest.json'; then
         echo "::error::$out has no manifest.json at the archive root"
         echo "::error::the host reads the package manifest; rebuild it with the current bundler"
         exit 1
-    }
+    fi
+    if ! signed_manifest=$(tar -xOf "$out" manifest.json 2>"$tmp/tar.err"); then
+        echo "::error::cannot read $out: $(tr '\n' ' ' <"$tmp/tar.err")"
+        exit 1
+    fi
     signed_kind=$(printf '%s' "$signed_manifest" | jq -r '.kind // empty')
     if is_core "$id"; then
         if [ "$signed_kind" != "core" ]; then
