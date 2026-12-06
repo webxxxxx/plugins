@@ -428,7 +428,7 @@ impl Store {
         let sync_note = if cache {
             None
         } else {
-            self.sync_before_search()
+            self.sync_before_search(SEARCH_SYNC_WAIT)
         };
 
         let state = match self.state.lock() {
@@ -512,7 +512,7 @@ impl Store {
     /// refresher, or another caller); waiting for that one keeps a single fetch
     /// per burst. The wait is bounded, and a timeout is reported in the
     /// response's `error` so the caller knows it got the cached copy.
-    fn sync_before_search(&self) -> Option<String> {
+    fn sync_before_search(&self, budget: Duration) -> Option<String> {
         let started = match self.state.lock() {
             Ok(mut state) => {
                 if state.refreshing {
@@ -550,7 +550,7 @@ impl Store {
                 Ok(state) => !state.refreshing,
                 Err(_) => true,
             },
-            SEARCH_SYNC_WAIT,
+            budget,
             SEARCH_SYNC_POLL,
         );
         (!idle).then(|| "同步远程目录超时，先用缓存里的版本".to_string())
@@ -1998,6 +1998,51 @@ mod tests {
             Duration::ZERO
         ));
         assert_eq!(calls, 3);
+    }
+
+    fn sync_test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "store-{name}-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_synced_search_waits_for_the_refresh_it_found_running() {
+        let dir = sync_test_dir("sync-wait");
+        let store = store_with(&dir, job("done"));
+        store.state.lock().unwrap().refreshing = true;
+        // The fetch thread clears the flag when it finishes; this thread plays
+        // that part so the wait has something to observe.
+        let state = Arc::clone(&store.state);
+        let fetch = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            state.lock().unwrap().refreshing = false;
+        });
+        let note = store.sync_before_search(Duration::from_secs(5));
+        fetch.join().unwrap();
+        assert!(
+            note.is_none(),
+            "a refresh that finished inside the budget is the answer, not a timeout"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_synced_search_reports_the_budget_it_ran_out_of() {
+        let dir = sync_test_dir("sync-timeout");
+        let store = store_with(&dir, job("done"));
+        store.state.lock().unwrap().refreshing = true;
+        let note = store.sync_before_search(Duration::ZERO);
+        assert!(
+            note.is_some_and(|note| note.contains("超时")),
+            "an unfinished refresh must be reported, not silently ignored"
+        );
+        store.state.lock().unwrap().refreshing = false;
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
