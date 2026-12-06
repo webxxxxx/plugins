@@ -1130,6 +1130,7 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 | API | 作用 |
 | --- | --- |
 | `serve(Context::from_env(), plugin)` | 协议 1 循环：有界工作池、取消、按 id 乱序回复 |
+| `serve_on(reader, writer, ctx, plugin)` | 测试/嵌入用，不占进程 stdio（协议 1） |
 | `multiplex::serve(ctx, plugin)` | 协议 3：stream 0 JSON-RPC + raw 流 |
 | `multiplex::serve_with(ctx, plugin, Limits { .. })` | 显式设置 JSON/raw 单帧上限 |
 | `multiplex::serve_on(reader, writer, ctx, plugin, limits)` | 测试/嵌入用，不占进程 stdio |
@@ -1147,6 +1148,10 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 | `Context::{config_path, config_json}` | 活动配置路径 / 按 JSON 解析 |
 | `Context::{plugin_dir, data_dir, log_dir, temp_dir}` | 三个目录和 `<plugin>/data` |
 | `Context::cancel()` | 取消令牌 |
+| `Context::peer()` | 拿一个 `Peer`，用于调宿主托管的 core 能力（`svcd.call`） |
+| `Peer::call(service, capability, args)` | 调一个 core 能力并等结果；无票据时 `CallError::Unavailable` |
+| `Peer::call_with_timeout(..)` | 同上，带插件侧截止时间 |
+| `CallError::{Unavailable, Unauthorized, NotCapability, Invalid, Failed, Timeout, Closed}` | 失败类别；`Failed.failure` 是宿主的重试类别 |
 | `Cancel::{is_cancelled, sleep, ticker}` | 后台循环必须观察的取消 |
 | `svcd_plugin::emit(method, params)` | 推送给 UI（SSE/WS） |
 | `log_info! / log_warn! / log_error!` | 写 stderr |
@@ -1159,6 +1164,24 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 | `PartReader` | 实现 `Read`，跨 part 顺序读 |
 | `FileStore` | 插件自己的持久文件（`data_dir/upload`），不是传输通道 |
 | `FileStore::{new, from_context, put, get, list}` | 分块文件存储：单块 ≤512 KiB，整文件 ≤64 MiB；`put`/`get` 的 JSON 形状见 `transfer.rs` |
+
+#### 插件调 core（`svcd.call`）
+
+插件进程可以调宿主托管的 core 能力，不能调别的插件（ADR-0050）。先取 `Peer`，再把它放进插件结构：
+
+```rust
+let context = Context::from_env();
+let peer = context.peer();
+serve(context, App { peer });
+
+// 能力实现里
+match self.peer.call("store", "search", json!({ "kind": "plugin" })) {
+    Ok(value) => ToolOutcome::text(value.to_string()),
+    Err(error) => ToolOutcome::error(error.to_string()),
+}
+```
+
+宿主在 spawn 时发 `SVCD_PLUGIN_TOKEN`，`Peer` 自动带上；票据只活这一次 spawn。没有票据（手跑、core 服务）一律 `Unavailable`。默认 60s 插件侧超时，宿主自己还有调用超时；`CallError::Failed.failure` 是宿主的重试类别。`tools/call` 的 worker 池会把插件对象串行化，不要在一个能力里等另一个 `tools/call`，后台线程可以各自 `peer.call`。完整错误码表见 plugin-manager 的 `docs/plugin-bridge.md`。
 
 线程与上限：
 
