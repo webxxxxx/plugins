@@ -6,7 +6,7 @@
 # 目标文件，链接到 arm 二进制时才炸：
 #   /usr/bin/ld: .../crt1.o: relocations in generic ELF (EM: 40)
 #   /usr/bin/ld: .../crt1.o: error adding symbols: file in wrong format
-# 交叉工具链的映射在 tools/cross-env.sh（三个插件 + docker 入口共用一份），宿主机工具链
+# 交叉工具链的映射在 tools/cross-env.sh（各插件 + docker 入口共用一份），宿主机工具链
 # 不全就设 SVCD_DOCKER=1 交给容器（镜像里 clang、musl-tools、/usr/soft 交叉工具链都有）。
 set -eu
 NAME=$1

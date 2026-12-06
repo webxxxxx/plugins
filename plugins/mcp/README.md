@@ -140,7 +140,7 @@ MCP server 不能是 svcd 自己。运行期检查：
   `notifications/initialized` 握手，`Mcp-Session-Id` 与会话过期后的单次重连；`tools/list`
   分页；`tools/call`。
 - **stdio**（第二传输）：子进程 + 换行分帧，同一套握手；stderr 继承给宿主日志；调用结束、
-  组件停止或崩溃回收时杀子进程。不把聊天级通知当作回复。
+  组件正常停止或退出时杀子进程；SIGKILL 由宿主杀进程组回收。不把聊天级通知当作回复。
 
 ## 平台
 

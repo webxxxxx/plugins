@@ -729,6 +729,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 | `SVCD_PLUGIN_DIR` | 插件安装目录，包含版本目录、`config`、`data/` |
 | `SVCD_LOG_DIR` | 日志根；**不要自己写日志文件**，用 stderr |
 | `SVCD_TEMP_DIR` | 临时根；blob 结果写到 `incoming/` |
+| `SVCD_SELF_BIND` | 仅 core 包：宿主自监听地址 `host:port`，供运行期回环兜底 |
 
 工作目录是 `SVCD_PLUGIN_DIR`。插件**拿不到** `SVCD_CONFIG_DIR` / `SVCD_DATA_DIR`（守护进程自己的配置/数据根）——这是有意的隔离。自己的状态一律写 `<SVCD_PLUGIN_DIR>/data/`。
 
