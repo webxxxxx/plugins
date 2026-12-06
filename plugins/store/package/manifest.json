@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "store",
   "name": "插件商店后端",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "desc": "宿主托管的商店后端：检索插件/core 目录、详情、更新日志与下载",
   "category": "tools",
   "author": {
