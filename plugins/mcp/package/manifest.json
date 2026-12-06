@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "id": "mcp",
+  "name": "MCP 出站客户端",
+  "version": "0.1.0",
+  "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+  "license": "Apache-2.0",
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/mcp",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/mcp",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "tools",
+      "desc": "列出一个外部 MCP server 的工具（按 server + 鉴权指纹有界缓存；refresh=true 强制重取）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "minLength": 1,
+            "description": "config servers 里的名字"
+          },
+          "refresh": {
+            "type": "boolean",
+            "default": false,
+            "description": "跳过缓存，立即重新 tools/list"
+          }
+        },
+        "required": [
+          "server"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "desc": {
+                  "type": "string"
+                },
+                "inputSchema": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "tools"
+        ]
+      }
+    },
+    {
+      "name": "call",
+      "desc": "调用外部 MCP server 的一个工具，返回解包后的能力值（structuredContent 优先，单个 text 能解析成 JSON 就给值）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tool": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arguments": {
+            "type": "object",
+            "default": {}
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000
+          }
+        },
+        "required": [
+          "server",
+          "tool"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {}
+    }
+  ]
+}

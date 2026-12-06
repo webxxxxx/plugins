@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "title": "MCP 出站客户端",
+  "format": "json",
+  "fields": [
+    {
+      "key": "cache_ttl_s",
+      "label": "工具清单缓存（秒）",
+      "type": "integer",
+      "min": 0,
+      "max": 86400,
+      "default": 300,
+      "description": "mcp.tools 的缓存时间，键是 server + 鉴权指纹；0 表示每次都重新拉取。servers 是嵌套 JSON，当前表单不展开，改服务器列表请用原文编辑。"
+    }
+  ]
+}

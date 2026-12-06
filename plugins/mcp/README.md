@@ -1,0 +1,193 @@
+# mcp · MCP 出站客户端
+
+宿主托管的 **core 包**：把外部 MCP server（Streamable HTTP 或 stdio）的工具暴露成宿主能力
+`mcp.tools` / `mcp.call`。与普通插件同一种 `.spk`，但装进 `data/cores/`，只在
+「设置 → 系统组件」里看到与升级，不进插件列表。
+
+设计依据：[plugin-manager ADR-0050](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0050-core-capabilities-are-host-managed-packages.md)
+（core 包由宿主托管）与 [ADR-0051](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0051-plugin-reply-projection.md)
+（插件回复投影；`mcp.call` 返回解包后的能力值）。宿主侧接线在
+[plugin-manager#615](https://github.com/webxxxxx/plugin-manager/issues/615)，本包只做客户端。
+
+## 安装与升级
+
+- 发布产物：`mcp-<version>-<target>.spk`，`build.json` 的 `kind: "core"` 让 catalog 行渲染成
+  「系统组件」。宿主按安装域判定信任，清单里不写 `kind`。
+- 预装由宿主的 `flow` 构建从 release 拉取并验签；没有商店也能用。
+- 手动安装：`plugin install mcp-<version>-<target>.spk --core`。
+- 只支持升级，没有启停与卸载；配置保存在 `<data>/cores/mcp/config`，升级保留。
+- 改配置后宿主重启组件使其生效；`configCheck` 失败时保留 last-good。
+
+## 配置
+
+活动配置是一个 JSON 文件（模板 `package/config/config.json` 安装时复制到
+`<data>/cores/mcp/config`）：
+
+```json
+{
+  "servers": {
+    "gh": {
+      "transport": "http",
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer …" },
+      "timeout_ms": 30000
+    },
+    "local": {
+      "transport": "stdio",
+      "command": "/usr/local/bin/some-mcp-server",
+      "args": ["--stdio"],
+      "env": {}
+    }
+  },
+  "cache_ttl_s": 300
+}
+```
+
+| 键 | 规则 |
+| --- | --- |
+| `servers` | 对象，键是 server 名；名字必须匹配 `[a-z0-9][a-z0-9_-]{0,63}`。空对象合法；调用时报告可操作的错误。 |
+| `transport` | `"http"` 或 `"stdio"`，必填。 |
+| `url` | 仅 `http`：必填，只接受 http/https。 |
+| `headers` | 仅 `http`：字符串对象，随每个请求发送；凭据放这里。保留头（`Content-Type`、`Accept`、`Mcp-Session-Id`、`MCP-Protocol-Version`）不能覆盖。 |
+| `command` | 仅 `stdio`：必填，子进程可执行文件路径或 PATH 里的名字。 |
+| `args` | 仅 `stdio`：字符串数组。 |
+| `env` | 仅 `stdio`：字符串对象，追加/覆盖到子进程环境；凭据放这里。 |
+| `timeout_ms` | 单次请求超时，1..=300000，缺省 30000。`mcp.call` 的 `timeout_ms` 参数可单次覆盖。 |
+| `cache_ttl_s` | 工具清单缓存秒数，0..=86400，缺省 300；0 表示不缓存。 |
+
+未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，不联网；
+保存期的回环校验由宿主 #615 负责，运行期由本包兜底（见下）。
+
+配置表单（schema v2）目前只展开 `cache_ttl_s`：server 列表是动态键的嵌套对象，v2 表单表达不了。
+改 server 列表请用「原文编辑」；编辑器入口见 plugin-manager#616。
+
+## 能力
+
+### `mcp.tools`
+
+入参 `{ server, refresh? }`，出参：
+
+```json
+{ "tools": [ { "name": "search", "desc": "…", "inputSchema": { } } ] }
+```
+
+- 外部 `tools/list` 的分页 cursor 会全部走完（最多 128 页 / 10000 个工具）。
+- 清单按 **(server, 鉴权指纹)** 缓存：指纹覆盖 url/command/args/env/headers，换 token、改 URL
+  都会让旧清单失效；`refresh: true` 强制重取。缓存最多 32 个 server，按取回时间淘汰最旧。
+- 缓存是进程内的，不落盘；重启组件即清空。
+
+### `mcp.call`
+
+入参 `{ server, tool, arguments?, timeout_ms? }`；`arguments` 必须是对象，缺省 `{}`。
+返回值是**解包后的能力值**，与宿主对插件回复的投影同规则：
+
+1. `structuredContent` 非 null → 用它；
+2. 单个 text 块能解析成 JSON → 给解析后的值，否则给字符串；
+3. 多块 → `{ "content": [ … ] }`；
+4. 空结果 → `null`。
+
+外部工具的 `isError: true` 回**插件错误**（文本带 server 与 tool），不是成功值。
+
+投影值序列化后超过 1 MiB（留 4 KiB 信封余量）时写 `$blob`，不截断：结果写在
+`$SVCD_TEMP_DIR/incoming/` 下，由宿主物化到内容寻址存储。
+
+## 回环拒绝
+
+MCP server 不能是 svcd 自己。运行期检查：
+
+- 注入的自监听地址：环境变量 `SVCD_MCP_SELF_BIND`（#615 定的名字；未设置时退回 `SVCD_BIND`）。
+  支持 `host:port`、URL、逗号/空白分隔的多个地址。
+- 若目标 URL 的 host/port 命中该地址，且路径是 `/api/v1`、`/plugin-ui` 或 `/mcp` 前缀，
+  拒绝并点名 server 与目标。端口相同但路径是别的面不算回环；外部 server 恰好暴露同名
+  `flow.*` 工具不算回环。
+- server 名命中保留 id（`svc`、`svcd`、`mcp`、`plugin`、`core`、`system`、`svcd-plugin`）
+  时拒绝。
+- 没有注入地址时无法知道宿主端口，运行期不凭空猜；保存期校验（#615）仍是第一道闸。
+
+## 凭据
+
+- 凭据只放在本包配置：HTTP 用 `headers`，stdio 用 `env`。**永远不进 flow 定义**，包不落第二份。
+- `config.schema.json` 的 `secret` 只是界面遮挡，不是保密边界；`GET /config`、导出备份、
+  `editconfig --print` 都是明文。
+- 日志与错误文本不回显 header/env 的值；错误只点名该改哪个配置键。
+
+## 失败类别
+
+| 情况 | 文本里有什么 |
+| --- | --- |
+| server 未配置 | server 名 + 已配置列表 + 去 `servers` 加一条 |
+| server 名是保留 id | 名字 + 改名 |
+| 回环 | server + 目标 URL + “不能是 svcd 自己” |
+| 鉴权失败（401/403） | server + 状态码 + `servers.<name>.headers` |
+| 超时 | server + tool（如适用）+ 毫秒数 + 调大 `timeout_ms` |
+| 未知工具 | server + tool + `mcp.tools` 提示 |
+| 外部工具 isError | server + tool + 外部文本 |
+| 协议错误 | server + 哪个响应不合法（非 JSON、缺 content、SSE 提前结束等） |
+| 结果过大但无 temp | 写 blob 失败原因 |
+| 配置错误 | JSON 路径 + 允许键 + 改 `config` 后重启 |
+
+不使用空成功：任何一类都回 `ToolOutcome::Error`，flow step 记 `ImplementationError`。
+
+## 传输
+
+- **Streamable HTTP**（主路径）：每个 JSON-RPC 消息一个 POST；`Accept: application/json,
+  text/event-stream`；响应是 SSE 时读到带本请求 id 的 `message` 事件为止；`initialize` /
+  `notifications/initialized` 握手，`Mcp-Session-Id` 与会话过期后的单次重连；`tools/list`
+  分页；`tools/call`。
+- **stdio**（第二传输）：子进程 + 换行分帧，同一套握手；stderr 继承给宿主日志；调用结束、
+  组件停止或崩溃回收时杀子进程。不把聊天级通知当作回复。
+
+## 平台
+
+`.plugin.json` 与其它 Rust 插件一致，出七份包：
+
+`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`、
+`armv7-unknown-linux-musleabihf`、`x86_64-unknown-linux-gnu`、
+`x86_64-pc-windows-msvc`、`aarch64-apple-darwin`、`x86_64-apple-darwin`。
+
+macOS 是两份按架构分的包，**不是 universal2**：插件工程的 `.plugin.json` 只接受三元组，出不了
+`universal2-apple-darwin`。宿主的预装矩阵若按 universal2 找包，会按缺包回退手动/商店安装；
+不会发一个在另一半 mac 上跑不起来的包。Linux 侧没有 `aarch64-unknown-linux-gnu` 的交叉工具链
+（`tools/cross-env.sh` 只覆盖 musl），所以 gnu 只出 x86_64。
+
+## 实现记录与取舍
+
+- **同步 HTTP + 轻量 SSE 读取，而不是官方 `rmcp`**：`svcd-plugin` 的 `Plugin::call` 在同步
+  worker 线程里跑，`rmcp` 是 tokio/async；引整套 async 运行时只为一个出站客户端不划算，也把
+  七平台交叉编译的面放大。这里用 `ureq`（仓库已有先例）承担 HTTP/TLS，SSE 只按事件流读
+  `event:`/`data:` 行——正是票面允许的回退路径。stdin/stdout 分帧、握手、分页、缓存与失败
+  分类都有测试。
+- **结果投影在包里做一遍**：SDK 的 `ToolOutcome` 只有 text/blob，没有 `structuredContent`；
+  把投影值序列化回文本，宿主按同一条规则解析，得到与外部结果一致的能力值。
+- **core 包的已知代价**：宿主对包能力统一投影成 `effect: Write`、非幂等（清单不能声明 effect），
+  所以 `mcp.tools` 也是 Write，flow 不会对它做 step 缓存。这是包形态的取舍，不在本包修宿主。
+- **配置表单只覆盖 `cache_ttl_s`**：v2 表单没有动态 map 键；server 列表用原文编辑，等 #616 编辑器。
+
+## 开发
+
+```sh
+cd plugins/mcp
+cargo test          # 单元 + 集成（stub Streamable HTTP server、stub stdio server）
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
+打包与安装验收（在仓库根）：
+
+```sh
+plugin-tools build plugins/mcp --platform x86_64-unknown-linux-gnu   # 或按 CI 的平台矩阵
+plugin verify dist/mcp-*-<target>.spk
+plugin install dist/mcp-*-<target>.spk --core
+```
+
+集成测试用两个 stub server：`tests/support/mod.rs` 里的单连接 HTTP server，和
+`src/bin/stub_stdio.rs` 这个真实的 stdio 子进程。它们覆盖正常、未知 server/tool、鉴权、超时、
+体积超限、回环、SSE、分页与 `refresh`。
+
+## 已知限制
+
+- 不做 OAuth 授权流程；需要 OAuth 的 server 由用户把静态 token 放进 `headers`。
+- 不支持 server → client 的 sampling / roots / elicitation 请求；遇到时回 JSON-RPC `-32601`，
+  不阻塞调用。
+- 工具清单缓存是进程内、按 server 名 + 指纹；多实例宿主各有一份。
+- 超过 64 MiB 的单个响应直接报错，不物化（宿主帧与内存边界；1 MiB 以上走 blob）。

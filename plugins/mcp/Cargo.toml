@@ -1,0 +1,32 @@
+[package]
+name = "mcp"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mcp"
+path = "src/main.rs"
+
+# Test fixture: a stdin/stdout MCP server the stdio transport tests spawn.
+# It lives outside package/, so it never enters the .spk.
+[[bin]]
+name = "mcp-stub-stdio"
+path = "src/bin/stub_stdio.rs"
+
+[dependencies]
+serde_json = "1"
+svcd-plugin = { path = "../../sdk/rust" }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+url = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
