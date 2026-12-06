@@ -73,7 +73,7 @@ git push origin hysteria-v1.0.1
 - **`plugins/` 下的插件**：自动发现 `plugins/*/.plugin.json`，按 `ci.platforms`（没有就 `platforms`）生成矩阵，逐个平台构建未签名 package；
 - **签名**：`sign` job 只下载上一步的 package，在 `release` environment 里用 `secrets.PLUGIN_SIGNING_KEY` 重新 `plugin bundle --key` 并 `plugin verify`；构建脚本接触不到私钥；
 - **发布**：汇总已签名的 `.spk`、`plugin-tools` 归档和 `SHA256SUMS`，`gh release create/upload` 到同一个 Release；tag 的**版本部分**带 `-`（如 `v1.0.0-rc1`、`hysteria-v1.0.1-rc1`）自动标 prerelease，`hysteria-v1.0.1` 这类单插件稳定版不标；
-- **插件列表**：发布成功后 `update-plugin-list` job 重新生成 [docs/plugins.md](plugins.md) 并提交到 `main`，只保留每个插件/平台的最新稳定版。
+- **插件列表**：发布成功后 `update-plugin-list` job 重新生成 [docs/plugins.md](plugins.md)、`docs/index.json` 和只含 core 包的 `docs/core.json` 并提交到 `main`，每份只保留每个包/平台/设备的最新稳定版。
 - **七牛镜像**：GitHub Release 建好后再跑一个 job，把本版包推到七牛空间根目录，被本版替换掉的旧文件移到 `history/<版本>/`，然后按空间实际内容重写根目录的 `index.json`。没配 `QINIU_*` secret 时整步跳过，不影响发布。
 
 私钥只存在于 GitHub Actions Secret（建议放 `release` environment secret）和发布机，仓库里只有公钥。建议给 `release` environment 配 required reviewers；构建 job 不注入 secret，没有它时 PR 只做未签名构建，tag / 手动发布会在 `sign` job 直接失败，避免发出未签名包。
@@ -104,6 +104,7 @@ svcd-<版本>-<目标>.zip|tar.gz       守护进程本体（从 plugin-manager 
 signing.pub, release-key.pub        发布公钥
 SHA256SUMS                          本次发布这些文件的校验和
 index.json                          导航文件：根目录每个包的版本、大小、sha256、下载地址
+core.json                           同一份导航的 core 包子集（index.json 仍然全量）
 history/<发布 tag>/<文件名>         被本版替换掉的旧文件
 ```
 
@@ -126,6 +127,8 @@ history/<发布 tag>/<文件名>         被本版替换掉的旧文件
 | `QINIU_BUCKET` | 空间名 |
 | `QINIU_DOMAIN` | 空间的公开访问域名，带 `http://` 或 `https://`，末尾不加斜杠；`http` 会在日志里警告 |
 
+`core.json` 与 `index.json` 同源同规则：同样的根目录列举、同样的展示字段合并、同样的逐行 `file` / `size` / `sha256` / `url`；区别只在 `packages` 只保留目录里 `kind` 为 `core` 的行（没有 core 包时是空数组，文件照样写）。它不替代 `index.json`——全量清单还是后者，安装流程读的也是后者。
+
 `index.json` 的三个数组各管一段，别混：
 
 | 字段 | 内容 | 什么时候有 |
@@ -143,9 +146,10 @@ history/<发布 tag>/<文件名>         被本版替换掉的旧文件
 
 ```bash
 curl -fsS https://<QINIU_DOMAIN>/index.json | jq -r '.packages[] | "\(.plugin) \(.version) \(.platform) \(.url)"'
+curl -fsS https://<QINIU_DOMAIN>/core.json  | jq -r '.packages[] | "\(.plugin) \(.version) \(.platform) \(.url)"'
 ```
 
-七牛边缘默认把对象缓存一年（响应头 `Cache-Control: public, max-age=31536000`），所以同步脚本写完 `index.json` 会顺带刷新 `index.json` 与 `SHA256SUMS` 两条 CDN 缓存。不刷新的话，商店读到的还是上一次发布的索引——而商店的「不比手里这份旧」规则会让它**静默回落 GitHub**，现象就是"配了 qiniu，列表还是从 GitHub 来的"。刷新失败脚本只打 warning（不影响 release），这时去控制台「CDN → 刷新缓存」手动推一次即可；免费额度按条算，每次发布两条。
+七牛边缘默认把对象缓存一年（响应头 `Cache-Control: public, max-age=31536000`），所以同步脚本写完 `index.json` 会顺带刷新 `index.json`、`core.json` 与 `SHA256SUMS` 三条 CDN 缓存。不刷新的话，商店读到的还是上一次发布的索引——而商店的「不比手里这份旧」规则会让它**静默回落 GitHub**，现象就是"配了 qiniu，列表还是从 GitHub 来的"。刷新失败脚本只打 warning（不影响 release），这时去控制台「CDN → 刷新缓存」手动推一次即可；免费额度按条算，每次发布三条。
 
 注意 `base_url` 的协议要和商店里填的 `qiniu_base` 一致：索引是 `http://` 而配置写 `https://`，商店会按"https 列表不许指向 http 包"整份拒掉。
 
@@ -155,7 +159,7 @@ curl -fsS https://<QINIU_DOMAIN>/index.json | jq -r '.packages[] | "\(.plugin) \
 python3 .github/scripts/sync_qiniu.py --dir dist --tag v0.3.0 --dry-run --domain https://dl.example.com
 ```
 
-它打印这次会上传什么、哪些旧文件会进 `history/`、以及重算出来的 `index.json`；加 `--listing <列表 JSON>` 可以拿一份真实的列举结果做输入。真跑（不带 `--dry-run`）需要七牛 SDK：`python3 -m pip install qiniu==7.18.0`，CI 里装在临时 venv 里，不碰系统 Python。
+它打印这次会上传什么、哪些旧文件会进 `history/`、以及重算出来的 `index.json` 与 `core.json`；加 `--listing <列表 JSON>` 可以拿一份真实的列举结果做输入。真跑（不带 `--dry-run`）需要七牛 SDK：`python3 -m pip install qiniu==7.18.0`，CI 里装在临时 venv 里，不碰系统 Python。
 
 第一次别直接上 CI，先拿一个测试桶把密钥、域名、公开读验一遍：
 
@@ -166,7 +170,7 @@ python3 .github/scripts/sync_qiniu.py --dir dist --tag v0.0.0-test
 curl -fsS "$QINIU_DOMAIN/index.json" | jq -r '.packages[] | "\(.plugin) \(.version) \(.url)"'
 ```
 
-期望输出三样：每个包一行 `uploaded …`、`index: N packages`、`done: <域名>/index.json`。把 `dist/` 里某个包复制成更高版本的名字再跑一次，就能看到 `history <旧文件> -> history/<版本>/<旧文件>`——这行出现，说明移动和归档都通了。
+期望输出四样：每个包一行 `uploaded …`、`index: N packages`、`core: N packages`、`done: <域名>/index.json, <域名>/core.json`。把 `dist/` 里某个包复制成更高版本的名字再跑一次，就能看到 `history <旧文件> -> history/<版本>/<旧文件>`——这行出现，说明移动和归档都通了。
 
 代价要心里有数：七牛的免费额度是每月 10GB 标准存储，**外网流出流量按量计费**（约 0.26 元/GB），不是免费下载；`index.json` 只记录根目录的当前版本，历史包永远留在 `history/` 里，需要时自己清理。
 

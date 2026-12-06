@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -439,6 +440,94 @@ class CatalogEnrichment(unittest.TestCase):
         self.assertIn("| 插件 | 版本 | 平台 | 大小 | 下载地址 |", markdown)
         self.assertIn("| demo | 1.0.0 |", markdown)
         self.assertIn("[demo-1.0.0-", markdown)
+
+
+class CoreCatalogFile(unittest.TestCase):
+    """`docs/core.json` is a second file written after `index.json` from the
+    same enriched rows: `index.json` keeps every row (the install flow reads
+    it), the new file only carries the host-managed ones."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.docs = self.root / "docs"
+        for name, version, kind in (
+            ("demo", "1.0.0", "plugin"),
+            ("mcp", "0.1.0", "core"),
+        ):
+            package = self.root / "plugins" / name / "package"
+            package.mkdir(parents=True)
+            (package / "manifest.json").write_text(
+                json.dumps({**manifest(version), "id": name, "name": name, "icons": {}}),
+                encoding="utf-8",
+            )
+            (self.root / "plugins" / name / "build.json").write_text(
+                json.dumps({"kind": kind}), encoding="utf-8"
+            )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    @staticmethod
+    def release(plugin: str, version: str) -> dict[str, object]:
+        platform = "x86_64-unknown-linux-musl"
+        return {
+            "draft": False,
+            "prerelease": False,
+            "tag_name": f"{plugin}-v{version}",
+            "published_at": "2026-12-01T00:00:00Z",
+            "assets": [
+                {
+                    "name": f"{plugin}-{version}-{platform}.spk",
+                    "size": 1024,
+                    "browser_download_url": f"https://example.com/{plugin}-{version}-{platform}.spk",
+                }
+            ],
+        }
+
+    def run_main(self) -> None:
+        releases = [self.release("demo", "1.0.0"), self.release("mcp", "0.1.0")]
+        original = (catalog.iter_releases, catalog.fill_compare_notes)
+        catalog.iter_releases = lambda repo, token: releases
+        catalog.fill_compare_notes = lambda *args, **kwargs: None
+        argv = sys.argv
+        sys.argv = [
+            "update_plugin_list.py",
+            str(self.docs / "plugins.md"),
+            "--repo",
+            "webxxxxx/plugins",
+            "--repo-root",
+            str(self.root),
+            "--json-output",
+            str(self.docs / "index.json"),
+            "--icons-dir",
+            str(self.docs / "icons"),
+            "--changelog-dir",
+            str(self.root / "plugins"),
+        ]
+        try:
+            catalog.main()
+        finally:
+            catalog.iter_releases, catalog.fill_compare_notes = original
+            sys.argv = argv
+
+    def test_main_writes_the_core_catalog_next_to_the_full_one(self) -> None:
+        self.run_main()
+        full = json.loads((self.docs / "index.json").read_text(encoding="utf-8"))
+        core = json.loads((self.docs / "core.json").read_text(encoding="utf-8"))
+        self.assertEqual({row["plugin"] for row in full["packages"]}, {"demo", "mcp"})
+        self.assertEqual([row["plugin"] for row in core["packages"]], ["mcp"])
+        # One generation, two files: a reader can tell they belong together.
+        self.assertEqual(core["generated_at"], full["generated_at"])
+        self.assertEqual(core["publisher"], full["publisher"])
+        self.assertEqual(core["schema"], 1)
+        self.assertTrue((self.docs / "plugins.md").is_file())
+
+    def test_a_catalog_without_core_packages_still_writes_an_empty_list(self) -> None:
+        (self.root / "plugins" / "mcp" / "build.json").unlink()
+        self.run_main()
+        core = json.loads((self.docs / "core.json").read_text(encoding="utf-8"))
+        self.assertEqual(core["packages"], [])
 
 
 if __name__ == "__main__":

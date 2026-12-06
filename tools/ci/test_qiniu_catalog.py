@@ -105,6 +105,53 @@ class QiniuCatalogMerge(unittest.TestCase):
         # A package with no catalog row still lists with the facts a name carries.
         self.assertNotIn("name", document["packages"][1])
 
+    def test_the_core_index_keeps_only_core_rows_from_the_same_listing(self) -> None:
+        root_items = [
+            {"key": "demo-1.0.0-x86_64-unknown-linux-gnu.spk", "fsize": 1024, "putTime": 0},
+            {"key": "mcp-0.1.0-x86_64-unknown-linux-gnu.spk", "fsize": 2048, "putTime": 0},
+            {"key": "core.json", "fsize": 32, "putTime": 0},
+        ]
+        core_row = {
+            **catalog_row(),
+            "plugin": "mcp",
+            "version": "0.1.0",
+            "kind": "core",
+            "name": "MCP 出站客户端",
+        }
+        catalog = mirror.catalog_from_document({"packages": [catalog_row(), core_row]})
+        core = json.loads(
+            mirror.render_core_index(
+                root_items, "https://dl.example.com", "webxxxxx/plugins", {}, catalog
+            )
+        )
+        self.assertEqual([row["plugin"] for row in core["packages"]], ["mcp"])
+        self.assertEqual(core["packages"][0]["name"], "MCP 出站客户端")
+        self.assertEqual(core["base_url"], "https://dl.example.com")
+        self.assertEqual(core["sums_url"], "https://dl.example.com/SHA256SUMS")
+        # `index.json` is untouched: it still lists every package, and neither
+        # catalog file becomes a root "key".
+        index = json.loads(
+            mirror.render_index(
+                root_items, "https://dl.example.com", "webxxxxx/plugins", {}, catalog
+            )
+        )
+        self.assertEqual({row["plugin"] for row in index["packages"]}, {"demo", "mcp"})
+        self.assertEqual(index["keys"], [])
+
+    def test_a_catalog_without_core_rows_makes_an_empty_core_index(self) -> None:
+        catalog = mirror.catalog_from_document({"packages": [catalog_row()]})
+        core = json.loads(
+            mirror.render_core_index(
+                [{"key": "demo-1.0.0-x86_64-unknown-linux-gnu.spk", "fsize": 1024, "putTime": 0}],
+                "https://dl.example.com",
+                "webxxxxx/plugins",
+                {},
+                catalog,
+            )
+        )
+        self.assertEqual(core["packages"], [])
+        self.assertEqual(core["schema"], 1)
+
     def test_a_previous_index_keeps_its_display_fields_without_a_catalog(self) -> None:
         previous = {"packages": [catalog_row()]}
         catalog = mirror.catalog_from_document(previous)

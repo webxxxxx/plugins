@@ -8,6 +8,7 @@ The bucket root is "what a fresh install should see":
     signing.pub, release-key.pub
     SHA256SUMS          sums of the release that last wrote the root
     index.json          the navigation file: every root package plus its sums
+    core.json           the same file restricted to kind=core packages
     history/<version>/  files this release replaced
 
 Three rules keep that shape honest:
@@ -47,13 +48,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from update_plugin_list import parse_asset  # noqa: E402
 
 INDEX_KEY = "index.json"
+# The core-package subset of `index.json`. Same place, same rebuild rule, same
+# envelope fields that describe packages; `index.json` still carries every row.
+CORE_KEY = "core.json"
 SUMS_KEY = "SHA256SUMS"
 CHANGELOG_PREFIX = "changelog/"
 KEY_FILES = ("signing.pub", "release-key.pub")
 HISTORY_PREFIX = "history/"
 ICONS_PREFIX = "icons/"
 # Never moved to history: they are not versions, they describe the root itself.
-ROOT_METADATA = {INDEX_KEY, SUMS_KEY, *KEY_FILES}
+ROOT_METADATA = {INDEX_KEY, CORE_KEY, SUMS_KEY, *KEY_FILES}
 
 TOOLS_RE = re.compile(
     r"^plugin-tools-(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)-"
@@ -248,6 +252,51 @@ def load_catalog(path: Path | None) -> dict[tuple[str, str, str, str], dict[str,
     return catalog_from_document(document)
 
 
+def package_row(
+    key: str,
+    item: dict,
+    base: str,
+    sha256: dict[str, dict],
+    catalog: dict[tuple[str, str, str, str], dict[str, object]],
+) -> dict[str, object] | None:
+    """One `.spk` row, or None when the key is not a package.
+
+    The bucket listing owns identity, size, URL and checksum; `catalog` only
+    adds what a storefront renders. `index.json` and `core.json` both build
+    their package rows here, so the two files cannot drift in shape.
+    """
+    package = parse_asset(key)
+    if package is None:
+        return None
+    size = int(item.get("fsize") or 0)
+    known = sha256.get(key)
+    if known is not None and int(known.get("size") or 0) != size:
+        known = None
+    row: dict[str, object] = {
+        "plugin": package["plugin"],
+        "version": package["version"],
+        "platform": package["platform"],
+        "device": package.get("device") or None,
+        "file": key,
+        "size": size,
+        "sha256": (known or {}).get("sha256"),
+        "url": f"{base}/{key}",
+        "released": iso_time(item.get("putTime")),
+    }
+    row.update(
+        catalog.get(
+            (
+                package["plugin"],
+                package["version"],
+                package["platform"],
+                package.get("device") or "",
+            ),
+            {},
+        )
+    )
+    return row
+
+
 def render_index(
     root_items: list[dict],
     domain: str,
@@ -270,7 +319,11 @@ def render_index(
     keys: list[dict] = []
     for item in root_items:
         key = str(item.get("key") or "")
-        if not is_root_key(key) or key in (INDEX_KEY, SUMS_KEY):
+        if not is_root_key(key) or key in (INDEX_KEY, CORE_KEY, SUMS_KEY):
+            continue
+        row = package_row(key, item, base, sha256, catalog)
+        if row is not None:
+            packages.append(row)
             continue
         size = int(item.get("fsize") or 0)
         released = iso_time(item.get("putTime"))
@@ -278,32 +331,6 @@ def render_index(
         if known is not None and int(known.get("size") or 0) != size:
             known = None
         digest = (known or {}).get("sha256")
-        package = parse_asset(key)
-        if package is not None:
-            row = {
-                "plugin": package["plugin"],
-                "version": package["version"],
-                "platform": package["platform"],
-                "device": package.get("device") or None,
-                "file": key,
-                "size": size,
-                "sha256": digest,
-                "url": f"{base}/{key}",
-                "released": released,
-            }
-            row.update(
-                catalog.get(
-                    (
-                        package["plugin"],
-                        package["version"],
-                        package["platform"],
-                        package.get("device") or "",
-                    ),
-                    {},
-                )
-            )
-            packages.append(row)
-            continue
         matched = TOOLS_RE.match(key)
         if matched is not None:
             tools.append(
@@ -353,6 +380,51 @@ def render_index(
         # understands.
         "svcd_sums_url": f"{base}/{SUMS_KEY}",
         "keys": keys,
+    }
+    return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
+
+
+def render_core_index(
+    root_items: list[dict],
+    domain: str,
+    repo: str,
+    sha256: dict[str, dict],
+    catalog: dict[tuple[str, str, str, str], dict[str, object]] | None = None,
+) -> str:
+    """`core.json`: the host-managed packages of the same root listing.
+
+    Additive on purpose: `index.json` keeps every package because the install
+    flow reads it. This file is for a reader that only wants the core subset
+    (the host's system-component list), with the same row shape and the same
+    rule — the bucket listing decides what exists, the catalog adds `kind`.
+    """
+    base = domain.rstrip("/")
+    catalog = catalog or {}
+    packages: list[dict] = []
+    for item in root_items:
+        key = str(item.get("key") or "")
+        if not is_root_key(key) or key in (INDEX_KEY, CORE_KEY, SUMS_KEY):
+            continue
+        row = package_row(key, item, base, sha256, catalog)
+        if row is None or str(row.get("kind")) != "core":
+            continue
+        packages.append(row)
+    packages.sort(
+        key=lambda row: (
+            row["plugin"],
+            row["platform"],
+            row["device"] or "",
+            version_key(row["version"]),
+        )
+    )
+    document = {
+        "schema": 1,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "repo": f"https://github.com/{repo}",
+        "base_url": base,
+        "history_prefix": HISTORY_PREFIX,
+        "sums_url": f"{base}/{SUMS_KEY}",
+        "packages": packages,
     }
     return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
 
@@ -867,6 +939,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.print_index:
         sys.stdout.write(render_index(root_items, domain, args.repo, digests, catalog))
+        print("--- core.json ---")
+        sys.stdout.write(render_core_index(root_items, domain, args.repo, digests, catalog))
         return 0
 
     if args.dry_run:
@@ -879,6 +953,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(render_sums(after, digests))
         print("--- index.json ---")
         sys.stdout.write(render_index(after, domain, args.repo, digests, catalog))
+        print("--- core.json ---")
+        sys.stdout.write(render_core_index(after, domain, args.repo, digests, catalog))
         return 0
 
     # Uploads first, moves second. A run that dies mid-upload then leaves the
@@ -932,9 +1008,16 @@ def main(argv: list[str] | None = None) -> int:
         index_path.write_text(index, encoding="utf-8", newline="\n")
         kodo.upload(index_path, INDEX_KEY)
 
+        # The core subset rides beside index.json, rebuilt from the same
+        # listing. It is additive: index.json still lists every package.
+        core = render_core_index(root_items, domain, args.repo, digests, catalog)
+        core_path = staged / CORE_KEY
+        core_path.write_text(core, encoding="utf-8", newline="\n")
+        kodo.upload(core_path, CORE_KEY)
+
         # The edge cached the previous copy for a year; without this the list a
         # client reads would still describe the last release.
-        refresh_urls = [f"{domain}/{INDEX_KEY}", f"{domain}/{SUMS_KEY}"]
+        refresh_urls = [f"{domain}/{INDEX_KEY}", f"{domain}/{CORE_KEY}", f"{domain}/{SUMS_KEY}"]
         refresh_urls.extend(f"{domain}/{upload['key']}" for upload in changelog_uploads)
         for url in refresh_urls:
             problem = kodo.refresh([url])
@@ -952,7 +1035,8 @@ def main(argv: list[str] | None = None) -> int:
         f"index: {len(document['packages'])} packages, "
         f"{len(document['tools'])} toolchains, {len(document['svcd'])} daemon archives"
     )
-    print(f"done: {domain}/{INDEX_KEY}")
+    print(f"core: {len(json.loads(core)['packages'])} packages")
+    print(f"done: {domain}/{INDEX_KEY}, {domain}/{CORE_KEY}")
     return 0
 
 

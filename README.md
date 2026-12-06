@@ -1023,6 +1023,8 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 
 目录的**数据**只有一份：`docs/index.json`（GitHub 侧）与桶根的 `index.json`（镜像侧），每行带 `kind`（`plugin` / `core`）。`docs/plugins.md` 是人读的下载表，不是数据源；`kind` 这一列排在最后，按列位置读它的老客户端仍然能读。
 
+同一批行还派生出一份 **core 包清单**：`docs/core.json`（GitHub 侧）与桶根的 `core.json`（镜像侧）。它就是 `index.json` 的子集，只保留 `kind` 为 `core` 的行；行形状、展示字段、生成时机和镜像规则都跟 `index.json` 一致（没有 core 包时是空数组，文件照样写），只是不含 `tools` / `svcd` / `keys` 这些与包无关的段。`index.json` 仍然保留全部行，所以安装流程和已经接入的读者不受影响，core 清单是给只需要系统组件的那一侧用的。
+
 `kind` 从包目录的 `build.json` 来（`plugins/<id>/build.json` 的 `"kind": "core"`，缺省 `plugin`）——清单不许自封 `kind`（信任由安装域推导，见 plugin-manager 的 ADR-0050），所以“这是不是一个宿主托管的 core 包”由打包描述文件回答。
 
 ### 5.9 清单校验与包上限

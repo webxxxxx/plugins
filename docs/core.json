@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-06T05:02:08Z",
+  "repo": "https://github.com/webxxxxx/plugins",
+  "publisher": {
+    "vendorId": "webxxxxx",
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx",
+    "keyId": "signing"
+  },
+  "packages": [
+    {
+      "plugin": "mcp",
+      "version": "0.1.1",
+      "platform": "aarch64-unknown-linux-musl",
+      "device": null,
+      "file": "mcp-0.1.1-aarch64-unknown-linux-musl.spk",
+      "size": 1615872,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-06T05:02:06Z",
+      "id": "mcp",
+      "name": "MCP 出站客户端",
+      "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "mcp",
+      "version": "0.1.1",
+      "platform": "armv7-unknown-linux-musleabihf",
+      "device": null,
+      "file": "mcp-0.1.1-armv7-unknown-linux-musleabihf.spk",
+      "size": 1372672,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-06T05:02:06Z",
+      "id": "mcp",
+      "name": "MCP 出站客户端",
+      "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "mcp",
+      "version": "0.1.1",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "mcp-0.1.1-x86_64-pc-windows-msvc.spk",
+      "size": 1543680,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-06T05:02:06Z",
+      "id": "mcp",
+      "name": "MCP 出站客户端",
+      "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "mcp",
+      "version": "0.1.1",
+      "platform": "x86_64-unknown-linux-gnu",
+      "device": null,
+      "file": "mcp-0.1.1-x86_64-unknown-linux-gnu.spk",
+      "size": 1826304,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-06T05:02:06Z",
+      "id": "mcp",
+      "name": "MCP 出站客户端",
+      "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "mcp",
+      "version": "0.1.1",
+      "platform": "x86_64-unknown-linux-musl",
+      "device": null,
+      "file": "mcp-0.1.1-x86_64-unknown-linux-musl.spk",
+      "size": 1952256,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-06T05:02:06Z",
+      "id": "mcp",
+      "name": "MCP 出站客户端",
+      "desc": "把外部 MCP server 的工具暴露成宿主能力 mcp.tools / mcp.call（Streamable HTTP + stdio）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    }
+  ]
+}

@@ -22,3 +22,12 @@ GitHub Release 在国内的下载速度是这条发布链路的瓶颈，所以�
 - svcd 的发布发生在另一个仓库，本仓库收不到它的 tag：`plugin-manager` 的发布流程在 `publish` 成功后用 `repository_dispatch`（`svcd-released`，payload 带 tag）通知 `mirror` 工作流，镜像因此是发布驱动的，而不是定时轮询。发布流程的 `qiniu` job 与它共用 `concurrency: qiniu-mirror`——`index.json` 是读-改-写，两个写入者重叠就会互相覆盖。
 - Kodo 边缘默认把对象缓存一年，根目录的 `index.json` / `SHA256SUMS` 因此每次写完都要调 CDN 刷新；不清的后果不是报错，而是商店拿到旧索引后按「不比手里这份旧」规则回落到 GitHub——静默、且看起来像配置没生效。刷新失败只警告，因为发布本身已经完成。
 - `history/` 无人清理，空间容量靠发布频率和人工维护；七牛的免费额度是每月 10GB 标准存储，外网流出按量计费，所以"镜像节省的是下载时间，不是账单"。
+
+## 修订（2026-12-06）：core 包另有一份 `core.json`
+
+系统组件（`kind: core` 的包）需要一份只含自己的清单。新增的 `core.json` 与
+`index.json` 同源同规则：同样由根目录的实际列举重算，同样的展示字段合并，
+同样的行形状（`file` / `size` / `sha256` / `url`）、同样的 CDN 刷新；区别只有
+`packages` 只保留 `kind` 为 `core` 的行。**它不是第二个真相**：`index.json`
+仍然保留全部行，安装流程和已经接入的读者继续读它，`core.json` 是给只需要系统
+组件的那一侧的派生视图。

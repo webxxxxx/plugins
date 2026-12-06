@@ -524,7 +524,8 @@ jobs:
           # The JSON carries the fields the store renders (display name,
           # summary, author, detail URL, icon); the Markdown table stays the
           # human/back-compat view. Icons are content-addressed, so a rewrite is
-          # a no-op unless the bytes changed.
+          # a no-op unless the bytes changed. The same run also writes
+          # docs/core.json, the kind=core subset; index.json keeps every row.
           #
           # 提交和推送交给 push_catalog.sh：它每次都从最新的 main 重新生成再 push，
           # 不 rebase——别的 release 同时也在改同一批文件，生成物在 rebase 里必然
@@ -535,9 +536,10 @@ jobs:
             python3 .github/scripts/update_plugin_list.py docs/plugins.md \
               --core-repo webxxxxx/plugin-manager
           # The store's mirror is jsDelivr, whose branch URLs are cached for a
-          # week (max-age=604800). Purge both files after every rewrite so a
-          # plugin released today is not listed as last week's version there.
-          for path in docs/plugins.md docs/index.json; do
+          # week (max-age=604800). Purge every generated file after each
+          # rewrite so a plugin released today is not listed as last week's
+          # version there.
+          for path in docs/plugins.md docs/index.json docs/core.json; do
             if curl -fsS --max-time 60 \
                 "https://purge.jsdelivr.net/gh/webxxxxx/plugins@main/$path" >/dev/null; then
               echo "purged the jsDelivr cache for $path"
