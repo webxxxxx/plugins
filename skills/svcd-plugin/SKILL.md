@@ -263,6 +263,7 @@ await ui.restartSelf();                             // 改完启动配置后让�
 | `interpreter` | 脚本 payload；`name` 是裸名；`sh`/`powershell` 不要写 `version` |
 | `lifecycle` | 至少一个动作；`start`/`started`/`stop`/`status`；见 §7 |
 | `config` / `configSchema` / `configCheck` | 见 §6 |
+| `dependencies` | 依赖的服务 id 数组；宿主在 `start` 前检查，缺依赖拒绝启动；core 已安装即满足 |
 | `ui` | `{type: web|gui|headerless, entry?}`；页面在 `payload/web/` |
 | `icons` | `{png|ico|icns|svg: 包内路径}`；单张 ≤1 MiB，总计 ≤2 MiB |
 | `tray` | 一个对象；legacy `{name, command, default?}` 或 menu `{name, items:[...], default?, state?}`；items 1..16 |
