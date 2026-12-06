@@ -103,6 +103,18 @@ mod tests {
     }
 
     #[test]
+    fn the_manifest_requires_the_store_core() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/package/manifest.json");
+        let manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("manifest")).expect("json");
+        assert_eq!(
+            manifest["dependencies"],
+            json!(["store"]),
+            "store-ui must declare its core dependency so the host refuses to start it without store"
+        );
+    }
+
+    #[test]
     fn the_proxy_capabilities_match_the_core_schema() {
         let read = |name: &str| -> Value {
             let path = format!(
