@@ -92,8 +92,7 @@
             "minLength": 1
           },
           "arguments": {
-            "type": "object",
-            "default": {}
+            "type": "object"
           },
           "timeout_ms": {
             "type": "integer",
@@ -103,7 +102,8 @@
         },
         "required": [
           "server",
-          "tool"
+          "tool",
+          "arguments"
         ],
         "additionalProperties": false
       },

@@ -46,7 +46,7 @@
 ```
 
 `servers` 是数组：宿主的 config schema v2 没有动态键对象，map 出不了表单。
-旧的 map 形状（键就是名字）仍可读，但模板与表单只写数组。
+map 形状不再接受；模板与表单都写数组。
 
 | 键 | 规则 |
 | --- | --- |
@@ -84,7 +84,7 @@
 
 ### `mcp.call`
 
-入参 `{ server, tool, arguments?, timeout_ms? }`；`arguments` 必须是对象，缺省 `{}`。
+入参 `{ server, tool, arguments, timeout_ms? }`；`arguments` 必填且必须是对象（工具无参数时传 `{}`）。
 返回值是**解包后的能力值**，与宿主对插件回复的投影同规则：
 
 1. `structuredContent` 非 null → 用它；
@@ -166,8 +166,8 @@ macOS 是两份按架构分的包，**不是 universal2**：插件工程的 `.pl
   把投影值序列化回文本，宿主按同一条规则解析，得到与外部结果一致的能力值。
 - **core 包的已知代价**：宿主对包能力统一投影成 `effect: Write`、非幂等（清单不能声明 effect），
   所以 `mcp.tools` 也是 Write，flow 不会对它做 step 缓存。这是包形态的取舍，不在本包修宿主。
-- **servers 是数组**：v2 表单没有动态 map 键，所以列表用数组、每项带 `name`；旧的 map
-  形状只为兼容手写文件保留。
+- **servers 是数组**：v2 表单没有动态 map 键，所以列表用数组、每项带 `name`；map
+  形状会被 configCheck 拒绝。
 - **headers/env 在表单里是 JSON 文本**：v2 没有动态键对象，凭据字段用 text + 遮挡表示；
   解析器同时接受原生对象。
 

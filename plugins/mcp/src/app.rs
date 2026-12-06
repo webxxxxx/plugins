@@ -214,12 +214,17 @@ impl App {
         let server = required_string(arguments, "server", "mcp.call")?;
         let tool = required_string(arguments, "tool", "mcp.call")?;
         let call_arguments = match arguments.get("arguments") {
-            None => json!({}),
             Some(value) if value.is_object() => value.clone(),
             Some(_) => {
                 return Err(McpError::InvalidArguments {
                     capability: "mcp.call".to_string(),
                     detail: "arguments must be a JSON object".to_string(),
+                })
+            }
+            None => {
+                return Err(McpError::InvalidArguments {
+                    capability: "mcp.call".to_string(),
+                    detail: "arguments is required; pass {} when the tool takes none".to_string(),
                 })
             }
         };
@@ -322,7 +327,7 @@ fn looks_like_unknown_tool(code: i64, message: &str) -> bool {
     lower.contains("unknown tool")
         || lower.contains("tool not found")
         || lower.contains("no such tool")
-        || (code == -32602 && lower.contains("tool"))
+        || (code == -32602 && lower.contains("unknown"))
 }
 
 fn map_transport_error(
@@ -435,6 +440,11 @@ mod tests {
             .err()
             .expect("bad arguments");
         assert!(error.to_string().contains("arguments"));
+        let error = app
+            .call_tool(&json!({"server": "gh", "tool": "x"}))
+            .err()
+            .expect("missing arguments");
+        assert!(error.to_string().contains("arguments is required"));
         let _ = std::fs::remove_file(path);
     }
 

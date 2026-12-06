@@ -471,21 +471,10 @@ mod tests {
     }
 
     #[test]
-    fn the_legacy_map_shape_still_reads() {
-        let parsed = config(serde_json::json!({
-            "gh": {"transport": "http", "url": "https://example.com/mcp"}
-        }))
-        .expect("legacy map");
-        assert!(parsed.servers.contains_key("gh"));
-    }
-
-    #[test]
     fn an_empty_server_list_is_not_an_error() {
-        for servers in [serde_json::json!([]), serde_json::json!({})] {
-            let parsed = config(servers).expect("valid");
-            assert!(parsed.servers.is_empty());
-            assert_eq!(parsed.cache_ttl_s, DEFAULT_CACHE_TTL_S);
-        }
+        let parsed = config(serde_json::json!([])).expect("valid");
+        assert!(parsed.servers.is_empty());
+        assert_eq!(parsed.cache_ttl_s, DEFAULT_CACHE_TTL_S);
     }
 
     #[test]

@@ -98,7 +98,7 @@ fn both_capability_schemas_are_closed_and_complete() {
     );
     assert_eq!(
         call["inputSchema"]["required"],
-        serde_json::json!(["server", "tool"])
+        serde_json::json!(["server", "tool", "arguments"])
     );
     assert_eq!(
         call["inputSchema"]["properties"]["arguments"]["type"],
