@@ -77,15 +77,18 @@ bundle)
     _id=$keyid
     if [ "${FAKE_BAD_KEYID:-}" = "1" ]; then _id="tmp"; fi
     printf '{"alg":"ed25519","keyId":"%s","sig":""}\n' "$_id" >"$_dir/signature.json"
-    # The real bundler writes `kind` only when asked, and a plugin package has no
-    # field at all. FAKE_IGNORE_KIND models a bundle that never learned --kind.
+    # The real bundler always writes manifest.json at the archive root; `kind` is
+    # only in it when --kind was passed. FAKE_IGNORE_KIND models a bundle that
+    # never learned --kind, FAKE_NO_MANIFEST a broken archive.
     if [ -n "$kind" ] && [ "${FAKE_IGNORE_KIND:-}" != "1" ]; then
         printf '{"kind":"%s"}\n' "$kind" >"$_dir/manifest.json"
-    fi
-    if [ -f "$_dir/manifest.json" ]; then
-        tar -C "$_dir" -cf "$out" manifest.json signature.json
     else
+        printf '{}\n' >"$_dir/manifest.json"
+    fi
+    if [ "${FAKE_NO_MANIFEST:-}" = "1" ]; then
         tar -C "$_dir" -cf "$out" signature.json
+    else
+        tar -C "$_dir" -cf "$out" manifest.json signature.json
     fi
     rm -rf "$_dir"
     printf 'bundle %s keyid=%s key=%s kind=%s\n' "$out" "$keyid" "$(basename "$key")" "${kind:-none}" >>"${FAKE_PLUGIN_LOG:?}"
@@ -295,5 +298,19 @@ if FAKE_IGNORE_KIND=1 CORE_LIST="mcp" FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY=
 fi
 grep -q 'is listed in CORE_LIST' "$WORK/sign.log" ||
     fail "kind 与 CORE_LIST 不一致时没报清楚：$(cat "$WORK/sign.log")"
+
+# ---- 12. 包根没有 manifest.json：宿主读它，签出去也装不上 ----
+# 真实 bundler 总会写这一条（bundle 的测试断言它排第一）；这里注入一个坏包，
+# 钉住 sign 的报错，而不是让 tar 的 "Not found in archive" 顶包。
+nomanifest="$WORK/nomanifest"
+make_pkg "$nomanifest/pkg-mcp-x86_64-unknown-linux-musl/pkg.tgz" \
+    mcp 0.1.3 payload/bin/mcp x86_64-unknown-linux-musl ""
+if FAKE_NO_MANIFEST=1 FAKE_PLUGIN_LOG="$LOG" PLUGIN_SIGNING_KEY="$KEY" \
+    TRUST_PUB="$TRUST_PUB" PATH="$PATH_WITH_STUBS" \
+    bash "$SCRIPT" "$nomanifest" "$nomanifest/dist" "$WORK/bin/plugin" >"$WORK/sign.log" 2>&1; then
+    fail "包里没有 manifest.json 也签出去了"
+fi
+grep -q 'has no manifest.json at the archive root' "$WORK/sign.log" ||
+    fail "缺 manifest.json 时没报清楚：$(cat "$WORK/sign.log")"
 
 echo "release-sign-test: OK"
