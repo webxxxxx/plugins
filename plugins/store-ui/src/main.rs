@@ -177,6 +177,14 @@ mod tests {
             assert!(page.contains(needle), "page is missing {needle}");
         }
         assert!(
+            page.contains("store: 'store'"),
+            "the page must address the host-managed store by its id"
+        );
+        assert!(
+            !page.contains("store: 'plugin-store'"),
+            "the retired plugin id must not come back"
+        );
+        assert!(
             !page.contains("call('install', {"),
             "the page must not start the store's old install"
         );

@@ -1742,7 +1742,7 @@
     }
     const body = {
       source: 'catalog',
-      store: 'plugin-store',
+      store: 'store',
       id: entry.id || entry.name,
       name: entry.name,
       version: entry.version,
@@ -2206,7 +2206,7 @@
 
   ui.subscribe({
     onMessage(method, params) {
-      if (method === 'plugin-store/catalog') {
+      if (method === 'store/catalog') {
         load({ quiet: true });
         if (params && params.ok === false) {
           showNotice('刷新失败：' + (params.error || '未知错误'), 'bad');

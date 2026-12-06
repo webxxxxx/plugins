@@ -60,13 +60,13 @@ jobs:
 
       # 插件的 `--check-config`（清单的 configCheck）是宿主接受配置修改前唯一的语义
       # 校验，所以它自己的单元测试要在 CI 里跑：这些 crate 不属于 sdk/tools，前面那几步
-      # 覆盖不到。ddns / plugin-store 没有提交 Cargo.lock，不加 --locked。
+      # 覆盖不到。ddns / store / store-ui 没有提交 Cargo.lock，不加 --locked。
       - name: ddns 配置校验
         working-directory: plugins/ddns
         run: cargo test
 
-      - name: plugin-store 配置校验
-        working-directory: plugins/plugin-store
+      - name: store 配置校验
+        working-directory: plugins/store
         run: cargo test
 
       # Windows 后端只在 windows 目标上编（netsh / WinTun / 命名管道），单元
@@ -79,9 +79,9 @@ jobs:
       # msvc 交叉构建的路由：非 Windows 宿主必须走 cargo xwin（ring 的 C 部分要
       # clang-cl/MSVC SDK），Windows 宿主必须走本机 MSVC。用假 cargo/uname 跑真实
       # build.sh，不下载工具链。
-      - name: plugin-store Windows 交叉构建路由
+      - name: store Windows 交叉构建路由
         shell: bash
-        run: sh plugins/plugin-store/tests/build-xwin.sh
+        run: sh plugins/store/tests/build-xwin.sh
 
       # 配置校验的契约：每个有配置的插件都声明了 configCheck，而且它只读 SVCD_CONFIG、
       # 好配置过、坏配置被拒（stderr 有原因）、跑完活动配置一个字节不变、不建 data/。
@@ -127,65 +127,65 @@ jobs:
 
       # 一个安装槽两个包（通用包 / 设备专属包）在商店里是一行两个变体；这一条钉住
       # 「默认选哪个变体」的顺序：已装 > 操作员的选择 > 本机设备 > 通用。
-      - name: plugin-store 变体选择
-        run: node plugins/plugin-store/tests/variants.mjs
+      - name: store-ui 变体选择
+        run: node plugins/store-ui/tests/variants.mjs
 
       # 详情页的 Markdown 来自供应商页面，按不可信输入处理：原始 HTML 只能当文本，
       # 链接只留 http(s)。
-      - name: plugin-store 详情渲染
-        run: node plugins/plugin-store/tests/detail.mjs
+      - name: store-ui 详情渲染
+        run: node plugins/store-ui/tests/detail.mjs
 
       # 详情页的外链在头部：项目主页 + 问题反馈，不再有「查看原文」。
-      - name: plugin-store 详情外链
-        run: node plugins/plugin-store/tests/detail-links.mjs
+      - name: store-ui 详情外链
+        run: node plugins/store-ui/tests/detail-links.mjs
 
       # 控制台用 ?plugin=<id> 打开某个插件的详情；一次性，目录里没有就停在列表。
-      - name: plugin-store 深链
-        run: node plugins/plugin-store/tests/deep-link.mjs
+      - name: store-ui 深链
+        run: node plugins/store-ui/tests/deep-link.mjs
 
       # 详情是独立页面：列表导航过去，页头关闭回列表，README 表格可滚动。
-      - name: plugin-store 详情页
-        run: node plugins/plugin-store/tests/detail-page.mjs
+      - name: store-ui 详情页
+        run: node plugins/store-ui/tests/detail-page.mjs
 
       # 没提供图标的插件也要有可辨认的默认图：有 UI 用窗口图，无 UI 用终端图。
-      - name: plugin-store 默认图标
-        run: node plugins/plugin-store/tests/default-icon.mjs
+      - name: store-ui 默认图标
+        run: node plugins/store-ui/tests/default-icon.mjs
 
       # 安装进度是居中的弹框，不能跟着长列表滚到看不见；详情弹框的关闭按钮
       # 固定在顶部，不随 README 滚走。
-      - name: plugin-store 弹框布局
-        run: node plugins/plugin-store/tests/dialog-layout.mjs
+      - name: store-ui 弹框布局
+        run: node plugins/store-ui/tests/dialog-layout.mjs
 
       # 顶部通知是「刚发生」的状态行，最多 10 秒就消失，不能一直占着位置。
-      - name: plugin-store 通知自动消失
-        run: node plugins/plugin-store/tests/notice.mjs
+      - name: store-ui 通知自动消失
+        run: node plugins/store-ui/tests/notice.mjs
 
       # 操作列两个按钮宽度不同会左右错位；商店自己的确认升级用黄色区分。
-      - name: plugin-store 操作列对齐
-        run: node plugins/plugin-store/tests/action-layout.mjs
+      - name: store-ui 操作列对齐
+        run: node plugins/store-ui/tests/action-layout.mjs
 
       # 分类筛选是服务端过滤：控件只列目录报过的分类，请求带上当前选择。
-      - name: plugin-store 分类筛选
-        run: node plugins/plugin-store/tests/category-filter.mjs
+      - name: store-ui 分类筛选
+        run: node plugins/store-ui/tests/category-filter.mjs
 
       # 窄屏下每个插件是一张独立卡片（各自的圆角、描边、投影），列表外壳
       # 让出边框；桌面仍是面板里的五列表格。
-      - name: plugin-store 移动端卡片
-        run: node plugins/plugin-store/tests/mobile-cards.mjs
+      - name: store-ui 移动端卡片
+        run: node plugins/store-ui/tests/mobile-cards.mjs
 
       # 顶部只留一行 meta；刷新按钮跟列表控件在一起；在控制台窗口里不重复标题。
-      - name: plugin-store 顶部布局
-        run: node plugins/plugin-store/tests/header-layout.mjs
+      - name: store-ui 顶部布局
+        run: node plugins/store-ui/tests/header-layout.mjs
 
       # 页面是一列铺满窗口：列表占掉页头和工具栏剩下的高度，分页条贴在面板
       # 底边，包少的时候不再是「一张卡浮在大片空背景上」。
-      - name: plugin-store 列表铺满窗口
-        run: node plugins/plugin-store/tests/list-fills-window.mjs
+      - name: store-ui 列表铺满窗口
+        run: node plugins/store-ui/tests/list-fills-window.mjs
 
       # 已安装/未安装筛选在页面里过滤；全量读取后自行分页，不能让页码和
       # 「共 N 个」跟着当前页撒谎。
-      - name: plugin-store 安装状态筛选
-        run: node plugins/plugin-store/tests/installed-filter.mjs
+      - name: store-ui 安装状态筛选
+        run: node plugins/store-ui/tests/installed-filter.mjs
 
       # 插件页面对宿主 `/api/v1` 的写请求是 cookie 写，缺 `X-Svcd-Csrf: 1`
       # 就 403（表现为“已保存，但插件没重启”）。用打桩的 fetch 钉住 SDK 里
