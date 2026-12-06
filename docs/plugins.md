@@ -4,7 +4,7 @@
 >
 > 安装前先信任发布公钥：[docs/signing.pub](signing.pub)。
 
-最后更新：2026-12-05 · 共 34 个包
+最后更新：2026-12-06 · 共 39 个包
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
@@ -17,6 +17,11 @@
 | hysteria | 1.0.8 | armv7-unknown-linux-musleabihf | 19.1 MiB | [hysteria-1.0.8-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.14/hysteria-1.0.8-armv7-unknown-linux-musleabihf.spk) | 插件 |
 | hysteria | 1.0.8 | x86_64-unknown-linux-gnu | 20.0 MiB | [hysteria-1.0.8-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.14/hysteria-1.0.8-x86_64-unknown-linux-gnu.spk) | 插件 |
 | hysteria | 1.0.8 | x86_64-unknown-linux-musl | 20.0 MiB | [hysteria-1.0.8-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.14/hysteria-1.0.8-x86_64-unknown-linux-musl.spk) | 插件 |
+| mcp | 0.1.1 | aarch64-unknown-linux-musl | 1.5 MiB | [mcp-0.1.1-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-aarch64-unknown-linux-musl.spk) | 系统组件 |
+| mcp | 0.1.1 | armv7-unknown-linux-musleabihf | 1.3 MiB | [mcp-0.1.1-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-armv7-unknown-linux-musleabihf.spk) | 系统组件 |
+| mcp | 0.1.1 | x86_64-pc-windows-msvc | 1.5 MiB | [mcp-0.1.1-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-x86_64-pc-windows-msvc.spk) | 系统组件 |
+| mcp | 0.1.1 | x86_64-unknown-linux-gnu | 1.7 MiB | [mcp-0.1.1-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-x86_64-unknown-linux-gnu.spk) | 系统组件 |
+| mcp | 0.1.1 | x86_64-unknown-linux-musl | 1.9 MiB | [mcp-0.1.1-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/mcp-v0.1.1/mcp-0.1.1-x86_64-unknown-linux-musl.spk) | 系统组件 |
 | meow | 1.3.34 | aarch64-unknown-linux-musl | 12.3 MiB | [meow-1.3.34-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.14/meow-1.3.34-aarch64-unknown-linux-musl.spk) | 插件 |
 | meow | 1.3.34 | armv7-unknown-linux-musleabihf | 12.3 MiB | [meow-1.3.34-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.14/meow-1.3.34-armv7-unknown-linux-musleabihf.spk) | 插件 |
 | meow | 1.3.34 | x86_64-pc-windows-msvc | 15.4 MiB | [meow-1.3.34-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.14/meow-1.3.34-x86_64-pc-windows-msvc.spk) | 插件 |

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "mcp",
+  "generated_at": "2026-12-06T05:02:23Z",
+  "releases": [
+    {
+      "version": "0.1.1",
+      "released": "2026-12-06T05:02:06Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/v0.2.14...mcp-v0.1.1"
+    }
+  ]
+}
