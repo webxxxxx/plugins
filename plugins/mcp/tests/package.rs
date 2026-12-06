@@ -116,7 +116,7 @@ fn both_capability_schemas_are_closed_and_complete() {
         tools["outputSchema"]["required"],
         serde_json::json!(["tools"])
     );
-    assert_eq!(call["outputSchema"], serde_json::json!({}));
+    assert!(call["outputSchema"]["description"].is_string());
 }
 
 #[test]
@@ -137,6 +137,31 @@ fn the_config_schema_is_v2_and_bounds_the_ttl() {
     assert_eq!(schema["schema"], 2);
     assert_eq!(schema["format"], "json");
     let fields = schema["fields"].as_array().expect("fields");
+    let servers = fields
+        .iter()
+        .find(|field| field["key"] == "servers")
+        .expect("servers field");
+    assert_eq!(servers["type"], "array");
+    assert_eq!(servers["titleKey"], "name");
+    assert_eq!(servers["items"]["ref"], "McpServer");
+    let definition = &schema["definitions"]["McpServer"];
+    assert_eq!(definition["type"], "object");
+    let server_fields = definition["fields"].as_array().expect("server fields");
+    for key in [
+        "name",
+        "transport",
+        "url",
+        "headers",
+        "command",
+        "args",
+        "env",
+        "timeout_ms",
+    ] {
+        assert!(
+            server_fields.iter().any(|field| field["key"] == key),
+            "schema is missing {key}"
+        );
+    }
     let ttl = fields
         .iter()
         .find(|field| field["key"] == "cache_ttl_s")

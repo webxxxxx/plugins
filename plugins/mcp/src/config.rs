@@ -1,9 +1,17 @@
 //! The package config: MCP servers and the tool-list cache TTL.
 //!
-//! The shape is fixed by the ticket: a map of server names to either a
-//! Streamable HTTP endpoint or a stdio command. Everything here is pure
-//! parsing and validation so `--check-config`, the runtime and the tests use
-//! one implementation.
+//! The canonical shape is the ticket's array:
+//!
+//!   {"servers":[{"name":"gh","transport":"http","url":"..."}],"cache_ttl_s":300}
+//!
+//! The array exists because the host's config schema v2 has no dynamic-key map
+//! node, so a map cannot be rendered as a form. A legacy map keyed by server
+//! name is still read (hand-written configs exist), but the template and the
+//! form only ever write the array.
+//!
+//! headers and env are objects at rest. The config form models them as text
+//! fields containing a JSON object, so the parser accepts either the object or
+//! that JSON string.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -24,18 +32,11 @@ pub const MAX_CACHE_TTL_S: u64 = 86_400;
 /// The host and this repo reserve these ids for their own packages. A server
 /// label using one is refused at runtime: a config that looks like it names
 /// svcd itself must not be silently treated as an external server.
-pub const RESERVED_SERVER_IDS: &[&str] = &[
-    "svc",
-    "svcd",
-    "mcp",
-    "plugin",
-    "core",
-    "system",
-    "svcd-plugin",
-];
+pub const RESERVED_SERVER_IDS: &[&str] = &["svc", "svcd", "mcp"];
 
 const ALLOWED_ROOT_KEYS: &[&str] = &["servers", "cache_ttl_s"];
 const ALLOWED_SERVER_KEYS: &[&str] = &[
+    "name",
     "transport",
     "url",
     "headers",
@@ -95,10 +96,6 @@ impl Config {
         }
     }
 
-    pub fn server(&self, name: &str) -> Option<&ServerSpec> {
-        self.servers.get(name)
-    }
-
     pub fn summary(&self) -> String {
         if self.servers.is_empty() {
             return format!("0 servers; cache_ttl_s={}", self.cache_ttl_s);
@@ -154,7 +151,7 @@ impl ServerSpec {
 }
 
 /// Parse and shape-check a config document. The error names the JSON path so
-/// `--check-config` can hand the host one actionable line.
+/// --check-config can hand the host one actionable line.
 pub fn parse(text: &str) -> Result<Config, String> {
     let value: Value =
         serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}"))?;
@@ -187,14 +184,30 @@ pub fn parse(text: &str) -> Result<Config, String> {
     };
 
     let mut servers = BTreeMap::new();
-    if let Some(value) = root.get("servers") {
-        let entries = value
-            .as_object()
-            .ok_or_else(|| "servers must be a JSON object keyed by server name".to_string())?;
-        for (name, entry) in entries {
-            let spec = parse_server(name, entry)?;
-            servers.insert(name.clone(), spec);
+    match root.get("servers") {
+        None => {}
+        Some(Value::Array(entries)) => {
+            for (index, entry) in entries.iter().enumerate() {
+                let path = format!("servers[{index}]");
+                let spec = parse_array_entry(entry, &path)?;
+                if servers.insert(spec.name.clone(), spec.clone()).is_some() {
+                    return Err(format!(
+                        "{path}.name: duplicate server name {:?}; server names must be unique",
+                        spec.name
+                    ));
+                }
+            }
         }
+        // Legacy hand-written shape. The host routes read both, and a config
+        // edited before the array became canonical should not become invalid.
+        Some(Value::Object(entries)) => {
+            for (name, entry) in entries {
+                let path = format!("servers.{name}");
+                let spec = parse_server(name, entry, &path)?;
+                servers.insert(name.clone(), spec);
+            }
+        }
+        Some(_) => return Err("servers must be an array of objects with a name field".to_string()),
     }
     Ok(Config {
         servers,
@@ -202,11 +215,21 @@ pub fn parse(text: &str) -> Result<Config, String> {
     })
 }
 
-fn parse_server(name: &str, value: &Value) -> Result<ServerSpec, String> {
-    let path = format!("servers.{name}");
+fn parse_array_entry(value: &Value, path: &str) -> Result<ServerSpec, String> {
+    let entry = value
+        .as_object()
+        .ok_or_else(|| format!("{path}: server entry must be an object"))?;
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{path}.name: required for every server entry"))?;
+    parse_server(name, value, path)
+}
+
+fn parse_server(name: &str, value: &Value, path: &str) -> Result<ServerSpec, String> {
     if !valid_server_name(name) {
         return Err(format!(
-            "{path}: server name must match [a-z0-9][a-z0-9_-]{{0,63}}"
+            "{path}.name: server name must match [a-z0-9][a-z0-9_-]{{0,63}}"
         ));
     }
     let entry = value
@@ -327,14 +350,32 @@ fn parse_server(name: &str, value: &Value) -> Result<ServerSpec, String> {
     })
 }
 
+/// headers/env accept the object shape and the JSON-object string the config
+/// form writes for its text field.
 fn parse_string_map(value: Option<&Value>, path: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut map = BTreeMap::new();
     let Some(value) = value else {
-        return Ok(map);
+        return Ok(BTreeMap::new());
     };
+    let value = match value {
+        Value::Object(_) => value,
+        Value::String(text) => {
+            let parsed: Value = serde_json::from_str(text)
+                .map_err(|error| format!("{path}: not a JSON object string: {error}"))?;
+            if !parsed.is_object() {
+                return Err(format!("{path}: the JSON string must contain an object"));
+            }
+            return collect_string_map(&parsed, path);
+        }
+        _ => return Err(format!("{path} must be a JSON object of strings")),
+    };
+    collect_string_map(value, path)
+}
+
+fn collect_string_map(value: &Value, path: &str) -> Result<BTreeMap<String, String>, String> {
     let entries = value
         .as_object()
         .ok_or_else(|| format!("{path} must be a JSON object of strings"))?;
+    let mut map = BTreeMap::new();
     for (key, value) in entries {
         let text = value
             .as_str()
@@ -347,7 +388,7 @@ fn parse_string_map(value: Option<&Value>, path: &str) -> Result<BTreeMap<String
     Ok(map)
 }
 
-/// `[a-z0-9][a-z0-9_-]{0,63}`, the same shape as a plugin id.
+/// [a-z0-9][a-z0-9_-]{0,63}, the same shape as a plugin id.
 pub fn valid_server_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
@@ -395,32 +436,34 @@ mod tests {
     fn a_full_config_parses_both_transports() {
         let parsed = parse(
             r#"{
-              "servers": {
-                "gh": {
+              "servers": [
+                {
+                  "name": "gh",
                   "transport": "http",
                   "url": "https://example.com/mcp",
                   "headers": {"Authorization": "Bearer t"},
                   "timeout_ms": 1500
                 },
-                "local": {
+                {
+                  "name": "local",
                   "transport": "stdio",
                   "command": "/usr/local/bin/some-mcp-server",
                   "args": ["--stdio"],
                   "env": {"TOKEN": "x"}
                 }
-              },
+              ],
               "cache_ttl_s": 30
             }"#,
         )
         .expect("valid config");
         assert_eq!(parsed.cache_ttl_s, 30);
         assert_eq!(parsed.servers.len(), 2);
-        let gh = parsed.server("gh").expect("gh");
+        let gh = parsed.servers.get("gh").expect("gh");
         assert_eq!(gh.timeout_ms, 1500);
         assert!(
             matches!(&gh.transport, TransportSpec::Http { headers, .. } if headers["Authorization"] == "Bearer t")
         );
-        let local = parsed.server("local").expect("local");
+        let local = parsed.servers.get("local").expect("local");
         assert_eq!(local.timeout_ms, DEFAULT_TIMEOUT_MS);
         assert!(
             matches!(&local.transport, TransportSpec::Stdio { args, .. } if args == &["--stdio"])
@@ -428,49 +471,80 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_server_map_is_not_an_error() {
-        let parsed = config(serde_json::json!({})).expect("valid");
-        assert!(parsed.servers.is_empty());
-        assert_eq!(parsed.cache_ttl_s, DEFAULT_CACHE_TTL_S);
+    fn the_legacy_map_shape_still_reads() {
+        let parsed = config(serde_json::json!({
+            "gh": {"transport": "http", "url": "https://example.com/mcp"}
+        }))
+        .expect("legacy map");
+        assert!(parsed.servers.contains_key("gh"));
+    }
+
+    #[test]
+    fn an_empty_server_list_is_not_an_error() {
+        for servers in [serde_json::json!([]), serde_json::json!({})] {
+            let parsed = config(servers).expect("valid");
+            assert!(parsed.servers.is_empty());
+            assert_eq!(parsed.cache_ttl_s, DEFAULT_CACHE_TTL_S);
+        }
+    }
+
+    #[test]
+    fn a_server_name_is_required_and_unique_in_the_array() {
+        let error = config(serde_json::json!([
+            {"transport": "stdio", "command": "x"}
+        ]))
+        .expect_err("missing name");
+        assert!(error.contains("servers[0].name"), "{error}");
+
+        let error = config(serde_json::json!([
+            {"name": "gh", "transport": "stdio", "command": "x"},
+            {"name": "gh", "transport": "stdio", "command": "y"}
+        ]))
+        .expect_err("duplicate");
+        assert!(error.contains("duplicate server name"), "{error}");
     }
 
     #[test]
     fn an_http_server_needs_an_http_url() {
-        let error = config(serde_json::json!({
-            "gh": {"transport": "http", "url": "ftp://example.com/mcp"}
-        }))
+        let error = config(serde_json::json!([
+            {"name": "gh", "transport": "http", "url": "ftp://example.com/mcp"}
+        ]))
         .expect_err("ftp");
-        assert!(error.contains("servers.gh.url"), "{error}");
+        assert!(error.contains("servers[0].url"), "{error}");
 
-        let error =
-            config(serde_json::json!({"gh": {"transport": "http"}})).expect_err("missing url");
-        assert!(error.contains("servers.gh.url"), "{error}");
+        let error = config(serde_json::json!([
+            {"name": "gh", "transport": "http"}
+        ]))
+        .expect_err("missing url");
+        assert!(error.contains("servers[0].url"), "{error}");
     }
 
     #[test]
     fn a_stdio_server_needs_a_command() {
-        let error = config(serde_json::json!({
-            "local": {"transport": "stdio", "url": "https://example.com"}
-        }))
+        let error = config(serde_json::json!([
+            {"name": "local", "transport": "stdio", "url": "https://example.com"}
+        ]))
         .expect_err("url on stdio");
-        assert!(error.contains("servers.local.url"), "{error}");
-        let error = config(serde_json::json!({"local": {"transport": "stdio"}}))
-            .expect_err("missing command");
-        assert!(error.contains("servers.local.command"), "{error}");
+        assert!(error.contains("servers[0].url"), "{error}");
+        let error = config(serde_json::json!([
+            {"name": "local", "transport": "stdio"}
+        ]))
+        .expect_err("missing command");
+        assert!(error.contains("servers[0].command"), "{error}");
     }
 
     #[test]
     fn the_timeout_is_bounded() {
         for timeout in [0, MAX_TIMEOUT_MS + 1] {
-            let error = config(serde_json::json!({
-                "gh": {"transport": "http", "url": "http://example.com/mcp", "timeout_ms": timeout}
-            }))
+            let error = config(serde_json::json!([
+                {"name": "gh", "transport": "http", "url": "http://example.com/mcp", "timeout_ms": timeout}
+            ]))
             .expect_err("out of range");
             assert!(error.contains("timeout_ms"), "{error}");
         }
-        let error = config(serde_json::json!({
-            "gh": {"transport": "http", "url": "http://example.com/mcp", "timeout_ms": 1.5}
-        }))
+        let error = config(serde_json::json!([
+            {"name": "gh", "transport": "http", "url": "http://example.com/mcp", "timeout_ms": 1.5}
+        ]))
         .expect_err("float");
         assert!(error.contains("timeout_ms"), "{error}");
     }
@@ -478,8 +552,10 @@ mod tests {
     #[test]
     fn a_server_name_is_a_plugin_id_and_typos_are_rejected() {
         for name in ["", "Upper", "-lead", "with.dot", "with space"] {
-            let error = config(serde_json::json!({name: {"transport": "stdio", "command": "x"}}))
-                .expect_err(name);
+            let error = config(serde_json::json!([
+                {"name": name, "transport": "stdio", "command": "x"}
+            ]))
+            .expect_err(name);
             assert!(error.contains("server name"), "{name}: {error}");
         }
         assert!(valid_server_name("gh"));
@@ -488,24 +564,50 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_named_instead_of_ignored() {
-        let error = parse(r#"{"servers":{}, "cache_ttl": 3}"#).expect_err("typo");
+        let error = parse(r#"{"servers":[], "cache_ttl": 3}"#).expect_err("typo");
         assert!(error.contains("cache_ttl"), "{error}");
-        let error = config(serde_json::json!({
-            "gh": {"transport": "http", "url": "http://example.com", "header": {}}
-        }))
+        let error = config(serde_json::json!([
+            {"name": "gh", "transport": "http", "url": "http://example.com", "header": {}}
+        ]))
         .expect_err("typo");
-        assert!(error.contains("servers.gh.header"), "{error}");
+        assert!(error.contains("servers[0].header"), "{error}");
+    }
+
+    #[test]
+    fn the_form_string_for_headers_and_env_is_accepted() {
+        let parsed = config(serde_json::json!([
+            {
+                "name": "gh",
+                "transport": "http",
+                "url": "http://example.com/mcp",
+                "headers": "{\"Authorization\":\"Bearer t\"}"
+            },
+            {
+                "name": "local",
+                "transport": "stdio",
+                "command": "x",
+                "env": "{\"TOKEN\":\"v\"}"
+            }
+        ]))
+        .expect("form shape");
+        assert!(
+            matches!(&parsed.servers["gh"].transport, TransportSpec::Http { headers, .. } if headers["Authorization"] == "Bearer t")
+        );
+        assert!(
+            matches!(&parsed.servers["local"].transport, TransportSpec::Stdio { env, .. } if env["TOKEN"] == "v")
+        );
     }
 
     #[test]
     fn header_values_cannot_smuggle_newlines() {
-        let error = config(serde_json::json!({
-            "gh": {
+        let error = config(serde_json::json!([
+            {
+                "name": "gh",
                 "transport": "http",
                 "url": "http://example.com/mcp",
                 "headers": {"Authorization": "Bearer x\r\nX-Evil: 1"}
             }
-        }))
+        ]))
         .expect_err("crlf");
         assert!(error.contains("CR or LF"), "{error}");
     }
@@ -514,10 +616,11 @@ mod tests {
     fn the_fingerprint_changes_when_a_credential_does() {
         let base = |token: &str| {
             parse(&format!(
-                r#"{{"servers":{{"gh":{{"transport":"http","url":"https://example.com/mcp","headers":{{"Authorization":"{token}"}}}}}}}}"#
+                r#"{{"servers":[{{"name":"gh","transport":"http","url":"https://example.com/mcp","headers":{{"Authorization":"{token}"}}}}]}}"#
             ))
             .expect("valid")
-            .server("gh")
+            .servers
+            .get("gh")
             .expect("gh")
             .fingerprint()
         };

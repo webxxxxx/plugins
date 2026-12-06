@@ -2,7 +2,82 @@
   "schema": 2,
   "title": "MCP 出站客户端",
   "format": "json",
+  "definitions": {
+    "McpServer": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "name",
+          "label": "名字",
+          "type": "string",
+          "required": true,
+          "description": "调用时 mcp.tools / mcp.call 的 server 参数；[a-z0-9][a-z0-9_-]{0,63}，不能重复。"
+        },
+        {
+          "key": "transport",
+          "label": "传输",
+          "type": "enum",
+          "options": [
+            "http",
+            "stdio"
+          ],
+          "required": true
+        },
+        {
+          "key": "url",
+          "label": "URL",
+          "type": "string",
+          "description": "transport=http 时必填；只接受 http/https。"
+        },
+        {
+          "key": "headers",
+          "label": "请求头（JSON 对象）",
+          "type": "text",
+          "secret": true,
+          "description": "transport=http 时使用；填 JSON 对象字符串，例如 {\"Authorization\":\"Bearer …\"}。凭据只放在这里。"
+        },
+        {
+          "key": "command",
+          "label": "命令",
+          "type": "string",
+          "description": "transport=stdio 时必填。"
+        },
+        {
+          "key": "args",
+          "label": "参数",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "key": "env",
+          "label": "环境变量（JSON 对象）",
+          "type": "text",
+          "secret": true,
+          "description": "transport=stdio 时使用；填 JSON 对象字符串，例如 {\"TOKEN\":\"…\"}。"
+        },
+        {
+          "key": "timeout_ms",
+          "label": "超时（毫秒）",
+          "type": "integer",
+          "min": 1,
+          "max": 300000,
+          "default": 30000
+        }
+      ]
+    }
+  },
   "fields": [
+    {
+      "key": "servers",
+      "label": "MCP servers",
+      "type": "array",
+      "items": {
+        "ref": "McpServer"
+      },
+      "titleKey": "name"
+    },
     {
       "key": "cache_ttl_s",
       "label": "工具清单缓存（秒）",
@@ -10,7 +85,7 @@
       "min": 0,
       "max": 86400,
       "default": 300,
-      "description": "mcp.tools 的缓存时间，键是 server + 鉴权指纹；0 表示每次都重新拉取。servers 是嵌套 JSON，当前表单不展开，改服务器列表请用原文编辑。"
+      "description": "mcp.tools 的缓存时间，键是 server + 鉴权指纹；0 表示每次都重新拉取。"
     }
   ]
 }

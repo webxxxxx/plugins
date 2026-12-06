@@ -157,22 +157,6 @@ impl super::Transport for StdioTransport {
         self.wait_response(id, deadline)
     }
 
-    fn notify(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<(), TransportError> {
-        if self.closed {
-            return Err(TransportError::Io("transport is closed".to_string()));
-        }
-        let deadline = Instant::now() + timeout;
-        if !self.initialized {
-            self.handshake(deadline)?;
-        }
-        self.write_frame(&notification_frame(method, params))
-    }
-
     fn close(&mut self) {
         StdioTransport::close(self);
     }

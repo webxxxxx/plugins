@@ -178,20 +178,6 @@ impl super::Transport for HttpTransport {
         }
     }
 
-    fn notify(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<(), TransportError> {
-        let deadline = Instant::now() + timeout;
-        if !self.initialized {
-            self.handshake(deadline)?;
-        }
-        self.send(&notification_frame(method, params), None, deadline)
-            .map(|_| ())
-    }
-
     fn close(&mut self) {}
 }
 

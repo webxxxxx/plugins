@@ -25,41 +25,47 @@
 
 ```json
 {
-  "servers": {
-    "gh": {
+  "servers": [
+    {
+      "name": "gh",
       "transport": "http",
       "url": "https://example.com/mcp",
       "headers": { "Authorization": "Bearer …" },
       "timeout_ms": 30000
     },
-    "local": {
+    {
+      "name": "local",
       "transport": "stdio",
       "command": "/usr/local/bin/some-mcp-server",
       "args": ["--stdio"],
       "env": {}
     }
-  },
+  ],
   "cache_ttl_s": 300
 }
 ```
 
+`servers` 是数组：宿主的 config schema v2 没有动态键对象，map 出不了表单。
+旧的 map 形状（键就是名字）仍可读，但模板与表单只写数组。
+
 | 键 | 规则 |
 | --- | --- |
-| `servers` | 对象，键是 server 名；名字必须匹配 `[a-z0-9][a-z0-9_-]{0,63}`。空对象合法；调用时报告可操作的错误。 |
+| `servers` | 数组；每项带 `name`，必须匹配 `[a-z0-9][a-z0-9_-]{0,63}` 且不重复。空数组合法；调用时报告可操作的错误。 |
 | `transport` | `"http"` 或 `"stdio"`，必填。 |
 | `url` | 仅 `http`：必填，只接受 http/https。 |
-| `headers` | 仅 `http`：字符串对象，随每个请求发送；凭据放这里。保留头（`Content-Type`、`Accept`、`Mcp-Session-Id`、`MCP-Protocol-Version`）不能覆盖。 |
+| `headers` | 仅 `http`：字符串对象，随每个请求发送；凭据放这里。表单里把它存成 JSON 对象字符串，解析器两种形状都收。保留头（`Content-Type`、`Accept`、`Mcp-Session-Id`、`MCP-Protocol-Version`）不能覆盖。 |
 | `command` | 仅 `stdio`：必填，子进程可执行文件路径或 PATH 里的名字。 |
 | `args` | 仅 `stdio`：字符串数组。 |
-| `env` | 仅 `stdio`：字符串对象，追加/覆盖到子进程环境；凭据放这里。 |
+| `env` | 仅 `stdio`：字符串对象，追加/覆盖到子进程环境；凭据放这里。表单同样按 JSON 对象字符串处理。 |
 | `timeout_ms` | 单次请求超时，1..=300000，缺省 30000。`mcp.call` 的 `timeout_ms` 参数可单次覆盖。 |
 | `cache_ttl_s` | 工具清单缓存秒数，0..=86400，缺省 300；0 表示不缓存。 |
 
 未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，不联网；
 保存期的回环校验由宿主 #615 负责，运行期由本包兜底（见下）。
 
-配置表单（schema v2）目前只展开 `cache_ttl_s`：server 列表是动态键的嵌套对象，v2 表单表达不了。
-改 server 列表请用「原文编辑」；编辑器入口见 plugin-manager#616。
+配置表单（schema v2）展开 `servers` 数组和 `cache_ttl_s`；`headers` / `env` 用 text 字段编辑，
+内容是 JSON 对象字符串（界面会遮挡）。运行期也接受手写的对象形状，但表单读取只认字符串，
+所以对象形状的条目请用原文编辑器。编辑器入口见 plugin-manager#616。
 
 ## 能力
 
@@ -95,13 +101,12 @@
 
 MCP server 不能是 svcd 自己。运行期检查：
 
-- 注入的自监听地址：环境变量 `SVCD_MCP_SELF_BIND`（#615 定的名字；未设置时退回 `SVCD_BIND`）。
-  支持 `host:port`、URL、逗号/空白分隔的多个地址。
-- 若目标 URL 的 host/port 命中该地址，且路径是 `/api/v1`、`/plugin-ui` 或 `/mcp` 前缀，
-  拒绝并点名 server 与目标。端口相同但路径是别的面不算回环；外部 server 恰好暴露同名
-  `flow.*` 工具不算回环。
-- server 名命中保留 id（`svc`、`svcd`、`mcp`、`plugin`、`core`、`system`、`svcd-plugin`）
-  时拒绝。
+- 注入的自监听地址：环境变量 `SVCD_SELF_BIND`（#615 定的名字），`host:port`；也接受 URL 或
+  逗号/空白分隔的多个地址。
+- 若目标 URL 的 host/port 命中该地址，且路径是 `/api/v1` 或 `/plugin-ui` 前缀，拒绝并点名
+  server 与目标。端口相同但路径是别的面不算回环；外部 server 恰好暴露同名 `flow.*` 工具
+  不算回环。
+- server 名命中保留 id（`svc`、`svcd`、`mcp`）时拒绝。
 - 没有注入地址时无法知道宿主端口，运行期不凭空猜；保存期校验（#615）仍是第一道闸。
 
 ## 凭据
@@ -118,7 +123,7 @@ MCP server 不能是 svcd 自己。运行期检查：
 | server 未配置 | server 名 + 已配置列表 + 去 `servers` 加一条 |
 | server 名是保留 id | 名字 + 改名 |
 | 回环 | server + 目标 URL + “不能是 svcd 自己” |
-| 鉴权失败（401/403） | server + 状态码 + `servers.<name>.headers` |
+| 鉴权失败（401/403） | server + 状态码 + 该 server 项的 `headers` |
 | 超时 | server + tool（如适用）+ 毫秒数 + 调大 `timeout_ms` |
 | 未知工具 | server + tool + `mcp.tools` 提示 |
 | 外部工具 isError | server + tool + 外部文本 |
@@ -161,7 +166,10 @@ macOS 是两份按架构分的包，**不是 universal2**：插件工程的 `.pl
   把投影值序列化回文本，宿主按同一条规则解析，得到与外部结果一致的能力值。
 - **core 包的已知代价**：宿主对包能力统一投影成 `effect: Write`、非幂等（清单不能声明 effect），
   所以 `mcp.tools` 也是 Write，flow 不会对它做 step 缓存。这是包形态的取舍，不在本包修宿主。
-- **配置表单只覆盖 `cache_ttl_s`**：v2 表单没有动态 map 键；server 列表用原文编辑，等 #616 编辑器。
+- **servers 是数组**：v2 表单没有动态 map 键，所以列表用数组、每项带 `name`；旧的 map
+  形状只为兼容手写文件保留。
+- **headers/env 在表单里是 JSON 文本**：v2 没有动态键对象，凭据字段用 text + 遮挡表示；
+  解析器同时接受原生对象。
 
 ## 开发
 

@@ -42,10 +42,12 @@ fn main() -> Exit {
 /// candidate is a failure: falling back to the live file would let a missing
 /// file pass.
 fn check_config() -> Exit {
-    let Some(path) = config_target() else {
-        eprintln!(
-            "mcp: no config to check: SVCD_CONFIG is unset and the install directory was not found"
-        );
+    let Some(path) = std::env::var("SVCD_CONFIG")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+    else {
+        eprintln!("mcp: no config to check: SVCD_CONFIG is unset");
         std::process::exit(1);
     };
     let result: Result<Config, String> = std::fs::read_to_string(&path)
@@ -58,20 +60,6 @@ fn check_config() -> Exit {
             std::process::exit(1);
         }
     }
-}
-
-fn config_target() -> Option<PathBuf> {
-    if let Ok(value) = std::env::var("SVCD_CONFIG") {
-        if !value.is_empty() {
-            return Some(PathBuf::from(value));
-        }
-    }
-    if let Ok(value) = std::env::var("SVCD_PLUGIN_DIR") {
-        if !value.is_empty() {
-            return Some(PathBuf::from(value).join("config"));
-        }
-    }
-    install_root().map(|root| root.join("config"))
 }
 
 /// The installed plugin directory from the running payload's path.

@@ -65,10 +65,6 @@ pub enum McpError {
 }
 
 impl McpError {
-    pub fn config(detail: impl Into<String>) -> Self {
-        McpError::Config(detail.into())
-    }
-
     pub fn protocol(server: &str, detail: impl Into<String>) -> Self {
         McpError::Protocol {
             server: server.to_string(),
@@ -132,16 +128,16 @@ impl fmt::Display for McpError {
                 detail,
             } => write!(
                 f,
-                "MCP server \"{server}\" rejected the credentials (HTTP {status}: {detail}); check servers.{server}.headers in the mcp config"
+                "MCP server \"{server}\" rejected the credentials (HTTP {status}: {detail}); check the \"{server}\" entry's headers in the mcp config"
             ),
             McpError::Timeout { server, tool, ms } => match tool {
                 Some(tool) => write!(
                     f,
-                    "MCP server \"{server}\" timed out after {ms} ms calling tool \"{tool}\"; check the network or raise servers.{server}.timeout_ms"
+                    "MCP server \"{server}\" timed out after {ms} ms calling tool \"{tool}\"; check the network or raise the \"{server}\" entry's timeout_ms"
                 ),
                 None => write!(
                     f,
-                    "MCP server \"{server}\" timed out after {ms} ms; check the network or raise servers.{server}.timeout_ms"
+                    "MCP server \"{server}\" timed out after {ms} ms; check the network or raise the \"{server}\" entry's timeout_ms"
                 ),
             },
             McpError::Protocol { server, detail } => write!(
@@ -203,7 +199,7 @@ mod tests {
         .to_string();
         assert!(text.contains("\"gh\""));
         assert!(text.contains("401"));
-        assert!(text.contains("servers.gh.headers"));
+        assert!(text.contains("headers"));
     }
 
     #[test]

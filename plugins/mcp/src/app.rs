@@ -88,10 +88,13 @@ impl App {
     }
 
     fn server<'a>(&self, config: &'a Config, name: &str) -> Result<&'a ServerSpec, McpError> {
-        config.server(name).ok_or_else(|| McpError::UnknownServer {
-            server: name.to_string(),
-            configured: config.servers.keys().cloned().collect(),
-        })
+        config
+            .servers
+            .get(name)
+            .ok_or_else(|| McpError::UnknownServer {
+                server: name.to_string(),
+                configured: config.servers.keys().cloned().collect(),
+            })
     }
 
     fn ensure_session(&mut self, spec: &ServerSpec) -> Result<(), McpError> {
@@ -148,7 +151,7 @@ impl App {
             {
                 Ok(result) => result,
                 Err(error) => {
-                    self.note_transport_error(&spec.name, &error);
+                    self.recycle_session_after_error(&spec.name, &error);
                     return Err(map_transport_error(
                         &spec.name,
                         &error,
@@ -176,7 +179,7 @@ impl App {
         })
     }
 
-    fn note_transport_error(&mut self, server: &str, error: &TransportError) {
+    fn recycle_session_after_error(&mut self, server: &str, error: &TransportError) {
         // A reply-level error leaves a healthy session alone; transport and
         // protocol failures may have killed it, so the next call reconnects.
         if !matches!(error, TransportError::Rpc { .. }) {
@@ -247,7 +250,7 @@ impl App {
         ) {
             Ok(result) => result,
             Err(error) => {
-                self.note_transport_error(&spec.name, &error);
+                self.recycle_session_after_error(&spec.name, &error);
                 return Err(classify_tool_error(
                     map_transport_error(&spec.name, &error, Some(&tool), timeout_ms),
                     &server,
@@ -457,6 +460,43 @@ mod tests {
         .expect("tools");
         assert_eq!(value.0[0]["name"], "search");
         assert!(value.1.is_none());
+    }
+
+    struct EndlessPages;
+
+    impl Transport for EndlessPages {
+        fn request(
+            &mut self,
+            _method: &str,
+            _params: Value,
+            _timeout: Duration,
+        ) -> Result<Value, TransportError> {
+            Ok(json!({"tools": [], "nextCursor": "again"}))
+        }
+
+        fn close(&mut self) {}
+    }
+
+    #[test]
+    fn a_server_that_never_stops_paginating_is_a_bounded_failure() {
+        let spec = crate::config::parse(
+            r#"{"servers":[{"name":"gh","transport":"http","url":"https://example.com/mcp"}]}"#,
+        )
+        .expect("config")
+        .servers
+        .get("gh")
+        .cloned()
+        .expect("gh");
+        let mut app = App::new(None, None, SelfBind::empty());
+        app.sessions.insert(
+            "gh".to_string(),
+            Session {
+                fingerprint: spec.fingerprint(),
+                transport: Box::new(EndlessPages),
+            },
+        );
+        let error = app.fetch_tools(&spec).expect_err("pagination limit");
+        assert!(matches!(error, McpError::TooLarge { .. }), "{error}");
     }
 
     fn write_config(text: &str) -> PathBuf {

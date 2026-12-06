@@ -11,13 +11,14 @@ use svcd_plugin::{Plugin, ToolOutcome};
 fn config_with_stdio(dir: &std::path::Path) -> PathBuf {
     let path = dir.join("config.json");
     let document = json!({
-        "servers": {
-            "local": {
+        "servers": [
+            {
+                "name": "local",
                 "transport": "stdio",
                 "command": env!("CARGO_BIN_EXE_mcp-stub-stdio"),
                 "timeout_ms": 2000
             }
-        }
+        ]
     });
     std::fs::write(&path, serde_json::to_string(&document).expect("config")).expect("write");
     path

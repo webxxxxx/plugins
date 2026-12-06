@@ -107,7 +107,9 @@
         ],
         "additionalProperties": false
       },
-      "outputSchema": {}
+      "outputSchema": {
+        "description": "解包后的能力值：structuredContent 优先；单个 text 能解析成 JSON 就给值，否则字符串；多块给 {content:[…]}；空结果 null。超过 1 MiB 时返回 $blob。"
+      }
     }
   ]
 }

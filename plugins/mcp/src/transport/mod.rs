@@ -63,14 +63,6 @@ pub trait Transport: Send {
         timeout: Duration,
     ) -> Result<Value, TransportError>;
 
-    /// Send a notification (no id, no reply expected).
-    fn notify(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<(), TransportError>;
-
     /// Stop the session and release the child process, if any.
     fn close(&mut self);
 }

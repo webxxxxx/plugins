@@ -131,6 +131,10 @@ EOF
         # 四个基地址都有默认值：不填也能用，所以「好配置」就是模板原样。
         cp "$REPO/plugins/plugin-store/package/config/config.json" "$_path"
         ;;
+    mcp)
+        # 空 servers 合法；这份模板就是一份可用的好配置。
+        cp "$REPO/plugins/mcp/package/config/config.json" "$_path"
+        ;;
     sshd)
         cp "$REPO/plugins/sshd/package/config/config" "$_path"
         ;;
@@ -163,6 +167,9 @@ bad_fixture() { # $1=插件 → 打印路径
     plugin-store)
         # 基地址必须是 http(s)：这不是「退回默认」，而是拼不出 URL 的错。
         printf '{"qiniu_base": "ftp://example.com"}\n' >"$_path"
+        ;;
+    mcp)
+        printf '{"servers":[{"name":"gh","transport":"http","url":"ftp://example.com/mcp"}]}\n' >"$_path"
         ;;
     sshd)
         printf 'port = 70000\n' >"$_path"
@@ -322,6 +329,9 @@ check_plugin ddns "$ddns_bin" --check-config
 store_bin=$(cargo_bin plugins/plugin-store plugin-store)
 check_plugin plugin-store "$store_bin" --check-config
 
+mcp_bin=$(cargo_bin plugins/mcp mcp)
+check_plugin mcp "$mcp_bin" --check-config
+
 if certgen=$(go_bin plugins/hysteria/certgen hysteria-certgen); then
     check_plugin hysteria "$certgen" check
 else
@@ -360,6 +370,8 @@ template_passes meow "$meow_cfg" \
     "$REPO/plugins/meow/package/payload/config.yaml" check
 template_passes plugin-store "$store_bin" \
     "$REPO/plugins/plugin-store/package/config/config.json" --check-config
+template_passes mcp "$mcp_bin" \
+    "$REPO/plugins/mcp/package/config/config.json" --check-config
 template_refused ddns "$ddns_bin" \
     "$REPO/plugins/ddns/package/config/ddns.toml" --check-config
 template_refused sshfs "$REPO/plugins/sshfs/package/payload/bin/sshfs.sh" \

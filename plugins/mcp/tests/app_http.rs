@@ -106,13 +106,13 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn config_file(dir: &std::path::Path, url: &str, headers: Option<(&str, &str)>) -> PathBuf {
     let path = dir.join("config.json");
-    let mut spec = json!({"transport": "http", "url": url});
+    let mut spec = json!({"name": "gh", "transport": "http", "url": url});
     if let Some((name, value)) = headers {
         let mut map = serde_json::Map::new();
         map.insert(name.to_string(), json!(value));
         spec["headers"] = Value::Object(map);
     }
-    let document = json!({"servers": {"gh": spec}});
+    let document = json!({"servers": [spec]});
     std::fs::write(
         &path,
         serde_json::to_string_pretty(&document).expect("config"),
@@ -279,7 +279,7 @@ fn a_401_is_reported_with_the_header_to_check() {
     let mut app = app_for(&server, &dir);
     let failed = error(app.call("tools", &json!({"server": "gh"})));
     assert!(failed.contains("401"), "{failed}");
-    assert!(failed.contains("servers.gh.headers"), "{failed}");
+    assert!(failed.contains("headers"), "{failed}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

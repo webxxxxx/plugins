@@ -3,9 +3,8 @@
 //! save-time check in plugin-manager#615.
 //!
 //! The host injects its listening address at spawn time. The ticket leaves the
-//! exact variable name to #615; this package reads SVCD_MCP_SELF_BIND first
-//! and falls back to the host's SVCD_BIND when present. SelfBind::parse
-//! accepts a bare host:port, a URL, or a comma/space separated list.
+//! env is SVCD_SELF_BIND, as #615 reserves it. SelfBind::parse accepts a bare
+//! host:port, a URL, or a comma/space separated list.
 
 use url::Url;
 
@@ -31,14 +30,10 @@ impl SelfBind {
     }
 
     pub fn from_env() -> Self {
-        for key in ["SVCD_MCP_SELF_BIND", "SVCD_BIND"] {
-            if let Ok(value) = std::env::var(key) {
-                if !value.trim().is_empty() {
-                    return SelfBind::parse(&value);
-                }
-            }
+        match std::env::var("SVCD_SELF_BIND") {
+            Ok(value) if !value.trim().is_empty() => SelfBind::parse(&value),
+            _ => SelfBind::empty(),
         }
-        SelfBind::empty()
     }
 
     pub fn parse(raw: &str) -> Self {
@@ -120,8 +115,6 @@ fn is_loopback(host: &str) -> bool {
 /// Refuse a server whose name is reserved or whose URL hits the host itself.
 ///
 /// The path rule is the ticket's: /api/v1 and /plugin-ui are svcd's own faces.
-/// /mcp is included as well: calling the host's MCP face from the host's MCP
-/// client is the same loop by another name.
 pub fn check_server(server: &ServerSpec, self_bind: &SelfBind) -> Result<(), McpError> {
     if crate::config::RESERVED_SERVER_IDS.contains(&server.name.as_str()) {
         return Err(McpError::ReservedServer(server.name.clone()));
@@ -139,7 +132,7 @@ pub fn check_server(server: &ServerSpec, self_bind: &SelfBind) -> Result<(), Mcp
 }
 
 fn is_self_path(path: &str) -> bool {
-    ["/api/v1", "/plugin-ui", "/mcp"]
+    ["/api/v1", "/plugin-ui"]
         .iter()
         .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
 }
@@ -151,10 +144,11 @@ mod tests {
 
     fn server(url: &str) -> ServerSpec {
         parse(&format!(
-            r#"{{"servers":{{"gh":{{"transport":"http","url":"{url}"}}}}}}"#
+            r#"{{"servers":[{{"name":"gh","transport":"http","url":"{url}"}}]}}"#
         ))
         .expect("valid config")
-        .server("gh")
+        .servers
+        .get("gh")
         .expect("gh")
         .clone()
     }
@@ -165,7 +159,7 @@ mod tests {
         for url in [
             "http://127.0.0.1:8787/api/v1/plugins",
             "http://localhost:8787/plugin-ui/x",
-            "http://[::1]:8787/mcp",
+            "http://[::1]:8787/api/v1/status",
         ] {
             assert!(bind.matches(&Url::parse(url).expect("url")), "{url}");
         }
@@ -211,6 +205,9 @@ mod tests {
         spec.name = "svc".to_string();
         let error = check_server(&spec, &SelfBind::empty()).expect_err("reserved");
         assert!(matches!(error, McpError::ReservedServer(name) if name == "svc"));
+
+        spec.name = "plugin".to_string();
+        check_server(&spec, &SelfBind::empty()).expect("plugin is not reserved");
     }
 
     #[test]
@@ -218,7 +215,7 @@ mod tests {
         assert!(is_self_path("/api/v1"));
         assert!(is_self_path("/api/v1/plugins"));
         assert!(is_self_path("/plugin-ui/x"));
-        assert!(is_self_path("/mcp"));
+        assert!(!is_self_path("/mcp"));
         assert!(!is_self_path("/api/v10"));
         assert!(!is_self_path("/plugins"));
     }
