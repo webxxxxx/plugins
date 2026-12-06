@@ -31,7 +31,7 @@
   "capabilities": [
     {
       "name": "search",
-      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存）；kind=core 是宿主托管的 core 包目录",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存）；kind=core 是宿主托管的 core 包目录；cache=false 时先同步远程目录再回答",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -84,6 +84,11 @@
           "refresh": {
             "type": "boolean",
             "default": false
+          },
+          "cache": {
+            "type": "boolean",
+            "default": true,
+            "description": "false 时先同步远程目录再回答（kind=plugin/core）；默认 true 直接读缓存"
           }
         },
         "required": [

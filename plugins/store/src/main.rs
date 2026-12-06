@@ -24,6 +24,11 @@ use svcd_plugin::{log_error, log_info, log_warn, Cancel, Context, Exit, Plugin, 
 
 const PAGE_SIZE: usize = catalog::PAGE_SIZE;
 const REFRESH_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long a `cache: false` search waits for the catalog fetch before it
+/// answers from the cache with a note. A slow mirror must not hold the call:
+/// the fetch keeps running in its thread and the next search sees its result.
+const SEARCH_SYNC_WAIT: Duration = Duration::from_secs(8);
+const SEARCH_SYNC_POLL: Duration = Duration::from_millis(100);
 /// Where the generated catalog is fetched from, in order.
 ///
 /// GitHub raw first: it serves the branch as it is, with no quota. Then two
@@ -413,6 +418,18 @@ impl Store {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty() && value.len() <= 32);
+        // `cache: false` is "sync the remote catalog, then answer": the caller
+        // wants this response built from the newest listing, not the cached
+        // copy. Everything else keeps reading the cache.
+        let cache = match cache_requested(arguments) {
+            Ok(cache) => cache,
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let sync_note = if cache {
+            None
+        } else {
+            self.sync_before_search()
+        };
 
         let state = match self.state.lock() {
             Ok(state) => state,
@@ -483,10 +500,60 @@ impl Store {
             "fetched_at": state.fetched_at,
             "stale": stale,
             "refreshing": state.refreshing,
-            "error": state.last_error.clone(),
+            "error": sync_note.or_else(|| state.last_error.clone()),
             "job": state.job.as_ref().map(job_json),
         });
         ToolOutcome::text(body.to_string())
+    }
+
+    /// Sync the remote catalog before a `cache: false` search.
+    ///
+    /// A background refresh may already be in flight (startup, the TTL
+    /// refresher, or another caller); waiting for that one keeps a single fetch
+    /// per burst. The wait is bounded, and a timeout is reported in the
+    /// response's `error` so the caller knows it got the cached copy.
+    fn sync_before_search(&self) -> Option<String> {
+        let started = match self.state.lock() {
+            Ok(mut state) => {
+                if state.refreshing {
+                    false
+                } else {
+                    state.refreshing = true;
+                    true
+                }
+            }
+            Err(_) => return Some("状态锁不可用".to_string()),
+        };
+        if started {
+            let state = Arc::clone(&self.state);
+            let data_dir = self.data_dir.clone();
+            let settings = self.settings.clone();
+            // The fetch outlives a caller that gives up waiting, so it runs in
+            // its own thread like the manual refresh; the state flag is the
+            // hand-off in both directions.
+            if let Err(error) = thread::Builder::new()
+                .name("search-sync".into())
+                .spawn(move || {
+                    if let Err(error) = do_refresh(&state, &data_dir, &settings) {
+                        log_warn!("搜索触发的刷新失败: {error}");
+                    }
+                })
+            {
+                if let Ok(mut guard) = self.state.lock() {
+                    guard.refreshing = false;
+                }
+                return Some(format!("启动刷新线程失败: {error}"));
+            }
+        }
+        let idle = wait_until_idle(
+            || match self.state.lock() {
+                Ok(state) => !state.refreshing,
+                Err(_) => true,
+            },
+            SEARCH_SYNC_WAIT,
+            SEARCH_SYNC_POLL,
+        );
+        (!idle).then(|| "同步远程目录超时，先用缓存里的版本".to_string())
     }
 
     /// Fetch the long description for one catalog variant.
@@ -1558,6 +1625,31 @@ fn spawn_refresher(
         });
 }
 
+/// `true` when `idle` reports true before `budget` runs out, `false` when the
+/// deadline wins. The tests drive it with a counter instead of real time.
+fn wait_until_idle<F: FnMut() -> bool>(mut idle: F, budget: Duration, step: Duration) -> bool {
+    let deadline = Instant::now() + budget;
+    loop {
+        if idle() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(step);
+    }
+}
+
+/// Read `search`'s `cache` switch. Absent means "read the cache", the cheap
+/// default; only an explicit `false` asks for the remote sync.
+fn cache_requested(arguments: &Value) -> Result<bool, String> {
+    match arguments.get("cache") {
+        None => Ok(true),
+        Some(Value::Bool(cache)) => Ok(*cache),
+        Some(_) => Err("cache 必须是布尔".to_string()),
+    }
+}
+
 fn refresh_once(
     state: &Arc<Mutex<State>>,
     data_dir: &Path,
@@ -1855,6 +1947,57 @@ mod tests {
             declared, implemented,
             "manifest and code disagree on capabilities"
         );
+    }
+
+    #[test]
+    fn the_search_schema_declares_the_cache_switch() {
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/package/manifest.json"
+            ))
+            .expect("read the manifest"),
+        )
+        .expect("manifest json");
+        let search = manifest["capabilities"]
+            .as_array()
+            .expect("capabilities")
+            .iter()
+            .find(|capability| capability["name"] == "search")
+            .expect("search capability");
+        let cache = &search["inputSchema"]["properties"]["cache"];
+        assert_eq!(cache["type"], json!("boolean"));
+        assert_eq!(cache["default"], json!(true));
+    }
+
+    #[test]
+    fn cache_is_true_unless_the_caller_asks_for_a_sync() {
+        assert_eq!(cache_requested(&json!({})), Ok(true));
+        assert_eq!(cache_requested(&json!({"cache": true})), Ok(true));
+        assert_eq!(cache_requested(&json!({"cache": false})), Ok(false));
+        assert_eq!(
+            cache_requested(&json!({"cache": "no"})),
+            Err("cache 必须是布尔".to_string())
+        );
+    }
+
+    #[test]
+    fn the_sync_wait_stops_at_the_budget() {
+        assert!(!wait_until_idle(
+            || false,
+            Duration::from_secs(5),
+            Duration::ZERO
+        ));
+        let mut calls = 0;
+        assert!(wait_until_idle(
+            || {
+                calls += 1;
+                calls > 2
+            },
+            Duration::from_secs(5),
+            Duration::ZERO
+        ));
+        assert_eq!(calls, 3);
     }
 
     #[test]
