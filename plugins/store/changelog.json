@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "store",
-  "generated_at": "2026-12-07T14:00:53Z",
+  "generated_at": "2026-12-07T14:02:18Z",
   "releases": [
+    {
+      "version": "0.2.3",
+      "released": "2026-12-07T14:00:57Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/store-ui-v0.1.3...store-v0.2.3"
+    },
     {
       "version": "0.2.2",
       "released": "2026-12-06T11:38:24Z",
