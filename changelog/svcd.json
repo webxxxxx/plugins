@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-11T14:15:42Z",
+  "generated_at": "2026-12-11T15:17:39Z",
   "releases": [
+    {
+      "version": "0.1.94",
+      "released": "2026-12-11T15:17:03Z",
+      "notes": "- feat(console): 运行详情与运行图显示节点耗时\n- merge #918: 运行详情与运行图显示节点耗时\n- fix(daemon): core tool-only 包可调用且首装不再尝试 start (#919)\n- merge #919: core 工具型包可调用，首装不再尝试 start"
+    },
     {
       "version": "0.1.93",
       "released": "2026-12-11T14:14:20Z",
@@ -97,11 +102,6 @@
       "version": "0.1.64",
       "released": "2026-12-01T13:58:36Z",
       "notes": "- docs(readme): 控制台截图换成新版界面\n- feat(console): 下拉框自绘箭头、关窗动作去序号、未设置占位对齐 (#445)\n- merge #445: 下拉框三处打磨"
-    },
-    {
-      "version": "0.1.63",
-      "released": "2026-12-01T13:33:24Z",
-      "notes": "- docs(mcp): list the 23 svcd.* management tools with method, tier and arguments (#442)\n- fix(console): 插件根编辑区改成图标行卡，详情弹层只留一个滚动区 (#443, #444)\n- feat(console): 可安装详情按商店详情布局，图标头 + 胶囊信息 (#444)"
     }
   ]
 }
