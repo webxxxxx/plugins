@@ -340,6 +340,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake clang libssl-dev pkg-config make perl curl xz-utils \
             bzip2 meson ninja-build
+      - name: Install the aarch64 glibc cross compiler
+        if: matrix.platform == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         shell: bash

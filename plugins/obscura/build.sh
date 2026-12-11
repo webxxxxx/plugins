@@ -92,13 +92,15 @@ rm -rf "$EXTRACT"
 mkdir -p "$EXTRACT"
 case "$KIND" in
     tar)
-        tar xzf "$CACHE" -C "$EXTRACT" obscura
+        # Git Bash 的 tar 会把 `D:/...` 当成远程主机；先进入缓存目录，
+        # 只把相对文件名交给 tar，Windows 和 Unix 都能认。
+        ( cd "$CACHE_DIR" && tar xzf "$ASSET" -C "$EXTRACT" obscura )
         ;;
     zip)
         if command -v unzip >/dev/null 2>&1; then
             unzip -oq "$CACHE" -d "$EXTRACT" obscura.exe vcruntime140.dll vcruntime140_1.dll
         else
-            tar -xf "$CACHE" -C "$EXTRACT"
+            ( cd "$CACHE_DIR" && tar -xf "$ASSET" -C "$EXTRACT" )
         fi
         ;;
 esac
@@ -160,6 +162,8 @@ if [ "$PLATFORM" = aarch64-unknown-linux-gnu ] && [ "$(uname -m)" != aarch64 ]; 
     command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 ||
         die "交叉编译 aarch64-unknown-linux-gnu 需要 aarch64-linux-gnu-gcc（Debian/Ubuntu: gcc-aarch64-linux-gnu）"
     export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+    export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+    export RANLIB_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ranlib
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 fi
 
