@@ -1,0 +1,302 @@
+{
+  "schema": 1,
+  "id": "obscura",
+  "name": "Obscura 离线镜像",
+  "version": "0.1.0",
+  "desc": "输入网址与层数，用 Obscura 渲染动态页面并离线保存；链接改写为相对路径，页面可直接下载离线网站和截图",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/obscura",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/obscura/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.1.92",
+  "icons": {
+    "svg": "payload/icons/obscura.svg"
+  },
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/obscura",
+    "ready": "notify"
+  },
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/obscura",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "crawl_start",
+      "desc": "启动一次离线镜像：url 是起始页面，depth 是含起始页的层数（1 只抓当前页）；立即返回任务状态，抓取在后台进行",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "http 或 https 起始网址"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "含起始页的爬取层数"
+          }
+        },
+        "required": [
+          "url",
+          "depth"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "crawl_status",
+      "desc": "查询任务进度；不传 job_id 时返回当前任务，没有任务时返回 idle 与当前配置",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "crawl_cancel",
+      "desc": "取消正在运行的任务；已保存的页面会保留，并完成链接相对化",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "crawl_files",
+      "desc": "给定网址与层数，抓取完成后返回输出目录内全部文件的绝对路径；等待超过 sync_wait_secs 时返回当前已保存文件并置 complete=false，之后可重复调用复用同一任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "http 或 https 起始网址"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "含起始页的爬取层数"
+          },
+          "refresh": {
+            "type": "boolean",
+            "default": false,
+            "description": "true 时忽略已完成任务，重新抓取一次"
+          }
+        },
+        "required": [
+          "url",
+          "depth"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "output_dir": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "page_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "final_url": {
+            "type": "string",
+            "description": "解析重定向后的实际起始 URL"
+          }
+        }
+      }
+    },
+    {
+      "name": "screenshot",
+      "desc": "对指定 URL 渲染并截图：mode=viewport 只留第一屏，full 保留整页，scroll 按 height 逐屏切、最多 max_screens 张；默认加载包内中文字体，PNG 保存到保存位置下的 screenshots/，返回绝对路径",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "http 或 https 网址"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "viewport",
+              "full",
+              "scroll"
+            ],
+            "default": "viewport",
+            "description": "viewport 第一屏 / full 整页 / scroll 逐屏滚动"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 320,
+            "maximum": 3840,
+            "default": 1920,
+            "description": "视口与输出宽度；页面会按此宽度重新排版"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 4320,
+            "default": 1080,
+            "description": "单屏高度；scroll 模式按它切分"
+          },
+          "max_screens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 3,
+            "description": "scroll 模式最多切几张"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string",
+            "description": "第一张 PNG 的绝对路径"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "slices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "screens": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "font_dirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次截图实际传给 --font-dir 的字体目录"
+          }
+        },
+        "required": [
+          "files",
+          "mode",
+          "screens"
+        ]
+      }
+    },
+    {
+      "name": "download_site",
+      "desc": "把一次已完成任务的离线站点目录打成 zip，返回宿主可下载的 blob；页面用 ui.downloadBlob 保存",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "任务 id；省略时用当前/最近一次任务"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "download_screenshots",
+      "desc": "下载截图：单张直接返回 PNG，多张打成 screenshots.zip；只允许 screenshots/ 下的文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            },
+            "description": "screenshot 返回的绝对路径"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    }
+  ]
+}

@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Obscura 离线镜像</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f6fa;
+    --panel: #ffffff;
+    --ink: #1c2430;
+    --muted: #68758a;
+    --line: #e2e8f0;
+    --accent: #5b5bd6;
+    --accent-ink: #ffffff;
+    --ok: #16794b;
+    --ok-bg: #e9f8f0;
+    --warn: #8a6100;
+    --warn-bg: #fff7e0;
+    --bad: #b42318;
+    --bad-bg: #fff1f0;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 12px 32px -24px rgba(16, 24, 40, .35);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10141b;
+      --panel: #171d26;
+      --ink: #e7ecf3;
+      --muted: #9aa7b8;
+      --line: #283241;
+      --accent: #8f8ff5;
+      --accent-ink: #0d1020;
+      --ok: #6ee7b7;
+      --ok-bg: #10281e;
+      --warn: #f2c66d;
+      --warn-bg: #2b2414;
+      --bad: #ff9b94;
+      --bad-bg: #2c1717;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: radial-gradient(1100px 500px at 92% -10%, rgba(91, 91, 214, .16), transparent 60%), var(--bg);
+    color: var(--ink);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { width: min(1120px, 100%); margin: 0 auto; padding: 28px 20px 40px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 18px; }
+  .brand { display: flex; gap: 13px; align-items: flex-start; min-width: 0; }
+  .brand svg { width: 46px; height: 46px; flex: 0 0 auto; border-radius: 13px; box-shadow: 0 10px 24px -14px rgba(91, 91, 214, .8); }
+  h1 { margin: 0; font-size: 23px; line-height: 1.25; letter-spacing: -.01em; }
+  .sub { margin: 4px 0 0; color: var(--muted); max-width: 720px; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-weight: 600; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .badge.running .dot { background: var(--accent); animation: pulse 1.4s infinite; }
+  .badge.ok .dot { background: var(--ok); }
+  .badge.bad .dot { background: var(--bad); }
+  .badge.warn .dot { background: var(--warn); }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(91, 91, 214, .5); } 70% { box-shadow: 0 0 0 10px rgba(91, 91, 214, 0); } 100% { box-shadow: 0 0 0 0 rgba(91, 91, 214, 0); } }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, .85fr); gap: 16px; align-items: start; }
+  @media (max-width: 880px) { .layout { grid-template-columns: 1fr; } }
+  .card { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
+  .card-head h2 { margin: 0; font-size: 14px; letter-spacing: .01em; }
+  .card-body { padding: 16px; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
+  input[type=text], input[type=number], select {
+    width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--panel) 80%, var(--bg)); color: var(--ink); font: inherit;
+  }
+  input:focus, select:focus, button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; border-color: var(--accent); }
+  .form-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 10px; }
+  .shot-row { grid-template-columns: minmax(0, 1fr) 110px 110px 110px; margin-top: 12px; }
+  @media (max-width: 560px) { .form-row { grid-template-columns: 1fr; } .shot-row { grid-template-columns: 1fr 1fr; } }
+  .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; align-items: center; }
+  button {
+    border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink);
+    padding: 9px 14px; font: 600 13px/1 inherit; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { color: var(--bad); }
+  .hint { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+  .chip { border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; font-size: 11.5px; color: var(--muted); background: color-mix(in srgb, var(--panel) 82%, var(--bg)); }
+  .chip b { color: var(--ink); font-weight: 600; }
+  .banner { display: none; margin: 0 0 14px; padding: 10px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); background: var(--bad-bg); color: var(--bad); overflow-wrap: anywhere; }
+  .banner.show { display: block; }
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+  @media (max-width: 560px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: color-mix(in srgb, var(--panel) 84%, var(--bg)); min-width: 0; }
+  .stat .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .stat .value { font: 600 19px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin-top: 3px; overflow-wrap: anywhere; }
+  .stat .value.ok { color: var(--ok); }
+  .stat .value.bad { color: var(--bad); }
+  .progress { height: 7px; border-radius: 999px; background: color-mix(in srgb, var(--line) 70%, transparent); overflow: hidden; margin: 12px 0 0; }
+  .progress > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #46e08a)); transition: width .35s ease; }
+  .meta { display: grid; gap: 8px; margin-top: 14px; }
+  .meta-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 9px; align-items: baseline; }
+  .meta-row span:first-child { color: var(--muted); font-size: 12px; }
+  .path { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; word-break: break-all; }
+  .mini { font-size: 11.5px; padding: 5px 9px; }
+  .list { list-style: none; margin: 0; padding: 0; max-height: 230px; overflow: auto; }
+  .list li { padding: 7px 0; border-bottom: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); font-size: 12.5px; overflow-wrap: anywhere; word-break: break-all; }
+  .list li:last-child { border-bottom: 0; }
+  .list .err { color: var(--bad); }
+  .empty { color: var(--muted); font-size: 12.5px; margin: 0; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 18px; line-height: 1.7; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#272c4a"/><stop offset="1" stop-color="#10131f"/></linearGradient></defs>
+        <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+        <circle cx="19" cy="20" r="10" fill="#151b2c" stroke="#3c4a60" stroke-width="2"/>
+        <circle cx="45" cy="20" r="10" fill="#151b2c" stroke="#3c4a60" stroke-width="2"/>
+        <path d="M12 31c0-12 9-19 20-19s20 7 20 19v11c0 9-8 14-20 14s-20-5-20-14z" fill="#e6ebf5"/>
+        <ellipse cx="24" cy="35" rx="6" ry="7" fill="#1b2433"/><ellipse cx="40" cy="35" rx="6" ry="7" fill="#1b2433"/>
+        <circle cx="24" cy="34" r="2.4" fill="#8fd3ff"/><circle cx="40" cy="34" r="2.4" fill="#8fd3ff"/>
+        <path d="M29 43h6l-3 4z" fill="#1b2433"/><path d="M22 49c4 3 16 3 20 0" fill="none" stroke="#1b2433" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>Obscura 离线镜像</h1>
+        <p class="sub">输入一个网址和层数。Obscura 先把页面里的 JavaScript 跑完，再把渲染后的 HTML、样式和图片按层保存到本地；页面链接会改写成相对路径，断网后直接打开也能跳转。</p>
+      </div>
+    </div>
+    <div id="badge" class="badge"><span class="dot"></span><span id="state-label">读取状态…</span></div>
+  </header>
+
+  <div id="banner" class="banner" role="alert"></div>
+
+  <div class="layout">
+    <section class="card">
+      <div class="card-head"><h2>新建镜像</h2><span id="job-id" class="chip" hidden></span></div>
+      <div class="card-body">
+        <div class="form-row">
+          <div>
+            <label for="url">起始网址</label>
+            <input id="url" type="text" inputmode="url" spellcheck="false" placeholder="https://example.com/" value="https://example.com/">
+          </div>
+          <div>
+            <label for="depth">爬取层数</label>
+            <select id="depth"></select>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="start" class="primary" type="button">开始抓取</button>
+          <button id="cancel" class="danger" type="button" disabled>取消任务</button>
+          <button id="shot" type="button">截图当前网址</button>
+          <span id="form-hint" class="hint" style="margin:0">层数含起始页：1 只抓当前页。</span>
+        </div>
+        <div class="form-row shot-row">
+          <div>
+            <label for="shot-mode">截图模式</label>
+            <select id="shot-mode">
+              <option value="viewport" selected>视口（第一屏）</option>
+              <option value="full">整页</option>
+              <option value="scroll">滚动逐屏</option>
+            </select>
+          </div>
+          <div>
+            <label for="shot-width">宽</label>
+            <input id="shot-width" type="number" min="320" max="3840" step="10" value="1920">
+          </div>
+          <div>
+            <label for="shot-height">单屏高</label>
+            <input id="shot-height" type="number" min="200" max="4320" step="10" value="1080">
+          </div>
+          <div>
+            <label for="shot-screens">最多屏数</label>
+            <input id="shot-screens" type="number" min="1" max="20" value="3">
+          </div>
+        </div>
+        <p id="shot-result" class="hint" style="margin-top:10px" hidden></p>
+        <div class="chips" id="config-chips"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>进度</h2><span id="elapsed" class="chip">—</span></div>
+      <div class="card-body">
+        <div class="stats">
+          <div class="stat"><div class="label">已保存页面</div><div id="saved" class="value">0</div></div>
+          <div class="stat"><div class="label">已调度</div><div id="scheduled" class="value">0</div></div>
+          <div class="stat"><div class="label">队列 / 在飞</div><div id="queue" class="value">0 / 0</div></div>
+          <div class="stat"><div class="label">失败页面</div><div id="failed" class="value">0</div></div>
+          <div class="stat"><div class="label">已保存资源</div><div id="assets" class="value">0</div></div>
+          <div class="stat"><div class="label">写入</div><div id="bytes" class="value">0 B</div></div>
+        </div>
+        <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+        <div class="meta">
+          <div class="meta-row"><span>保存位置</span><span id="output" class="path">—</span></div>
+          <div class="meta-row"><span>最终地址</span><span id="final-url" class="path">—</span></div>
+          <div class="meta-row"><span>入口文件</span><span id="entry" class="path">—</span></div>
+          <div class="meta-row"><span>操作</span><span class="actions" style="margin:0">
+            <button id="copy" class="mini" type="button" disabled>复制保存路径</button>
+            <button id="download-site" class="mini primary" type="button" disabled>下载离线网站</button>
+            <button id="download-shots" class="mini" type="button" disabled>下载截图</button>
+          </span></div>
+          <p id="download-result" class="hint" style="margin:0" hidden></p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="layout" style="margin-top:16px">
+    <section class="card">
+      <div class="card-head"><h2>正在抓取</h2><span id="current-count" class="chip">0</span></div>
+      <div class="card-body"><ul id="current" class="list"><li class="empty">暂无</li></ul></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>失败与告警</h2><span id="error-count" class="chip">0</span></div>
+      <div class="card-body"><ul id="errors" class="list"><li class="empty">暂无</li></ul></div>
+    </section>
+  </div>
+
+  <footer>
+    任务在插件进程里后台运行；关闭页面不会停止任务。配置（线程数、队列大小、保存位置等）在宿主的插件配置页修改，下一次任务生效。
+    资源下载使用独立 HTTP 客户端，需要登录态的资源可能保留为线上地址；层数之外或抓取失败的链接会恢复为绝对 URL。
+  </footer>
+</main>
+
+<script type="module">
+import { pluginUI } from './plugin-ui.mjs';
+
+const ui = pluginUI();
+const $ = (id) => document.getElementById(id);
+const states = {
+  idle: ['空闲', ''],
+  running: ['抓取中', 'running'],
+  succeeded: ['已完成', 'ok'],
+  failed: ['失败', 'bad'],
+  cancelled: ['已取消', 'warn'],
+};
+let timer = null;
+let lastStatus = null;
+let lastScreens = [];
+let copyText = '';
+
+function showError(message) {
+  const banner = $('banner');
+  banner.textContent = message || '';
+  banner.classList.toggle('show', Boolean(message));
+}
+
+function formatBytes(value) {
+  const number = Number(value || 0);
+  if (!Number.isFinite(number) || number <= 0) return '0 B';
+  const units = ['B', 'KiB', 'MiB', 'GiB'];
+  let index = 0;
+  let size = number;
+  while (size >= 1024 && index < units.length - 1) { size /= 1024; index += 1; }
+  return (index === 0 ? Math.round(size) : size.toFixed(1)) + ' ' + units[index];
+}
+
+function formatElapsed(status) {
+  if (!status || !status.started_at) return '—';
+  const start = Date.parse(status.started_at);
+  const end = status.finished_at ? Date.parse(status.finished_at) : Date.now();
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return '—';
+  const seconds = Math.max(0, Math.round((end - start) / 1000));
+  if (seconds < 60) return seconds + ' 秒';
+  const minutes = Math.floor(seconds / 60);
+  return minutes + ' 分 ' + (seconds % 60) + ' 秒';
+}
+
+function renderChips(config) {
+  const chips = $('config-chips');
+  chips.replaceChildren();
+  if (!config) return;
+  const entries = [
+    ['线程', config.threads],
+    ['队列', config.queue_size],
+    ['最多页数', config.max_pages],
+    ['保存位置', config.output_root || '(data/mirrors)'],
+  ];
+  for (const [label, value] of entries) {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.append(label + ' ');
+    const strong = document.createElement('b');
+    strong.textContent = String(value);
+    chip.append(strong);
+    chips.append(chip);
+  }
+  const select = $('depth');
+  const max = Math.max(1, Math.min(10, Number(config.max_depth) || 1));
+  const selected = select.value || '2';
+  select.replaceChildren();
+  for (let depth = 1; depth <= max; depth += 1) {
+    const option = document.createElement('option');
+    option.value = String(depth);
+    option.textContent = depth + (depth === 1 ? ' 层（只抓当前页）' : ' 层');
+    select.append(option);
+  }
+  select.value = String(Math.min(Math.max(1, Number(selected) || 2), max));
+  $('form-hint').textContent = '层数含起始页：1 只抓当前页；配置允许的最大层数是 ' + max + '。';
+}
+
+function renderList(element, items, mapper, emptyText) {
+  element.replaceChildren();
+  if (!items || items.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = emptyText;
+    element.append(li);
+    return;
+  }
+  for (const item of items) {
+    const li = document.createElement('li');
+    const mapped = mapper(item);
+    li.textContent = mapped.text;
+    if (mapped.className) li.className = mapped.className;
+    element.append(li);
+  }
+}
+
+function render(status) {
+  lastStatus = status;
+  if (status.config_error) showError('配置不可用：' + status.config_error);
+  const [label, style] = states[status.state] || [status.state || '未知', ''];
+  const badge = $('badge');
+  badge.className = 'badge ' + style;
+  $('state-label').textContent = label;
+  const running = status.state === 'running';
+  $('start').disabled = running;
+  $('cancel').disabled = !running;
+  $('shot').disabled = running;
+  $('url').disabled = running;
+  $('depth').disabled = running;
+  $('job-id').hidden = !status.job_id;
+  $('job-id').textContent = status.job_id || '';
+  $('download-site').disabled = running || !status.job_id;
+
+  if (status.config) renderChips(status.config);
+
+  $('final-url').textContent = status.final_url || '—';
+  $('saved').textContent = status.pages_saved ?? 0;
+  $('scheduled').textContent = status.scheduled ?? 0;
+  $('queue').textContent = (status.queued ?? 0) + ' / ' + (status.in_flight ?? 0);
+  $('failed').textContent = status.pages_failed ?? 0;
+  $('failed').className = 'value' + ((status.pages_failed ?? 0) > 0 ? ' bad' : '');
+  $('assets').textContent = status.assets_saved ?? 0;
+  $('bytes').textContent = formatBytes(status.bytes);
+  $('elapsed').textContent = formatElapsed(status);
+
+  const scheduled = Math.max(1, Number(status.scheduled) || 0);
+  const saved = Math.min(scheduled, Number(status.pages_saved) || 0);
+  $('bar').style.width = (running ? Math.max(4, Math.round((saved / scheduled) * 100)) : (status.state === 'succeeded' ? 100 : 0)) + '%';
+
+  const output = status.output_dir || (status.state === 'idle' ? (status.output_root || '') : '');
+  $('output').textContent = output || '—';
+  copyText = output || '';
+  $('copy').disabled = !copyText;
+
+  let entry = status.entry || '';
+  if (entry && status.output_dir) entry = status.output_dir.replace(/[\\/]+$/, '') + '/' + entry;
+  $('entry').textContent = entry || '—';
+
+  const current = status.current || [];
+  $('current-count').textContent = String(current.length);
+  renderList($('current'), current, (url) => ({ text: url }), '暂无');
+
+  const errors = status.errors || [];
+  $('error-count').textContent = String(errors.length);
+  renderList($('errors'), errors, (item) => ({ text: (item.url || '') + ' — ' + (item.error || ''), className: 'err' }), '暂无');
+
+  if (status.state === 'running') schedule(); else stopPolling();
+}
+
+async function call(name, args = {}) {
+  const text = await ui.invoke(name, args, { timeoutMs: 30000 });
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error('返回不是 JSON：' + text);
+  }
+}
+
+async function refresh(showFailure = true) {
+  try {
+    const status = await call('crawl_status');
+    showError('');
+    render(status);
+    return status;
+  } catch (error) {
+    if (showFailure) showError('读取状态失败：' + (error.message || error));
+    return null;
+  }
+}
+
+function stopPolling() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+function schedule() {
+  if (timer) return;
+  timer = setInterval(() => refresh(false), 1000);
+}
+
+async function start() {
+  const raw = $('url').value.trim();
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (error) {
+    showError('网址格式不对：' + raw);
+    return;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    showError('只支持 http / https 网址');
+    return;
+  }
+  const depth = Number($('depth').value) || 1;
+  $('start').disabled = true;
+  $('cancel').disabled = true;
+  lastScreens = [];
+  $('download-shots').disabled = true;
+  setDownloadResult('');
+  showError('');
+  try {
+    const status = await call('crawl_start', { url: parsed.href, depth });
+    render(status);
+    if (status.state === 'running') schedule();
+  } catch (error) {
+    showError('启动失败：' + (error.message || error));
+    $('start').disabled = false;
+    $('cancel').disabled = false;
+  }
+}
+
+function setDownloadResult(message) {
+  const node = $('download-result');
+  node.hidden = !message;
+  node.textContent = message || '';
+}
+
+async function downloadSite() {
+  const jobId = lastStatus && lastStatus.job_id;
+  if (!jobId) return;
+  const button = $('download-site');
+  button.disabled = true;
+  setDownloadResult('正在打包离线网站…');
+  try {
+    const result = await ui.invokeResult('download_site', { job_id: jobId }, { timeoutMs: 120000 });
+    if (result.isError) throw new Error(result.text || '打包失败');
+    const id = result.structuredContent && result.structuredContent.$blob;
+    if (!id) throw new Error('宿主没有返回下载 id');
+    await ui.downloadBlob(id, { filename: jobId + '.zip' });
+    setDownloadResult('离线网站已开始下载：' + jobId + '.zip');
+  } catch (error) {
+    setDownloadResult('');
+    showError('下载离线网站失败：' + (error.message || error));
+  } finally {
+    button.disabled = !(lastStatus && lastStatus.job_id) || (lastStatus.state === 'running');
+  }
+}
+
+async function downloadScreenshots() {
+  if (!lastScreens.length) return;
+  const button = $('download-shots');
+  button.disabled = true;
+  const filename = lastScreens.length === 1
+    ? (lastScreens[0].split(/[\\/]/).pop() || 'screenshot.png')
+    : 'screenshots.zip';
+  setDownloadResult('正在打包截图…');
+  try {
+    const result = await ui.invokeResult(
+      'download_screenshots',
+      { files: lastScreens },
+      { timeoutMs: 120000 },
+    );
+    if (result.isError) throw new Error(result.text || '打包失败');
+    const id = result.structuredContent && result.structuredContent.$blob;
+    if (!id) throw new Error('宿主没有返回下载 id');
+    await ui.downloadBlob(id, { filename });
+    setDownloadResult('截图已开始下载：' + filename);
+  } catch (error) {
+    setDownloadResult('');
+    showError('下载截图失败：' + (error.message || error));
+  } finally {
+    button.disabled = lastScreens.length === 0;
+  }
+}
+
+async function screenshot() {
+  const raw = $('url').value.trim();
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (error) {
+    showError('网址格式不对：' + raw);
+    return;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    showError('只支持 http / https 网址');
+    return;
+  }
+  $('shot').disabled = true;
+  $('download-shots').disabled = true;
+  showError('');
+  const result = $('shot-result');
+  result.hidden = false;
+  result.textContent = '截图渲染中…';
+  try {
+    const shot = await call('screenshot', {
+      url: parsed.href,
+      mode: $('shot-mode').value,
+      width: Number($('shot-width').value) || 1920,
+      height: Number($('shot-height').value) || 1080,
+      max_screens: Number($('shot-screens').value) || 3,
+    });
+    const files = shot.files || [shot.file];
+    lastScreens = files.filter(Boolean);
+    $('download-shots').disabled = lastScreens.length === 0;
+    result.textContent = '已保存 ' + files.length + ' 张截图（' + shot.width + '×' + shot.height + '，共 ' + formatBytes(shot.bytes) + '）：' + files.join('  ');
+    copyText = files[0] || copyText;
+    $('copy').disabled = !copyText;
+  } catch (error) {
+    result.hidden = true;
+    showError('截图失败：' + (error.message || error));
+  } finally {
+    $('shot').disabled = false;
+  }
+}
+
+async function cancel() {
+  $('cancel').disabled = true;
+  try {
+    const status = await call('crawl_cancel');
+    render(status);
+  } catch (error) {
+    showError('取消失败：' + (error.message || error));
+  }
+}
+
+async function copyPath() {
+  if (!copyText) return;
+  try {
+    await navigator.clipboard.writeText(copyText);
+    $('copy').textContent = '已复制';
+    setTimeout(() => { $('copy').textContent = '复制保存路径'; }, 1500);
+  } catch (error) {
+    showError('浏览器不允许复制，请手动选择路径：' + copyText);
+  }
+}
+
+$('start').addEventListener('click', start);
+$('cancel').addEventListener('click', cancel);
+$('copy').addEventListener('click', copyPath);
+$('shot').addEventListener('click', screenshot);
+$('download-site').addEventListener('click', downloadSite);
+$('download-shots').addEventListener('click', downloadScreenshots);
+$('url').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') { event.preventDefault(); start(); }
+});
+
+function fillDefaultDepths() {
+  const select = $('depth');
+  if (select.options.length) return;
+  for (let depth = 1; depth <= 5; depth += 1) {
+    const option = document.createElement('option');
+    option.value = String(depth);
+    option.textContent = depth + (depth === 1 ? ' 层（只抓当前页）' : ' 层');
+    select.append(option);
+  }
+  select.value = '2';
+}
+fillDefaultDepths();
+refresh(true);
+setInterval(() => {
+  if (lastStatus && lastStatus.state === 'running') $('elapsed').textContent = formatElapsed(lastStatus);
+}, 1000);
+</script>
+</body>
+</html>

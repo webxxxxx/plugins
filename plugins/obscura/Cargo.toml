@@ -1,0 +1,32 @@
+[package]
+name = "obscura"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The plugin is a small, self-contained Rust binary. Obscura itself is a
+# separate native process shipped in `package/payload/bin/obscura`;
+# it is never linked into this crate, so no third-party interpreter or runtime
+# is required on the host.
+[dependencies]
+svcd-plugin = { path = "../../sdk/rust" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+lol_html = "2"
+# 截图：通过 Obscura serve 的 CDP 接口拿视口/整页 PNG，再在本地切分。
+png = "0.17"
+tungstenite = "0.24"
+base64 = "0.22"
+# 页面上的“下载离线网站/截图”：把目录或一组文件打成 zip 交给宿主的 blob。
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

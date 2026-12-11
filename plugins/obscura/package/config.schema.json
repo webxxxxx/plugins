@@ -1,0 +1,152 @@
+{
+  "schema": 2,
+  "title": "Obscura 离线镜像",
+  "format": "json",
+  "fields": [
+    {
+      "key": "threads",
+      "label": "并发线程数",
+      "type": "integer",
+      "min": 1,
+      "max": 16,
+      "default": 2,
+      "description": "同时抓取的页面数。每个线程会启动一个 Obscura 进程，线程越多占用内存越高。"
+    },
+    {
+      "key": "queue_size",
+      "label": "队列大小",
+      "type": "integer",
+      "min": 1,
+      "max": 10000,
+      "default": 256,
+      "description": "待抓取 URL 的上限。队列满后，新发现的链接不再入队，并在任务状态里记为 dropped_links。"
+    },
+    {
+      "key": "output_root",
+      "label": "保存位置",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "mirrors",
+      "description": "每次任务在根目录下新建一个以站点和时间为名的子目录。相对路径按插件数据目录解析；留空使用 data/mirrors。"
+    },
+    {
+      "key": "max_pages",
+      "label": "单次最多页数",
+      "type": "integer",
+      "min": 1,
+      "max": 100000,
+      "default": 500,
+      "description": "一次任务最多抓取的页面数，到上限后停止入队。"
+    },
+    {
+      "key": "max_depth",
+      "label": "允许的最大层数",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "default": 5,
+      "description": "页面上可选的爬取层数不能超过它；层数按“含起始页”计算，1 表示只抓当前页。"
+    },
+    {
+      "key": "page_timeout_secs",
+      "label": "单页超时（秒）",
+      "type": "integer",
+      "min": 5,
+      "max": 300,
+      "default": 60,
+      "description": "Obscura 渲染一个页面的最长时间；超时会结束该 Obscura 进程并记为页面失败。"
+    },
+    {
+      "key": "asset_timeout_secs",
+      "label": "资源超时（秒）",
+      "type": "integer",
+      "min": 5,
+      "max": 120,
+      "default": 20,
+      "description": "下载 CSS、图片、字体等静态资源时的单请求超时。"
+    },
+    {
+      "key": "wait_until",
+      "label": "页面等待条件",
+      "type": "enum",
+      "options": [
+        "domcontentloaded",
+        "load",
+        "networkidle2",
+        "networkidle0"
+      ],
+      "default": "networkidle0",
+      "description": "传给 Obscura fetch 的 --wait-until。动态页面通常用 networkidle0；页面一直有请求时改用 load。"
+    },
+    {
+      "key": "wait_secs",
+      "label": "额外等待（秒）",
+      "type": "integer",
+      "min": 0,
+      "max": 60,
+      "default": 3,
+      "description": "传给 Obscura fetch 的 --wait，等待条件满足后再固定等这么多秒；0 表示用 Obscura 的自适应等待。"
+    },
+    {
+      "key": "sync_wait_secs",
+      "label": "crawl_files 同步等待（秒）",
+      "type": "integer",
+      "min": 1,
+      "max": 25,
+      "default": 15,
+      "description": "crawl_files 最多等待抓取完成的时间；超时返回当前文件并把 complete 置为 false，之后可重复调用复用同一任务。宿主单次能力调用约 30 秒，所以上限 25。"
+    },
+    {
+      "key": "download_assets",
+      "label": "下载静态资源",
+      "type": "bool",
+      "default": true,
+      "description": "下载 CSS、图片、脚本等资源并改写成相对路径；关闭后只保存 HTML 与页面链接。"
+    },
+    {
+      "key": "max_asset_bytes",
+      "label": "单个资源上限（字节）",
+      "type": "integer",
+      "min": 1024,
+      "max": 104857600,
+      "default": 10485760,
+      "description": "单个资源超过该大小视为失败，保留原始 URL。"
+    },
+    {
+      "key": "max_total_mib",
+      "label": "单次任务写入上限（MiB）",
+      "type": "integer",
+      "min": 16,
+      "max": 20480,
+      "default": 2048,
+      "description": "页面、资源和副本的总写入上限；超过后停止下载新资源并结束任务。"
+    },
+    {
+      "key": "obscura_path",
+      "label": "Obscura 路径",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "payload/bin/obscura-engine",
+      "description": "Obscura 可执行文件；相对路径按当前版本目录解析。仅用于替换包内自带的引擎。"
+    },
+    {
+      "key": "allow_private_network",
+      "label": "允许抓取局域网 / 本机地址",
+      "type": "bool",
+      "default": true,
+      "description": "Obscura 默认拦截 loopback、RFC1918 和 link-local 地址（SSRF 防护）。抓取本机或内网页面时保持开启；只抓公网时可关闭。"
+    },
+    {
+      "key": "font_dirs",
+      "label": "截图字体目录（可选）",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "description": "传给 Obscura serve --font-dir 的目录，会递归加载其中的 TTF / TTC / OTF / OTC。留空使用包内 Noto Sans SC；相对路径按当前版本目录解析，目录不存在会直接报错。"
+    }
+  ]
+}

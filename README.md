@@ -2414,6 +2414,7 @@ python tools/tag.py all patch              # v*
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
 | [`plugins/webbind`](plugins/webbind) | 单设备 `compat.devices` 的挂载型插件 |
 | [`plugins/lightpanda`](plugins/lightpanda) | 原生引擎随包分发（无解释器）、动态页面离线镜像、链接相对化、`crawl_files` 返回绝对路径、视口/滚动截图 |
+| [`plugins/obscura`](plugins/obscura) | 跨平台官方预编译引擎、CDP 视口/整页/滚动截图、重定向最多 3 次、UI 直接下载离线网站 zip/截图 |
 
 辅助文档：
 
