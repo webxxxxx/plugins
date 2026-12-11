@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "obscura",
-  "name": "Obscura 离线镜像",
+  "name": "Obscura",
   "version": "0.1.2",
   "desc": "输入网址与层数，用 Obscura 渲染动态页面并离线保存；链接改写为相对路径，页面可直接下载离线网站和截图",
   "category": "tools",
@@ -271,6 +271,32 @@
       },
       "outputSchema": {
         "type": "object"
+      }
+    },
+    {
+      "name": "clear",
+      "desc": "清空保存位置下的所有截图与离线站点；任务运行中会拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       }
     },
     {

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Obscura 离线镜像</title>
+<title>Obscura</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -52,7 +52,7 @@
   main { width: min(1120px, 100%); margin: 0 auto; padding: 28px 20px 40px; }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 18px; }
   .brand { display: flex; gap: 13px; align-items: flex-start; min-width: 0; }
-  .brand svg { width: 46px; height: 46px; flex: 0 0 auto; border-radius: 13px; box-shadow: 0 10px 24px -14px rgba(91, 91, 214, .8); }
+  .brand img { width: 46px; height: 46px; flex: 0 0 auto; border-radius: 13px; box-shadow: 0 10px 24px -14px rgba(91, 91, 214, .8); }
   h1 { margin: 0; font-size: 23px; line-height: 1.25; letter-spacing: -.01em; }
   .sub { margin: 4px 0 0; color: var(--muted); max-width: 720px; }
   .badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-weight: 600; white-space: nowrap; }
@@ -119,18 +119,9 @@
 <main>
   <header>
     <div class="brand">
-      <svg viewBox="0 0 64 64" aria-hidden="true">
-        <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#272c4a"/><stop offset="1" stop-color="#10131f"/></linearGradient></defs>
-        <rect width="64" height="64" rx="14" fill="url(#bg)"/>
-        <circle cx="19" cy="20" r="10" fill="#151b2c" stroke="#3c4a60" stroke-width="2"/>
-        <circle cx="45" cy="20" r="10" fill="#151b2c" stroke="#3c4a60" stroke-width="2"/>
-        <path d="M12 31c0-12 9-19 20-19s20 7 20 19v11c0 9-8 14-20 14s-20-5-20-14z" fill="#e6ebf5"/>
-        <ellipse cx="24" cy="35" rx="6" ry="7" fill="#1b2433"/><ellipse cx="40" cy="35" rx="6" ry="7" fill="#1b2433"/>
-        <circle cx="24" cy="34" r="2.4" fill="#8fd3ff"/><circle cx="40" cy="34" r="2.4" fill="#8fd3ff"/>
-        <path d="M29 43h6l-3 4z" fill="#1b2433"/><path d="M22 49c4 3 16 3 20 0" fill="none" stroke="#1b2433" stroke-width="2.4" stroke-linecap="round"/>
-      </svg>
+      <img src="icon.svg" alt="" aria-hidden="true">
       <div>
-        <h1>Obscura 离线镜像</h1>
+        <h1>Obscura</h1>
         <p class="sub">输入一个网址和层数。Obscura 先把页面里的 JavaScript 跑完，再把渲染后的 HTML、样式和图片按层保存到本地；页面链接会改写成相对路径，断网后直接打开也能跳转。</p>
       </div>
     </div>
@@ -206,6 +197,7 @@
             <button id="copy" class="mini" type="button" disabled>复制保存路径</button>
             <button id="download-site" class="mini primary" type="button" disabled>下载离线网站</button>
             <button id="download-shots" class="mini" type="button" disabled>下载截图</button>
+            <button id="clear" class="mini danger" type="button" disabled>清空</button>
           </span></div>
           <p id="download-result" class="hint" style="margin:0" hidden></p>
         </div>
@@ -341,6 +333,7 @@ function render(status) {
   $('job-id').hidden = !status.job_id;
   $('job-id').textContent = status.job_id || '';
   $('download-site').disabled = running || !status.job_id;
+  $('clear').disabled = running;
 
   if (status.config) renderChips(status.config);
 
@@ -558,12 +551,39 @@ async function copyPath() {
   }
 }
 
+async function clearOutputs() {
+  if (!confirm('清空所有截图和已下载的站点？此操作不可恢复。')) return;
+  const button = $('clear');
+  button.disabled = true;
+  showError('');
+  try {
+    const result = await call('clear');
+    lastScreens = [];
+    copyText = '';
+    $('copy').disabled = true;
+    $('download-shots').disabled = true;
+    $('download-site').disabled = true;
+    const failed = Array.isArray(result.errors) ? result.errors.length : 0;
+    const text = '已清空 ' + (result.removed || 0) + ' 项' + (failed ? '，' + failed + ' 项失败：' + result.errors.join('；') : '');
+    const box = $('shot-result');
+    box.hidden = false;
+    box.textContent = text;
+    if (failed) showError(text);
+    await refresh(false);
+  } catch (error) {
+    showError('清空失败：' + (error.message || error));
+  } finally {
+    button.disabled = Boolean(lastStatus && lastStatus.state === 'running');
+  }
+}
+
 $('start').addEventListener('click', start);
 $('cancel').addEventListener('click', cancel);
 $('copy').addEventListener('click', copyPath);
 $('shot').addEventListener('click', screenshot);
 $('download-site').addEventListener('click', downloadSite);
 $('download-shots').addEventListener('click', downloadScreenshots);
+$('clear').addEventListener('click', clearOutputs);
 $('url').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') { event.preventDefault(); start(); }
 });

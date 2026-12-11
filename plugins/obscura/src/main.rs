@@ -244,25 +244,48 @@ impl App {
             .map(|dir| dir.to_string_lossy().into_owned())
             .collect();
         let screenshotter = CdpScreenshotter::new(binary, &shot_config, font_dirs);
-        let bytes = match screenshotter.capture(
-            &url,
-            width as u32,
-            height as u32,
-            mode.needs_full_page(),
-            &self.service_cancel,
-        ) {
-            Ok(bytes) => bytes,
-            Err(error) => return ToolOutcome::error(format!("截图失败: {error}")),
-        };
-        let slices = match screenshot::slice_png(
-            &bytes,
-            mode,
-            width as u32,
-            height as u32,
-            max_screens as u32,
-        ) {
-            Ok(slices) => slices,
-            Err(error) => return ToolOutcome::error(error),
+        let slices = if mode == screenshot::Mode::Scroll {
+            let shots = match screenshotter.capture_scroll(
+                &url,
+                width as u32,
+                height as u32,
+                max_screens as u32,
+                &self.service_cancel,
+            ) {
+                Ok(shots) => shots,
+                Err(error) => return ToolOutcome::error(format!("截图失败: {error}")),
+            };
+            shots
+                .into_iter()
+                .enumerate()
+                .map(|(index, shot)| screenshot::Slice {
+                    bytes: shot.bytes,
+                    width: width as u32,
+                    height: shot.height,
+                    top: index as u32 * height as u32,
+                })
+                .collect()
+        } else {
+            let bytes = match screenshotter.capture(
+                &url,
+                width as u32,
+                height as u32,
+                mode.needs_full_page(),
+                &self.service_cancel,
+            ) {
+                Ok(bytes) => bytes,
+                Err(error) => return ToolOutcome::error(format!("截图失败: {error}")),
+            };
+            match screenshot::slice_png(
+                &bytes,
+                mode,
+                width as u32,
+                height as u32,
+                max_screens as u32,
+            ) {
+                Ok(slices) => slices,
+                Err(error) => return ToolOutcome::error(error),
+            }
         };
         let host = url
             .host_str()
@@ -526,6 +549,56 @@ impl App {
         }
     }
 
+    /// 清空保存位置下的所有截图与离线站点。
+    ///
+    /// 任务还在跑时拒绝：后台线程还在写文件，删一半会留下半套站点。
+    fn clear(&mut self) -> ToolOutcome {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|job| job.snapshot().state == JobState::Running)
+        {
+            return ToolOutcome::error("任务正在运行，请先取消再清空");
+        }
+        let config = match self.load_config() {
+            Ok(config) => config,
+            Err(error) => return ToolOutcome::error(format!("配置不可用: {error}")),
+        };
+        let root = match config.prepare_output_root(&self.data_dir) {
+            Ok(root) => root,
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let mut removed = 0usize;
+        let mut errors = Vec::new();
+        let entries = match std::fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(error) => {
+                return ToolOutcome::error(format!("读取保存位置 {}: {error}", root.display()))
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let result = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            match result {
+                Ok(()) => removed += 1,
+                Err(error) => errors.push(format!("{}: {error}", path.display())),
+            }
+        }
+        // The saved sites are gone, so their job records must not keep pointing
+        // at missing directories; the next status is idle.
+        self.active = None;
+        self.jobs.clear();
+        json_outcome(&json!({
+            "removed": removed,
+            "path": root.to_string_lossy(),
+            "errors": errors,
+        }))
+    }
+
     fn cancel(&self, arguments: &Value) -> ToolOutcome {
         let requested = arguments.get("job_id").and_then(Value::as_str);
         let job = match requested {
@@ -628,6 +701,7 @@ impl Plugin for App {
         "screenshot",
         "download_site",
         "download_screenshots",
+        "clear",
     ];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
@@ -639,6 +713,7 @@ impl Plugin for App {
             "screenshot" => self.screenshot(arguments),
             "download_site" => self.download_site(arguments),
             "download_screenshots" => self.download_screenshots(arguments),
+            "clear" => self.clear(),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -742,6 +817,12 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("package/payload/web");
         assert!(root.join("index.html").is_file());
         assert!(root.join("plugin-ui.mjs").is_file());
+        let html = std::fs::read_to_string(root.join("index.html")).expect("index");
+        assert!(html.contains("id=\"clear\""), "the UI needs a clear button");
+        assert!(
+            html.contains("icon.svg"),
+            "the header must use the package icon"
+        );
     }
 
     #[test]
