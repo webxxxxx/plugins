@@ -1,6 +1,12 @@
 {
   "schema": 1,
   "id": "openai",
-  "generated_at": "2026-12-11T14:50:00Z",
-  "releases": []
+  "generated_at": "2026-12-11T15:19:25Z",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "released": "2026-12-11T15:19:05Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/obscura-v0.1.2...openai-v0.1.0"
+    }
+  ]
 }

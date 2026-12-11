@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-11T14:15:17Z",
+  "generated_at": "2026-12-11T15:19:07Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -145,6 +145,151 @@
       },
       "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/mcp",
       "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/mcp/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "openai",
+      "version": "0.1.0",
+      "platform": "aarch64-unknown-linux-musl",
+      "device": null,
+      "file": "openai-0.1.0-aarch64-unknown-linux-musl.spk",
+      "size": 1888768,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.0/openai-0.1.0-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-11T15:19:05Z",
+      "id": "openai",
+      "name": "OpenAI 客户端",
+      "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/openai",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "openai",
+      "version": "0.1.0",
+      "platform": "armv7-unknown-linux-musleabihf",
+      "device": null,
+      "file": "openai-0.1.0-armv7-unknown-linux-musleabihf.spk",
+      "size": 1608704,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.0/openai-0.1.0-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-11T15:19:05Z",
+      "id": "openai",
+      "name": "OpenAI 客户端",
+      "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/openai",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "openai",
+      "version": "0.1.0",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "openai-0.1.0-x86_64-pc-windows-msvc.spk",
+      "size": 1787904,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.0/openai-0.1.0-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-11T15:19:05Z",
+      "id": "openai",
+      "name": "OpenAI 客户端",
+      "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/openai",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "openai",
+      "version": "0.1.0",
+      "platform": "x86_64-unknown-linux-gnu",
+      "device": null,
+      "file": "openai-0.1.0-x86_64-unknown-linux-gnu.spk",
+      "size": 2147840,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.0/openai-0.1.0-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-11T15:19:05Z",
+      "id": "openai",
+      "name": "OpenAI 客户端",
+      "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/openai",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "openai",
+      "version": "0.1.0",
+      "platform": "x86_64-unknown-linux-musl",
+      "device": null,
+      "file": "openai-0.1.0-x86_64-unknown-linux-musl.spk",
+      "size": 2266112,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.0/openai-0.1.0-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-11T15:19:05Z",
+      "id": "openai",
+      "name": "OpenAI 客户端",
+      "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/openai",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
       "license": "Apache-2.0",
       "kind": "core",
       "publisher": {
