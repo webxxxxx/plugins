@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "obscura",
-  "generated_at": "2026-12-11T16:59:05Z",
+  "generated_at": "2026-12-11T17:27:22Z",
   "releases": [
+    {
+      "version": "0.1.5",
+      "released": "2026-12-11T17:26:59Z",
+      "notes": "- merge #66: Obscura 返回路径去掉 verbatim 前缀\n- fix(obscura): 返回路径去掉 Windows verbatim 前缀 (#66)"
+    },
     {
       "version": "0.1.4",
       "released": "2026-12-11T16:58:46Z",
