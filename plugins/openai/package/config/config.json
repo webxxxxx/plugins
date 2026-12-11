@@ -6,5 +6,5 @@
   "default_model": "gpt-4o-mini",
   "embedding_model": "text-embedding-3-small",
   "timeout_ms": 120000,
-  "headers": {}
+  "headers": "{}"
 }
