@@ -36,7 +36,7 @@
   "default_model": "gpt-4o-mini",
   "embedding_model": "text-embedding-3-small",
   "timeout_ms": 120000,
-  "headers": {}
+  "headers": "{}"
 }
 ```
 
@@ -48,7 +48,7 @@
 | `default_model` | `chat` / `responses` 没有传 `model` 时使用；缺省 `gpt-4o-mini`。 |
 | `embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
 | `timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
-| `headers` | 可选，字符串对象；可写对象或 JSON 对象字符串（表单里是 text）。键值不能含换行。 |
+| `headers` | 可选，JSON 对象字符串（表单 text，如 `"{}"`）；手写配置也接受对象，但表单读取只认字符串。键值不能含换行。 |
 
 未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，
 不联网、不写文件。配置表单的 `api_key` / `headers` 只是界面遮挡，不是保密边界；

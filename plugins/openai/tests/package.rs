@@ -51,6 +51,11 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let template = fs::read_to_string(root.join("package/config/config.json")).expect("template");
     let config = openai::config::parse(&template).expect("template parses");
+    let raw: Value = serde_json::from_str(&template).expect("template json");
+    assert!(
+        raw["headers"].is_string(),
+        "the config form's text field expects headers as a JSON string"
+    );
 
     let schema: Value = serde_json::from_str(
         &fs::read_to_string(root.join("package/config.schema.json")).expect("schema"),
