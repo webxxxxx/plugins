@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "openai",
   "name": "OpenAI 客户端",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
   "category": "tools",
   "author": {
