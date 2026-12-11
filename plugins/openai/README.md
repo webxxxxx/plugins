@@ -17,6 +17,7 @@
 - 发布产物：`openai-<version>-<target>.spk`，`build.json` 的 `kind: "core"` 让 catalog 行渲染成
   「系统组件」。宿主按安装域判定信任，清单里不写 `kind`。
 - 手动安装：`plugin install openai-<version>-<target>.spk --core`。
+- 需要 **svcd 0.1.94 或更新**：更早的宿主会把 core 工具型包判成不可调用（`unknown tool`）。
 - 只支持升级，没有启停与卸载；配置保存在 `<data>/cores/openai/config`，升级保留。
 - 改配置后宿主重启组件使其生效；`configCheck` 失败时保留 last-good。
 - 因为没有服务槽，`svc list` 不列它，`svc start openai` 会返回 `not_a_service`；直接调能力即可。
