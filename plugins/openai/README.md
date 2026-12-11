@@ -1,0 +1,146 @@
+# openai · OpenAI 客户端
+
+宿主托管的 **core 包**：把 OpenAI API 暴露成宿主能力
+`openai.chat` / `openai.embed` / `openai.models` / `openai.responses`。
+与普通插件同一种 `.spk`，但装进 `data/cores/openai`，只在「设置 → 系统组件」里看到与升级，
+不进插件列表。
+
+这个包是 **工具型**（`modes: ["tool"]`）：宿主不启动、也不监督常驻进程。每次能力调用
+起一个短命进程，参数从 stdin 进、结果 JSON 从 stdout 出，进程随即退出。
+
+设计依据：[plugin-manager ADR-0050](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0050-core-capabilities-are-host-managed-packages.md)
+（core 包由宿主托管）、[ADR-0053](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0053-packages-run-as-services-or-tools.md)
+（工具型包：装了就能调，不是服务）。
+
+## 安装与升级
+
+- 发布产物：`openai-<version>-<target>.spk`，`build.json` 的 `kind: "core"` 让 catalog 行渲染成
+  「系统组件」。宿主按安装域判定信任，清单里不写 `kind`。
+- 手动安装：`plugin install openai-<version>-<target>.spk --core`。
+- 只支持升级，没有启停与卸载；配置保存在 `<data>/cores/openai/config`，升级保留。
+- 改配置后宿主重启组件使其生效；`configCheck` 失败时保留 last-good。
+- 因为没有服务槽，`svc list` 不列它，`svc start openai` 会返回 `not_a_service`；直接调能力即可。
+
+## 配置
+
+活动配置是一个 JSON 文件（模板 `package/config/config.json` 安装时复制到
+`<data>/cores/openai/config`）：
+
+```json
+{
+  "api_key": "",
+  "base_url": "https://api.openai.com/v1",
+  "organization": "",
+  "project": "",
+  "default_model": "gpt-4o-mini",
+  "embedding_model": "text-embedding-3-small",
+  "timeout_ms": 120000,
+  "headers": {}
+}
+```
+
+| 键 | 规则 |
+| --- | --- |
+| `api_key` | 可留空；空时回退到环境变量 `OPENAI_API_KEY`。两处都没有时调用报错并点名这两个位置。 |
+| `base_url` | 只接受 `http://` / `https://`；末尾 `/` 会去掉。可指向 OpenAI 兼容服务（DeepSeek、vLLM、Ollama 等）。缺省或空时回退 `OPENAI_BASE_URL`，再缺省用官方地址。 |
+| `organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
+| `default_model` | `chat` / `responses` 没有传 `model` 时使用；缺省 `gpt-4o-mini`。 |
+| `embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
+| `timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
+| `headers` | 可选，字符串对象；可写对象或 JSON 对象字符串（表单里是 text）。键值不能含换行。 |
+
+未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，
+不联网、不写文件。配置表单的 `api_key` / `headers` 只是界面遮挡，不是保密边界；
+`GET /config`、导出备份、`editconfig --print` 都是明文。
+
+## 能力
+
+所有能力都接受可选参数 `timeout_ms`（覆盖本次超时，不会发给 OpenAI）。返回值是 **OpenAI 的原始
+JSON 对象**，不做字段裁剪；Flow 的 step 会按文本 JSON 解析成对象，MCP 面则是 text 内容。
+
+### `openai.chat`
+
+Chat Completions（非流式）。必填 `messages`；`model` 缺省用 `default_model`。
+其余字段（`temperature`、`tools`、`tool_choice`、`response_format` 等）原样透传，
+`stream` 会被强制改成 `false`。
+
+```json
+{
+  "messages": [
+    { "role": "system", "content": "You are terse." },
+    { "role": "user", "content": "用一句话解释 DNS" }
+  ],
+  "temperature": 0.2
+}
+```
+
+### `openai.embed`
+
+Embeddings。必填 `input`（字符串或数组）；`model` 缺省用 `embedding_model`。
+`encoding_format` 支持 `float`（缺省）与 `base64`，后者走单独的解码路径。
+
+```json
+{ "input": ["第一段", "第二段"], "dimensions": 512 }
+```
+
+单次结果受宿主 1 MiB 内联上限约束：`float` 向量批量很大时要分批调用；超限会失败，
+不会静默截断。需要紧凑传输时用 `encoding_format: "base64"`。
+
+### `openai.models`
+
+列出当前 key 可用的模型，无必填参数。返回 `{ "object": "list", "data": [...] }`。
+
+### `openai.responses`
+
+Responses API（非流式）。必填 `input`（字符串或数组）；`model` 缺省用 `default_model`；
+`instructions`、`tools`、`text`、`reasoning`、`previous_response_id` 等字段原样透传，
+`stream` 同样强制为 `false`。
+
+## 一次性调用的边界
+
+- **没有常驻进程**：宿主不会为它建监督槽；每次调用一个进程，调用结束进程退出。并发由宿主的
+  有界 hook 池控制（每个能力最多 4 个在飞）。
+- **不流式**：hook 只有一份最终 stdout，`stream: true` 会被改成 `false`。
+- **超时**：manifest 为每个能力显式声明 `timeout: 300`（宿主默认的 10 秒对模型调用不够）。
+  实际等待取“能力 hook 的 300 秒、配置/参数的 `timeout_ms`、调用方自己的超时”三者最小。
+- **结果大小**：超过宿主契约内联上限（约 1 MiB）这次调用失败，不截断。大对象应分批。
+- **错误**：任何失败都以非零退出，stdout 打一行可操作文本（进调用方的失败详情），stderr 打完整
+  原因（进 `<id>-hooks.log`）。错误文本不回显 API key 或 header 值。
+
+## 失败类别
+
+| 情况 | 文本里有什么 |
+| --- | --- |
+| 没有 key | 点名 `config.api_key` 与 `OPENAI_API_KEY` |
+| 配置错误 | JSON 键名 + 允许键/取值 + 改 `config` 后重启 |
+| 401 / 403 | provider 的 message、type/code/param |
+| 网络 / DNS | 底层 reqwest 错误 + 检查 `base_url` 与网络 |
+| 超时 | 毫秒数 + 调大 `timeout_ms` 或检查网络 |
+| 参数错 | 能力名 + 缺哪个键（如 `chat: messages must be a non-empty array`） |
+| 结果过大 | 宿主报告的 inline 上限；分批 |
+
+不使用空成功：任何一类都让这次调用失败。
+
+## 平台
+
+`.plugin.json` 与其它 Rust 插件一致，出七份包：
+
+`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`、
+`armv7-unknown-linux-musleabihf`、`x86_64-unknown-linux-gnu`、
+`x86_64-pc-windows-msvc`、`aarch64-apple-darwin`、`x86_64-apple-darwin`。
+
+macOS 是两份按架构分的包，**不是 universal2**。Linux 侧没有
+`aarch64-unknown-linux-gnu` 的交叉工具链，所以 gnu 只出 x86_64。
+
+## 实现记录与取舍
+
+- **固定 async-openai 0.32**：0.43 的 rustls 走 reqwest 0.13 + aws-lc-rs，交叉编到
+  armv7/aarch64 musl 需要额外 C 工具链；0.32 仍是 reqwest 0.12 + ring，仓库的
+  `tools/cross-env.sh` 已覆盖。chat / embed / models / responses 四组 API 在 0.32 就齐了。
+- **请求/响应都走 `byot`**：参数和结果保持 JSON，不因官方类型新增字段而拒绝兼容服务；
+  代价是 schema 只声明常用字段，其余靠 `additionalProperties: true` 透传。
+- **显式 hook 而不是默认 hook**：工具型包可以省略 `hook` 让宿主生成 `exec <能力名>`，但那样
+  超时是默认的 10 秒。这里给每个能力写 `hook`，只为了 `timeout: 300`。
+- **配置在调用时重新读取**：宿主保存配置后会重启组件，但手改文件也能立刻生效；每次调用
+  重建 client，不做跨调用缓存（本来也没有常驻进程）。
+- **不内置代理**：需要代理时用宿主的进程环境或 `headers`；包不额外维护代理配置。

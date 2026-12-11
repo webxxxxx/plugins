@@ -135,6 +135,10 @@ EOF
         # 空 servers 合法；这份模板就是一份可用的好配置。
         cp "$REPO/plugins/mcp/package/config/config.json" "$_path"
         ;;
+    openai)
+        # key 可以留空（回退 OPENAI_API_KEY）；模板原样就是可用的。
+        cp "$REPO/plugins/openai/package/config/config.json" "$_path"
+        ;;
     sshd)
         cp "$REPO/plugins/sshd/package/config/config" "$_path"
         ;;
@@ -170,6 +174,9 @@ bad_fixture() { # $1=插件 → 打印路径
         ;;
     mcp)
         printf '{"servers":[{"name":"gh","transport":"http","url":"ftp://example.com/mcp"}]}\n' >"$_path"
+        ;;
+    openai)
+        printf '{"timeout_ms": 0}\n' >"$_path"
         ;;
     sshd)
         printf 'port = 70000\n' >"$_path"
@@ -332,6 +339,9 @@ check_plugin store "$store_bin" --check-config
 mcp_bin=$(cargo_bin plugins/mcp mcp)
 check_plugin mcp "$mcp_bin" --check-config
 
+openai_bin=$(cargo_bin plugins/openai openai)
+check_plugin openai "$openai_bin" --check-config
+
 if certgen=$(go_bin plugins/hysteria/certgen hysteria-certgen); then
     check_plugin hysteria "$certgen" check
 else
@@ -372,6 +382,8 @@ template_passes store "$store_bin" \
     "$REPO/plugins/store/package/config/config.json" --check-config
 template_passes mcp "$mcp_bin" \
     "$REPO/plugins/mcp/package/config/config.json" --check-config
+template_passes openai "$openai_bin" \
+    "$REPO/plugins/openai/package/config/config.json" --check-config
 template_refused ddns "$ddns_bin" \
     "$REPO/plugins/ddns/package/config/ddns.toml" --check-config
 template_refused sshfs "$REPO/plugins/sshfs/package/payload/bin/sshfs.sh" \

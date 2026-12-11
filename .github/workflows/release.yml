@@ -420,7 +420,7 @@ jobs:
           # 系统组件的 id 名单：命中的包在 manifest 里写 `"kind": "core"`，宿主按
           # 这个字段路由（plugin-manager 的 ADR-0050 修订）；目录生成读同一个变量。
           # 仓库变量优先，没设时用默认值，免得一次发布悄悄少掉 core 包。
-          CORE_LIST: ${{ vars.CORE_LIST || 'mcp,store' }}
+          CORE_LIST: ${{ vars.CORE_LIST || 'mcp,openai,store' }}
         # 找包 / 命名 / 签 / 验都在脚本里：`pkgs/*/pkg.tgz` 那种按目录深度的写法在
         # 只发一个包时会一个都匹配不上（tools/release-sign-test.sh 钉着两种布局）。
         run: bash .github/scripts/sign-packages.sh pkgs dist bin/plugin
@@ -531,7 +531,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           # Same list the signing job used: docs/core.json must name exactly the
           # packages whose manifests say `kind: core`.
-          CORE_LIST: ${{ vars.CORE_LIST || 'mcp,store' }}
+          CORE_LIST: ${{ vars.CORE_LIST || 'mcp,openai,store' }}
         run: |
           set -euo pipefail
           # The JSON carries the fields the store renders (display name,

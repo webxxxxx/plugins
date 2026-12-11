@@ -1,0 +1,346 @@
+{
+  "schema": 1,
+  "id": "openai",
+  "name": "OpenAI 客户端",
+  "version": "0.1.0",
+  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/openai",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
+  "license": "Apache-2.0",
+  "protocol": 1,
+  "modes": [
+    "tool"
+  ],
+  "exec": {
+    "path": "payload/bin/openai",
+    "ready": "exec"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/openai",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "chat",
+      "desc": "Chat Completions（非流式）；messages 必填，model 缺省用配置里的 default_model，其余字段原样透传",
+      "hook": {
+        "path": "payload/bin/openai",
+        "args": [
+          "chat"
+        ],
+        "timeout": 300
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object"
+            },
+            "description": "OpenAI chat messages；role/content/tool_calls 等字段原样透传"
+          },
+          "model": {
+            "type": "string",
+            "description": "缺省用配置里的 default_model"
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "top_p": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_completion_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "stop": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "presence_penalty": {
+            "type": "number",
+            "minimum": -2,
+            "maximum": 2
+          },
+          "frequency_penalty": {
+            "type": "number",
+            "minimum": -2,
+            "maximum": 2
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "user": {
+            "type": "string"
+          },
+          "response_format": {
+            "type": "object"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "tool_choice": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "parallel_tool_calls": {
+            "type": "boolean"
+          },
+          "stream": {
+            "type": "boolean",
+            "description": "一次性调用不接受流式；传 true 也会被强制改成 false"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000,
+            "description": "覆盖本次调用的超时；不发送给 OpenAI"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "additionalProperties": true
+      },
+      "outputSchema": {
+        "type": "object",
+        "description": "OpenAI chat completion 原始对象（id/model/choices/usage/...）"
+      }
+    },
+    {
+      "name": "embed",
+      "desc": "Embeddings；input 必填（字符串或数组），model 缺省用配置里的 embedding_model，返回原始向量对象",
+      "hook": {
+        "path": "payload/bin/openai",
+        "args": [
+          "embed"
+        ],
+        "timeout": 300
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "model": {
+            "type": "string",
+            "description": "缺省用配置里的 embedding_model"
+          },
+          "dimensions": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "encoding_format": {
+            "type": "string",
+            "enum": [
+              "float",
+              "base64"
+            ]
+          },
+          "user": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "additionalProperties": true
+      },
+      "outputSchema": {
+        "type": "object",
+        "description": "OpenAI embeddings 原始对象（model/data/usage/...）"
+      }
+    },
+    {
+      "name": "models",
+      "desc": "列出当前 API key 可用的模型；无必填参数",
+      "hook": {
+        "path": "payload/bin/openai",
+        "args": [
+          "models"
+        ],
+        "timeout": 300
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchema": {
+        "type": "object",
+        "description": "OpenAI models 列表原始对象（object/data/...）"
+      }
+    },
+    {
+      "name": "responses",
+      "desc": "Responses API（非流式）；input 必填，model 缺省用配置里的 default_model，其余字段原样透传",
+      "hook": {
+        "path": "payload/bin/openai",
+        "args": [
+          "responses"
+        ],
+        "timeout": 300
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object"
+                }
+              }
+            ]
+          },
+          "model": {
+            "type": "string",
+            "description": "缺省用配置里的 default_model"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "top_p": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "tool_choice": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "text": {
+            "type": "object"
+          },
+          "reasoning": {
+            "type": "object"
+          },
+          "previous_response_id": {
+            "type": "string"
+          },
+          "store": {
+            "type": "boolean"
+          },
+          "parallel_tool_calls": {
+            "type": "boolean"
+          },
+          "stream": {
+            "type": "boolean",
+            "description": "一次性调用不接受流式；传 true 也会被强制改成 false"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "additionalProperties": true
+      },
+      "outputSchema": {
+        "type": "object",
+        "description": "OpenAI response 原始对象（id/model/output/usage/...）"
+      }
+    }
+  ]
+}
