@@ -100,7 +100,17 @@ case "$KIND" in
         if command -v unzip >/dev/null 2>&1; then
             unzip -oq "$CACHE" -d "$EXTRACT" obscura.exe vcruntime140.dll vcruntime140_1.dll
         else
-            ( cd "$CACHE_DIR" && tar -xf "$ASSET" -C "$EXTRACT" )
+            case "$(uname -s)" in
+                MINGW*|MSYS*|CYGWIN*)
+                    # Git Bash 的 tar 是 GNU tar，不认 zip；用 Windows 自带的
+                    # Expand-Archive。相对路径避开 `D:/...` 被当成远程主机。
+                    ( cd "$CACHE_DIR" && powershell.exe -NoProfile -NonInteractive \
+                        -Command "Expand-Archive -LiteralPath '$ASSET' -DestinationPath '$PLATFORM' -Force" )
+                    ;;
+                *)
+                    ( cd "$CACHE_DIR" && tar -xf "$ASSET" -C "$EXTRACT" )
+                    ;;
+            esac
         fi
         ;;
 esac
