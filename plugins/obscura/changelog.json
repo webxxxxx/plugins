@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "obscura",
+  "generated_at": "2026-12-11T14:15:33Z",
+  "releases": [
+    {
+      "version": "0.1.2",
+      "released": "2026-12-11T14:14:45Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/store-v0.2.3...obscura-v0.1.2"
+    }
+  ]
+}
