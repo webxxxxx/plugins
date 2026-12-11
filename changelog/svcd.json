@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-11T16:59:16Z",
+  "generated_at": "2026-12-11T17:16:37Z",
   "releases": [
+    {
+      "version": "0.1.98",
+      "released": "2026-12-11T17:15:58Z",
+      "notes": "- fix(console): 新建 flow 带一个 start 节点，不再一进来报空图 (#925)\n- merge #925: 新建 flow 带 start 节点"
+    },
     {
       "version": "0.1.97",
       "released": "2026-12-11T16:38:15Z",
@@ -97,11 +102,6 @@
       "version": "0.1.70",
       "released": "2026-12-01T15:11:06Z",
       "notes": "- fix(console): 详情去掉已安装明细行与打开/配置按钮，只在可升级时给升级按钮 (#447)"
-    },
-    {
-      "version": "0.1.69",
-      "released": "2026-12-01T15:03:08Z",
-      "notes": "- fix(console): 打开已安装详情前等目录加载完，避免退回纯链接 (#447)\n- fix(console): 详情查目录用全量索引，已安装的插件也能拿到 README (#447)"
     }
   ]
 }
