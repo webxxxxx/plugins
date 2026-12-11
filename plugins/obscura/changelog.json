@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "obscura",
-  "generated_at": "2026-12-11T16:21:44Z",
+  "generated_at": "2026-12-11T16:33:10Z",
   "releases": [
+    {
+      "version": "0.1.3",
+      "released": "2026-12-11T16:32:43Z",
+      "notes": "- fix(obscura): 滚动截图逐屏 clip、修正图标/名称、增加清空 (#64)"
+    },
     {
       "version": "0.1.2",
       "released": "2026-12-11T14:14:45Z",
