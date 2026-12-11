@@ -100,7 +100,7 @@ plugin start obscura
 | `max_depth` | `5` | 页面可选层数的上限（1..10） |
 | `page_timeout_secs` | `60` | 单页渲染/导航超时；超时杀掉 Obscura 进程并记页面失败 |
 | `asset_timeout_secs` | `20` | 静态资源单请求超时 |
-| `wait_until` | `networkidle0` | 传给 Obscura 的 `--wait-until`：`domcontentloaded` / `load` / `networkidle2` / `networkidle0` |
+| `wait_until` | `networkidle0` | 抓取传给 Obscura 的 `--wait-until`：`domcontentloaded` / `load` / `networkidle2` / `networkidle0`；截图固定用 `load`，避免大站等网络空闲超时 |
 | `wait_secs` | `3` | 传给 Obscura 的 `--wait`，等待条件满足后再固定等这么多秒；`0` 表示用自适应等待 |
 | `sync_wait_secs` | `15` | `crawl_files` 最多等待抓取完成的时间；超时返回当前文件并置 `complete=false`，上限 25 |
 | `download_assets` | `true` | 下载 CSS / 图片 / 脚本 / 字体并改写；关闭后只保存 HTML 与页面链接 |

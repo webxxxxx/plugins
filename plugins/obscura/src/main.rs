@@ -239,6 +239,11 @@ impl App {
         }
         let mut shot_config = config.clone();
         shot_config.page_timeout_secs = shot_config.page_timeout_secs.min(25);
+        // Screenshots only need a rendered page, not a fully idle network.
+        // `networkidle0` can spend 15+ seconds on a portal like aliyun.com
+        // before the first screenshot; `load` plus `wait_secs` keeps the whole
+        // call inside the host's 30s capability budget.
+        shot_config.wait_until = "load".to_string();
         let font_list: Vec<String> = font_dirs
             .iter()
             .map(|dir| dir.to_string_lossy().into_owned())
