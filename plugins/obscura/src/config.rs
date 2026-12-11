@@ -283,7 +283,7 @@ impl Config {
             .open(&probe)
             .map_err(|error| format!("保存位置 {} 不可写: {error}", canonical.display()))?;
         let _ = fs::remove_file(&probe);
-        Ok(canonical)
+        Ok(without_verbatim(canonical))
     }
 
     /// 包内自带的 Obscura；相对路径按**当前版本目录**解析。
@@ -395,6 +395,23 @@ fn version_dir(plugin_dir: &Path) -> PathBuf {
     plugin_dir.to_path_buf()
 }
 
+/// Windows `canonicalize` returns a verbatim path (`\\?\D:\...`). That prefix
+/// is correct for the OS but leaks into capability JSON and the UI; strip it
+/// while keeping UNC paths usable (`\\?\UNC\server\share` -> `\\server\share`).
+fn without_verbatim(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix("\\\\?\\UNC\\") {
+            return PathBuf::from(format!("\\\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix("\\\\?\\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,6 +486,19 @@ mod tests {
         let error = config.font_dir_paths(&dir).unwrap_err();
         assert!(error.contains("找不到截图字体目录"), "{error}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_canonical_path_is_returned_plain() {
+        assert_eq!(
+            without_verbatim(PathBuf::from(r"\\?\D:\svcd\data")).to_string_lossy(),
+            r"D:\svcd\data"
+        );
+        assert_eq!(
+            without_verbatim(PathBuf::from(r"\\?\UNC\server\share\dir")).to_string_lossy(),
+            r"\\server\share\dir"
+        );
     }
 
     #[test]
