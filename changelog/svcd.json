@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-11T15:56:11Z",
+  "generated_at": "2026-12-11T16:06:10Z",
   "releases": [
+    {
+      "version": "0.1.96",
+      "released": "2026-12-11T16:05:33Z",
+      "notes": "- fix(upgrade): 解整棵归档树，避免成员名与归档前缀不匹配 (#923)\n- merge #923: 修正归档根目录解包"
+    },
     {
       "version": "0.1.95",
       "released": "2026-12-11T15:55:35Z",
@@ -97,11 +102,6 @@
       "version": "0.1.67",
       "released": "2026-12-01T14:58:49Z",
       "notes": "- feat(console): 版本号可点，统一详情按 manifest 出事实、按商店能力出说明与日志 (#447)\n- merge #447: 版本号可点 + 统一详情"
-    },
-    {
-      "version": "0.1.66",
-      "released": "2026-12-01T14:18:47Z",
-      "notes": "- fix(console): 插件令牌 401 自己换新令牌重试，不再当成会话过期 (#446)\n- merge #446: 插件令牌 401 自愈，不再跳登录"
     }
   ]
 }
