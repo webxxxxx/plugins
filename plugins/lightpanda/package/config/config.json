@@ -12,5 +12,6 @@
   "download_assets": true,
   "max_asset_bytes": 10485760,
   "max_total_mib": 2048,
-  "lightpanda_path": "payload/bin/lightpanda-engine"
+  "lightpanda_path": "payload/bin/lightpanda-engine",
+  "render_fonts": []
 }

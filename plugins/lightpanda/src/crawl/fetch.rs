@@ -29,15 +29,17 @@ pub struct LightpandaFetcher {
     wait_until: String,
     wait_ms: u64,
     timeout: Duration,
+    render_fonts: Vec<PathBuf>,
 }
 
 impl LightpandaFetcher {
-    pub fn new(binary: PathBuf, config: &Config) -> Self {
+    pub fn new(binary: PathBuf, config: &Config, render_fonts: Vec<PathBuf>) -> Self {
         Self {
             binary,
             wait_until: config.wait_until.clone(),
             wait_ms: config.wait_ms,
             timeout: Duration::from_secs(config.page_timeout_secs),
+            render_fonts,
         }
     }
 }
@@ -58,7 +60,8 @@ impl LightpandaFetcher {
         max_bytes: usize,
         cancel: &Cancel,
     ) -> Result<Vec<u8>, String> {
-        let mut child = Command::new(&self.binary)
+        let mut command = Command::new(&self.binary);
+        command
             .arg("fetch")
             .arg("--dump")
             .arg(dump)
@@ -67,7 +70,14 @@ impl LightpandaFetcher {
             .arg("--wait-ms")
             .arg(self.wait_ms.to_string())
             .arg("--log-level")
-            .arg("error")
+            .arg("error");
+        // 字体只影响 png / pdf 输出；抓 HTML 时不加载，省掉每页解析字体的开销。
+        if dump == "png" {
+            for font in &self.render_fonts {
+                command.arg("--render-font").arg(font);
+            }
+        }
+        let mut child = command
             .arg(url.as_str())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

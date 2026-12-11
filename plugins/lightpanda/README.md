@@ -20,6 +20,12 @@
 
 包内引擎固定为 Lightpanda `1.0.7`，构建时校验 SHA-256。
 
+运行环境不是“任意 Linux”：引擎是 x86-64 ELF，要求 glibc ≥ 2.35（插件壳子要求
+2.34），并依赖系统的 `libc` / `libm` / `libgcc_s`。Alpine 等 musl 环境、ARM64、
+Windows/macOS 原生都不能直接运行；HTTPS 还需要系统的 CA 证书。发版包只声明
+`x86_64-unknown-linux-gnu`，宿主平台必须匹配。截图使用包内 Noto Sans SC，
+不要求宿主机预装中文字体。
+
 ## 构建与安装
 
 在 Linux（或 WSL）里、仓库根目录：
@@ -33,7 +39,9 @@ plugin-tools build --platform x86_64-unknown-linux-gnu --key ~/.svcd-dev/dev.pem
 ```
 
 `build.sh` 会下载固定的 Lightpanda 1.0.7 到 `out/lightpanda-cache/`，校验后放进
-`package/payload/bin/lightpanda-engine`；缓冲不会进包。首次构建约下载 77 MB。
+`package/payload/bin/lightpanda-engine`；同时下载固定版本的 Noto Sans SC 字体到
+`package/payload/fonts/`，两处都会校验 SHA-256，缓存不会进包。首次构建约下载
+77 MB 引擎 + 18 MB 字体。
 
 安装和启动：
 
@@ -80,6 +88,7 @@ plugin start lightpanda
 | `max_asset_bytes` | `10485760` | 单个资源上限；超限保留绝对 URL |
 | `max_total_mib` | `2048` | 单次任务的页面 + 资源总写入上限 |
 | `lightpanda_path` | `payload/bin/lightpanda-engine` | 引擎路径，相对路径按插件目录解析；仅用于换引擎 |
+| `render_fonts` | `[]` | 截图额外加载的字体文件列表（TrueType / OpenType / TTC，最多 8 个）；留空用包内 Noto Sans SC，相对路径按当前版本目录解析；显式路径不存在会报错 |
 
 保存目录结构：
 
@@ -184,11 +193,16 @@ plugin start lightpanda
 截图是同步能力，Lightpanda 进程退出后才返回，最长按 `min(page_timeout_secs, 25)`
 秒控制，避免撞上宿主单次调用超时。
 
+截图默认加载包内的 `payload/fonts/NotoSansSC-VF.ttf`（Noto Sans SC），所以中文
+页面不会渲染成方框；返回的 `render_fonts` 字段列出本次实际传给
+`lightpanda fetch --render-font` 的字体。要用自己的字体，在配置 `render_fonts`
+里写文件路径（按顺序加载，排在前面的优先）；留空即使用包内字体。
+
 ## 测试
 
 ```bash
 cd plugins/lightpanda
-cargo test                 # 39 个单元测试：URL 映射、CSS/HTML 改写、深度/队列/并发、配置、截图切分
+cargo test                 # 41 个单元测试：URL 映射、CSS/HTML 改写、深度/队列/并发、配置、截图切分
 ```
 
 端到端（需要 Lightpanda 引擎和 Linux）：
@@ -200,5 +214,6 @@ scripts/smoke.sh           # 构建、起本地页面、跑一次抓取并检查
 ## 许可
 
 插件代码：Apache-2.0。随包分发的 Lightpanda 是独立进程，采用 AGPL-3.0；全文见
-`payload/licenses/Lightpanda-LICENSE`，来源与版本见
+`payload/licenses/Lightpanda-LICENSE`。截图字体 Noto Sans SC 采用 SIL OFL 1.1，
+全文见 `payload/licenses/NotoSansSC-OFL.txt`。来源与版本见
 `payload/licenses/THIRD-PARTY-NOTICES.md`。

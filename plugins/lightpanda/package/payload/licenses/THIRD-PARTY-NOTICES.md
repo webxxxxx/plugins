@@ -13,3 +13,13 @@ Lightpanda 以独立可执行文件的形式放在 `payload/bin/lightpanda-engin
 <https://github.com/lightpanda-io/browser/releases/tag/1.0.7>
 
 对应源代码可从上面的源码地址获得，满足 AGPL 对源码提供的要求。
+
+## Noto Sans SC
+
+- 版本：`main` 分支的 `Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf`（构建时固定 SHA-256）
+- 项目：<https://github.com/notofonts/noto-cjk>
+- 许可：SIL Open Font License 1.1（全文见同目录 `NotoSansSC-OFL.txt`）
+
+字体放在 `payload/fonts/NotoSansSC-VF.ttf`，只在截图（PNG/PDF）时通过
+`lightpanda fetch --render-font` 加载，用来补齐 Lightpanda 内置 DejaVu 字体缺少的
+中文字形。插件不修改字体文件。

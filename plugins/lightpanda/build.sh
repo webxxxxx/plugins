@@ -29,6 +29,8 @@ esac
 
 [ -f "$HERE/package/payload/licenses/Lightpanda-LICENSE" ] ||
     die "缺少 package/payload/licenses/Lightpanda-LICENSE（AGPL 全文）"
+[ -f "$HERE/package/payload/licenses/NotoSansSC-OFL.txt" ] ||
+    die "缺少 package/payload/licenses/NotoSansSC-OFL.txt（OFL 全文）"
 
 URL="https://github.com/lightpanda-io/browser/releases/download/1.0.7/$ASSET"
 CACHE_DIR="$HERE/out/lightpanda-cache"
@@ -68,6 +70,36 @@ fi
 install -m 755 "$CACHE" "$HERE/package/payload/bin/lightpanda-engine" 2>/dev/null ||
     { cp "$CACHE" "$HERE/package/payload/bin/lightpanda-engine"; chmod 755 "$HERE/package/payload/bin/lightpanda-engine"; }
 echo "lightpanda: engine $HERE/package/payload/bin/lightpanda-engine" >&2
+
+# 截图用的中文字体：Lightpanda 自带 DejaVu 没有 CJK 字形，不额外加载字体会把
+# 中文渲染成方框。字体随包分发，避免要求宿主机预装中文字体。
+FONT_NAME=NotoSansSC-VF.ttf
+FONT_SHA256=d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964
+FONT_URL="https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/Variable/TTF/Subset/$FONT_NAME"
+FONT_CACHE="$CACHE_DIR/$FONT_NAME"
+FONT_DEST="$HERE/package/payload/fonts/$FONT_NAME"
+mkdir -p "$HERE/package/payload/fonts"
+
+if [ -f "$FONT_CACHE" ] && [ "$(sha256_of "$FONT_CACHE")" = "$FONT_SHA256" ]; then
+    :
+else
+    echo "lightpanda: 下载 $FONT_NAME（Noto Sans SC）…" >&2
+    rm -f "$FONT_CACHE.part"
+    curl -fL --retry 6 --retry-all-errors --retry-delay 3 -C - \
+        -o "$FONT_CACHE.part" "$FONT_URL" || true
+    if [ ! -f "$FONT_CACHE.part" ] || [ "$(sha256_of "$FONT_CACHE.part")" != "$FONT_SHA256" ]; then
+        rm -f "$FONT_CACHE.part"
+        curl -fL --retry 6 --retry-all-errors --retry-delay 3 \
+            -o "$FONT_CACHE.part" "$FONT_URL"
+    fi
+    [ "$(sha256_of "$FONT_CACHE.part")" = "$FONT_SHA256" ] ||
+        die "$FONT_NAME 的 SHA-256 不匹配；删除 $FONT_CACHE.part 后重试"
+    mv "$FONT_CACHE.part" "$FONT_CACHE"
+fi
+
+install -m 644 "$FONT_CACHE" "$FONT_DEST" 2>/dev/null ||
+    { cp "$FONT_CACHE" "$FONT_DEST"; chmod 644 "$FONT_DEST"; }
+echo "lightpanda: font $FONT_DEST" >&2
 
 if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx "$PLATFORM"; then
     die "当前工具链没有 $PLATFORM 目标：rustup target add $PLATFORM"

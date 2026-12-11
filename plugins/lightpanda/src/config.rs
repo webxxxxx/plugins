@@ -66,6 +66,12 @@ fn default_max_total_mib() -> u64 {
 fn default_lightpanda_path() -> String {
     "payload/bin/lightpanda-engine".to_string()
 }
+fn default_render_fonts() -> Vec<String> {
+    Vec::new()
+}
+
+/// 包内自带的中文字体；`render_fonts` 为空时用它，保证截图不出现方框。
+pub const BUNDLED_RENDER_FONT: &str = "payload/fonts/NotoSansSC-VF.ttf";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,6 +104,8 @@ pub struct Config {
     pub max_total_mib: u64,
     #[serde(default = "default_lightpanda_path")]
     pub lightpanda_path: String,
+    #[serde(default = "default_render_fonts")]
+    pub render_fonts: Vec<String>,
 }
 
 impl Default for Config {
@@ -117,6 +125,7 @@ impl Default for Config {
             max_asset_bytes: default_max_asset_bytes(),
             max_total_mib: default_max_total_mib(),
             lightpanda_path: default_lightpanda_path(),
+            render_fonts: default_render_fonts(),
         }
     }
 }
@@ -199,6 +208,24 @@ impl Config {
         }
         if self.lightpanda_path.contains('\0') {
             return Err("lightpanda_path 不能包含 NUL".to_string());
+        }
+        if self.render_fonts.len() > 8 {
+            return Err(format!(
+                "render_fonts 最多 8 个文件，当前 {}",
+                self.render_fonts.len()
+            ));
+        }
+        for font in &self.render_fonts {
+            let font = font.trim();
+            if font.is_empty() {
+                return Err("render_fonts 不能包含空路径".to_string());
+            }
+            if font.contains('\0') {
+                return Err("render_fonts 不能包含 NUL".to_string());
+            }
+            if font.len() > 4096 {
+                return Err("render_fonts 中单个路径超过 4096 字节".to_string());
+            }
         }
         Ok(())
     }
@@ -294,6 +321,42 @@ impl Config {
         }
         Ok(path)
     }
+
+    /// 截图用的字体文件。空列表表示用包内 `payload/fonts/NotoSansSC-VF.ttf`；
+    /// 显式配置时按顺序使用，相对路径按**当前版本目录**解析。显式路径不存在
+    /// 会直接报错，避免静默截出方框。
+    pub fn render_font_paths(&self, plugin_dir: &Path) -> Result<Vec<PathBuf>, String> {
+        let base = version_dir(plugin_dir);
+        if self.render_fonts.is_empty() {
+            let bundled = base.join(BUNDLED_RENDER_FONT);
+            return Ok(if bundled.is_file() {
+                vec![bundled]
+            } else {
+                Vec::new()
+            });
+        }
+        let mut paths = Vec::with_capacity(self.render_fonts.len());
+        for raw in &self.render_fonts {
+            let raw = raw.trim();
+            let path = Path::new(raw);
+            let path = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                base.join(path)
+            };
+            let metadata = fs::metadata(&path).map_err(|error| {
+                format!(
+                    "找不到截图字体 {}: {error}（render_fonts；相对路径按版本目录解析）",
+                    path.display()
+                )
+            })?;
+            if !metadata.is_file() {
+                return Err(format!("截图字体不是文件: {}", path.display()));
+            }
+            paths.push(path);
+        }
+        Ok(paths)
+    }
 }
 
 /// 当前安装版本目录：优先读 `<plugin_dir>/current`，再退回到可执行文件所在的
@@ -366,6 +429,47 @@ mod tests {
         fs::create_dir_all(dir.join("0.1.0")).expect("version dir");
         fs::write(dir.join("current"), b"0.1.0\n").expect("current");
         assert_eq!(version_dir(&dir), dir.join("0.1.0"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_fonts_default_to_bundled_font() {
+        let dir = std::env::temp_dir().join(format!("lightpanda-font-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("0.1.0/payload/fonts")).expect("font dir");
+        fs::write(dir.join("current"), b"0.1.0\n").expect("current");
+        fs::write(
+            dir.join("0.1.0").join(BUNDLED_RENDER_FONT),
+            b"not-a-real-font",
+        )
+        .expect("font");
+        let paths = Config::default()
+            .render_font_paths(&dir)
+            .expect("bundled font");
+        assert_eq!(paths, vec![dir.join("0.1.0").join(BUNDLED_RENDER_FONT)]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_fonts_resolve_relative_and_reject_missing() {
+        let dir =
+            std::env::temp_dir().join(format!("lightpanda-font-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("0.1.0/fonts")).expect("font dir");
+        fs::write(dir.join("current"), b"0.1.0\n").expect("current");
+        fs::write(dir.join("0.1.0/fonts/custom.ttf"), b"x").expect("font");
+        let config = Config {
+            render_fonts: vec!["fonts/custom.ttf".into()],
+            ..Config::default()
+        };
+        let paths = config.render_font_paths(&dir).expect("custom font");
+        assert_eq!(paths, vec![dir.join("0.1.0/fonts/custom.ttf")]);
+        let config = Config {
+            render_fonts: vec!["fonts/missing.ttf".into()],
+            ..Config::default()
+        };
+        let error = config.render_font_paths(&dir).unwrap_err();
+        assert!(error.contains("找不到截图字体"), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
 

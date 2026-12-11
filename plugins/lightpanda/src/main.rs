@@ -114,7 +114,7 @@ impl App {
             suffix += 1;
         }
         let job = Job::new(job_id, output_dir, config.clone(), url, depth);
-        let fetcher = Arc::new(LightpandaFetcher::new(binary, config));
+        let fetcher = Arc::new(LightpandaFetcher::new(binary, config, Vec::new()));
         let service_cancel = self.service_cancel.clone();
         let thread_job = Arc::clone(&job);
         let thread_config = config.clone();
@@ -222,13 +222,21 @@ impl App {
             Ok(binary) => binary,
             Err(error) => return ToolOutcome::error(error),
         };
+        let fonts = match config.render_font_paths(&self.plugin_dir) {
+            Ok(fonts) => fonts,
+            Err(error) => return ToolOutcome::error(error),
+        };
         let directory = output_root.join("screenshots");
         if let Err(error) = std::fs::create_dir_all(&directory) {
             return ToolOutcome::error(format!("创建截图目录 {}: {error}", directory.display()));
         }
         let mut shot_config = config.clone();
         shot_config.page_timeout_secs = shot_config.page_timeout_secs.min(25);
-        let fetcher = LightpandaFetcher::new(binary, &shot_config);
+        let font_list: Vec<String> = fonts
+            .iter()
+            .map(|font| font.to_string_lossy().into_owned())
+            .collect();
+        let fetcher = LightpandaFetcher::new(binary, &shot_config, fonts);
         let bytes = match fetcher.screenshot(&url, &self.service_cancel) {
             Ok(bytes) => bytes,
             Err(error) => return ToolOutcome::error(format!("截图失败: {error}")),
@@ -282,6 +290,7 @@ impl App {
             "screens": meta.len(),
             "bytes": total,
             "url": url.as_str(),
+            "render_fonts": font_list,
         });
         ToolOutcome::text(value.to_string())
     }

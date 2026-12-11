@@ -129,6 +129,18 @@
       "maxLength": 4096,
       "default": "payload/bin/lightpanda-engine",
       "description": "Lightpanda 可执行文件；相对路径按插件目录解析。仅用于替换包内自带的引擎。"
+    },
+    {
+      "key": "render_fonts",
+      "label": "截图字体（可选）",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "description": "截图时额外加载的字体文件（TrueType / OpenType / TTC），用于补齐包内字体没有的字符。留空使用包内 Noto Sans SC；相对路径按当前版本目录解析，文件不存在会直接报错。"
     }
   ]
 }

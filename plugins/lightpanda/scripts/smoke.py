@@ -22,6 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 ENGINE = HERE / "out" / "lightpanda-cache" / "lightpanda-x86_64-linux"
+FONT = HERE / "package" / "payload" / "fonts" / "NotoSansSC-VF.ttf"
 WRAPPER = HERE / "target" / "release" / "lightpanda"
 
 PAGES = {
@@ -36,6 +37,7 @@ PAGES = {
     "/b.html": """<!doctype html><html><body><p>b</p><a href="/">home</a></body></html>""",
     "/c.html": """<!doctype html><html><body><p>c</p></body></html>""",
     "/tall.html": """<!doctype html><html><body><div style="height:500px;background:#0f0">tall</div></body></html>""",
+    "/cn.html": """<!doctype html><html><head><meta charset="utf-8"></head><body><p>中文标题：离线镜像</p></body></html>""",
     "/a/b/sub.html": """<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/style.css"></head><body><p>deep</p><img src="/img/logo.svg"></body></html>""",
     "/style.css": "body { background: url('/img/logo.svg'); }\n",
@@ -138,6 +140,10 @@ def main() -> int:
         print(f"missing wrapper: {WRAPPER}", file=sys.stderr)
         print("run `cargo build --release` first", file=sys.stderr)
         return 2
+    if not FONT.is_file():
+        print(f"missing font: {FONT}", file=sys.stderr)
+        print("run `sh build.sh lightpanda 0.1.0 x86_64-unknown-linux-gnu` first", file=sys.stderr)
+        return 2
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -146,9 +152,11 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="lightpanda-smoke-", dir=str(HERE / "out")))
     plugin_dir = work / "plugin"
     (plugin_dir / "payload" / "bin").mkdir(parents=True)
+    (plugin_dir / "payload" / "fonts").mkdir(parents=True)
     (plugin_dir / "data").mkdir(parents=True)
     shutil.copy2(WRAPPER, plugin_dir / "payload" / "bin" / "lightpanda")
     shutil.copy2(ENGINE, plugin_dir / "payload" / "bin" / "lightpanda-engine")
+    shutil.copy2(FONT, plugin_dir / "payload" / "fonts" / FONT.name)
     config = {
         "threads": 2,
         "queue_size": 16,
@@ -217,6 +225,19 @@ def main() -> int:
         assert viewport_file.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         assert (viewport["width"], viewport["height"]) == (800, 40), viewport
 
+        chinese = plugin.call(
+            "screenshot",
+            {
+                "url": f"http://127.0.0.1:{port}/cn.html",
+                "mode": "viewport",
+                "width": 800,
+                "height": 300,
+            },
+        )
+        assert chinese["render_fonts"], chinese
+        assert chinese["render_fonts"][0].endswith(FONT.name), chinese
+        assert Path(chinese["files"][0]).is_file(), chinese
+
         scroll = plugin.call(
             "screenshot",
             {
@@ -238,6 +259,7 @@ def main() -> int:
         print("PASS  JavaScript rendered before saving")
         print("PASS  page links are relative and assets are in assets/{css,img}")
         print("PASS  screenshot viewport and scroll modes")
+        print("PASS  Chinese screenshot loads the bundled font")
         return 0
     finally:
         plugin.close()
