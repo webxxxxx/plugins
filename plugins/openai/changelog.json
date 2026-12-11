@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "openai",
-  "generated_at": "2026-12-11T15:19:25Z",
+  "generated_at": "2026-12-11T16:21:44Z",
   "releases": [
+    {
+      "version": "0.1.1",
+      "released": "2026-12-11T16:21:24Z",
+      "notes": "- fix(openai): headers 模板改成 JSON 字符串，表单不再报类型错误 (#63)\n- docs(openai): 标注需要 svcd 0.1.94+"
+    },
     {
       "version": "0.1.0",
       "released": "2026-12-11T15:19:05Z",
