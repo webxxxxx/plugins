@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-07T14:02:33Z",
+  "generated_at": "2026-12-11T14:14:50Z",
   "releases": [
+    {
+      "version": "0.1.93",
+      "released": "2026-12-11T14:14:20Z",
+      "notes": "- fix(console): #824/#825 终态重画列表、5 行 clamp 与按钮去重（评审修复）\n- merge #824/#825 review fixes: 终态重画列表 + 5 行 clamp 按钮去重\n- test(flow): #820 pin 顺序改为确定性单测，去掉进程级崩溃窗口\n- merge #820: 子 run 冻结文档快照与 in-flight reattach 恢复\n- fix(profile): #826 pc 档求值预算提到 200k 项 / 5M 步，覆盖 1 MiB 文本聚合\n- merge #826: pc 档求值预算 200k 项 / 5M 步\n- fix(samples): #827 aggregate 对缺失 signal payload 容错\n- merge #827: aggregate 对缺失 signal payload 容错\n- feat(flow): #828 wait 暂停从下游引用推导 payload 字段，控制台渲染表单\n- merge #828: wait 暂停从下游引用推导 payload 字段\n- fix(flow): #828 wait schema 评审修复（子 run 传播、表单类型、显式 null）\n- merge #828 review fixes: 子 run 传播 schema、表单类型、显式 null\n- feat(flow): #829 失败节点从该节点重试同一条 run\n- merge #829: 失败节点从该节点重试同一条 run\n- feat(console): #830 运行详情按逻辑节点聚合循环轮次，点击次数看输出\n- merge #830: 运行详情按逻辑节点聚合循环轮次\n- feat(console): #831 编排列表给暂停 run 的继续入口（human/wait 弹表单）\n- merge #831: 编排列表给暂停 run 的继续入口\n- fix(flow): #832 评审修复：size 门、retry 校验/竞态、节点状态与 5 行、文档\n- merge #832: #829/#830/#831 评审修复\n- feat(console): #834 失败节点重试换成图标按钮\n- merge #834: 失败节点重试换成图标按钮\n- feat(console): #835 暂停表单一行布局、等待审批/等待数据标题与提交/取消\n- merge #835: 暂停表单美化\n- fix(console,http): #836 节点表挂载后量高、SSE 终态写 chunked 终止块\n- merge #836: 节点表挂载后量高、SSE 终止块\n- feat(console): #837 节点表只折叠循环节点，普通节点恢复内联输出\n- merge #837: 节点表只折叠循环节点\n- perf(console): #838 运行详情大输出截断、SSE 350ms 合并刷新与滚动保持\n- merge #838: 运行详情性能优化\n- perf(console): #839 预览截断阈值降到 500 字符\n- merge #839: 预览截断阈值降到 500\n- feat(flow): #840 视图只带500字符预览+truncated，完整内容走 /runs/{id}/content\n- feat(flow,console): #840 视图 500 字符预览+truncated、/content 按需取完整输出、媒体 URL 渲染\n- merge #840: 视图 500 字符预览 + 完整内容接口\n- feat(console): #841 暂停表单取消=取消任务、去掉默认 json 与说明文字\n- merge #841: 暂停表单精简\n- feat(console): #842 等待数据表单恢复显示 signal 名\n- merge #842: 等待数据表单显示 signal 名\n- feat(file): #843 file.read/file.write 去掉 1 MiB 大小上限"
+    },
     {
       "version": "0.1.92",
       "released": "2026-12-06T09:07:40Z",
@@ -97,11 +102,6 @@
       "version": "0.1.63",
       "released": "2026-12-01T13:33:24Z",
       "notes": "- docs(mcp): list the 23 svcd.* management tools with method, tier and arguments (#442)\n- fix(console): 插件根编辑区改成图标行卡，详情弹层只留一个滚动区 (#443, #444)\n- feat(console): 可安装详情按商店详情布局，图标头 + 胶囊信息 (#444)"
-    },
-    {
-      "version": "0.1.62",
-      "released": "2026-12-01T13:14:41Z",
-      "notes": "- fix(console): 主列表回到 1120 宽度，自启开关类名避开配置表单的 .switch (#441)"
     }
   ]
 }
