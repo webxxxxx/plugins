@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "obscura",
-  "generated_at": "2026-12-11T16:33:10Z",
+  "generated_at": "2026-12-11T16:59:05Z",
   "releases": [
+    {
+      "version": "0.1.4",
+      "released": "2026-12-11T16:58:46Z",
+      "notes": "- merge #65: Obscura 截图等待改用 load\n- fix(obscura): 截图等待改用 load，避免大站 networkidle0 超时 (#65)"
+    },
     {
       "version": "0.1.3",
       "released": "2026-12-11T16:32:43Z",
