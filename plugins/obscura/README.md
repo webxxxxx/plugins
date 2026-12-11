@@ -1,4 +1,4 @@
-# Obscura 离线镜像
+# Obscura
 
 输入一个网址和层数，插件用 [Obscura](https://github.com/h4ckf0r0day/obscura)
 执行页面里的 JavaScript，再把渲染后的 HTML、CSS、图片等保存到本地。页面之间的
@@ -59,7 +59,7 @@ Linux 包依赖 glibc，Windows 包依赖 VC runtime，不能做成纯静态 mus
 ```bash
 plugin install dist/obscura-0.1.0-x86_64-unknown-linux-gnu.spk
 plugin start obscura
-# 控制台 → 插件 → Obscura 离线镜像 → 打开
+# 控制台 → 插件 → Obscura → 打开
 ```
 
 首装默认不自启；`plugin start` 后再打开页面。
@@ -154,8 +154,8 @@ plugin start obscura
 - `<style>` 块和外部 CSS 会改写；内联 `style="..."` 属性暂不改写。
 - 页面里的脚本会保留（动态内容已经渲染进 HTML），离线执行时依赖线上 API 的脚本
   可能报错，但不会影响静态内容浏览。
-- 截图的 `scroll` 模式是对整页渲染结果做本地切分，不会真的派发滚动事件；依赖
-  滚动懒加载的图片/区块可能不在整页图里。
+- 截图的 `scroll` 模式按 `height` 逐屏 clip 取图，不会真的派发滚动事件；依赖
+  滚动懒加载的图片/区块可能不在截图里。
 - Obscura 的 CSS/Web API 覆盖仍在演进，长尾样式和平台字体栅格化可能与 Chromium
   有差异。
 
@@ -167,6 +167,7 @@ plugin start obscura
 | --- | --- | --- |
 | `download_site` | `{job_id?}` | 已完成任务的输出目录打包成 `<job_id>.zip` |
 | `download_screenshots` | `{files: string[]}` | 单张直接返回 PNG；多张返回 `screenshots.zip` |
+| `clear` | `{}` | 清空保存位置下所有截图与离线站点；任务运行中拒绝 |
 
 `download_site` 只接受当前/最近任务，任务运行中会拒绝；包内包含 `job.json`、
 `pages.json`、页面和资源，不包括 `screenshots/`。总大小受宿主 blob 上限
@@ -181,9 +182,10 @@ plugin start obscura
 | `crawl_status` | `{job_id?}` | 当前/指定任务状态；无任务时返回 `idle` 与当前配置 |
 | `crawl_cancel` | `{job_id?}` | 取消后状态；已保存页面保留并完成链接相对化 |
 | `crawl_files` | `{url, depth, refresh?}` | 等待抓取完成（最多 `sync_wait_secs`），返回输出目录内全部文件的**绝对路径** |
-| `screenshot` | `{url, mode?, width?, height?, max_screens?}` | 截图并返回 PNG 绝对路径；`viewport` 第一屏、`full` 整页、`scroll` 逐屏 |
+| `screenshot` | `{url, mode?, width?, height?, max_screens?}` | 截图并返回 PNG 绝对路径；`viewport` 第一屏、`full` 整页、`scroll` 按 clip 逐屏 |
 | `download_site` | `{job_id?}` | 离线网站 zip 的 blob |
 | `download_screenshots` | `{files}` | 单张 PNG 或多张 `screenshots.zip` 的 blob |
+| `clear` | `{}` | 清空保存位置；返回删除项数与失败项 |
 
 `crawl_files` 的返回示例：
 
@@ -216,7 +218,7 @@ plugin start obscura
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
 | `url` | 必填 | http / https 页面 |
-| `mode` | `viewport` | `viewport` 只留第一屏；`full` 整页一张；`scroll` 按 `height` 逐屏切 |
+| `mode` | `viewport` | `viewport` 只留第一屏；`full` 整页一张；`scroll` 按 `height` 逐屏 clip |
 | `width` | `1920` | 320..3840；同时设置 CDP 视口宽度，页面会按此宽度重新排版 |
 | `height` | `1080` | 200..4320；视口/单屏高度 |
 | `max_screens` | `3` | 1..20；仅 `scroll` 模式使用 |
@@ -224,8 +226,9 @@ plugin start obscura
 `scroll` 返回 `files` 数组（每屏一张），最后一张可能不足 `height`。所有截图在
 `<output_root>/screenshots/` 下，文件名带主机与时间；同一批多张时追加 `-01`、`-02`。
 截图通过临时 `obscura serve` 的 CDP 完成：`Emulation.setDeviceMetricsOverride`
-设视口，`Page.captureScreenshot` 的 `captureBeyondViewport` 拿整页。进程退出后
-才返回，最长按 `min(page_timeout_secs, 25)` 秒控制。
+设视口。`viewport` 用视口截图，`full` 用 `captureBeyondViewport` 拿整页；
+`scroll` 用 `Page.getLayoutMetrics` 数屏后按 `clip` 逐屏取，避免大页面整页
+栅格化超时。进程退出后才返回，最长按 `min(page_timeout_secs, 25)` 秒控制。
 
 截图默认加载包内 `payload/fonts`（Noto Sans SC），中文页面不会渲染成方框；
 返回的 `font_dirs` 字段列出本次实际传给 `--font-dir` 的目录。要换字体，在配置
