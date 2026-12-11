@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-11T17:16:37Z",
+  "generated_at": "2026-12-11T17:26:33Z",
   "releases": [
+    {
+      "version": "0.1.99",
+      "released": "2026-12-11T17:26:06Z",
+      "notes": "- feat(console): 输出弹框用只读 textarea 并默认全选 (#926)\n- merge #926: 输出弹框默认全选"
+    },
     {
       "version": "0.1.98",
       "released": "2026-12-11T17:15:58Z",
@@ -97,11 +102,6 @@
       "version": "0.1.71",
       "released": "2026-12-01T15:51:36Z",
       "notes": "- feat(console): 可安装行的图标与名称也打开详情 (#447)"
-    },
-    {
-      "version": "0.1.70",
-      "released": "2026-12-01T15:11:06Z",
-      "notes": "- fix(console): 详情去掉已安装明细行与打开/配置按钮，只在可升级时给升级按钮 (#447)"
     }
   ]
 }
