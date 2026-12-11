@@ -1,0 +1,8 @@
+# Build output never ships; the packer collects package/ only.
+/target/
+/dist/
+/out/
+/package/payload/bin/*
+
+# The scaffolded project generates its own lockfile (same as plugin-store).
+/Cargo.lock

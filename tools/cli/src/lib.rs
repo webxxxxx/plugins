@@ -827,6 +827,13 @@ fn materialize_scripts(
     Ok(copied)
 }
 
+/// Point one staged action at the built binary when it named the authored one.
+fn rewrite_entry_path(entry: &mut Value, declared: &str, exec: &str) {
+    if entry.get("path").and_then(Value::as_str) == Some(declared) {
+        entry["path"] = Value::String(exec.to_string());
+    }
+}
+
 /// Every payload path a manifest names: `exec`, the lifecycle hooks, and the
 /// `paths` of any capability that declares one.
 fn manifest_paths(manifest: &Value) -> Vec<(String, String)> {
@@ -996,14 +1003,34 @@ pub fn stage_package(
         // `configCheck` almost always runs the same binary the build just
         // renamed: the authored manifest says `payload/bin/ddns` while a Windows
         // build stages `ddns.exe`, and the host refuses a check whose path is
-        // not in `files[]`. Only the entry that names the exec path follows the
-        // rename — a check that runs a separate script keeps its own name.
-        if let (Some(declared), Some(check)) = (
-            declared,
-            view.get_mut("configCheck").and_then(Value::as_object_mut),
-        ) {
-            if check.get("path").and_then(Value::as_str) == Some(declared.as_str()) {
-                check.insert("path".to_string(), Value::String(exec.to_string()));
+        // not in `files[]`. An entry that names the exec path follows the
+        // rename; one that runs a separate script keeps its own name.
+        if let Some(declared) = declared {
+            // Any entry that runs the same binary follows the rename: the
+            // config check, capability hooks and lifecycle actions. A hook
+            // that runs a different script keeps its own name.
+            if let Some(check) = view.get_mut("configCheck") {
+                rewrite_entry_path(check, &declared, exec);
+            }
+            if let Some(capabilities) = view
+                .get_mut("capabilities")
+                .and_then(Value::as_array_mut)
+            {
+                for capability in capabilities {
+                    if let Some(hook) = capability.get_mut("hook") {
+                        rewrite_entry_path(hook, &declared, exec);
+                    }
+                }
+            }
+            if let Some(lifecycle) = view
+                .get_mut("lifecycle")
+                .and_then(Value::as_object_mut)
+            {
+                for action in ["start", "started", "stop", "status"] {
+                    if let Some(hook) = lifecycle.get_mut(action) {
+                        rewrite_entry_path(hook, &declared, exec);
+                    }
+                }
             }
         }
     }
@@ -1723,7 +1750,16 @@ mod tests {
   "schema": 1,
   "id": "demo",
   "version": "1.0.0",
-  "exec": { "path": "payload/bin/demo", "ready": "notify" }
+  "exec": { "path": "payload/bin/demo", "ready": "notify" },
+  "capabilities": [
+    {
+      "name": "demo",
+      "desc": "demo",
+      "inputSchema": {},
+      "hook": { "path": "payload/bin/demo", "timeout": 300 }
+    }
+  ],
+  "lifecycle": { "stop": { "path": "payload/bin/demo" } }
 }"#,
         )
         .unwrap();
@@ -1744,6 +1780,12 @@ mod tests {
         assert_eq!(manifest["exec"]["path"], "payload/bin/demo.exe");
         // `ready` is the manifest's own field and must survive the rewrite.
         assert_eq!(manifest["exec"]["ready"], "notify");
+        // Every entry that runs the exec binary follows it, not just `exec`.
+        assert_eq!(
+            manifest["capabilities"][0]["hook"]["path"],
+            "payload/bin/demo.exe"
+        );
+        assert_eq!(manifest["lifecycle"]["stop"]["path"], "payload/bin/demo.exe");
         // The authored manifest is untouched: other platforms still get it.
         let bytes = fs::read(root.join("package/manifest.json")).unwrap();
         let base: Value = serde_json::from_slice(&bytes).unwrap();

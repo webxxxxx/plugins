@@ -1,0 +1,197 @@
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::thread::{self, JoinHandle};
+
+use openai::api::Api;
+use openai::config::Config;
+use serde_json::{json, Value};
+
+struct Request {
+    method: String,
+    path: String,
+    headers: BTreeMap<String, String>,
+    body: String,
+}
+
+/// Answer exactly one HTTP request. `status` is e.g. `200 OK`.
+fn serve_once(status: &'static str, response_body: &'static str) -> (String, JoinHandle<Request>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("address");
+    let handle = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept");
+        let mut reader = BufReader::new(stream);
+        let mut request_line = String::new();
+        reader.read_line(&mut request_line).expect("request line");
+        let mut headers = BTreeMap::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("header");
+            if line == "\r\n" || line == "\n" {
+                break;
+            }
+            let (name, value) = line.split_once(':').expect("header colon");
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+        let length = headers
+            .get("content-length")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut body = vec![0u8; length];
+        reader.read_exact(&mut body).expect("body");
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            response_body.len(),
+            response_body
+        );
+        reader
+            .get_mut()
+            .write_all(response.as_bytes())
+            .expect("response");
+        let mut parts = request_line.split_whitespace();
+        Request {
+            method: parts.next().unwrap_or_default().to_string(),
+            path: parts.next().unwrap_or_default().to_string(),
+            headers,
+            body: String::from_utf8(body).expect("utf-8"),
+        }
+    });
+    (format!("http://{address}/v1"), handle)
+}
+
+fn api(base_url: String) -> Api {
+    Api::new(Config {
+        api_key: "sk-test".to_string(),
+        base_url,
+        ..Config::default()
+    })
+    .expect("api")
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+}
+
+#[test]
+fn chat_sends_the_expected_request_and_returns_the_raw_object() {
+    let (base_url, server) = serve_once(
+        "200 OK",
+        r#"{"id":"chatcmpl-1","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#,
+    );
+    let api = api(base_url);
+    let result = runtime()
+        .block_on(api.call(
+            "chat",
+            &json!({"messages": [{"role": "user", "content": "hello"}]}),
+        ))
+        .expect("chat");
+    assert_eq!(result["id"], "chatcmpl-1");
+
+    let request = server.join().expect("server");
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/v1/chat/completions");
+    assert_eq!(
+        request.headers.get("authorization").map(String::as_str),
+        Some("Bearer sk-test")
+    );
+    let body: Value = serde_json::from_str(&request.body).expect("body json");
+    assert_eq!(body["model"], "gpt-4o-mini");
+    assert_eq!(body["stream"], false);
+    assert_eq!(body["messages"][0]["content"], "hello");
+}
+
+#[test]
+fn models_uses_get_and_needs_no_body() {
+    let (base_url, server) = serve_once("200 OK", r#"{"object":"list","data":[]}"#);
+    let api = api(base_url);
+    let result = runtime()
+        .block_on(api.call("models", &json!({})))
+        .expect("models");
+    assert_eq!(result["object"], "list");
+
+    let request = server.join().expect("server");
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/v1/models");
+    assert!(request.body.is_empty());
+}
+
+#[test]
+fn embed_supports_base64_and_passes_the_model_default() {
+    let (base_url, server) = serve_once(
+        "200 OK",
+        r#"{"object":"list","model":"text-embedding-3-small","data":[{"index":0,"embedding":"AA=="}]}"#,
+    );
+    let api = api(base_url);
+    let result = runtime()
+        .block_on(api.call(
+            "embed",
+            &json!({"input": "hello", "encoding_format": "base64"}),
+        ))
+        .expect("embed");
+    assert_eq!(result["data"][0]["embedding"], "AA==");
+
+    let request = server.join().expect("server");
+    assert_eq!(request.path, "/v1/embeddings");
+    let body: Value = serde_json::from_str(&request.body).expect("body json");
+    assert_eq!(body["model"], "text-embedding-3-small");
+    assert_eq!(body["encoding_format"], "base64");
+}
+
+#[test]
+fn responses_sends_the_body_to_the_responses_path() {
+    let (base_url, server) = serve_once(
+        "200 OK",
+        r#"{"id":"resp_1","object":"response","output":[]}"#,
+    );
+    let api = api(base_url);
+    let result = runtime()
+        .block_on(api.call(
+            "responses",
+            &json!({"input": "hello", "model": "gpt-4o-mini"}),
+        ))
+        .expect("responses");
+    assert_eq!(result["id"], "resp_1");
+
+    let request = server.join().expect("server");
+    assert_eq!(request.path, "/v1/responses");
+    let body: Value = serde_json::from_str(&request.body).expect("body json");
+    assert_eq!(body["stream"], false);
+    assert_eq!(body["input"], "hello");
+}
+
+#[test]
+fn an_api_error_is_readable_and_mentions_the_provider_message() {
+    let (base_url, server) = serve_once(
+        "401 Unauthorized",
+        r#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"#,
+    );
+    let api = api(base_url);
+    let error = runtime()
+        .block_on(api.call(
+            "chat",
+            &json!({"messages": [{"role": "user", "content": "hello"}]}),
+        ))
+        .expect_err("401");
+    assert!(error.contains("Incorrect API key provided"), "{error}");
+    assert!(error.contains("invalid_api_key"), "{error}");
+    // The key never leaks into the error text.
+    assert!(!error.contains("sk-test"), "{error}");
+    let _ = server.join();
+}
+
+#[test]
+fn a_missing_messages_array_fails_before_any_request() {
+    let api = Api::new(Config {
+        api_key: "sk-test".to_string(),
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        ..Config::default()
+    })
+    .expect("api");
+    let error = runtime()
+        .block_on(api.call("chat", &json!({})))
+        .expect_err("messages");
+    assert!(error.contains("messages"), "{error}");
+}

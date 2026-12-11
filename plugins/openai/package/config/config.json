@@ -1,0 +1,10 @@
+{
+  "api_key": "",
+  "base_url": "https://api.openai.com/v1",
+  "organization": "",
+  "project": "",
+  "default_model": "gpt-4o-mini",
+  "embedding_model": "text-embedding-3-small",
+  "timeout_ms": 120000,
+  "headers": {}
+}

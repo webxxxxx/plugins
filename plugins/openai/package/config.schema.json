@@ -1,0 +1,63 @@
+{
+  "schema": 2,
+  "title": "OpenAI 客户端",
+  "format": "json",
+  "fields": [
+    {
+      "key": "api_key",
+      "label": "API Key",
+      "type": "string",
+      "secret": true,
+      "description": "留空则回退到环境变量 OPENAI_API_KEY。"
+    },
+    {
+      "key": "base_url",
+      "label": "Base URL",
+      "type": "string",
+      "default": "https://api.openai.com/v1",
+      "description": "OpenAI 兼容服务的根地址，例如 https://api.deepseek.com/v1；末尾斜杠会去掉。"
+    },
+    {
+      "key": "organization",
+      "label": "Organization",
+      "type": "string",
+      "description": "可选；非空时作为 OpenAI-Organization 请求头发送。"
+    },
+    {
+      "key": "project",
+      "label": "Project",
+      "type": "string",
+      "description": "可选；非空时作为 OpenAI-Project 请求头发送。"
+    },
+    {
+      "key": "default_model",
+      "label": "默认对话模型",
+      "type": "string",
+      "default": "gpt-4o-mini",
+      "description": "chat / responses 没有传 model 时使用。"
+    },
+    {
+      "key": "embedding_model",
+      "label": "默认向量模型",
+      "type": "string",
+      "default": "text-embedding-3-small",
+      "description": "embed 没有传 model 时使用。"
+    },
+    {
+      "key": "timeout_ms",
+      "label": "默认超时（毫秒）",
+      "type": "integer",
+      "min": 1,
+      "max": 300000,
+      "default": 120000,
+      "description": "单次调用上限；能力参数里的 timeout_ms 可逐次覆盖。"
+    },
+    {
+      "key": "headers",
+      "label": "额外请求头（JSON 对象）",
+      "type": "text",
+      "secret": true,
+      "description": "可选；填 JSON 对象字符串，例如 {\"X-Custom\":\"value\"}。凭据优先放 API Key。"
+    }
+  ]
+}

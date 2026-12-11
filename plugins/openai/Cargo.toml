@@ -1,0 +1,39 @@
+[package]
+name = "openai"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "openai"
+path = "src/lib.rs"
+
+[[bin]]
+name = "openai"
+path = "src/main.rs"
+
+[dependencies]
+# 0.32 still uses reqwest 0.12 + ring, which the repo's cross toolchain already
+# builds for every target (0.43 moved to reqwest 0.13 + aws-lc-rs). The API
+# groups below are the ones this package exposes; `byot` passes the request and
+# response through as JSON so compatible providers keep working.
+async-openai = { version = "0.32.0", default-features = false, features = [
+    "rustls-webpki-roots",
+    "byot",
+    "chat-completion",
+    "embedding",
+    "model",
+    "responses",
+] }
+serde_json = "1"
+# Same http crate reqwest 0.12 uses; HeaderName is the owned name that
+# `OpenAIConfig::with_header` accepts for a config-provided header.
+http = "1"
+tokio = { version = "1", features = ["rt", "time", "macros"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
