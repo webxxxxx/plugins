@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-11T15:19:36Z",
+  "generated_at": "2026-12-11T15:56:11Z",
   "releases": [
+    {
+      "version": "0.1.95",
+      "released": "2026-12-11T15:55:35Z",
+      "notes": "- fix(console): 无 flow 构建不再请求 /api/v1/flows (#920)\n- merge #920: 无 flow 构建不再请求 /api/v1/flows\n- fix(test): README 配置表守卫适配重写后的标题与分组行 (#921)\n- merge #921: README 配置表守卫适配重写后的 README\n- fix(console): 工具型 core 安装后在系统组件页显示已安装 (#922)\n- fix(upgrade): 小 /data 设备流式解包并只解二进制 (#923)\n- merge #922: 工具型 core 安装后在系统组件页显示已安装\n- merge #923: 小 /data 设备流式解包并只解二进制"
+    },
     {
       "version": "0.1.94",
       "released": "2026-12-11T15:17:03Z",
@@ -97,11 +102,6 @@
       "version": "0.1.66",
       "released": "2026-12-01T14:18:47Z",
       "notes": "- fix(console): 插件令牌 401 自己换新令牌重试，不再当成会话过期 (#446)\n- merge #446: 插件令牌 401 自愈，不再跳登录"
-    },
-    {
-      "version": "0.1.64",
-      "released": "2026-12-01T13:58:36Z",
-      "notes": "- docs(readme): 控制台截图换成新版界面\n- feat(console): 下拉框自绘箭头、关窗动作去序号、未设置占位对齐 (#445)\n- merge #445: 下拉框三处打磨"
     }
   ]
 }
