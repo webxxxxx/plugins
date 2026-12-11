@@ -1,0 +1,28 @@
+[package]
+name = "lightpanda"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The plugin is a small, self-contained Rust binary. Lightpanda itself is a
+# separate native process shipped in `package/payload/bin/lightpanda-engine`;
+# it is never linked into this crate, so no third-party interpreter or runtime
+# is required on the host.
+[dependencies]
+svcd-plugin = { path = "../../sdk/rust" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+lol_html = "2"
+# 截图裁剪：Lightpanda 输出整页 PNG，视口/滚动模式在本地切分。
+png = "0.17"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,16 @@
+{
+  "threads": 2,
+  "queue_size": 256,
+  "output_root": "mirrors",
+  "max_pages": 500,
+  "max_depth": 5,
+  "page_timeout_secs": 60,
+  "asset_timeout_secs": 20,
+  "wait_until": "networkidle",
+  "wait_ms": 3000,
+  "sync_wait_secs": 15,
+  "download_assets": true,
+  "max_asset_bytes": 10485760,
+  "max_total_mib": 2048,
+  "lightpanda_path": "payload/bin/lightpanda-engine"
+}

@@ -2413,6 +2413,7 @@ python tools/tag.py all patch              # v*
 | [`plugins/sshd`](plugins/sshd) / [`plugins/sshfs`](plugins/sshfs) | shell 常驻服务、`exec`、`lifecycle.stop/status`、`configCheck` |
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
 | [`plugins/webbind`](plugins/webbind) | 单设备 `compat.devices` 的挂载型插件 |
+| [`plugins/lightpanda`](plugins/lightpanda) | 原生引擎随包分发（无解释器）、动态页面离线镜像、链接相对化、`crawl_files` 返回绝对路径、视口/滚动截图 |
 
 辅助文档：
 

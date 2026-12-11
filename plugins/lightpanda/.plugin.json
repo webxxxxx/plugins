@@ -1,0 +1,8 @@
+{
+  "name": "lightpanda",
+  "language": "rust",
+  "platforms": [
+    "x86_64-unknown-linux-gnu"
+  ],
+  "variants": []
+}

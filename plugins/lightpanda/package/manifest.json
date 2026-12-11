@@ -1,0 +1,249 @@
+{
+  "schema": 1,
+  "id": "lightpanda",
+  "name": "Lightpanda 离线镜像",
+  "version": "0.1.0",
+  "desc": "输入网址与层数，用 Lightpanda 渲染动态页面并离线保存；页面链接改写为相对路径，可直接离线跳转",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/lightpanda",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/lightpanda/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.1.92",
+  "icons": {
+    "svg": "payload/icons/lightpanda.svg"
+  },
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/lightpanda",
+    "ready": "notify"
+  },
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/lightpanda",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "crawl_start",
+      "desc": "启动一次离线镜像：url 是起始页面，depth 是含起始页的层数（1 只抓当前页）；立即返回任务状态，抓取在后台进行",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "http 或 https 起始网址"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "含起始页的爬取层数"
+          }
+        },
+        "required": [
+          "url",
+          "depth"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "crawl_status",
+      "desc": "查询任务进度；不传 job_id 时返回当前任务，没有任务时返回 idle 与当前配置",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "crawl_cancel",
+      "desc": "取消正在运行的任务；已保存的页面会保留，并完成链接相对化",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "crawl_files",
+      "desc": "给定网址与层数，抓取完成后返回输出目录内全部文件的绝对路径；等待超过 sync_wait_secs 时返回当前已保存文件并置 complete=false，之后可重复调用复用同一任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "http 或 https 起始网址"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "含起始页的爬取层数"
+          },
+          "refresh": {
+            "type": "boolean",
+            "default": false,
+            "description": "true 时忽略已完成任务，重新抓取一次"
+          }
+        },
+        "required": [
+          "url",
+          "depth"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "output_dir": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "page_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "screenshot",
+      "desc": "对指定 URL 渲染并截图：mode=viewport 只留第一屏，full 保留整页，scroll 按 height 逐屏切、最多 max_screens 张；PNG 保存到保存位置下的 screenshots/，返回绝对路径",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "http 或 https 网址"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "viewport",
+              "full",
+              "scroll"
+            ],
+            "default": "viewport",
+            "description": "viewport 第一屏 / full 整页 / scroll 逐屏滚动"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 320,
+            "maximum": 3840,
+            "default": 1920,
+            "description": "输出裁剪宽度；Lightpanda 仍以默认布局宽度渲染"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 4320,
+            "default": 1080,
+            "description": "单屏高度；scroll 模式按它切分"
+          },
+          "max_screens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 3,
+            "description": "scroll 模式最多切几张"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string",
+            "description": "第一张 PNG 的绝对路径"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "slices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "screens": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "mode",
+          "screens"
+        ]
+      }
+    }
+  ]
+}
