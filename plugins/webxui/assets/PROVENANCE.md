@@ -49,12 +49,13 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `assets/svelte-compiler.js` | `96d07e09dfa9b1b131f9053997fa36cbc41890b6814b8de08c0242cf98a5a484` |
-| `assets/aot-bundle.js` | `beb0b7d230da28cc7ac219d0e22f0c3f38e4380b7098255b71cd37a2e2761caa` |
+| `assets/aot-bundle.js` | `1cb1345a45fc32c6110ecba531f9ba0497df566891b566069cc02fa8bad7593e` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
-| `assets/server-helpers.js` | `baff4daba7d5a4e692aaf3bc12f72b1b9d4c2cd40fb107a1fb99bd200df7e731` |
+| `assets/server-helpers.js` | `f00d87554780bb1bca36a05b1ca7f36e4f78f6464f382bd4b11dcf860e87048a` |
+| `assets/export-plan.js` | `b40726234327554e63f1024c78ea260a3dcec9a990375b7826746bd6bd6a36cc` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
-| `package/payload/web/editor/index.html` | `31f588e407221d006c971727703e60d8a81a01e4c44ecfadfb65cd87befb7ffc` |
-| `package/payload/web/preview/preview.html` | `77df46d7a87a47bba48be397482623f23ff99dcd1a06a11f6123a975ed6b246f` |
+| `package/payload/web/editor/index.html` | `ab5f8c5bc9b5e5c67e0f6701dddaa4869c5cc3f2a015e296016a533ad040dbbf` |
+| `package/payload/web/preview/preview.html` | `211f197560424cd6a4b7840e20da377a7fd568a528e1a7182eede3e4f91542e0` |
 
 ## 更新资源
 
@@ -64,11 +65,15 @@
 cd <webxui>
 pnpm build:editor
 pnpm tsx spikes/rquickjs-aot/scripts/gen-aot-bundle.mjs
+pnpm tsx spikes/rquickjs-aot/scripts/gen-server-helpers.mjs
+node scripts/build-export-plan.mjs
+node scripts/build-export-assets.mjs
 cd <plugin>
 node scripts/sync-editor.mjs --webxui <webxui>
-cp <webxui>/spikes/rquickjs-aot/assets/aot-bundle.js assets/
 cargo test
 ```
+
+`sync-editor.mjs` 会把上面六个生成物（aot-bundle / server-helpers / export-plan / wx-runtime / wx-helpers / wx-boot）复制到 `assets/`；生成物比 `src/a2ui`、`src/aot`、`src/components`、`src/export`、`src/runtime` 旧时直接失败，提示先跑哪条生成命令——catalog 改了却忘了重新生成，导出就会报「没有声明 prop」。
 
 同步后跑 `cargo test`（引擎渲染三个快照并断言 `css_missing == 0`）和
 `webxui --selftest`，再在浏览器里走一遍导入组件/保存页面/预览/导出，不要只看文件

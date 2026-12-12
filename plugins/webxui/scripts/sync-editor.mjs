@@ -4,7 +4,16 @@
 //
 // The plugin build itself stays Node-free; this is the maintainer step that
 // refreshes committed assets after changing the editor or a component.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -54,6 +63,74 @@ mkdirSync(previewTarget, { recursive: true });
 writeFileSync(join(previewTarget, "preview.html"), previewHtml);
 rmSync(join(editorTarget, "preview.html"), { force: true });
 rmSync(join(plugin, "package", "payload", "web", "preview.html"), { force: true });
+
+/*
+ * AOT/导出产物是生成文件：catalog、编译器、导出管线都来自 WebXUI 的生成脚本。
+ * 改了 catalog 却没重新生成时，编辑器能编辑、一导出就报「没有声明 prop」。
+ * 这里先把生成物复制过来，并在比源码旧时直接失败，逼出重新生成。
+ */
+const watchers = ["src/a2ui", "src/aot", "src/components", "src/export", "src/runtime"];
+const generated = [
+  {
+    source: join(webxui, "spikes", "rquickjs-aot", "assets", "aot-bundle.js"),
+    target: join(plugin, "assets", "aot-bundle.js"),
+    script: "pnpm tsx spikes/rquickjs-aot/scripts/gen-aot-bundle.mjs",
+  },
+  {
+    source: join(webxui, "spikes", "rquickjs-aot", "assets", "server-helpers.js"),
+    target: join(plugin, "assets", "server-helpers.js"),
+    script: "pnpm tsx spikes/rquickjs-aot/scripts/gen-server-helpers.mjs",
+  },
+  {
+    source: join(webxui, ".scratch", "export-assets", "wx-export-plan.js"),
+    target: join(plugin, "assets", "export-plan.js"),
+    script: "node scripts/build-export-plan.mjs",
+  },
+  {
+    source: join(webxui, ".scratch", "export-assets", "wx-runtime.js"),
+    target: join(plugin, "assets", "wx-runtime.js"),
+    script: "node scripts/build-export-assets.mjs",
+  },
+  {
+    source: join(webxui, ".scratch", "export-assets", "wx-helpers.js"),
+    target: join(plugin, "assets", "wx-helpers.js"),
+    script: "node scripts/build-export-assets.mjs",
+  },
+  {
+    source: join(webxui, ".scratch", "export-assets", "wx-boot.js"),
+    target: join(plugin, "assets", "wx-boot.js"),
+    script: "node scripts/build-export-assets.mjs",
+  },
+];
+
+function newestMtime(path) {
+  const info = statSync(path);
+  if (!info.isDirectory()) return info.mtimeMs;
+  let newest = 0;
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const child = join(path, entry.name);
+    if (entry.isDirectory()) newest = Math.max(newest, newestMtime(child));
+    else if (/\.(ts|svelte)$/.test(entry.name)) newest = Math.max(newest, statSync(child).mtimeMs);
+  }
+  return newest;
+}
+
+const sourceMtime = Math.max(...watchers.map((dir) => newestMtime(join(webxui, dir))));
+for (const item of generated) {
+  if (!existsSync(item.source)) {
+    console.error(
+      `[sync-editor] 缺少生成物 ${item.source}\n  先跑：cd ${webxui} && ${item.script}`,
+    );
+    process.exit(1);
+  }
+  if (statSync(item.source).mtimeMs < sourceMtime) {
+    console.error(
+      `[sync-editor] ${item.source} 比源码旧：catalog/组件改动还没进 AOT 产物。\n  先跑：cd ${webxui} && ${item.script}`,
+    );
+    process.exit(1);
+  }
+  cpSync(item.source, item.target);
+}
 
 const componentsSource = join(webxui, "src", "components");
 const componentsTarget = join(plugin, "package", "payload", "web", "components");

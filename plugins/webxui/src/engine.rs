@@ -1586,6 +1586,39 @@ mod tests {
         );
     }
 
+    /// 回归：插件里的 AOT catalog 是生成产物（assets/aot-bundle.js）。改了
+    /// WebXUI catalog 却没重新生成时，编辑器能编辑、一导出就报「没有声明 prop」。
+    /// 这里用 Button.label 当探针：catalog 过期时 compileSurface 会直接失败。
+    #[test]
+    fn bundled_catalog_knows_current_component_props() {
+        let engine = test_engine();
+        let snapshot = serde_json::json!({
+            "surfaceId": "button-label",
+            "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+            "dataModel": {},
+            "components": [
+                { "id": "root", "component": "Column", "children": ["save"] },
+                {
+                    "id": "save",
+                    "component": "Button",
+                    "label": "保存",
+                    "action": { "event": { "name": "save" } }
+                }
+            ]
+        })
+        .to_string();
+        let files: HashMap<String, String> = engine
+            .export_page(&snapshot, "button-label", "/", None)
+            .expect("catalog 里没有 Button.label：先重新生成 assets/aot-bundle.js")
+            .into_iter()
+            .collect();
+        let html = files.get("index.html").expect("index.html");
+        assert!(
+            html.contains("保存"),
+            "Button.label 没有渲染进导出的 HTML，检查 server-helpers.js 是否同步更新"
+        );
+    }
+
     #[test]
     fn export_plan_accepts_imported_components() {
         let paths = install_status_pill("export-imported");
