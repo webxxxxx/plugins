@@ -167,6 +167,8 @@ enum Job {
     },
     Export {
         snapshot: String,
+        name: String,
+        route: String,
         title: Option<String>,
         reply: Sender<Result<Vec<(String, String)>, String>>,
     },
@@ -243,12 +245,16 @@ impl Engine {
     pub fn export_page(
         &self,
         snapshot: &str,
+        name: &str,
+        route: &str,
         title: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         let (reply, rx) = mpsc::channel();
         self.tx
             .send(Job::Export {
                 snapshot: snapshot.to_string(),
+                name: name.to_string(),
+                route: route.to_string(),
                 title: title.map(str::to_string),
                 reply,
             })
@@ -299,11 +305,14 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
             }
             Job::Export {
                 snapshot,
+                name,
+                route,
                 title,
                 reply,
             } => {
-                let result = ensure_worker(&mut worker, &paths)
-                    .and_then(|worker| worker.export(&snapshot, title.as_deref()));
+                let result = ensure_worker(&mut worker, &paths).and_then(|worker| {
+                    worker.export(&snapshot, &name, &route, title.as_deref())
+                });
                 match result {
                     Ok(files) => {
                         last_error = None;
@@ -484,14 +493,20 @@ impl Worker {
         context.with(|ctx| render_in(&ctx, components, css_cache, snapshot, title))
     }
 
-    fn export(&mut self, snapshot: &str, title: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    fn export(
+        &mut self,
+        snapshot: &str,
+        name: &str,
+        route: &str,
+        title: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
         let Worker {
             context,
             components,
             css_cache,
             ..
         } = self;
-        context.with(|ctx| export_in(&ctx, components, css_cache, snapshot, title))
+        context.with(|ctx| export_in(&ctx, components, css_cache, snapshot, name, route, title))
     }
 
     /// Compile one imported component to client modules the editor can Blob-import.
@@ -672,6 +687,8 @@ fn export_in(
     components: &HashMap<String, String>,
     css_cache: &mut HashMap<String, String>,
     snapshot: &str,
+    name: &str,
+    route: &str,
     title: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     ctx.globals()
@@ -693,8 +710,8 @@ fn export_in(
     let output = render_in(ctx, components, css_cache, snapshot, title)?;
 
     let meta = serde_json::json!({
-        "name": "page",
-        "route": "/",
+        "name": name,
+        "route": route,
         "title": output.title,
     })
     .to_string();

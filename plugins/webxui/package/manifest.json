@@ -222,6 +222,10 @@
             "type": "string",
             "description": "文件 id；给了就导出该文件的所有页面"
           },
+          "version": {
+            "type": "integer",
+            "description": "版本号；给了就导出该版本的冻结内容"
+          },
           "snapshot": {
             "type": "string",
             "description": "单页 snapshot JSON（没有 file 时必填）"

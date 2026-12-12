@@ -69,6 +69,8 @@ struct Webui {
     preview: Option<Preview>,
     /// 导出用的独立 QuickJS worker：导出会跑十几秒，不能占住渲染线程。
     export_engine: Option<Engine>,
+    /// 当前导出 worker 绑定的版本（None = 当前文件，Some(n) = 冻结版本）。
+    export_version: Option<u64>,
 }
 
 impl Plugin for Webui {
@@ -481,9 +483,14 @@ impl Webui {
     /// file the editor can download. Saved pages can be exported by name.
     fn export_site(&mut self, arguments: &Value) -> Result<Value, String> {
         // 三种入参：file（整份文件的所有页）、snapshot（单页）、两者都没有就报错。
+        let version = arguments.get("version").and_then(Value::as_u64);
         let mut targets: Vec<(String, String, String, String)> = Vec::new();
         if let Some(file_id) = arguments.get("file").and_then(Value::as_str) {
-            let file = crate::files::get(&self.paths, file_id)?;
+            // 带 version 就导出那一刻的冻结内容，否则导出当前文件。
+            let file = match version {
+                Some(value) => crate::files::get_version(&self.paths, file_id, value)?,
+                None => crate::files::get(&self.paths, file_id)?,
+            };
             let pages = file.get("pages").and_then(Value::as_array).cloned().unwrap_or_default();
             for (index, page) in pages.iter().enumerate() {
                 let name = page.get("name").and_then(Value::as_str).unwrap_or("page").to_string();
@@ -511,11 +518,20 @@ impl Webui {
             targets.push((name.to_string(), route.to_string(), title.to_string(), snapshot.to_string()));
         }
 
-        let paths = self.paths.clone();
-        if self.export_engine.is_none() {
+        // 版本导出要读冻结的组件目录，所以 worker 的 data 根不同。
+        let engine_paths = match (arguments.get("file").and_then(Value::as_str), version) {
+            (Some(file_id), Some(value)) => components::Paths {
+                web: self.paths.web.clone(),
+                data: crate::files::version_resources(&self.paths, file_id, value),
+            },
+            _ => self.paths.clone(),
+        };
+        if self.export_engine.is_none() || self.export_version != version {
             self.export_engine = Some(
-                Engine::spawn(paths).map_err(|error| format!("导出 worker 启动失败: {error}"))?,
+                Engine::spawn(engine_paths)
+                    .map_err(|error| format!("导出 worker 启动失败: {error}"))?,
             );
+            self.export_version = version;
         }
         let engine = self
             .export_engine
@@ -724,6 +740,7 @@ fn main() -> Exit {
             paths,
             preview,
             export_engine: None,
+            export_version: None,
         },
     )
 }

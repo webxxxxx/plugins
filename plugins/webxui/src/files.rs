@@ -416,6 +416,18 @@ fn write_version(
 }
 
 /// Version list, newest first.
+/// 读一个版本记录（不可变检查点）；导出据此保证「当时的内容」。
+pub fn get_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
+    let path = versions_dir(paths, id).join(format!("{version}.json"));
+    let text = fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("parse {}: {error}", path.display()))
+}
+
+/// 版本冻结的资源目录（导入组件源码），导出时作为组件来源。
+pub fn version_resources(paths: &Paths, id: &str, version: u64) -> PathBuf {
+    versions_dir(paths, id).join(format!("{version}.resources"))
+}
+
 pub fn list_versions(paths: &Paths, id: &str) -> Result<Vec<Value>, String> {
     validate_id(id)?;
     let dir = versions_dir(paths, id);
