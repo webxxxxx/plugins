@@ -1,6 +1,6 @@
 {
   "models_dir": "",
-  "math": false,
+  "math": true,
   "keep_furniture": false,
   "table_heads": false,
   "workers": 1,

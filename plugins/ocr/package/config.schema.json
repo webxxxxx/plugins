@@ -15,7 +15,7 @@
       "key": "math",
       "label": "识别数学公式",
       "type": "bool",
-      "default": false,
+      "default": true,
       "description": "把公式写成行内 LaTeX；需要模型目录包含 math_* 文件。"
     },
     {

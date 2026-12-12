@@ -27,7 +27,7 @@ JSON 结果的主要字段：
 ```json
 {
   "models_dir": "",
-  "math": false,
+  "math": true,
   "keep_furniture": false,
   "table_heads": false,
   "workers": 1,
@@ -36,7 +36,7 @@ JSON 结果的主要字段：
 ```
 
 - `models_dir` 留空使用包内 `payload/models/indra-ocr`；也可以指向自己的 Indra 模型目录。
-- `math=true` 需要模型目录里有 `math_*` 文件；本包默认只带非数学模型。
+- `math=true` 使用包内的 `math_*` 模型；默认开启，关闭后普通页面会更快。
 - `workers` 是单次调用内的 CPU worker 数（1–8）。每个 worker 复制一份 ONNX 会话，内存随之增加。
 - `read_root` 非空时，相对 `image` 从该目录解析，绝对路径越界会被拒绝；留空不限制路径。
 
@@ -56,7 +56,7 @@ flow run ocr-image \
 
 ## 模型与体积
 
-包内默认带 Indra 1.1.0 的完整非数学模型（det/rec/order/script/多语种识别/语言模型），约 **76 MB**；加上 ONNX Runtime、Rust 可执行文件，`.spk` 约 **100 MB** 左右。模型权重不进入 git，由 `build.sh` 按固定 SHA-256 下载并打进 `package/`。
+包内默认带 Indra 1.1.0 的完整模型（det/rec/order/script/多语种识别/语言模型/数学公式），约 **96 MB**；加上 ONNX Runtime、Rust 可执行文件，`.spk` 约 **115 MB**。模型权重不进入 git，由 `build.sh` 按固定 SHA-256 下载并打进 `package/`。
 
 Indra 权重使用 **modified OpenRAIL-M**，不是 Apache-2.0；商用前请读 `payload/licenses/INDRA-MODEL-LICENSE`。插件代码本身按仓库的 Apache-2.0 发布。
 
