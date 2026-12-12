@@ -65,7 +65,11 @@ pub fn blob_argument(arguments: &Value, field: &str) -> Result<Option<BlobArg>, 
         return Err(format!("blob exceeds {} bytes", MAX_BLOB_BYTES));
     }
     Ok(Some(BlobArg {
-        id: value.get("$blob").and_then(Value::as_str).unwrap_or("").to_string(),
+        id: value
+            .get("$blob")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         path: PathBuf::from(path),
         size,
     }))
@@ -213,7 +217,8 @@ mod tests {
         std::env::set_var("SVCD_TEMP_DIR", &root);
         let context = Context::from_env();
 
-        let mut writer = BlobWriter::create(&context, "../escape.txt", "text/plain").expect("writer");
+        let mut writer =
+            BlobWriter::create(&context, "../escape.txt", "text/plain").expect("writer");
         assert!(writer.path().starts_with(root.join("incoming")));
         writer.write_all(b"hi").expect("write");
         match writer.finish() {

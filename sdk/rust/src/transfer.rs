@@ -76,7 +76,10 @@ impl FileStore {
         let offset = arguments.get("offset").and_then(Value::as_u64).unwrap_or(0);
         let total = arguments.get("total").and_then(Value::as_u64).unwrap_or(0);
         let payload = arguments.get("data").and_then(Value::as_str).unwrap_or("");
-        let final_chunk = arguments.get("final").and_then(Value::as_bool).unwrap_or(false);
+        let final_chunk = arguments
+            .get("final")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         if total > MAX_FILE_BYTES {
             return ToolOutcome::error(format!("file exceeds {} bytes", MAX_FILE_BYTES));
@@ -187,7 +190,9 @@ impl FileStore {
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return ToolOutcome::error(format!("list {}: {}", self.root.display(), error)),
+            Err(error) => {
+                return ToolOutcome::error(format!("list {}: {}", self.root.display(), error))
+            }
         }
         entries.sort_by(|left, right| {
             left["name"]
@@ -232,11 +237,17 @@ mod tests {
         let reply = text(store.put(&json!({
             "path": "a.txt", "offset": 0, "total": payload.len(), "data": encoded, "final": true
         })));
-        assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["complete"], true);
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply).unwrap()["complete"],
+            true
+        );
 
         let reply = text(store.get(&json!({ "path": "a.txt", "offset": 0, "length": 1024 })));
         let value: Value = serde_json::from_str(&reply).unwrap();
-        assert_eq!(BASE64.decode(value["data"].as_str().unwrap()).unwrap(), payload);
+        assert_eq!(
+            BASE64.decode(value["data"].as_str().unwrap()).unwrap(),
+            payload
+        );
         assert_eq!(value["eof"], true);
         let _ = fs::remove_dir_all(root);
     }

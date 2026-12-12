@@ -45,7 +45,11 @@ pub fn file_argument(arguments: &Value, field: &str) -> Result<Option<FileArg>, 
         return Err(format!("file package exceeds {} bytes", MAX_FILE_BYTES));
     }
     Ok(Some(FileArg {
-        id: value.get("$file").and_then(Value::as_str).unwrap_or("").to_string(),
+        id: value
+            .get("$file")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         dir: PathBuf::from(dir),
         manifest: value
             .get("manifest")
