@@ -508,14 +508,12 @@ impl Webui {
                 return Err("这个文件没有可导出的页面".to_string());
             }
         } else {
-            let snapshot = arguments
-                .get("snapshot")
-                .and_then(Value::as_str)
+            let snapshot = snapshot_argument(arguments.get("snapshot"))
                 .ok_or_else(|| "export_site 需要 file 或 snapshot".to_string())?;
             let name = arguments.get("name").and_then(Value::as_str).unwrap_or("page");
             let route = arguments.get("route").and_then(Value::as_str).unwrap_or("/");
             let title = arguments.get("title").and_then(Value::as_str).unwrap_or(name);
-            targets.push((name.to_string(), route.to_string(), title.to_string(), snapshot.to_string()));
+            targets.push((name.to_string(), route.to_string(), title.to_string(), snapshot));
         }
 
         // 版本导出要读冻结的组件目录，所以 worker 的 data 根不同。
@@ -1111,6 +1109,15 @@ fn export_file_cli(args: &[String]) {
     }
 }
 
+/// `snapshot` 允许两种形态：JSON 字符串（CLI/文件）或对象（编辑器直接传状态）。
+fn snapshot_argument(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        Value::Object(_) | Value::Array(_) => Some(value?.to_string()),
+        _ => None,
+    }
+}
+
 fn export_cli(args: &[String]) {
     let name = args.first().cloned().unwrap_or_default();
     if name.is_empty() {
@@ -1354,6 +1361,22 @@ mod tests {
             declared, implemented,
             "manifest and code disagree on capabilities"
         );
+    }
+
+    #[test]
+    fn snapshot_argument_accepts_strings_and_objects() {
+        assert_eq!(
+            snapshot_argument(Some(&Value::String("{\"surfaceId\":\"x\"}".into()))),
+            Some("{\"surfaceId\":\"x\"}".to_string())
+        );
+        let object = json!({ "surfaceId": "x", "components": [] });
+        assert_eq!(
+            snapshot_argument(Some(&object)),
+            Some(object.to_string()),
+            "编辑器直接传对象，export_site 必须照收"
+        );
+        assert_eq!(snapshot_argument(Some(&Value::String("  ".into()))), None);
+        assert_eq!(snapshot_argument(None), None);
     }
 
     #[test]
