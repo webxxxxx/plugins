@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-12T08:24:30Z",
+  "generated_at": "2026-12-12T11:19:28Z",
   "releases": [
+    {
+      "version": "0.2.6",
+      "released": "2026-12-12T11:19:03Z",
+      "notes": "- feat(tool): 双模式包与 hook 并发\n- fix(tool): 卸载/重装时清掉 hook lane\n- fix(tool): 按评审收口双模式与并发"
+    },
     {
       "version": "0.2.5",
       "released": "2026-12-12T08:23:59Z",
@@ -97,11 +102,6 @@
       "version": "0.1.86",
       "released": "2026-12-02T22:05:06Z",
       "notes": "- fix(mcp): /mcp follows the bind-derived admission rule (#463)\n- fix(auth): local authority is not split by control endpoint (#464)\n- fix(console): 插件根新增行置底、配置弹框去掉三段说明，关窗行为 tip 去数字 (#467)\n- merge: 设置页收尾 (#467)\n- fix(config): 校验失败给人话：第几行、哪个字段、违背哪条规则 (#468)\n- merge: 配置校验失败给人话 (#468)\n- fix(console): 插件根输入框文字与上面的路径文字对齐 (#469)\n- merge: 插件根输入文字对齐 (#469)\n- feat(config): 校验提示用 schema 标签，原文弹框去掉说明、保存统一提示重启 (#470)\n- merge: 配置校验用 schema 标签 (#470)\n- fix(console): 配置分组标题与卡片共用一块底板 (#471)\n- merge: 配置分组底板 (#471)\n- fix(console): 配置分组底板换成 #f1f5fa，边框 #e3e9f3 (#472)\n- merge: 配置分组底板配色 (#472)\n- fix(console): 详情里的链接统一成顶部那种浅蓝 (#473)\n- merge: 详情链接统一 (#473)\n- fix(console): 组件按钮的 hover 不再被全局 button:hover 盖掉 (#474)\n- merge: 组件 hover 特异性 (#474)\n- refactor(console): 弹框共用外壳，删掉没有引用的样式 (#475)\n- merge: 控制台清理 (#475)\n- fix(console): 顶栏一行放下三位计数，桌面版铺满窗口 (#476)\n- merge: 顶栏一行放下三位计数，桌面版铺满窗口 (#476)\n- fix(daemon): 升级前在跑的插件，升级完自己跑起来 (#477)\n- test(http): 行内删除按钮带上图标后，ui 测试的断言跟上\n- merge: 升级前在跑的插件，升级完自己跑起来 (#477)"
-    },
-    {
-      "version": "0.1.77",
-      "released": "2026-12-02T09:49:44Z",
-      "notes": "- feat(#462): 插件用 minSvcd 声明宿主最低版本\n- merge #462: 插件声明宿主最低版本 minSvcd"
     }
   ]
 }
