@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { registerOverlay } from "./overlay-stack";
-  import { COMPONENT_EVENT } from "../runtime/builtin-actions";
+  import { COMPONENT_EVENT, registerOverlay } from "./overlay-stack";
   import { accessibilityAttributes } from "../a2ui/accessibility";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";

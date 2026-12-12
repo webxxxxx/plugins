@@ -51,11 +51,11 @@
 | `assets/svelte-compiler.js` | `96d07e09dfa9b1b131f9053997fa36cbc41890b6814b8de08c0242cf98a5a484` |
 | `assets/aot-bundle.js` | `1cb1345a45fc32c6110ecba531f9ba0497df566891b566069cc02fa8bad7593e` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
-| `assets/server-helpers.js` | `f00d87554780bb1bca36a05b1ca7f36e4f78f6464f382bd4b11dcf860e87048a` |
+| `assets/server-helpers.js` | `8a4d0783ddc66157a4146d51f72f0b1f1b085bead555777f900eaec251d3f2e0` |
 | `assets/export-plan.js` | `c9a13d26cdf80cfe412130fdb2e5ee65a1db0c2b882c93c54e3de15f16f61a23` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
-| `package/payload/web/editor/index.html` | `5ece9b92c312ff594bf7689b2bc59578d32de455f4c5eeff4b5c60698a0e7afd` |
-| `package/payload/web/preview/preview.html` | `640efaec7f1f404d105e0261aac13eb6ef801998501b0781291c924153fc6b49` |
+| `package/payload/web/editor/index.html` | `596619dbda59068f44591a19f634b7fb1c5c6570089510292b4d86f79df16d99` |
+| `package/payload/web/preview/preview.html` | `7f404ea8d482d2c38c5cee3b4f12c598e26f8fc2d2477f7eaff16620a731b487` |
 
 ## 更新资源
 

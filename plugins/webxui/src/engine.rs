@@ -1597,7 +1597,7 @@ mod tests {
             "catalogId": "https://webxui.dev/catalogs/webxui/v1",
             "dataModel": { "rows": [{ "name": "第一行" }, { "name": "第二行" }] },
             "components": [
-                { "id": "root", "component": "Column", "children": ["save", "list"] },
+                { "id": "root", "component": "Column", "children": ["save", "list", "dialog"] },
                 {
                     "id": "save",
                     "component": "Button",
@@ -1611,7 +1611,16 @@ mod tests {
                     "height": 160,
                     "children": { "path": "/rows", "componentId": "row-tpl" }
                 },
-                { "id": "row-tpl", "component": "Text", "text": { "path": "$item/name" } }
+                { "id": "row-tpl", "component": "Text", "text": { "path": "$item/name" } },
+                {
+                    "id": "dialog",
+                    "component": "Modal",
+                    "title": "提示",
+                    "trigger": "dialog-trigger",
+                    "content": "dialog-content"
+                },
+                { "id": "dialog-trigger", "component": "Text", "text": "打开对话框" },
+                { "id": "dialog-content", "component": "Text", "text": "对话框内容" }
             ]
         })
         .to_string();
@@ -1628,6 +1637,10 @@ mod tests {
         assert!(
             html.contains("第一行"),
             "VirtualList 模板没有渲染进导出的 HTML，AOT 的模板槽位可能又坏了"
+        );
+        assert!(
+            html.contains("打开对话框"),
+            "Modal 的 trigger 没有渲染，组件 helper 依赖图可能在 declare page 阶段就断了"
         );
     }
 
