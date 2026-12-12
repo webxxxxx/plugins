@@ -4,7 +4,7 @@
 >
 > 安装前先信任发布公钥：[docs/signing.pub](signing.pub)。
 
-最后更新：2026-12-12 · 共 55 个包
+最后更新：2026-12-12 · 共 58 个包
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
@@ -30,6 +30,9 @@
 | obscura | 0.1.5 | aarch64-unknown-linux-gnu | 94.7 MiB | [obscura-0.1.5-aarch64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/obscura-v0.1.5/obscura-0.1.5-aarch64-unknown-linux-gnu.spk) | 插件 |
 | obscura | 0.1.5 | x86_64-pc-windows-msvc | 96.1 MiB | [obscura-0.1.5-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/obscura-v0.1.5/obscura-0.1.5-x86_64-pc-windows-msvc.spk) | 插件 |
 | obscura | 0.1.5 | x86_64-unknown-linux-gnu | 97.6 MiB | [obscura-0.1.5-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/obscura-v0.1.5/obscura-0.1.5-x86_64-unknown-linux-gnu.spk) | 插件 |
+| ocr | 0.1.0 | aarch64-unknown-linux-gnu | 122.5 MiB | [ocr-0.1.0-aarch64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/ocr-v0.1.0/ocr-0.1.0-aarch64-unknown-linux-gnu.spk) | 插件 |
+| ocr | 0.1.0 | x86_64-pc-windows-msvc | 113.6 MiB | [ocr-0.1.0-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/ocr-v0.1.0/ocr-0.1.0-x86_64-pc-windows-msvc.spk) | 插件 |
+| ocr | 0.1.0 | x86_64-unknown-linux-gnu | 127.2 MiB | [ocr-0.1.0-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/ocr-v0.1.0/ocr-0.1.0-x86_64-unknown-linux-gnu.spk) | 插件 |
 | openai | 0.1.1 | aarch64-unknown-linux-musl | 1.8 MiB | [openai-0.1.1-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.1/openai-0.1.1-aarch64-unknown-linux-musl.spk) | 系统组件 |
 | openai | 0.1.1 | armv7-unknown-linux-musleabihf | 1.5 MiB | [openai-0.1.1-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.1/openai-0.1.1-armv7-unknown-linux-musleabihf.spk) | 系统组件 |
 | openai | 0.1.1 | x86_64-pc-windows-msvc | 1.7 MiB | [openai-0.1.1-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/openai-v0.1.1/openai-0.1.1-x86_64-pc-windows-msvc.spk) | 系统组件 |

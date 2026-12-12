@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "ocr",
+  "generated_at": "2026-12-12T16:33:37Z",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "released": "2026-12-12T16:33:07Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/photocraft-v0.1.4...ocr-v0.1.0"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#1f2937"/>
+  <path d="M17 24V17h7M47 24v-7h-7M17 40v7h7M47 40v7h-7" fill="none" stroke="#f9fafb" stroke-width="4" stroke-linecap="round"/>
+  <text x="32" y="39" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#38bdf8">OCR</text>
+</svg>
