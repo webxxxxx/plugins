@@ -54,8 +54,8 @@
 | `assets/server-helpers.js` | `f00d87554780bb1bca36a05b1ca7f36e4f78f6464f382bd4b11dcf860e87048a` |
 | `assets/export-plan.js` | `c9a13d26cdf80cfe412130fdb2e5ee65a1db0c2b882c93c54e3de15f16f61a23` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
-| `package/payload/web/editor/index.html` | `5b6f2b89b2ea3dbd407443e56cdb9f5263f12ef35125d22294a60640fc486b9e` |
-| `package/payload/web/preview/preview.html` | `e1fc95e1a3899ff7187ec62fa252acbee4fe145ed4a7755f61b21ac50327aaee` |
+| `package/payload/web/editor/index.html` | `d31634abde0c60e5e94a4255794e81b70755ff8341448dd2ad34febb5a368a9a` |
+| `package/payload/web/preview/preview.html` | `640efaec7f1f404d105e0261aac13eb6ef801998501b0781291c924153fc6b49` |
 
 ## 更新资源
 

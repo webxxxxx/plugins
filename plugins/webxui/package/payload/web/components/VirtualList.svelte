@@ -73,7 +73,8 @@
     flex-direction: column;
     box-sizing: border-box;
     overflow: auto;
-    min-width: 0;
+    width: 100%;
+    min-width: 120px;
     border: 1px solid var(--wx-color-border);
     border-radius: var(--wx-radius-2);
     background: var(--wx-color-surface);
