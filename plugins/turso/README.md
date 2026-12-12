@@ -117,7 +117,9 @@ svc logs turso --lines 100
 - **服务模式并行**：Turso 是 `ParallelPlugin`（`serve_parallel`），能力体外面没有插件级
   互斥锁，4 个 worker 可以同时跑 4 条调用；不同 db 完全独立，各自起 `tursodb` 进程、
   各自文件锁，不会互相排队。队列深度 64，满了返回 `-32603`。
-- **同一 db 的并发写**：仍受 SQLite 文件锁约束，写多读少时把写调用串起来。
+- **同一 db 串行**：`tursodb` 对数据库文件是**独占**锁（连两个读都会报
+  `File is locked by another process`），所以插件按 db 路径加一把自己的锁：同一个库的
+  调用排队，不同库继续并行。排队也看取消令牌和 `timeout`，不会无限等。
 - **tool 模式串行**：清单里 `concurrent: false`，宿主会把同一个包的 hook 调用串行化；
   每次调用仍是独立进程，跑完就退。
 - **取消**：宿主调用超时（或主动取消）会发 `notifications/cancelled`；插件收到后直接

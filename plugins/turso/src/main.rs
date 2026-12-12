@@ -12,10 +12,12 @@ mod config;
 
 use config::Config;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 use svcd_plugin::{
@@ -31,6 +33,11 @@ struct Turso {
     config: Config,
     data_dir: PathBuf,
     engine: PathBuf,
+    /// One lock per database file. Turso takes an exclusive file lock for the
+    /// life of a `tursodb` process, so two calls against the same file would
+    /// fail with "File is locked by another process"; calls against different
+    /// files must still overlap. Serialising per path gives both.
+    locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
 impl Turso {
@@ -62,6 +69,7 @@ impl Turso {
             config,
             data_dir,
             engine,
+            locks: Mutex::new(HashMap::new()),
         })
     }
 
@@ -88,6 +96,14 @@ impl Turso {
         fs::create_dir_all(&dir)
             .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
         Ok(dir)
+    }
+
+    fn database_lock(&self, db: &Path) -> Arc<Mutex<()>> {
+        let mut locks = self
+            .locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        locks.entry(db.to_path_buf()).or_default().clone()
     }
 
     fn dispatch(&self, name: &str, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
@@ -118,6 +134,8 @@ impl Turso {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
         }
+        let lock = self.database_lock(db);
+        let _guard = wait_for_lock(&lock, self.config.timeout, cancel)?;
         let format = format.unwrap_or(self.config.format.as_str());
         // tursodb spills large sorts/joins into the process temp directory.
         // The hook environment is cleared (only PATH/SystemRoot/WINDIR survive
@@ -336,6 +354,33 @@ fn wait_with_timeout(
 
 /// Table names are interpolated into `pragma_table_info('<name>')`; only plain
 /// identifiers get through, so the quoted string cannot be broken out of.
+/// Wait for the per-database token. A call queued behind a long query stops as
+/// soon as the host cancels it, and gives up at the plugin timeout.
+fn wait_for_lock<'a>(
+    lock: &'a Mutex<()>,
+    timeout: u64,
+    cancel: Option<&CallCancel>,
+) -> Result<std::sync::MutexGuard<'a, ()>, String> {
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    loop {
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                if cancel.is_some_and(CallCancel::is_cancelled) {
+                    return Err("the call was cancelled".to_string());
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "timed out after {timeout}s waiting for another call on this database"
+                    ));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
     match chars.next() {
@@ -444,6 +489,24 @@ mod tests {
     }
 
     #[test]
+    fn one_lock_per_database_path() {
+        let turso = Turso {
+            config: Config::default(),
+            data_dir: PathBuf::from("/plugin/data"),
+            engine: PathBuf::from("/plugin/bin/tursodb"),
+            locks: Mutex::new(HashMap::new()),
+        };
+        let first = turso.database_lock(Path::new("/plugin/data/a.db"));
+        let again = turso.database_lock(Path::new("/plugin/data/a.db"));
+        let other = turso.database_lock(Path::new("/plugin/data/b.db"));
+        assert!(Arc::ptr_eq(&first, &again), "same path shares one lock");
+        assert!(
+            !Arc::ptr_eq(&first, &other),
+            "different paths get their own"
+        );
+    }
+
+    #[test]
     fn identifiers_are_strict() {
         assert!(is_identifier("users"));
         assert!(is_identifier("_meta"));
@@ -460,6 +523,7 @@ mod tests {
             config: Config::default(),
             data_dir: PathBuf::from("/plugin/data"),
             engine: PathBuf::from("/plugin/bin/tursodb"),
+            locks: Mutex::new(HashMap::new()),
         };
         assert_eq!(turso.database(None), PathBuf::from("/plugin/data/main.db"));
         assert_eq!(
