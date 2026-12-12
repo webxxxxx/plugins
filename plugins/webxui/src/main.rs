@@ -67,6 +67,8 @@ struct Webui {
     engine: Engine,
     paths: Paths,
     preview: Option<Preview>,
+    /// 导出用的独立 QuickJS worker：导出会跑十几秒，不能占住渲染线程。
+    export_engine: Option<Engine>,
 }
 
 impl Plugin for Webui {
@@ -483,7 +485,17 @@ impl Webui {
             .and_then(Value::as_str)
             .ok_or_else(|| "export_site 需要 snapshot".to_string())?;
         let title = arguments.get("title").and_then(Value::as_str);
-        let files = self.engine.export_page(snapshot, title)?;
+        let paths = self.paths.clone();
+        if self.export_engine.is_none() {
+            self.export_engine = Some(
+                Engine::spawn(paths).map_err(|error| format!("导出 worker 启动失败: {error}"))?,
+            );
+        }
+        let files = self
+            .export_engine
+            .as_ref()
+            .ok_or_else(|| "导出 worker 不可用".to_string())?
+            .export_page(snapshot, title)?;
 
         // 下载 URL 里的 id 必须不可枚举：混入快照、时间、进程 id 与栈/堆地址。
         let id = export_token(snapshot);
@@ -671,6 +683,7 @@ fn main() -> Exit {
             engine,
             paths,
             preview,
+            export_engine: None,
         },
     )
 }
