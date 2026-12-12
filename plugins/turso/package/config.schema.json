@@ -1,0 +1,36 @@
+{
+  "schema": 2,
+  "title": "Turso 设置",
+  "format": "json",
+  "fields": [
+    {
+      "key": "db",
+      "label": "数据库文件",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "main.db",
+      "description": "相对路径从插件的 data 目录解析（升级不丢数据）；也可以填绝对路径。"
+    },
+    {
+      "key": "format",
+      "label": "结果排版",
+      "type": "enum",
+      "default": "list",
+      "options": [
+        "list",
+        "pretty",
+        "line"
+      ],
+      "description": "tursodb 打印结果的方式：list 是 a|b，pretty 是框线表格，line 是每列一行；能力参数里的 format 可以临时覆盖。"
+    },
+    {
+      "key": "timeout",
+      "label": "单条 SQL 超时（秒）",
+      "type": "integer",
+      "min": 1,
+      "max": 300,
+      "default": 30,
+      "description": "超过这个时间还没返回的 tursodb 进程会被终止。"
+    }
+  ]
+}

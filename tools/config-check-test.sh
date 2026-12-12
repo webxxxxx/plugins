@@ -139,6 +139,10 @@ EOF
         # key 可以留空（回退 OPENAI_API_KEY）；模板原样就是可用的。
         cp "$REPO/plugins/openai/package/config/config.json" "$_path"
         ;;
+    turso)
+        # 三个键都有默认值；模板原样就是一份可用的好配置。
+        cp "$REPO/plugins/turso/package/config/config.json" "$_path"
+        ;;
     sshd)
         cp "$REPO/plugins/sshd/package/config/config" "$_path"
         ;;
@@ -177,6 +181,10 @@ bad_fixture() { # $1=插件 → 打印路径
         ;;
     openai)
         printf '{"timeout_ms": 0}\n' >"$_path"
+        ;;
+    turso)
+        # 0 秒超时会立刻杀掉每条 SQL，不是「退回默认」。
+        printf '{"timeout": 0}\n' >"$_path"
         ;;
     sshd)
         printf 'port = 70000\n' >"$_path"
@@ -342,6 +350,17 @@ check_plugin mcp "$mcp_bin" --check-config
 openai_bin=$(cargo_bin plugins/openai openai)
 check_plugin openai "$openai_bin" --check-config
 
+# turso 的 check 和宿主一样，只从 current_exe() 旁边找 tursodb；装好的包就是
+# payload/bin 里两个可执行文件并排，这里把引擎复制到 target/debug 模拟一下。
+turso_bin=$(cargo_bin plugins/turso turso)
+turso_engine="$REPO/plugins/turso/package/payload/bin/tursodb$(exe_suffix)"
+if [ -f "$turso_engine" ]; then
+    cp "$turso_engine" "$REPO/plugins/turso/target/debug/tursodb$(exe_suffix)"
+    check_plugin turso "$turso_bin" --check-config
+else
+    echo "skip: turso（payload/bin 里没有 tursodb，先 plugin-tools build 一次）"
+fi
+
 if certgen=$(go_bin plugins/hysteria/certgen hysteria-certgen); then
     check_plugin hysteria "$certgen" check
 else
@@ -384,6 +403,10 @@ template_passes mcp "$mcp_bin" \
     "$REPO/plugins/mcp/package/config/config.json" --check-config
 template_passes openai "$openai_bin" \
     "$REPO/plugins/openai/package/config/config.json" --check-config
+if [ -f "$turso_engine" ]; then
+    template_passes turso "$turso_bin" \
+        "$REPO/plugins/turso/package/config/config.json" --check-config
+fi
 template_refused ddns "$ddns_bin" \
     "$REPO/plugins/ddns/package/config/ddns.toml" --check-config
 template_refused sshfs "$REPO/plugins/sshfs/package/payload/bin/sshfs.sh" \

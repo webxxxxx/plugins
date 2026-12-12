@@ -1,0 +1,429 @@
+// turso - a SQLite-compatible database for svcd, powered by the Turso CLI.
+//
+// Every statement runs in a one-shot `tursodb` process against the configured
+// database file, so the plugin never holds the file open between calls and an
+// upgrade cannot leave a half-written WAL behind. Service mode keeps the plugin
+// resident so the host can route calls without a cold start; tool mode
+// (`modes: ["service", "tool"]`) runs the same capability body once and exits.
+
+mod config;
+
+use config::Config;
+use serde_json::Value;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+use svcd_plugin::{log_info, oneshot, serve, Context, Plugin, ToolOutcome};
+
+const SQL: &str = "sql";
+const TABLES: &str = "tables";
+const DESCRIBE: &str = "describe";
+const INFO: &str = "info";
+
+struct Turso {
+    config: Config,
+    data_dir: PathBuf,
+    engine: PathBuf,
+}
+
+impl Turso {
+    fn new(context: &Context, config: Config) -> Result<Self, String> {
+        let exe = std::env::current_exe()
+            .map_err(|error| format!("cannot locate the plugin executable: {error}"))?;
+        let bin_dir = exe
+            .parent()
+            .ok_or_else(|| "the plugin executable has no parent directory".to_string())?;
+        let engine = engine_path(bin_dir).ok_or_else(|| {
+            format!(
+                "tursodb not found in {} or on PATH; the package ships payload/bin/tursodb",
+                bin_dir.display()
+            )
+        })?;
+        // `<plugin_dir>/data` survives upgrades; fall back to the version
+        // directory when the plugin runs outside the host (tests, by hand).
+        let data_dir = context
+            .data_dir()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| {
+                exe.parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::parent)
+                    .map(|dir| dir.join("data"))
+                    .unwrap_or_else(|| PathBuf::from("data"))
+            });
+        Ok(Self {
+            config,
+            data_dir,
+            engine,
+        })
+    }
+
+    /// Resolve the database file. A relative path (the default `main.db`) lands
+    /// under `<plugin>/data`, not next to the executable, so reinstalling or
+    /// upgrading a version never strands user data in an old version directory.
+    fn database(&self, override_path: Option<&str>) -> PathBuf {
+        let raw = override_path.map(str::trim).filter(|text| !text.is_empty());
+        let path = match raw {
+            Some(text) => PathBuf::from(text),
+            None => PathBuf::from(&self.config.db),
+        };
+        if path.is_absolute() {
+            path
+        } else {
+            self.data_dir.join(path)
+        }
+    }
+
+    /// Run one SQL statement (or a `;`-separated batch) through `tursodb` and
+    /// return its output. The child is killed when it outlives `timeout`, so a
+    /// runaway query cannot pin a worker slot forever.
+    fn run(&self, db: &Path, sql: &str, format: Option<&str>) -> Result<String, String> {
+        let sql = sql.trim();
+        if sql.is_empty() {
+            return Err("SQL must not be empty".to_string());
+        }
+        if let Some(parent) = db.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        }
+        let format = format.unwrap_or(self.config.format.as_str());
+        let mut child = Command::new(&self.engine)
+            .arg(db)
+            .arg(sql)
+            .arg("-m")
+            .arg(format)
+            .arg("-q")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("cannot start {}: {error}", self.engine.display()))?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "tursodb has no stdout".to_string())?;
+        let mut stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "tursodb has no stderr".to_string())?;
+        // Drain both pipes while the child runs: a large result set would
+        // otherwise fill the pipe buffer and deadlock the wait below.
+        let out_reader = thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stdout.read_to_string(&mut text);
+            text
+        });
+        let err_reader = thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.read_to_string(&mut text);
+            text
+        });
+        let status = wait_with_timeout(&mut child, Duration::from_secs(self.config.timeout))?;
+        let output = out_reader.join().unwrap_or_default();
+        let errors = err_reader.join().unwrap_or_default();
+        if !status.success() {
+            let detail = if errors.trim().is_empty() {
+                output.trim()
+            } else {
+                errors.trim()
+            };
+            return Err(format!(
+                "tursodb exited with {}: {detail}",
+                status.code().unwrap_or(-1)
+            ));
+        }
+        Ok(output.trim_end().to_string())
+    }
+
+    fn call_sql(&self, arguments: &Value) -> ToolOutcome {
+        let Some(sql) = arguments.get("sql").and_then(Value::as_str) else {
+            return ToolOutcome::error("missing sql: the statement to run");
+        };
+        let format = match arguments.get("format").and_then(Value::as_str) {
+            None => None,
+            Some(value @ ("list" | "pretty" | "line")) => Some(value),
+            Some(other) => {
+                return ToolOutcome::error(format!(
+                    "format must be list, pretty or line, got {other}"
+                ))
+            }
+        };
+        let db = self.database(arguments.get("database").and_then(Value::as_str));
+        match self.run(&db, sql, format) {
+            Ok(text) => ToolOutcome::text(text),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
+
+    fn call_tables(&self, arguments: &Value) -> ToolOutcome {
+        let db = self.database(arguments.get("database").and_then(Value::as_str));
+        let sql = "SELECT name FROM sqlite_master \
+                   WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
+                   ORDER BY name;";
+        match self.run(&db, sql, Some("list")) {
+            Ok(text) if text.trim().is_empty() => ToolOutcome::text("(no tables yet)"),
+            Ok(text) => ToolOutcome::text(text),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
+
+    fn call_describe(&self, arguments: &Value) -> ToolOutcome {
+        let Some(table) = arguments
+            .get("table")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        else {
+            return ToolOutcome::error("missing table: the table name to describe");
+        };
+        if !is_identifier(table) {
+            return ToolOutcome::error(format!(
+                "invalid table name {table}: use letters, digits and underscores, not starting with a digit"
+            ));
+        }
+        let db = self.database(arguments.get("database").and_then(Value::as_str));
+        let sql = format!(
+            "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('{table}');"
+        );
+        match self.run(&db, &sql, Some("list")) {
+            Ok(text) if text.trim().is_empty() => {
+                ToolOutcome::text(format!("table {table} does not exist"))
+            }
+            Ok(text) => ToolOutcome::text(text),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
+
+    fn call_info(&self, arguments: &Value) -> ToolOutcome {
+        let db = self.database(arguments.get("database").and_then(Value::as_str));
+        let version = Command::new(&self.engine)
+            .arg("--version")
+            .output()
+            .ok()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| "unknown".to_string());
+        let mut lines = vec![
+            format!("engine: {version}"),
+            format!("database: {}", db.display()),
+        ];
+        lines.push(match fs::metadata(&db) {
+            Ok(meta) => format!("size: {} bytes", meta.len()),
+            Err(_) => "size: (file does not exist yet)".to_string(),
+        });
+        let count = self.run(
+            &db,
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table';",
+            Some("list"),
+        );
+        match count {
+            Ok(text) if !text.trim().is_empty() => lines.push(format!("tables: {}", text.trim())),
+            Ok(_) => lines.push("tables: 0".to_string()),
+            Err(error) => lines.push(format!("tables: unavailable ({error})")),
+        }
+        ToolOutcome::text(lines.join("\n"))
+    }
+}
+
+impl Plugin for Turso {
+    const CAPABILITIES: &'static [&'static str] = &[SQL, TABLES, DESCRIBE, INFO];
+
+    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        match name {
+            SQL => self.call_sql(arguments),
+            TABLES => self.call_tables(arguments),
+            DESCRIBE => self.call_describe(arguments),
+            INFO => self.call_info(arguments),
+            other => ToolOutcome::error(format!("unknown tool: {other}")),
+        }
+    }
+
+    fn status(&self) -> Option<String> {
+        Some(format!("db={}", self.database(None).display()))
+    }
+}
+
+/// The bundled engine sits next to the plugin executable; PATH is the fallback
+/// for a hand-run binary (`cargo run`, tests).
+fn engine_path(bin_dir: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "tursodb.exe"
+    } else {
+        "tursodb"
+    };
+    let bundled = bin_dir.join(name);
+    if bundled.is_file() {
+        return Some(bundled);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Wait for `child`, killing it once `timeout` expires.
+fn wait_with_timeout(
+    child: &mut Child,
+    timeout: Duration,
+) -> Result<std::process::ExitStatus, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "tursodb did not answer within {}s and was killed",
+                        timeout.as_secs()
+                    ));
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(format!("cannot wait for tursodb: {error}")),
+        }
+    }
+}
+
+/// Table names are interpolated into `pragma_table_info('<name>')`; only plain
+/// identifiers get through, so the quoted string cannot be broken out of.
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn check_config() -> ExitCode {
+    let Some(path) = std::env::var("SVCD_CONFIG")
+        .ok()
+        .filter(|value| !value.is_empty())
+    else {
+        eprintln!("turso: no config to check: SVCD_CONFIG is unset");
+        return ExitCode::FAILURE;
+    };
+    match Config::check(Path::new(&path)) {
+        Ok(config) => {
+            let exe = match std::env::current_exe() {
+                Ok(exe) => exe,
+                Err(error) => {
+                    eprintln!("turso: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));
+            if engine_path(bin_dir).is_none() {
+                eprintln!(
+                    "turso: tursodb not found in {} or on PATH",
+                    bin_dir.display()
+                );
+                return ExitCode::FAILURE;
+            }
+            println!("{}", config.summary());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("turso: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--check-config") {
+        return check_config();
+    }
+
+    let context = Context::from_env();
+    let config = match Config::load(context.config_path()) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("turso: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let turso = match Turso::new(&context, config) {
+        Ok(turso) => turso,
+        Err(error) => {
+            eprintln!("turso: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // Dual-mode hook entry. The host runs `<exec> <capability>` with the
+    // caller's arguments on stdin; anything else starts the long-lived service.
+    if let Some(capability) = args.first() {
+        if Turso::CAPABILITIES.contains(&capability.as_str()) {
+            return match oneshot(turso, capability) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    let line = format!("turso.{capability}: {error}");
+                    println!("{line}");
+                    eprintln!("turso: {line}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    }
+
+    log_info!("starting Turso service");
+    serve(context, turso);
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_capabilities_match_the_manifest() {
+        let mut declared = svcd_plugin::declared_capabilities(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/package/manifest.json"
+        ))
+        .expect("manifest parses");
+        declared.sort();
+        let mut implemented: Vec<String> = Turso::CAPABILITIES
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        implemented.sort();
+        assert_eq!(declared, implemented, "manifest and code disagree");
+    }
+
+    #[test]
+    fn identifiers_are_strict() {
+        assert!(is_identifier("users"));
+        assert!(is_identifier("_meta"));
+        assert!(is_identifier("t1"));
+        assert!(!is_identifier(""));
+        assert!(!is_identifier("1users"));
+        assert!(!is_identifier("users; DROP TABLE t"));
+        assert!(!is_identifier("us ers"));
+    }
+
+    #[test]
+    fn a_relative_database_lands_under_data() {
+        let turso = Turso {
+            config: Config::default(),
+            data_dir: PathBuf::from("/plugin/data"),
+            engine: PathBuf::from("/plugin/bin/tursodb"),
+        };
+        assert_eq!(turso.database(None), PathBuf::from("/plugin/data/main.db"));
+        assert_eq!(
+            turso.database(Some("notes.db")),
+            PathBuf::from("/plugin/data/notes.db")
+        );
+        assert_eq!(
+            turso.database(Some("/tmp/abs.db")),
+            PathBuf::from("/tmp/abs.db")
+        );
+    }
+}

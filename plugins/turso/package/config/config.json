@@ -1,0 +1,5 @@
+{
+  "db": "main.db",
+  "format": "list",
+  "timeout": 30
+}

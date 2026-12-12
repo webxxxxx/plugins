@@ -1,0 +1,59 @@
+{
+  "ir": "flow/2.0",
+  "id": "turso-sql",
+  "version": "1.0.0",
+  "meta": {
+    "title": "Turso 执行 SQL",
+    "desc": "调用 Turso 插件执行一条 SQL。输入 sql，输出 text（list 排版的结果）。",
+    "tags": ["turso", "sql", "database"]
+  },
+  "contract": {
+    "input": {
+      "type": "object",
+      "required": ["sql"],
+      "properties": {
+        "sql": {
+          "type": "string",
+          "description": "要执行的 SQL"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "interface": {
+    "capability": {
+      "name": "run",
+      "entry": "run",
+      "output": "done"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "run",
+        "kind": "task",
+        "uses": "turso.sql@0",
+        "in": {
+          "sql": {"$from": "/input/sql"}
+        }
+      },
+      {
+        "id": "done",
+        "kind": "value",
+        "out": {
+          "text": {"$from": "/nodes/run/out"}
+        }
+      }
+    ],
+    "edges": [
+      {"from": "run", "to": "done"}
+    ]
+  }
+}
