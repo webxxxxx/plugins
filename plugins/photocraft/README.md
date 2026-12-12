@@ -182,7 +182,7 @@ QINIU_ACCESS_KEY=... QINIU_SECRET_KEY=... QINIU_BUCKET=... \
 镜像不是构建的硬依赖：`PHOTOCRAFT_PREBUILD_BASE` 没设时仍从官方 release 下载。
 
 GitHub Actions 入口是 `photocraft prebuild mirror`（workflow_dispatch，默认 0.24.6 / v0.24.6）。
-默认只传构建需要的五件（Windows x64、Linux x86_64/aarch64、macOS CLI、web）；
+默认只传构建需要的四件（Windows x64、Linux x86_64、macOS CLI、web）；
 `all=true` 时上传该 release 的全部资产（含安装器和 symbols，体积大、耗时久）。
 
 ## 一次性调用与 batch
@@ -256,8 +256,8 @@ batch 本身仍返回逐项文本，所以节点绿色不代表三步都成功�
 - 包内自带 CLI 和 WebASM 站，安装体积约 178 MB；小 `/data` 的设备会装不下。
 - `--check-config` 会跑一次 `--version` 子进程；如果 CLI 是一个会卡住的包装脚本，5 秒后判失败。
 - 能力入参受宿主 1 MiB 控制帧限制；图片/PSD 这类大对象用读根里的文件路径，不要塞进 `params`。
-- Linux 的桥包是静态链接（x86_64 gnu / aarch64 musl），但 PhotoCraft CLI 是 glibc 构建：
-  在 Alpine 这类纯 musl 宿主上 CLI 跑不起来，请换 glibc 发行版。
+- Linux 只发布 `x86_64-unknown-linux-gnu`：桥包本身能静态链接，但 PhotoCraft CLI 是 glibc
+  构建，在 Alpine 这类纯 musl 宿主上跑不起来，所以不提供 musl 靶子的包；请用 glibc 发行版。
 - MCP stdio 客户端改编自本仓库的 [`plugins/mcp`](../mcp)，按单服务器场景裁剪；改协议行为时
   两边要一起看。
 

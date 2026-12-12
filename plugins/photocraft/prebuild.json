@@ -15,12 +15,6 @@
       "size": 208252657,
       "member": "bin/photocraft-cli"
     },
-    "aarch64-unknown-linux-musl": {
-      "file": "photocraft-0.24.6-linux-aarch64.tar.gz",
-      "sha256": "329099cdee20a8bb7938d80e80cf1d19c0b70be1ba359d653aaeb598bad44e7f",
-      "size": 199586125,
-      "member": "bin/photocraft-cli"
-    },
     "aarch64-apple-darwin": {
       "file": "photocraft-cli-0.24.6-macos-universal.zip",
       "sha256": "5550efeeae6c8998746de67816a5ad5d350a0ac9db20456f6da773810fbf530a",
