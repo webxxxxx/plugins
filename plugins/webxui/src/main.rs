@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use svcd_plugin::{log_error, log_info, Context, Exit, Plugin, ToolOutcome};
 
 mod components;
+mod export_zip;
 mod engine;
 mod files;
 mod pages;
