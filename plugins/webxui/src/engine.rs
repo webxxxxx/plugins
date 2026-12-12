@@ -31,6 +31,10 @@ pub const COMPILER_JS: &str = include_str!("../assets/svelte-compiler.js");
 const AOT_BUNDLE_JS: &str = include_str!("../assets/aot-bundle.js");
 /// 导出管线（plan + 组装）的 IIFE，由 webxui 的 scripts/build-export-plan.mjs 产出。
 const EXPORT_PLAN_JS: &str = include_str!("../assets/export-plan.js");
+/// 浏览器运行时三件套（IIFE），由 webxui 的 scripts/build-export-assets.mjs 产出。
+pub const WX_RUNTIME_JS: &str = include_str!("../assets/wx-runtime.js");
+pub const WX_HELPERS_JS: &str = include_str!("../assets/wx-helpers.js");
+pub const WX_BOOT_JS: &str = include_str!("../assets/wx-boot.js");
 /// Self-contained Svelte 5 server runtime (`svelte/internal/server` + `svelte/server`).
 const SERVER_RUNTIME_JS: &str = include_str!("../assets/svelte-server.js");
 /// The components' TypeScript helper modules, already transformed to ESM.
@@ -100,8 +104,12 @@ pub fn page(name: &str) -> Option<&'static PageDef> {
 #[derive(Debug)]
 pub struct RenderOutput {
     pub html: String,
+    /// 只含 `#app` 内的 SSR 片段，导出时喂给 `WXExport.assemblePage`。
+    pub body: String,
     pub title: String,
     pub css_bytes: usize,
+    /// 内联到整页的 CSS 文本（导出时复用同一份，避免 SSR 与页面样式分叉）。
+    pub css_text: String,
     pub body_bytes: usize,
     pub components: String,
     pub css_missing: usize,
@@ -156,6 +164,11 @@ enum Job {
         source: String,
         catalog: serde_json::Value,
         reply: Sender<Result<(), String>>,
+    },
+    Export {
+        snapshot: String,
+        title: Option<String>,
+        reply: Sender<Result<Vec<(String, String)>, String>>,
     },
 }
 
@@ -226,6 +239,23 @@ impl Engine {
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 
+    /// 把一页导出成产物文件集合（路径, 内容）；写盘与打包由调用方负责。
+    pub fn export_page(
+        &self,
+        snapshot: &str,
+        title: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Job::Export {
+                snapshot: snapshot.to_string(),
+                title: title.map(str::to_string),
+                reply,
+            })
+            .map_err(|_| "渲染线程已退出".to_string())?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+
     pub fn validate(&self, source: &str, catalog: &serde_json::Value) -> Result<(), String> {
         let (reply, rx) = mpsc::channel();
         self.tx
@@ -260,6 +290,24 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                         last_ms = output.ms;
                         last_error = None;
                         let _ = reply.send(Ok(output));
+                    }
+                    Err(error) => {
+                        last_error = Some(error.clone());
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
+            Job::Export {
+                snapshot,
+                title,
+                reply,
+            } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.export(&snapshot, title.as_deref()));
+                match result {
+                    Ok(files) => {
+                        last_error = None;
+                        let _ = reply.send(Ok(files));
                     }
                     Err(error) => {
                         last_error = Some(error.clone());
@@ -436,6 +484,16 @@ impl Worker {
         context.with(|ctx| render_in(&ctx, components, css_cache, snapshot, title))
     }
 
+    fn export(&mut self, snapshot: &str, title: Option<&str>) -> Result<Vec<(String, String)>, String> {
+        let Worker {
+            context,
+            components,
+            css_cache,
+            ..
+        } = self;
+        context.with(|ctx| export_in(&ctx, components, css_cache, snapshot, title))
+    }
+
     /// Compile one imported component to client modules the editor can Blob-import.
     fn module(&mut self, name: &str, runtime_base: &str) -> Result<ModuleOutput, String> {
         if !runtime_base.ends_with('/')
@@ -594,15 +652,83 @@ fn render_in(
         .unwrap_or_else(|| component.clone());
     let html = document(&title, &css, &body);
     let ms = started.elapsed().as_secs_f64() * 1000.0;
+    let css_text = css.clone();
     Ok(RenderOutput {
+        css_text,
         css_bytes: css.len(),
         body_bytes: body.len(),
+        body: body.clone(),
         html,
         title,
         components: used,
         css_missing,
         ms,
     })
+}
+
+/// 导出一页：算岛计划 → 带占位 SSR → 组装产物文件。
+fn export_in(
+    ctx: &Ctx<'_>,
+    components: &HashMap<String, String>,
+    css_cache: &mut HashMap<String, String>,
+    snapshot: &str,
+    title: Option<&str>,
+) -> Result<Vec<(String, String)>, String> {
+    ctx.globals()
+        .set("__wx_snapshot", snapshot)
+        .map_err(|error| format!("set snapshot: {}", describe(ctx, error)))?;
+    let plan: String = ctx
+        .eval("WXExport.planForSnapshot(__wx_snapshot)")
+        .map_err(|error| format!("导出计划失败: {}", describe(ctx, error)))?;
+    // aot-bundle 读的是「岛提示数组」，而 planForSnapshot 返回的是对象。
+    let hints = serde_json::from_str::<serde_json::Value>(&plan)
+        .ok()
+        .and_then(|value| value.get("islands").cloned())
+        .unwrap_or_else(|| serde_json::json!([]))
+        .to_string();
+    ctx.globals()
+        .set("__wx_islands", hints.as_str())
+        .map_err(|error| format!("set islands: {}", describe(ctx, error)))?;
+
+    let output = render_in(ctx, components, css_cache, snapshot, title)?;
+
+    let meta = serde_json::json!({
+        "name": "page",
+        "route": "/",
+        "title": output.title,
+    })
+    .to_string();
+    let request = serde_json::json!({
+        "snapshot": snapshot,
+        "plan": plan,
+        "body": output.body,
+        "css": output.css_text,
+        "page": serde_json::from_str::<serde_json::Value>(&meta).unwrap_or_default(),
+        "assets": {
+            "runtime": "assets/wx-runtime.js",
+            "helpers": "assets/wx-helpers.js",
+            "boot": "assets/wx-boot.js",
+        },
+    })
+    .to_string();
+    ctx.globals()
+        .set("__wx_export_request", request.as_str())
+        .map_err(|error| format!("set request: {}", describe(ctx, error)))?;
+
+    let files_json: String = ctx
+        .eval("WXExport.assemblePage(JSON.parse(__wx_export_request))")
+        .map_err(|error| format!("组装产物失败: {}", describe(ctx, error)))?;
+
+    let parsed: Vec<serde_json::Value> =
+        serde_json::from_str(&files_json).map_err(|error| format!("解析产物清单: {error}"))?;
+    Ok(parsed
+        .into_iter()
+        .filter_map(|value| {
+            let path = value.get("path")?.as_str()?.to_string();
+            let content = value.get("content")?.as_str()?.to_string();
+            Some((path, content))
+        })
+        .collect())
 }
 
 enum CompileTarget {

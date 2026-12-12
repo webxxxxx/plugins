@@ -201,6 +201,10 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
     if let Some(rest) = path.strip_prefix("/rt/") {
         return serve_file(&ctx.paths.web.join("editor").join("rt"), rest);
     }
+    // 导出包：只认 exports/<id>.zip；serve_file 已经拒绝 .. 与空段。
+    if let Some(rest) = path.strip_prefix("/export/") {
+        return serve_file(&ctx.paths.data.join("exports"), rest);
+    }
     if path.starts_with("/p/") {
         // 页面嵌自己：iframe 里再加载同一个 /p/<name> 会无限套娃。用上一跳的
         // Referer 认出直接自嵌，给一个能看懂的占位页而不是继续递归。

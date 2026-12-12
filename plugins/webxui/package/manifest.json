@@ -213,6 +213,23 @@
       }
     },
     {
+      "name": "export_site",
+      "desc": "AOT 交互导出：按 snapshot 生成可交互站点（岛 + 经典脚本 + 确定性 ZIP），返回下载 URL",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["snapshot"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "preview_url",
       "desc": "返回插件内置预览服务的地址（默认 127.0.0.1:7788，可用 WEBXUI_PREVIEW_BIND 覆盖）；给 name 时返回 /p/<name>，可直接在浏览器打开",
       "inputSchema": {

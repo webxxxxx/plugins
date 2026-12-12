@@ -40,6 +40,7 @@ const CAPABILITIES: &[&str] = &[
     "get_page",
     "delete_page",
     "export_page",
+    "export_site",
     "preview_url",
     "list_files",
     "get_file",
@@ -107,6 +108,10 @@ impl Plugin for Webui {
             },
             "delete_page" => match self.delete_page(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "export_site" => match self.export_site(arguments) {
+                Ok(value) => ToolOutcome::text(value.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
             "export_page" => match self.export_page(arguments) {
@@ -472,6 +477,63 @@ impl Webui {
 
     /// AOT export: the same static document `render` produces, returned as a
     /// file the editor can download. Saved pages can be exported by name.
+    fn export_site(&mut self, arguments: &Value) -> Result<Value, String> {
+        let snapshot = arguments
+            .get("snapshot")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "export_site 需要 snapshot".to_string())?;
+        let title = arguments.get("title").and_then(Value::as_str);
+        let files = self.engine.export_page(snapshot, title)?;
+
+        let id = format!(
+            "e{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        );
+        let dir = self.paths.data.join("exports").join(&id);
+        std::fs::create_dir_all(&dir).map_err(|error| format!("建导出目录失败: {error}"))?;
+
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        // 浏览器侧资产：经典脚本 + 注册表，直接进包。
+        for (path, content) in [
+            ("assets/wx-runtime.js", crate::engine::WX_RUNTIME_JS),
+            ("assets/wx-helpers.js", crate::engine::WX_HELPERS_JS),
+            ("assets/wx-boot.js", crate::engine::WX_BOOT_JS),
+        ] {
+            let target = dir.join(path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| format!("建目录失败: {error}"))?;
+            }
+            std::fs::write(&target, content).map_err(|error| format!("写资产失败 {path}: {error}"))?;
+            entries.push((path.to_string(), content.as_bytes().to_vec()));
+        }
+        for (path, content) in files {
+            if path.starts_with('/') || path.contains("..") || path.contains('\\') {
+                return Err(format!("非法产物路径：{path}"));
+            }
+            let target = dir.join(&path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| format!("建目录失败: {error}"))?;
+            }
+            std::fs::write(&target, content.as_bytes())
+                .map_err(|error| format!("写产物失败 {path}: {error}"))?;
+            entries.push((path, content.into_bytes()));
+        }
+        let zip_bytes = crate::export_zip::build_zip(&entries)?;
+        // 下载 URL 是 /export/<id>.zip，所以 ZIP 落在 exports/<id>.zip。
+        std::fs::write(self.paths.data.join("exports").join(format!("{id}.zip")), &zip_bytes)
+            .map_err(|error| format!("写 ZIP 失败: {error}"))?;
+
+        Ok(serde_json::json!({
+            "id": id,
+            "url": format!("/export/{id}.zip"),
+            "files": entries.len(),
+            "bytes": zip_bytes.len(),
+        }))
+    }
+
     fn export_page(&mut self, arguments: &Value) -> Result<Value, String> {
         let (snapshot, title) = self.resolve_export(arguments)?;
         let output = self.engine.render(&snapshot, title.as_deref())?;
@@ -656,15 +718,63 @@ fn selftest() {
     }
     for page in PAGES {
         match engine.render(page.snapshot, None) {
-            Ok(output) => println!(
-                "ok   {:<12} {:>7.1} ms  html {:>6} B  css {:>6} B  css_missing={}  components={}",
-                page.name,
-                output.ms,
-                output.html.len(),
-                output.css_bytes,
-                output.css_missing,
-                output.components
-            ),
+            Ok(output) => {
+                println!(
+                    "ok   {:<12} {:>7.1} ms  html {:>6} B  css {:>6} B  css_missing={}  components={}",
+                    page.name,
+                    output.ms,
+                    output.html.len(),
+                    output.css_bytes,
+                    output.css_missing,
+                    output.components
+                );
+                match engine.export_page(page.snapshot, None) {
+                    Ok(files) => {
+                        let mut entries: Vec<(String, Vec<u8>)> = files
+                            .iter()
+                            .map(|(path, content)| (path.clone(), content.clone().into_bytes()))
+                            .collect();
+                        for (path, content) in [
+                            ("assets/wx-runtime.js", crate::engine::WX_RUNTIME_JS),
+                            ("assets/wx-helpers.js", crate::engine::WX_HELPERS_JS),
+                            ("assets/wx-boot.js", crate::engine::WX_BOOT_JS),
+                        ] {
+                            entries.push((path.to_string(), content.as_bytes().to_vec()));
+                        }
+                        let out_dir = paths.data.join("export-selftest").join(page.name);
+                        for (path, content) in &entries {
+                            let target = out_dir.join(path);
+                            if let Some(parent) = target.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            let _ = std::fs::write(target, content);
+                        }
+                        match crate::export_zip::build_zip(&entries) {
+                            Ok(zip) => {
+                                let has_island = files
+                                    .iter()
+                                    .any(|(path, content)| path.ends_with(".html") && content.contains("wx-island"));
+                                println!(
+                                    "     export {:<12} {} 个文件  zip {} B  island={}  dir={}",
+                                    page.name,
+                                    entries.len(),
+                                    zip.len(),
+                                    has_island,
+                                    paths.data.join("export-selftest").join(page.name).display()
+                                );
+                            }
+                            Err(error) => {
+                                failed = true;
+                                println!("FAIL zip {:<12} {error}", page.name);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        failed = true;
+                        println!("FAIL export {:<12} {error}", page.name);
+                    }
+                }
+            }
             Err(error) => {
                 failed = true;
                 println!("FAIL {:<12} {error}", page.name);
