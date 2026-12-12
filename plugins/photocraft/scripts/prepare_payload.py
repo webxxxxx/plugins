@@ -176,6 +176,18 @@ def extract_web(archive: Path, target: Path) -> None:
     entry = target / "index.html"
     if not entry.is_file():
         fail(f"web archive has no index.html after extraction ({entry})")
+    # wasm-bindgen puts the eframe snippet at the site root, but
+    # `app/photocraft-web.js` imports it as `./snippets/...`, i.e. app/snippets.
+    # Keep the root copy for index.html's modulepreload and add the one the app
+    # module actually resolves. Without it the app stalls on "Loading
+    # PhotoCraft..." with a 404 for app/snippets/... in the console.
+    snippets = target / "snippets"
+    if snippets.is_dir():
+        destination = target / "app" / "snippets"
+        if destination.exists():
+            shutil.rmtree(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(snippets, destination)
     print(f"web   -> {target} ({sum(p.stat().st_size for p in target.rglob('*') if p.is_file())} bytes)", file=sys.stderr)
 
 

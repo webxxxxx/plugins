@@ -79,11 +79,6 @@ if [ "${PHOTOCRAFT_SKIP_PREBUILD:-0}" != 1 ]; then
         --cache .cache/prebuild
 fi
 
-# The landing page lives outside package/payload so prepare can own the web
-# tree (the wasm site's index.html sits at the root of it).
-mkdir -p "$HERE/package/payload/web"
-cp "$HERE/web/landing.html" "$HERE/package/payload/web/landing.html"
-
 mkdir -p "$HERE/out"
 case "$PLATFORM" in
 *windows*) cp "$TARGET_DIR/$PLATFORM/release/$NAME.exe" "$HERE/out/$NAME.exe" ;;

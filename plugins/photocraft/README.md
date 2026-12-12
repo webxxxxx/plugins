@@ -21,7 +21,7 @@ photocraft-cli mcp --headless \
 构建时 `scripts/prepare_payload.py` 会把下面两件放进 `payload/`，安装后不需要另装 PhotoCraft：
 
 - `payload/bin/photocraft-cli[.exe]`：PhotoCraft v0.24.6 的 CLI；`cli_path` 留空时优先用它。
-- `payload/web/`：WebASM 静态站（约 34 MB，`index.html` 在根）；入口页 `landing.html` 的「打开 WebASM 版」直接 iframe 打开。
+- `payload/web/`：WebASM 静态站（约 34 MB，`index.html` 在根）；插件入口直接打开它。
 
 CLI 的查找顺序是：配置里的 `cli_path` → `PHOTOCRAFT_CLI` 环境变量 → **包内 CLI** → `PATH`
 → 各平台桌面安装目录。要覆盖版本或调试外部安装时，把 `cli_path` 指过去即可。
@@ -36,16 +36,16 @@ photocraft-cli --version
 `--headless` 与 `agent_folders` 需要 PhotoCraft v0.24.0+；包内固定 v0.24.6，`--check-config`
 会跑一次 `--version` 确认。
 
-## WebASM 入口页
+## WebASM 直接入口
 
-插件的 `ui.type` 是 `web`，入口页是 `web/landing.html`（构建时复制到 `payload/web/landing.html`；`ui.entry` 指向它）：
+插件的 `ui.entry` 就是 WASM 站的 `index.html`：打开插件窗口直接进入 PhotoCraft，不再经过中间页。
 
-- 「打开 WebASM 版」会先探测同目录的 `index.html`，再把它放进 iframe。WASM 站放在 web 根而不是子目录，
-  是因为宿主会给每个 HTML 注入 `<base href="/plugin-ui/<id>/<token>/">`；放在根上，站点里的相对路径才会指对。
-- WebASM 版在浏览器里完成打开/保存/导出，图片不上传；需要 WebGPU 或 WebGL2，`localhost`/HTTPS
-  才有 WebGPU。
-- 构建时如果跳过了 `photocraft-web`（`PHOTOCRAFT_SKIP_PREBUILD=1` 或下载失败），入口页会明确提示
-  这个安装包没有 WebASM 版，而不是白屏。
+WASM 站放在 `payload/web/` 根，而不是子目录，是因为宿主会给每个 HTML 注入
+`<base href="/plugin-ui/<id>/<token>/">`；放在根上，`./app/...`、boot wasm 和 snippets 才会
+解析到插件资源。放子目录会全部 404，表现为一直停在「Loading PhotoCraft…」。
+
+WebASM 版在浏览器里完成打开/保存/导出，图片不上传；需要 WebGPU 或 WebGL2，
+`localhost`/HTTPS 才有 WebGPU。
 
 ## 配置
 
@@ -143,7 +143,7 @@ doc_new {width: 1920, height: 1080, background: "#ffffff"}
 cd plugins/photocraft
 cargo test                     # 配置、MCP 握手/超时/图片 blob/check-config
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/photocraft-0.1.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/photocraft-0.1.1-x86_64-pc-windows-msvc.spk
 ```
 
 `build.sh` 在编完桥之后调用 `scripts/prepare_payload.py`：按 `prebuild.json` 选当前平台的

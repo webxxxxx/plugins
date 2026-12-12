@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "photocraft",
   "name": "PhotoCraft",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "desc": "PhotoCraft 无头 MCP 桥 + 内置 WebASM 版：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
   "category": "tools",
   "author": {
@@ -535,6 +535,6 @@
   ],
   "ui": {
     "type": "web",
-    "entry": "landing.html"
+    "entry": "index.html"
   }
 }
