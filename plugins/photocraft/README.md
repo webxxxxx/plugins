@@ -181,6 +181,10 @@ QINIU_ACCESS_KEY=... QINIU_SECRET_KEY=... QINIU_BUCKET=... \
 
 镜像不是构建的硬依赖：`PHOTOCRAFT_PREBUILD_BASE` 没设时仍从官方 release 下载。
 
+GitHub Actions 入口是 `photocraft prebuild mirror`（workflow_dispatch，默认 0.24.6 / v0.24.6）。
+默认只传构建需要的五件（Windows x64、Linux x86_64/aarch64、macOS CLI、web）；
+`all=true` 时上传该 release 的全部资产（含安装器和 symbols，体积大、耗时久）。
+
 ## 说明与限制
 
 - **只做无头模式**。`ui_inspect` / `ui_screenshot` / `ui_pointer` 这些桥接模式工具不在能力表里；
