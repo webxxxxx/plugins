@@ -1,0 +1,296 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { trapTabKey } from "./focus";
+  import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
+  import { joinDeclarations, styleDeclarationsOf } from "./style";
+
+  let {
+    title = "",
+    side = "right",
+    size = 320,
+    open = $bindable(false),
+    closable = true,
+    mask = true,
+    actions,
+    trigger,
+    content,
+    style,
+    width,
+    height,
+    minWidth,
+    minHeight,
+    maxWidth,
+    maxHeight,
+    grow,
+    shrink,
+    basis,
+    alignSelf,
+    order,
+    widthPercent,
+    heightPercent,
+    a11y,
+    ...rest
+  }: {
+    title?: string;
+    /** 抽屉贴边方向。 */
+    side?: "left" | "right" | "top" | "bottom";
+    /** 宽度（left/right）或高度（top/bottom），DIP。 */
+    size?: number;
+    /** 受控/可绑定开关。 */
+    open?: boolean;
+    closable?: boolean;
+    /** 是否渲染遮罩；点击遮罩关闭。 */
+    mask?: boolean;
+    actions?: Record<string, (context?: Record<string, unknown>) => void>;
+    trigger?: Snippet;
+    content?: Snippet;
+    style?: unknown;
+    a11y?: unknown;
+  } & BoxProps & FlexItemProps = $props();
+
+  let closeButton = $state<HTMLButtonElement>();
+  let triggerElement = $state<HTMLDivElement>();
+  let panelElement = $state<HTMLDivElement>();
+  let previousFocus: HTMLElement | null = null;
+  let wasOpen = false;
+
+  function show(): void {
+    if (open) return;
+    open = true;
+    actions?.open?.({ open: true });
+  }
+
+  function hide(): void {
+    if (!open) return;
+    open = false;
+    actions?.close?.({ open: false });
+  }
+
+  // 焦点只在 effect 里保存/还原一次，show/hide 不重复处理。
+  $effect(() => {
+    if (open && !wasOpen) {
+      wasOpen = true;
+      previousFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      (closeButton ?? panelElement)?.focus?.();
+    } else if (!open && wasOpen) {
+      wasOpen = false;
+      const target = previousFocus ?? triggerElement;
+      target?.focus?.();
+      previousFocus = null;
+    }
+  });
+
+  $effect(() => {
+    if (!open) return;
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !closable) return;
+      event.preventDefault();
+      hide();
+    };
+    window.addEventListener("keydown", onKeydown);
+    return () => window.removeEventListener("keydown", onKeydown);
+  });
+
+  const DEFAULT_DRAWER_SIZE = 320;
+  const panelDimension = $derived(
+    Number.isFinite(size)
+      ? `${Math.max(0, Math.trunc(size))}px`
+      : `${DEFAULT_DRAWER_SIZE}px`,
+  );
+  const inlineStyle = $derived(
+    joinDeclarations(
+      styleDeclarationsOf(style),
+      boxStyleOf({ width, height, minWidth, minHeight, maxWidth, maxHeight }),
+      flexItemStyleOf({ grow, shrink, basis, alignSelf, order, widthPercent, heightPercent }),
+    ),
+  );
+  const panelDimensionStyle = $derived(
+    side === "left" || side === "right"
+      ? width !== undefined
+        ? ""
+        : `width:${panelDimension}`
+      : height !== undefined
+        ? ""
+        : `height:${panelDimension}`,
+  );
+</script>
+
+<div {...rest} class="wx-drawer" style={inlineStyle} {...accessibilityAttributes(a11y)}>
+  {#if trigger}
+    <div
+      class="wx-drawer-trigger"
+      bind:this={triggerElement}
+      role="button"
+      tabindex="0"
+      data-drawer-trigger
+      onclick={show}
+      onkeydown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        show();
+      }}
+    >
+      {@render trigger()}
+    </div>
+  {/if}
+
+  {#if open}
+    {#if mask}
+      <button
+        type="button"
+        class="wx-drawer-backdrop"
+        aria-label="关闭抽屉"
+        data-drawer-backdrop
+        onclick={hide}
+      ></button>
+    {/if}
+    <div
+      class="wx-drawer-panel"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title === "" ? "抽屉" : title}
+      tabindex="-1"
+      bind:this={panelElement}
+      data-drawer-panel
+      data-side={side}
+      style={panelDimensionStyle}
+      onkeydown={(event) => trapTabKey(event, panelElement!)}
+    >
+      <header class="wx-drawer-head">
+        <h2 class="wx-drawer-title">{title}</h2>
+        {#if closable}
+          <button
+            type="button"
+            class="wx-drawer-close"
+            bind:this={closeButton}
+            aria-label="关闭"
+            data-drawer-close
+            onclick={hide}
+          >×</button>
+        {/if}
+      </header>
+      <div class="wx-drawer-content">
+        {@render content?.()}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .wx-drawer {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+  }
+
+  .wx-drawer-trigger {
+    display: inline-block;
+    cursor: pointer;
+  }
+
+  .wx-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    padding: 0;
+    border: 0;
+    background: rgb(15 23 42 / 45%);
+    cursor: pointer;
+  }
+
+  .wx-drawer-panel {
+    position: fixed;
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-3);
+    box-sizing: border-box;
+    padding: var(--wx-space-4);
+    background: var(--wx-color-surface);
+    box-shadow: var(--wx-shadow-popover);
+    overflow: auto;
+  }
+
+  .wx-drawer-panel[data-side="right"] {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    max-width: 100vw;
+    --drawer-shift: translateX(8px);
+  }
+
+  .wx-drawer-panel[data-side="left"] {
+    top: 0;
+    left: 0;
+    bottom: 0;
+    max-width: 100vw;
+    --drawer-shift: translateX(-8px);
+  }
+
+  .wx-drawer-panel[data-side="top"] {
+    top: 0;
+    right: 0;
+    left: 0;
+    max-height: 100vh;
+    --drawer-shift: translateY(-8px);
+  }
+
+  .wx-drawer-panel[data-side="bottom"] {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-height: 100vh;
+    --drawer-shift: translateY(8px);
+  }
+
+  .wx-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wx-space-3);
+  }
+
+  .wx-drawer-title {
+    margin: 0;
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-lg);
+    font-weight: 600;
+  }
+
+  .wx-drawer-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--wx-radius-2);
+    background: transparent;
+    color: var(--wx-color-muted);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .wx-drawer-close:hover {
+    background: var(--wx-color-surface-2);
+    color: var(--wx-color-text);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .wx-drawer-panel {
+      animation: wx-drawer-in 160ms ease-out;
+    }
+
+    @keyframes wx-drawer-in {
+      from {
+        opacity: 0.4;
+        transform: var(--drawer-shift, translateX(8px));
+      }
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
+    }
+  }
+</style>

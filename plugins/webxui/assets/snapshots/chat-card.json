@@ -1,0 +1,21 @@
+{
+  "surfaceId": "chat-card",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "title": "支持会话",
+    "message": "你好，需要什么帮助？",
+    "draft": ""
+  },
+  "components": [
+    { "id": "root", "component": "Column", "children": ["head", "body", "composer"] },
+    { "id": "head", "component": "Row", "gap": 8, "children": ["title", "badge"] },
+    { "id": "title", "component": "Text", "text": { "path": "/title" }, "variant": "body" },
+    { "id": "badge", "component": "Text", "text": "AI", "variant": "caption" },
+    { "id": "body", "component": "Card", "child": "message" },
+    { "id": "message", "component": "Text", "text": { "path": "/message" } },
+    { "id": "composer", "component": "Row", "gap": 8, "children": ["input", "send"] },
+    { "id": "input", "component": "TextField", "label": "输入", "value": { "path": "/draft" }, "placeholder": "输入消息" },
+    { "id": "send", "component": "Button", "variant": "primary", "action": { "event": { "name": "send" } }, "child": "send-label" },
+    { "id": "send-label", "component": "Text", "text": "发送" }
+  ]
+}

@@ -1,0 +1,1 @@
+function e(e,t,n,r){return{get value(){let i=e()[t];return i===void 0?r:n(i.value)},set value(n){e()[t]?.set(n)}}}function t(t,n,r){return e(t,n,e=>{let t=Number(e);return Number.isFinite(t)?t:r},r)}export{t as n,e as t};

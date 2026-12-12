@@ -1,0 +1,1 @@
+var e=/^(https?|mailto|tel):/i,t=/^[a-zA-Z][a-zA-Z0-9+.-]*:/;function n(n){if(typeof n!=`string`)return;let r=n.trim();if(!(r===``||r.startsWith(`//`))&&!/[\x00-\x1f]/.test(r))return t.test(r)?e.test(r)?r:void 0:r}function r(e){let t=n(e);if(t!==void 0&&!/^(mailto|tel):/i.test(t))return t}export{n,r as t};

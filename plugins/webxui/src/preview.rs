@@ -1,0 +1,443 @@
+//! A small static/preview HTTP server owned by the plugin.
+//!
+//! The host's `/plugin-ui/` proxy needs a short-lived token, which is fine for
+//! the editor but awkward for "open this page on the LAN". This server binds a
+//! loopback port (override with `WEBXUI_PREVIEW_BIND`) and serves:
+//!
+//!   /                 page index
+//!   /p/<name>         interactive preview (runtime, imported components)
+//!   /aot/<name>       AOT-exported static HTML (inline CSS, no JS)
+//!   /api/page/<name>  saved page JSON
+//!   /api/components   built-in + imported component catalog
+//!   /api/component/<name>  compiled client module + adapter + CSS
+//!   /assets/* /rt/*   editor runtime chunks (shared with the editor)
+//!
+//! It is deliberately tiny (std TCP, one request per connection) and has no
+//! authentication: bind loopback unless the operator opts into LAN exposure.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use crate::components::Paths;
+use crate::engine::Engine;
+use crate::pages;
+
+pub struct Preview {
+    pub base: String,
+}
+
+struct Ctx {
+    paths: Paths,
+    engine: Engine,
+    base: String,
+    aot_cache: Mutex<HashMap<String, (u64, Vec<u8>)>>,
+}
+
+pub fn start(paths: Paths, engine: Engine) -> Result<Preview, String> {
+    let explicit = std::env::var("WEBXUI_PREVIEW_BIND")
+        .ok()
+        .filter(|value| !value.is_empty());
+    let (listener, bind) = match explicit {
+        Some(bind) => (
+            TcpListener::bind(&bind)
+                .map_err(|error| format!("preview server bind {bind}: {error}"))?,
+            bind,
+        ),
+        None => match TcpListener::bind("127.0.0.1:7788") {
+            Ok(listener) => (listener, "127.0.0.1:7788".to_string()),
+            Err(_) => (
+                TcpListener::bind("127.0.0.1:0")
+                    .map_err(|error| format!("preview server bind: {error}"))?,
+                "127.0.0.1:0".to_string(),
+            ),
+        },
+    };
+    let addr = listener
+        .local_addr()
+        .map_err(|error| format!("preview server local_addr: {error}"))?;
+    let host = bind
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or("127.0.0.1");
+    let host = if host == "0.0.0.0" || host == "::" || host == "[::]" {
+        "127.0.0.1"
+    } else {
+        host
+    };
+    let base = format!("http://{host}:{}", addr.port());
+    let ctx = Arc::new(Ctx {
+        paths,
+        engine,
+        base: base.clone(),
+        aot_cache: Mutex::new(HashMap::new()),
+    });
+    thread::Builder::new()
+        .name("webxui-preview".into())
+        .spawn(move || accept_loop(listener, ctx))
+        .map_err(|error| format!("spawn preview server: {error}"))?;
+    Ok(Preview { base })
+}
+
+fn accept_loop(listener: TcpListener, ctx: Arc<Ctx>) {
+    for stream in listener.incoming() {
+        match stream {
+            Ok(stream) => {
+                let ctx = Arc::clone(&ctx);
+                let _ = thread::Builder::new()
+                    .name("webxui-preview-conn".into())
+                    .spawn(move || handle(stream, ctx));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 2048];
+    while buffer.len() < 64 * 1024 {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let text = String::from_utf8_lossy(&buffer);
+    let mut lines = text.lines();
+    let request = lines.next().unwrap_or("");
+    let mut parts = request.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("/");
+    if method != "GET" && method != "HEAD" {
+        let _ = write_response(
+            &mut stream,
+            response(
+                405,
+                "text/plain; charset=utf-8",
+                b"method not allowed".to_vec(),
+            ),
+            false,
+        );
+        return;
+    }
+    let path = target.split('?').next().unwrap_or("/");
+    let path = decode_percent(path);
+    let response = route(&ctx, &path);
+    let _ = write_response(&mut stream, response, method == "HEAD");
+}
+
+struct Response {
+    status: u16,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response {
+    Response {
+        status,
+        content_type,
+        body,
+    }
+}
+
+fn html(body: String) -> Response {
+    response(200, "text/html; charset=utf-8", body.into_bytes())
+}
+
+fn json(value: serde_json::Value) -> Response {
+    response(
+        200,
+        "application/json; charset=utf-8",
+        value.to_string().into_bytes(),
+    )
+}
+
+fn not_found(message: &str) -> Response {
+    response(
+        404,
+        "text/plain; charset=utf-8",
+        message.as_bytes().to_vec(),
+    )
+}
+
+fn failure(status: u16, message: &str) -> Response {
+    response(
+        status,
+        "text/plain; charset=utf-8",
+        message.as_bytes().to_vec(),
+    )
+}
+
+fn route(ctx: &Ctx, path: &str) -> Response {
+    if path.is_empty() || path == "/" {
+        return index(ctx);
+    }
+    match path {
+        "/health" => return response(200, "text/plain; charset=utf-8", b"ok".to_vec()),
+        "/webxui.svg" | "/favicon.ico" => return serve_file(&ctx.paths.web, "webxui.svg"),
+        _ => {}
+    }
+    if let Some(rest) = path.strip_prefix("/assets/") {
+        return serve_file(&ctx.paths.web.join("editor").join("assets"), rest);
+    }
+    if let Some(rest) = path.strip_prefix("/rt/") {
+        return serve_file(&ctx.paths.web.join("editor").join("rt"), rest);
+    }
+    if path.starts_with("/p/") {
+        return serve_file(&ctx.paths.web.join("preview"), "preview.html");
+    }
+    if let Some(rest) = path.strip_prefix("/aot/") {
+        return aot(ctx, rest);
+    }
+    if let Some(rest) = path.strip_prefix("/api/page/") {
+        return api_page(ctx, rest);
+    }
+    if path == "/api/components" {
+        return api_components(ctx);
+    }
+    if let Some(rest) = path.strip_prefix("/api/component/") {
+        return api_component(ctx, rest);
+    }
+    not_found("not found")
+}
+
+fn index(ctx: &Ctx) -> Response {
+    let pages = pages::list(&ctx.paths);
+    let mut rows = String::new();
+    if pages.is_empty() {
+        rows.push_str("<p class=\"empty\">还没有保存的页面。在编辑器里点「保存页面」。</p>");
+    }
+    for page in &pages {
+        let name = page
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let title = page
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(name);
+        let revision = page
+            .get("revision")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        rows.push_str(&format!(
+            "<tr><td><a href=\"/p/{name}\">{title}</a></td><td><code>{name}</code></td><td>r{revision}</td><td><a href=\"/aot/{name}\">AOT</a></td></tr>",
+            name = escape(name),
+            title = escape(title),
+        ));
+    }
+    let body = format!(
+        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><title>WebxUI 预览</title>\
+<style>body{{margin:0;background:#f6f7f9;color:#111827;font:14px/1.6 system-ui,-apple-system,\"Segoe UI\",\"Microsoft YaHei\",sans-serif}}\
+main{{max-width:760px;margin:0 auto;padding:40px 24px}}h1{{font-size:20px;margin:0 0 4px}}p.lead{{color:#5c6370;margin:0 0 24px}}\
+table{{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden}}\
+th,td{{text-align:left;padding:10px 14px;border-bottom:1px solid #e5e7eb}}th{{font-size:12px;color:#5c6370;font-weight:600}}\
+tr:last-child td{{border-bottom:0}}a{{color:#2563eb;text-decoration:none}}a:hover{{text-decoration:underline}}\
+code{{background:#eef1f5;padding:1px 5px;border-radius:5px}}p.empty{{color:#5c6370}}footer{{margin-top:18px;color:#5c6370;font-size:12px}}</style></head>\
+<body><main><h1>WebxUI 预览</h1><p class=\"lead\">已保存页面 · 直接打开即可预览；AOT 是静态导出。</p>\
+<table><thead><tr><th>页面</th><th>名称</th><th>版本</th><th>导出</th></tr></thead><tbody>{rows}</tbody></table>\
+<footer>服务地址 {base} · 数据目录 pages/</footer></main></body></html>",
+        rows = rows,
+        base = escape(&ctx.base),
+    );
+    html(body)
+}
+
+fn aot(ctx: &Ctx, raw_name: &str) -> Response {
+    let name = raw_name.trim_matches('/');
+    let page = match pages::get(&ctx.paths, name) {
+        Ok(page) => page,
+        Err(error) => return not_found(&error),
+    };
+    let revision = page
+        .get("revision")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if let Ok(cache) = ctx.aot_cache.lock() {
+        if let Some((cached_revision, body)) = cache.get(name) {
+            if *cached_revision == revision {
+                return response(200, "text/html; charset=utf-8", body.clone());
+            }
+        }
+    }
+    let snapshot = match page.get("snapshot") {
+        Some(snapshot) => snapshot.to_string(),
+        None => return failure(500, "page has no snapshot"),
+    };
+    let title = page.get("title").and_then(serde_json::Value::as_str);
+    match ctx.engine.render(&snapshot, title) {
+        Ok(output) => {
+            let body = output.html.into_bytes();
+            if let Ok(mut cache) = ctx.aot_cache.lock() {
+                cache.insert(name.to_string(), (revision, body.clone()));
+            }
+            response(200, "text/html; charset=utf-8", body)
+        }
+        Err(error) => failure(500, &format!("AOT render failed: {error}")),
+    }
+}
+
+fn api_page(ctx: &Ctx, raw_name: &str) -> Response {
+    let name = raw_name.trim_matches('/');
+    match pages::get(&ctx.paths, name) {
+        Ok(page) => json(page),
+        Err(message) => not_found(&message),
+    }
+}
+
+fn api_components(ctx: &Ctx) -> Response {
+    // The preview page only needs imported components; `components` also lists
+    // built-ins, which the runtime bundle already knows.
+    match ctx.engine.list() {
+        Ok(list) => json(serde_json::json!({
+            "builtin": list.builtin,
+            "imported": list.imported,
+        })),
+        Err(error) => failure(500, &format!("components failed: {error}")),
+    }
+}
+
+fn api_component(ctx: &Ctx, raw_name: &str) -> Response {
+    let name = raw_name.trim_matches('/');
+    let runtime_base = format!("{}/rt/", ctx.base);
+    match ctx.engine.module(name, &runtime_base) {
+        Ok(module) => json(serde_json::json!({
+            "name": name,
+            "implementation": module.implementation,
+            "adapter": module.adapter,
+            "css": module.css,
+        })),
+        Err(message) => not_found(&message),
+    }
+}
+
+fn serve_file(root: &Path, relative: &str) -> Response {
+    let mut path = root.to_path_buf();
+    for segment in relative.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return not_found("invalid path");
+        }
+        path.push(segment);
+    }
+    match fs::read(&path) {
+        Ok(body) => response(200, mime_for(&path), body),
+        Err(_) => not_found("not found"),
+    }
+}
+
+fn mime_for(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        _ => "application/octet-stream",
+    }
+}
+
+fn write_response(
+    stream: &mut TcpStream,
+    response: Response,
+    head_only: bool,
+) -> std::io::Result<()> {
+    let reason = match response.status {
+        200 => "OK",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        500 => "Internal Server Error",
+        _ => "OK",
+    };
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        response.status,
+        reason,
+        response.content_type,
+        response.body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    if !head_only {
+        stream.write_all(&response.body)?;
+    }
+    stream.flush()
+}
+
+fn decode_percent(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
+                out.push(high * 16 + low);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_decoding_and_path_rejection() {
+        assert_eq!(decode_percent("/p/%E9%A6%96%E9%A1%B5"), "/p/首页");
+        assert!(serve_file(Path::new("."), "../etc/passwd").status == 404);
+        assert_eq!(
+            mime_for(Path::new("x.js")),
+            "text/javascript; charset=utf-8"
+        );
+    }
+}

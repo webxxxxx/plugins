@@ -1,0 +1,446 @@
+{
+  "schema": 1,
+  "id": "webxui",
+  "name": "WebxUI",
+  "version": "0.1.0",
+  "minSvcd": "0.1.92",
+  "desc": "WebxUI 页面、编辑器、独立预览与无 Node 的 A2UI 渲染；组件可导入",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/webxui",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/webxui/README.md",
+  "license": "Apache-2.0",
+  "icons": {
+    "svg": "payload/web/webxui.svg"
+  },
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/webxui",
+    "ready": "notify"
+  },
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  },
+  "capabilities": [
+    {
+      "name": "pages",
+      "desc": "列出内置的 WebxUI 示例页面：name、title、一句话说明与包内 url",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "render",
+      "desc": "把一份 A2UI snapshot 渲染成完整 HTML（内联 CSS、无 JS）：Svelte 编译器与 WebxUI 的 compileSurface 都跑在插件内的 QuickJS 里，不需要 Node。给 name 用内置页面，或给 snapshot 渲染任意快照",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "contact-form",
+              "services",
+              "chat-card"
+            ],
+            "description": "内置页面名；给了 snapshot 时忽略"
+          },
+          "snapshot": {
+            "type": "object",
+            "description": "A2UI surface：surfaceId、catalogId、dataModel、components"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "覆盖页面标题；缺省取 dataModel.title"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "components",
+      "desc": "列出组件：builtin 是包内组件名，imported 是数据目录里导入组件的 catalog 条目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "import_component",
+      "desc": "导入 .zip 组件包（component.json + 入口 .svelte + 可选 assets/）：先编译校验，通过后写入插件数据目录，引擎重载；不需要重新发布插件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archive": {
+            "type": "object",
+            "description": "$blob：编辑器先 uploadBlob 再传 blobArg"
+          }
+        },
+        "required": [
+          "archive"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "remove_component",
+      "desc": "删除一个导入组件（内置组件不可删除）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "component_module",
+      "desc": "为一个导入组件编译客户端实现、生成的适配器与作用域 CSS；runtimeBase 指向编辑器的 editor/rt/，用于共享 Svelte 运行时",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "runtimeBase": {
+            "type": "string",
+            "description": "绝对 URL，以 / 结尾"
+          }
+        },
+        "required": [
+          "name",
+          "runtimeBase"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "save_page",
+      "desc": "把 A2UI snapshot 保存为页面（写入插件数据目录；revision 自增）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "小写 slug，例如 home"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "snapshot": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "snapshot"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_pages",
+      "desc": "列出已保存页面（name/title/revision/updatedAt，按更新时间倒序）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_page",
+      "desc": "读取一个已保存页面（含 snapshot）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_page",
+      "desc": "删除一个已保存页面",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_page",
+      "desc": "AOT 导出：按 name 或 snapshot 生成完整静态 HTML（内联 CSS、无 JS），用于下载/部署",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "object"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "preview_url",
+      "desc": "返回插件内置预览服务的地址（默认 127.0.0.1:7788，可用 WEBXUI_PREVIEW_BIND 覆盖）；给 name 时返回 /p/<name>，可直接在浏览器打开",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_files",
+      "desc": "列出项目文件（id/name/revision/pages/updatedAt）；没有实体文件时把旧的 pages/ 呈现为 synthetic default",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_file",
+      "desc": "读取一个项目文件（含 pages 与 snapshot）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_file",
+      "desc": "新建项目文件（一页 starter 页面，revision 从 1 开始）；id 已存在时报错",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "小写 slug，例如 shop"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "page": {
+            "type": "object",
+            "description": "可选：自定义第一页（name/title/snapshot）"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "duplicate_file",
+      "desc": "复制一个项目文件的内容到新 id；版本历史不复制，副本从 r1 开始",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "import_file",
+      "desc": "导入导出的 .wxui 文档（webxui-file/1）：校验 pages 后写盘，id 冲突时自动加数字后缀",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "object",
+            "description": "解析后的 .wxui JSON（含 pages）"
+          },
+          "id": {
+            "type": "string",
+            "description": "可选：指定文件 id"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "save_file",
+      "desc": "保存项目文件（pages 整份写入，revision 自增）；checkpoint=true 时同时落一个不可变版本",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "checkpoint": {
+            "type": "boolean",
+            "default": false
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "乐观锁：传上次读到的 revision，落后时报 CONFLICT 而不是覆盖"
+          }
+        },
+        "required": [
+          "id",
+          "pages"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_file",
+      "desc": "删除项目文件及其版本历史",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "save_version",
+      "desc": "为当前文件写一个不可变版本快照（不带 label 时自动 v<n>）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_versions",
+      "desc": "列出版本历史（version/label/revision/createdAt/bytes，新到旧）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "restore_version",
+      "desc": "把某个版本恢复为工作文档；恢复前会先把当前文档存成一个 before-restore 版本",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "status",
+      "desc": "渲染引擎状态：cold/ready、已渲染次数、上次耗时、组件数与内嵌编译器大小",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  ]
+}

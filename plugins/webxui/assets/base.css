@@ -1,0 +1,192 @@
+/* AUTO-GENERATED from design/tokens.json. 不要手改；运行 pnpm theme。 */
+
+:root {
+  --wx-color-bg: #fbfcfd;
+  --wx-color-surface: #ffffff;
+  --wx-color-surface-2: #f8fafc;
+  --wx-color-text: #111827;
+  --wx-color-muted: #5c6370;
+  --wx-color-border: #e5e7eb;
+  --wx-color-primary: #2563eb;
+  --wx-color-primary-strong: #1d4ed8;
+  --wx-color-primary-contrast: #ffffff;
+  --wx-color-success: #15803d;
+  --wx-color-success-text: #166534;
+  --wx-color-success-soft: #dcfce7;
+  --wx-color-success-contrast: #ffffff;
+  --wx-color-warning: #d97706;
+  --wx-color-warning-text: #92400e;
+  --wx-color-warning-soft: #fef3c7;
+  --wx-color-danger: #dc2626;
+  --wx-color-danger-text: #b91c1c;
+  --wx-color-danger-soft: #fee2e2;
+  --wx-color-danger-contrast: #ffffff;
+  --wx-color-info: #0284c7;
+  --wx-color-info-text: #0369a1;
+  --wx-color-info-soft: #e0f2fe;
+  --wx-color-focus-ring: rgba(37, 99, 235, 0.4);
+  --wx-color-overlay: rgba(15, 23, 42, 0.5);
+  --wx-space-1: 4px;
+  --wx-space-2: 8px;
+  --wx-space-3: 16px;
+  --wx-space-4: 24px;
+  --wx-space-5: 32px;
+  --wx-space-6: 40px;
+  --wx-radius-1: 4px;
+  --wx-radius-2: 8px;
+  --wx-radius-3: 16px;
+  --wx-radius-full: 9999px;
+  --wx-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --wx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --wx-font-size-xs: 12px;
+  --wx-font-size-sm: 13px;
+  --wx-font-size-md: 15px;
+  --wx-font-size-lg: 17px;
+  --wx-font-size-xl: 19px;
+  --wx-font-size-xxl: 24px;
+  --wx-font-weight-normal: 400;
+  --wx-font-weight-medium: 500;
+  --wx-font-weight-semibold: 600;
+  --wx-font-weight-bold: 700;
+  --wx-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --wx-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+  --wx-shadow-popover: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  --wx-control-height-sm: 32px;
+  --wx-control-height-md: 38px;
+  --wx-control-height-lg: 44px;
+  --wx-motion-fast: 150ms;
+  --wx-motion-normal: 250ms;
+  --wx-motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --wx-disabled-opacity: 0.45;
+  color-scheme: light;
+}
+
+.wx-app[data-wx-theme="dark"] {
+  --wx-color-bg: #0b0f19;
+  --wx-color-surface: #111827;
+  --wx-color-surface-2: #1e293b;
+  --wx-color-text: #f9fafb;
+  --wx-color-muted: #94a3b8;
+  --wx-color-border: #334155;
+  --wx-color-primary: #2563eb;
+  --wx-color-primary-strong: #1d4ed8;
+  --wx-color-primary-contrast: #ffffff;
+  --wx-color-success: #34d399;
+  --wx-color-success-text: #6ee7b7;
+  --wx-color-success-soft: rgba(16, 185, 129, 0.2);
+  --wx-color-success-contrast: #052e16;
+  --wx-color-warning: #fbbf24;
+  --wx-color-warning-text: #fcd34d;
+  --wx-color-warning-soft: rgba(245, 158, 11, 0.18);
+  --wx-color-danger: #f87171;
+  --wx-color-danger-text: #fca5a5;
+  --wx-color-danger-soft: rgba(239, 68, 68, 0.2);
+  --wx-color-danger-contrast: #ffffff;
+  --wx-color-info: #60a5fa;
+  --wx-color-info-text: #7dd3fc;
+  --wx-color-info-soft: rgba(37, 99, 235, 0.2);
+  --wx-color-focus-ring: rgba(96, 165, 250, 0.45);
+  --wx-color-overlay: rgba(0, 0, 0, 0.6);
+  --wx-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --wx-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+  --wx-shadow-popover: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  color-scheme: dark;
+}
+
+/* 断点只导出到 theme.json：CSS 容器查询不能用 var()；@container 用 640px。 */
+
+/*
+ * 全局响应式底线：组件默认不溢出，布局原语负责断点重排。
+ *
+ * 这里只做所有组件共享的约束（max-width / min-width / 媒体元素），
+ * 具体断点行为放在组件自己的 CSS 里（Row/List/Grid/Table/Tabs/...）。
+ * 这样宿主不必给每个页面写第二套移动布局。
+ */
+:where(
+  .wx-text,
+  .wx-image,
+  .wx-video,
+  .wx-audio,
+  .wx-row,
+  .wx-column,
+  .wx-list,
+  .wx-card,
+  .wx-tabs,
+  .wx-modal,
+  .wx-divider,
+  .wx-button,
+  .wx-field,
+  .wx-checkbox,
+  .wx-choice,
+  .wx-slider,
+  .wx-datetime,
+  .wx-virtual-list,
+  .wx-chart,
+  .wx-approve,
+  .wx-canvas,
+  .wx-grid,
+  .wx-link,
+  .wx-embed,
+  .wx-alert,
+  .wx-drawer,
+  .wx-tooltip,
+  .wx-popover,
+  .wx-skeleton,
+  .wx-spinner,
+  .wx-upload,
+  .wx-table,
+  .wx-pagination,
+  .wx-toast-stack,
+  .wx-switch,
+  .wx-radio-group,
+  .wx-textarea,
+  .wx-number,
+  .wx-segmented,
+  .wx-progress,
+  .wx-badge,
+  .wx-empty,
+  .wx-avatar,
+  .wx-menu,
+  .wx-breadcrumb,
+  .wx-accordion,
+  .wx-code-block,
+  .wx-markdown,
+  .wx-calendar,
+  .wx-date-picker,
+  .wx-rating,
+  .wx-stepper,
+  .wx-carousel,
+  .wx-combobox,
+  .wx-tree,
+  .wx-timeline,
+  .wx-statistic,
+  .wx-descriptions,
+  .wx-result,
+  .wx-splitter,
+  .wx-transfer
+) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+img,
+video,
+iframe,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .wx-tooltip-content,
+  .wx-menu-panel,
+  .wx-popover-panel {
+    max-width: calc(100vw - 24px);
+  }
+}

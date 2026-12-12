@@ -1,0 +1,92 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { boxStyleOf, layoutStyleOf, type BoxProps, type LayoutAlign } from "./layout";
+  import { joinDeclarations, styleDeclarationsOf } from "./style";
+
+  let {
+    columns = 2,
+    gap = 12,
+    gapX,
+    gapY,
+    padding,
+    paddingX,
+    paddingY,
+    align,
+    width,
+    height,
+    minWidth,
+    minHeight,
+    maxWidth,
+    maxHeight,
+    style,
+    a11y,
+    children,
+    ...rest
+  }: {
+    /** 列数（1–12）：等宽网格。 */
+    columns?: number;
+    /** 间距（DIP）；gapX / gapY 按轴覆盖。 */
+    gap?: number;
+    gapX?: number;
+    gapY?: number;
+    padding?: number;
+    paddingX?: number;
+    paddingY?: number;
+    /** 单元格在行内的垂直对齐。 */
+    align?: LayoutAlign;
+    style?: unknown;
+    a11y?: unknown;
+    children?: Snippet;
+  } & BoxProps = $props();
+
+  const columnCount = $derived(
+    Number.isFinite(columns) ? Math.min(12, Math.max(1, Math.trunc(columns))) : 1,
+  );
+
+  const inlineStyle = $derived(
+    joinDeclarations(
+      "display:grid",
+      `grid-template-columns:repeat(${columnCount}, minmax(0, 1fr))`,
+      layoutStyleOf({
+        gap,
+        gapX,
+        gapY,
+        padding,
+        paddingX,
+        paddingY,
+        align,
+        width,
+        height,
+        minWidth,
+        minHeight,
+        maxWidth,
+        maxHeight,
+      }),
+      styleDeclarationsOf(style),
+      boxStyleOf({ width, height, minWidth, minHeight, maxWidth, maxHeight }),
+    ),
+  );
+</script>
+
+<div
+  {...rest}
+  class="wx-grid"
+  data-columns={columnCount}
+  style={inlineStyle}
+  {...accessibilityAttributes(a11y)}
+>
+  {@render children?.()}
+</div>
+
+<style>
+  .wx-grid {
+    min-width: 0;
+  }
+
+  @media (max-width: 767px) {
+    .wx-grid {
+      grid-template-columns: 1fr !important;
+    }
+  }
+</style>

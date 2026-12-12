@@ -1,0 +1,30 @@
+{
+  "format": "webxui-component/1",
+  "name": "StatusPill",
+  "title": "状态徽标",
+  "description": "带图标的圆角状态标签；children 槽放附加内容",
+  "catalog": {
+    "props": {
+      "label": {
+        "type": "string",
+        "required": true,
+        "description": "显示文本",
+        "default": "新组件"
+      },
+      "tone": {
+        "type": "enum",
+        "values": [
+          "ok",
+          "warn",
+          "bad"
+        ],
+        "default": "ok",
+        "description": "色调"
+      }
+    },
+    "slots": {
+      "children": "children"
+    }
+  },
+  "entry": "StatusPill.svelte"
+}

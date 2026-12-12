@@ -1,0 +1,1124 @@
+//! Node-free A2UI renderer.
+//!
+//! The Svelte compiler, the repo's `compileSurface` AOT bundle, the Svelte 5
+//! server runtime and the component sources are all embedded in this binary and
+//! run inside a QuickJS-NG VM (`rquickjs`). No Node process, no build step and
+//! no filesystem dependency at runtime: a snapshot goes in, a complete HTML
+//! document (inline CSS, no JS) comes out.
+//!
+//! The VM lives on one dedicated thread because QuickJS is single-threaded and
+//! the Svelte compiler recurses deeply on real pages; the thread gets a 32 MiB
+//! stack and an 8 MiB QuickJS stack. Capabilities talk to it over a channel, so
+//! the plugin's own worker pool can call `render` concurrently.
+//!
+//! Assets are copied from the WebxUI repository; see `assets/PROVENANCE.md`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::Instant;
+
+use rquickjs::loader::{ImportAttributes, Loader, Resolver};
+use rquickjs::module::Declared;
+use rquickjs::{Ctx, Error as JsError, Function, Module, Object, Runtime};
+
+use crate::components;
+
+/// Prebuilt UMD Svelte compiler (`svelte@5.60.2`), the same asset the WebxUI
+/// AOT spike measured.
+pub const COMPILER_JS: &str = include_str!("../assets/svelte-compiler.js");
+/// WebxUI's real `compileSurface` + `webxuiCatalog` bundled as an IIFE.
+const AOT_BUNDLE_JS: &str = include_str!("../assets/aot-bundle.js");
+/// Self-contained Svelte 5 server runtime (`svelte/internal/server` + `svelte/server`).
+const SERVER_RUNTIME_JS: &str = include_str!("../assets/svelte-server.js");
+/// The components' TypeScript helper modules, already transformed to ESM.
+const SERVER_HELPERS_JS: &str = include_str!("../assets/server-helpers.js");
+/// Design tokens + responsive rules shared by every page.
+const BASE_CSS: &str = include_str!("../assets/base.css");
+
+/// The same document prelude the builder's `renderDocumentShell` emits: reset,
+/// box-sizing, and the `#app` sizing contract the components assume.
+const PAGE_PRELUDE_CSS: &str = "html,body{height:100%}body{margin:0}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}";
+const SERVER_MODULE: &str = "svelte-server";
+const SERVER_SHIM_MODULE: &str = "svelte-server-shim";
+
+const MODULE_BOOTSTRAP: &str = "\
+globalThis.__WX_MODULES = globalThis.__WX_MODULES || {};\n\
+globalThis.__wxModuleSource = (name) => {\n\
+  const source = globalThis.__WX_MODULES[name];\n\
+  if (typeof source !== \"string\") throw new Error(\"missing module \" + name);\n\
+  return source;\n\
+};\n";
+
+/// `svelte` resolves to these in server compiles; `$effect`/lifecycle are
+/// browser-only, so no-ops are correct here.
+const SERVER_SVELTE_SHIM: &str = "\
+export const onMount = () => {};\n\
+export const onDestroy = () => {};\n\
+export const untrack = (fn) => fn();\n\
+export const tick = () => Promise.resolve();\n";
+
+/// A packaged demo page. `snapshot` is the A2UI surface fed to the renderer.
+pub struct PageDef {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub url: &'static str,
+    pub snapshot: &'static str,
+}
+
+pub const PAGES: &[PageDef] = &[
+    PageDef {
+        name: "contact-form",
+        title: "联系我们",
+        summary: "表单、双向绑定与提交动作",
+        url: "ui/contact-form.html",
+        snapshot: include_str!("../assets/snapshots/contact-form.json"),
+    },
+    PageDef {
+        name: "services",
+        title: "服务概览",
+        summary: "图表、审批、列表与条件渲染",
+        url: "ui/services.html",
+        snapshot: include_str!("../assets/snapshots/services.json"),
+    },
+    PageDef {
+        name: "chat-card",
+        title: "聊天卡片",
+        summary: "对话气泡、头像与消息列表",
+        url: "ui/chat-card.html",
+        snapshot: include_str!("../assets/snapshots/chat-card.json"),
+    },
+];
+
+pub fn page(name: &str) -> Option<&'static PageDef> {
+    PAGES.iter().find(|page| page.name == name)
+}
+
+#[derive(Debug)]
+pub struct RenderOutput {
+    pub html: String,
+    pub title: String,
+    pub css_bytes: usize,
+    pub body_bytes: usize,
+    pub components: String,
+    pub css_missing: usize,
+    pub ms: f64,
+}
+
+#[derive(Debug, Default)]
+pub struct EngineStatus {
+    pub ready: bool,
+    pub renders: u64,
+    pub last_ms: f64,
+    pub last_error: Option<String>,
+    pub components: usize,
+}
+
+/// What `components` reports to the editor/workbench.
+pub struct EngineList {
+    pub builtin: Vec<String>,
+    pub imported: Vec<serde_json::Value>,
+    pub components: usize,
+}
+
+/// Client modules for one imported component: implementation + generated
+/// adapter + scoped CSS. Runtime specifiers are already absolute URLs.
+pub struct ModuleOutput {
+    pub implementation: String,
+    pub adapter: String,
+    pub css: String,
+}
+
+enum Job {
+    Render {
+        snapshot: String,
+        title: Option<String>,
+        reply: Sender<Result<RenderOutput, String>>,
+    },
+    Status {
+        reply: Sender<EngineStatus>,
+    },
+    Reload {
+        reply: Sender<Result<(), String>>,
+    },
+    List {
+        reply: Sender<Result<EngineList, String>>,
+    },
+    Module {
+        name: String,
+        runtime_base: String,
+        reply: Sender<Result<ModuleOutput, String>>,
+    },
+    Validate {
+        source: String,
+        catalog: serde_json::Value,
+        reply: Sender<Result<(), String>>,
+    },
+}
+
+/// Handle to the renderer thread. Cheap to share: `Plugin` needs `Send`, and
+/// the `Sender` is the only cross-thread state.
+#[derive(Clone)]
+pub struct Engine {
+    tx: Sender<Job>,
+}
+
+impl Engine {
+    pub fn spawn(paths: components::Paths) -> Result<Self, String> {
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("webxui-engine".into())
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || engine_loop(rx, paths))
+            .map_err(|error| format!("spawn renderer thread: {error}"))?;
+        Ok(Self { tx })
+    }
+
+    pub fn render(&self, snapshot: &str, title: Option<&str>) -> Result<RenderOutput, String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Job::Render {
+                snapshot: snapshot.to_string(),
+                title: title.map(str::to_string),
+                reply,
+            })
+            .map_err(|_| "渲染线程已退出".to_string())?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+
+    pub fn status(&self) -> EngineStatus {
+        let (reply, rx) = mpsc::channel();
+        if self.tx.send(Job::Status { reply }).is_err() {
+            return EngineStatus::default();
+        }
+        rx.recv().unwrap_or_default()
+    }
+
+    /// Drop the worker so the next request re-reads component sources from disk.
+    pub fn reload(&self) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Job::Reload { reply })
+            .map_err(|_| "渲染线程已退出".to_string())?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+
+    pub fn list(&self) -> Result<EngineList, String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Job::List { reply })
+            .map_err(|_| "渲染线程已退出".to_string())?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+
+    pub fn module(&self, name: &str, runtime_base: &str) -> Result<ModuleOutput, String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Job::Module {
+                name: name.to_string(),
+                runtime_base: runtime_base.to_string(),
+                reply,
+            })
+            .map_err(|_| "渲染线程已退出".to_string())?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+
+    pub fn validate(&self, source: &str, catalog: &serde_json::Value) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Job::Validate {
+                source: source.to_string(),
+                catalog: catalog.clone(),
+                reply,
+            })
+            .map_err(|_| "渲染线程已退出".to_string())?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+}
+
+fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
+    let mut worker: Option<Worker> = None;
+    let mut renders = 0u64;
+    let mut last_ms = 0.0;
+    let mut last_error: Option<String> = None;
+
+    for job in rx {
+        match job {
+            Job::Render {
+                snapshot,
+                title,
+                reply,
+            } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.render(&snapshot, title.as_deref()));
+                match result {
+                    Ok(output) => {
+                        renders += 1;
+                        last_ms = output.ms;
+                        last_error = None;
+                        let _ = reply.send(Ok(output));
+                    }
+                    Err(error) => {
+                        last_error = Some(error.clone());
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
+            Job::Status { reply } => {
+                let _ = reply.send(EngineStatus {
+                    ready: worker.is_some(),
+                    renders,
+                    last_ms,
+                    last_error: last_error.clone(),
+                    components: worker.as_ref().map_or(0, |worker| worker.components.len()),
+                });
+            }
+            Job::Reload { reply } => {
+                worker = None;
+                let _ = reply.send(Ok(()));
+            }
+            Job::List { reply } => {
+                let result = ensure_worker(&mut worker, &paths).map(|worker| EngineList {
+                    builtin: worker.catalog.builtin_names(),
+                    imported: worker
+                        .catalog
+                        .imported()
+                        .iter()
+                        .map(|component| components::summary(component))
+                        .collect(),
+                    components: worker.components.len(),
+                });
+                let _ = reply.send(result);
+            }
+            Job::Module {
+                name,
+                runtime_base,
+                reply,
+            } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.module(&name, &runtime_base));
+                let _ = reply.send(result);
+            }
+            Job::Validate {
+                source,
+                catalog,
+                reply,
+            } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.validate(&source, &catalog));
+                let _ = reply.send(result);
+            }
+        }
+    }
+}
+
+fn ensure_worker<'a>(
+    slot: &'a mut Option<Worker>,
+    paths: &components::Paths,
+) -> Result<&'a mut Worker, String> {
+    if slot.is_none() {
+        *slot = Some(Worker::new(paths)?);
+    }
+    Ok(slot.as_mut().expect("worker was initialized above"))
+}
+
+struct Worker {
+    /// Kept alive for as long as the context is used.
+    _runtime: Runtime,
+    context: rquickjs::Context,
+    catalog: components::Catalog,
+    components: HashMap<String, String>,
+    css_cache: HashMap<String, String>,
+}
+
+impl Worker {
+    fn new(paths: &components::Paths) -> Result<Self, String> {
+        let catalog = components::load(paths)?;
+        let runtime = Runtime::new().map_err(|error| format!("create QuickJS runtime: {error}"))?;
+        runtime.set_max_stack_size(8 * 1024 * 1024);
+        let context = rquickjs::Context::full(&runtime)
+            .map_err(|error| format!("create QuickJS context: {error}"))?;
+        runtime.set_loader(WebxuiResolver, WebxuiLoader);
+
+        let components = catalog.sources();
+        let mut worker = Self {
+            _runtime: runtime,
+            context,
+            catalog,
+            components,
+            css_cache: HashMap::new(),
+        };
+        worker.init()?;
+        Ok(worker)
+    }
+
+    fn init(&mut self) -> Result<(), String> {
+        let Worker {
+            context,
+            components,
+            catalog,
+            ..
+        } = self;
+        let imported_manifest = catalog.imported_manifest();
+        context.with(|ctx| {
+            ctx.eval::<(), _>(COMPILER_JS)
+                .map_err(|error| format!("load Svelte compiler: {}", describe(&ctx, error)))?;
+            ctx.eval::<(), _>(AOT_BUNDLE_JS)
+                .map_err(|error| format!("load AOT bundle: {}", describe(&ctx, error)))?;
+            ctx.globals()
+                .set("__wx_components", imported_manifest)
+                .map_err(|error| format!("set imported catalog: {}", describe(&ctx, error)))?;
+            ctx.eval::<(), _>("WebxuiAot.registerComponents(__wx_components)")
+                .map_err(|error| {
+                    format!("register imported components: {}", describe(&ctx, error))
+                })?;
+            ctx.eval::<(), _>(MODULE_BOOTSTRAP)
+                .map_err(|error| format!("module bootstrap: {}", describe(&ctx, error)))?;
+            ctx.eval::<(), _>(SERVER_HELPERS_JS)
+                .map_err(|error| format!("load server helpers: {}", describe(&ctx, error)))?;
+
+            let modules: Object<'_> = ctx
+                .globals()
+                .get("__WX_MODULES")
+                .map_err(|error| format!("read __WX_MODULES: {}", describe(&ctx, error)))?;
+            modules
+                .set(SERVER_MODULE, SERVER_RUNTIME_JS)
+                .map_err(|error| format!("register svelte-server: {}", describe(&ctx, error)))?;
+            modules
+                .set(SERVER_SHIM_MODULE, SERVER_SVELTE_SHIM)
+                .map_err(|error| format!("register svelte shim: {}", describe(&ctx, error)))?;
+
+            let mut names: Vec<&String> = components.keys().collect();
+            names.sort();
+            for name in names {
+                let source = &components[name];
+                let (js, _css) = compile_component(
+                    &ctx,
+                    &format!("{name}.svelte"),
+                    source,
+                    CompileTarget::Server,
+                )?;
+                modules
+                    .set(format!("component:{name}"), rewrite_server_imports(&js))
+                    .map_err(|error| {
+                        format!("register component {name}: {}", describe(&ctx, error))
+                    })?;
+            }
+
+            let (module, promise) = Module::declare(ctx.clone(), SERVER_MODULE, SERVER_RUNTIME_JS)
+                .and_then(Module::eval)
+                .map_err(|error| format!("eval svelte-server: {}", describe(&ctx, error)))?;
+            promise
+                .finish::<()>()
+                .map_err(|error| format!("svelte-server promise: {}", describe(&ctx, error)))?;
+            let render: Function<'_> = module
+                .get("render")
+                .map_err(|error| format!("read svelte render: {}", describe(&ctx, error)))?;
+            ctx.globals()
+                .set("__wx_render", render)
+                .map_err(|error| format!("expose render: {}", describe(&ctx, error)))?;
+            Ok(())
+        })
+    }
+
+    fn render(&mut self, snapshot: &str, title: Option<&str>) -> Result<RenderOutput, String> {
+        let Worker {
+            context,
+            components,
+            css_cache,
+            ..
+        } = self;
+        context.with(|ctx| render_in(&ctx, components, css_cache, snapshot, title))
+    }
+
+    /// Compile one imported component to client modules the editor can Blob-import.
+    fn module(&mut self, name: &str, runtime_base: &str) -> Result<ModuleOutput, String> {
+        if !runtime_base.ends_with('/')
+            || !(runtime_base.starts_with('/') || runtime_base.starts_with("http"))
+        {
+            return Err("runtimeBase 必须是绝对 URL 且以 / 结尾".to_string());
+        }
+        let component = self
+            .catalog
+            .get(name)
+            .ok_or_else(|| format!("没有这个组件：{name}"))?;
+        if !component.imported {
+            return Err(format!("{name} 是内置组件，不需要运行时模块"));
+        }
+        let base = runtime_base.to_string();
+        let Worker {
+            context,
+            components,
+            css_cache,
+            ..
+        } = self;
+        let source = components
+            .get(name)
+            .ok_or_else(|| format!("没有这个组件：{name}"))?
+            .clone();
+        let catalog = component.catalog.clone();
+        context.with(|ctx| {
+            let (implementation, _) = compile_component(
+                &ctx,
+                &format!("{name}.svelte"),
+                &source,
+                CompileTarget::Client,
+            )?;
+            let implementation = rewrite_runtime_imports(&implementation, &base);
+            let adapter_source = components::adapter_source(name, &catalog);
+            let (adapter, _) = compile_component(
+                &ctx,
+                &format!("{name}.adapter.svelte"),
+                &adapter_source,
+                CompileTarget::Client,
+            )?;
+            let adapter = rewrite_runtime_imports(&adapter, &base);
+            let css = page_css(&ctx, name, components, css_cache)?;
+            Ok(ModuleOutput {
+                implementation,
+                adapter,
+                css,
+            })
+        })
+    }
+
+    /// Compile a candidate package before it is written to the data dir.
+    fn validate(&mut self, source: &str, catalog: &serde_json::Value) -> Result<(), String> {
+        let Worker { context, .. } = self;
+        let adapter_source = components::adapter_source("Imported", catalog);
+        context.with(|ctx| {
+            compile_component(&ctx, "Imported.svelte", source, CompileTarget::Server)?;
+            compile_component(&ctx, "Imported.svelte", source, CompileTarget::Client)?;
+            compile_component(
+                &ctx,
+                "Imported.adapter.svelte",
+                &adapter_source,
+                CompileTarget::Client,
+            )?;
+            Ok(())
+        })
+    }
+}
+
+fn render_in(
+    ctx: &Ctx<'_>,
+    components: &HashMap<String, String>,
+    css_cache: &mut HashMap<String, String>,
+    snapshot: &str,
+    title: Option<&str>,
+) -> Result<RenderOutput, String> {
+    let started = Instant::now();
+    let modules: Object<'_> = ctx
+        .globals()
+        .get("__WX_MODULES")
+        .map_err(|error| format!("read __WX_MODULES: {}", describe(ctx, error)))?;
+
+    ctx.globals()
+        .set("__wx_snapshot", snapshot)
+        .map_err(|error| format!("set snapshot: {}", describe(ctx, error)))?;
+    let source: String = ctx
+        .eval("WebxuiAot.compileSource(__wx_snapshot)")
+        .map_err(|error| format!("compileSurface: {}", describe(ctx, error)))?;
+    let data: String = ctx
+        .eval("WebxuiAot.compileData(__wx_snapshot)")
+        .map_err(|error| format!("compileData: {}", describe(ctx, error)))?;
+    let component: String = ctx
+        .eval("WebxuiAot.compileComponentName(__wx_snapshot)")
+        .map_err(|error| format!("compileComponentName: {}", describe(ctx, error)))?;
+    let used: String = ctx
+        .eval("WebxuiAot.compileComponents(__wx_snapshot)")
+        .map_err(|error| format!("compileComponents: {}", describe(ctx, error)))?;
+
+    let (page_js, _page_css) = compile_component(
+        ctx,
+        &format!("{component}.svelte"),
+        &source,
+        CompileTarget::Server,
+    )?;
+    let page_js = rewrite_server_imports(&page_js);
+    // A stable name keeps the module registry bounded; the page module is
+    // re-declared and re-evaluated on every render.
+    let module_name = format!("page:{component}");
+    modules
+        .set(module_name.clone(), page_js.clone())
+        .map_err(|error| format!("register page: {}", describe(ctx, error)))?;
+
+    let module = Module::declare(ctx.clone(), module_name, page_js)
+        .map_err(|error| format!("declare page: {}", describe(ctx, error)))?;
+    let (module, promise) = module
+        .eval()
+        .map_err(|error| format!("eval page: {}", describe(ctx, error)))?;
+    promise
+        .finish::<()>()
+        .map_err(|error| format!("page promise: {}", describe(ctx, error)))?;
+    let page: Function<'_> = module
+        .get("default")
+        .map_err(|error| format!("read page component: {}", describe(ctx, error)))?;
+
+    ctx.globals()
+        .set("__wx_page", page)
+        .map_err(|error| format!("set page: {}", describe(ctx, error)))?;
+    ctx.globals()
+        .set("__wx_data", data)
+        .map_err(|error| format!("set data: {}", describe(ctx, error)))?;
+    let rendered: Object<'_> = ctx
+        .eval(
+            "(function () {\n\
+               const data = JSON.parse(__wx_data);\n\
+               const noop = () => {};\n\
+               const out = __wx_render(__wx_page, { props: { data, onAction: noop, onFunctionCall: noop } });\n\
+               return { head: out.head, body: out.body };\n\
+             })()",
+        )
+        .map_err(|error| format!("render: {}", describe(ctx, error)))?;
+    let body: String = rendered
+        .get("body")
+        .map_err(|error| format!("read body: {}", describe(ctx, error)))?;
+
+    let css = format!(
+        "{BASE_CSS}\n{}",
+        page_css(ctx, &used, components, css_cache)?
+    );
+    let css_missing = scoped_classes(&body)
+        .into_iter()
+        .filter(|token| !css.contains(token))
+        .count();
+    let title = title
+        .map(str::to_string)
+        .or_else(|| snapshot_title(snapshot))
+        .unwrap_or_else(|| component.clone());
+    let html = document(&title, &css, &body);
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    Ok(RenderOutput {
+        css_bytes: css.len(),
+        body_bytes: body.len(),
+        html,
+        title,
+        components: used,
+        css_missing,
+        ms,
+    })
+}
+
+enum CompileTarget {
+    Client,
+    Server,
+}
+
+impl CompileTarget {
+    fn generate(self) -> &'static str {
+        match self {
+            Self::Client => "client",
+            Self::Server => "server",
+        }
+    }
+}
+
+/// Compile one `.svelte` source with Svelte's compiler inside QuickJS.
+/// Returns `(js, css)`.
+fn compile_component(
+    ctx: &Ctx<'_>,
+    filename: &str,
+    source: &str,
+    target: CompileTarget,
+) -> Result<(String, String), String> {
+    let code = format!(
+        "(function (source, filename, generate) {{\n\
+           try {{\n\
+             const result = svelte.compile(source, {{ generate: generate, filename: filename }});\n\
+             return {{ ok: true, code: result.js.code,\n\
+                      css: result.css ? result.css.code : \"\" }};\n\
+           }} catch (error) {{\n\
+             return {{ ok: false, message: String((error && error.message) || error),\n\
+                      name: String((error && error.name) || \"\") }};\n\
+           }}\n\
+         }})({}, {}, {})",
+        js_string(source),
+        js_string(filename),
+        js_string(target.generate()),
+    );
+    let object: Object<'_> = ctx
+        .eval(code)
+        .map_err(|error| format!("compile wrapper: {}", describe(ctx, error)))?;
+    let ok: bool = object
+        .get("ok")
+        .map_err(|error| format!("read compile result: {}", describe(ctx, error)))?;
+    if !ok {
+        let name: String = object.get("name").unwrap_or_default();
+        let message: String = object.get("message").unwrap_or_default();
+        return Err(format!("{name}: {message}"));
+    }
+    let code: String = object
+        .get("code")
+        .map_err(|error| format!("read compiled code: {}", describe(ctx, error)))?;
+    let css: String = object.get("css").unwrap_or_default();
+    Ok((code, css))
+}
+
+/// Per-page CSS: walk the components the snapshot actually uses (including
+/// nested component imports), compile those for the client, and sum their
+/// scoped CSS. Cached across renders.
+fn page_css(
+    ctx: &Ctx<'_>,
+    used: &str,
+    components: &HashMap<String, String>,
+    cache: &mut HashMap<String, String>,
+) -> Result<String, String> {
+    let roots: Vec<String> = used
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    let mut css = String::new();
+    for name in component_closure(&roots, components)? {
+        if let Some(cached) = cache.get(&name) {
+            css.push_str(cached);
+            continue;
+        }
+        let source = components
+            .get(&name)
+            .ok_or_else(|| format!("unknown component: {name}"))?;
+        let (_js, component_css) = compile_component(
+            ctx,
+            &format!("{name}.svelte"),
+            source,
+            CompileTarget::Client,
+        )?;
+        // Cache the exact block that is appended, so a warm render is
+        // byte-identical to a cold one.
+        let block = format!("{component_css}\n");
+        cache.insert(name, block.clone());
+        css.push_str(&block);
+    }
+    Ok(css)
+}
+
+/// Component dependency closure from Svelte imports (`./Calendar.svelte`,
+/// `../components/Calendar.svelte`).
+fn component_closure(
+    roots: &[String],
+    components: &HashMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let mut seen = HashSet::new();
+    let mut order = Vec::new();
+    let mut stack: Vec<String> = roots.to_vec();
+    while let Some(name) = stack.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let source = components
+            .get(&name)
+            .ok_or_else(|| format!("unknown component: {name}"))?;
+        for dep in svelte_component_imports(source) {
+            if !seen.contains(&dep) {
+                stack.push(dep);
+            }
+        }
+        order.push(name);
+    }
+    Ok(order)
+}
+
+fn svelte_component_imports(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let Some(end) = line.find(".svelte\"") else {
+            continue;
+        };
+        let Some(start) = line[..end].rfind('"') else {
+            continue;
+        };
+        let spec = &line[start + 1..end + ".svelte".len()];
+        if !(spec.starts_with("./") || spec.starts_with("../components/")) {
+            continue;
+        }
+        if let Some(name) = spec
+            .rsplit('/')
+            .next()
+            .and_then(|name| name.strip_suffix(".svelte"))
+        {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+fn scoped_classes(html: &str) -> Vec<&str> {
+    let mut classes = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("class=\"") {
+        let value_start = start + "class=\"".len();
+        let Some(end) = rest[value_start..].find('"') else {
+            break;
+        };
+        let value = &rest[value_start..value_start + end];
+        classes.extend(
+            value
+                .split_whitespace()
+                .filter(|token| token.starts_with("svelte-")),
+        );
+        rest = &rest[value_start + end + 1..];
+    }
+    classes
+}
+
+fn snapshot_title(snapshot: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(snapshot).ok()?;
+    let title = value.get("dataModel")?.get("title")?.as_str()?;
+    (!title.is_empty()).then(|| title.to_string())
+}
+
+fn document(title: &str, css: &str, body: &str) -> String {
+    format!(
+        "<!doctype html>\n\
+         <html lang=\"zh-CN\">\n\
+         <head>\n\
+         <meta charset=\"UTF-8\" />\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\
+         <title>{}</title>\n\
+         <style>{}{}</style>\n\
+         </head>\n\
+         <body>\n\
+         <div id=\"app\">{}</div>\n\
+         </body>\n\
+         </html>\n",
+        escape_html(title),
+        PAGE_PRELUDE_CSS,
+        css,
+        body,
+    )
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+struct WebxuiResolver;
+
+impl Resolver for WebxuiResolver {
+    fn resolve<'js>(
+        &mut self,
+        _ctx: &Ctx<'js>,
+        base: &str,
+        name: &str,
+        _attributes: Option<ImportAttributes<'js>>,
+    ) -> rquickjs::Result<String> {
+        if matches!(name, "svelte/server" | "svelte/internal/server") {
+            return Ok(SERVER_MODULE.to_string());
+        }
+        if name == "svelte" {
+            return Ok(SERVER_SHIM_MODULE.to_string());
+        }
+        // Component helper modules (`src/components/*.ts`) are plain ESM under
+        // `helpers:<path>`; components reach them with relative specifiers.
+        if name.starts_with('.') {
+            if base.starts_with("component:") {
+                return Ok(format!(
+                    "helpers:{}",
+                    resolve_relative_path("components", name, false)
+                ));
+            }
+            if let Some(path) = base.strip_prefix("helpers:") {
+                return Ok(format!(
+                    "helpers:{}",
+                    resolve_relative_path(path, name, true)
+                ));
+            }
+        }
+        Ok(name.to_string())
+    }
+}
+
+/// Resolve a relative specifier against a module path. When `base_is_file` is
+/// true the last segment is the module filename and is replaced; otherwise the
+/// base is a directory (components' helpers live next to `src/components`).
+fn resolve_relative_path(base: &str, name: &str, base_is_file: bool) -> String {
+    let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+    if base_is_file {
+        parts.pop();
+    }
+    for segment in name.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+struct WebxuiLoader;
+
+impl Loader for WebxuiLoader {
+    fn load<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        name: &str,
+        _attributes: Option<ImportAttributes<'js>>,
+    ) -> rquickjs::Result<Module<'js, Declared>> {
+        let source_fn: Function<'js> = ctx.globals().get("__wxModuleSource")?;
+        let source: String = source_fn.call((name,))?;
+        Module::declare(ctx.clone(), name, source)
+    }
+}
+
+/// Svelte component imports are emitted as `"../components/X.svelte"` (pages)
+/// or `"./X.svelte"` (components importing components). Point both at the
+/// stable `component:X` module names the loader serves.
+/// Rewrite the bare Svelte specifiers a compiled component imports to the
+/// editor's stable runtime entry URLs. The editor builds those entries in the
+/// same Vite pass, so they share one Svelte runtime instance.
+fn rewrite_runtime_imports(code: &str, base: &str) -> String {
+    let mut out = code.to_string();
+    for (specifier, target) in [
+        ("svelte/internal/client", "svelte-internal-client.js"),
+        (
+            "svelte/internal/init-operations",
+            "svelte-internal-init-operations.js",
+        ),
+        (
+            "svelte/internal/disclose-version",
+            "svelte-internal-disclose-version.js",
+        ),
+        ("svelte/internal", "svelte-internal.js"),
+        ("svelte-a2ui", "svelte-a2ui.js"),
+        ("webxui/runtime", "webxui-runtime.js"),
+        ("svelte", "svelte.js"),
+    ] {
+        for quote in ['"', '\''] {
+            out = out.replace(
+                &format!("{quote}{specifier}{quote}"),
+                &format!("{quote}{base}{target}{quote}"),
+            );
+        }
+    }
+    out
+}
+
+fn rewrite_server_imports(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    for line in code.lines() {
+        let mut rewritten = line.to_string();
+        if let Some(end) = line.find(".svelte\"") {
+            if let Some(start) = line[..end].rfind('"') {
+                let spec = &line[start + 1..end + ".svelte".len()];
+                if spec.starts_with("./") || spec.starts_with("../components/") {
+                    if let Some(name) = spec.rsplit('/').next() {
+                        if let Some(name) = name.strip_suffix(".svelte") {
+                            rewritten = line
+                                .replace(&format!("\"{spec}\""), &format!("\"component:{name}\""));
+                        }
+                    }
+                }
+            }
+        }
+        out.push_str(&rewritten);
+        out.push('\n');
+    }
+    out
+}
+
+fn describe(ctx: &Ctx<'_>, error: JsError) -> String {
+    match error {
+        JsError::Exception => {
+            let value = ctx.catch();
+            let text = value
+                .as_object()
+                .and_then(|object| object.get::<_, String>("message").ok())
+                .or_else(|| value.as_string().and_then(|s| s.to_string().ok()))
+                .unwrap_or_else(|| "exception".to_string());
+            text
+        }
+        other => other.to_string(),
+    }
+}
+
+fn js_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            other if (other as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", other as u32));
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn dev_paths(data: PathBuf) -> components::Paths {
+        components::Paths {
+            web: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("package")
+                .join("payload")
+                .join("web"),
+            data,
+        }
+    }
+
+    fn test_engine() -> Engine {
+        Engine::spawn(dev_paths(
+            std::env::temp_dir().join(format!("webxui-test-{}", std::process::id())),
+        ))
+        .expect("engine thread")
+    }
+
+    #[test]
+    fn renders_the_contact_form_snapshot_without_node() {
+        let engine = test_engine();
+        let page = page("contact-form").expect("contact-form page");
+        let output = engine.render(page.snapshot, None).expect("render");
+        assert!(output.title.contains("联系我们"), "title: {}", output.title);
+        assert!(output.html.contains("联系我们"));
+        assert!(output.html.contains("<div id=\"app\">"));
+        assert!(output.html.contains("svelte-"), "scoped classes expected");
+        assert_eq!(output.css_missing, 0, "tree-shaken CSS lost scoped classes");
+        assert!(
+            output.components.contains("Button"),
+            "{}",
+            output.components
+        );
+        assert!(output.ms > 0.0);
+    }
+
+    #[test]
+    fn renders_an_inline_snapshot_and_custom_title() {
+        let engine = test_engine();
+        let snapshot = r#"{
+          "surfaceId": "tiny",
+          "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+          "dataModel": { "title": "内联快照" },
+          "components": [
+            { "id": "root", "component": "Column", "children": ["text"] },
+            { "id": "text", "component": "Text", "text": { "path": "/title" } }
+          ]
+        }"#;
+        let output = engine.render(snapshot, Some("自定义标题")).expect("render");
+        assert_eq!(output.title, "自定义标题");
+        assert!(output.html.contains("内联快照"));
+        assert!(output.html.contains("<title>自定义标题</title>"));
+    }
+
+    #[test]
+    fn bad_snapshot_returns_an_error_instead_of_panicking() {
+        let engine = test_engine();
+        let error = engine.render("{}", None).expect_err("must fail");
+        assert!(!error.is_empty());
+        let output = engine
+            .render(page("services").expect("services").snapshot, None)
+            .expect("render after failure");
+        assert!(output.html.contains("服务概览"));
+    }
+
+    #[test]
+    fn rendering_the_same_page_twice_is_stable() {
+        let engine = test_engine();
+        let page = page("chat-card").expect("chat-card page");
+        let first = engine.render(page.snapshot, None).expect("first render");
+        let second = engine.render(page.snapshot, None).expect("second render");
+        assert_eq!(first.html, second.html, "same snapshot, same document");
+        assert_eq!(second.css_missing, 0);
+    }
+
+    #[test]
+    fn imported_component_renders_in_ssr_and_compiles_for_the_browser() {
+        let dir = std::env::temp_dir().join(format!("webxui-imported-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let entry = r#"<script>
+  let { label = "ok" } = $props();
+</script>
+<span class="wx-imported-pill">{label}</span>
+<style>.wx-imported-pill { color: rgb(21, 128, 61); }</style>
+"#;
+        let manifest = serde_json::json!({
+            "format": components::PACKAGE_FORMAT,
+            "name": "StatusPill",
+            "title": "状态徽标",
+            "catalog": {
+                "props": { "label": { "type": "string", "required": true } },
+                "slots": {}
+            },
+            "entry": "StatusPill.svelte"
+        });
+        let package = components::Package {
+            name: "StatusPill".to_string(),
+            title: "状态徽标".to_string(),
+            description: None,
+            catalog: manifest["catalog"].clone(),
+            source: entry.to_string(),
+            files: [
+                (
+                    "component.json".to_string(),
+                    manifest.to_string().into_bytes(),
+                ),
+                ("StatusPill.svelte".to_string(), entry.as_bytes().to_vec()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let paths = dev_paths(dir.clone());
+        components::install(&paths, &package).expect("install");
+
+        let engine = Engine::spawn(paths).expect("engine thread");
+        let snapshot = serde_json::json!({
+            "surfaceId": "imported",
+            "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+            "dataModel": { "label": "已导入" },
+            "components": [
+                { "id": "root", "component": "StatusPill", "label": { "path": "/label" } }
+            ]
+        });
+        let output = engine
+            .render(&snapshot.to_string(), None)
+            .expect("render imported");
+        assert!(output.html.contains("已导入"), "{}", output.html);
+        assert!(output.html.contains("wx-imported-pill"));
+        assert!(output.components.contains("StatusPill"));
+        assert_eq!(output.css_missing, 0);
+
+        let module = engine
+            .module("StatusPill", "http://127.0.0.1/editor/rt/")
+            .expect("component module");
+        assert!(module.implementation.contains("svelte-internal-client.js"));
+        assert!(module.adapter.contains("__IMPL__"));
+        assert!(module.adapter.contains("webxui-runtime.js"));
+        assert!(module.css.contains("wx-imported-pill"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn title_is_html_escaped() {
+        assert_eq!(escape_html("<b>&\""), "&lt;b&gt;&amp;&quot;");
+    }
+}

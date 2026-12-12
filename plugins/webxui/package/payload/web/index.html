@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebxUI</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --text: #111827;
+      --muted: #5c6370;
+      --border: #e5e7eb;
+      --primary: #2563eb;
+      --primary-strong: #1d4ed8;
+      --soft: #eff4ff;
+      --code: #0f172a;
+      --radius: 12px;
+      --shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 8px 24px rgb(15 23 42 / 6%);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 28px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .logo {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #2563eb, #1d4ed8);
+      color: #fff;
+      font-weight: 700;
+      font-size: 18px;
+    }
+    header h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+    header p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+    .editor-link {
+      margin-left: auto;
+      padding: 7px 14px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .editor-link:hover { background: var(--primary-strong); }
+    .status {
+      margin-left: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; }
+    .dot.ready { background: #16a34a; }
+    main { max-width: 1080px; margin: 0 auto; padding: 28px 24px 56px; }
+    section + section { margin-top: 34px; }
+    .section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+    h2 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+    .section-head span { color: var(--muted); font-size: 12.5px; }
+    .lead { margin: 6px 0 16px; color: var(--muted); max-width: 74ch; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+    .card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+    .card h3 { margin: 0; font-size: 14px; }
+    .card p { margin: 0; color: var(--muted); font-size: 12.5px; flex: 1; }
+    .card a {
+      align-self: flex-start;
+      color: var(--primary);
+      font-weight: 600;
+      font-size: 12.5px;
+      text-decoration: none;
+    }
+    .card a:hover { color: var(--primary-strong); text-decoration: underline; }
+    .card .tag {
+      align-self: flex-start;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: var(--soft);
+      color: var(--primary-strong);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .lab {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .lab-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .lab-head .spacer { margin-left: auto; }
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 190px;
+      padding: 14px 16px;
+      border: 0;
+      border-bottom: 1px solid var(--border);
+      resize: vertical;
+      background: #fbfcfe;
+      color: var(--code);
+      font: 12.5px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace;
+      tab-size: 2;
+    }
+    textarea:focus { outline: 2px solid var(--soft); outline-offset: -2px; }
+    .actions { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+    button {
+      appearance: none;
+      border: 1px solid var(--primary);
+      background: var(--primary);
+      color: #fff;
+      padding: 7px 16px;
+      border-radius: 8px;
+      font: inherit;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover { background: var(--primary-strong); border-color: var(--primary-strong); }
+    button:disabled { opacity: 0.55; cursor: progress; }
+    button.secondary {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    button.secondary:hover { background: #f3f4f6; }
+    .metrics {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+    .metrics.error { color: #dc2626; }
+    .preview {
+      border-top: 1px solid var(--border);
+      background: #fff;
+      height: 420px;
+    }
+    .preview iframe { display: block; width: 100%; height: 100%; border: 0; }
+    footer { margin-top: 18px; color: var(--muted); font-size: 12px; }
+    code {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: #eef1f5;
+      font: 12px ui-monospace, Consolas, monospace;
+    }
+    @media (max-width: 640px) {
+      header { padding: 14px 16px; gap: 10px; }
+      header p { display: none; }
+      .editor-link { padding: 6px 10px; font-size: 12px; }
+      main { padding: 20px 16px 40px; }
+      .preview { height: 320px; }
+    }
+  </style>
+<link rel="icon" type="image/svg+xml" href="./webxui.svg" />
+</head>
+<body>
+  <header>
+    <div class="logo">W</div>
+    <div>
+      <h1>WebxUI</h1>
+      <p>A2UI 页面与无 Node 的 AOT 渲染</p>
+    </div>
+    <a class="editor-link" href="editor/index.html">打开编辑器 →</a>
+    <div class="status"><span class="dot" id="engine-dot"></span><span id="engine-text">连接中…</span></div>
+  </header>
+
+  <main>
+    <section>
+      <div class="section-head"><h2>示例页面</h2><span>预渲染 · 浏览器里 hydrate</span></div>
+      <p class="lead">
+        这三页的 HTML 和 CSS 由插件内的 Svelte 编译器在 Rust 进程里生成，没有 Node。
+        浏览器侧只加载 ESM（原生 import map），没有打包器。
+      </p>
+      <div class="grid" id="pages">
+        <div class="card"><p>正在读取页面清单…</p></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>渲染实验台</h2><span>快照进，HTML 出</span></div>
+      <p class="lead">
+        改一份 A2UI snapshot，<code>render</code> 会在 QuickJS 里跑
+        <code>compileSurface</code> → Svelte 编译 → 服务端渲染，返回完整文档。
+      </p>
+      <div class="lab">
+        <div class="lab-head">
+          <span>snapshot.json</span>
+          <span class="spacer" id="engine-detail">引擎未启动</span>
+        </div>
+        <textarea id="snapshot" spellcheck="false" aria-label="A2UI snapshot"></textarea>
+        <div class="actions">
+          <button id="render">渲染</button>
+          <button id="reset" class="secondary">重置</button>
+          <div class="metrics" id="metrics">等待渲染</div>
+        </div>
+        <div class="preview"><iframe id="preview" sandbox="" title="渲染结果"></iframe></div>
+      </div>
+      <footer>返回的文档是纯 HTML + 内联 CSS，不执行脚本；交互页面见上方示例。</footer>
+    </section>
+  </main>
+
+  <script type="application/json" id="default-snapshot">{
+  "surfaceId": "contact-form",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "title": "联系我们",
+    "form": { "name": "", "email": "" }
+  },
+  "components": [
+    { "id": "root", "component": "Column", "gap": 16, "children": ["title", "hint", "name", "email", "submit"] },
+    { "id": "title", "component": "Text", "text": { "path": "/title" }, "variant": "body" },
+    { "id": "hint", "component": "Text", "text": "留下邮箱，我们会尽快回复。", "variant": "caption" },
+    { "id": "name", "component": "TextField", "label": "名字", "placeholder": "你的名字" },
+    { "id": "email", "component": "TextField", "label": "邮箱", "placeholder": "you@example.com" },
+    { "id": "submit", "component": "Button", "variant": "primary", "action": { "event": { "name": "submit-contact" } }, "child": "submit-label" },
+    { "id": "submit-label", "component": "Text", "text": "提交" }
+  ]
+}</script>
+
+  <script type="module">
+    import { pluginUI } from './plugin-ui.mjs';
+
+    const ui = pluginUI();
+    const $ = (id) => document.getElementById(id);
+    const editor = $('snapshot');
+    const metrics = $('metrics');
+    const preview = $('preview');
+    const renderButton = $('render');
+    const defaultSnapshot = $('default-snapshot').textContent.trim();
+
+    editor.value = defaultSnapshot;
+
+    function setStatus(status) {
+      const ready = status.engine === 'ready';
+      $('engine-dot').classList.toggle('ready', ready);
+      $('engine-text').textContent = ready ? '引擎就绪' : '引擎冷启动';
+      $('engine-detail').textContent = ready
+        ? `组件 ${status.components} · 已渲染 ${status.renders} 次`
+        : `组件 ${status.components} · 首次渲染时启动`;
+    }
+
+    async function refreshStatus() {
+      try {
+        setStatus(JSON.parse(await ui.invoke('status')));
+      } catch (error) {
+        $('engine-text').textContent = '状态不可用';
+      }
+    }
+
+    function card(page) {
+      const article = document.createElement('article');
+      article.className = 'card';
+
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = 'SSR + hydrate';
+
+      const title = document.createElement('h3');
+      title.textContent = page.title;
+
+      const summary = document.createElement('p');
+      summary.textContent = page.summary;
+
+      const link = document.createElement('a');
+      link.href = page.url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = '打开页面 →';
+
+      article.append(tag, title, summary, link);
+      return article;
+    }
+
+    async function loadPages() {
+      const container = $('pages');
+      try {
+        const { pages } = JSON.parse(await ui.invoke('pages'));
+        container.replaceChildren(...pages.map(card));
+      } catch (error) {
+        container.replaceChildren();
+        const fallback = document.createElement('div');
+        fallback.className = 'card';
+        const text = document.createElement('p');
+        text.textContent = `页面清单读取失败：${error.message}`;
+        fallback.append(text);
+        container.append(fallback);
+      }
+    }
+
+    async function render() {
+      let snapshot;
+      try {
+        snapshot = JSON.parse(editor.value);
+      } catch (error) {
+        metrics.classList.add('error');
+        metrics.textContent = `JSON 解析失败：${error.message}`;
+        return;
+      }
+      renderButton.disabled = true;
+      metrics.classList.remove('error');
+      metrics.textContent = '渲染中…';
+      try {
+        const result = JSON.parse(await ui.invoke('render', { snapshot }));
+        // 预览只加一层页面留白；result.html 本身原样返回给调用方。
+        preview.srcdoc = result.html.replace(
+          '</head>',
+          '<style>#app{max-width:720px;margin:0 auto;padding:24px}</style></head>',
+        );
+        const components = result.components.split(',').filter(Boolean).length;
+        metrics.textContent =
+          `${result.ms} ms · body ${result.bodyBytes} B · CSS ${result.cssBytes} B · ${components} 个组件`;
+        refreshStatus();
+      } catch (error) {
+        metrics.classList.add('error');
+        metrics.textContent = `渲染失败：${error.message}`;
+      } finally {
+        renderButton.disabled = false;
+      }
+    }
+
+    $('render').addEventListener('click', render);
+    $('reset').addEventListener('click', () => {
+      editor.value = defaultSnapshot;
+      metrics.classList.remove('error');
+      metrics.textContent = '已重置';
+    });
+
+    loadPages();
+    refreshStatus();
+    render();
+  </script>
+</body>
+</html>

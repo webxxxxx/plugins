@@ -1,0 +1,24 @@
+{
+  "surfaceId": "contact-form",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "title": "联系我们",
+    "form": { "name": "", "email": "" }
+  },
+  "components": [
+    { "id": "root", "component": "Column", "gap": 16, "children": ["title", "hint", "name", "name-preview", "email", "submit"] },
+    { "id": "title", "component": "Text", "text": { "path": "/title" }, "variant": "body" },
+    { "id": "hint", "component": "Text", "text": "留下邮箱，我们会尽快回复。", "variant": "caption" },
+    { "id": "name", "component": "TextField", "label": "名字", "value": { "path": "/form/name" }, "placeholder": "你的名字" },
+    { "id": "name-preview", "component": "Text", "text": { "path": "/form/name" }, "variant": "caption" },
+    { "id": "email", "component": "TextField", "label": "邮箱", "value": { "path": "/form/email" }, "placeholder": "you@example.com" },
+    {
+      "id": "submit",
+      "component": "Button",
+      "variant": "primary",
+      "action": { "event": { "name": "submit-contact", "context": { "source": "contact-form" } } },
+      "child": "submit-label"
+    },
+    { "id": "submit-label", "component": "Text", "text": "提交" }
+  ]
+}

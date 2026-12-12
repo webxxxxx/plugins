@@ -1,0 +1,888 @@
+//! Project files and version history.
+//!
+//! A file is the unit that holds pages and versions; pages are no longer loose
+//! JSON in `pages/`. Layout under `$SVCD_DATA_DIR`:
+//!
+//! ```text
+//! files/<id>/current.json          the working document
+//! files/<id>/versions/<n>.json     immutable checkpoints
+//! ```
+//!
+//! Existing `pages/<name>.json` files are surfaced as a synthetic `default`
+//! file until the editor saves a real one; nothing is migrated destructively.
+//!
+//! Format v1 intentionally keeps only what the editor can round-trip today.
+//! Variables, component definitions and publish artifacts will be added as
+//! new top-level fields; `format` stays the version gate.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+
+use crate::components::Paths;
+use crate::pages;
+
+pub const FILE_FORMAT: &str = "webxui-file/1";
+pub const VERSION_FORMAT: &str = "webxui-version/1";
+const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PAGE_BYTES: usize = 512 * 1024;
+const MAX_NAME_CHARS: usize = 120;
+
+pub fn files_dir(paths: &Paths) -> PathBuf {
+    paths.data.join("files")
+}
+
+fn file_dir(paths: &Paths, id: &str) -> PathBuf {
+    files_dir(paths).join(id)
+}
+
+fn current_path(paths: &Paths, id: &str) -> PathBuf {
+    file_dir(paths, id).join("current.json")
+}
+
+fn versions_dir(paths: &Paths, id: &str) -> PathBuf {
+    file_dir(paths, id).join("versions")
+}
+
+/// Summaries for the file browser, newest first.
+pub fn list(paths: &Paths) -> Vec<Value> {
+    let dir = files_dir(paths);
+    let mut files = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let current = entry.path().join("current.json");
+            if let Ok(file) = read_json(&current) {
+                if file.get("format").and_then(Value::as_str) != Some(FILE_FORMAT) {
+                    continue;
+                }
+                files.push(summary(paths, &file));
+            }
+        }
+    }
+    // 旧的 `pages/*.json` 始终作为 `default` 视图出现，直到它被真正保存成文件；
+    // 否则用户新建一个文件后，旧页面就从列表里消失了。
+    if !current_path(paths, "default").is_file() {
+        if let Some(default) = synthetic_default(paths) {
+            files.push(summary(paths, &default));
+        }
+    }
+    files.sort_by(|left, right| {
+        let key = |value: &Value| value.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+        key(right).cmp(&key(left))
+    });
+    files
+}
+
+/// Full document (pages included) for one file.
+pub fn get(paths: &Paths, id: &str) -> Result<Value, String> {
+    validate_id(id)?;
+    let path = current_path(paths, id);
+    if path.is_file() {
+        let file = read_json(&path)?;
+        if file.get("format").and_then(Value::as_str) != Some(FILE_FORMAT) {
+            return Err(format!("{}: format 必须是 {FILE_FORMAT}", path.display()));
+        }
+        return Ok(file);
+    }
+    if id == "default" {
+        if let Some(default) = synthetic_default(paths) {
+            return Ok(default);
+        }
+    }
+    Err(format!("没有文件 {id}"))
+}
+
+/// Save the working document. `checkpoint` also writes an immutable version.
+/// `expected_revision` turns the write into a compare-and-set: another tab that
+/// already bumped the file makes this save fail instead of silently winning.
+pub fn save(
+    paths: &Paths,
+    id: &str,
+    name: Option<&str>,
+    pages: &[Value],
+    checkpoint: Option<&str>,
+    expected_revision: Option<u64>,
+) -> Result<Value, String> {
+    validate_id(id)?;
+    let existing = get(paths, id).ok();
+    let actual = existing
+        .as_ref()
+        .and_then(|file| file.get("revision"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if let Some(expected) = expected_revision {
+        if expected != actual {
+            return Err(format!("CONFLICT actual={actual} expected={expected}"));
+        }
+    }
+    let pages = validate_pages(pages)?;
+    let revision = actual + 1;
+    let fallback = existing
+        .as_ref()
+        .and_then(|file| file.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or(id);
+    let name = clean_name(name, fallback)?;
+    let file = json!({
+        "format": FILE_FORMAT,
+        "id": id,
+        "name": name,
+        "revision": revision,
+        "updatedAt": now_secs(),
+        "pages": pages,
+    });
+    write_current(paths, id, &file)?;
+    let mut result = summary(paths, &file);
+    if let Some(label) = checkpoint {
+        let version = write_version(paths, id, label, &file, revision)?;
+        result["version"] = version;
+    }
+    Ok(result)
+}
+
+/// Create an empty file with one starter page. Fails when the id is taken.
+pub fn create(
+    paths: &Paths,
+    id: &str,
+    name: Option<&str>,
+    page: Option<&Value>,
+) -> Result<Value, String> {
+    validate_id(id)?;
+    if current_path(paths, id).is_file() {
+        return Err(format!("文件 {id} 已存在"));
+    }
+    let starter = page.cloned().unwrap_or_else(|| blank_page("home", "首页"));
+    create_from_pages(paths, id, name, std::slice::from_ref(&starter))
+}
+
+/// Copy a file's current document under a new id. Version history is not
+/// copied: a duplicate starts its own history.
+pub fn duplicate(paths: &Paths, from: &str, to: &str, name: Option<&str>) -> Result<Value, String> {
+    validate_id(from)?;
+    validate_id(to)?;
+    if current_path(paths, to).is_file() {
+        return Err(format!("文件 {to} 已存在"));
+    }
+    let source = get(paths, from)?;
+    let pages = source
+        .get("pages")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| format!("文件 {from} 没有 pages"))?;
+    let source_name = source.get("name").and_then(Value::as_str).unwrap_or(from);
+    let fallback = format!("{source_name} 副本");
+    create_from_pages(paths, to, name.or(Some(fallback.as_str())), &pages)
+}
+
+/// Import an exported document (`.wxui`, `webxui-file/1`). The id comes from
+/// the argument, the document, or the title; collisions get a numeric suffix.
+pub fn import_document(
+    paths: &Paths,
+    document: &Value,
+    id_hint: Option<&str>,
+) -> Result<Value, String> {
+    if let Some(format) = document.get("format").and_then(Value::as_str) {
+        if format != FILE_FORMAT {
+            return Err(format!("不支持的导入格式 {format}，需要 {FILE_FORMAT}"));
+        }
+    }
+    let pages = document
+        .get("pages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "导入文件缺 pages 数组".to_string())?;
+    validate_pages(pages)?;
+    let name = document
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("导入项目");
+    let base = id_hint
+        .map(str::to_string)
+        .or_else(|| {
+            document
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .filter(|id| validate_id(id).is_ok())
+        .unwrap_or_else(|| slugify(name));
+    let id = unique_id(paths, &base);
+    let result = create_from_pages(paths, &id, Some(name), pages)?;
+    Ok(result)
+}
+
+fn create_from_pages(
+    paths: &Paths,
+    id: &str,
+    name: Option<&str>,
+    pages: &[Value],
+) -> Result<Value, String> {
+    if current_path(paths, id).is_file() {
+        return Err(format!("文件 {id} 已存在"));
+    }
+    let pages = validate_pages(pages)?;
+    let name = clean_name(name, id)?;
+    let file = json!({
+        "format": FILE_FORMAT,
+        "id": id,
+        "name": name,
+        "revision": 1,
+        "updatedAt": now_secs(),
+        "pages": pages,
+    });
+    write_current(paths, id, &file)?;
+    Ok(summary(paths, &file))
+}
+
+/// First free `<base>`, `<base>-2`, `<base>-3`… id (bounded, so a hostile
+/// pre-existing directory cannot make import spin).
+fn unique_id(paths: &Paths, base: &str) -> String {
+    let base = if validate_id(base).is_ok() {
+        base.to_string()
+    } else {
+        "project".to_string()
+    };
+    for suffix in 1..=100 {
+        let candidate = if suffix == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{suffix}")
+        };
+        if validate_id(&candidate).is_ok() && !current_path(paths, &candidate).is_file() {
+            return candidate;
+        }
+    }
+    format!("project-{}", now_secs())
+}
+
+/// 与编辑器 `fileSlug`（`spikes/editor-prototype/src/file-browser.ts`）同一套规则：
+/// 空标题回退 `project`，非法开头加 `file-`，截断后不留尾部 `-`。
+fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    let mut pending_dash = false;
+    for ch in name.chars() {
+        let ch = ch.to_ascii_lowercase();
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
+            if pending_dash && !slug.is_empty() {
+                slug.push('-');
+            }
+            pending_dash = false;
+            slug.push(ch);
+        } else {
+            pending_dash = true;
+        }
+    }
+    slug.truncate(48);
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        return "project".to_string();
+    }
+    if !slug
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+    {
+        return format!("file-{slug}");
+    }
+    slug
+}
+
+/// 标题清洗：去空白、空串回退、长度上限。`save` 与 `create_from_pages` 共用。
+fn clean_name(name: Option<&str>, fallback: &str) -> Result<String, String> {
+    let name = name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(fallback);
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(format!("文件标题超过 {MAX_NAME_CHARS} 字符"));
+    }
+    Ok(name.to_string())
+}
+
+fn blank_page(name: &str, title: &str) -> Value {
+    json!({
+        "name": name,
+        "title": title,
+        "snapshot": {
+            "surfaceId": name,
+            "components": [],
+            "dataModel": { "title": title },
+        },
+    })
+}
+
+pub fn delete(paths: &Paths, id: &str) -> Result<(), String> {
+    validate_id(id)?;
+    if id == "default" && !current_path(paths, id).is_file() {
+        return Err("default 是兼容视图，没有可删除的实体文件".to_string());
+    }
+    let dir = file_dir(paths, id);
+    if !dir.is_dir() {
+        return Err(format!("没有文件 {id}"));
+    }
+    fs::remove_dir_all(&dir).map_err(|error| format!("remove {}: {error}", dir.display()))
+}
+
+/// Write an immutable checkpoint of the current document.
+pub fn save_version(paths: &Paths, id: &str, label: Option<&str>) -> Result<Value, String> {
+    let file = get(paths, id)?;
+    let revision = file.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    write_version(paths, id, label.unwrap_or(""), &file, revision)
+}
+
+fn write_version(
+    paths: &Paths,
+    id: &str,
+    label: &str,
+    file: &Value,
+    revision: u64,
+) -> Result<Value, String> {
+    let dir = versions_dir(paths, id);
+    fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let version = next_version(&dir)?;
+    let label = if label.trim().is_empty() {
+        format!("v{version}")
+    } else {
+        label.trim().to_string()
+    };
+    let record = json!({
+        "format": VERSION_FORMAT,
+        "file": id,
+        "version": version,
+        "label": label,
+        "revision": revision,
+        "createdAt": now_secs(),
+        "pages": file.get("pages").cloned().unwrap_or_else(|| json!([])),
+    });
+    let body = serde_json::to_vec_pretty(&record).map_err(|error| format!("serialize: {error}"))?;
+    atomic_write(&dir.join(format!("{version}.json")), &body)?;
+    Ok(json!({
+        "file": id,
+        "version": version,
+        "label": record["label"],
+        "revision": revision,
+        "createdAt": record["createdAt"],
+        "bytes": body.len(),
+    }))
+}
+
+/// Version list, newest first.
+pub fn list_versions(paths: &Paths, id: &str) -> Result<Vec<Value>, String> {
+    validate_id(id)?;
+    let dir = versions_dir(paths, id);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut versions = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let record = match read_json(&path) {
+            Ok(record) => record,
+            Err(_) => continue,
+        };
+        if record.get("format").and_then(Value::as_str) != Some(VERSION_FORMAT) {
+            continue;
+        }
+        versions.push(json!({
+            "version": record.get("version").cloned().unwrap_or(Value::Null),
+            "label": record.get("label").cloned().unwrap_or(Value::Null),
+            "revision": record.get("revision").cloned().unwrap_or(Value::Null),
+            "createdAt": record.get("createdAt").cloned().unwrap_or(Value::Null),
+            "bytes": fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0),
+        }));
+    }
+    versions.sort_by(|left, right| {
+        let key = |value: &Value| value.get("version").and_then(Value::as_u64).unwrap_or(0);
+        key(right).cmp(&key(left))
+    });
+    Ok(versions)
+}
+
+/// Restore a version as the new working document. The document being replaced
+/// is checkpointed first, so a restore is itself recoverable.
+pub fn restore_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
+    validate_id(id)?;
+    let path = versions_dir(paths, id).join(format!("{version}.json"));
+    if !path.is_file() {
+        return Err(format!("文件 {id} 没有版本 {version}"));
+    }
+    let record = read_json(&path)?;
+    if record.get("format").and_then(Value::as_str) != Some(VERSION_FORMAT) {
+        return Err(format!(
+            "{}: format 必须是 {VERSION_FORMAT}",
+            path.display()
+        ));
+    }
+    let pages = record
+        .get("pages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let current = get(paths, id).ok();
+    let revision = current
+        .as_ref()
+        .and_then(|file| file.get("revision"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if let Some(current) = current.as_ref() {
+        // 恢复前必须先把当前文档存成版本；写不下来就整体失败，避免恢复不可撤销。
+        write_version(
+            paths,
+            id,
+            &format!("before-restore-{version}"),
+            current,
+            revision,
+        )?;
+    }
+    let name = current
+        .as_ref()
+        .and_then(|file| file.get("name"))
+        .and_then(Value::as_str)
+        .or_else(|| record.get("file").and_then(Value::as_str))
+        .unwrap_or(id);
+    let file = json!({
+        "format": FILE_FORMAT,
+        "id": id,
+        "name": name,
+        "revision": revision + 1,
+        "updatedAt": now_secs(),
+        "pages": pages,
+    });
+    write_current(paths, id, &file)?;
+    Ok(json!({
+        "id": id,
+        "revision": file["revision"],
+        "restoredFrom": version,
+        "pages": file["pages"].as_array().map_or(0, Vec::len),
+    }))
+}
+
+fn write_current(paths: &Paths, id: &str, file: &Value) -> Result<(), String> {
+    let body = serde_json::to_vec_pretty(file).map_err(|error| format!("serialize: {error}"))?;
+    if body.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "文件 {} B 超过 {} B 上限",
+            body.len(),
+            MAX_FILE_BYTES
+        ));
+    }
+    let path = current_path(paths, id);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    atomic_write(&path, &body)
+}
+
+fn atomic_write(path: &Path, body: &[u8]) -> Result<(), String> {
+    let staging = path.with_extension("tmp");
+    fs::write(&staging, body).map_err(|error| format!("write {}: {error}", staging.display()))?;
+    fs::rename(&staging, path).map_err(|error| format!("rename {}: {error}", path.display()))
+}
+
+fn next_version(dir: &Path) -> Result<u64, String> {
+    let mut max = 0;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(stem) = name.strip_suffix(".json") {
+                if let Ok(value) = stem.parse::<u64>() {
+                    max = max.max(value);
+                }
+            }
+        }
+    }
+    Ok(max + 1)
+}
+
+fn validate_pages(pages: &[Value]) -> Result<Value, String> {
+    if pages.is_empty() {
+        return Err("文件至少要有一页".to_string());
+    }
+    let mut seen = HashSet::new();
+    let mut clean = Vec::with_capacity(pages.len());
+    for page in pages {
+        let object = page
+            .as_object()
+            .ok_or_else(|| "pages 的元素必须是对象".to_string())?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "page 缺 name".to_string())?;
+        pages::validate_name(name)?;
+        if !seen.insert(name.to_string()) {
+            return Err(format!("页面名重复：{name}"));
+        }
+        let snapshot = object
+            .get("snapshot")
+            .ok_or_else(|| format!("{name}: 缺 snapshot"))?;
+        if !snapshot.is_object() {
+            return Err(format!("{name}: snapshot 必须是对象"));
+        }
+        if snapshot.to_string().len() > MAX_PAGE_BYTES {
+            return Err(format!("{name}: snapshot 超过 {MAX_PAGE_BYTES} B"));
+        }
+        let title = object.get("title").and_then(Value::as_str).unwrap_or(name);
+        if title.chars().count() > MAX_NAME_CHARS {
+            return Err(format!("{name}: 标题超过 {MAX_NAME_CHARS} 字符"));
+        }
+        clean.push(json!({ "name": name, "title": title, "snapshot": snapshot }));
+    }
+    Ok(Value::Array(clean))
+}
+
+fn summary(paths: &Paths, file: &Value) -> Value {
+    let pages = file
+        .get("pages")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let id = file.get("id").and_then(Value::as_str).unwrap_or_default();
+    json!({
+        "id": file.get("id").cloned().unwrap_or(Value::Null),
+        "name": file.get("name").cloned().unwrap_or(Value::Null),
+        "revision": file.get("revision").cloned().unwrap_or(Value::Null),
+        "updatedAt": file.get("updatedAt").cloned().unwrap_or(Value::Null),
+        "pages": pages,
+        "versions": version_count(paths, id),
+        "synthetic": file.get("synthetic").cloned().unwrap_or(Value::Bool(false)),
+    })
+}
+
+fn version_count(paths: &Paths, id: &str) -> usize {
+    if id.is_empty() || validate_id(id).is_err() {
+        return 0;
+    }
+    fs::read_dir(versions_dir(paths, id))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// Existing per-page storage surfaced as a `default` file, without migrating.
+fn synthetic_default(paths: &Paths) -> Option<Value> {
+    let listed = pages::list(paths);
+    if listed.is_empty() {
+        return None;
+    }
+    let mut pages = Vec::new();
+    let mut latest = 0;
+    for page in listed {
+        let Some(name) = page.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(full) = pages::get(paths, name) else {
+            continue;
+        };
+        latest = latest.max(full.get("updatedAt").and_then(Value::as_u64).unwrap_or(0));
+        pages.push(json!({
+            "name": full.get("name").cloned().unwrap_or(Value::Null),
+            "title": full.get("title").cloned().unwrap_or(Value::Null),
+            "snapshot": full.get("snapshot").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    if pages.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "format": FILE_FORMAT,
+        "id": "default",
+        "name": "默认项目",
+        "revision": 0,
+        "updatedAt": latest,
+        "pages": pages,
+        "synthetic": true,
+    }))
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("parse {}: {error}", path.display()))
+}
+
+fn validate_id(id: &str) -> Result<(), String> {
+    pages::validate_name(id)
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths() -> Paths {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let unique = NEXT.fetch_add(1, Ordering::SeqCst);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let data = std::env::temp_dir().join(format!(
+            "webxui-files-{}-{nanos}-{unique}",
+            std::process::id()
+        ));
+        Paths {
+            web: PathBuf::new(),
+            data,
+        }
+    }
+
+    fn page(name: &str, text: &str) -> Value {
+        json!({
+            "name": name,
+            "title": text,
+            "snapshot": { "surfaceId": name, "dataModel": { "title": text }, "components": [] }
+        })
+    }
+
+    #[test]
+    fn saves_files_and_bumps_revision() {
+        let paths = paths();
+        let first = save(
+            &paths,
+            "demo",
+            Some("演示"),
+            &[page("home", "首页")],
+            None,
+            None,
+        )
+        .expect("save");
+        assert_eq!(first["revision"], 1);
+        assert_eq!(first["pages"], 1);
+        assert_eq!(first["versions"], 0);
+
+        let second = save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "首页"), page("about", "关于")],
+            None,
+            None,
+        )
+        .expect("save again");
+        assert_eq!(second["revision"], 2);
+        let loaded = get(&paths, "demo").expect("get");
+        assert_eq!(loaded["pages"].as_array().unwrap().len(), 2);
+
+        let listed = list(&paths);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], "demo");
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn stale_expected_revision_is_a_conflict() {
+        let paths = paths();
+        save(&paths, "demo", None, &[page("home", "a")], None, None).expect("r1");
+        let conflict = save(&paths, "demo", None, &[page("home", "b")], None, Some(0))
+            .expect_err("stale write");
+        assert_eq!(conflict, "CONFLICT actual=1 expected=0");
+        // The document is untouched by the rejected write.
+        let loaded = get(&paths, "demo").expect("get");
+        assert_eq!(loaded["revision"], 1);
+
+        let saved =
+            save(&paths, "demo", None, &[page("home", "c")], None, Some(1)).expect("fresh write");
+        assert_eq!(saved["revision"], 2);
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn create_and_duplicate_start_their_own_history() {
+        let paths = paths();
+        let created = create(&paths, "fresh", Some("新项目"), None).expect("create");
+        assert_eq!(created["revision"], 1);
+        assert_eq!(created["pages"], 1);
+        assert_eq!(created["name"], "新项目");
+        let loaded = get(&paths, "fresh").expect("get fresh");
+        assert_eq!(loaded["pages"][0]["name"], "home");
+
+        assert!(create(&paths, "fresh", None, None)
+            .expect_err("duplicate id")
+            .contains("已存在"));
+
+        save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "a"), page("about", "b")],
+            Some("v1"),
+            None,
+        )
+        .expect("save demo");
+        let copied = duplicate(&paths, "demo", "demo-copy", None).expect("duplicate");
+        assert_eq!(copied["pages"], 2);
+        assert_eq!(copied["name"], "demo 副本");
+        assert_eq!(copied["versions"], 0, "a copy starts with no versions");
+        let original = get(&paths, "demo").expect("original");
+        let copy = get(&paths, "demo-copy").expect("copy");
+        assert_eq!(original["pages"], copy["pages"]);
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn import_document_validates_and_allocates_ids() {
+        let paths = paths();
+        let document = json!({
+            "format": FILE_FORMAT,
+            "id": "imported",
+            "name": "导入 演示",
+            "revision": 7,
+            "pages": [page("home", "导入首页")],
+        });
+        let first = import_document(&paths, &document, None).expect("import");
+        assert_eq!(first["id"], "imported");
+        assert_eq!(first["revision"], 1);
+        let second = import_document(&paths, &document, None).expect("import again");
+        assert_eq!(second["id"], "imported-2", "collisions get a suffix");
+
+        let wrong_format = json!({ "format": "webxui-file/9", "pages": [] });
+        assert!(import_document(&paths, &wrong_format, None)
+            .expect_err("format gate")
+            .contains("webxui-file/9"));
+        assert!(import_document(&paths, &json!({ "name": "x" }), None).is_err());
+        assert!(import_document(&paths, &json!({ "pages": [] }), None).is_err());
+
+        // A title with no usable characters still yields a valid id.
+        let chinese = json!({ "pages": [page("home", "x")], "name": "纯中文标题" });
+        let third = import_document(&paths, &chinese, None).expect("slug fallback");
+        let id = third["id"].as_str().expect("id");
+        assert!(validate_id(id).is_ok(), "{id}");
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn checkpoints_and_restores_keep_history() {
+        let paths = paths();
+        save(
+            &paths,
+            "demo",
+            Some("演示"),
+            &[page("home", "v1")],
+            Some("first"),
+            None,
+        )
+        .expect("save v1");
+        save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "v2")],
+            Some("second"),
+            None,
+        )
+        .expect("save v2");
+        let versions = list_versions(&paths, "demo").expect("versions");
+        assert_eq!(versions.len(), 2);
+        assert_eq!(versions[0]["label"], "second");
+        assert_eq!(list(&paths)[0]["versions"], 2);
+
+        let restored = restore_version(&paths, "demo", 1).expect("restore");
+        assert_eq!(restored["restoredFrom"], 1);
+        let loaded = get(&paths, "demo").expect("get");
+        let snapshot = &loaded["pages"][0]["snapshot"];
+        assert_eq!(snapshot["dataModel"]["title"], "v1");
+        // The replaced document was checkpointed before restore.
+        let versions = list_versions(&paths, "demo").expect("versions after");
+        assert!(versions
+            .iter()
+            .any(|version| version["label"] == "before-restore-1"));
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn rejects_duplicate_pages_and_unsafe_ids() {
+        let paths = paths();
+        let error = save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "a"), page("home", "b")],
+            None,
+            None,
+        )
+        .expect_err("duplicate pages");
+        assert!(error.contains("重复"));
+        assert!(save(&paths, "../x", None, &[page("home", "a")], None, None).is_err());
+        assert!(save(&paths, "demo", None, &[], None, None).is_err());
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn existing_pages_surface_as_the_default_file() {
+        let paths = paths();
+        pages::save(
+            &paths,
+            "home",
+            Some("首页"),
+            &json!({ "surfaceId": "home", "components": [] }),
+        )
+        .expect("page");
+        let listed = list(&paths);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], "default");
+        assert_eq!(listed[0]["synthetic"], true);
+        let file = get(&paths, "default").expect("default file");
+        assert_eq!(file["pages"].as_array().unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn synthetic_default_is_listed_next_to_real_files() {
+        let paths = paths();
+        pages::save(
+            &paths,
+            "home",
+            Some("首页"),
+            &json!({ "surfaceId": "home", "components": [] }),
+        )
+        .expect("page");
+        create(&paths, "project", Some("新项目"), None).expect("create");
+        let ids: Vec<_> = list(&paths)
+            .iter()
+            .filter_map(|file| file["id"].as_str().map(str::to_string))
+            .collect();
+        assert!(ids.contains(&"project".to_string()), "{ids:?}");
+        assert!(ids.contains(&"default".to_string()), "{ids:?}");
+
+        // 一旦 default 真的落盘，synthetic 视图就让位给实体文件。
+        save(&paths, "default", None, &[page("home", "x")], None, None).expect("save default");
+        let listed = list(&paths);
+        let defaults: Vec<_> = listed
+            .iter()
+            .filter(|file| file["id"] == "default")
+            .collect();
+        assert_eq!(defaults.len(), 1);
+        assert_eq!(defaults[0]["synthetic"], false);
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn slug_rules_match_the_editor() {
+        assert_eq!(slugify("Shop 2026!"), "shop-2026");
+        assert_eq!(slugify("自动化项目"), "project");
+        assert_eq!(slugify("!!! "), "project");
+        assert_eq!(slugify("_private"), "file-_private");
+        assert_eq!(slugify(&"a".repeat(80)).len(), 48);
+        assert!(!slugify(&format!("{}-", "b".repeat(60))).ends_with('-'));
+    }
+}

@@ -1,0 +1,219 @@
+# webxui
+
+WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 svcd 插件部署。
+
+- 插件页：`/plugin-ui/webxui/`（宿主反代 `package/payload/web/`）
+- 协议 1、`ready: notify`、无自带 HTTP 服务
+- 能力：组件导入 / 组件列表 / 画布编辑 / 文件与版本 / 导入导出 / AOT 导出 / 独立预览
+- 运行期不需要 Node：Svelte 编译器、`compileSurface`、服务端运行时都跑在插件内的 QuickJS
+
+## 能做什么
+
+**工作台**（`index.html`）是插件首页：三个内置示例页、snapshot 渲染实验台，以及
+「打开编辑器」。
+
+**编辑器**（`editor/index.html`）是 `spikes/editor-prototype` 的完整构建产物：
+
+- 组件列表、画布、结构树、属性面板、撤销/重做、多页面会话、拖放；
+- 「导入组件」：选一个 `.zip` 组件包，写进插件数据目录，刷新后出现在组件列表；
+- 「保存页面」：把当前 snapshot 存到插件数据目录（revision 自增）；
+- 「预览」：保存后在新标签页打开插件自己的预览服务
+  `http://127.0.0.1:7788/p/<name>`，不经过宿主令牌，外面直接打开就能访问；
+- 「文件」：项目文件浏览器 —— 新建、切换、复制、重命名、两步删除、导入/导出 `.wxui`；
+- 自动保存：文档改动 700ms 防抖后写回文件（`save_file` 带 `expectedRevision` 乐观锁），
+  成功后顶栏变回「已保存」；版本冲突时暂停自动保存，提供「重新载入」与「覆盖保存」；
+- 「存版本」/「历史」：命名版本与恢复（恢复前自动落 `before-restore-<n>`）；
+- 「AOT 导出」：下载完整静态 HTML（内联 CSS、不执行脚本）。
+
+**预览服务**由插件在 Rust 里启动（std TCP，无框架）：
+
+```text
+/                页面索引（已保存页面 + AOT 链接）
+/p/<name>        交互预览：runtime 渲染、导入组件、动作/双向绑定
+/aot/<name>      AOT 静态 HTML（内联 CSS、无 JS，可直接部署）
+/api/page/<name> 页面 JSON
+/api/components  内置 + 导入组件 catalog
+/api/component/<name>  编译后的客户端实现 + 适配器 + CSS
+/assets/* /rt/*  编辑器运行时 chunk（和编辑器共享同一份 Svelte 运行时）
+```
+
+默认 `127.0.0.1:7788`，端口被占用时退到随机端口；`WEBXUI_PREVIEW_BIND=0.0.0.0:7788`
+可让局域网访问（无鉴权，见「边界」）。
+
+## 组件
+
+内置 63 个组件以 `.svelte` 源文件存在 `package/payload/web/components/`，**不是**
+`include_str!` 进二进制。引擎启动时从磁盘读；缺目录会显式报错。
+
+导入组件放在 `$SVCD_DATA_DIR/components/<Name>/`：
+
+```text
+component.json        { format, name, title, description, catalog, entry }
+<entry>.svelte
+assets/*              可选，按数据 URI 内联
+```
+
+导入包是 zip，由 WebXUI 仓库的 `tools/pack-component.mjs` 生成。`import_component`
+会先编译校验（server + client + 生成的适配器），通过才原子写入数据目录并重载引擎。
+
+v1 约束：
+
+- 单文件组件，`import` 只允许 `svelte` / `svelte/*`；相对导入和其它依赖不在范围内；
+- `catalog.slots` 支持 `child` / `children` 与命名槽（`trigger`、`footer` 等），
+  不支持 `tabs` / `items` 面板数组槽；
+- 资源只支持 `./assets/x.png` 形式（CSS `url()` 或字符串字面量），导入时内联为
+  data URI；单包 ≤ 8 MiB，资源总计 ≤ 4 MiB；
+- 组件名 PascalCase，不能与内置组件重名。
+
+示例见 `samples/status-pill`（带 assets + children 槽）和 `samples/gauge`（无插槽）。
+
+## 页面
+
+项目文件在 `$SVCD_DATA_DIR/files/<id>/`：
+
+```text
+current.json          工作文档（pages + revision）
+versions/<n>.json     不可变版本快照
+```
+
+旧的 `pages/<name>.json` 会先以只读的 `default` 文件出现（`synthetic: true`），第一次保存后落成真实文件，不做破坏性迁移。
+
+单页格式（文件里的一个 `pages[]` 元素）：
+
+```json
+{
+  "format": "webxui-page/1",
+  "name": "home",
+  "title": "首页",
+  "revision": 3,
+  "updatedAt": 1797041341,
+  "snapshot": { "surfaceId": "...", "components": [] }
+}
+```
+
+数据目录与插件版本目录分离，所以**升级/重装插件不会丢导入组件和文件**。
+
+版本：`versions/<n>.json` 是不可变快照，`save_version` 打点，`restore_version` 恢复
+（恢复前把当前文档存成 `before-restore-<n>`，所以恢复本身也能再回滚）。
+
+`.wxui` 就是 `webxui-file/1` 文档的 JSON 文件；导出只写文档字段，导入由 `import_file`
+重新校验 pages 并分配 id（冲突时自动加 `-2` 后缀）。
+
+还没做：文件下的资源（图片/字体）存储、Project > File > Page 的项目层级。
+
+预览地址由插件自己的服务给出：
+
+```text
+http://127.0.0.1:7788/p/<name>
+```
+
+## 能力
+
+| 能力 | 作用 |
+| --- | --- |
+| `pages` | 三个内置示例页 |
+| `render` | snapshot → 完整静态 HTML（内联 CSS） |
+| `components` | 内置组件名 + 已导入组件的 catalog 条目 |
+| `import_component` | 上传 zip，校验后写入数据目录 |
+| `remove_component` | 删除导入组件 |
+| `component_module` | 编译导入组件的客户端实现/适配器/CSS |
+| `save_page` / `list_pages` / `get_page` / `delete_page` | 单页读写（兼容旧数据） |
+| `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
+| `create_file` / `duplicate_file` / `import_file` | 新建（r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
+| `save_version` / `list_versions` / `restore_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本） |
+| `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
+| `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
+| `status` | 引擎状态、组件数、上次耗时 |
+
+`save_file` 的乐观锁失败时返回机器可读的 `CONFLICT actual=<n> expected=<m>`：编辑器据此
+区分「版本冲突」与普通错误，不靠中文文案匹配。
+
+`render` / `export_page` 的结果上限 512 KiB（宿主单帧 1 MiB）。
+
+## 构建
+
+```bash
+# 仓库根
+plugin-tools build --platform x86_64-pc-windows-msvc
+plugin-tools check dist/webxui-0.1.0-x86_64-pc-windows-msvc.spk
+```
+
+插件构建本身不需要 Node；`build.sh` 在仓库内会先 source `tools/cross-env.sh`。
+
+提交前刷新编辑器/组件产物（开发机，需要 WebXUI 仓库与 pnpm）：
+
+```bash
+# 1) 在 WebXUI 仓库构建编辑器 + 预览
+pnpm build:editor
+# 2) 本仓库同步（会改 package/payload/web/editor、preview.html、components/）
+node scripts/sync-editor.mjs --webxui ../../../webxui
+```
+
+`assets/aot-bundle.js` 在 WebXUI 仓库用
+`pnpm tsx spikes/rquickjs-aot/scripts/gen-aot-bundle.mjs` 重新生成后复制过来。
+
+## 安装与验收
+
+```bash
+plugin install dist/webxui-0.1.0-x86_64-pc-windows-msvc.spk
+plugin start webxui
+plugin status webxui
+```
+
+无宿主自检：
+
+```bash
+package/payload/bin/webxui --selftest
+```
+
+会列出内置/导入组件数量并渲染三个快照；任何一页 `css_missing != 0` 或抛错都以
+非零退出。
+
+开发循环：
+
+```bash
+cargo fmt --check
+cargo test
+```
+
+## 布局
+
+```text
+assets/                  ← 框架资源（编译器/bundle/server runtime/helpers/base.css）
+package/
+├── manifest.json
+└── payload/web/
+    ├── index.html       工作台
+    ├── preview/         预览页（内置服务在 /p/<name> 提供）
+    ├── editor/          编辑器静态产物（含 rt/* 共享运行时入口）
+    ├── components/      63 个内置组件源码（引擎运行时读取）
+    ├── ui/              三个预渲染 + hydrate 示例页
+    ├── build/ vendor/   示例页 ESM 与 Svelte 客户端运行时
+    └── plugin-ui.mjs
+samples/                 示例组件包（source + zip）
+scripts/sync-editor.mjs  开发机同步脚本
+src/main.rs              协议壳、能力、--selftest
+src/engine.rs            QuickJS 渲染线程、组件编译、运行时模块
+src/components.rs        组件目录、zip 导入、包校验
+src/pages.rs             页面存储
+src/preview.rs           内置预览/静态服务（std TCP）
+```
+
+## 边界
+
+- 预览服务**没有鉴权**：默认只绑 `127.0.0.1`。用 `WEBXUI_PREVIEW_BIND=0.0.0.0:7788`
+  暴露到局域网时，同网段的人可以读所有已保存页面；这是显式的运维选择。
+- 预览服务是插件进程内的一个线程，不走宿主反代，也不影响协议通道；`plugin stop`
+  随进程一起结束。
+- 编辑器与组件导入仍走宿主 `/plugin-ui/` 与能力 RPC；预览、AOT、页面 JSON 走
+  预览服务。
+- 导入组件不支持相对导入、npm 依赖、面板数组槽；需要这些时先在 WebXUI 侧打包成
+  单文件组件。
+- 文件/版本已经有数据层、自动保存、冲突保护、文件浏览器与 `.wxui` 导入导出；资源
+  存储与项目层级仍在后续迭代。
+- 本地只在 `x86_64-pc-windows-msvc` 上完整验证；其余 6 个平台沿用仓库交叉构建矩阵。
+
+## 许可
+
+Apache-2.0。内嵌的 Svelte 编译器与运行时来自 `svelte@5.60.2`（MIT）；设计 tokens、
+组件源码与编辑器来自 WebXUI（Apache-2.0）。

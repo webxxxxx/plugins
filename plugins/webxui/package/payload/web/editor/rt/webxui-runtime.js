@@ -1,0 +1,1 @@
+export{t as adapterView}from"../assets/adapter-props-BnlFBgSe.js";

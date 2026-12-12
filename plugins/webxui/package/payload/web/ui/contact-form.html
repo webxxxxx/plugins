@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>联系我们</title>
+    <style>html,body{height:100%}body{margin:0}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}
+/* AUTO-GENERATED from design/tokens.json. 不要手改；运行 pnpm theme。 */
+
+:root {
+  --wx-color-bg: #fbfcfd;
+  --wx-color-surface: #ffffff;
+  --wx-color-surface-2: #f8fafc;
+  --wx-color-text: #111827;
+  --wx-color-muted: #5c6370;
+  --wx-color-border: #e5e7eb;
+  --wx-color-primary: #2563eb;
+  --wx-color-primary-strong: #1d4ed8;
+  --wx-color-primary-contrast: #ffffff;
+  --wx-color-success: #15803d;
+  --wx-color-success-text: #166534;
+  --wx-color-success-soft: #dcfce7;
+  --wx-color-success-contrast: #ffffff;
+  --wx-color-warning: #d97706;
+  --wx-color-warning-text: #92400e;
+  --wx-color-warning-soft: #fef3c7;
+  --wx-color-danger: #dc2626;
+  --wx-color-danger-text: #b91c1c;
+  --wx-color-danger-soft: #fee2e2;
+  --wx-color-danger-contrast: #ffffff;
+  --wx-color-info: #0284c7;
+  --wx-color-info-text: #0369a1;
+  --wx-color-info-soft: #e0f2fe;
+  --wx-color-focus-ring: rgba(37, 99, 235, 0.4);
+  --wx-color-overlay: rgba(15, 23, 42, 0.5);
+  --wx-space-1: 4px;
+  --wx-space-2: 8px;
+  --wx-space-3: 16px;
+  --wx-space-4: 24px;
+  --wx-space-5: 32px;
+  --wx-space-6: 40px;
+  --wx-radius-1: 4px;
+  --wx-radius-2: 8px;
+  --wx-radius-3: 16px;
+  --wx-radius-full: 9999px;
+  --wx-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --wx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --wx-font-size-xs: 12px;
+  --wx-font-size-sm: 13px;
+  --wx-font-size-md: 15px;
+  --wx-font-size-lg: 17px;
+  --wx-font-size-xl: 19px;
+  --wx-font-size-xxl: 24px;
+  --wx-font-weight-normal: 400;
+  --wx-font-weight-medium: 500;
+  --wx-font-weight-semibold: 600;
+  --wx-font-weight-bold: 700;
+  --wx-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --wx-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+  --wx-shadow-popover: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  --wx-control-height-sm: 32px;
+  --wx-control-height-md: 38px;
+  --wx-control-height-lg: 44px;
+  --wx-motion-fast: 150ms;
+  --wx-motion-normal: 250ms;
+  --wx-motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --wx-disabled-opacity: 0.45;
+  color-scheme: light;
+}
+
+.wx-app[data-wx-theme="dark"] {
+  --wx-color-bg: #0b0f19;
+  --wx-color-surface: #111827;
+  --wx-color-surface-2: #1e293b;
+  --wx-color-text: #f9fafb;
+  --wx-color-muted: #94a3b8;
+  --wx-color-border: #334155;
+  --wx-color-primary: #2563eb;
+  --wx-color-primary-strong: #1d4ed8;
+  --wx-color-primary-contrast: #ffffff;
+  --wx-color-success: #34d399;
+  --wx-color-success-text: #6ee7b7;
+  --wx-color-success-soft: rgba(16, 185, 129, 0.2);
+  --wx-color-success-contrast: #052e16;
+  --wx-color-warning: #fbbf24;
+  --wx-color-warning-text: #fcd34d;
+  --wx-color-warning-soft: rgba(245, 158, 11, 0.18);
+  --wx-color-danger: #f87171;
+  --wx-color-danger-text: #fca5a5;
+  --wx-color-danger-soft: rgba(239, 68, 68, 0.2);
+  --wx-color-danger-contrast: #ffffff;
+  --wx-color-info: #60a5fa;
+  --wx-color-info-text: #7dd3fc;
+  --wx-color-info-soft: rgba(37, 99, 235, 0.2);
+  --wx-color-focus-ring: rgba(96, 165, 250, 0.45);
+  --wx-color-overlay: rgba(0, 0, 0, 0.6);
+  --wx-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --wx-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+  --wx-shadow-popover: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  color-scheme: dark;
+}
+
+/* 断点只导出到 theme.json：CSS 容器查询不能用 var()；@container 用 640px。 */
+
+/*
+ * 全局响应式底线：组件默认不溢出，布局原语负责断点重排。
+ *
+ * 这里只做所有组件共享的约束（max-width / min-width / 媒体元素），
+ * 具体断点行为放在组件自己的 CSS 里（Row/List/Grid/Table/Tabs/...）。
+ * 这样宿主不必给每个页面写第二套移动布局。
+ */
+:where(
+  .wx-text,
+  .wx-image,
+  .wx-video,
+  .wx-audio,
+  .wx-row,
+  .wx-column,
+  .wx-list,
+  .wx-card,
+  .wx-tabs,
+  .wx-modal,
+  .wx-divider,
+  .wx-button,
+  .wx-field,
+  .wx-checkbox,
+  .wx-choice,
+  .wx-slider,
+  .wx-datetime,
+  .wx-virtual-list,
+  .wx-chart,
+  .wx-approve,
+  .wx-canvas,
+  .wx-grid,
+  .wx-link,
+  .wx-embed,
+  .wx-alert,
+  .wx-drawer,
+  .wx-tooltip,
+  .wx-popover,
+  .wx-skeleton,
+  .wx-spinner,
+  .wx-upload,
+  .wx-table,
+  .wx-pagination,
+  .wx-toast-stack,
+  .wx-switch,
+  .wx-radio-group,
+  .wx-textarea,
+  .wx-number,
+  .wx-segmented,
+  .wx-progress,
+  .wx-badge,
+  .wx-empty,
+  .wx-avatar,
+  .wx-menu,
+  .wx-breadcrumb,
+  .wx-accordion,
+  .wx-code-block,
+  .wx-markdown,
+  .wx-calendar,
+  .wx-date-picker,
+  .wx-rating,
+  .wx-stepper,
+  .wx-carousel,
+  .wx-combobox,
+  .wx-tree,
+  .wx-timeline,
+  .wx-statistic,
+  .wx-descriptions,
+  .wx-result,
+  .wx-splitter,
+  .wx-transfer
+) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+img,
+video,
+iframe,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .wx-tooltip-content,
+  .wx-menu-panel,
+  .wx-popover-panel {
+    max-width: calc(100vw - 24px);
+  }
+}
+
+
+  .wx-field.svelte-1v3tik3 {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-1);
+    min-width: 0;
+  }
+
+  .wx-field-label.svelte-1v3tik3 {
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-xs);
+  }
+
+  .wx-field-required.svelte-1v3tik3 {
+    color: var(--wx-color-danger-text);
+  }
+
+  .wx-input-wrap.svelte-1v3tik3 {
+    position: relative;
+    display: flex;
+    min-width: 0;
+  }
+
+  .wx-input-wrap.svelte-1v3tik3 .wx-input:where(.svelte-1v3tik3) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .wx-input-leading.svelte-1v3tik3 {
+    position: absolute;
+    top: 50%;
+    left: var(--wx-space-3);
+    display: flex;
+    z-index: 1;
+    color: var(--wx-color-muted);
+    pointer-events: none;
+    transform: translateY(-50%);
+  }
+
+  .wx-input.has-leading-icon.svelte-1v3tik3 {
+    padding-left: calc(var(--wx-space-3) + 16px + var(--wx-space-2));
+  }
+
+  .wx-input.svelte-1v3tik3 {
+    min-height: var(--wx-control-height-md);
+    padding: 0 var(--wx-space-2);
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-1);
+    background: var(--wx-color-surface);
+    color: var(--wx-color-text);
+    font: inherit;
+    font-size: var(--wx-font-size-md);
+  }
+
+  .wx-input.svelte-1v3tik3:focus {
+    outline: none;
+    border-color: var(--wx-color-primary);
+    box-shadow: 0 0 0 3px var(--wx-color-focus-ring);
+  }
+
+  .wx-input.svelte-1v3tik3:disabled {
+    opacity: var(--wx-disabled-opacity);
+  }
+
+  .wx-textarea.svelte-1v3tik3 {
+    min-height: calc(var(--wx-control-height-md) * 2);
+    padding: var(--wx-space-2);
+    font-family: inherit;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .wx-field[data-error="true"].svelte-1v3tik3 .wx-input:where(.svelte-1v3tik3) {
+    border-color: var(--wx-color-danger);
+  }
+
+  .wx-field[data-error="true"].svelte-1v3tik3 .wx-input:where(.svelte-1v3tik3):focus {
+    box-shadow: 0 0 0 3px var(--wx-color-danger-soft);
+  }
+
+  .wx-field-hint.svelte-1v3tik3 {
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-xs);
+  }
+
+  .wx-field-hint.is-error.svelte-1v3tik3 {
+    color: var(--wx-color-danger-text);
+  }
+
+
+  .wx-icon.svelte-70rych {
+    display: inline-block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    color: var(--wx-color-text);
+    vertical-align: middle;
+  }
+
+
+  .wx-text.svelte-70o9vf {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-md);
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+
+  .wx-text-content.svelte-70o9vf {
+    display: block;
+    width: 100%;
+  }
+
+  .wx-text[data-vertical-align="center"].svelte-70o9vf {
+    justify-content: center;
+  }
+
+  .wx-text[data-vertical-align="end"].svelte-70o9vf {
+    justify-content: flex-end;
+  }
+
+  .wx-text-caption.svelte-70o9vf {
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-sm);
+  }
+
+  /* 语义色调：压过 variant 的默认颜色（属性选择器优先级更高）。 */
+  .wx-text[data-tone="muted"].svelte-70o9vf {
+    color: var(--wx-color-muted);
+  }
+
+  .wx-text[data-tone="primary"].svelte-70o9vf {
+    color: var(--wx-color-primary);
+  }
+
+  .wx-text[data-tone="success"].svelte-70o9vf {
+    color: var(--wx-color-success-text);
+  }
+
+  .wx-text[data-tone="warning"].svelte-70o9vf {
+    color: var(--wx-color-warning-text);
+  }
+
+  .wx-text[data-tone="danger"].svelte-70o9vf {
+    color: var(--wx-color-danger-text);
+  }
+
+  .wx-text[data-align="center"].svelte-70o9vf {
+    text-align: center;
+  }
+
+  .wx-text[data-align="end"].svelte-70o9vf {
+    text-align: end;
+  }
+
+
+  .wx-column.svelte-1ywvv16 {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+
+  .wx-button[data-size="sm"].svelte-1ythfu8 {
+    min-height: var(--wx-control-height-sm);
+    padding: 0 var(--wx-space-2);
+    font-size: var(--wx-font-size-xs);
+  }
+
+  .wx-button[data-size="md"].svelte-1ythfu8 {
+    min-height: var(--wx-control-height-md);
+  }
+
+  .wx-button[data-size="lg"].svelte-1ythfu8 {
+    min-height: var(--wx-control-height-lg);
+    padding: 0 var(--wx-space-4);
+    font-size: var(--wx-font-size-md);
+  }
+
+  .wx-button-spinner.svelte-1ythfu8 {
+    width: 12px;
+    height: 12px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: svelte-1ythfu8-wx-button-spin 0.7s linear infinite;
+  }
+
+  @keyframes svelte-1ythfu8-wx-button-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .wx-button.svelte-1ythfu8 {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--wx-control-height-sm);
+    padding: 0 var(--wx-space-3);
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-1);
+    background: var(--wx-color-surface);
+    color: var(--wx-color-text);
+    font: inherit;
+    font-size: var(--wx-font-size-sm);
+    font-weight: var(--wx-font-weight-medium);
+    cursor: pointer;
+    text-decoration: none;
+    transition: background var(--wx-motion-fast) var(--wx-motion-ease);
+  }
+
+  .wx-button-primary.svelte-1ythfu8 {
+    border-color: var(--wx-color-primary);
+    background: var(--wx-color-primary);
+    color: var(--wx-color-primary-contrast);
+  }
+
+  button.wx-button-primary.svelte-1ythfu8:hover:not(:disabled),
+  a.wx-button-primary.svelte-1ythfu8:hover {
+    background: var(--wx-color-primary-strong);
+  }
+
+  .wx-button-danger.svelte-1ythfu8 {
+    border-color: var(--wx-color-danger);
+    background: var(--wx-color-danger);
+    color: var(--wx-color-danger-contrast);
+  }
+
+  button.wx-button-danger.svelte-1ythfu8:hover:not(:disabled),
+  a.wx-button-danger.svelte-1ythfu8:hover {
+    filter: brightness(0.92);
+  }
+
+  .wx-button-borderless.svelte-1ythfu8 {
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .wx-button-ghost.svelte-1ythfu8 {
+    border-color: transparent;
+    background: transparent;
+    color: var(--wx-color-primary);
+  }
+
+  button.wx-button-ghost.svelte-1ythfu8:hover:not(:disabled),
+  a.wx-button-ghost.svelte-1ythfu8:hover {
+    background: color-mix(in srgb, var(--wx-color-primary) 10%, transparent);
+  }
+
+  .wx-button.svelte-1ythfu8:disabled {
+    opacity: var(--wx-disabled-opacity);
+    cursor: not-allowed;
+  }
+
+</style>
+  <script type="importmap">{"imports":{"svelte":"./vendor/runtime/svelte.js","svelte/internal":"./vendor/runtime/svelte-internal.js","svelte/internal/client":"./vendor/runtime/svelte-internal-client.js","svelte/internal/init-operations":"./vendor/runtime/svelte-internal-init-operations.js","svelte/internal/disclose-version":"./vendor/runtime/svelte-internal-disclose-version.js","webxui/pages/":"./build/pages/","webxui/data/":"./build/data/","webxui/components/":"./build/components/","webxui/host/":"./build/host/"}}</script>
+<style data-plugin-demo>
+html,body{height:auto}
+body{background:#f6f7f9}
+.wx-plugin-bar{display:flex;align-items:center;gap:12px;height:44px;padding:0 20px;border-bottom:1px solid #e5e7eb;background:#fff;font:13px/1 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+.wx-plugin-bar a{color:#2563eb;text-decoration:none;font-weight:600}
+.wx-plugin-bar a:hover{text-decoration:underline}
+.wx-plugin-bar span{margin-left:auto;color:#6b7280;font-size:12px}
+#app{height:auto;max-width:760px;margin:0 auto;padding:24px}
+#app>*{min-height:0}
+</style>
+<link rel="icon" type="image/svg+xml" href="./webxui.svg" />
+</head>
+  <body>
+<div class="wx-plugin-bar"><a href="./index.html">← WebxUI</a><span>预渲染 · 无 Node</span></div>
+<div id="app"><!--[--><div data-ssr-probe="1" class="wx-column svelte-1ywvv16" style="gap:16px"><span class="wx-text svelte-70o9vf" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">联系我们</span></span><!----> <span class="wx-text svelte-70o9vf wx-text-caption" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">留下邮箱，我们会尽快回复。</span></span><!----> <!--$s1--><label class="wx-field svelte-1v3tik3" data-error="false" style=""><!--[0--><span class="wx-field-label svelte-1v3tik3">名字<!--[-1--><!--]--></span><!--]--> <!--[-1--><span class="wx-input-wrap svelte-1v3tik3"><!--[-1--><!--]--> <input class="wx-input svelte-1v3tik3" type="text" placeholder="你的名字" value=""/></span><!--]--> <!--[-1--><!--]--></label><!----> <span class="wx-text svelte-70o9vf wx-text-caption" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf"></span></span><!----> <!--$s2--><label class="wx-field svelte-1v3tik3" data-error="false" style=""><!--[0--><span class="wx-field-label svelte-1v3tik3">邮箱<!--[-1--><!--]--></span><!--]--> <!--[-1--><span class="wx-input-wrap svelte-1v3tik3"><!--[-1--><!--]--> <input class="wx-input svelte-1v3tik3" type="text" placeholder="you@example.com" value=""/></span><!--]--> <!--[-1--><!--]--></label><!----> <!--[-1--><button type="button" class="wx-button wx-button-primary svelte-1ythfu8" data-size="md" style="" aria-busy="false"><!--[-1--><!--]--> <span class="wx-text svelte-70o9vf" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">提交</span></span><!----></button><!--]--><!----><!----></div><!--]--></div>
+  <script>
+  window.__webxuiEvents = [];
+  window.addEventListener("a2ui-action", (event) => window.__webxuiEvents.push(event.detail));
+  window.__ssrProbe = document.querySelector("[data-ssr-probe]");
+  window.__ssrProbe.__ssrMarker = "keep";
+</script>
+<script type="module">
+  import { hydrate } from "svelte";
+  import Host from "./build/hosts/contact-form.js";
+  const target = document.getElementById("app");
+  hydrate(Host, { target });
+  window.__webxuiPage = "contact-form";
+  window.__webxuiHydrated = true;
+</script>
+</body>
+</html>

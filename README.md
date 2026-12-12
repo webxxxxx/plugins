@@ -2410,6 +2410,7 @@ python tools/tag.py all patch              # v*
 | [`plugins/hysteria`](plugins/hysteria) | shell + 外部 Go 内核、`lifecycle.stop/status`、独立 `configCheck` 二进制 |
 | [`plugins/meow`](plugins/meow) | 最复杂的真实插件：web UI、capability hook、完整 lifecycle、平台覆盖、证书/规则/自愈 |
 | [`plugins/store`](plugins/store)（kind=core） / [`plugins/store-ui`](plugins/store-ui) | 宿主托管的目录/下载后端 + `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
+| [`plugins/webxui`](plugins/webxui) | 内嵌 Svelte 编译器 + QuickJS 的 WebxUI 编辑器：无 Node 的 A2UI 渲染、组件 zip 导入、页面保存、独立预览与 AOT 导出 |
 | [`plugins/sshd`](plugins/sshd) / [`plugins/sshfs`](plugins/sshfs) | shell 常驻服务、`exec`、`lifecycle.stop/status`、`configCheck` |
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
 | [`plugins/webbind`](plugins/webbind) | 单设备 `compat.devices` 的挂载型插件 |

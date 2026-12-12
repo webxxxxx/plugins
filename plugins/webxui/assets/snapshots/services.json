@@ -1,0 +1,34 @@
+{
+  "surfaceId": "services",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "heading": "服务概览",
+    "showHealth": true,
+    "series": [
+      { "label": "svcd", "value": 42 },
+      { "label": "plugin", "value": 28 }
+    ],
+    "services": [
+      { "name": "svcd", "status": "healthy", "enabled": true },
+      { "name": "plugin", "status": "degraded", "enabled": false }
+    ]
+  },
+  "components": [
+    { "id": "root", "component": "Column", "gap": 12, "children": ["heading", "health", "chart", "approval", "list"] },
+    { "id": "heading", "component": "Text", "text": { "path": "/heading" }, "variant": "body" },
+    { "id": "health", "component": "Text", "text": "全部正常", "variant": "caption", "visible": { "path": "/showHealth" } },
+    { "id": "chart", "component": "Chart", "title": "请求分布", "series": { "path": "/series" }, "height": 180 },
+    {
+      "id": "approval",
+      "component": "Approve",
+      "label": "批准发布",
+      "approve": { "event": { "name": "approve-release", "context": { "plan": "pro" } } },
+      "child": "approval-text"
+    },
+    { "id": "approval-text", "component": "Text", "text": "发布到生产环境？" },
+    { "id": "list", "component": "List", "children": { "path": "/services", "componentId": "service-row" } },
+    { "id": "service-row", "component": "Row", "gap": 8, "visible": { "path": "$item/enabled" }, "children": ["service-name", "service-status"] },
+    { "id": "service-name", "component": "Text", "text": { "path": "$item/name" } },
+    { "id": "service-status", "component": "Text", "text": { "path": "$item/status" }, "variant": "caption" }
+  ]
+}

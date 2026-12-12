@@ -1,0 +1,682 @@
+// webxui - WebxUI pages, the editor and a Node-free A2UI renderer as an svcd plugin.
+//
+// The browser gets three things from `package/payload/web/` (the host reverse
+// proxies it under `/plugin-ui/webxui/<token>/`):
+//
+//   * `index.html` - the workbench: demo pages plus a snapshot render lab;
+//   * `editor/` - the WebxUI editor, built from `spikes/editor-prototype`;
+//   * `ui/*.html` - three demo pages rendered ahead of time by this engine.
+//
+// Component sources live on disk (`payload/web/components/*.svelte`); imported
+// components live in the plugin data dir. Nothing is `include_str!`-ed except
+// the framework assets. No Node process is involved at runtime.
+
+use std::io::Read;
+
+use serde_json::{json, Value};
+use svcd_plugin::{log_error, log_info, Context, Exit, Plugin, ToolOutcome};
+
+mod components;
+mod engine;
+mod files;
+mod pages;
+mod preview;
+
+use components::Paths;
+use engine::{page, Engine, PAGES};
+use preview::Preview;
+
+const CAPABILITIES: &[&str] = &[
+    "pages",
+    "render",
+    "components",
+    "import_component",
+    "remove_component",
+    "component_module",
+    "save_page",
+    "list_pages",
+    "get_page",
+    "delete_page",
+    "export_page",
+    "preview_url",
+    "list_files",
+    "get_file",
+    "create_file",
+    "duplicate_file",
+    "import_file",
+    "save_file",
+    "delete_file",
+    "save_version",
+    "list_versions",
+    "restore_version",
+    "status",
+];
+
+/// One `render` result must stay well under the host's 1 MiB frame cap.
+const MAX_RESULT_BYTES: usize = 512 * 1024;
+/// A component zip is small by design; refuse before unpacking anything huge.
+const MAX_ARCHIVE_BYTES: usize = 9 * 1024 * 1024;
+
+struct Webui {
+    engine: Engine,
+    paths: Paths,
+    preview: Option<Preview>,
+}
+
+impl Plugin for Webui {
+    const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
+
+    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        match name {
+            "pages" => ToolOutcome::text(pages_json()),
+            "render" => match self.render(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "components" => match self.components_json() {
+                Ok(output) => ToolOutcome::text(output),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "import_component" => match self.import_component(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "remove_component" => match self.remove_component(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "component_module" => match self.component_module(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "save_page" => match self.save_page(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "list_pages" => {
+                ToolOutcome::text(json!({ "pages": pages::list(&self.paths) }).to_string())
+            }
+            "get_page" => match self.get_page(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "delete_page" => match self.delete_page(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "export_page" => match self.export_page(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "preview_url" => match self.preview_url(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "list_files" => {
+                ToolOutcome::text(json!({ "files": files::list(&self.paths) }).to_string())
+            }
+            "get_file" => match self.get_file(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "save_file" => match self.save_file(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "create_file" => match self.create_file(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "duplicate_file" => match self.duplicate_file(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "import_file" => match self.import_file(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "delete_file" => match self.delete_file(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "save_version" => match self.save_version(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "list_versions" => match self.list_versions(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "restore_version" => match self.restore_version(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "status" => {
+                ToolOutcome::text(status_json(&self.engine, self.preview.as_ref()).to_string())
+            }
+            other => ToolOutcome::error(format!("unknown tool: {other}")),
+        }
+    }
+
+    fn status(&self) -> Option<String> {
+        let status = self.engine.status();
+        Some(format!(
+            "engine={} renders={} components={}",
+            if status.ready { "ready" } else { "cold" },
+            status.renders,
+            status.components
+        ))
+    }
+}
+
+impl Webui {
+    /// `render` takes either a packaged page name or an inline snapshot; an
+    /// explicit `title` wins over the snapshot's `dataModel.title`.
+    fn render(&mut self, arguments: &Value) -> Result<Value, String> {
+        let title = arguments.get("title").and_then(Value::as_str);
+        let snapshot = match arguments.get("snapshot") {
+            Some(Value::String(text)) => text.clone(),
+            Some(value @ Value::Object(_)) => value.to_string(),
+            Some(_) => return Err("snapshot 必须是 A2UI 对象或它的 JSON 字符串".to_string()),
+            None => {
+                let name = arguments
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("给 name（{}）或 snapshot", page_names()))?;
+                let page = page(name)
+                    .ok_or_else(|| format!("没有这个页面：{name}；可用：{}", page_names()))?;
+                page.snapshot.to_string()
+            }
+        };
+        let output = self.engine.render(&snapshot, title)?;
+        // The host caps one protocol frame at 1 MiB; JSON-escaping the document
+        // inflates it further, so refuse oversized pages instead of truncating
+        // the frame and wedging the channel.
+        if output.html.len() > MAX_RESULT_BYTES {
+            return Err(format!(
+                "渲染结果 {} B 超过 {} B 上限；缩小 snapshot 的文本/列表数据",
+                output.html.len(),
+                MAX_RESULT_BYTES
+            ));
+        }
+        Ok(json!({
+            "title": output.title,
+            "html": output.html,
+            "bytes": output.html.len(),
+            "cssBytes": output.css_bytes,
+            "bodyBytes": output.body_bytes,
+            "components": output.components,
+            "cssMissing": output.css_missing,
+            "ms": round1(output.ms),
+        }))
+    }
+
+    fn components_json(&mut self) -> Result<String, String> {
+        let list = self.engine.list()?;
+        Ok(json!({
+            "builtin": list.builtin,
+            "imported": list.imported,
+            "count": list.components,
+            "dataDir": self.paths.components_dir().display().to_string(),
+        })
+        .to_string())
+    }
+
+    /// Import a `.zip` component package. It is compiled first; only a package
+    /// Svelte accepts both server- and client-side reaches the data dir.
+    fn import_component(&mut self, arguments: &Value) -> Result<Value, String> {
+        let blob = svcd_plugin::blob::blob_argument(arguments, "archive")?.ok_or_else(|| {
+            "import_component 需要 archive（先 uploadBlob，再传 $blob）".to_string()
+        })?;
+        let mut file = blob.open()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|error| format!("读取组件包失败：{error}"))?;
+        if bytes.len() > MAX_ARCHIVE_BYTES {
+            return Err(format!(
+                "组件包 {} B 超过 {} B 上限",
+                bytes.len(),
+                MAX_ARCHIVE_BYTES
+            ));
+        }
+        let builtin = self.engine.list()?.builtin;
+        let package = components::extract(&bytes, &builtin)?;
+        self.engine.validate(&package.source, &package.catalog)?;
+        let target = components::install(&self.paths, &package)?;
+        self.engine.reload()?;
+        Ok(json!({
+            "name": package.name,
+            "title": package.title,
+            "description": package.description,
+            "sourceBytes": package.source.len(),
+            "path": target.display().to_string(),
+        }))
+    }
+
+    fn remove_component(&mut self, arguments: &Value) -> Result<Value, String> {
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "remove_component 需要 name".to_string())?;
+        components::remove(&self.paths, name)?;
+        self.engine.reload()?;
+        Ok(json!({ "name": name, "removed": true }))
+    }
+
+    /// Compile one imported component for the browser. `runtimeBase` is the
+    /// editor's `editor/rt/` URL; the modules import their Svelte runtime from
+    /// there so they share the editor's runtime instance.
+    fn component_module(&mut self, arguments: &Value) -> Result<Value, String> {
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "component_module 需要 name".to_string())?;
+        let runtime_base = arguments
+            .get("runtimeBase")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "component_module 需要 runtimeBase".to_string())?;
+        let module = self.engine.module(name, runtime_base)?;
+        Ok(json!({
+            "name": name,
+            "implementation": module.implementation,
+            "adapter": module.adapter,
+            "css": module.css,
+        }))
+    }
+
+    /// Public preview URL for a saved page. The preview server is loopback by
+    /// default; `WEBXUI_PREVIEW_BIND` can widen it for LAN access.
+    fn preview_url(&self, arguments: &Value) -> Result<Value, String> {
+        let preview = self
+            .preview
+            .as_ref()
+            .ok_or_else(|| "预览服务没有启动：检查端口占用或 WEBXUI_PREVIEW_BIND".to_string())?;
+        let url = match arguments.get("name").and_then(Value::as_str) {
+            Some(name) => format!("{}/p/{}", preview.base, name),
+            None => preview.base.clone(),
+        };
+        Ok(json!({ "base": preview.base, "url": url }))
+    }
+
+    fn get_file(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_file 需要 id".to_string())?;
+        files::get(&self.paths, id)
+    }
+
+    fn save_file(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_file 需要 id".to_string())?;
+        let name = arguments.get("name").and_then(Value::as_str);
+        let pages = arguments
+            .get("pages")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "save_file 需要 pages 数组".to_string())?;
+        let checkpoint = arguments.get("checkpoint").and_then(Value::as_bool) == Some(true);
+        let label = arguments.get("label").and_then(Value::as_str).unwrap_or("");
+        let expected = arguments.get("expectedRevision").and_then(Value::as_u64);
+        files::save(
+            &self.paths,
+            id,
+            name,
+            pages,
+            if checkpoint { Some(label) } else { None },
+            expected,
+        )
+    }
+
+    fn create_file(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "create_file 需要 id".to_string())?;
+        let name = arguments.get("name").and_then(Value::as_str);
+        files::create(&self.paths, id, name, arguments.get("page"))
+    }
+
+    fn duplicate_file(&mut self, arguments: &Value) -> Result<Value, String> {
+        let from = arguments
+            .get("from")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "duplicate_file 需要 from".to_string())?;
+        let to = arguments
+            .get("to")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "duplicate_file 需要 to".to_string())?;
+        let name = arguments.get("name").and_then(Value::as_str);
+        files::duplicate(&self.paths, from, to, name)
+    }
+
+    /// Import an exported `.wxui` document. The editor parses the JSON and
+    /// sends the object, so a malformed file fails before it reaches disk.
+    fn import_file(&mut self, arguments: &Value) -> Result<Value, String> {
+        let document = arguments
+            .get("document")
+            .filter(|value| value.is_object())
+            .ok_or_else(|| "import_file 需要 document 对象".to_string())?;
+        let id = arguments.get("id").and_then(Value::as_str);
+        files::import_document(&self.paths, document, id)
+    }
+
+    fn delete_file(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delete_file 需要 id".to_string())?;
+        files::delete(&self.paths, id)?;
+        Ok(json!({ "id": id, "deleted": true }))
+    }
+
+    fn save_version(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_version 需要 id".to_string())?;
+        let label = arguments.get("label").and_then(Value::as_str);
+        files::save_version(&self.paths, id, label)
+    }
+
+    fn list_versions(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "list_versions 需要 id".to_string())?;
+        Ok(json!({ "versions": files::list_versions(&self.paths, id)? }))
+    }
+
+    fn restore_version(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "restore_version 需要 id".to_string())?;
+        let version = arguments
+            .get("version")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "restore_version 需要 version".to_string())?;
+        files::restore_version(&self.paths, id, version)
+    }
+
+    fn save_page(&mut self, arguments: &Value) -> Result<Value, String> {
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_page 需要 name".to_string())?;
+        let title = arguments.get("title").and_then(Value::as_str);
+        let snapshot = arguments
+            .get("snapshot")
+            .filter(|value| value.is_object())
+            .ok_or_else(|| "save_page 需要 snapshot 对象".to_string())?;
+        pages::save(&self.paths, name, title, snapshot)
+    }
+
+    fn get_page(&mut self, arguments: &Value) -> Result<Value, String> {
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_page 需要 name".to_string())?;
+        pages::get(&self.paths, name)
+    }
+
+    fn delete_page(&mut self, arguments: &Value) -> Result<Value, String> {
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delete_page 需要 name".to_string())?;
+        pages::remove(&self.paths, name)?;
+        Ok(json!({ "name": name, "deleted": true }))
+    }
+
+    /// AOT export: the same static document `render` produces, returned as a
+    /// file the editor can download. Saved pages can be exported by name.
+    fn export_page(&mut self, arguments: &Value) -> Result<Value, String> {
+        let (snapshot, title) = self.resolve_export(arguments)?;
+        let output = self.engine.render(&snapshot, title.as_deref())?;
+        if output.html.len() > MAX_RESULT_BYTES {
+            return Err(format!(
+                "导出 HTML {} B 超过 {} B 上限",
+                output.html.len(),
+                MAX_RESULT_BYTES
+            ));
+        }
+        Ok(json!({
+            "title": output.title,
+            "html": output.html,
+            "bytes": output.html.len(),
+            "cssBytes": output.css_bytes,
+            "bodyBytes": output.body_bytes,
+            "components": output.components,
+            "ms": round1(output.ms),
+        }))
+    }
+
+    fn resolve_export(&mut self, arguments: &Value) -> Result<(String, Option<String>), String> {
+        if let Some(snapshot) = arguments.get("snapshot") {
+            let text = match snapshot {
+                Value::String(text) => text.clone(),
+                Value::Object(_) => snapshot.to_string(),
+                _ => return Err("snapshot 必须是对象或 JSON 字符串".to_string()),
+            };
+            return Ok((
+                text,
+                arguments
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            ));
+        }
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "export_page 需要 name 或 snapshot".to_string())?;
+        let page = pages::get(&self.paths, name)?;
+        let snapshot = page
+            .get("snapshot")
+            .cloned()
+            .ok_or_else(|| format!("页面 {name} 没有 snapshot"))?;
+        let title = arguments
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                page.get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+        Ok((snapshot.to_string(), title))
+    }
+}
+
+fn pages_json() -> String {
+    let pages: Vec<Value> = PAGES
+        .iter()
+        .map(|page| {
+            json!({
+                "name": page.name,
+                "title": page.title,
+                "summary": page.summary,
+                "url": page.url,
+            })
+        })
+        .collect();
+    json!({ "pages": pages }).to_string()
+}
+
+fn status_json(engine: &Engine, preview: Option<&Preview>) -> Value {
+    let status = engine.status();
+    json!({
+        "previewBase": preview.map(|preview| preview.base.clone()),
+        "engine": if status.ready { "ready" } else { "cold" },
+        "renders": status.renders,
+        "lastMs": round1(status.last_ms),
+        "lastError": status.last_error,
+        "components": status.components,
+        "compilerBytes": engine::COMPILER_JS.len(),
+        "runtime": "QuickJS-NG (rquickjs 0.15)",
+    })
+}
+
+fn page_names() -> String {
+    PAGES
+        .iter()
+        .map(|page| page.name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn round1(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+fn main() -> Exit {
+    if std::env::args().skip(1).any(|arg| arg == "--selftest") {
+        selftest();
+        return;
+    }
+    let context = Context::from_env();
+    let paths = match components::resolve_paths(&context) {
+        Ok(paths) => paths,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let engine = match Engine::spawn(paths.clone()) {
+        Ok(engine) => engine,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let preview = match preview::start(paths.clone(), engine.clone()) {
+        Ok(preview) => {
+            log_info!("preview server: {}/", preview.base);
+            Some(preview)
+        }
+        Err(error) => {
+            log_error!("preview server disabled: {error}");
+            None
+        }
+    };
+    log_info!(
+        "webxui ready; components from {}; imported components in {}",
+        paths.web.display(),
+        paths.components_dir().display()
+    );
+    svcd_plugin::serve(
+        context,
+        Webui {
+            engine,
+            paths,
+            preview,
+        },
+    )
+}
+
+/// `webxui --selftest`: render every packaged page and list component sources
+/// on this machine without a host. Used by the README smoke test.
+fn selftest() {
+    let started = std::time::Instant::now();
+    let paths = match components::resolve_paths_for_selftest() {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("FAIL paths: {error}");
+            std::process::exit(1);
+        }
+    };
+    let engine = match Engine::spawn(paths.clone()) {
+        Ok(engine) => engine,
+        Err(error) => {
+            eprintln!("FAIL spawn: {error}");
+            std::process::exit(1);
+        }
+    };
+    let mut failed = false;
+    let list = match engine.list() {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("FAIL components: {error}");
+            std::process::exit(1);
+        }
+    };
+    println!(
+        "components: {} built-in, {} imported (data dir {})",
+        list.builtin.len(),
+        list.imported.len(),
+        paths.components_dir().display()
+    );
+    for component in &list.imported {
+        println!(
+            "imported: {}",
+            component.get("name").and_then(Value::as_str).unwrap_or("?")
+        );
+    }
+    for page in PAGES {
+        match engine.render(page.snapshot, None) {
+            Ok(output) => println!(
+                "ok   {:<12} {:>7.1} ms  html {:>6} B  css {:>6} B  css_missing={}  components={}",
+                page.name,
+                output.ms,
+                output.html.len(),
+                output.css_bytes,
+                output.css_missing,
+                output.components
+            ),
+            Err(error) => {
+                failed = true;
+                println!("FAIL {:<12} {error}", page.name);
+            }
+        }
+    }
+    let status = engine.status();
+    println!(
+        "engine {} · {} renders · {:.0} ms total · {} components · compiler {} B",
+        if status.ready { "ready" } else { "cold" },
+        status.renders,
+        started.elapsed().as_secs_f64() * 1000.0,
+        status.components,
+        engine::COMPILER_JS.len()
+    );
+    if failed {
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_capabilities_match_the_manifest() {
+        let mut declared = svcd_plugin::declared_capabilities(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/package/manifest.json"
+        ))
+        .expect("read the manifest");
+        declared.sort();
+
+        let mut implemented: Vec<String> =
+            CAPABILITIES.iter().map(|name| name.to_string()).collect();
+        implemented.sort();
+
+        assert_eq!(
+            declared, implemented,
+            "manifest and code disagree on capabilities"
+        );
+    }
+
+    #[test]
+    fn pages_cover_every_packaged_html_file() {
+        for page in PAGES {
+            assert!(
+                page.url.starts_with("ui/") && page.url.ends_with(".html"),
+                "{}: {}",
+                page.name,
+                page.url
+            );
+        }
+    }
+}

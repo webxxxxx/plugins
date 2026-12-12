@@ -1,0 +1,13 @@
+{
+  "format": "webxui-component/1",
+  "name": "Gauge",
+  "title": "圆形仪表",
+  "description": "一个只用 CSS 的百分比圆环，验证无插槽组件",
+  "catalog": {
+    "props": {
+      "value": { "type": "number", "default": 62, "description": "0–100" },
+      "caption": { "type": "string", "default": "使用率" }
+    }
+  },
+  "entry": "Gauge.svelte"
+}
