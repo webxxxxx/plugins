@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { registerOverlay } from "./overlay-stack";
   import { accessibilityAttributes } from "../a2ui/accessibility";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
@@ -86,6 +87,12 @@
       (previousFocus ?? wrapperElement)?.focus?.();
       previousFocus = null;
     }
+  });
+
+  // 登记到浮层栈：内置动作 closeOverlay 关掉最近打开的一个。
+  $effect(() => {
+    if (!open) return;
+    return registerOverlay(hide);
   });
 
   $effect(() => {
