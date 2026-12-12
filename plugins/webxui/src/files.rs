@@ -580,14 +580,20 @@ fn validate_pages(pages: &[Value]) -> Result<Value, String> {
         if !seen.insert(name.to_string()) {
             return Err(format!("页面名重复：{name}"));
         }
-        let snapshot = object
+        let mut snapshot = object
             .get("snapshot")
+            .cloned()
             .ok_or_else(|| format!("{name}: 缺 snapshot"))?;
         if !snapshot.is_object() {
             return Err(format!("{name}: snapshot 必须是对象"));
         }
         if snapshot.to_string().len() > MAX_PAGE_BYTES {
             return Err(format!("{name}: snapshot 超过 {MAX_PAGE_BYTES} B"));
+        }
+        // surfaceId 是 snapshot 的身份。页面改过名但旧快照还带旧 surfaceId 时，
+        // 以页面名为准修正：否则编辑器打开会判定两者不一致，把整页丢掉。
+        if let Some(object) = snapshot.as_object_mut() {
+            object.insert("surfaceId".to_string(), json!(name));
         }
         let title = object.get("title").and_then(Value::as_str).unwrap_or(name);
         if title.chars().count() > MAX_NAME_CHARS {
@@ -742,6 +748,25 @@ mod tests {
             "title": text,
             "snapshot": { "surfaceId": name, "dataModel": { "title": text }, "components": [] }
         })
+    }
+
+    #[test]
+    fn renaming_a_page_rewrites_the_snapshot_surface_id() {
+        let paths = paths();
+        let stale = json!({
+            "name": "about",
+            "title": "关于",
+            "snapshot": { "surfaceId": "home", "dataModel": {}, "components": [] }
+        });
+        save(&paths, "demo", None, &[page("home", "首页"), stale], None, None).expect("save");
+        let loaded = get(&paths, "demo").expect("get");
+        let pages = loaded["pages"].as_array().expect("pages");
+        let about = pages
+            .iter()
+            .find(|page| page["name"] == "about")
+            .expect("renamed page");
+        assert_eq!(about["snapshot"]["surfaceId"], "about");
+        assert_eq!(about["name"], "about");
     }
 
     #[test]

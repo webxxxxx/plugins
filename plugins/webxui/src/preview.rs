@@ -151,6 +151,8 @@ struct Response {
     body: Vec<u8>,
     /// Sent as `Cache-Control`; content-hashed files may be cached forever.
     cache: &'static str,
+    /// `Content-Disposition`；导出 zip 用 attachment，编辑器里点一下就下载。
+    disposition: Option<String>,
 }
 
 fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response {
@@ -159,6 +161,7 @@ fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response 
         content_type,
         body,
         cache: "no-store",
+        disposition: None,
     }
 }
 
@@ -425,6 +428,13 @@ fn serve_file(root: &Path, relative: &str) -> Response {
         Ok(body) => {
             let mut response = response(200, mime_for(&path), body);
             response.cache = cache_policy(relative);
+            if path.extension().and_then(|ext| ext.to_str()) == Some("zip") {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("export.zip");
+                response.disposition = Some(format!("attachment; filename=\"{name}\""));
+            }
             response
         }
         Err(_) => not_found("not found"),
@@ -484,13 +494,19 @@ fn write_response(
         500 => "Internal Server Error",
         _ => "OK",
     };
+    let disposition = response
+        .disposition
+        .as_ref()
+        .map(|value| format!("Content-Disposition: {value}\r\n"))
+        .unwrap_or_default();
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n{}Connection: close\r\n\r\n",
         response.status,
         reason,
         response.content_type,
         response.body.len(),
-        response.cache
+        response.cache,
+        disposition
     );
     stream.write_all(head.as_bytes())?;
     if !head_only {

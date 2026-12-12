@@ -689,9 +689,15 @@ impl Worker {
             return Ok(());
         }
         let started = Instant::now();
-        self.context.with(|ctx| {
+        self.context.with(|ctx| -> Result<(), String> {
             ctx.eval::<(), _>(EXPORT_PLAN_JS)
-                .map_err(|error| format!("load export plan bundle: {}", describe(&ctx, error)))
+                .map_err(|error| format!("load export plan bundle: {}", describe(&ctx, error)))?;
+            // 导出计划同样要认导入组件，否则报「catalog 里没有组件 X」。
+            ctx.eval::<(), _>("WXExport.registerComponents(__wx_components)")
+                .map_err(|error| {
+                    format!("register imported components for export: {}", describe(&ctx, error))
+                })?;
+            Ok(())
         })?;
         self.export = true;
         trace("export", started);
@@ -918,9 +924,33 @@ fn export_in(
         .eval("WXExport.planForSnapshot(__wx_snapshot)")
         .map_err(|error| format!("导出计划失败: {}", describe(ctx, error)))?;
     // aot-bundle 读的是「岛提示数组」，而 planForSnapshot 返回的是对象。
-    let hints = serde_json::from_str::<serde_json::Value>(&plan)
-        .ok()
-        .and_then(|value| value.get("islands").cloned())
+    // 岛 id 必须和 assemblePage 的清单键一致（都带页面名）：SSR 占位上的
+    // data-id 与 #wx-islands 对不上时 loader 会静默跳过，页面就永远没有交互。
+    let plan_value: serde_json::Value =
+        serde_json::from_str(&plan).map_err(|error| format!("解析导出计划: {error}"))?;
+    let hints = plan_value
+        .get("islands")
+        .and_then(serde_json::Value::as_array)
+        .map(|islands| {
+            serde_json::Value::Array(
+                islands
+                    .iter()
+                    .map(|island| {
+                        let mut island = island.clone();
+                        if let Some(id) = island.get("id").and_then(serde_json::Value::as_str) {
+                            let namespaced = format!("{name}:{id}");
+                            if let Some(object) = island.as_object_mut() {
+                                object.insert(
+                                    "id".to_string(),
+                                    serde_json::Value::String(namespaced),
+                                );
+                            }
+                        }
+                        island
+                    })
+                    .collect(),
+            )
+        })
         .unwrap_or_else(|| serde_json::json!([]))
         .to_string();
     ctx.globals()
@@ -946,6 +976,8 @@ fn export_in(
             "helpers": "assets/wx-helpers.js",
             "boot": "assets/wx-boot.js",
         },
+        // 岛 chunk 里的 r("wx/<Name>") 需要每个组件的客户端模块。
+        "components": components,
     })
     .to_string();
     ctx.globals()
@@ -1441,9 +1473,9 @@ mod tests {
         assert_eq!(second.css_missing, 0);
     }
 
-    #[test]
-    fn imported_component_renders_in_ssr_and_compiles_for_the_browser() {
-        let dir = std::env::temp_dir().join(format!("webxui-imported-{}", std::process::id()));
+    /// 装一个导入组件包；返回它的数据目录，供渲染/导出测试复用。
+    fn install_status_pill(tag: &str) -> components::Paths {
+        let dir = std::env::temp_dir().join(format!("webxui-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let entry = r#"<script>
   let { label = "ok" } = $props();
@@ -1477,8 +1509,88 @@ mod tests {
             .into_iter()
             .collect(),
         };
-        let paths = dev_paths(dir.clone());
+        let paths = dev_paths(dir);
         components::install(&paths, &package).expect("install");
+        paths
+    }
+
+    #[test]
+    fn exported_site_wires_islands_to_component_modules() {
+        let engine = test_engine();
+        let contact = page("contact-form").expect("contact-form");
+        let files: HashMap<String, String> = engine
+            .export_page(contact.snapshot, "contact-form", "/", None)
+            .expect("export")
+            .into_iter()
+            .collect();
+        let html = files.get("index.html").expect("index.html");
+        // 岛的 data-id 必须和 #wx-islands 的键一致，否则 loader 静默跳过、页面永远没交互。
+        assert!(
+            html.contains("data-id=\"contact-form:i1\""),
+            "island placeholder ids are not namespaced"
+        );
+        assert!(
+            html.contains("\"contact-form:i1\":{\"chunk\""),
+            "manifest keys must match the placeholder data-id"
+        );
+        let anchor = files
+            .iter()
+            .find(|(path, _)| path.contains("-anchor"))
+            .map(|(_, content)| content)
+            .expect("anchor chunk");
+        // 岛的 r("wx/TextField") 必须有注册者，否则运行时抛「模块未注册」。
+        assert!(
+            anchor.contains("__wx.define(\"wx/TextField\""),
+            "component modules are missing from the anchor chunk"
+        );
+    }
+
+    #[test]
+    fn export_plan_accepts_imported_components() {
+        let paths = install_status_pill("export-imported");
+        let engine = Engine::spawn(paths).expect("engine thread");
+        let snapshot = serde_json::json!({
+            "surfaceId": "imported-page",
+            "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+            "dataModel": { "label": "已导入" },
+            "components": [
+                { "id": "root", "component": "Column", "children": ["pill", "field"] },
+                { "id": "pill", "component": "StatusPill", "label": { "path": "/label" } },
+                { "id": "field", "component": "TextField", "label": "名字", "value": { "path": "/label" } }
+            ]
+        })
+        .to_string();
+        let files: HashMap<String, String> = engine
+            .export_page(&snapshot, "imported-page", "/", Some("导入组件"))
+            .expect("export with an imported component")
+            .into_iter()
+            .collect();
+        assert!(files.contains_key("index.html"));
+        let anchor = files
+            .iter()
+            .find(|(path, _)| path.contains("-anchor"))
+            .map(|(_, content)| content)
+            .expect("anchor chunk");
+        // 导入组件的客户端模块也要进 chunk，否则 r("wx/StatusPill") 直接抛。
+        assert!(
+            anchor.contains("__wx.define(\"wx/StatusPill\""),
+            "imported component module is missing from the anchor chunk"
+        );
+        // 写盘：浏览器验收用（hydrate 成功才说明导出站点真有交互）。
+        let out = std::env::temp_dir().join("webxui-export-imported-out");
+        let _ = fs::remove_dir_all(&out);
+        for (path, content) in &files {
+            let target = out.join(path);
+            if let Some(parent) = target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(target, content);
+        }
+    }
+
+    #[test]
+    fn imported_component_renders_in_ssr_and_compiles_for_the_browser() {
+        let paths = install_status_pill("imported");
 
         let engine = Engine::spawn(paths).expect("engine thread");
         let snapshot = serde_json::json!({
@@ -1504,8 +1616,6 @@ mod tests {
         assert!(module.adapter.contains("__IMPL__"));
         assert!(module.adapter.contains("webxui-runtime.js"));
         assert!(module.css.contains("wx-imported-pill"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

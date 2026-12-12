@@ -601,7 +601,9 @@ async function renamePage(file, pageName) {
       const snapshot =
         name !== target.name ? renamePageEmbeds(page.snapshot, target.name, name) : page.snapshot;
       if (page.name !== target.name) return { ...page, snapshot };
-      return { ...page, name, title, snapshot };
+      // surfaceId 是 snapshot 的身份，和页面名必须一致；不同步的话编辑器下次
+      // 打开会以「页面与 snapshot 的 surfaceId 不一致」把整页丢掉（画布空白）。
+      return { ...page, name, title, snapshot: { ...snapshot, surfaceId: name } };
     });
     await invoke("save_file", {
       id: file.id,
