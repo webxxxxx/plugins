@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-11T17:27:32Z",
+  "generated_at": "2026-12-12T07:10:20Z",
   "releases": [
+    {
+      "version": "0.2.0",
+      "released": "2026-12-12T07:09:42Z",
+      "notes": "- feat(console): 插件全屏时显示半透明悬浮操作框\n- merge: 插件全屏悬浮操作框"
+    },
     {
       "version": "0.1.99",
       "released": "2026-12-11T17:26:06Z",
@@ -97,11 +102,6 @@
       "version": "0.1.72",
       "released": "2026-12-01T16:14:24Z",
       "notes": "- fix(console): 详情单实例、等目录有界、商店调用带超时并先拉起商店 (#447)"
-    },
-    {
-      "version": "0.1.71",
-      "released": "2026-12-01T15:51:36Z",
-      "notes": "- feat(console): 可安装行的图标与名称也打开详情 (#447)"
     }
   ]
 }
