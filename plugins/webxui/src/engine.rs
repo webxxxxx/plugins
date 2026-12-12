@@ -29,6 +29,8 @@ use crate::components;
 pub const COMPILER_JS: &str = include_str!("../assets/svelte-compiler.js");
 /// WebxUI's real `compileSurface` + `webxuiCatalog` bundled as an IIFE.
 const AOT_BUNDLE_JS: &str = include_str!("../assets/aot-bundle.js");
+/// 导出管线（plan + 组装）的 IIFE，由 webxui 的 scripts/build-export-plan.mjs 产出。
+const EXPORT_PLAN_JS: &str = include_str!("../assets/export-plan.js");
 /// Self-contained Svelte 5 server runtime (`svelte/internal/server` + `svelte/server`).
 const SERVER_RUNTIME_JS: &str = include_str!("../assets/svelte-server.js");
 /// The components' TypeScript helper modules, already transformed to ESM.
@@ -366,6 +368,8 @@ impl Worker {
                 .map_err(|error| format!("load Svelte compiler: {}", describe(&ctx, error)))?;
             ctx.eval::<(), _>(AOT_BUNDLE_JS)
                 .map_err(|error| format!("load AOT bundle: {}", describe(&ctx, error)))?;
+            ctx.eval::<(), _>(EXPORT_PLAN_JS)
+                .map_err(|error| format!("load export plan bundle: {}", describe(&ctx, error)))?;
             ctx.globals()
                 .set("__wx_components", imported_manifest)
                 .map_err(|error| format!("set imported catalog: {}", describe(&ctx, error)))?;
