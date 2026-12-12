@@ -588,6 +588,115 @@ pub fn emit(method: &str, params: Value) {
     write_json(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
 }
 
+/// Run one capability in the host's one-shot hook contract.
+///
+/// The host runs `<exec> <capability>` with the caller's arguments as one JSON
+/// object on stdin; stdout is the result text and a non-zero exit is a failed
+/// call. This is the entry point a dual-mode plugin uses when `main` sees a
+/// capability name as its first argument instead of starting [`serve`].
+///
+/// A [`ToolOutcome::Blob`] is refused here: the hook contract carries text, and
+/// silently printing a `$blobPath` would hand the caller a path the host never
+/// materializes. A capability that returns blobs stays on the service carrier.
+pub fn oneshot<P: Plugin>(mut plugin: P, capability: &str) -> Result<(), String> {
+    if !P::CAPABILITIES.contains(&capability) {
+        return Err(format!(
+            "unknown capability {capability}; expected one of: {}",
+            P::CAPABILITIES.join(", ")
+        ));
+    }
+    let mut input = String::new();
+    io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|error| format!("cannot read arguments: {error}"))?;
+    let arguments = if input.trim().is_empty() {
+        Value::Object(Default::default())
+    } else {
+        serde_json::from_str(&input).map_err(|error| format!("arguments are not JSON: {error}"))?
+    };
+    match plugin.call(capability, &arguments) {
+        ToolOutcome::Text(text) => {
+            println!("{text}");
+            Ok(())
+        }
+        ToolOutcome::Error(text) => Err(text),
+        ToolOutcome::Blob { path, .. } => Err(format!(
+            "blob results are not available in one-shot mode: {}",
+            path.display()
+        )),
+    }
+}
+
+/// The default `batch` implementation: run `calls` in order on one plugin
+/// instance, so a one-shot call starts one process (and one underlying session)
+/// for the whole batch instead of one per item.
+///
+/// Input: `{ "calls": [{ "capability": "...", "arguments": {...} }],
+/// "continueOnError": true }`. Output is JSON text:
+/// `{ "results": [{ "ok": true, "capability": "...", "text": "..." }] }`; a
+/// failed item is `{ "ok": false, "error": "..." }` and does not fail the batch
+/// unless `continueOnError` is `false`. `batch` may not call itself.
+pub fn batch<P: Plugin>(plugin: &mut P, arguments: &Value) -> ToolOutcome {
+    let Some(calls) = arguments.get("calls").and_then(Value::as_array) else {
+        return ToolOutcome::error("batch needs a calls array");
+    };
+    if calls.len() > 256 {
+        return ToolOutcome::error("batch accepts at most 256 calls");
+    }
+    let continue_on_error = arguments
+        .get("continueOnError")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let mut results = Vec::with_capacity(calls.len());
+    for item in calls {
+        let Some(capability) = item.get("capability").and_then(Value::as_str) else {
+            results.push(json!({"ok": false, "error": "calls[] needs a capability"}));
+            if !continue_on_error {
+                break;
+            }
+            continue;
+        };
+        if capability == "batch" {
+            results.push(json!({
+                "ok": false,
+                "capability": capability,
+                "error": "batch cannot call itself"
+            }));
+            if !continue_on_error {
+                break;
+            }
+            continue;
+        }
+        let item_arguments = item
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Default::default()));
+        let mut result = json!({ "capability": capability });
+        let ok = match plugin.call(capability, &item_arguments) {
+            ToolOutcome::Text(text) => {
+                result["ok"] = json!(true);
+                result["text"] = json!(text);
+                true
+            }
+            ToolOutcome::Error(error) => {
+                result["ok"] = json!(false);
+                result["error"] = json!(error);
+                false
+            }
+            ToolOutcome::Blob { .. } => {
+                result["ok"] = json!(false);
+                result["error"] = json!("blob results are not available in a batch");
+                false
+            }
+        };
+        results.push(result);
+        if !ok && !continue_on_error {
+            break;
+        }
+    }
+    ToolOutcome::Text(json!({ "results": results }).to_string())
+}
+
 /// Read the `capabilities[].name` list out of a manifest, for the drift test the
 /// template ships: the declared set must equal [`Plugin::CAPABILITIES`].
 pub fn declared_capabilities(path: impl AsRef<Path>) -> Result<Vec<String>, String> {
@@ -798,5 +907,72 @@ mod tests {
         }
         got.sort_unstable();
         assert_eq!(got, vec![1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    struct Demo;
+
+    impl Plugin for Demo {
+        const CAPABILITIES: &'static [&'static str] = &["echo", "bad"];
+
+        fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+            match name {
+                "echo" => ToolOutcome::Text(arguments.to_string()),
+                "bad" => ToolOutcome::Error("nope".to_string()),
+                _ => ToolOutcome::error(format!("unknown capability {name}")),
+            }
+        }
+    }
+
+    fn parse(outcome: ToolOutcome) -> Value {
+        let ToolOutcome::Text(text) = outcome else {
+            panic!("a batch answers with JSON text");
+        };
+        serde_json::from_str(&text).expect("batch json")
+    }
+
+    #[test]
+    fn a_batch_runs_items_in_order_and_keeps_going() {
+        let value = parse(batch(
+            &mut Demo,
+            &json!({"calls": [
+                {"capability": "echo", "arguments": {"a": 1}},
+                {"capability": "bad"},
+                {"capability": "echo", "arguments": {"b": 2}}
+            ]}),
+        ));
+        assert_eq!(value["results"][0]["ok"], true);
+        assert_eq!(value["results"][1]["ok"], false);
+        assert_eq!(value["results"][1]["error"], "nope");
+        assert_eq!(value["results"][2]["ok"], true);
+    }
+
+    #[test]
+    fn a_batch_stops_when_continue_on_error_is_false() {
+        let value = parse(batch(
+            &mut Demo,
+            &json!({
+                "calls": [{"capability": "bad"}, {"capability": "echo"}],
+                "continueOnError": false
+            }),
+        ));
+        assert_eq!(value["results"].as_array().expect("results").len(), 1);
+    }
+
+    #[test]
+    fn a_batch_refuses_to_call_itself() {
+        let value = parse(batch(
+            &mut Demo,
+            &json!({"calls": [{"capability": "batch"}]}),
+        ));
+        assert_eq!(value["results"][0]["ok"], false);
+        assert!(value["results"][0]["error"]
+            .as_str()
+            .expect("error")
+            .contains("cannot call itself"));
     }
 }

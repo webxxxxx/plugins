@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "photocraft",
   "name": "PhotoCraft",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "desc": "PhotoCraft 无头 MCP 桥 + 内置 WebASM 版：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
   "category": "tools",
   "author": {
@@ -14,6 +14,10 @@
   "license": "Apache-2.0",
   "minSvcd": "0.1.92",
   "protocol": 1,
+  "modes": [
+    "service",
+    "tool"
+  ],
   "exec": {
     "path": "payload/bin/photocraft",
     "ready": "notify"
@@ -62,6 +66,13 @@
         "required": [
           "tools"
         ]
+      },
+      "hook": {
+        "path": "payload/bin/photocraft",
+        "args": [
+          "tools"
+        ],
+        "timeout": 60
       }
     },
     {
@@ -90,6 +101,13 @@
           "tool"
         ],
         "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/photocraft",
+        "args": [
+          "call"
+        ],
+        "timeout": 300
       }
     },
     {
@@ -116,6 +134,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/photocraft",
+        "args": [
+          "command_list"
+        ],
+        "timeout": 60
       }
     },
     {
@@ -142,6 +167,13 @@
           "id"
         ],
         "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/photocraft",
+        "args": [
+          "command_run"
+        ],
+        "timeout": 300
       }
     },
     {
@@ -182,6 +214,13 @@
           "steps"
         ],
         "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/photocraft",
+        "args": [
+          "command_batch"
+        ],
+        "timeout": 300
       }
     },
     {
@@ -530,6 +569,47 @@
           }
         },
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "batch",
+      "desc": "按顺序执行多个能力，共用一个 PhotoCraft MCP 会话（一次进程启动）；calls 最多 256 项，返回逐项结果",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calls": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "properties": {
+                "capability": {
+                  "type": "string"
+                },
+                "arguments": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "capability"
+              ]
+            }
+          },
+          "continueOnError": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "calls"
+        ]
+      },
+      "hook": {
+        "path": "payload/bin/photocraft",
+        "args": [
+          "batch"
+        ],
+        "timeout": 300
       }
     }
   ],

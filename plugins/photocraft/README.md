@@ -185,6 +185,30 @@ GitHub Actions 入口是 `photocraft prebuild mirror`（workflow_dispatch，默�
 默认只传构建需要的五件（Windows x64、Linux x86_64/aarch64、macOS CLI、web）；
 `all=true` 时上传该 release 的全部资产（含安装器和 symbols，体积大、耗时久）。
 
+## 一次性调用与 batch
+
+包清单声明 `modes: ["service", "tool"]`：它仍是可以启停的服务，但下面这些能力额外声明了
+`hook`，可以由一次短命进程（一次 `photocraft-cli mcp` 会话）作答：
+
+| 能力 | 一次性调用 |
+|---|---|
+| `tools` / `call` / `command_list` / `command_run` / `command_batch` | 支持 |
+| `batch` | 支持（推荐：一次进程跑多个能力） |
+| `doc_*` / `session_list` / `jobs_*` / `render_preview` | 只走服务：它们依赖常驻会话或返回 `$blob` |
+
+调用规则：
+
+- **普通名字**（`photocraft.call`）：服务停着时走一次性 hook，跑着时走服务通道。停着的包也会
+  在 `tools/list` 里列出这些有 hook 的能力。
+- **严格一次性**（`photocraft.tool.call`）：服务不处于 `Stopped` 时拒绝执行，不会起第二个进程
+  与运行中的服务抢数据。它不进 `tools/list`。
+- **批量**：`photocraft.batch` 接受 `{"calls": [{"capability": "...", "arguments": {...}}]}`，
+  最多 256 项；`continueOnError` 默认 `true`。所有项共用一个 PhotoCraft 会话，返回逐项
+  `{ok, text|error}`。服务停着时 `photocraft.tool.batch` 是严格一次性版本。
+
+工具型模式不需要启服务；控制台把这种包显示为「已启用 / 已禁用」，`svc.enable` / `svc.disable`
+就是它的开关。
+
 ## 说明与限制
 
 - **只做无头模式**。`ui_inspect` / `ui_screenshot` / `ui_pointer` 这些桥接模式工具不在能力表里；

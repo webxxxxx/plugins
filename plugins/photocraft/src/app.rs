@@ -34,7 +34,10 @@ impl Photocraft {
         }
     }
 
-    fn dispatch(&self, name: &str, arguments: &Value) -> Result<ToolOutcome, Error> {
+    fn dispatch(&mut self, name: &str, arguments: &Value) -> Result<ToolOutcome, Error> {
+        if name == "batch" {
+            return Ok(svcd_plugin::batch(self, arguments));
+        }
         if name == "tools" {
             checked(object(arguments)?, &[], &[])?;
             let tools = self.with_session(true, |session| session.list_tools(self.timeout()?))?;

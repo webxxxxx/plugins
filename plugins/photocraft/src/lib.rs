@@ -35,6 +35,7 @@ pub const CAPABILITIES: &[&str] = &[
     "agent_folders",
     "jobs_list",
     "jobs_cancel",
+    "batch",
 ];
 
 #[cfg(test)]

@@ -2,6 +2,9 @@
 //!
 //! - `photocraft --check-config` validates `SVCD_CONFIG` and the PhotoCraft
 //!   version, without starting the MCP server.
+//! - `photocraft <capability>` is the host's one-shot hook: arguments on stdin,
+//!   result on stdout, one CLI session for the call, then exit. This is the
+//!   `modes: ["service", "tool"]` half of the package.
 //! - otherwise the process serves the svcd protocol on stdin/stdout and starts
 //!   `photocraft-cli mcp --headless` on the first capability call.
 
@@ -25,6 +28,22 @@ fn main() -> ExitCode {
         .config_path()
         .map(PathBuf::from)
         .or_else(config::config_path);
+    if let Some(capability) = args.first() {
+        if photocraft::CAPABILITIES.contains(&capability.as_str()) {
+            let plugin = Photocraft::new(temp_dir, config_path);
+            return match svcd_plugin::oneshot(plugin, capability) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    // The host includes a hook's stdout in the failure detail;
+                    // stderr goes to `<id>-hooks.log` for the full context.
+                    let line = format!("photocraft.{capability}: {error}");
+                    println!("{line}");
+                    eprintln!("photocraft: {line}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    }
     serve(context, Photocraft::new(temp_dir, config_path));
     ExitCode::SUCCESS
 }
