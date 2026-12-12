@@ -485,13 +485,8 @@ impl Webui {
         let title = arguments.get("title").and_then(Value::as_str);
         let files = self.engine.export_page(snapshot, title)?;
 
-        let id = format!(
-            "e{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_nanos())
-                .unwrap_or_default()
-        );
+        // 下载 URL 里的 id 必须不可枚举：混入快照、时间、进程 id 与栈/堆地址。
+        let id = export_token(snapshot);
         let dir = self.paths.data.join("exports").join(&id);
         std::fs::create_dir_all(&dir).map_err(|error| format!("建导出目录失败: {error}"))?;
 
@@ -525,6 +520,8 @@ impl Webui {
         // 下载 URL 是 /export/<id>.zip，所以 ZIP 落在 exports/<id>.zip。
         std::fs::write(self.paths.data.join("exports").join(format!("{id}.zip")), &zip_bytes)
             .map_err(|error| format!("写 ZIP 失败: {error}"))?;
+
+        let _ = prune_exports(&self.paths.data.join("exports"), 20);
 
         Ok(serde_json::json!({
             "id": id,
@@ -676,6 +673,50 @@ fn main() -> Exit {
             preview,
         },
     )
+}
+
+/// 只保留最近 `keep` 份导出（目录 + zip 同名成对删除）；失败不影响本次导出。
+fn prune_exports(root: &std::path::Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut items: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect();
+    if items.len() <= keep {
+        return;
+    }
+    items.sort_by(|left, right| right.0.cmp(&left.0));
+    for (_, path) in items.into_iter().skip(keep) {
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// 导出包的下载 token：快照 + 时间 + 进程/堆信息，猜不到也枚举不了。
+fn export_token(snapshot: &str) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = DefaultHasher::new();
+    snapshot.hash(&mut hasher);
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    std::process::id().hash(&mut hasher);
+    let local = 0u8;
+    (&local as *const u8 as usize).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// `webxui --selftest`: render every packaged page and list component sources
