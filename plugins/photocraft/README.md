@@ -143,7 +143,7 @@ doc_new {width: 1920, height: 1080, background: "#ffffff"}
 cd plugins/photocraft
 cargo test                     # 配置、MCP 握手/超时/图片 blob/check-config
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/photocraft-0.1.1-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/photocraft-0.1.2-x86_64-pc-windows-msvc.spk
 ```
 
 `build.sh` 在编完桥之后调用 `scripts/prepare_payload.py`：按 `prebuild.json` 选当前平台的
