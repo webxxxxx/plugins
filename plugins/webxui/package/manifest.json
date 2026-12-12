@@ -218,14 +218,24 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "file": {
+            "type": "string",
+            "description": "文件 id；给了就导出该文件的所有页面"
+          },
           "snapshot": {
+            "type": "string",
+            "description": "单页 snapshot JSON（没有 file 时必填）"
+          },
+          "name": {
+            "type": "string"
+          },
+          "route": {
             "type": "string"
           },
           "title": {
             "type": "string"
           }
         },
-        "required": ["snapshot"],
         "additionalProperties": false
       }
     },

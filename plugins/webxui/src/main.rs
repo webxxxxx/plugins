@@ -480,25 +480,65 @@ impl Webui {
     /// AOT export: the same static document `render` produces, returned as a
     /// file the editor can download. Saved pages can be exported by name.
     fn export_site(&mut self, arguments: &Value) -> Result<Value, String> {
-        let snapshot = arguments
-            .get("snapshot")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "export_site 需要 snapshot".to_string())?;
-        let title = arguments.get("title").and_then(Value::as_str);
+        // 三种入参：file（整份文件的所有页）、snapshot（单页）、两者都没有就报错。
+        let mut targets: Vec<(String, String, String, String)> = Vec::new();
+        if let Some(file_id) = arguments.get("file").and_then(Value::as_str) {
+            let file = crate::files::get(&self.paths, file_id)?;
+            let pages = file.get("pages").and_then(Value::as_array).cloned().unwrap_or_default();
+            for (index, page) in pages.iter().enumerate() {
+                let name = page.get("name").and_then(Value::as_str).unwrap_or("page").to_string();
+                let title = page
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&name)
+                    .to_string();
+                let route = if index == 0 { "/".to_string() } else { format!("/{name}") };
+                if let Some(snapshot) = page.get("snapshot") {
+                    targets.push((name, route, title, snapshot.to_string()));
+                }
+            }
+            if targets.is_empty() {
+                return Err("这个文件没有可导出的页面".to_string());
+            }
+        } else {
+            let snapshot = arguments
+                .get("snapshot")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "export_site 需要 file 或 snapshot".to_string())?;
+            let name = arguments.get("name").and_then(Value::as_str).unwrap_or("page");
+            let route = arguments.get("route").and_then(Value::as_str).unwrap_or("/");
+            let title = arguments.get("title").and_then(Value::as_str).unwrap_or(name);
+            targets.push((name.to_string(), route.to_string(), title.to_string(), snapshot.to_string()));
+        }
+
         let paths = self.paths.clone();
         if self.export_engine.is_none() {
             self.export_engine = Some(
                 Engine::spawn(paths).map_err(|error| format!("导出 worker 启动失败: {error}"))?,
             );
         }
-        let files = self
+        let engine = self
             .export_engine
             .as_ref()
-            .ok_or_else(|| "导出 worker 不可用".to_string())?
-            .export_page(snapshot, title)?;
+            .ok_or_else(|| "导出 worker 不可用".to_string())?;
+        let mut files: Vec<(String, String)> = Vec::new();
+        for (name, route, title, snapshot) in &targets {
+            let page_files = engine.export_page(snapshot, name, route, Some(title))?;
+            for (path, content) in page_files {
+                if let Some(existing) = files.iter_mut().find(|(known, _)| known == &path) {
+                    existing.1 = content;
+                } else {
+                    files.push((path, content));
+                }
+            }
+        }
 
         // 下载 URL 里的 id 必须不可枚举：混入快照、时间、进程 id 与栈/堆地址。
-        let id = export_token(snapshot);
+        let token_source: String = targets
+            .iter()
+            .map(|(name, _, _, snapshot)| format!("{name}|{snapshot}"))
+            .collect();
+        let id = export_token(&token_source);
         let dir = self.paths.data.join("exports").join(&id);
         std::fs::create_dir_all(&dir).map_err(|error| format!("建导出目录失败: {error}"))?;
 
@@ -782,7 +822,7 @@ fn selftest() {
                     output.css_missing,
                     output.components
                 );
-                match engine.export_page(page.snapshot, None) {
+                match engine.export_page(page.snapshot, page.name, "/", None) {
                     Ok(files) => {
                         let mut entries: Vec<(String, Vec<u8>)> = files
                             .iter()
