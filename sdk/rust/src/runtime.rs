@@ -19,6 +19,34 @@ use crate::{
     reply_error, reply_result, CallCancel, Cancel, Context, ParallelPlugin, Plugin, ToolOutcome,
     QUEUE_DEPTH, WORKER_THREADS,
 };
+
+/// Worker threads for one service. `SVCD_PLUGIN_WORKERS` overrides the default;
+/// the service inherits the daemon's environment (only hooks are cleared), so
+/// exporting it before `svcd` starts is enough. Clamped: 1..=64.
+fn worker_threads() -> usize {
+    configured(
+        std::env::var("SVCD_PLUGIN_WORKERS").ok().as_deref(),
+        WORKER_THREADS,
+        1,
+        64,
+    )
+}
+
+/// Queue depth for pending calls. `SVCD_PLUGIN_QUEUE` overrides it, 1..=4096.
+fn queue_depth() -> usize {
+    configured(
+        std::env::var("SVCD_PLUGIN_QUEUE").ok().as_deref(),
+        QUEUE_DEPTH,
+        1,
+        4096,
+    )
+}
+
+fn configured(raw: Option<&str>, default: usize, min: usize, max: usize) -> usize {
+    raw.and_then(|value| value.trim().parse::<usize>().ok())
+        .map(|value| value.clamp(min, max))
+        .unwrap_or(default)
+}
 use std::collections::HashMap;
 
 pub(crate) struct Job {
@@ -99,11 +127,11 @@ pub(crate) struct Pool {
 
 impl Pool {
     pub(crate) fn new<D: Dispatcher>(dispatcher: Arc<D>, id: &str) -> Pool {
-        let (sender, receiver) = mpsc::sync_channel::<Job>(QUEUE_DEPTH);
+        let (sender, receiver) = mpsc::sync_channel::<Job>(queue_depth());
         let receiver = Arc::new(Mutex::new(receiver));
         let pending = Arc::new(AtomicUsize::new(0));
         let inflight = Arc::new(Mutex::new(HashMap::<String, Cancel>::new()));
-        for index in 0..WORKER_THREADS {
+        for index in 0..worker_threads() {
             let dispatcher = Arc::clone(&dispatcher);
             let receiver = Arc::clone(&receiver);
             let pending = Arc::clone(&pending);
@@ -305,4 +333,20 @@ pub(crate) fn dispatch<D: Dispatcher>(
         }
     }
     Action::Continue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bounds_are_clamped_and_garbage_falls_back() {
+        assert_eq!(configured(None, 4, 1, 64), 4);
+        assert_eq!(configured(Some("8"), 4, 1, 64), 8);
+        assert_eq!(configured(Some(" 12 "), 4, 1, 64), 12);
+        assert_eq!(configured(Some("0"), 4, 1, 64), 1);
+        assert_eq!(configured(Some("999"), 4, 1, 64), 64);
+        assert_eq!(configured(Some("many"), 4, 1, 64), 4);
+        assert_eq!(configured(Some(""), 4, 1, 64), 4);
+    }
 }

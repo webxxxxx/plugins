@@ -180,6 +180,8 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
   需要独占会话的（MCP 连接、懒加载模型缓存）留在 `Plugin`，别硬转。
 - 会等待的能力（子进程、轮询）覆盖 `call_cancellable` 并观察 `CallCancel`：宿主在调用
   超时/取消时发 `notifications/cancelled`，不响应就一直占着一个 worker 直到自己跑完。
+- 并发度可用环境变量调：`SVCD_PLUGIN_WORKERS`（1..64，默认 4）、`SVCD_PLUGIN_QUEUE`
+  （1..4096，默认 64）。服务继承 daemon 环境，hook 环境不继承。
 - 用户输入不要 `unwrap()`；缺参返回 `ToolOutcome::error`。
 - `Context::config_json` **只解析 JSON**；TOML/YAML 自己用 crate。
 - 能力名和 manifest 必须一一对应；改一处同步另一处。

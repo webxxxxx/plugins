@@ -1161,6 +1161,14 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 继续用 `Plugin`；也可以把可变状态收进插件自己的 `Mutex`，让锁的粒度由你决定。
 协议 3 也一样：`multiplex::serve` 是串行路径，要实现 `ParallelRawPlugin` 并换用
 `multiplex::serve_parallel`——调用走并行池，raw 帧仍在独立线程上按序处理。
+
+并发参数：`SVCD_PLUGIN_WORKERS`（1..64，默认 4）和 `SVCD_PLUGIN_QUEUE`（1..4096，
+默认 64）。服务进程继承 daemon 的环境（只有 hook 环境是清空的），在启动 `svcd` 前导出
+即可；超界会被夹到边界，非法值回退默认。
+
+每次调用的截止时间由宿主给：`Invocation.timeout` 默认 30s、上限 300s，到点宿主发
+`notifications/cancelled`；插件侧通过 `CallCancel` 感知并提前退出，这就是这一层的
+per-call deadline。
 | `Plugin::status()` | `svc status` 的一行摘要 |
 | `ToolOutcome::text / error` | 文本结果 / 错误结果 |
 | `ToolOutcome::Blob { path, name, mime_type }` | 大结果（`$blobPath`） |
