@@ -205,6 +205,15 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
     if let Some(rest) = path.strip_prefix("/export/") {
         return serve_file(&ctx.paths.data.join("exports"), rest);
     }
+    // 导出网站的静态预览：/aot/<id>/<path>，缺省 index.html。
+    if let Some(rest) = path.strip_prefix("/aot/") {
+        let (id, tail) = rest.split_once('/').unwrap_or((rest, ""));
+        if id.is_empty() || id.contains("..") {
+            return not_found("invalid export");
+        }
+        let file = if tail.is_empty() { "index.html" } else { tail };
+        return serve_file(&ctx.paths.data.join("exports").join(id), file);
+    }
     if path.starts_with("/p/") {
         // 页面嵌自己：iframe 里再加载同一个 /p/<name> 会无限套娃。用上一跳的
         // Referer 认出直接自嵌，给一个能看懂的占位页而不是继续递归。
