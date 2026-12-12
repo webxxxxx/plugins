@@ -1,0 +1,111 @@
+{
+  "ir": "flow/2.0",
+  "id": "photocraft-text",
+  "version": "1.0.0",
+  "meta": {
+    "title": "PhotoCraft 图片加文字",
+    "desc": "打开读根里的图片，用 PhotoCraft 的 type.create 加一层文字，再导出到写根。输入 image（读根内路径）、text（要加的文字）与 output（写根内路径）；x/y/size/color 可选。",
+    "tags": ["photocraft", "image", "text"]
+  },
+  "contract": {
+    "input": {
+      "type": "object",
+      "required": ["image", "text", "output"],
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "读根内的图片路径，例如 sample.png"
+        },
+        "text": {
+          "type": "string",
+          "description": "要添加到图片上的文字"
+        },
+        "output": {
+          "type": "string",
+          "description": "写根内的输出路径，例如 text-out.png"
+        },
+        "x": {
+          "type": "number",
+          "description": "文字基线锚点 x，默认 100"
+        },
+        "y": {
+          "type": "number",
+          "description": "文字基线锚点 y，默认 200"
+        },
+        "size": {
+          "type": "number",
+          "description": "字号（pt），默认 72"
+        },
+        "color": {
+          "type": "string",
+          "description": "文字颜色，默认 #ff0000"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "image": {"type": "string"},
+        "text": {"type": "string"},
+        "output": {"type": "string"}
+      }
+    }
+  },
+  "interface": {
+    "capability": {
+      "name": "run",
+      "entry": "open",
+      "output": "done"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "open",
+        "kind": "task",
+        "uses": "photocraft.doc_open@0",
+        "in": {
+          "path": {"$from": "/input/image"}
+        }
+      },
+      {
+        "id": "write",
+        "kind": "task",
+        "uses": "photocraft.command_run@0",
+        "in": {
+          "id": "type.create",
+          "params": {
+            "x": {"$default": [{"$from": "/input/x"}, 100]},
+            "y": {"$default": [{"$from": "/input/y"}, 200]},
+            "text": {"$from": "/input/text"},
+            "size": {"$default": [{"$from": "/input/size"}, 72]},
+            "color": {"$default": [{"$from": "/input/color"}, "#ff0000"]}
+          }
+        }
+      },
+      {
+        "id": "export",
+        "kind": "task",
+        "uses": "photocraft.doc_export@0",
+        "in": {
+          "path": {"$from": "/input/output"},
+          "format": "png"
+        }
+      },
+      {
+        "id": "done",
+        "kind": "value",
+        "out": {
+          "image": {"$from": "/input/image"},
+          "text": {"$from": "/input/text"},
+          "output": {"$from": "/input/output"}
+        }
+      }
+    ],
+    "edges": [
+      {"from": "open", "to": "write"},
+      {"from": "write", "to": "export"},
+      {"from": "export", "to": "done"}
+    ]
+  }
+}

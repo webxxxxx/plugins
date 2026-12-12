@@ -221,19 +221,32 @@ pub fn plugin_data_dir(plugin_dir: Option<&Path>) -> PathBuf {
 }
 
 /// Where the active config lives. Mirrors the other packages: `SVCD_CONFIG`
-/// points at the candidate during `--check-config`; otherwise the install
-/// root's `config`.
+/// points at the candidate during `--check-config`; otherwise the package
+/// directory's `config`. The host sets `SVCD_PLUGIN_DIR` to that package
+/// directory; the exe-derived fallback goes one level above the version
+/// directory because the installed binary lives in `payload/bin`, not next to
+/// the file the installer writes.
 pub fn config_path() -> Option<PathBuf> {
-    if let Some(path) = env_path("SVCD_CONFIG") {
+    let package = install_root().and_then(|version| version.parent().map(Path::to_path_buf));
+    config_path_from(
+        env_path("SVCD_CONFIG"),
+        env_path("SVCD_PLUGIN_DIR"),
+        package,
+    )
+}
+
+fn config_path_from(
+    explicit: Option<PathBuf>,
+    plugin_dir: Option<PathBuf>,
+    package_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(path) = explicit {
         return Some(path);
     }
-    if let Some(root) = install_root() {
-        return Some(root.join("config"));
-    }
-    if let Some(dir) = env_path("SVCD_PLUGIN_DIR") {
+    if let Some(dir) = plugin_dir {
         return Some(dir.join("config"));
     }
-    None
+    package_dir.map(|dir| dir.join("config"))
 }
 
 fn install_root() -> Option<PathBuf> {
@@ -756,5 +769,27 @@ mod tests {
         std::fs::remove_file(bin.join(name)).expect("remove");
         assert_eq!(bundled_cli_at(&root), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn config_path_uses_the_package_dir_the_host_provides() {
+        let package = PathBuf::from("/srv/svcd/plugins/photocraft");
+        assert_eq!(
+            config_path_from(None, Some(package.clone()), Some(package.clone())),
+            Some(package.join("config"))
+        );
+        assert_eq!(
+            config_path_from(
+                Some(PathBuf::from("/tmp/candidate")),
+                Some(package.clone()),
+                Some(package.clone()),
+            ),
+            Some(PathBuf::from("/tmp/candidate"))
+        );
+        let version = Path::new("/srv/svcd/plugins/photocraft/0.1.3");
+        assert_eq!(
+            config_path_from(None, None, version.parent().map(Path::to_path_buf)),
+            Some(package.join("config"))
+        );
     }
 }

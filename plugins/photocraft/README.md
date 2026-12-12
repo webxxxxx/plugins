@@ -209,6 +209,42 @@ GitHub Actions 入口是 `photocraft prebuild mirror`（workflow_dispatch，默�
 工具型模式不需要启服务；控制台把这种包显示为「已启用 / 已禁用」，`svc.enable` / `svc.disable`
 就是它的开关。
 
+## flow 示例
+
+服务模式和工具模式各有一份：前者要求 `photocraft` 正在运行，后者要求它已停止。
+
+`examples/photocraft-text.flow.json` 是一份可直接 `flow upsert` 的 `flow/2.0` 定义：打开读根里的
+图片，用 `command_run` 执行 `type.create` 加一层文字，再 `doc_export` 到写根。输入 `image`
+（读根内相对路径）、`text` 和 `output`（写根内相对路径）；可选 `x`、`y`、`size`、`color`。
+bindings 必须逐条给，不猜默认 provider：
+
+```sh
+flow upsert examples/photocraft-text.flow.json
+flow run photocraft-text \
+  --binding photocraft.doc_open@0=photocraft \
+  --binding photocraft.command_run@0=photocraft \
+  --binding photocraft.doc_export@0=photocraft \
+  --input '{"image":"sample.png","text":"Hello PhotoCraft","output":"text-out.png"}'
+```
+
+### 工具模式（服务停着）
+
+`doc_*` 没有 hook，不能拆成三个节点分别调用：每个节点都是一个新进程，打开的文档不跨进程
+保留。工具模式用一条 `photocraft.batch@0` 把三步装进同一个一次性进程；服务停着时普通名字
+走 hook：
+
+```sh
+svc stop photocraft
+flow upsert examples/photocraft-tool-text.flow.json
+flow run photocraft-tool-text \
+  --binding photocraft.batch@0=photocraft \
+  --input '{"image":"sample.png","text":"Tool Mode","output":"tool-out.png"}'
+svc start photocraft   # 恢复服务模式；工具模式 flow 只应在停着时跑
+```
+
+`batch` 的逐项结果在 run 输出的 `results` 里；`continueOnError: false` 只停止后续步骤，
+batch 本身仍返回逐项文本，所以节点绿色不代表三步都成功——看 `results[].ok`。
+
 ## 说明与限制
 
 - **只做无头模式**。`ui_inspect` / `ui_screenshot` / `ui_pointer` 这些桥接模式工具不在能力表里；

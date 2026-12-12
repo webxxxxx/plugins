@@ -1,0 +1,115 @@
+{
+  "ir": "flow/2.0",
+  "id": "photocraft-tool-text",
+  "version": "1.0.0",
+  "meta": {
+    "title": "PhotoCraft 工具模式图片加文字",
+    "desc": "只调一次 photocraft.batch@0，在一个一次性 hook 进程里依次执行 doc_open、type.create、doc_export。服务停着时走 tool 模式；服务跑着时普通名字会走服务通道。",
+    "tags": ["photocraft", "tool", "image", "text"]
+  },
+  "contract": {
+    "input": {
+      "type": "object",
+      "required": ["image", "text", "output"],
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "读根内的图片路径，例如 sample.png"
+        },
+        "text": {
+          "type": "string",
+          "description": "要添加到图片上的文字"
+        },
+        "output": {
+          "type": "string",
+          "description": "写根内的输出路径，例如 tool-out.png"
+        },
+        "x": {
+          "type": "number",
+          "description": "文字基线锚点 x，默认 100"
+        },
+        "y": {
+          "type": "number",
+          "description": "文字基线锚点 y，默认 200"
+        },
+        "size": {
+          "type": "number",
+          "description": "字号（pt），默认 72"
+        },
+        "color": {
+          "type": "string",
+          "description": "文字颜色，默认 #ff0000"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "image": {"type": "string"},
+        "text": {"type": "string"},
+        "output": {"type": "string"},
+        "results": {"type": "object"}
+      }
+    }
+  },
+  "interface": {
+    "capability": {
+      "name": "run",
+      "entry": "batch",
+      "output": "done"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "batch",
+        "kind": "task",
+        "uses": "photocraft.batch@0",
+        "in": {
+          "calls": [
+            {
+              "capability": "doc_open",
+              "arguments": {
+                "path": {"$from": "/input/image"}
+              }
+            },
+            {
+              "capability": "command_run",
+              "arguments": {
+                "id": "type.create",
+                "params": {
+                  "x": {"$default": [{"$from": "/input/x"}, 100]},
+                  "y": {"$default": [{"$from": "/input/y"}, 200]},
+                  "text": {"$from": "/input/text"},
+                  "size": {"$default": [{"$from": "/input/size"}, 72]},
+                  "color": {"$default": [{"$from": "/input/color"}, "#ff0000"]}
+                }
+              }
+            },
+            {
+              "capability": "doc_export",
+              "arguments": {
+                "path": {"$from": "/input/output"},
+                "format": "png"
+              }
+            }
+          ],
+          "continueOnError": false
+        }
+      },
+      {
+        "id": "done",
+        "kind": "value",
+        "out": {
+          "image": {"$from": "/input/image"},
+          "text": {"$from": "/input/text"},
+          "output": {"$from": "/input/output"},
+          "results": {"$from": "/nodes/batch/out"}
+        }
+      }
+    ],
+    "edges": [
+      {"from": "batch", "to": "done"}
+    ]
+  }
+}
