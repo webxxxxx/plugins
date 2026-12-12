@@ -63,6 +63,12 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 默认 `127.0.0.1:7788`，端口被占用时退到随机端口；`WEBXUI_PREVIEW_BIND=0.0.0.0:7788`
 可让局域网访问（无鉴权，见「边界」）。
 
+导出走独立 worker 池：QuickJS 是单线程的，`WEBXUI_ENGINE_WORKERS`（1..8，
+默认 2）决定并行 VM 数，多页文件按页分发；热态 4 页导出 1 → 4 个 worker 约
+876 → 347 ms。预览与 `/aot` 静态产物对文本响应回 gzip（运行时 108 KB → 51 KB）。
+开发自检：`--selftest` 导三页；`--export <页面名>` / `--export-file <文件 id>`
+把一页或整份文件写成站点目录。
+
 装载编译栈（Svelte 编译器 + 63 个组件的 SSR 编译）要 2～3 秒。插件启动后在
 后台线程里分层预热：`/api/components` 只读组件目录，根本不建 QuickJS worker；
 SSR 那一层按 80 ms 切片编译，交互请求随时插队。所以第一个预览页是几百毫秒，

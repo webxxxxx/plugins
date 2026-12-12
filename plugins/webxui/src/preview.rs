@@ -131,6 +131,7 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
                 b"method not allowed".to_vec(),
             ),
             false,
+            false,
         );
         return;
     }
@@ -141,8 +142,14 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
         name.eq_ignore_ascii_case("referer")
             .then(|| value.trim().to_string())
     });
+    let gzip_ok = text.lines().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.eq_ignore_ascii_case("accept-encoding")
+                && value.to_ascii_lowercase().contains("gzip")
+        })
+    });
     let response = route(&ctx, &path, query, referer.as_deref());
-    let _ = write_response(&mut stream, response, method == "HEAD");
+    let _ = write_response(&mut stream, response, method == "HEAD", gzip_ok);
 }
 
 struct Response {
@@ -153,6 +160,8 @@ struct Response {
     cache: &'static str,
     /// `Content-Disposition`；导出 zip 用 attachment，编辑器里点一下就下载。
     disposition: Option<String>,
+    /// 已 gzip 时写 `Content-Encoding`。
+    encoding: Option<&'static str>,
 }
 
 fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response {
@@ -162,6 +171,7 @@ fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response 
         body,
         cache: "no-store",
         disposition: None,
+        encoding: None,
     }
 }
 
@@ -482,11 +492,38 @@ fn mime_for(path: &Path) -> &'static str {
     }
 }
 
+fn is_compressible(content_type: &str) -> bool {
+    content_type.starts_with("text/")
+        || content_type.starts_with("application/json")
+        || content_type.starts_with("image/svg")
+}
+
+fn gzip(body: &[u8]) -> std::io::Result<Vec<u8>> {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(body)?;
+    encoder.finish()
+}
+
 fn write_response(
     stream: &mut TcpStream,
-    response: Response,
+    mut response: Response,
     head_only: bool,
+    gzip_ok: bool,
 ) -> std::io::Result<()> {
+    // 文本产物（运行时/组件 chunk/CSS/HTML）一律压：预览和 /aot 静态站点都走这里。
+    if gzip_ok && response.body.len() >= 1024 && is_compressible(response.content_type) {
+        if let Ok(compressed) = gzip(&response.body) {
+            response.body = compressed;
+            response.encoding = Some("gzip");
+        }
+    }
+    let encoding = response
+        .encoding
+        .map(|value| format!("Content-Encoding: {value}\r\nVary: Accept-Encoding\r\n"))
+        .unwrap_or_default();
     let reason = match response.status {
         200 => "OK",
         404 => "Not Found",
@@ -500,13 +537,14 @@ fn write_response(
         .map(|value| format!("Content-Disposition: {value}\r\n"))
         .unwrap_or_default();
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n{}Connection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n{}{}Connection: close\r\n\r\n",
         response.status,
         reason,
         response.content_type,
         response.body.len(),
         response.cache,
-        disposition
+        disposition,
+        encoding
     );
     stream.write_all(head.as_bytes())?;
     if !head_only {

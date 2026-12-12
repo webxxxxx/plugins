@@ -14,7 +14,9 @@
 //! Assets are copied from the WebxUI repository; see `assets/PROVENANCE.md`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -183,49 +185,96 @@ enum Job {
     },
 }
 
-/// Handle to the renderer thread. Cheap to share: `Plugin` needs `Send`, and
-/// the `Sender` is the only cross-thread state.
+/// Handle to the renderer threads. QuickJS is single-threaded, so the pool is
+/// N independent VMs: multi-page exports compile pages in parallel through it.
 #[derive(Clone)]
 pub struct Engine {
-    tx: Sender<Job>,
+    txs: Arc<Vec<Sender<Job>>>,
+    next: Arc<AtomicUsize>,
 }
 
 impl Engine {
     pub fn spawn(paths: components::Paths) -> Result<Self, String> {
-        let (tx, rx) = mpsc::channel();
-        thread::Builder::new()
-            .name("webxui-engine".into())
-            .stack_size(32 * 1024 * 1024)
-            .spawn(move || engine_loop(rx, paths))
-            .map_err(|error| format!("spawn renderer thread: {error}"))?;
-        Ok(Self { tx })
+        Self::spawn_pool(paths, 1)
+    }
+
+    /// `WEBXUI_ENGINE_WORKERS`（1..=8）决定导出并发；默认 2，单核机器退回 1。
+    pub fn worker_count() -> usize {
+        std::env::var("WEBXUI_ENGINE_WORKERS")
+            .ok()
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .map(|count| count.clamp(1, 8))
+            .unwrap_or_else(|| {
+                let cpus = thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+                if cpus >= 2 { 2 } else { 1 }
+            })
+    }
+
+    pub fn spawn_pool(paths: components::Paths, workers: usize) -> Result<Self, String> {
+        let workers = workers.clamp(1, 8);
+        let mut txs = Vec::with_capacity(workers);
+        for index in 0..workers {
+            let (tx, rx) = mpsc::channel();
+            let thread_paths = paths.clone();
+            thread::Builder::new()
+                .name(format!("webxui-engine-{index}"))
+                .stack_size(32 * 1024 * 1024)
+                .spawn(move || engine_loop(rx, thread_paths))
+                .map_err(|error| format!("spawn renderer thread: {error}"))?;
+            txs.push(tx);
+        }
+        Ok(Self {
+            txs: Arc::new(txs),
+            next: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    pub fn workers(&self) -> usize {
+        self.txs.len()
+    }
+
+    /// 轮询派发：多页导出天然分摊到不同 VM。
+    fn send(&self, job: Job) -> Result<(), String> {
+        let index = self.next.fetch_add(1, Ordering::Relaxed) % self.txs.len();
+        self.txs[index]
+            .send(job)
+            .map_err(|_| "渲染线程已退出".to_string())
     }
 
     pub fn render(&self, snapshot: &str, title: Option<&str>) -> Result<RenderOutput, String> {
         let (reply, rx) = mpsc::channel();
-        self.tx
-            .send(Job::Render {
-                snapshot: snapshot.to_string(),
-                title: title.map(str::to_string),
-                reply,
-            })
-            .map_err(|_| "渲染线程已退出".to_string())?;
+        self.send(Job::Render {
+            snapshot: snapshot.to_string(),
+            title: title.map(str::to_string),
+            reply,
+        })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 
     /// 预热：`full=false` 只装编译器（预览页的导入组件要用），`full=true`
     /// 再把 SSR/导出那一层装上。失败只回报，不改变任何状态。
+    #[allow(dead_code)]
     pub fn warm(&self, full: bool) -> Result<(), String> {
+        for index in 0..self.workers() {
+            self.warm_worker(index, full)?;
+        }
+        Ok(())
+    }
+
+    /// 预热单个 worker：后台按 worker 起线程，N 个 VM 才能并行装编译栈。
+    pub fn warm_worker(&self, index: usize, full: bool) -> Result<(), String> {
+        let Some(tx) = self.txs.get(index) else {
+            return Ok(());
+        };
         let (reply, rx) = mpsc::channel();
-        self.tx
-            .send(Job::Warm { full, reply })
+        tx.send(Job::Warm { full, reply })
             .map_err(|_| "渲染线程已退出".to_string())?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 
     pub fn status(&self) -> EngineStatus {
         let (reply, rx) = mpsc::channel();
-        if self.tx.send(Job::Status { reply }).is_err() {
+        if self.send(Job::Status { reply }).is_err() {
             return EngineStatus::default();
         }
         rx.recv().unwrap_or_default()
@@ -234,29 +283,23 @@ impl Engine {
     /// Drop the worker so the next request re-reads component sources from disk.
     pub fn reload(&self) -> Result<(), String> {
         let (reply, rx) = mpsc::channel();
-        self.tx
-            .send(Job::Reload { reply })
-            .map_err(|_| "渲染线程已退出".to_string())?;
+        self.send(Job::Reload { reply })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 
     pub fn list(&self) -> Result<EngineList, String> {
         let (reply, rx) = mpsc::channel();
-        self.tx
-            .send(Job::List { reply })
-            .map_err(|_| "渲染线程已退出".to_string())?;
+        self.send(Job::List { reply })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 
     pub fn module(&self, name: &str, runtime_base: &str) -> Result<ModuleOutput, String> {
         let (reply, rx) = mpsc::channel();
-        self.tx
-            .send(Job::Module {
-                name: name.to_string(),
-                runtime_base: runtime_base.to_string(),
-                reply,
-            })
-            .map_err(|_| "渲染线程已退出".to_string())?;
+        self.send(Job::Module {
+            name: name.to_string(),
+            runtime_base: runtime_base.to_string(),
+            reply,
+        })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 
@@ -269,27 +312,23 @@ impl Engine {
         title: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         let (reply, rx) = mpsc::channel();
-        self.tx
-            .send(Job::Export {
-                snapshot: snapshot.to_string(),
-                name: name.to_string(),
-                route: route.to_string(),
-                title: title.map(str::to_string),
-                reply,
-            })
-            .map_err(|_| "渲染线程已退出".to_string())?;
+        self.send(Job::Export {
+            snapshot: snapshot.to_string(),
+            name: name.to_string(),
+            route: route.to_string(),
+            title: title.map(str::to_string),
+            reply,
+        })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 
     pub fn validate(&self, source: &str, catalog: &serde_json::Value) -> Result<(), String> {
         let (reply, rx) = mpsc::channel();
-        self.tx
-            .send(Job::Validate {
-                source: source.to_string(),
-                catalog: catalog.clone(),
-                reply,
-            })
-            .map_err(|_| "渲染线程已退出".to_string())?;
+        self.send(Job::Validate {
+            source: source.to_string(),
+            catalog: catalog.clone(),
+            reply,
+        })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 }

@@ -537,17 +537,7 @@ impl Webui {
             .export_engine
             .as_ref()
             .ok_or_else(|| "导出 worker 不可用".to_string())?;
-        let mut files: Vec<(String, String)> = Vec::new();
-        for (name, route, title, snapshot) in &targets {
-            let page_files = engine.export_page(snapshot, name, route, Some(title))?;
-            for (path, content) in page_files {
-                if let Some(existing) = files.iter_mut().find(|(known, _)| known == &path) {
-                    existing.1 = content;
-                } else {
-                    files.push((path, content));
-                }
-            }
-        }
+        let files = export_targets(engine, &targets)?;
 
         // 下载 URL 里的 id 必须不可枚举：混入快照、时间、进程 id 与栈/堆地址。
         let token_source: String = targets
@@ -676,6 +666,7 @@ fn status_json(engine: &Engine, preview: Option<&Preview>) -> Value {
     let status = engine.status();
     json!({
         "previewBase": preview.map(|preview| preview.base.clone()),
+        "workers": engine.workers(),
         "engine": if status.server_ready {
             "warm"
         } else if status.ready {
@@ -710,6 +701,16 @@ fn main() -> Exit {
         selftest();
         return;
     }
+    // 开发/验收用：把 data/pages 里的一页导出成站点目录（与 export_site 同一条管线）。
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--export") {
+        export_cli(&args[1..]);
+        return;
+    }
+    if args.first().map(String::as_str) == Some("--export-file") {
+        export_file_cli(&args[1..]);
+        return;
+    }
     let context = Context::from_env();
     let paths = match components::resolve_paths(&context) {
         Ok(paths) => paths,
@@ -723,6 +724,17 @@ fn main() -> Exit {
         Err(error) => {
             log_error!("{error}");
             return;
+        }
+    };
+    // 导出用独立 worker 池：QuickJS 单线程，多页导出靠 N 个 VM 并行。
+    let export_engine = match Engine::spawn_pool(paths.clone(), Engine::worker_count()) {
+        Ok(engine) => {
+            log_info!("export workers: {}", engine.workers());
+            Some(engine)
+        }
+        Err(error) => {
+            log_error!("export worker disabled: {error}");
+            None
         }
     };
     let preview = match preview::start(paths.clone(), engine.clone()) {
@@ -745,12 +757,32 @@ fn main() -> Exit {
     // 全量（错开首屏，避免和浏览器抢 CPU）。
     if std::env::var_os("WEBXUI_NO_WARM").is_none() {
         let warm = engine.clone();
+        let export_warm = export_engine.clone();
         let _ = std::thread::Builder::new()
             .name("webxui-warm".into())
             .spawn(move || {
-                let _ = warm.warm(false);
+                // 每个 VM 一个线程：N 个 worker 的编译栈并行装。
+                let warm_pool = |pool: &Engine, full: bool| {
+                    let mut threads = Vec::new();
+                    for index in 0..pool.workers() {
+                        let worker = pool.clone();
+                        threads.push(std::thread::spawn(move || {
+                            let _ = worker.warm_worker(index, full);
+                        }));
+                    }
+                    for thread in threads {
+                        let _ = thread.join();
+                    }
+                };
+                warm_pool(&warm, false);
+                if let Some(pool) = &export_warm {
+                    warm_pool(pool, false);
+                }
                 std::thread::sleep(std::time::Duration::from_millis(1500));
-                let _ = warm.warm(true);
+                warm_pool(&warm, true);
+                if let Some(pool) = &export_warm {
+                    warm_pool(pool, true);
+                }
             });
     }
     svcd_plugin::serve(
@@ -759,10 +791,218 @@ fn main() -> Exit {
             engine,
             paths,
             preview,
-            export_engine: None,
+            export_engine,
             export_version: None,
         },
     )
+}
+
+/// 把一组页面导出成 (路径, 内容)；顺序与 targets 一致。
+fn export_targets(
+    engine: &Engine,
+    targets: &[(String, String, String, String)],
+) -> Result<Vec<(String, String)>, String> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut merge = |page_files: Vec<(String, String)>| {
+        for (path, content) in page_files {
+            if let Some(existing) = files.iter_mut().find(|(known, _)| known == &path) {
+                existing.1 = content;
+            } else {
+                files.push((path, content));
+            }
+        }
+    };
+    if engine.workers() > 1 && targets.len() > 1 {
+        // 每页一个线程，轮询分到不同 VM；按页面顺序合并，产物仍然确定。
+        let mut per_page: Vec<(usize, Vec<(String, String)>)> = Vec::new();
+        std::thread::scope(|scope| -> Result<(), String> {
+            let mut handles = Vec::new();
+            for (index, (name, route, title, snapshot)) in targets.iter().enumerate() {
+                let engine = engine.clone();
+                handles.push((
+                    index,
+                    scope.spawn(move || engine.export_page(snapshot, name, route, Some(title))),
+                ));
+            }
+            for (index, handle) in handles {
+                let page_files = handle.join().map_err(|_| "导出线程崩溃".to_string())??;
+                per_page.push((index, page_files));
+            }
+            Ok(())
+        })?;
+        per_page.sort_by_key(|(index, _)| *index);
+        for (_, page_files) in per_page {
+            merge(page_files);
+        }
+    } else {
+        for (name, route, title, snapshot) in targets {
+            merge(engine.export_page(snapshot, name, route, Some(title))?);
+        }
+    }
+    Ok(files)
+}
+
+fn export_file_cli(args: &[String]) {
+    let id = args.first().cloned().unwrap_or_default();
+    if id.is_empty() {
+        log_error!("用法：--export-file <文件 id> [输出目录]");
+        return;
+    }
+    let context = Context::from_env();
+    let paths = match components::resolve_paths(&context) {
+        Ok(paths) => paths,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let file = match crate::files::get(&paths, &id) {
+        Ok(file) => file,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let mut targets: Vec<(String, String, String, String)> = Vec::new();
+    let pages = file
+        .get("pages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for (index, page) in pages.iter().enumerate() {
+        let name = page
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("page")
+            .to_string();
+        let title = page
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(&name)
+            .to_string();
+        let route = if index == 0 {
+            "/".to_string()
+        } else {
+            format!("/{name}")
+        };
+        if let Some(snapshot) = page.get("snapshot") {
+            targets.push((name, route, title, snapshot.to_string()));
+        }
+    }
+    if targets.is_empty() {
+        log_error!("这个文件没有可导出的页面");
+        return;
+    }
+    let out = match args.get(1) {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => paths.data.join("exports").join(format!("cli-{id}")),
+    };
+    let engine = match Engine::spawn_pool(paths.clone(), Engine::worker_count()) {
+        Ok(engine) => engine,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let started = std::time::Instant::now();
+    if std::env::var_os("WEBXUI_BENCH_REPEAT").is_some() {
+        if export_targets(&engine, &targets).is_ok() {
+            let warm = std::time::Instant::now();
+            if export_targets(&engine, &targets).is_ok() {
+                log_info!("warm export in {} ms", warm.elapsed().as_millis());
+            }
+        }
+    }
+    match export_targets(&engine, &targets) {
+        Ok(files) => {
+            let runtime = [
+                ("assets/wx-runtime.js", engine::WX_RUNTIME_JS),
+                ("assets/wx-helpers.js", engine::WX_HELPERS_JS),
+                ("assets/wx-boot.js", engine::WX_BOOT_JS),
+            ];
+            let mut total = 0usize;
+            for (path, content) in files
+                .iter()
+                .map(|(path, content)| (path.as_str(), content.as_str()))
+                .chain(runtime.into_iter())
+            {
+                let target = out.join(path);
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&target, content).is_ok() {
+                    total += 1;
+                }
+            }
+            log_info!(
+                "exported {total} files ({workers} workers) in {ms} ms",
+                workers = engine.workers(),
+                ms = started.elapsed().as_millis()
+            );
+        }
+        Err(error) => log_error!("{error}"),
+    }
+}
+
+fn export_cli(args: &[String]) {
+    let name = args.first().cloned().unwrap_or_default();
+    if name.is_empty() {
+        log_error!("用法：--export <页面名> [输出目录]");
+        return;
+    }
+    let context = Context::from_env();
+    let paths = match components::resolve_paths(&context) {
+        Ok(paths) => paths,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let page = match pages::get(&paths, &name) {
+        Ok(page) => page,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let snapshot = page.get("snapshot").map(Value::to_string).unwrap_or_default();
+    let title = page.get("title").and_then(Value::as_str);
+    let out = match args.get(1) {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => paths.data.join("exports").join(format!("cli-{name}")),
+    };
+    let engine = match Engine::spawn(paths.clone()) {
+        Ok(engine) => engine,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    match engine.export_page(&snapshot, &name, "/", title) {
+        Ok(files) => {
+            let runtime = [
+                ("assets/wx-runtime.js", engine::WX_RUNTIME_JS),
+                ("assets/wx-helpers.js", engine::WX_HELPERS_JS),
+                ("assets/wx-boot.js", engine::WX_BOOT_JS),
+            ];
+            let mut total = 0usize;
+            for (path, content) in files
+                .iter()
+                .map(|(path, content)| (path.as_str(), content.as_str()))
+                .chain(runtime.into_iter())
+            {
+                let target = out.join(path);
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&target, content).is_ok() {
+                    total += 1;
+                }
+            }
+            log_info!("exported {total} files to {}", out.display());
+        }
+        Err(error) => log_error!("{error}"),
+    }
 }
 
 /// 只保留最近 `keep` 份导出（目录 + zip 同名成对删除）；失败不影响本次导出。
