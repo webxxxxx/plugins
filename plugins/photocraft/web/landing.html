@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PhotoCraft</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #11151c;
+      --panel: #181e28;
+      --line: #2a3444;
+      --text: #e8edf5;
+      --muted: #98a6bd;
+      --accent: #4c8dff;
+      --accent-strong: #6aa1ff;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      background: radial-gradient(circle at 20% 0%, #1b2433 0, var(--bg) 55%);
+      color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(17, 21, 28, .88);
+      backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .mark {
+      width: 36px; height: 36px; flex: none;
+      display: grid; place-items: center;
+      border-radius: 11px;
+      background: linear-gradient(145deg, #2f5fd0, #7a4dff);
+      font-size: 18px; font-weight: 700;
+      box-shadow: 0 8px 24px rgba(76, 141, 255, .3);
+    }
+    h1 { margin: 0; font-size: 16px; letter-spacing: .2px; }
+    .sub { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
+    .actions { margin-left: auto; display: flex; gap: 8px; flex: none; }
+    button, .link {
+      appearance: none;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--panel);
+      color: var(--text);
+      padding: 8px 13px;
+      font: inherit;
+      font-size: 13px;
+      text-decoration: none;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    button:hover, .link:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: var(--accent-strong); }
+    main { position: relative; flex: 1; min-height: 0; display: flex; }
+    .hero {
+      margin: auto;
+      width: min(560px, calc(100% - 40px));
+      padding: 32px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(30, 38, 51, .9), rgba(20, 26, 36, .9));
+      box-shadow: 0 24px 70px rgba(0, 0, 0, .35);
+    }
+    .hero h2 { margin: 0 0 8px; font-size: 22px; }
+    .hero p { margin: 0 0 18px; color: var(--muted); }
+    .hero .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .hint { min-height: 1.5em; margin: 14px 0 0; color: var(--muted); font-size: 12px; }
+    .hint.bad { color: #ffb4b4; }
+    .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 24px; }
+    .fact { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 16, 22, .4); }
+    .fact b { display: block; font-size: 12px; font-weight: 600; }
+    .fact span { color: var(--muted); font-size: 11px; }
+    iframe { display: none; width: 100%; height: 100%; border: 0; background: #0c0f14; }
+    body.running .hero { display: none; }
+    body.running iframe { display: block; }
+    @media (max-width: 640px) {
+      header { padding: 12px 14px; }
+      .sub { display: none; }
+      .facts { grid-template-columns: 1fr; }
+      .hero { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="mark" aria-hidden="true">P</div>
+      <div>
+        <h1>PhotoCraft</h1>
+        <p class="sub">无头 MCP 桥 · WebASM 版</p>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" id="close" hidden>关闭预览</button>
+      <a class="link" id="external" href="index.html" target="_blank" rel="noopener">新窗口打开</a>
+      <button type="button" class="primary" id="open">打开 WebASM 版</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h2>在浏览器里编辑</h2>
+      <p>PhotoCraft 的 WebAssembly 版在这个页面里运行。打开、保存、导出都在本机浏览器完成，图片不会上传到宿主。</p>
+      <div class="row">
+        <button type="button" class="primary" id="open-hero">打开 WebASM 版</button>
+        <a class="link" href="index.html" target="_blank" rel="noopener">新窗口打开</a>
+      </div>
+      <p class="hint" id="hint">首次打开需要加载约 12 MB 的 WebAssembly 资源。</p>
+      <div class="facts">
+        <div class="fact"><b>无头 CLI</b><span>插件后台调用 PhotoCraft CLI，处理批量与自动化。</span></div>
+        <div class="fact"><b>WebASM</b><span>浏览器内编辑，WebGPU / WebGL2，无需安装。</span></div>
+        <div class="fact"><b>文件就地</b><span>WebASM 版用浏览器文件选择器读写，不经过宿主磁盘。</span></div>
+      </div>
+    </section>
+    <iframe id="app" title="PhotoCraft WebASM"
+      allow="fullscreen; clipboard-read; clipboard-write"
+      allowfullscreen></iframe>
+  </main>
+
+  <script>
+    (function () {
+      var frame = document.getElementById('app');
+      var hint = document.getElementById('hint');
+      var close = document.getElementById('close');
+      var buttons = [document.getElementById('open'), document.getElementById('open-hero')];
+
+      function fail(message) {
+        hint.className = 'hint bad';
+        hint.textContent = message;
+      }
+
+      function show() {
+        hint.className = 'hint';
+        hint.textContent = '正在加载 WebASM 版…';
+        fetch('index.html', { cache: 'no-store' })
+          .then(function (response) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            frame.src = 'index.html';
+            document.body.classList.add('running');
+            close.hidden = false;
+            hint.textContent = '';
+          })
+          .catch(function () {
+            fail('这个安装包没有包含 WebASM 版（构建时跳过了 photocraft-web）。重新打包或使用包含 web 的包。');
+          });
+      }
+
+      function hide() {
+        document.body.classList.remove('running');
+        close.hidden = true;
+        frame.src = 'about:blank';
+      }
+
+      buttons.forEach(function (button) {
+        if (button) button.addEventListener('click', show);
+      });
+      close.addEventListener('click', hide);
+      frame.addEventListener('load', function () {
+        if (frame.src !== 'about:blank') hint.textContent = '';
+      });
+    })();
+  </script>
+</body>
+</html>

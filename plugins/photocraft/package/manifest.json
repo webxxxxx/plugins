@@ -3,7 +3,7 @@
   "id": "photocraft",
   "name": "PhotoCraft",
   "version": "0.1.0",
-  "desc": "把 PhotoCraft 的无头 MCP 会话包成宿主能力：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
+  "desc": "PhotoCraft 无头 MCP 桥 + 内置 WebASM 版：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -532,5 +532,9 @@
         "additionalProperties": false
       }
     }
-  ]
+  ],
+  "ui": {
+    "type": "web",
+    "entry": "landing.html"
+  }
 }

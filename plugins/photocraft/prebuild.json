@@ -1,0 +1,42 @@
+{
+  "version": "0.24.6",
+  "tag": "v0.24.6",
+  "source": "https://github.com/storytold/photocraft/releases/download",
+  "assets": {
+    "x86_64-pc-windows-msvc": {
+      "file": "photocraft-0.24.6-windows-x64-portable.zip",
+      "sha256": "1ea07afe59fc0e750f3d6bc529fce1834fe36f7985e214e160e84cbe6300b5eb",
+      "size": 216408913,
+      "member": "photocraft-cli.exe"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "file": "photocraft-0.24.6-linux-x86_64.tar.gz",
+      "sha256": "b4fe2594df1481a3c24348ecfaab2611e8594f757373b70975f5802635a27859",
+      "size": 208252657,
+      "member": "bin/photocraft-cli"
+    },
+    "aarch64-unknown-linux-musl": {
+      "file": "photocraft-0.24.6-linux-aarch64.tar.gz",
+      "sha256": "329099cdee20a8bb7938d80e80cf1d19c0b70be1ba359d653aaeb598bad44e7f",
+      "size": 199586125,
+      "member": "bin/photocraft-cli"
+    },
+    "aarch64-apple-darwin": {
+      "file": "photocraft-cli-0.24.6-macos-universal.zip",
+      "sha256": "5550efeeae6c8998746de67816a5ad5d350a0ac9db20456f6da773810fbf530a",
+      "size": 142933916,
+      "member": "photocraft-cli"
+    },
+    "x86_64-apple-darwin": {
+      "file": "photocraft-cli-0.24.6-macos-universal.zip",
+      "sha256": "5550efeeae6c8998746de67816a5ad5d350a0ac9db20456f6da773810fbf530a",
+      "size": 142933916,
+      "member": "photocraft-cli"
+    }
+  },
+  "web": {
+    "file": "photocraft-web-0.24.6.zip",
+    "sha256": "70021a1f6c209a2aed6f408faa65baafe6c84981c2ad9200513ebeefaa9348d8",
+    "size": 34975205
+  }
+}

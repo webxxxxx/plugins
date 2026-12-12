@@ -16,31 +16,36 @@ photocraft-cli mcp --headless \
 然后通过子进程的 stdin/stdout 说 MCP（换行分隔的 JSON-RPC）。子进程的 stderr 直接继承，
 所以 PhotoCraft 的警告（缺字体、内存上限、任务进度）会出现在插件日志里。
 
-## 前置条件
+## 包内自带的两个东西
 
-- **PhotoCraft v0.24.0+**。`--headless` 和 `agent_folders` 从 v0.24.0 开始有；更老的版本
-  `--check-config` 会直接拒绝。
-- `photocraft-cli` 可执行文件。插件**不打包**它（每个平台的桌面包 150–200 MB，塞进 `.spk`
-  会超过很多设备的 `/data` 预算），按下面的顺序查找：
-  1. 配置里的 `cli_path`；
-  2. `PHOTOCRAFT_CLI` 环境变量；
-  3. `PATH` 里的 `photocraft-cli`；
-  4. 各平台默认安装位置：
-     - Windows：`%LOCALAPPDATA%\Programs\ArtCraft\PhotoCraft\photocraft-cli.exe`、
-       `%ProgramFiles%\ArtCraft\PhotoCraft\photocraft-cli.exe`、
-       `%ProgramFiles%\PhotoCraft\photocraft-cli.exe`；
-     - macOS：`/Applications/PhotoCraft.app/Contents/MacOS/photocraft-cli`；
-     - Linux：`/usr/bin/photocraft-cli`、`/usr/local/bin/photocraft-cli`。
+构建时 `scripts/prepare_payload.py` 会把下面两件放进 `payload/`，安装后不需要另装 PhotoCraft：
 
-从源码装 CLI（不需要桌面窗口也能跑无头 MCP）：
+- `payload/bin/photocraft-cli[.exe]`：PhotoCraft v0.24.6 的 CLI；`cli_path` 留空时优先用它。
+- `payload/web/`：WebASM 静态站（约 34 MB，`index.html` 在根）；入口页 `landing.html` 的「打开 WebASM 版」直接 iframe 打开。
+
+CLI 的查找顺序是：配置里的 `cli_path` → `PHOTOCRAFT_CLI` 环境变量 → **包内 CLI** → `PATH`
+→ 各平台桌面安装目录。要覆盖版本或调试外部安装时，把 `cli_path` 指过去即可。
+
+需要单独装 CLI 时（例如不想重新打包）：
 
 ```sh
 cargo install --path apps/photocraft-cli --locked
 photocraft-cli --version
 ```
 
-Linux 的 `.deb`/`.rpm` 已经带 `/usr/bin/photocraft-cli`；Windows 的 MSI/便携 zip、macOS 的
-`.dmg` 也带 CLI，见 [PhotoCraft 的 MCP 文档](https://photocraft.im/guides/mcp-cli)。
+`--headless` 与 `agent_folders` 需要 PhotoCraft v0.24.0+；包内固定 v0.24.6，`--check-config`
+会跑一次 `--version` 确认。
+
+## WebASM 入口页
+
+插件的 `ui.type` 是 `web`，入口页是 `web/landing.html`（构建时复制到 `payload/web/landing.html`；`ui.entry` 指向它）：
+
+- 「打开 WebASM 版」会先探测同目录的 `index.html`，再把它放进 iframe。WASM 站放在 web 根而不是子目录，
+  是因为宿主会给每个 HTML 注入 `<base href="/plugin-ui/<id>/<token>/">`；放在根上，站点里的相对路径才会指对。
+- WebASM 版在浏览器里完成打开/保存/导出，图片不上传；需要 WebGPU 或 WebGL2，`localhost`/HTTPS
+  才有 WebGPU。
+- 构建时如果跳过了 `photocraft-web`（`PHOTOCRAFT_SKIP_PREBUILD=1` 或下载失败），入口页会明确提示
+  这个安装包没有 WebASM 版，而不是白屏。
 
 ## 配置
 
@@ -60,7 +65,7 @@ Linux 的 `.deb`/`.rpm` 已经带 `/usr/bin/photocraft-cli`；Windows 的 MSI/�
 
 | 键 | 规则 |
 | --- | --- |
-| `cli_path` | 空 = 自动查找。非空时可以是绝对路径，也可以是 `PATH` 里的名字。 |
+| `cli_path` | 空 = 优先用包内 CLI，再退回 `PATH`/桌面安装目录。非空时可以是绝对路径，也可以是 `PATH` 里的名字。 |
 | `read_roots` | 有序的**已存在绝对目录**列表，每个对应一个 `--automation-read-root`。留空 = `<插件>/data/read`（首次启动创建）。 |
 | `write_root` | **已存在的绝对目录**，保存/导出只能落在这里。留空 = `<插件>/data/write`（首次启动创建）。 |
 | `timeout_ms` | 单次 MCP 调用上限，1..=300000，默认 60000。`call` 能力的 `timeout_ms` 可逐次覆盖。 |
@@ -141,17 +146,40 @@ plugin-tools build --platform x86_64-pc-windows-msvc
 plugin-tools check dist/photocraft-0.1.0-x86_64-pc-windows-msvc.spk
 ```
 
-交叉编：
+`build.sh` 在编完桥之后调用 `scripts/prepare_payload.py`：按 `prebuild.json` 选当前平台的
+PhotoCraft 包，校验 SHA-256，只把 CLI 和 WebASM 站放进 `package/payload/`。默认从 GitHub
+release 下载：
 
-```sh
-SVCD_DOCKER=1 plugin-tools build --platform x86_64-unknown-linux-gnu
+```text
+https://github.com/storytold/photocraft/releases/download/v0.24.6/<asset>
 ```
 
-`build.sh` 复用仓库的 `tools/cross-env.sh`，没有 C 依赖；Windows 目标在非 Windows 宿主上
-需要 `cargo-xwin` 或 `SVCD_DOCKER=1`。
+国内或 CI 想走七牛镜像，把目录指到 `prebuild/photocraft/<version>`：
 
-测试用一个 `stub-mcp` 子进程覆盖协议，不依赖真的 PhotoCraft；真机验收需要本机装好
-v0.24.0+ 的 CLI。
+```sh
+PHOTOCRAFT_PREBUILD_BASE=https://<七牛域名>/prebuild/photocraft/0.24.6 \
+  plugin-tools build --platform x86_64-pc-windows-msvc
+```
+
+- 需要 Python 3.8+；下载缓存在 `.cache/prebuild/`，重复构建不会重下。
+- `PHOTOCRAFT_SKIP_PREBUILD=1` 只编桥、不打包 CLI/WebASM（开发用；入口页会提示缺 WebASM）。
+- 交叉编仍复用 `tools/cross-env.sh`；`SVCD_DOCKER=1` 时 prepare 也在容器里跑，容器没有 Python
+  就先在宿主准备好缓存，或设 `PHOTOCRAFT_SKIP_PREBUILD=1`。
+- Windows 包约 178 MB（CLI 144 MB + WebASM 34 MB + 桥），Linux/macOS 相近；`.spk` 不压缩，
+  安装前确认 `/data` 余量。
+
+## 七牛镜像（可选）
+
+`scripts/upload_prebuild.py` 把同一批包上传到 `prebuild/photocraft/<version>/`，并写
+`SHA256SUMS` 与 `manifest.json`。仓库的 `photocraft prebuild mirror` workflow 用现有
+`QINIU_*` secrets 做这件事，也可以本机跑：
+
+```sh
+QINIU_ACCESS_KEY=... QINIU_SECRET_KEY=... QINIU_BUCKET=... \
+  python3 scripts/upload_prebuild.py --dir .cache/prebuild
+```
+
+镜像不是构建的硬依赖：`PHOTOCRAFT_PREBUILD_BASE` 没设时仍从官方 release 下载。
 
 ## 说明与限制
 
@@ -161,6 +189,7 @@ v0.24.0+ 的 CLI。
   会在新子进程上重试一次；写类能力不自动重试（命令可能已经执行），下一次调用再重启。超时一律
   不重试。
 - 插件不开任何网络端口：MCP 走 stdio，和 PhotoCraft 的 `--headless` 一样。
+- 包内自带 CLI 和 WebASM 站，安装体积约 178 MB；小 `/data` 的设备会装不下。
 - `--check-config` 会跑一次 `--version` 子进程；如果 CLI 是一个会卡住的包装脚本，5 秒后判失败。
 - 能力入参受宿主 1 MiB 控制帧限制；图片/PSD 这类大对象用读根里的文件路径，不要塞进 `params`。
 - Linux 的桥包是静态链接（x86_64 gnu / aarch64 musl），但 PhotoCraft CLI 是 glibc 构建：
@@ -170,5 +199,5 @@ v0.24.0+ 的 CLI。
 
 ## 许可
 
-本插件（桥代码）Apache-2.0。PhotoCraft 是 MIT / Apache-2.0 双许可；CLI 由用户单独安装，
-不随本包分发。
+本插件（桥代码）Apache-2.0。PhotoCraft 是 MIT / Apache-2.0 双许可，包内的 CLI 与 WebASM 站
+按同一许可分发；WebASM 站自带 LICENSE/NOTICE，归属说明见 `package/NOTICE-photocraft.md`。

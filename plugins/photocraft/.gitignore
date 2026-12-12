@@ -1,4 +1,7 @@
 /target
 /dist
 /out
+/.cache
 /package/payload/bin/*
+/package/payload/web
+/package/payload/prebuild-info.json

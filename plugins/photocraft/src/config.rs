@@ -305,6 +305,11 @@ pub fn resolve_cli(configured: Option<&str>) -> Result<PathBuf, String> {
     if let Some(value) = env_path("PHOTOCRAFT_CLI") {
         return check_cli_file(&value);
     }
+    // The package ships the CLI downloaded at build time; use it before PATH so
+    // an older desktop install cannot shadow the pinned version.
+    if let Some(bundled) = bundled_cli() {
+        return Ok(bundled);
+    }
     if let Some(found) = find_on_path(CLI_NAME) {
         return Ok(found);
     }
@@ -314,8 +319,23 @@ pub fn resolve_cli(configured: Option<&str>) -> Result<PathBuf, String> {
         }
     }
     Err(format!(
-        "no {CLI_NAME} found: install PhotoCraft v0.24.0+ (the CLI ships with the desktop package and the Linux tarball) or set cli_path to its absolute path"
+        "no {CLI_NAME} found: this package normally bundles one under payload/bin; rebuild without PHOTOCRAFT_SKIP_PREBUILD, or set cli_path to a PhotoCraft v0.24.0+ CLI"
     ))
+}
+
+/// The CLI bundled into the installed package, next to the bridge.
+fn bundled_cli() -> Option<PathBuf> {
+    bundled_cli_at(&install_root()?)
+}
+
+fn bundled_cli_at(root: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "photocraft-cli.exe"
+    } else {
+        "photocraft-cli"
+    };
+    let path = root.join("payload").join("bin").join(name);
+    is_executable(&path).then_some(without_verbatim(path))
 }
 
 fn check_cli_file(path: &Path) -> Result<PathBuf, String> {
@@ -713,5 +733,28 @@ mod tests {
             without_verbatim(PathBuf::from(r"\\?\UNC\server\share")),
             PathBuf::from(r"\\server\share")
         );
+    }
+
+    #[test]
+    fn a_bundled_cli_is_found_next_to_the_bridge() {
+        let root = temp();
+        let bin = root.join("payload").join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        let name = if cfg!(windows) {
+            "photocraft-cli.exe"
+        } else {
+            "photocraft-cli"
+        };
+        let path = bin.join(name);
+        std::fs::write(&path, b"#!/bin/sh\n").expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+        assert_eq!(bundled_cli_at(&root), Some(path));
+        std::fs::remove_file(bin.join(name)).expect("remove");
+        assert_eq!(bundled_cli_at(&root), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

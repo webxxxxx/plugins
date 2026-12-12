@@ -55,6 +55,35 @@ x86_64-pc-windows-msvc)
     ;;
 esac
 
+# Bundle the prebuilt PhotoCraft CLI and the WebASM site. The download is
+# cached in .cache/prebuild; PHOTOCRAFT_PREBUILD_BASE points it at the Qiniu
+# mirror, and PHOTOCRAFT_SKIP_PREBUILD=1 skips it for a code-only build.
+# Clear the previous platform's payload first so a failed download can never
+# ship a stale CLI/web tree.
+rm -f "$HERE"/package/payload/bin/photocraft-cli*
+rm -rf "$HERE/package/payload/web"
+rm -f "$HERE/package/payload/prebuild-info.json"
+if [ "${PHOTOCRAFT_SKIP_PREBUILD:-0}" != 1 ]; then
+    PYTHON=
+    for candidate in python python3; do
+        if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+            PYTHON=$candidate
+            break
+        fi
+    done
+    [ -n "$PYTHON" ] || die "打包 PhotoCraft 需要 Python 3.8+（或设 PHOTOCRAFT_SKIP_PREBUILD=1 只编桥）"
+    # Relative paths: Windows Python cannot resolve MSYS /d/... arguments.
+    "$PYTHON" scripts/prepare_payload.py \
+        --platform "$PLATFORM" \
+        --payload package/payload \
+        --cache .cache/prebuild
+fi
+
+# The landing page lives outside package/payload so prepare can own the web
+# tree (the wasm site's index.html sits at the root of it).
+mkdir -p "$HERE/package/payload/web"
+cp "$HERE/web/landing.html" "$HERE/package/payload/web/landing.html"
+
 mkdir -p "$HERE/out"
 case "$PLATFORM" in
 *windows*) cp "$TARGET_DIR/$PLATFORM/release/$NAME.exe" "$HERE/out/$NAME.exe" ;;
