@@ -711,6 +711,10 @@ fn main() -> Exit {
         export_file_cli(&args[1..]);
         return;
     }
+    if args.first().map(String::as_str) == Some("--export-matrix") {
+        export_matrix_cli(&args[1..]);
+        return;
+    }
     let context = Context::from_env();
     let paths = match components::resolve_paths(&context) {
         Ok(paths) => paths,
@@ -842,6 +846,167 @@ fn export_targets(
     Ok(files)
 }
 
+/// 每个内置组件一页的最小快照：样式/事件矩阵测试的输入。
+fn matrix_snapshot(component: &components::Component, catalog_id: &str) -> String {
+    let props = component
+        .catalog
+        .get("props")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut subject = serde_json::Map::new();
+    subject.insert("id".to_string(), json!("subject"));
+    subject.insert("component".to_string(), json!(component.name));
+    for (key, definition) in &props {
+        let required = definition.get("required").and_then(Value::as_bool).unwrap_or(false);
+        // 可选属性里这几个能明显改善可测性（可见文案、尺寸、状态）。
+        let helpful = matches!(key.as_str(), "label" | "text" | "title" | "value" | "checked");
+        if !required && !helpful {
+            continue;
+        }
+        let kind = definition.get("type").and_then(Value::as_str).unwrap_or("string");
+        let value = match kind {
+            "boolean" => json!(false),
+            "number" | "integer" => json!(1),
+            "array" => json!([]),
+            "object" => json!({}),
+            "enum" => definition
+                .get("values")
+                .or_else(|| definition.get("enum"))
+                .and_then(Value::as_array)
+                .and_then(|values| values.first().cloned())
+                .unwrap_or_else(|| json!("示例")),
+            _ => json!("示例"),
+        };
+        subject.insert(key.clone(), value);
+    }
+    serde_json::json!({
+        "surfaceId": format!("m-{}", component.name),
+        "catalogId": catalog_id,
+        "dataModel": {},
+        "components": [
+            { "id": "root", "component": "Column", "children": ["subject"], "gap": 8 },
+            subject,
+        ],
+    })
+    .to_string()
+}
+
+fn export_matrix_cli(args: &[String]) {
+    let out = match args.first() {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::path::PathBuf::from(".dev-data/component-matrix"),
+    };
+    let context = Context::from_env();
+    let paths = match components::resolve_paths(&context) {
+        Ok(paths) => paths,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let catalog = match components::load(&paths) {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let engine = match Engine::spawn_pool(paths.clone(), Engine::worker_count()) {
+        Ok(engine) => engine,
+        Err(error) => {
+            log_error!("{error}");
+            return;
+        }
+    };
+    let runtime = [
+        ("assets/wx-runtime.js", engine::WX_RUNTIME_JS),
+        ("assets/wx-helpers.js", engine::WX_HELPERS_JS),
+        ("assets/wx-boot.js", engine::WX_BOOT_JS),
+    ];
+    let mut events: Vec<(String, Vec<String>)> = Vec::new();
+    for component in catalog.components.iter().filter(|item| !item.imported) {
+        let name = component.name.clone();
+        let events_of = component
+            .catalog
+            .get("events")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        events.push((name.clone(), events_of));
+    }
+    let started = std::time::Instant::now();
+    let workers = engine.workers();
+    let results: Vec<(String, Result<Vec<(String, String)>, String>)> = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for component in catalog.components.iter().filter(|item| !item.imported) {
+            let engine = engine.clone();
+            let snapshot = matrix_snapshot(component, "https://webxui.dev/catalogs/webxui/v1");
+            let name = component.name.clone();
+            handles.push((
+                name.clone(),
+                scope.spawn(move || engine.export_page(&snapshot, &format!("m-{name}"), "/", Some(&name))),
+            ));
+        }
+        handles
+            .into_iter()
+            .map(|(name, handle)| {
+                let result = handle
+                    .join()
+                    .map_err(|_| "导出线程崩溃".to_string())
+                    .and_then(|result| result);
+                (name, result)
+            })
+            .collect()
+    });
+    let mut ok = 0usize;
+    let mut failed: Vec<(String, String)> = Vec::new();
+    for (name, result) in results {
+        match result {
+            Ok(files) => {
+                let dir = out.join(&name);
+                let mut write = |path: &str, content: &str| {
+                    let target = dir.join(path);
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(&target, content);
+                };
+                for (path, content) in files
+                    .iter()
+                    .map(|(path, content)| (path.as_str(), content.as_str()))
+                    .chain(runtime.into_iter())
+                {
+                    write(path, content);
+                }
+                // 组件声明的事件清单交给浏览器侧断言。
+                if let Some((_, events)) = events.iter().find(|(item, _)| item == &name) {
+                    write(
+                        "component.json",
+                        &serde_json::json!({ "name": name, "events": events }).to_string(),
+                    );
+                }
+                ok += 1;
+            }
+            Err(error) => failed.push((name, error)),
+        }
+    }
+    log_info!(
+        "matrix: {ok} components exported, {failed} failed ({workers} workers, {ms} ms)",
+        failed = failed.len(),
+        ms = started.elapsed().as_millis()
+    );
+    for (name, error) in failed {
+        log_error!("{name}: {error}");
+    }
+}
+
 fn export_file_cli(args: &[String]) {
     let id = args.first().cloned().unwrap_or_default();
     if id.is_empty() {
@@ -905,42 +1070,44 @@ fn export_file_cli(args: &[String]) {
         }
     };
     let started = std::time::Instant::now();
-    if std::env::var_os("WEBXUI_BENCH_REPEAT").is_some() {
-        if export_targets(&engine, &targets).is_ok() {
-            let warm = std::time::Instant::now();
-            if export_targets(&engine, &targets).is_ok() {
-                log_info!("warm export in {} ms", warm.elapsed().as_millis());
+    // 每页一个子目录：矩阵测试要按组件逐页打开，同一目录里 index.html 会互相覆盖。
+    let runtime = [
+        ("assets/wx-runtime.js", engine::WX_RUNTIME_JS),
+        ("assets/wx-helpers.js", engine::WX_HELPERS_JS),
+        ("assets/wx-boot.js", engine::WX_BOOT_JS),
+    ];
+    let mut ok = 0usize;
+    let mut failed: Vec<(String, String)> = Vec::new();
+    let write_all = |dir: &std::path::Path, files: &[(String, String)]| {
+        for (path, content) in files
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.as_str()))
+            .chain(runtime.into_iter())
+        {
+            let target = dir.join(path);
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
             }
+            let _ = std::fs::write(&target, content);
+        }
+    };
+    for (name, _route, title, snapshot) in &targets {
+        match engine.export_page(snapshot, name, "/", Some(title)) {
+            Ok(files) => {
+                let dir = out.join(name);
+                write_all(&dir, &files);
+                ok += 1;
+            }
+            Err(error) => failed.push((name.clone(), error)),
         }
     }
-    match export_targets(&engine, &targets) {
-        Ok(files) => {
-            let runtime = [
-                ("assets/wx-runtime.js", engine::WX_RUNTIME_JS),
-                ("assets/wx-helpers.js", engine::WX_HELPERS_JS),
-                ("assets/wx-boot.js", engine::WX_BOOT_JS),
-            ];
-            let mut total = 0usize;
-            for (path, content) in files
-                .iter()
-                .map(|(path, content)| (path.as_str(), content.as_str()))
-                .chain(runtime.into_iter())
-            {
-                let target = out.join(path);
-                if let Some(parent) = target.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                if std::fs::write(&target, content).is_ok() {
-                    total += 1;
-                }
-            }
-            log_info!(
-                "exported {total} files ({workers} workers) in {ms} ms",
-                workers = engine.workers(),
-                ms = started.elapsed().as_millis()
-            );
-        }
-        Err(error) => log_error!("{error}"),
+    log_info!(
+        "exported {ok} pages into per-page directories, {failed} failed in {ms} ms",
+        failed = failed.len(),
+        ms = started.elapsed().as_millis()
+    );
+    for (name, error) in failed {
+        log_error!("{name}: {error}");
     }
 }
 
