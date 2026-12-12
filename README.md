@@ -1101,7 +1101,8 @@ serde_json = "1"
 
 #### 协议 3
 
-把 `serve` 换成 `multiplex::serve`，并实现 `RawPlugin`：
+把 `serve` 换成 `multiplex::serve`，并实现 `RawPlugin`（要并行就实现
+`ParallelRawPlugin` —— `raw` 改 `&self` —— 并换 `multiplex::serve_parallel`）：
 
 ```rust
 use svcd_plugin::multiplex::{self, RawPlugin, Streams};
@@ -1134,9 +1135,12 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 | `serve_on(reader, writer, ctx, plugin)` | 测试/嵌入用，不占进程 stdio（协议 1） |
 | `serve_on_parallel(reader, writer, ctx, plugin)` | 同上，并行入口的测试/嵌入版本 |
 | `multiplex::serve(ctx, plugin)` | 协议 3：stream 0 JSON-RPC + raw 流 |
+| `multiplex::serve_parallel(ctx, plugin)` | 协议 3 并行版：`ParallelRawPlugin`，调用并行、raw 仍按序 |
+| `multiplex::serve_on_parallel(reader, writer, ctx, plugin, limits)` | 同上，测试/嵌入用 |
 | `multiplex::serve_with(ctx, plugin, Limits { .. })` | 显式设置 JSON/raw 单帧上限 |
 | `multiplex::serve_on(reader, writer, ctx, plugin, limits)` | 测试/嵌入用，不占进程 stdio |
-| `RawPlugin::raw(stream, payload, out)` | raw 帧回调 |
+| `RawPlugin::raw(stream, payload, out)` | raw 帧回调（串行路径，`&mut self`） |
+| `ParallelRawPlugin::raw(stream, payload, out)` | raw 帧回调（并行路径，`&self`） |
 | `RawPlugin::raw_closed(stream)` | 订阅者离开/宿主关流回调 |
 | `Streams::send(stream, bytes)` | 往 raw 流写帧；有界，满时 `SendError::Busy` |
 | `Streams::send_json(value)` | 从 raw 回调往 stream 0 发 JSON-RPC 通知 |
@@ -1155,7 +1159,8 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 实现 `ParallelPlugin` 并用 `serve_parallel`。判断标准：能力体只读共享状态、每次调用
 自己拿资源（起子进程、读文件、纯计算）。需要独占会话的（MCP 连接、懒加载模型缓存）
 继续用 `Plugin`；也可以把可变状态收进插件自己的 `Mutex`，让锁的粒度由你决定。
-协议 3（`multiplex::serve`）仍是串行路径。
+协议 3 也一样：`multiplex::serve` 是串行路径，要实现 `ParallelRawPlugin` 并换用
+`multiplex::serve_parallel`——调用走并行池，raw 帧仍在独立线程上按序处理。
 | `Plugin::status()` | `svc status` 的一行摘要 |
 | `ToolOutcome::text / error` | 文本结果 / 错误结果 |
 | `ToolOutcome::Blob { path, name, mime_type }` | 大结果（`$blobPath`） |

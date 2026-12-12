@@ -28,9 +28,12 @@
 //! * **Raw never starves JSON.** The JSON queue keeps its own bound and is
 //!   drained first, so a raw flood cannot delay a reply.
 //! * **The read loop never waits for a capability.** Calls run on the shared
-//!   worker pool and raw frames on their own thread. They still share the
-//!   plugin object, so the next raw frame waits for a running call — the lock
-//!   is the isolation boundary, not a second copy of the plugin.
+//!   worker pool and raw frames on their own thread. On the serial path they
+//!   still share the plugin object, so the next raw frame waits for a running
+//!   call — the lock is the isolation boundary, not a second copy of the
+//!   plugin. [`serve_parallel`] drops that lock: a [`ParallelRawPlugin`] is
+//!   called through `&self` from every worker while raw frames keep their order
+//!   on the raw thread.
 //!
 //! Inbound raw frames are dropped when the plugin's raw thread is
 //! [`RAW_QUEUE_DEPTH`] frames behind, because blocking the read loop would
@@ -53,9 +56,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
-use crate::runtime::{Action, Pool};
+use crate::runtime::{Action, Dispatcher, Parallel, Pool};
 use crate::{install_panic_hook, install_sink, Sink};
-use crate::{Context, Exit, Plugin, STOP_BUDGET};
+use crate::{Context, Exit, ParallelPlugin, Plugin, STOP_BUDGET};
 
 /// Bytes in front of every payload: `u32 len | u32 stream_id`.
 pub const HEADER: usize = 8;
@@ -227,6 +230,56 @@ pub trait RawPlugin: Plugin {
     fn raw_closed(&mut self, _stream: u32) {}
 }
 
+/// A [`ParallelPlugin`] that also speaks protocol 3 raw streams.
+///
+/// `raw` runs on the dedicated raw thread, one frame at a time and in order,
+/// but takes `&self`: a capability call on a worker and a raw frame can overlap,
+/// and the plugin is responsible for whatever state they share. `call` runs on
+/// every worker without the plugin-wide lock, exactly like `serve_parallel`.
+pub trait ParallelRawPlugin: ParallelPlugin {
+    /// One raw frame arrived on `stream` (`>= 1`).
+    fn raw(&self, stream: u32, payload: &[u8], out: &Streams);
+
+    /// The host closed `stream` (subscriber left, or the plugin wrote to a
+    /// stream nobody reads any more).
+    fn raw_closed(&self, _stream: u32) {}
+}
+
+/// The raw-thread half of a protocol-3 dispatcher: lock the serial plugin, or
+/// call the parallel one through `&self`.
+pub(crate) trait RawHost: Dispatcher {
+    fn raw(&self, stream: u32, payload: &[u8], out: &Streams);
+    fn raw_closed(&self, stream: u32);
+}
+
+impl<P: RawPlugin> RawHost for Mutex<P> {
+    fn raw(&self, stream: u32, payload: &[u8], out: &Streams) {
+        let mut guard = match self.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.raw(stream, payload, out);
+    }
+
+    fn raw_closed(&self, stream: u32) {
+        let mut guard = match self.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.raw_closed(stream);
+    }
+}
+
+impl<P: ParallelRawPlugin> RawHost for Parallel<P> {
+    fn raw(&self, stream: u32, payload: &[u8], out: &Streams) {
+        self.0.raw(stream, payload, out)
+    }
+
+    fn raw_closed(&self, stream: u32) {
+        self.0.raw_closed(stream);
+    }
+}
+
 /// Serve protocol 3 over stdin/stdout until the host stops or stdin closes.
 pub fn serve<P: RawPlugin>(context: Context, plugin: P) -> Exit {
     serve_with(context, plugin, Limits::default())
@@ -242,6 +295,58 @@ pub fn serve_with<P: RawPlugin>(context: Context, plugin: P, limits: Limits) -> 
 pub fn serve_on<P, R, W>(reader: R, writer: W, context: Context, plugin: P, limits: Limits) -> Exit
 where
     P: RawPlugin,
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    serve_on_host(
+        reader,
+        writer,
+        context,
+        Arc::new(Mutex::new(plugin)),
+        limits,
+    )
+}
+
+/// Serve a [`ParallelRawPlugin`]: capabilities run on every worker at once,
+/// raw frames keep their order on the dedicated raw thread.
+pub fn serve_parallel<P: ParallelRawPlugin>(context: Context, plugin: P) -> Exit {
+    serve_parallel_with(context, plugin, Limits::default())
+}
+
+/// [`serve_parallel`] with explicit limits.
+pub fn serve_parallel_with<P: ParallelRawPlugin>(
+    context: Context,
+    plugin: P,
+    limits: Limits,
+) -> Exit {
+    serve_on_parallel(io::stdin(), io::stdout(), context, plugin, limits)
+}
+
+/// [`serve_parallel`] over a reader/writer pair.
+pub fn serve_on_parallel<P, R, W>(
+    reader: R,
+    writer: W,
+    context: Context,
+    plugin: P,
+    limits: Limits,
+) -> Exit
+where
+    P: ParallelRawPlugin,
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    serve_on_host(reader, writer, context, Arc::new(Parallel(plugin)), limits)
+}
+
+fn serve_on_host<D, R, W>(
+    reader: R,
+    writer: W,
+    context: Context,
+    dispatcher: Arc<D>,
+    limits: Limits,
+) -> Exit
+where
+    D: RawHost,
     R: Read + Send + 'static,
     W: Write + Send + 'static,
 {
@@ -266,21 +371,20 @@ where
         }
     };
 
-    let plugin = Arc::new(Mutex::new(plugin));
-    let pool = Pool::new(Arc::clone(&plugin), context.id());
+    let pool = Pool::new(Arc::clone(&dispatcher), context.id());
     let (raw_sender, raw_receiver) = mpsc::sync_channel::<RawJob>(RAW_QUEUE_DEPTH);
     let raw_thread = {
-        let plugin = Arc::clone(&plugin);
+        let dispatcher = Arc::clone(&dispatcher);
         let streams = streams.clone();
         thread::Builder::new()
             .name(format!("{}-raw", context.id()))
-            .spawn(move || raw_loop(plugin, raw_receiver, streams))
+            .spawn(move || raw_loop(dispatcher, raw_receiver, streams))
     };
 
     let session = Session {
         context: &context,
         pool: &pool,
-        plugin: &plugin,
+        dispatcher: &dispatcher,
         streams: &streams,
         raw: &raw_sender,
         limits,
@@ -315,16 +419,16 @@ impl RawJob {
 
 /// One serving session: everything the read loop and the dispatcher need, so
 /// neither has to carry six arguments around.
-struct Session<'a, P: RawPlugin> {
+struct Session<'a, D: RawHost> {
     context: &'a Context,
     pool: &'a Pool,
-    plugin: &'a Arc<Mutex<P>>,
+    dispatcher: &'a Arc<D>,
     streams: &'a Streams,
     raw: &'a SyncSender<RawJob>,
     limits: Limits,
 }
 
-impl<P: RawPlugin> Session<'_, P> {
+impl<D: RawHost> Session<'_, D> {
     fn serve<R: Read>(&self, reader: R) {
         let mut frames = Frames::new(reader);
         loop {
@@ -387,7 +491,7 @@ impl<P: RawPlugin> Session<'_, P> {
             return true;
         }
 
-        match crate::runtime::dispatch(&frame, self.context, self.pool, self.plugin) {
+        match crate::runtime::dispatch(&frame, self.context, self.pool, self.dispatcher) {
             Action::Stop => true,
             Action::Continue => false,
         }
@@ -428,16 +532,12 @@ fn control_close(payload: &[u8]) -> Option<u32> {
         .filter(|stream| *stream > JSON_STREAM && *stream < CONTROL_STREAM)
 }
 
-fn raw_loop<P: RawPlugin>(plugin: Arc<Mutex<P>>, receiver: Receiver<RawJob>, streams: Streams) {
+fn raw_loop<D: RawHost>(dispatcher: Arc<D>, receiver: Receiver<RawJob>, streams: Streams) {
     while let Ok(job) = receiver.recv() {
         let stream = job.stream();
-        let mut plugin = match plugin.lock() {
-            Ok(plugin) => plugin,
-            Err(poisoned) => poisoned.into_inner(),
-        };
         match job {
-            RawJob::Frame(_, payload) => plugin.raw(stream, &payload, &streams),
-            RawJob::Closed(_) => plugin.raw_closed(stream),
+            RawJob::Frame(_, payload) => dispatcher.raw(stream, &payload, &streams),
+            RawJob::Closed(_) => dispatcher.raw_closed(stream),
         }
     }
 }

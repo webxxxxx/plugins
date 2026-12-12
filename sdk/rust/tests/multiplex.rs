@@ -12,8 +12,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
-use svcd_plugin::multiplex::{self, Limits, RawPlugin, SendError, Streams, CONTROL_STREAM};
-use svcd_plugin::{Context, Plugin, ToolOutcome};
+use svcd_plugin::multiplex::{
+    self, Limits, ParallelRawPlugin, RawPlugin, SendError, Streams, CONTROL_STREAM,
+};
+use svcd_plugin::{Context, ParallelPlugin, Plugin, ToolOutcome};
 
 /// One plugin process owns the sink, so tests in this binary run one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -72,6 +74,50 @@ impl RawPlugin for Demo {
     }
 }
 
+/// Same shape as [`Demo`], but served through the parallel entry point: calls
+/// may overlap, raw frames keep their order on the raw thread.
+struct ParallelDemo {
+    gate: Arc<(Mutex<usize>, Condvar)>,
+}
+
+impl ParallelPlugin for ParallelDemo {
+    const CAPABILITIES: &'static [&'static str] = &["probe", "echo"];
+
+    fn call(&self, name: &str, arguments: &Value) -> ToolOutcome {
+        match name {
+            "probe" => {
+                let mut entered = self
+                    .gate
+                    .0
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *entered += 1;
+                self.gate.1.notify_all();
+                let (entered, _) = self
+                    .gate
+                    .1
+                    .wait_timeout_while(entered, Duration::from_secs(3), |count| *count < 2)
+                    .unwrap();
+                if *entered >= 2 {
+                    ToolOutcome::text("overlapped")
+                } else {
+                    ToolOutcome::error("the second call never started")
+                }
+            }
+            "echo" => ToolOutcome::text(arguments["message"].as_str().unwrap_or("")),
+            other => ToolOutcome::error(format!("unknown tool: {other}")),
+        }
+    }
+}
+
+impl ParallelRawPlugin for ParallelDemo {
+    fn raw(&self, stream: u32, payload: &[u8], out: &Streams) {
+        let mut reply = b"echo:".to_vec();
+        reply.extend_from_slice(payload);
+        let _ = out.send(stream, reply);
+    }
+}
+
 struct Host {
     to_plugin: io::PipeWriter,
     frames: Receiver<(u32, Vec<u8>)>,
@@ -107,6 +153,49 @@ impl Host {
                 from_plugin,
                 Context::from_env(),
                 Demo,
+                Limits::default(),
+            )
+        });
+
+        Host {
+            to_plugin,
+            frames,
+            serve,
+            reader,
+        }
+    }
+
+    /// The parallel protocol-3 runtime: two workers may be inside `probe` at
+    /// the same time.
+    fn start_parallel() -> Host {
+        let (plugin_read, to_plugin) = io::pipe().expect("host to plugin pipe");
+        let (mut host_read, from_plugin) = io::pipe().expect("plugin to host pipe");
+
+        let (sender, frames) = mpsc::channel();
+        let reader = thread::spawn(move || loop {
+            let mut header = [0u8; 8];
+            if host_read.read_exact(&mut header).is_err() {
+                return;
+            }
+            let len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+            let stream = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+            let mut payload = vec![0u8; len];
+            if host_read.read_exact(&mut payload).is_err() {
+                return;
+            }
+            if sender.send((stream, payload)).is_err() {
+                return;
+            }
+        });
+
+        let serve = thread::spawn(move || {
+            multiplex::serve_on_parallel(
+                plugin_read,
+                from_plugin,
+                Context::from_env(),
+                ParallelDemo {
+                    gate: Arc::new((Mutex::new(0), Condvar::new())),
+                },
                 Limits::default(),
             )
         });
@@ -463,4 +552,40 @@ fn a_full_raw_queue_still_answers_stream_zero() {
         "every accepted raw frame is written"
     );
     assert!(sent < 200, "the rest were refused, not buffered: {sent}");
+}
+
+#[test]
+fn parallel_protocol_three_overlaps_calls_and_serves_raw() {
+    let _guard = serial();
+    let mut host = Host::start_parallel();
+
+    host.send_json(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "probe", "arguments": {} }
+    }));
+    host.send_json(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "probe", "arguments": {} }
+    }));
+    let mut answered = 0;
+    while answered < 2 {
+        let reply = host.next_json();
+        if reply["id"].is_null() {
+            continue;
+        }
+        assert_eq!(reply["result"]["isError"], json!(false), "{reply}");
+        answered += 1;
+    }
+
+    // Raw frames still work while the parallel pool is live.
+    host.send(1, b"hi");
+    let (stream, payload) = host.next();
+    assert_eq!(stream, 1);
+    assert_eq!(payload, b"echo:hi");
+
+    host.finish();
 }

@@ -157,7 +157,8 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 | `serve(ctx, plugin)` | 协议 1 循环、工作池、取消、自动 ping/status/shutdown |
 | `serve_parallel(ctx, plugin)` | 同上，但 `ParallelPlugin::call(&self)` 不拿插件锁，多个 worker 真正并行 |
 | `oneshot_parallel(plugin, cap)` | 双模式（service+tool）里 `ParallelPlugin` 的一次性入口 |
-| `multiplex::serve(ctx, plugin)` | 协议 3；需实现 `RawPlugin` |
+| `multiplex::serve(ctx, plugin)` | 协议 3；需实现 `RawPlugin`（串行） |
+| `multiplex::serve_parallel(ctx, plugin)` | 协议 3 并行；需实现 `ParallelRawPlugin`（`raw(&self)`） |
 | `Plugin::CAPABILITIES` | 必须等于 manifest 的 `capabilities[].name`；模板有 drift test |
 | `Plugin::call(name, args)` | 能力实现；返回 `ToolOutcome` |
 | `Plugin::call_cancellable(cancel, name, args)` | 带取消令牌的能力实现；默认转给 `call` |
