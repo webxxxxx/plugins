@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-12T07:49:26Z",
+  "generated_at": "2026-12-12T08:02:21Z",
   "releases": [
+    {
+      "version": "0.2.4",
+      "released": "2026-12-12T08:01:40Z",
+      "notes": "- fix(upgrade): 空间不足时跳过 core 包重试\n- merge: 升级空间不足跳过 core 重试"
+    },
     {
       "version": "0.2.3",
       "released": "2026-12-12T07:48:53Z",
@@ -97,11 +102,6 @@
       "version": "0.1.76",
       "released": "2026-12-02T08:00:28Z",
       "notes": "- feat(#449): 托盘菜单多一级项、能力调用投递与单选组\n- merge #449: 托盘菜单多一级项、能力调用投递与单选组\n- feat(#450): 托盘选中态可由插件上报（tray.state 轮询）\n- merge #450: 托盘选中态可由插件上报（tray.state 轮询）\n- feat(#451): 托盘 default 缺省时双击打开插件主界面\n- merge #451: 托盘 default 缺省时双击打开插件主界面\n- feat(#452): 插件 UI 启动时补建托盘；退出收起图标并关窗\n- merge #452: 插件 UI 启动时补建托盘；退出收起图标并关窗\n- feat(#453): 插件页可通知宿主立刻刷新托盘\n- merge #453: 插件页可通知宿主立刻刷新托盘\n- fix(#454): 托盘退出失败也收起；托盘动作后按需退出客户端\n- merge #454: 托盘退出失败也收起；托盘动作后按需退出客户端\n- feat(#455): 控制通道 User 端点对本地普通用户开放\n- merge #455: 控制通道 User 端点对本地普通用户开放\n- fix(#456): 卸载后清理残留进程并按临时副本删除自身\n- merge #456: 卸载后清理残留进程并按临时副本删除自身\n- feat(#457): 普通用户可启停 svcd；安装时重启旧进程\n- merge #457: 普通用户可启停 svcd；安装时重启旧进程\n- feat(#458): Linux polkit 允许本地活动会话启停 svcd\n- merge #458: Linux polkit 允许本地活动会话启停 svcd\n- fix(#459): 卸载前缀边界、user-mode 清理、托盘动作在途与重装重建\n- refactor(#459): 共享投递规则、Checked、请求/状态读取与 URL 判断收口\n- merge #459: code-review 收口（卸载前缀/托盘 busy/Checked/共享投递规则）\n- fix(#460): 控制端点 ACL 由安装模式决定\n- merge #460: 控制端点 ACL 由安装模式决定\n- fix(#461): 启动时只建对应快捷方式的托盘\n- merge #461: 启动时只建对应快捷方式的托盘"
-    },
-    {
-      "version": "0.1.75",
-      "released": "2026-12-01T17:44:52Z",
-      "notes": "- fix(console): 更新日志失败只显示一句话并带重试，原始错误进控制台 (#447)"
     }
   ]
 }
