@@ -1,8 +1,8 @@
 # 资源来源
 
 `assets/`、`package/payload/web/{build,vendor,ui,editor,preview,components}`
-不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `584e41e` 加上当时工作树里的
-编辑器/组件改动）。生成时间：2026-12-12。
+不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `c9a549e` 加上当时工作树里的
+编辑器/组件改动）。生成时间：2026-12-13。
 
 插件运行时不需要 Node：`assets/` 里的框架资源被 `include_str!` 进二进制；组件源码、
 编辑器产物作为普通文件放在 `payload/web/` 下。导入组件与页面在数据目录，不属于包。
@@ -53,9 +53,12 @@
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
 | `assets/server-helpers.js` | `8a4d0783ddc66157a4146d51f72f0b1f1b085bead555777f900eaec251d3f2e0` |
 | `assets/export-plan.js` | `c9a13d26cdf80cfe412130fdb2e5ee65a1db0c2b882c93c54e3de15f16f61a23` |
+| `assets/wx-runtime.js` | `398607999d4fa867c646aef608a32f50006f3b662ab2218f6e65bdf7fe7948d2` |
+| `assets/wx-helpers.js` | `d6161441e7adb29c02f9ccf396f8c7b354aa277abf6934874920bd29c1bd63ca` |
+| `assets/wx-boot.js` | `3bd3e6819e7f9e0d26cf2759f5a4a771874af2c20eb38bab3dd80b3ab9af12d8` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
-| `package/payload/web/editor/index.html` | `596619dbda59068f44591a19f634b7fb1c5c6570089510292b4d86f79df16d99` |
-| `package/payload/web/preview/preview.html` | `7f404ea8d482d2c38c5cee3b4f12c598e26f8fc2d2477f7eaff16620a731b487` |
+| `package/payload/web/editor/index.html` | `5ede198e4eb28bfb46170a7442643e5c88d472bae128761d1ee9d7618c0a42fe` |
+| `package/payload/web/preview/preview.html` | `6c52c3b395a56231525d1fe543aa4383c1bec3642a5191380bdce5f574f5e6b4` |
 
 ## 更新资源
 
