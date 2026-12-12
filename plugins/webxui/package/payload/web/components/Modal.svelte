@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { registerOverlay } from "./overlay-stack";
+  import { COMPONENT_EVENT } from "../runtime/builtin-actions";
   import { accessibilityAttributes } from "../a2ui/accessibility";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
@@ -51,6 +52,7 @@
   } & BoxProps & FlexItemProps = $props();
 
   let closeButton = $state<HTMLButtonElement>();
+  let rootElement = $state<HTMLDivElement>();
   let dialogElement = $state<HTMLDivElement>();
   let triggerElement = $state<HTMLDivElement>();
   /** 打开前的焦点，关闭后还原。 */
@@ -83,6 +85,19 @@
     previousFocus = null;
   });
 
+  // 内置动作 callComponent({ target, event: "open" | "close" }) 也能开关这个浮层。
+  $effect(() => {
+    const element = rootElement;
+    if (element === undefined) return;
+    const onCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ event?: string }>).detail;
+      if (detail?.event === "open") show();
+      else if (detail?.event === "close") hide();
+    };
+    element.addEventListener(COMPONENT_EVENT, onCommand);
+    return () => element.removeEventListener(COMPONENT_EVENT, onCommand);
+  });
+
   // 登记到浮层栈：内置动作 closeOverlay 关掉最近打开的一个。
   $effect(() => {
     if (!open) return;
@@ -111,7 +126,7 @@
   );
 </script>
 
-<div {...rest} class="wx-modal" style={inlineStyle} {...accessibilityAttributes(a11y)}>
+<div {...rest} bind:this={rootElement} class="wx-modal" style={inlineStyle} {...accessibilityAttributes(a11y)}>
   {#if trigger}
     <div
       class="wx-modal-trigger"

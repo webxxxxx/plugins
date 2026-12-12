@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { registerOverlay } from "./overlay-stack";
+  import { COMPONENT_EVENT } from "../runtime/builtin-actions";
   import { accessibilityAttributes } from "../a2ui/accessibility";
   import { trapTabKey } from "./focus";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
@@ -54,6 +55,7 @@
   } & BoxProps & FlexItemProps = $props();
 
   let closeButton = $state<HTMLButtonElement>();
+  let rootElement = $state<HTMLDivElement>();
   let triggerElement = $state<HTMLDivElement>();
   let panelElement = $state<HTMLDivElement>();
   let previousFocus: HTMLElement | null = null;
@@ -84,6 +86,19 @@
       target?.focus?.();
       previousFocus = null;
     }
+  });
+
+  // 内置动作 callComponent({ target, event: "open" | "close" }) 也能开关抽屉。
+  $effect(() => {
+    const element = rootElement;
+    if (element === undefined) return;
+    const onCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ event?: string }>).detail;
+      if (detail?.event === "open") show();
+      else if (detail?.event === "close") hide();
+    };
+    element.addEventListener(COMPONENT_EVENT, onCommand);
+    return () => element.removeEventListener(COMPONENT_EVENT, onCommand);
   });
 
   // 登记到浮层栈：内置动作 closeOverlay 关掉最近打开的一个。
@@ -127,7 +142,7 @@
   );
 </script>
 
-<div {...rest} class="wx-drawer" style={inlineStyle} {...accessibilityAttributes(a11y)}>
+<div {...rest} bind:this={rootElement} class="wx-drawer" style={inlineStyle} {...accessibilityAttributes(a11y)}>
   {#if trigger}
     <div
       class="wx-drawer-trigger"
