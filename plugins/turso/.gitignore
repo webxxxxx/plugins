@@ -4,3 +4,4 @@
 /out
 /package/payload/bin/*
 /package/payload/licenses/TURSO-LICENSE.md
+/data

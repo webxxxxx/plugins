@@ -1143,6 +1143,13 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 | `Streams::close(stream)` | 主动结束一条 raw 流；宿主把 WebSocket 关闭（1000） |
 | `Plugin::call(name, args)` | 你的能力实现（`&mut self`，`serve` 会串行化） |
 | `ParallelPlugin::call(name, args)` | 无共享可变状态的能力实现（`&self`，`serve_parallel` 并行调用） |
+| `Plugin::call_cancellable(cancel, ..)` / `ParallelPlugin::call_cancellable` | 带取消令牌的能力实现；默认转给 `call` |
+| `CallCancel::is_cancelled()` / `sleep(d)` | 宿主 `notifications/cancelled`（调用超时/取消）或服务停止时触发 |
+
+宿主在调用超时或取消时发 `notifications/cancelled`；SDK 按 JSON-RPC id 找到在飞调用，
+只触发那一条的令牌（服务停止则触发全部）。能力拿到令牌后自己轮询、提前返回——worker
+要等能力返回才空出来，所以会等待的子进程/轮询循环应该覆盖 `call_cancellable` 并观察
+`CallCancel`。
 
 `serve` 把插件放进一把 `Mutex`，4 个 worker 同一时刻只有一个在跑能力；要真正并行，
 实现 `ParallelPlugin` 并用 `serve_parallel`。判断标准：能力体只读共享状态、每次调用

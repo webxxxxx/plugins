@@ -160,6 +160,8 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 | `multiplex::serve(ctx, plugin)` | 协议 3；需实现 `RawPlugin` |
 | `Plugin::CAPABILITIES` | 必须等于 manifest 的 `capabilities[].name`；模板有 drift test |
 | `Plugin::call(name, args)` | 能力实现；返回 `ToolOutcome` |
+| `Plugin::call_cancellable(cancel, name, args)` | 带取消令牌的能力实现；默认转给 `call` |
+| `CallCancel::is_cancelled()` / `sleep(d)` | 宿主取消这条调用（超时）或服务停止时触发 |
 | `ToolOutcome::{text, error, Blob}` | 文本 / 错误 / `$blobPath` 大结果 |
 | `Context::{config_json, config_path, data_dir, temp_dir, cancel}` | 配置、目录、取消令牌 |
 | `Context::peer()` + `Peer::call(service, capability, args)` | 调宿主托管的 core 能力；无票据时 `Unavailable`，默认 60s 插件侧超时 |
@@ -175,6 +177,8 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 - 要真正并行（不同数据库、不同文件各自跑）就实现 `ParallelPlugin` + `serve_parallel`：
   `call(&self)`、无插件级锁，4 个 worker 同时进；代价是插件必须 `Sync`，可变状态得自己锁。
   需要独占会话的（MCP 连接、懒加载模型缓存）留在 `Plugin`，别硬转。
+- 会等待的能力（子进程、轮询）覆盖 `call_cancellable` 并观察 `CallCancel`：宿主在调用
+  超时/取消时发 `notifications/cancelled`，不响应就一直占着一个 worker 直到自己跑完。
 - 用户输入不要 `unwrap()`；缺参返回 `ToolOutcome::error`。
 - `Context::config_json` **只解析 JSON**；TOML/YAML 自己用 crate。
 - 能力名和 manifest 必须一一对应；改一处同步另一处。

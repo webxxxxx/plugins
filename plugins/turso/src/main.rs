@@ -19,7 +19,7 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 use svcd_plugin::{
-    log_info, oneshot_parallel, serve_parallel, Context, ParallelPlugin, ToolOutcome,
+    log_info, oneshot_parallel, serve_parallel, CallCancel, Context, ParallelPlugin, ToolOutcome,
 };
 
 const SQL: &str = "sql";
@@ -90,10 +90,26 @@ impl Turso {
         Ok(dir)
     }
 
+    fn dispatch(&self, name: &str, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
+        match name {
+            SQL => self.call_sql(arguments, cancel),
+            TABLES => self.call_tables(arguments, cancel),
+            DESCRIBE => self.call_describe(arguments, cancel),
+            INFO => self.call_info(arguments, cancel),
+            other => ToolOutcome::error(format!("unknown tool: {other}")),
+        }
+    }
+
     /// Run one SQL statement (or a `;`-separated batch) through `tursodb` and
     /// return its output. The child is killed when it outlives `timeout`, so a
     /// runaway query cannot pin a worker slot forever.
-    fn run(&self, db: &Path, sql: &str, format: Option<&str>) -> Result<String, String> {
+    fn run(
+        &self,
+        db: &Path,
+        sql: &str,
+        format: Option<&str>,
+        cancel: Option<&CallCancel>,
+    ) -> Result<String, String> {
         let sql = sql.trim();
         if sql.is_empty() {
             return Err("SQL must not be empty".to_string());
@@ -144,7 +160,8 @@ impl Turso {
             let _ = stderr.read_to_string(&mut text);
             text
         });
-        let status = wait_with_timeout(&mut child, Duration::from_secs(self.config.timeout))?;
+        let status =
+            wait_with_timeout(&mut child, Duration::from_secs(self.config.timeout), cancel)?;
         let output = out_reader.join().unwrap_or_default();
         let errors = err_reader.join().unwrap_or_default();
         if !status.success() {
@@ -161,7 +178,7 @@ impl Turso {
         Ok(output.trim_end().to_string())
     }
 
-    fn call_sql(&self, arguments: &Value) -> ToolOutcome {
+    fn call_sql(&self, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
         let Some(sql) = arguments.get("sql").and_then(Value::as_str) else {
             return ToolOutcome::error("missing sql: the statement to run");
         };
@@ -175,25 +192,25 @@ impl Turso {
             }
         };
         let db = self.database(arguments.get("database").and_then(Value::as_str));
-        match self.run(&db, sql, format) {
+        match self.run(&db, sql, format, cancel) {
             Ok(text) => ToolOutcome::text(text),
             Err(error) => ToolOutcome::error(error),
         }
     }
 
-    fn call_tables(&self, arguments: &Value) -> ToolOutcome {
+    fn call_tables(&self, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
         let db = self.database(arguments.get("database").and_then(Value::as_str));
         let sql = "SELECT name FROM sqlite_master \
                    WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
                    ORDER BY name;";
-        match self.run(&db, sql, Some("list")) {
+        match self.run(&db, sql, Some("list"), cancel) {
             Ok(text) if text.trim().is_empty() => ToolOutcome::text("(no tables yet)"),
             Ok(text) => ToolOutcome::text(text),
             Err(error) => ToolOutcome::error(error),
         }
     }
 
-    fn call_describe(&self, arguments: &Value) -> ToolOutcome {
+    fn call_describe(&self, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
         let Some(table) = arguments
             .get("table")
             .and_then(Value::as_str)
@@ -211,7 +228,7 @@ impl Turso {
         let sql = format!(
             "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('{table}');"
         );
-        match self.run(&db, &sql, Some("list")) {
+        match self.run(&db, &sql, Some("list"), cancel) {
             Ok(text) if text.trim().is_empty() => {
                 ToolOutcome::text(format!("table {table} does not exist"))
             }
@@ -220,7 +237,7 @@ impl Turso {
         }
     }
 
-    fn call_info(&self, arguments: &Value) -> ToolOutcome {
+    fn call_info(&self, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
         let db = self.database(arguments.get("database").and_then(Value::as_str));
         let version = Command::new(&self.engine)
             .arg("--version")
@@ -241,6 +258,7 @@ impl Turso {
             &db,
             "SELECT count(*) FROM sqlite_master WHERE type = 'table';",
             Some("list"),
+            cancel,
         );
         match count {
             Ok(text) if !text.trim().is_empty() => lines.push(format!("tables: {}", text.trim())),
@@ -255,13 +273,11 @@ impl ParallelPlugin for Turso {
     const CAPABILITIES: &'static [&'static str] = &[SQL, TABLES, DESCRIBE, INFO];
 
     fn call(&self, name: &str, arguments: &Value) -> ToolOutcome {
-        match name {
-            SQL => self.call_sql(arguments),
-            TABLES => self.call_tables(arguments),
-            DESCRIBE => self.call_describe(arguments),
-            INFO => self.call_info(arguments),
-            other => ToolOutcome::error(format!("unknown tool: {other}")),
-        }
+        self.dispatch(name, arguments, None)
+    }
+
+    fn call_cancellable(&self, cancel: &CallCancel, name: &str, arguments: &Value) -> ToolOutcome {
+        self.dispatch(name, arguments, Some(cancel))
     }
 
     fn status(&self) -> Option<String> {
@@ -291,12 +307,18 @@ fn engine_path(bin_dir: &Path) -> Option<PathBuf> {
 fn wait_with_timeout(
     child: &mut Child,
     timeout: Duration,
+    cancel: Option<&CallCancel>,
 ) -> Result<std::process::ExitStatus, String> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) => {
+                if cancel.is_some_and(CallCancel::is_cancelled) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("the call was cancelled".to_string());
+                }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();

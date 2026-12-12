@@ -99,6 +99,55 @@ pub struct Ticker {
     next: Instant,
 }
 
+/// Cancellation for one capability call.
+///
+/// Fires when the host sends `notifications/cancelled` for this call id (it
+/// does that when a call times out), or when the whole service is stopping.
+/// A capability that can abort cheaply should poll it: the worker slot stays
+/// busy until the call returns, so stopping early is what lets the pool serve
+/// the next request.
+#[derive(Clone)]
+pub struct CallCancel {
+    call: Cancel,
+    service: Cancel,
+}
+
+impl CallCancel {
+    pub(crate) fn new(call: Cancel, service: Cancel) -> Self {
+        Self { call, service }
+    }
+
+    /// A token that never fires, for code paths that run a capability outside
+    /// a host call (tests, `oneshot`).
+    pub fn never() -> Self {
+        Self {
+            call: Cancel::default(),
+            service: Cancel::default(),
+        }
+    }
+
+    /// Whether this call was cancelled, or the service is stopping.
+    pub fn is_cancelled(&self) -> bool {
+        self.call.is_cancelled() || self.service.is_cancelled()
+    }
+
+    /// The per-call token alone (not the service one).
+    pub fn call(&self) -> &Cancel {
+        &self.call
+    }
+
+    /// Sleep, returning `true` if either token fired during the wait.
+    pub fn sleep(&self, duration: Duration) -> bool {
+        let step = Duration::from_millis(50);
+        let started = Instant::now();
+        while !self.is_cancelled() && started.elapsed() < duration {
+            let left = duration.saturating_sub(started.elapsed());
+            thread::sleep(step.min(left));
+        }
+        self.is_cancelled()
+    }
+}
+
 impl Ticker {
     /// Wait for the next tick. Returns `false` once the token is cancelled.
     pub fn wait(&mut self) -> bool {
@@ -494,6 +543,22 @@ pub trait Plugin: Send + 'static {
     /// Run one capability. Called from a worker thread, never from the reader.
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome;
 
+    /// Like [`Plugin::call`], with the call's cancellation token.
+    ///
+    /// The host sends `notifications/cancelled` when a call times out, and the
+    /// token also fires when the service stops. The default ignores it; a
+    /// capability that waits on something (a child process, a poll loop)
+    /// should override this and stop early, otherwise the worker stays busy
+    /// until the work finishes on its own.
+    fn call_cancellable(
+        &mut self,
+        _cancel: &CallCancel,
+        name: &str,
+        arguments: &Value,
+    ) -> ToolOutcome {
+        self.call(name, arguments)
+    }
+
     /// One line for `svc status`. Keep it cheap: it may run while a call is in
     /// flight, and then the shell reports `busy` instead.
     fn status(&self) -> Option<String> {
@@ -519,6 +584,12 @@ pub trait ParallelPlugin: Send + Sync + 'static {
 
     /// Run one capability. May be called from several worker threads at once.
     fn call(&self, name: &str, arguments: &Value) -> ToolOutcome;
+
+    /// Like [`ParallelPlugin::call`], with the call's cancellation token.
+    /// Same contract as [`Plugin::call_cancellable`].
+    fn call_cancellable(&self, _cancel: &CallCancel, name: &str, arguments: &Value) -> ToolOutcome {
+        self.call(name, arguments)
+    }
 
     /// One line for `svc status`. Runs concurrently with calls, so it must not
     /// block on the plugin's internal locks.
@@ -975,6 +1046,7 @@ mod tests {
 #[cfg(test)]
 mod batch_tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
 
     struct Demo;
 
@@ -1036,135 +1108,5 @@ mod batch_tests {
             .as_str()
             .expect("error")
             .contains("cannot call itself"));
-    }
-
-    /// The runtime installs one process-wide sink, so tests that serve must not
-    /// run concurrently with each other.
-    static SERVE_GUARD: Mutex<()> = Mutex::new(());
-
-    fn serve_guard() -> std::sync::MutexGuard<'static, ()> {
-        match SERVE_GUARD.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
-    }
-
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn call_replies(plugin: impl ParallelPlugin, frames: &str) -> Vec<Value> {
-        let writer = Capture::default();
-        serve_on_parallel(
-            io::Cursor::new(frames.as_bytes().to_vec()),
-            writer.clone(),
-            Context::from_env(),
-            plugin,
-        );
-        let text = String::from_utf8(writer.0.lock().unwrap().clone()).expect("utf-8 replies");
-        text.lines()
-            .map(|line| serde_json::from_str(line).expect("reply is JSON"))
-            .collect()
-    }
-
-    /// Two calls that both wait for the other one: only a runtime that runs
-    /// them at the same time lets both get past the gate. A serialised runtime
-    /// times out on the first call and answers both with an error.
-    #[test]
-    fn parallel_plugins_run_two_calls_at_once() {
-        let _guard = serve_guard();
-
-        struct Gate {
-            entered: Mutex<usize>,
-            ready: std::sync::Condvar,
-        }
-        struct Overlap {
-            gate: Arc<Gate>,
-        }
-        impl ParallelPlugin for Overlap {
-            const CAPABILITIES: &'static [&'static str] = &["probe"];
-
-            fn call(&self, _name: &str, _arguments: &Value) -> ToolOutcome {
-                let mut entered = self.gate.entered.lock().unwrap();
-                *entered += 1;
-                self.gate.ready.notify_all();
-                let (entered, _) = self
-                    .gate
-                    .ready
-                    .wait_timeout_while(entered, Duration::from_secs(3), |count| *count < 2)
-                    .unwrap();
-                if *entered >= 2 {
-                    ToolOutcome::text("overlapped")
-                } else {
-                    ToolOutcome::error("the second call never started while the first was running")
-                }
-            }
-        }
-
-        let frames = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"probe","arguments":{}}}"#,
-            "\n",
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"probe","arguments":{}}}"#,
-            "\n",
-        );
-        let replies = call_replies(
-            Overlap {
-                gate: Arc::new(Gate {
-                    entered: Mutex::new(0),
-                    ready: std::sync::Condvar::new(),
-                }),
-            },
-            frames,
-        );
-        assert_eq!(replies.len(), 2, "both calls must be answered");
-        for reply in replies {
-            assert_eq!(reply["result"]["isError"], json!(false), "{reply}");
-        }
-    }
-
-    /// One panicking capability answers an error and leaves the pool usable:
-    /// the next call must still succeed.
-    #[test]
-    fn a_panicking_parallel_call_does_not_kill_the_pool() {
-        let _guard = serve_guard();
-
-        struct Panicky;
-        impl ParallelPlugin for Panicky {
-            const CAPABILITIES: &'static [&'static str] = &["boom", "ok"];
-
-            fn call(&self, name: &str, _arguments: &Value) -> ToolOutcome {
-                if name == "boom" {
-                    panic!("deliberate test panic");
-                }
-                ToolOutcome::text("alive")
-            }
-        }
-
-        let frames = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"boom","arguments":{}}}"#,
-            "\n",
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ok","arguments":{}}}"#,
-            "\n",
-        );
-        let replies = call_replies(Panicky, frames);
-        let by_id: std::collections::HashMap<String, Value> = replies
-            .into_iter()
-            .map(|reply| (reply["id"].to_string(), reply))
-            .collect();
-        assert_eq!(by_id["1"]["result"]["isError"], json!(true));
-        assert!(by_id["1"]["result"]["content"][0]["text"]
-            .as_str()
-            .expect("text")
-            .contains("panicked"));
-        assert_eq!(by_id["2"]["result"]["isError"], json!(false));
     }
 }

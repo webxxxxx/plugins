@@ -120,6 +120,9 @@ svc logs turso --lines 100
 - **同一 db 的并发写**：仍受 SQLite 文件锁约束，写多读少时把写调用串起来。
 - **tool 模式串行**：清单里 `concurrent: false`，宿主会把同一个包的 hook 调用串行化；
   每次调用仍是独立进程，跑完就退。
+- **取消**：宿主调用超时（或主动取消）会发 `notifications/cancelled`；插件收到后直接
+  杀掉这次调用的 `tursodb` 子进程并返回 `the call was cancelled`，不会留一个跑满
+  `timeout` 的引擎进程。
 - **临时目录**：`tursodb` 的大排序/连接会往 `TMP` 写临时文件；插件把
   `TMP`/`TEMP`/`TMPDIR` 指到 `<plugin>/data/tmp`，因为 hook 环境是清空的（Windows 只留
   `SystemRoot`/`WINDIR`），系统临时目录在那边不可写。

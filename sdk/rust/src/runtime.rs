@@ -16,14 +16,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    reply_error, reply_result, Context, ParallelPlugin, Plugin, ToolOutcome, QUEUE_DEPTH,
-    WORKER_THREADS,
+    reply_error, reply_result, CallCancel, Cancel, Context, ParallelPlugin, Plugin, ToolOutcome,
+    QUEUE_DEPTH, WORKER_THREADS,
 };
+use std::collections::HashMap;
 
 pub(crate) struct Job {
     pub id: Value,
     pub name: String,
     pub arguments: Value,
+    pub cancel: CallCancel,
 }
 
 /// How a worker turns a `tools/call` into an answer.
@@ -33,7 +35,7 @@ pub(crate) struct Job {
 /// `ParallelPlugin::call(&self)` from every worker at once (`serve_parallel`).
 pub(crate) trait Dispatcher: Send + Sync + 'static {
     fn capabilities(&self) -> &'static [&'static str];
-    fn invoke(&self, name: &str, arguments: &Value) -> ToolOutcome;
+    fn invoke(&self, cancel: &CallCancel, name: &str, arguments: &Value) -> ToolOutcome;
     fn status(&self) -> String;
 }
 
@@ -42,12 +44,12 @@ impl<P: Plugin> Dispatcher for Mutex<P> {
         P::CAPABILITIES
     }
 
-    fn invoke(&self, name: &str, arguments: &Value) -> ToolOutcome {
+    fn invoke(&self, cancel: &CallCancel, name: &str, arguments: &Value) -> ToolOutcome {
         let mut guard = match self.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        guard.call(name, arguments)
+        guard.call_cancellable(cancel, name, arguments)
     }
 
     /// `status()` must never wait behind a running call: a probe that blocks
@@ -68,8 +70,8 @@ impl<P: ParallelPlugin> Dispatcher for Parallel<P> {
         P::CAPABILITIES
     }
 
-    fn invoke(&self, name: &str, arguments: &Value) -> ToolOutcome {
-        self.0.call(name, arguments)
+    fn invoke(&self, cancel: &CallCancel, name: &str, arguments: &Value) -> ToolOutcome {
+        self.0.call_cancellable(cancel, name, arguments)
     }
 
     fn status(&self) -> String {
@@ -90,6 +92,9 @@ pub(crate) struct Pool {
     sender: SyncSender<Job>,
     /// Queued *and* running calls, so draining waits for both.
     pending: Arc<AtomicUsize>,
+    /// Per-call cancellation tokens, keyed by JSON-RPC id, so
+    /// `notifications/cancelled` can reach the worker running that call.
+    inflight: Arc<Mutex<HashMap<String, Cancel>>>,
 }
 
 impl Pool {
@@ -97,34 +102,76 @@ impl Pool {
         let (sender, receiver) = mpsc::sync_channel::<Job>(QUEUE_DEPTH);
         let receiver = Arc::new(Mutex::new(receiver));
         let pending = Arc::new(AtomicUsize::new(0));
+        let inflight = Arc::new(Mutex::new(HashMap::<String, Cancel>::new()));
         for index in 0..WORKER_THREADS {
             let dispatcher = Arc::clone(&dispatcher);
             let receiver = Arc::clone(&receiver);
             let pending = Arc::clone(&pending);
+            let inflight = Arc::clone(&inflight);
             let _ = thread::Builder::new()
                 .name(format!("{id}-call-{index}"))
-                .spawn(move || worker_loop(dispatcher, receiver, pending));
+                .spawn(move || worker_loop(dispatcher, receiver, pending, inflight));
         }
-        Pool { sender, pending }
+        Pool {
+            sender,
+            pending,
+            inflight,
+        }
     }
 
-    pub(crate) fn submit(&self, id: Value, name: String, arguments: Value) -> Submit {
+    pub(crate) fn submit(
+        &self,
+        id: Value,
+        name: String,
+        arguments: Value,
+        service: Cancel,
+    ) -> Submit {
+        // One token per call, so `notifications/cancelled` stops exactly that
+        // call; the service token also fires on shutdown.
+        let key = id_key(&id);
+        let call = Cancel::default();
+        self.inflight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.clone(), call.clone());
+        let cancel = CallCancel::new(call, service);
         self.pending.fetch_add(1, Ordering::SeqCst);
         match self.sender.try_send(Job {
             id,
             name,
             arguments,
+            cancel,
         }) {
             Ok(()) => Submit::Queued,
             Err(TrySendError::Full(job)) => {
                 self.pending.fetch_sub(1, Ordering::SeqCst);
+                self.forget(&key);
                 Submit::Full(job)
             }
             Err(TrySendError::Disconnected(_)) => {
                 self.pending.fetch_sub(1, Ordering::SeqCst);
+                self.forget(&key);
                 Submit::Closed
             }
         }
+    }
+
+    /// The host cancelled one call (`notifications/cancelled`).
+    pub(crate) fn cancel(&self, id: &Value) {
+        let inflight = self
+            .inflight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cancel) = inflight.get(&id_key(id)) {
+            cancel.cancel();
+        }
+    }
+
+    fn forget(&self, key: &str) {
+        self.inflight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(key);
     }
 
     /// Give the accepted calls the stop budget to finish. The host kills the
@@ -137,10 +184,20 @@ impl Pool {
     }
 }
 
+/// JSON-RPC ids are numbers or strings; both key the in-flight table the same
+/// way the host keys its pending map.
+fn id_key(id: &Value) -> String {
+    match id {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
 fn worker_loop<D: Dispatcher>(
     dispatcher: Arc<D>,
     receiver: Arc<Mutex<Receiver<Job>>>,
     pending: Arc<AtomicUsize>,
+    inflight: Arc<Mutex<HashMap<String, Cancel>>>,
 ) {
     loop {
         // The lock is held only while blocking in `recv`, so one worker waits
@@ -159,9 +216,13 @@ fn worker_loop<D: Dispatcher>(
         // until this one returns (the serial path re-locks; the parallel path
         // requires `Sync` and plugin-owned state).
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            dispatcher.invoke(&job.name, &job.arguments)
+            dispatcher.invoke(&job.cancel, &job.name, &job.arguments)
         }))
         .unwrap_or_else(|_| ToolOutcome::error(format!("{} panicked", job.name)));
+        inflight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&id_key(&job.id));
         crate::reply_result(&job.id, outcome.into_result());
         pending.fetch_sub(1, Ordering::SeqCst);
     }
@@ -222,10 +283,18 @@ pub(crate) fn dispatch<D: Dispatcher>(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match pool.submit(id, name, arguments) {
+            match pool.submit(id, name, arguments, context.cancel()) {
                 Submit::Queued => {}
                 Submit::Full(job) => reply_error(&job.id, -32603, "too many concurrent calls"),
                 Submit::Closed => return Action::Stop,
+            }
+        }
+        // The host times a call out (and may cancel it explicitly): fire that
+        // call's token so the capability can stop early. No reply: this is a
+        // notification, and the host already answered the caller.
+        "notifications/cancelled" => {
+            if let Some(request_id) = params.get("requestId") {
+                pool.cancel(request_id);
             }
         }
         "" => {}
