@@ -73,4 +73,25 @@ plugin-tools build --platform x86_64-pc-windows-msvc
 3. 编译 Rust 可执行文件；
 4. 把 `ort` 下载的 ONNX Runtime 动态库复制到 `package/payload/bin/`。
 
-模型首次下载约 76 MB，之后复用缓存。
+模型首次下载约 96 MB，之后复用缓存。
+
+## 支持平台
+
+`.plugin.json` 声明了 ONNX Runtime 有官方 CPU 预编译库的目标：
+
+| 平台 | 状态 |
+|---|---|
+| `x86_64-pc-windows-msvc` | 已构建/本机验证 |
+| `x86_64-unknown-linux-gnu` | 已构建/WSL 验证 |
+| `aarch64-unknown-linux-gnu` | 已交叉构建，未在 ARM 机器运行 |
+| `aarch64-apple-darwin` | CI 构建（本机无 macOS） |
+
+不包含 `x86_64-apple-darwin`、musl 和 armv7：ONNX Runtime 1.31 没有这些目标的预编译 CPU 运行库。要支持它们，需要自己交叉编译 ONNX Runtime，插件本身不用改。
+
+每个平台只带自己的运行库（`onnxruntime.dll` / `libonnxruntime.so` / `libonnxruntime.dylib`），不会把其它平台的库打进包。
+
+## 注意
+
+- 默认模型是完整集（含数学）；`math=true` 需要模型目录里有 `math_*` 文件，包内已带。
+- Indra 权重是 **modified OpenRAIL-M**，许可证在 `payload/licenses/INDRA-MODEL-LICENSE`，商用前要确认。
+- `.spk` 未签名，安装需要宿主 `allow_insecure_install = on`。

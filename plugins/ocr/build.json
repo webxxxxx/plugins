@@ -7,6 +7,6 @@
       "{version}",
       "{platform}"
     ],
-    "artifact": "target/{platform}/release/{name}"
+    "artifact": "out/{name}"
   }
 }

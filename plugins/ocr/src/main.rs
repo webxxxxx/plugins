@@ -261,11 +261,34 @@ fn check_config() -> ExitCode {
     }
 }
 
+/// Point `ort` at the runtime shipped beside the executable. On Windows the
+/// loader finds a DLL next to the exe; Linux and macOS do not search the
+/// executable's directory, so set the path `ort` reads before the first model
+/// session. If the file is absent, leave the default search in place.
+fn configure_ort() {
+    let Some(exe) = std::env::current_exe().ok() else {
+        return;
+    };
+    let Some(dir) = exe.parent() else {
+        return;
+    };
+    let name = format!(
+        "{}onnxruntime{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let library = dir.join(name);
+    if library.is_file() {
+        std::env::set_var("ORT_DYLIB_PATH", library);
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--check-config") {
         return check_config();
     }
+    configure_ort();
 
     let context = Context::from_env();
     let config = match Config::load(context.config_path()) {

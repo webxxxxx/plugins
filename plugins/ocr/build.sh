@@ -84,38 +84,85 @@ EOF
 
 echo "ocr: models -> $DEST" >&2
 
-# The `ort` crate is built with `load-dynamic`; the Windows runtime is the
-# official 1.31.0 DLL, pinned by SHA-256. Keep this table in sync with the
-# ort version in Cargo.toml.
+# The `ort` crate is built with `load-dynamic`; each target ships the matching
+# ONNX Runtime shared library. Keep this table in sync with ort 2.0.0-rc.15
+# (ONNX Runtime 1.31.0).
 ORT_VERSION=1.31.0
-ORT_ASSET="onnxruntime-win-x64-$ORT_VERSION.zip"
-ORT_SHA=3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195
-ORT_ZIP="$HERE/out/ort-cache/$ORT_ASSET"
-ORT_TMP="$HERE/out/ort-cache/$PLATFORM"
-mkdir -p "$HERE/out/ort-cache"
+ORT_BASE="https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION"
+ORT_CACHE="$HERE/out/ort-cache"
+mkdir -p "$ORT_CACHE" "$HERE/package/payload/bin"
+
+case "$PLATFORM" in
+    x86_64-pc-windows-msvc)
+        ORT_ASSET="onnxruntime-win-x64-$ORT_VERSION.zip"
+        ORT_SHA=3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195
+        ORT_ROOT="onnxruntime-win-x64-$ORT_VERSION"
+        ORT_LIB=onnxruntime.dll
+        ;;
+    x86_64-unknown-linux-gnu)
+        ORT_ASSET="onnxruntime-linux-x64-$ORT_VERSION.tgz"
+        ORT_SHA=cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57
+        ORT_ROOT="onnxruntime-linux-x64-$ORT_VERSION"
+        ORT_LIB=libonnxruntime.so
+        ;;
+    aarch64-unknown-linux-gnu)
+        ORT_ASSET="onnxruntime-linux-aarch64-$ORT_VERSION.tgz"
+        ORT_SHA=c5b8b3cca31f3d643a3b313b8f42e2d0f16a4fcefd02cda343d97bd5306afaab
+        ORT_ROOT="onnxruntime-linux-aarch64-$ORT_VERSION"
+        ORT_LIB=libonnxruntime.so
+        ;;
+    aarch64-apple-darwin)
+        ORT_ASSET="onnxruntime-osx-arm64-$ORT_VERSION.tgz"
+        ORT_SHA=1031b36dd3bdaa8d976a6130d9cf2a05e9be320b93ae804f8427b91dc3432afc
+        ORT_ROOT="onnxruntime-osx-arm64-$ORT_VERSION"
+        ORT_LIB=libonnxruntime.dylib
+        ;;
+    *)
+        die "OCR 不支持 $PLATFORM：ONNX Runtime 没有该目标的预编译 CPU 运行库（musl / armv7 / Intel macOS 暂不可用）"
+        ;;
+esac
+
+ORT_ZIP="$ORT_CACHE/$ORT_ASSET"
+ORT_TMP="$ORT_CACHE/$PLATFORM"
 if [ ! -f "$ORT_ZIP" ] || [ "$(sha256_of "$ORT_ZIP")" != "$ORT_SHA" ]; then
-    echo "ocr: 下载 ONNX Runtime $ORT_VERSION…" >&2
+    echo "ocr: 下载 ONNX Runtime $ORT_VERSION ($PLATFORM)…" >&2
     rm -f "$ORT_ZIP.part"
     curl -fL --retry 6 --retry-all-errors --retry-delay 3 \
-        -o "$ORT_ZIP.part" "https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$ORT_ASSET"
+        -o "$ORT_ZIP.part" "$ORT_BASE/$ORT_ASSET"
     [ "$(sha256_of "$ORT_ZIP.part")" = "$ORT_SHA" ] ||
         die "$ORT_ASSET 的 SHA-256 不匹配；删除 $ORT_ZIP.part 后重试"
     mv "$ORT_ZIP.part" "$ORT_ZIP"
 fi
+
 rm -rf "$ORT_TMP"
 mkdir -p "$ORT_TMP"
-case "$PLATFORM" in
-    x86_64-pc-windows-msvc)
-        tar -xf "$ORT_ZIP" -C "$ORT_TMP" "onnxruntime-win-x64-$ORT_VERSION/lib/onnxruntime.dll"
-        cp "$ORT_TMP/onnxruntime-win-x64-$ORT_VERSION/lib/onnxruntime.dll" \
-            "$HERE/package/payload/bin/onnxruntime.dll"
-        ;;
-    *)
-        die "目前只发布 Windows x64；其它平台需要补对应 ONNX Runtime 资产"
-        ;;
-esac
+tar -xf "$ORT_ZIP" -C "$ORT_TMP"
+cp "$ORT_TMP/$ORT_ROOT/lib/$ORT_LIB" "$HERE/package/payload/bin/$ORT_LIB"
+
+# One payload directory is shared by every platform; remove the runtime the
+# previous build left behind so the .spk only carries this target's library.
+for stale in onnxruntime.dll libonnxruntime.so libonnxruntime.dylib; do
+    [ "$stale" = "$ORT_LIB" ] || rm -f "$HERE/package/payload/bin/$stale"
+done
+
+# aarch64 GNU builds run on an x86_64 runner: use the distro cross toolchain
+# for the C dependencies (onig) and the linker.
+if [ "$PLATFORM" = aarch64-unknown-linux-gnu ] && [ "$(uname -m)" != aarch64 ]; then
+    command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 ||
+        die "交叉编译 aarch64-unknown-linux-gnu 需要 aarch64-linux-gnu-gcc（Debian/Ubuntu: gcc-aarch64-linux-gnu）"
+    export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+    export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
+    export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+    export RANLIB_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ranlib
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+fi
 
 cd "$HERE"
 cargo build --release --target "$PLATFORM"
+mkdir -p "$HERE/out"
+case "$PLATFORM" in
+    *windows*) cp "$HERE/target/$PLATFORM/release/$NAME.exe" "$HERE/out/$NAME.exe" ;;
+    *)         cp "$HERE/target/$PLATFORM/release/$NAME" "$HERE/out/$NAME" ;;
+esac
 
 echo "ocr: wrapper built for $PLATFORM" >&2
