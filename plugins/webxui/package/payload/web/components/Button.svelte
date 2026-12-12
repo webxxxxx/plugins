@@ -7,6 +7,7 @@
 
   let {
     children,
+    label = "",
     variant = "default",
     disabled = false,
     weight,
@@ -34,6 +35,8 @@
     ...rest
   }: {
     children?: Snippet;
+    /** 按钮文字（简写）；需要图标或多段内容时改用 children。 */
+    label?: string;
     variant?: "default" | "primary" | "borderless" | "danger" | "ghost";
     disabled?: boolean;
     weight?: number;
@@ -85,7 +88,7 @@
       actions?.action?.();
     }}
   >
-    {@render children?.()}
+    {label}{@render children?.()}
   </a>
 {:else}
   <button
@@ -105,7 +108,7 @@
     {#if loading}
       <span class="wx-button-spinner" aria-hidden="true"></span>
     {/if}
-    {@render children?.()}
+    {label}{@render children?.()}
   </button>
 {/if}
 
