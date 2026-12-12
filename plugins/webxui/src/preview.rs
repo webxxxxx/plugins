@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use crate::components::Paths;
 use crate::engine::Engine;
+use crate::files;
 use crate::pages;
 
 pub struct Preview {
@@ -132,14 +133,14 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
         );
         return;
     }
-    let path = target.split('?').next().unwrap_or("/");
-    let path = decode_percent(path);
+    let (raw_path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = decode_percent(raw_path);
     let referer = text.lines().find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.eq_ignore_ascii_case("referer")
             .then(|| value.trim().to_string())
     });
-    let response = route(&ctx, &path, referer.as_deref());
+    let response = route(&ctx, &path, query, referer.as_deref());
     let _ = write_response(&mut stream, response, method == "HEAD");
 }
 
@@ -185,7 +186,7 @@ fn failure(status: u16, message: &str) -> Response {
     )
 }
 
-fn route(ctx: &Ctx, path: &str, referer: Option<&str>) -> Response {
+fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response {
     if path.is_empty() || path == "/" {
         return index(ctx);
     }
@@ -228,7 +229,7 @@ h1{{font-size:15px;margin:0 0 6px;color:#b42318}}p{{margin:0}}</style></head><bo
         return aot(ctx, rest);
     }
     if let Some(rest) = path.strip_prefix("/api/page/") {
-        return api_page(ctx, rest);
+        return api_page(ctx, rest, query);
     }
     if path == "/api/components" {
         return api_components(ctx);
@@ -315,12 +316,40 @@ fn aot(ctx: &Ctx, raw_name: &str) -> Response {
     }
 }
 
-fn api_page(ctx: &Ctx, raw_name: &str) -> Response {
+fn api_page(ctx: &Ctx, raw_name: &str, query: &str) -> Response {
     let name = raw_name.trim_matches('/');
-    match pages::get(&ctx.paths, name) {
-        Ok(page) => json(page),
-        Err(message) => not_found(&message),
+    let requested_file = query_param(query, "file");
+    let page = if let Some(file_id) = requested_file {
+        files::get(&ctx.paths, &file_id).ok().and_then(|file| {
+            file.get("pages")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|pages| {
+                    pages
+                        .iter()
+                        .find(|page| {
+                            page.get("name").and_then(serde_json::Value::as_str) == Some(name)
+                        })
+                        .cloned()
+                })
+        })
+    } else {
+        files::find_page(&ctx.paths, name).or_else(|| pages::get(&ctx.paths, name).ok())
+    };
+    match page {
+        Some(page) => json(page),
+        None => not_found(&format!("页面不存在：{name}")),
     }
+}
+
+/// 取 `a=1&b=2` 里的参数值（已 percent decode）。
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for part in query.split('&') {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        if decode_percent(name) == key {
+            return Some(decode_percent(value));
+        }
+    }
+    None
 }
 
 fn api_components(ctx: &Ctx) -> Response {

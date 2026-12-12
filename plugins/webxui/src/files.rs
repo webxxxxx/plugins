@@ -328,6 +328,51 @@ pub fn save_version(paths: &Paths, id: &str, label: Option<&str>) -> Result<Valu
     write_version(paths, id, label.unwrap_or(""), &file, revision)
 }
 
+/// 把当前所有导入组件源码复制进版本目录；返回组件名列表。
+///
+/// 内置组件随插件包发布，不在这里复制；导入组件在 `$SVCD_DATA_DIR/components/`
+/// 下，是运行时可变的，必须随版本冻结。
+fn snapshot_components(paths: &Paths, resources_dir: &Path) -> Result<Vec<String>, String> {
+    let source = paths.components_dir();
+    if !source.is_dir() {
+        return Ok(Vec::new());
+    }
+    let target = resources_dir.join("components");
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&source)
+        .map_err(|error| format!("read {}: {error}", source.display()))?
+        .filter_map(Result::ok)
+    {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        copy_dir_all(&path, &target.join(&name))?;
+        names.push(name);
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn copy_dir_all(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir_all(target).map_err(|error| format!("create {}: {error}", target.display()))?;
+    for entry in fs::read_dir(source)
+        .map_err(|error| format!("read {}: {error}", source.display()))?
+        .filter_map(Result::ok)
+    {
+        let path = entry.path();
+        let destination = target.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_all(&path, &destination)?;
+        } else {
+            fs::copy(&path, &destination)
+                .map_err(|error| format!("copy {}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn write_version(
     paths: &Paths,
     id: &str,
@@ -343,6 +388,10 @@ fn write_version(
     } else {
         label.trim().to_string()
     };
+    // 版本 = 文档 + 当时的导入组件源码。插件升级/组件改版后，回看这个版本
+    // 仍然能拿到当时渲染所需的全部资源；只存 pages 会丢组件的旧实现。
+    let resources_dir = dir.join(format!("{version}.resources"));
+    let components = snapshot_components(paths, &resources_dir)?;
     let record = json!({
         "format": VERSION_FORMAT,
         "file": id,
@@ -351,6 +400,7 @@ fn write_version(
         "revision": revision,
         "createdAt": now_secs(),
         "pages": file.get("pages").cloned().unwrap_or_else(|| json!([])),
+        "components": components,
     });
     let body = serde_json::to_vec_pretty(&record).map_err(|error| format!("serialize: {error}"))?;
     atomic_write(&dir.join(format!("{version}.json")), &body)?;
@@ -361,6 +411,7 @@ fn write_version(
         "revision": revision,
         "createdAt": record["createdAt"],
         "bytes": body.len(),
+        "components": record["components"].as_array().map_or(0, Vec::len),
     }))
 }
 
@@ -391,6 +442,10 @@ pub fn list_versions(paths: &Paths, id: &str) -> Result<Vec<Value>, String> {
             "revision": record.get("revision").cloned().unwrap_or(Value::Null),
             "createdAt": record.get("createdAt").cloned().unwrap_or(Value::Null),
             "bytes": fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0),
+            "components": record
+                .get("components")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len),
         }));
     }
     versions.sort_by(|left, right| {
@@ -560,6 +615,38 @@ fn version_count(paths: &Paths, id: &str) -> usize {
                 .count()
         })
         .unwrap_or(0)
+}
+
+/// Find a page by name across all project files (newest file first).
+///
+/// Used by the standalone preview server when no file id is given; the legacy
+/// `pages/` directory remains a fallback for old data.
+pub fn find_page(paths: &Paths, name: &str) -> Option<Value> {
+    let mut files = list(paths);
+    files.sort_by(|left, right| {
+        let key = |value: &Value| value.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+        key(right).cmp(&key(left))
+    });
+    for summary in files {
+        let Some(id) = summary.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(file) = get(paths, id) else {
+            continue;
+        };
+        if let Some(page) = file
+            .get("pages")
+            .and_then(Value::as_array)
+            .and_then(|pages| {
+                pages
+                    .iter()
+                    .find(|page| page.get("name").and_then(Value::as_str) == Some(name))
+            })
+        {
+            return Some(page.clone());
+        }
+    }
+    None
 }
 
 /// Existing per-page storage surfaced as a `default` file, without migrating.
@@ -904,6 +991,38 @@ mod tests {
         assert!(listed
             .iter()
             .any(|file| file["id"] == "default" && file["synthetic"] == true));
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn versions_snapshot_imported_components() {
+        let paths = paths();
+        let component = paths.components_dir().join("Acme");
+        fs::create_dir_all(&component).expect("component dir");
+        fs::write(component.join("manifest.json"), r#"{"title":"Acme"}"#).expect("manifest");
+        fs::write(component.join("Acme.svelte"), "<div>acme</div>").expect("svelte");
+
+        let saved = save(
+            &paths,
+            "demo",
+            Some("演示"),
+            &[page("home", "首页")],
+            Some("基线"),
+            None,
+        )
+        .expect("save with checkpoint");
+        assert_eq!(saved["version"]["components"], 1);
+
+        let snapshot = versions_dir(&paths, "demo")
+            .join("1.resources")
+            .join("components")
+            .join("Acme");
+        assert_eq!(
+            fs::read_to_string(snapshot.join("Acme.svelte")).expect("snapshot"),
+            "<div>acme</div>"
+        );
+        let versions = list_versions(&paths, "demo").expect("list");
+        assert_eq!(versions[0]["components"], 1);
         let _ = fs::remove_dir_all(&paths.data);
     }
 }

@@ -53,8 +53,8 @@
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
 | `assets/server-helpers.js` | `baff4daba7d5a4e692aaf3bc12f72b1b9d4c2cd40fb107a1fb99bd200df7e731` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
-| `package/payload/web/editor/index.html` | `837cb27822d21129dccdfd8cb1613b17b6faec7f89fb0fdfebbd2e0981020ab9` |
-| `package/payload/web/preview/preview.html` | `e75ea4c82b3280af3ea7051d8027fd8d4995a4cb9969686200710515b0f7ef42` |
+| `package/payload/web/editor/index.html` | `31f588e407221d006c971727703e60d8a81a01e4c44ecfadfb65cd87befb7ffc` |
+| `package/payload/web/preview/preview.html` | `77df46d7a87a47bba48be397482623f23ff99dcd1a06a11f6123a975ed6b246f` |
 
 ## 更新资源
 

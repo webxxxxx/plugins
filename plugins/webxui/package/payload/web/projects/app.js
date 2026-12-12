@@ -38,6 +38,8 @@ const ICONS = {
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
   external:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 7.8 8.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M11.5 9.6v3.4a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  download:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
 function escapeHtml(value) {
@@ -193,6 +195,9 @@ function projectRow(file) {
         <button class="icon-btn" type="button" data-action="new-page" title="新建页面" aria-label="在 ${escapeHtml(
           file.name,
         )} 里新建页面">${ICONS.plus}</button>
+        <button class="icon-btn" type="button" data-action="export" title="导出 .wxui" aria-label="导出 ${escapeHtml(
+          file.name,
+        )}">${ICONS.download}</button>
         <button class="icon-btn" type="button" data-action="rename" title="重命名项目" aria-label="重命名 ${escapeHtml(
           file.name,
         )}">${ICONS.pencil}</button>
@@ -316,30 +321,26 @@ async function renderPreview(file, page, seq) {
     showBlank(page, seq);
     return;
   }
-  frame.hidden = false;
-  let result;
+  // 首页预览必须是可交互的 runtime 页面：之前的 `render` 只返回静态 HTML，
+  // Modal/Button 等点击都无效。这里直接嵌独立预览地址，并带上文件上下文。
+  let preview = null;
   try {
-    result = await invoke("render", { snapshot: page.snapshot, title: page.title ?? page.name });
+    const info = await invoke("preview_url", { name: page.name });
+    const url = new URL(info.url);
+    url.searchParams.set("file", file.id);
+    preview = url.toString();
   } catch (error) {
     if (seq !== stageSeq) return;
     const text = error instanceof Error ? error.message : String(error);
-    // 没有 root 组件等价于空页：不把它当失败。
-    if (text.includes("缺 root")) {
-      showBlank(page, seq);
-      return;
-    }
     frame.hidden = true;
     $("stage-empty").hidden = false;
-    $("stage-empty").innerHTML = `<strong>这一页渲染失败</strong><span>${escapeHtml(text)}</span>`;
+    $("stage-empty").innerHTML = `<strong>预览服务不可用</strong><span>${escapeHtml(text)}</span>`;
     return;
   }
   if (seq !== stageSeq) return;
-  if (result.components === "") {
-    showBlank(page, seq);
-    return;
-  }
-  const base = document.baseURI;
-  frame.srcdoc = result.html.replace("<head>", `<head><base href="${base}">`);
+  frame.hidden = false;
+  frame.removeAttribute("srcdoc");
+  frame.src = preview;
 }
 
 async function renderStage() {
@@ -619,6 +620,31 @@ async function renamePage(file, pageName) {
   }
 }
 
+async function exportProject(file) {
+  const doc = await loadDoc(file.id).catch(() => null);
+  if (doc === null) return;
+  const body = {
+    format: "webxui-file/1",
+    id: file.id,
+    name: file.name,
+    revision: file.revision,
+    updatedAt: file.updatedAt,
+    pages: doc.pages,
+  };
+  const blob = new Blob([`${JSON.stringify(body, null, 2)}\n`], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${file.name}.wxui`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`已导出 ${file.name}.wxui`);
+}
+
 async function renameProject(file) {
   const values = await formDialog({
     title: "重命名项目",
@@ -824,6 +850,7 @@ $("tree").addEventListener("click", async (event) => {
       return;
     }
     if (name === "new-page") return void newPage(fileId);
+    if (name === "export") return void exportProject(file);
     if (name === "rename") return void renameProject(file);
     if (name === "rename-page") return void renamePage(file, row.dataset.page);
     if (name === "delete") return void deleteProject(file);
