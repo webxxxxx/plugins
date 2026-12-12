@@ -143,10 +143,12 @@
     <!-- 编辑态：内容就地展开，否则关闭的抽屉在画布上子节点选不中。 -->
     <div class="wx-drawer-design" data-design-frame="Drawer">
       {#if title !== ""}
-        <p class="wx-drawer-design-title">{title}</p>
+        <header class="wx-drawer-head">
+          <h2 class="wx-drawer-title">{title}</h2>
+        </header>
       {/if}
       {#if content}
-        <div class="wx-drawer-design-body">{@render content()}</div>
+        <div class="wx-drawer-content" data-slot="content">{@render content()}</div>
       {/if}
     </div>
   {:else if open}
@@ -184,7 +186,7 @@
           >×</button>
         {/if}
       </header>
-      <div class="wx-drawer-content">
+      <div class="wx-drawer-content" data-slot="content">
         {@render content?.()}
       </div>
     </div>
@@ -215,18 +217,9 @@
     text-align: left;
   }
 
-  .wx-drawer-design-title {
-    margin: 0;
-    color: var(--wx-color-muted);
-    font-family: var(--wx-font-mono);
-    font-size: var(--wx-font-size-xs);
-  }
-
-  .wx-drawer-design-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--wx-space-2);
-    min-height: 24px;
+  /* content 复用真实抽屉面板的 class：编辑态与预览的布局必须一致。 */
+  .wx-drawer-design .wx-drawer-head {
+    justify-content: flex-start;
   }
 
   .wx-drawer-backdrop {

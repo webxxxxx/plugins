@@ -127,13 +127,15 @@
     <!-- 编辑态：内容就地展开，否则关闭的对话框在画布上是一片空白、子节点选不中。 -->
     <div class="wx-modal-design" data-design-frame="Modal">
       {#if title !== ""}
-        <p class="wx-modal-design-title">{title}</p>
+        <header class="wx-modal-head">
+          <h2 class="wx-modal-title">{title}</h2>
+        </header>
       {/if}
       {#if content}
-        <div class="wx-modal-design-body">{@render content()}</div>
+        <div class="wx-modal-content" data-slot="content">{@render content()}</div>
       {/if}
       {#if footer}
-        <div class="wx-modal-design-foot">{@render footer()}</div>
+        <footer class="wx-modal-foot" data-slot="footer">{@render footer()}</footer>
       {/if}
     </div>
   {:else if open}
@@ -168,11 +170,11 @@
           ×
         </button>
       </header>
-      <div class="wx-modal-content">
+      <div class="wx-modal-content" data-slot="content">
         {@render content?.()}
       </div>
       {#if footer}
-        <footer class="wx-modal-foot">
+        <footer class="wx-modal-foot" data-slot="footer">
           {@render footer()}
         </footer>
       {/if}
@@ -205,19 +207,10 @@
     text-align: left;
   }
 
-  .wx-modal-design-title {
-    margin: 0;
-    color: var(--wx-color-muted);
-    font-family: var(--wx-font-mono);
-    font-size: var(--wx-font-size-xs);
-  }
-
-  .wx-modal-design-body,
-  .wx-modal-design-foot {
-    display: flex;
-    flex-direction: column;
-    gap: var(--wx-space-2);
-    min-height: 24px;
+  /* 设计态只加虚线外框；content/footer 复用真实面板的 class，布局必须一致，
+     否则编辑态看到的对齐（如 Row 在 footer 里被拉伸）和预览对不上。 */
+  .wx-modal-design .wx-modal-head {
+    justify-content: flex-start;
   }
 
   .wx-modal-backdrop {

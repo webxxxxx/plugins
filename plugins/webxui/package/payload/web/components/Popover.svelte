@@ -157,7 +157,7 @@
     <!-- 编辑态：内容就地展开，否则关闭的浮层在画布上子节点选不中。 -->
     <div class="wx-popover-design" data-design-frame="Popover">
       {#if content}
-        <div class="wx-popover-design-body">{@render content()}</div>
+        <div class="wx-popover-content" data-slot="content">{@render content()}</div>
       {/if}
     </div>
   {:else if open}
@@ -176,7 +176,9 @@
         if (modal) trapTabKey(event, panelElement!);
       }}
     >
-      {@render content?.()}
+      <div class="wx-popover-content" data-slot="content">
+        {@render content?.()}
+      </div>
     </div>
   {/if}
 </div>
@@ -204,10 +206,8 @@
     text-align: left;
   }
 
-  .wx-popover-design-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--wx-space-2);
+  /* 内容槽位包一层：编辑态与预览共用同一个 class，子节点布局一致。 */
+  .wx-popover-content {
     min-height: 24px;
   }
 

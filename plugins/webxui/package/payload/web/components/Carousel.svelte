@@ -99,7 +99,7 @@
   <div class="wx-carousel-viewport" aria-live="polite">
     {#if designMode}
       {#each slides as slide, index (slide.key)}
-        <div data-carousel-panel={index} class="wx-carousel-design-panel">
+        <div data-carousel-panel={index}>
           {#if panels?.[index] !== undefined}
             {@render panels[index]()}
           {:else}
