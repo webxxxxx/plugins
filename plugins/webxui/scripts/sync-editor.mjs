@@ -32,8 +32,23 @@ if (!existsSync(join(editorSource, "index.html"))) {
 }
 
 const editorTarget = join(plugin, "package", "payload", "web", "editor");
-rmSync(editorTarget, { recursive: true, force: true });
+mkdirSync(editorTarget, { recursive: true });
+// 保留上一版带哈希的资源：浏览器可能还缓存着旧 index.html 的 JS，它按旧哈希
+// 拉 CSS/chunk；每次构建都清空会让缓存客户端报 "Unable to preload CSS"。
+// 哈希文件名不会冲突，只按时间清理很久以前的残留。
 cpSync(editorSource, editorTarget, { recursive: true });
+const assetsDir = join(editorTarget, "assets");
+if (existsSync(assetsDir)) {
+  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  for (const entry of readdirSync(assetsDir)) {
+    const file = join(assetsDir, entry);
+    try {
+      if (statSync(file).isFile() && statSync(file).mtimeMs < cutoff) rmSync(file);
+    } catch {
+      // 清理失败不影响本次同步
+    }
+  }
+}
 
 // The host injects <base href="/plugin-ui/webxui/<token>/">, so asset URLs are
 // resolved from the plugin root, not from editor/index.html.

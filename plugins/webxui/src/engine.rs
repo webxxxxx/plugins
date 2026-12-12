@@ -1595,15 +1595,23 @@ mod tests {
         let snapshot = serde_json::json!({
             "surfaceId": "button-label",
             "catalogId": "https://webxui.dev/catalogs/webxui/v1",
-            "dataModel": {},
+            "dataModel": { "rows": [{ "name": "第一行" }, { "name": "第二行" }] },
             "components": [
-                { "id": "root", "component": "Column", "children": ["save"] },
+                { "id": "root", "component": "Column", "children": ["save", "list"] },
                 {
                     "id": "save",
                     "component": "Button",
                     "label": "保存",
                     "action": { "event": { "name": "save" } }
-                }
+                },
+                {
+                    "id": "list",
+                    "component": "VirtualList",
+                    "itemHeight": 32,
+                    "height": 160,
+                    "children": { "path": "/rows", "componentId": "row-tpl" }
+                },
+                { "id": "row-tpl", "component": "Text", "text": { "path": "$item/name" } }
             ]
         })
         .to_string();
@@ -1616,6 +1624,10 @@ mod tests {
         assert!(
             html.contains("保存"),
             "Button.label 没有渲染进导出的 HTML，检查 server-helpers.js 是否同步更新"
+        );
+        assert!(
+            html.contains("第一行"),
+            "VirtualList 模板没有渲染进导出的 HTML，AOT 的模板槽位可能又坏了"
         );
     }
 
