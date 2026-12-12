@@ -1,7 +1,7 @@
 # 资源来源
 
 `assets/`、`package/payload/web/{build,vendor,ui,editor,preview,components}`
-不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `c9a549e` 加上当时工作树里的
+不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `5897567` 加上当时工作树里的
 编辑器/组件改动）。生成时间：2026-12-13。
 
 插件运行时不需要 Node：`assets/` 里的框架资源被 `include_str!` 进二进制；组件源码、
@@ -57,8 +57,8 @@
 | `assets/wx-helpers.js` | `d6161441e7adb29c02f9ccf396f8c7b354aa277abf6934874920bd29c1bd63ca` |
 | `assets/wx-boot.js` | `3bd3e6819e7f9e0d26cf2759f5a4a771874af2c20eb38bab3dd80b3ab9af12d8` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
-| `package/payload/web/editor/index.html` | `5ede198e4eb28bfb46170a7442643e5c88d472bae128761d1ee9d7618c0a42fe` |
-| `package/payload/web/preview/preview.html` | `6c52c3b395a56231525d1fe543aa4383c1bec3642a5191380bdce5f574f5e6b4` |
+| `package/payload/web/editor/index.html` | `eb7d342dd34a19d951d44cf53d1b05bd72feb554b70087ccf475fccb5766034b` |
+| `package/payload/web/preview/preview.html` | `dfe855adda71ad8f2d800eb62e8306bf5fa585b7a3b31770492345dcc84f58e3` |
 
 ## 更新资源
 
