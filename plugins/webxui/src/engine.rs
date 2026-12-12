@@ -46,7 +46,7 @@ const BASE_CSS: &str = include_str!("../assets/base.css");
 
 /// The same document prelude the builder's `renderDocumentShell` emits: reset,
 /// box-sizing, and the `#app` sizing contract the components assume.
-const PAGE_PRELUDE_CSS: &str = "html,body{height:100%}body{margin:0}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}";
+const PAGE_PRELUDE_CSS: &str = "html,body{height:100%}body{margin:0}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}wx-island{display:contents}";
 const SERVER_MODULE: &str = "svelte-server";
 const SERVER_SHIM_MODULE: &str = "svelte-server-shim";
 
@@ -918,8 +918,11 @@ fn render_in(
         .get("body")
         .map_err(|error| format!("read body: {}", describe(ctx, error)))?;
 
+    // 预置样式必须进 CSS 文件本身：导出站点只链接 p-<page>.css，不再有内联 <style>。
+    // 其中 wx-island{display:contents} 让岛像透明包裹层，按钮等直接参与父级 flex，
+    // 否则导出后岛元素成了 flex item，组件被挤成内容宽度（预览正常、AOT 变窄）。
     let css = format!(
-        "{BASE_CSS}\n{}",
+        "{PAGE_PRELUDE_CSS}\n{BASE_CSS}\n{}",
         page_css(ctx, &used, components, css_cache)?
     );
     let css_missing = scoped_classes(&body)
@@ -1216,14 +1219,13 @@ fn document(title: &str, css: &str, body: &str) -> String {
          <meta charset=\"UTF-8\" />\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\
          <title>{}</title>\n\
-         <style>{}{}</style>\n\
+         <style>{}</style>\n\
          </head>\n\
          <body>\n\
          <div id=\"app\">{}</div>\n\
          </body>\n\
          </html>\n",
         escape_html(title),
-        PAGE_PRELUDE_CSS,
         css,
         body,
     )
