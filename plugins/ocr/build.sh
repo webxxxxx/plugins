@@ -136,7 +136,25 @@ fi
 
 rm -rf "$ORT_TMP"
 mkdir -p "$ORT_TMP"
-tar -xf "$ORT_ZIP" -C "$ORT_TMP"
+# Windows 的 ORT 归档是 zip：Git Bash 的 GNU tar 既不认 zip，还会把 `D:/...`
+# 当成远程主机（`tar: Cannot connect to D: resolve failed`）；PowerShell 反过来
+# 不认 MSYS 的 `/d/...`。所以先 cd 进缓存目录，归档和落点都用相对名字。
+case "$ORT_ASSET" in
+*.zip)
+    if command -v unzip >/dev/null 2>&1; then
+        ( cd "$ORT_CACHE" && unzip -oq "$ORT_ASSET" -d "$PLATFORM" )
+    elif command -v powershell.exe >/dev/null 2>&1; then
+        ( cd "$ORT_CACHE" && powershell.exe -NoProfile -NonInteractive \
+            -Command "Expand-Archive -LiteralPath '$ORT_ASSET' -DestinationPath '$PLATFORM' -Force" )
+    else
+        ( cd "$ORT_CACHE" && tar -xf "$ORT_ASSET" -C "$PLATFORM" ) ||
+            die "解不开 $ORT_ASSET；装 unzip 或改用 PowerShell"
+    fi
+    ;;
+*)
+    ( cd "$ORT_CACHE" && tar -xf "$ORT_ASSET" -C "$PLATFORM" )
+    ;;
+esac
 cp "$ORT_TMP/$ORT_ROOT/lib/$ORT_LIB" "$HERE/package/payload/bin/$ORT_LIB"
 
 # One payload directory is shared by every platform; remove the runtime the
