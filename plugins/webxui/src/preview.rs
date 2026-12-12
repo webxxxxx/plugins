@@ -134,7 +134,12 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
     }
     let path = target.split('?').next().unwrap_or("/");
     let path = decode_percent(path);
-    let response = route(&ctx, &path);
+    let referer = text.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("referer")
+            .then(|| value.trim().to_string())
+    });
+    let response = route(&ctx, &path, referer.as_deref());
     let _ = write_response(&mut stream, response, method == "HEAD");
 }
 
@@ -180,7 +185,7 @@ fn failure(status: u16, message: &str) -> Response {
     )
 }
 
-fn route(ctx: &Ctx, path: &str) -> Response {
+fn route(ctx: &Ctx, path: &str, referer: Option<&str>) -> Response {
     if path.is_empty() || path == "/" {
         return index(ctx);
     }
@@ -196,6 +201,27 @@ fn route(ctx: &Ctx, path: &str) -> Response {
         return serve_file(&ctx.paths.web.join("editor").join("rt"), rest);
     }
     if path.starts_with("/p/") {
+        // 页面嵌自己：iframe 里再加载同一个 /p/<name> 会无限套娃。用上一跳的
+        // Referer 认出直接自嵌，给一个能看懂的占位页而不是继续递归。
+        if let Some(referer_path) = referer.and_then(path_of_url) {
+            if decode_percent(&referer_path) == path {
+                let name = escape(path.trim_start_matches("/p/"));
+                return response(
+                    200,
+                    "text/html; charset=utf-8",
+                    format!(
+                        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/>\
+<title>不能嵌入自身</title><style>body{{margin:0;display:grid;place-items:center;min-height:100vh;\
+font:14px/1.6 system-ui,-apple-system,\"Segoe UI\",\"Microsoft YaHei\",sans-serif;color:#475467;background:#f8fafc}}\
+div{{max-width:420px;padding:24px;border:1px dashed #cbd5e1;border-radius:12px;background:#fff}}\
+h1{{font-size:15px;margin:0 0 6px;color:#b42318}}p{{margin:0}}</style></head><body><div>\
+<h1>页面不能嵌入自身</h1><p>「{name}」里又嵌入了「{name}」。把 Embed 的 src 改成别的页面，或删掉这个 Embed。</p></div></body></html>",
+                        name = name
+                    )
+                    .into_bytes(),
+                );
+            }
+        }
         return serve_file(&ctx.paths.web.join("preview"), "preview.html");
     }
     if let Some(rest) = path.strip_prefix("/aot/") {
@@ -383,6 +409,14 @@ fn write_response(
         stream.write_all(&response.body)?;
     }
     stream.flush()
+}
+
+/// 从 Referer 的绝对 URL 里取 path；解析不了返回 None。
+fn path_of_url(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, rest)| rest)?;
+    let rest = rest.split_once('/').map(|(_, path)| format!("/{path}"))?;
+    let path = rest.split(['?', '#']).next().unwrap_or("/");
+    Some(path.to_string())
 }
 
 fn decode_percent(value: &str) -> String {

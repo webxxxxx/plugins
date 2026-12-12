@@ -21,6 +21,7 @@ mod engine;
 mod files;
 mod pages;
 mod preview;
+mod snippets;
 
 use components::Paths;
 use engine::{page, Engine, PAGES};
@@ -49,6 +50,9 @@ const CAPABILITIES: &[&str] = &[
     "save_version",
     "list_versions",
     "restore_version",
+    "list_snippets",
+    "save_snippet",
+    "delete_snippet",
     "status",
 ];
 
@@ -148,6 +152,17 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "restore_version" => match self.restore_version(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "list_snippets" => {
+                ToolOutcome::text(json!({ "snippets": snippets::list(&self.paths) }).to_string())
+            }
+            "save_snippet" => match self.save_snippet(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "delete_snippet" => match self.delete_snippet(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -398,6 +413,30 @@ impl Webui {
             .and_then(Value::as_u64)
             .ok_or_else(|| "restore_version 需要 version".to_string())?;
         files::restore_version(&self.paths, id, version)
+    }
+
+    fn save_snippet(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_snippet 需要 id".to_string())?;
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_snippet 需要 name".to_string())?;
+        let payload = arguments
+            .get("payload")
+            .ok_or_else(|| "save_snippet 需要 payload".to_string())?;
+        snippets::save(&self.paths, id, name, payload)
+    }
+
+    fn delete_snippet(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delete_snippet 需要 id".to_string())?;
+        snippets::delete(&self.paths, id)?;
+        Ok(json!({ "id": id, "deleted": true }))
     }
 
     fn save_page(&mut self, arguments: &Value) -> Result<Value, String> {

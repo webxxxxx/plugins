@@ -143,7 +143,9 @@ pub fn save(
     Ok(result)
 }
 
-/// Create an empty file with one starter page. Fails when the id is taken.
+/// Create an empty file. Fails when the id is taken.
+///
+/// A fresh project has **no pages**: 页面由用户显式创建，不预置空白页或演示页。
 pub fn create(
     paths: &Paths,
     id: &str,
@@ -154,8 +156,10 @@ pub fn create(
     if current_path(paths, id).is_file() {
         return Err(format!("文件 {id} 已存在"));
     }
-    let starter = page.cloned().unwrap_or_else(|| blank_page("home", "首页"));
-    create_from_pages(paths, id, name, std::slice::from_ref(&starter))
+    match page {
+        Some(page) => create_from_pages(paths, id, name, std::slice::from_ref(page)),
+        None => create_from_pages(paths, id, name, &[]),
+    }
 }
 
 /// Copy a file's current document under a new id. Version history is not
@@ -251,7 +255,8 @@ fn unique_id(paths: &Paths, base: &str) -> String {
         } else {
             format!("{base}-{suffix}")
         };
-        if validate_id(&candidate).is_ok() && !current_path(paths, &candidate).is_file() {
+        // `get` 也认 synthetic default：导入副本不能悄悄接管旧 pages 的兼容视图。
+        if validate_id(&candidate).is_ok() && get(paths, &candidate).is_err() {
             return candidate;
         }
     }
@@ -302,18 +307,6 @@ fn clean_name(name: Option<&str>, fallback: &str) -> Result<String, String> {
         return Err(format!("文件标题超过 {MAX_NAME_CHARS} 字符"));
     }
     Ok(name.to_string())
-}
-
-fn blank_page(name: &str, title: &str) -> Value {
-    json!({
-        "name": name,
-        "title": title,
-        "snapshot": {
-            "surfaceId": name,
-            "components": [],
-            "dataModel": { "title": title },
-        },
-    })
 }
 
 pub fn delete(paths: &Paths, id: &str) -> Result<(), String> {
@@ -505,9 +498,7 @@ fn next_version(dir: &Path) -> Result<u64, String> {
 }
 
 fn validate_pages(pages: &[Value]) -> Result<Value, String> {
-    if pages.is_empty() {
-        return Err("文件至少要有一页".to_string());
-    }
+    // 空文件合法：项目可以先建出来，页面随后再加。
     let mut seen = HashSet::new();
     let mut clean = Vec::with_capacity(pages.len());
     for page in pages {
@@ -711,10 +702,10 @@ mod tests {
         let paths = paths();
         let created = create(&paths, "fresh", Some("新项目"), None).expect("create");
         assert_eq!(created["revision"], 1);
-        assert_eq!(created["pages"], 1);
+        assert_eq!(created["pages"], 0, "新建项目不预置页面");
         assert_eq!(created["name"], "新项目");
         let loaded = get(&paths, "fresh").expect("get fresh");
-        assert_eq!(loaded["pages"][0]["name"], "home");
+        assert_eq!(loaded["pages"].as_array().unwrap().len(), 0);
 
         assert!(create(&paths, "fresh", None, None)
             .expect_err("duplicate id")
@@ -760,7 +751,9 @@ mod tests {
             .expect_err("format gate")
             .contains("webxui-file/9"));
         assert!(import_document(&paths, &json!({ "name": "x" }), None).is_err());
-        assert!(import_document(&paths, &json!({ "pages": [] }), None).is_err());
+        // 空 pages 也能导入，id 冲突照样加后缀。
+        let empty = import_document(&paths, &json!({ "pages": [] }), None).expect("empty import");
+        assert_eq!(empty["pages"], 0);
 
         // A title with no usable characters still yields a valid id.
         let chinese = json!({ "pages": [page("home", "x")], "name": "纯中文标题" });
@@ -823,7 +816,9 @@ mod tests {
         .expect_err("duplicate pages");
         assert!(error.contains("重复"));
         assert!(save(&paths, "../x", None, &[page("home", "a")], None, None).is_err());
-        assert!(save(&paths, "demo", None, &[], None, None).is_err());
+        // 空页面列表合法：项目可以先建出来。
+        let empty = save(&paths, "empty", None, &[], None, None).expect("empty file");
+        assert_eq!(empty["pages"], 0);
         let _ = fs::remove_dir_all(&paths.data);
     }
 
@@ -884,5 +879,31 @@ mod tests {
         assert_eq!(slugify("_private"), "file-_private");
         assert_eq!(slugify(&"a".repeat(80)).len(), 48);
         assert!(!slugify(&format!("{}-", "b".repeat(60))).ends_with('-'));
+    }
+
+    #[test]
+    fn import_copy_does_not_take_over_the_synthetic_default() {
+        let paths = paths();
+        pages::save(
+            &paths,
+            "home",
+            Some("首页"),
+            &json!({ "surfaceId": "home", "components": [] }),
+        )
+        .expect("page");
+        let document = json!({
+            "format": FILE_FORMAT,
+            "id": "default",
+            "name": "默认项目",
+            "pages": [page("home", "导入")],
+        });
+        let imported = import_document(&paths, &document, None).expect("copy");
+        assert_eq!(imported["id"], "default-2");
+        assert!(!current_path(&paths, "default").is_file());
+        let listed = list(&paths);
+        assert!(listed
+            .iter()
+            .any(|file| file["id"] == "default" && file["synthetic"] == true));
+        let _ = fs::remove_dir_all(&paths.data);
     }
 }

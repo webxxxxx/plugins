@@ -683,6 +683,10 @@ fn inline_assets(source: &str, assets: &HashMap<String, String>) -> Result<Strin
 
 /// Adapter source generated from the catalog slots. The editor replaces
 /// `__IMPL__` with the compiled implementation's blob URL before importing.
+///
+/// 导入组件的实现不保证把 `data-a2ui-*` 转发到自己的根元素，所以适配器把地址
+/// 属性挂在 `display: contents` 的 wrapper 上：画布靠它命中和量尺寸，wrapper
+/// 本身不参与布局（`canvas-dom.ts` 用子元素并集算几何）。
 pub fn adapter_source(_name: &str, catalog: &Value) -> String {
     let slots = catalog
         .get("slots")
@@ -711,13 +715,16 @@ pub fn adapter_source(_name: &str, catalog: &Value) -> String {
     } else {
         ""
     };
+    let head = format!(
+        "<script>\n{slot_import}  import {{ adapterView }} from \"webxui/runtime\";\n  import Implementation from \"__IMPL__\";\n  const input = $props();\n  const view = $derived(adapterView(input));\n</script>\n\n"
+    );
     if snippets.is_empty() && children.is_empty() {
         return format!(
-            "<script>\n{slot_import}  import {{ adapterView }} from \"webxui/runtime\";\n  import Implementation from \"__IMPL__\";\n  const input = $props();\n  const view = $derived(adapterView(input));\n</script>\n\n<Implementation {{...view.attributes}} {{...view.props}} />\n"
+            "{head}<div style=\"display: contents\" {{...view.attributes}}><Implementation {{...view.props}} /></div>\n"
         );
     }
     format!(
-        "<script>\n{slot_import}  import {{ adapterView }} from \"webxui/runtime\";\n  import Implementation from \"__IMPL__\";\n  const input = $props();\n  const view = $derived(adapterView(input));\n</script>\n\n<Implementation {{...view.attributes}} {{...view.props}}>\n{children}{snippets}</Implementation>\n"
+        "{head}<div style=\"display: contents\" {{...view.attributes}}><Implementation {{...view.props}}>\n{children}{snippets}</Implementation></div>\n"
     )
 }
 

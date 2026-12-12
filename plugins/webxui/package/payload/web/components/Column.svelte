@@ -67,6 +67,7 @@
         maxWidth,
         maxHeight,
         overflow,
+        heightAsMinimum: true,
       }),
       styleDeclarationsOf(style),
     ),

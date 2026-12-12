@@ -252,7 +252,7 @@
     },
     {
       "name": "create_file",
-      "desc": "新建项目文件（一页 starter 页面，revision 从 1 开始）；id 已存在时报错",
+      "desc": "新建空项目文件（0 页，revision 从 1 开始）；页面由用户显式创建，id 已存在时报错",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -429,6 +429,58 @@
         "required": [
           "id",
           "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_snippets",
+      "desc": "列出自定义组件（磁盘上的 snippets/*.json，跨浏览器/清缓存仍在）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "save_snippet",
+      "desc": "保存/覆盖一个自定义组件（命名子树片段）：id 为小写 slug，payload 含 components 与 roots",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "小写 slug"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "payload": {
+            "type": "object",
+            "description": "{components, roots}"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "payload"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_snippet",
+      "desc": "删除一个自定义组件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "additionalProperties": false
       }

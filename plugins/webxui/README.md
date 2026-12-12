@@ -9,21 +9,42 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 ## 能做什么
 
-**工作台**（`index.html`）是插件首页：三个内置示例页、snapshot 渲染实验台，以及
-「打开编辑器」。
+**项目工作台**（`index.html`）是插件首页，面向日常使用而不是演示：
+
+- 没有额外顶栏：左侧项目树 + 右侧主窗口；项目展开显示页面，点页面在主窗口里看 SSR 预览；
+- 项目树顶部「新建项目 / 打开 .wxui」；项目行 hover 有「新建页面 / 重命名 / 删除」；
+- 导入同名项目会先问「覆盖 / 导入为副本 / 取消」；副本命名为「… 副本」，不会悄悄多出一行同名项目；
+- 旧 `pages/` 的 synthetic `default` 是兼容视图，删除按钮禁用（不能删，也不会因导入被悄悄接管）；
+- 项目概览只显示统计（页数/版本/revision/更新时间），不放入口；页面空白时也只给提示；
+  编辑入口只在主窗口右上角（`编辑`）；
+- 主窗口头部「新建页面 / 编辑 / 删除」；编辑用 `editor/index.html?file=<id>&page=<name>` 直接打开
+  对应项目；双击项目或页面也进编辑器；
+- 新项目不预置页面；空页面在主窗口只显示空白引导（不算渲染失败），可直接进编辑器；
+- 页面可以全部删掉（项目允许 0 页），编辑器打开空项目时给一页未命名草稿；
+- 选择与展开状态记在 `localStorage`，刷新回到上次的项目与页面。
 
 **编辑器**（`editor/index.html`）是 `spikes/editor-prototype` 的完整构建产物：
 
 - 组件列表、画布、结构树、属性面板、撤销/重做、多页面会话、拖放；
-- 「导入组件」：选一个 `.zip` 组件包，写进插件数据目录，刷新后出现在组件列表；
-- 「保存页面」：把当前 snapshot 存到插件数据目录（revision 自增）；
-- 「预览」：保存后在新标签页打开插件自己的预览服务
-  `http://127.0.0.1:7788/p/<name>`，不经过宿主令牌，外面直接打开就能访问；
+- 文件列表每行可重命名；页面属性里的名称/标题可直接编辑，改页面名会同步其它页面的 Embed 引用；
+- 空的 Row/Column 在编辑态保留 72×72 最小投放面积，不用先调大尺寸；
+- 组件列表/自定义组件可以直接拖到结构树：容器行「放进去」，普通行「插到它后面」；
+- 「导入组件」：组件列表标题右侧的图标按钮（有 tooltip），选 `.zip` 写进数据目录，刷新后进列表；
+- 自定义组件（多选后「存为组件」）持久化在 `$SVCD_DATA_DIR/snippets/<id>.json`，
+  清浏览器缓存/换浏览器后仍在；调色板里只能**拖**进画布，点击不会插入；
+- 组件列表每一项 hover 有演示入口（▶），演示面板里「返回编辑」退出；演示态只留
+  模式切换与「返回」可操作，其余顶栏动作禁用；
 - 「文件」：项目文件浏览器 —— 新建、切换、复制、重命名、两步删除、导入/导出 `.wxui`；
-- 自动保存：文档改动 700ms 防抖后写回文件（`save_file` 带 `expectedRevision` 乐观锁），
-  成功后顶栏变回「已保存」；版本冲突时暂停自动保存，提供「重新载入」与「覆盖保存」；
+- 页面管理在项目工作台；编辑器顶栏只保留编辑/预览两态，不再有页面下拉；
+- 自动保存：文档改动 700ms 防抖后写回文件（`save_file` 带 `expectedRevision` 乐观锁）；
+  顶栏动作左对齐，保存按钮按 dirty 变色（脏=主色、干净=置灰、刚保存=绿色），
+  不再显示「已保存/已自动保存 rN」这类状态文字；版本冲突时暂停自动保存，
+  在文件对话框里提供「重新载入」与「覆盖保存」；
+- 出错统一走右下角红色 toast；输入用应用内 `<dialog>`（新建/重命名/存版本/恢复版本），
+  不再弹浏览器原生 prompt；
 - 「存版本」/「历史」：命名版本与恢复（恢复前自动落 `before-restore-<n>`）；
-- 「AOT 导出」：下载完整静态 HTML（内联 CSS、不执行脚本）。
+- 「AOT 导出」：下载完整静态 HTML（内联 CSS、不执行脚本）；
+- 顶栏最右侧「返回」回项目工作台；所有动作按钮统一有边框。
 
 **预览服务**由插件在 Rust 里启动（std TCP，无框架）：
 
@@ -59,6 +80,8 @@ assets/*              可选，按数据 URI 内联
 v1 约束：
 
 - 单文件组件，`import` 只允许 `svelte` / `svelte/*`；相对导入和其它依赖不在范围内；
+- 导入组件不要求把 props 转发到根元素：适配器用 `display: contents` 的包装层承载
+  `data-a2ui-*`，画布靠它命中和量尺寸（否则自定义组件的选中框画不出来）；
 - `catalog.slots` 支持 `child` / `children` 与命名槽（`trigger`、`footer` 等），
   不支持 `tabs` / `items` 面板数组槽；
 - 资源只支持 `./assets/x.png` 形式（CSS `url()` 或字符串字面量），导入时内联为
@@ -119,7 +142,7 @@ http://127.0.0.1:7788/p/<name>
 | `component_module` | 编译导入组件的客户端实现/适配器/CSS |
 | `save_page` / `list_pages` / `get_page` / `delete_page` | 单页读写（兼容旧数据） |
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
-| `create_file` / `duplicate_file` / `import_file` | 新建（r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
+| `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
 | `save_version` / `list_versions` / `restore_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本） |
 | `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
 | `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
@@ -183,11 +206,12 @@ assets/                  ← 框架资源（编译器/bundle/server runtime/help
 package/
 ├── manifest.json
 └── payload/web/
-    ├── index.html       工作台
+    ├── index.html       项目工作台（顶栏 + 项目树 + 预览）
     ├── preview/         预览页（内置服务在 /p/<name> 提供）
     ├── editor/          编辑器静态产物（含 rt/* 共享运行时入口）
     ├── components/      63 个内置组件源码（引擎运行时读取）
-    ├── ui/              三个预渲染 + hydrate 示例页
+    ├── projects/        工作台的样式与逻辑（app.css / app.js）
+    ├── ui/              三个预渲染 + hydrate 示例页（保留做回归，不再从首页入口）
     ├── build/ vendor/   示例页 ESM 与 Svelte 客户端运行时
     └── plugin-ui.mjs
 samples/                 示例组件包（source + zip）
