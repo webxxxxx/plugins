@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-11T17:27:01Z",
+  "generated_at": "2026-12-12T11:20:51Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -798,6 +798,93 @@
       "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
       "license": "Apache-2.0",
       "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "photocraft",
+      "version": "0.1.3",
+      "platform": "aarch64-unknown-linux-musl",
+      "device": null,
+      "file": "photocraft-0.1.3-aarch64-unknown-linux-musl.spk",
+      "size": 158987264,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/photocraft-v0.1.3/photocraft-0.1.3-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-12T11:20:48Z",
+      "id": "photocraft",
+      "name": "PhotoCraft",
+      "desc": "PhotoCraft 无头 MCP 桥 + 内置 WebASM 版：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
+      "ui": true,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/photocraft",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/photocraft/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "photocraft",
+      "version": "0.1.3",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "photocraft-0.1.3-x86_64-pc-windows-msvc.spk",
+      "size": 187456512,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/photocraft-v0.1.3/photocraft-0.1.3-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-12T11:20:48Z",
+      "id": "photocraft",
+      "name": "PhotoCraft",
+      "desc": "PhotoCraft 无头 MCP 桥 + 内置 WebASM 版：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
+      "ui": true,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/photocraft",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/photocraft/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "photocraft",
+      "version": "0.1.3",
+      "platform": "x86_64-unknown-linux-gnu",
+      "device": null,
+      "file": "photocraft-0.1.3-x86_64-unknown-linux-gnu.spk",
+      "size": 171377664,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/photocraft-v0.1.3/photocraft-0.1.3-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-12T11:20:48Z",
+      "id": "photocraft",
+      "name": "PhotoCraft",
+      "desc": "PhotoCraft 无头 MCP 桥 + 内置 WebASM 版：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
+      "ui": true,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/photocraft",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/photocraft/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",
         "name": "webxxxxx",

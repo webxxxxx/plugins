@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "photocraft",
+  "generated_at": "2026-12-12T11:21:15Z",
+  "releases": [
+    {
+      "version": "0.1.3",
+      "released": "2026-12-12T11:20:48Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/obscura-v0.1.5...photocraft-v0.1.3"
+    }
+  ]
+}
