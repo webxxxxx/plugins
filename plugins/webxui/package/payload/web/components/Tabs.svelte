@@ -10,6 +10,8 @@
     tabs = [],
     panels,
     children,
+    panel,
+    designMode = false,
     selected = $bindable(0),
     activeKey = $bindable(""),
     variant = "underline",
@@ -39,6 +41,10 @@
     panels?: readonly Snippet[];
     /** 运行时：当前面板内容由适配器按选中下标渲染。 */
     children?: Snippet;
+    /** 运行时逐下标面板（编辑器设计态用来一次渲染全部面板）。 */
+    panel?: Snippet<[number]>;
+    /** 编辑器设计态：所有面板都渲染，非当前标签的也在画布上可选。 */
+    designMode?: boolean;
     /** 当前下标（bindable，runtime 适配器用它切换 Slot 的 tab）。 */
     selected?: number;
     /** 当前标签 key（bindable，写回 dataModel）；空串表示未指定。 */
@@ -168,7 +174,19 @@
       </div>
     {/each}
   </div>
-  {#if allPanels && panels !== undefined}
+  {#if designMode}
+    {#each items as _, index (index)}
+      <div class="wx-tabs-panel" data-tab-panel={index}>
+        {#if panel}
+          {@render panel(index)}
+        {:else if panels?.[index] !== undefined}
+          {@render panels[index]()}
+        {:else if index === active}
+          {@render children?.()}
+        {/if}
+      </div>
+    {/each}
+  {:else if allPanels && panels !== undefined}
     {#each items as _, index (index)}
       <div
         class="wx-tabs-panel"

@@ -16,6 +16,7 @@
     allPanels = false,
     panels,
     panel,
+    designMode = false,
     actions,
     style,
     width,
@@ -41,6 +42,8 @@
     allPanels?: boolean;
     panels?: readonly Snippet[];
     panel?: Snippet<[number]>;
+    /** 编辑器设计态：所有轮播页都渲染，非当前页也能在画布上选中。 */
+    designMode?: boolean;
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
     style?: unknown;
     a11y?: unknown;
@@ -94,7 +97,17 @@
   {...accessibilityAttributes(a11y)}
 >
   <div class="wx-carousel-viewport" aria-live="polite">
-    {#if allPanels}
+    {#if designMode}
+      {#each slides as slide, index (slide.key)}
+        <div data-carousel-panel={index} class="wx-carousel-design-panel">
+          {#if panels?.[index] !== undefined}
+            {@render panels[index]()}
+          {:else}
+            {@render panel?.(index)}
+          {/if}
+        </div>
+      {/each}
+    {:else if allPanels}
       {#each slides as slide, index (slide.key)}
         <div data-carousel-panel={index} hidden={index !== active}>
           {#if panels?.[index] !== undefined}

@@ -17,6 +17,7 @@
     openKeys = [],
     panels,
     panel,
+    designMode = false,
     actions,
     style,
     width,
@@ -42,6 +43,8 @@
     openKeys?: unknown;
     /** AOT 编译出的每个面板 snippet。 */
     panels?: readonly Snippet[];
+    /** 编辑器设计态：所有面板展开，收起的内容也能在画布上选中。 */
+    designMode?: boolean;
     /** 运行时按面板下标渲染（适配器传入）。 */
     panel?: Snippet<[number]>;
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
@@ -160,7 +163,7 @@
         id={panelId(index)}
         role="region"
         aria-labelledby={headerId(index)}
-        hidden={!isOpen(index)}
+        hidden={!designMode && !isOpen(index)}
       >
         {#if panels?.[index] !== undefined}
           {@render panels[index]()}

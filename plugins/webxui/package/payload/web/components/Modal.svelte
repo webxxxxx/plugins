@@ -13,6 +13,7 @@
     trigger,
     content,
     footer,
+    designMode = false,
     style,
     width,
     height,
@@ -42,6 +43,8 @@
     content?: Snippet;
     /** 对话框底部操作区。 */
     footer?: Snippet;
+    /** 编辑器设计态：关闭时也把内容就地展开（不渲染遮罩/对话框）。 */
+    designMode?: boolean;
     style?: unknown;
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
@@ -120,7 +123,20 @@
     </div>
   {/if}
 
-  {#if open}
+  {#if designMode}
+    <!-- 编辑态：内容就地展开，否则关闭的对话框在画布上是一片空白、子节点选不中。 -->
+    <div class="wx-modal-design" data-design-frame="Modal">
+      {#if title !== ""}
+        <p class="wx-modal-design-title">{title}</p>
+      {/if}
+      {#if content}
+        <div class="wx-modal-design-body">{@render content()}</div>
+      {/if}
+      {#if footer}
+        <div class="wx-modal-design-foot">{@render footer()}</div>
+      {/if}
+    </div>
+  {:else if open}
     <button
       type="button"
       class="wx-modal-backdrop"
@@ -174,6 +190,34 @@
   .wx-modal-trigger {
     display: inline-block;
     cursor: pointer;
+  }
+
+  /* 编辑器设计态容器：虚线框 + 组件名，提示这块是「关闭时不可见」的内容。 */
+  .wx-modal-design {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-2);
+    margin-top: var(--wx-space-2);
+    padding: var(--wx-space-3);
+    border: 1px dashed var(--wx-color-border);
+    border-radius: var(--wx-radius-2);
+    background: color-mix(in srgb, var(--wx-color-muted) 4%, transparent);
+    text-align: left;
+  }
+
+  .wx-modal-design-title {
+    margin: 0;
+    color: var(--wx-color-muted);
+    font-family: var(--wx-font-mono);
+    font-size: var(--wx-font-size-xs);
+  }
+
+  .wx-modal-design-body,
+  .wx-modal-design-foot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-2);
+    min-height: 24px;
   }
 
   .wx-modal-backdrop {

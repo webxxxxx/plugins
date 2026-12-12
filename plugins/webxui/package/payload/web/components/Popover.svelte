@@ -15,6 +15,7 @@
     actions,
     trigger,
     content,
+    designMode = false,
     style,
     width,
     height,
@@ -40,6 +41,8 @@
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
     trigger?: Snippet;
     content?: Snippet;
+    /** 编辑器设计态：关闭时也把内容就地展开（不做浮层定位）。 */
+    designMode?: boolean;
     style?: unknown;
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
@@ -150,7 +153,14 @@
     {@render trigger?.()}
   </div>
 
-  {#if open}
+  {#if designMode}
+    <!-- 编辑态：内容就地展开，否则关闭的浮层在画布上子节点选不中。 -->
+    <div class="wx-popover-design" data-design-frame="Popover">
+      {#if content}
+        <div class="wx-popover-design-body">{@render content()}</div>
+      {/if}
+    </div>
+  {:else if open}
     <div
       bind:this={panelElement}
       class="wx-popover-panel"
@@ -180,6 +190,25 @@
   .wx-popover-trigger {
     display: inline-block;
     cursor: pointer;
+  }
+
+  .wx-popover-design {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-2);
+    margin-top: var(--wx-space-2);
+    padding: var(--wx-space-3);
+    border: 1px dashed var(--wx-color-border);
+    border-radius: var(--wx-radius-2);
+    background: color-mix(in srgb, var(--wx-color-muted) 4%, transparent);
+    text-align: left;
+  }
+
+  .wx-popover-design-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-2);
+    min-height: 24px;
   }
 
   .wx-popover-panel {
