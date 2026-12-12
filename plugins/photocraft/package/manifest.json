@@ -1,0 +1,536 @@
+{
+  "schema": 1,
+  "id": "photocraft",
+  "name": "PhotoCraft",
+  "version": "0.1.0",
+  "desc": "把 PhotoCraft 的无头 MCP 会话包成宿主能力：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/photocraft",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/photocraft/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.1.92",
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/photocraft",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/photocraft",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "tools",
+      "desc": "列出 PhotoCraft MCP server 当前提供的工具（tools/list，自动翻页）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "desc": {
+                  "type": "string"
+                },
+                "inputSchema": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "tools"
+        ]
+      }
+    },
+    {
+      "name": "call",
+      "desc": "调用任意 PhotoCraft MCP 工具；tool 是 tools 返回的名字，arguments 原样透传",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "minLength": 1,
+            "description": "MCP 工具名，例如 doc_open、command_run"
+          },
+          "arguments": {
+            "type": "object",
+            "description": "该工具的参数对象；无参数时传 {}"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000,
+            "description": "本次调用的超时；缺省用配置里的 timeout_ms"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "command_list",
+      "desc": "发现引擎命令（id、标签、菜单路径、参数文档、当前是否可执行）；compact=true 只回 id/label/enabled",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "只查这一个命令 id，返回它的参数文档"
+          },
+          "compact": {
+            "type": "boolean",
+            "description": "只回 id、label、enabled"
+          },
+          "filter": {
+            "type": "string",
+            "description": "按 id、标签或关键词过滤（大小写不敏感）"
+          },
+          "enabled_only": {
+            "type": "boolean",
+            "description": "只回当前能执行的命令"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "command_run",
+      "desc": "执行一个引擎命令；wait=true（默认）等长任务结束，false 返回 job id",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "命令 id，例如 layer.new.layer、filter.blur.gaussianBlur"
+          },
+          "params": {
+            "type": "object",
+            "description": "命令参数对象；用 command_list 查参数文档"
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "长命令是否等待完成，默认 true"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "command_batch",
+      "desc": "按顺序执行最多 256 个命令；不是原子事务，失败前的步骤会保留",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "params": {
+                  "type": "object"
+                },
+                "wait": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "stop_on_error": {
+            "type": "boolean",
+            "description": "第一个失败步骤后停止，默认 true"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_new",
+      "desc": "新建文档（默认 1920x1080、RGB、8-bit、白色）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rgb",
+              "gray",
+              "cmyk",
+              "lab"
+            ]
+          },
+          "depth": {
+            "type": "integer",
+            "enum": [
+              8,
+              16,
+              32
+            ]
+          },
+          "background": {
+            "type": "string",
+            "description": "white / black / transparent / #rrggbb"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_open",
+      "desc": "从读根目录打开一个图片/文档并设为活动文档",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "读根目录下的相对路径（正斜杠）或绝对路径"
+          },
+          "approve_high_memory": {
+            "type": "boolean",
+            "description": "显式批准大 PSD/PSB 导入"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_inspect",
+      "desc": "读取文档状态：图层树、历史、选区、活动图层；空会话返回 document:null",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_save",
+      "desc": "保存文档；path 省略时写回文档自己的文件（仅 PSD/PSB/.pcraft 的原格式）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "写根目录下的相对路径或绝对路径；扩展名决定格式"
+          },
+          "format": {
+            "type": "string",
+            "description": "格式覆盖，例如 pcraft、psd、png、jpg、tif、webp"
+          },
+          "quality": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "JPEG/WebP 质量"
+          },
+          "tiffLayers": {
+            "type": "boolean"
+          },
+          "tiffCompression": {
+            "type": "string",
+            "enum": [
+              "none",
+              "lzw",
+              "zip"
+            ]
+          },
+          "tiffTransparency": {
+            "type": "boolean"
+          },
+          "tiffPyramid": {
+            "type": "boolean"
+          },
+          "tgaBits": {
+            "type": "integer",
+            "enum": [
+              24,
+              32
+            ]
+          },
+          "dpxBits": {
+            "type": "integer",
+            "enum": [
+              8,
+              10,
+              12,
+              16
+            ]
+          },
+          "ddsCompression": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bc1",
+              "bc2",
+              "bc3"
+            ]
+          },
+          "ddsMipmaps": {
+            "type": "boolean"
+          },
+          "pdfSpotPlates": {
+            "type": "boolean"
+          },
+          "pcraftFullComposite": {
+            "type": "boolean"
+          },
+          "maximizeCompatibility": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_export",
+      "desc": "把文档导出为另一种格式（doc_save 的显式 path/format 形式）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "写根目录下的相对路径或绝对路径；扩展名决定格式"
+          },
+          "format": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "tiffLayers": {
+            "type": "boolean"
+          },
+          "tiffCompression": {
+            "type": "string",
+            "enum": [
+              "none",
+              "lzw",
+              "zip"
+            ]
+          },
+          "tiffTransparency": {
+            "type": "boolean"
+          },
+          "tiffPyramid": {
+            "type": "boolean"
+          },
+          "tgaBits": {
+            "type": "integer",
+            "enum": [
+              24,
+              32
+            ]
+          },
+          "dpxBits": {
+            "type": "integer",
+            "enum": [
+              8,
+              10,
+              12,
+              16
+            ]
+          },
+          "ddsCompression": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bc1",
+              "bc2",
+              "bc3"
+            ]
+          },
+          "ddsMipmaps": {
+            "type": "boolean"
+          },
+          "pdfSpotPlates": {
+            "type": "boolean"
+          },
+          "pcraftFullComposite": {
+            "type": "boolean"
+          },
+          "maximizeCompatibility": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_close",
+      "desc": "关闭文档（默认活动文档），不保存",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_place",
+      "desc": "把读根目录下的文件作为嵌入智能对象放入文档",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scale": {
+            "type": "number",
+            "description": "百分比；缺省时按比画布大则缩放"
+          },
+          "fit": {
+            "type": "boolean"
+          },
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "approve_high_memory": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "render_preview",
+      "desc": "渲染展平预览（PNG，返回 $blob）；index 选择文档，max_side 限制最长边（默认 1024，最大 2048）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_side": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2048
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_list",
+      "desc": "列出已打开的文档和活动文档索引",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "agent_folders",
+      "desc": "本次会话允许读取和写入的目录（read_folder / read_folders / write_folder）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jobs_list",
+      "desc": "列出后台任务（运行中的进度、消息、耗时，以及最近结束的任务）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jobs_cancel",
+      "desc": "取消一个后台任务；job 省略时取消全部运行中的任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+[package]
+name = "photocraft"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "photocraft"
+path = "src/lib.rs"
+
+[[bin]]
+name = "photocraft"
+path = "src/main.rs"
+
+# A stdio MCP server used by the tests. It is not copied into the package:
+# `build.json` publishes only the `photocraft` binary.
+[[bin]]
+name = "stub-mcp"
+path = "src/bin/stub_mcp.rs"
+
+[dependencies]
+base64 = "0.22"
+serde_json = "1"
+svcd-plugin = { path = "../../sdk/rust" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
