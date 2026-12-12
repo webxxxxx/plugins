@@ -9,6 +9,7 @@
 //!   /aot/<name>       AOT-exported static HTML (inline CSS, no JS)
 //!   /api/page/<name>  saved page JSON
 //!   /api/components   built-in + imported component catalog
+//!   /api/status       compile-stack status (cold/compiler/warm)
 //!   /api/component/<name>  compiled client module + adapter + CSS
 //!   /assets/* /rt/*   editor runtime chunks (shared with the editor)
 //!
@@ -148,6 +149,8 @@ struct Response {
     status: u16,
     content_type: &'static str,
     body: Vec<u8>,
+    /// Sent as `Cache-Control`; content-hashed files may be cached forever.
+    cache: &'static str,
 }
 
 fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response {
@@ -155,6 +158,7 @@ fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response 
         status,
         content_type,
         body,
+        cache: "no-store",
     }
 }
 
@@ -246,6 +250,9 @@ h1{{font-size:15px;margin:0 0 6px;color:#b42318}}p{{margin:0}}</style></head><bo
     }
     if path == "/api/components" {
         return api_components(ctx);
+    }
+    if path == "/api/status" {
+        return api_status(ctx);
     }
     if let Some(rest) = path.strip_prefix("/api/component/") {
         return api_component(ctx, rest);
@@ -377,6 +384,21 @@ fn api_components(ctx: &Ctx) -> Response {
     }
 }
 
+/// 编译栈状态：`serverReady` 为真表示 SSR/导出那一层也已经装好，下一次渲染
+/// 不再付冷启动的钱。诊断「预览怎么这么慢」时先看这里。
+fn api_status(ctx: &Ctx) -> Response {
+    let status = ctx.engine.status();
+    json(serde_json::json!({
+        "base": ctx.base,
+        "ready": status.ready,
+        "serverReady": status.server_ready,
+        "components": status.components,
+        "renders": status.renders,
+        "lastMs": status.last_ms,
+        "lastError": status.last_error,
+    }))
+}
+
 fn api_component(ctx: &Ctx, raw_name: &str) -> Response {
     let name = raw_name.trim_matches('/');
     let runtime_base = format!("{}/rt/", ctx.base);
@@ -400,8 +422,31 @@ fn serve_file(root: &Path, relative: &str) -> Response {
         path.push(segment);
     }
     match fs::read(&path) {
-        Ok(body) => response(200, mime_for(&path), body),
+        Ok(body) => {
+            let mut response = response(200, mime_for(&path), body);
+            response.cache = cache_policy(relative);
+            response
+        }
         Err(_) => not_found("not found"),
+    }
+}
+
+/// 构建产物的文件名带 8 位内容哈希（`index-BoTsInuw.js`），可以永久缓存；
+/// 其余文件（`rt/*.js`、HTML、页面 JSON）必须每次回源，换了构建就换内容。
+fn cache_policy(relative: &str) -> &'static str {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let Some(dot) = name.rfind('.') else {
+        return "no-cache";
+    };
+    let hash = name[..dot].rsplit('-').next().unwrap_or("");
+    let hashed = hash.len() == 8
+        && hash
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    if hashed {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
     }
 }
 
@@ -440,11 +485,12 @@ fn write_response(
         _ => "OK",
     };
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\nConnection: close\r\n\r\n",
         response.status,
         reason,
         response.content_type,
-        response.body.len()
+        response.body.len(),
+        response.cache
     );
     stream.write_all(head.as_bytes())?;
     if !head_only {
@@ -506,6 +552,18 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashed_assets_are_cached_immutably() {
+        assert_eq!(
+            cache_policy("index-BoTsInuw.js"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(cache_policy("Button-CGmNnjeR.css"), "public, max-age=31536000, immutable");
+        // Runtime entries keep stable names across builds: never cache them.
+        assert_eq!(cache_policy("svelte-a2ui.js"), "no-cache");
+        assert_eq!(cache_policy("preview.html"), "no-cache");
+    }
 
     #[test]
     fn percent_decoding_and_path_rejection() {

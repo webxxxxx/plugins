@@ -56,11 +56,18 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 /api/page/<name> 页面 JSON
 /api/components  内置 + 导入组件 catalog
 /api/component/<name>  编译后的客户端实现 + 适配器 + CSS
+/api/status      编译栈状态：ready / serverReady / 上次渲染耗时
 /assets/* /rt/*  编辑器运行时 chunk（和编辑器共享同一份 Svelte 运行时）
 ```
 
 默认 `127.0.0.1:7788`，端口被占用时退到随机端口；`WEBXUI_PREVIEW_BIND=0.0.0.0:7788`
 可让局域网访问（无鉴权，见「边界」）。
+
+装载编译栈（Svelte 编译器 + 63 个组件的 SSR 编译）要 2～3 秒。插件启动后在
+后台线程里分层预热：`/api/components` 只读组件目录，根本不建 QuickJS worker；
+SSR 那一层按 80 ms 切片编译，交互请求随时插队。所以第一个预览页是几百毫秒，
+不是几秒；预热是否装完看 `/api/status` 的 `serverReady`。带内容哈希的构建产物
+（`/assets/*-<hash>.js`）回 `immutable` 缓存，`/rt/*` 与 HTML 回 `no-cache`。
 
 ## 组件
 

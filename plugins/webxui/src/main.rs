@@ -676,7 +676,14 @@ fn status_json(engine: &Engine, preview: Option<&Preview>) -> Value {
     let status = engine.status();
     json!({
         "previewBase": preview.map(|preview| preview.base.clone()),
-        "engine": if status.ready { "ready" } else { "cold" },
+        "engine": if status.server_ready {
+            "warm"
+        } else if status.ready {
+            "compiler"
+        } else {
+            "cold"
+        },
+        "serverReady": status.server_ready,
         "renders": status.renders,
         "lastMs": round1(status.last_ms),
         "lastError": status.last_error,
@@ -733,6 +740,19 @@ fn main() -> Exit {
         paths.web.display(),
         paths.components_dir().display()
     );
+    // 预热编译栈：打开预览页时 /api/component 已经要编译器，第一次 AOT 渲染也
+    // 要 SSR 那一层，都不该让用户等 QuickJS 现装。先装编译器，过 1.5 秒再装
+    // 全量（错开首屏，避免和浏览器抢 CPU）。
+    if std::env::var_os("WEBXUI_NO_WARM").is_none() {
+        let warm = engine.clone();
+        let _ = std::thread::Builder::new()
+            .name("webxui-warm".into())
+            .spawn(move || {
+                let _ = warm.warm(false);
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                let _ = warm.warm(true);
+            });
+    }
     svcd_plugin::serve(
         context,
         Webui {

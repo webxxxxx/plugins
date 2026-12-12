@@ -14,9 +14,9 @@
 //! Assets are copied from the WebxUI repository; see `assets/PROVENANCE.md`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
@@ -118,7 +118,11 @@ pub struct RenderOutput {
 
 #[derive(Debug, Default)]
 pub struct EngineStatus {
+    /// The QuickJS worker exists (catalog is loaded, compiler may still load).
     pub ready: bool,
+    /// Every compile tier is in the context: renders no longer pay for a cold
+    /// start.
+    pub server_ready: bool,
     pub renders: u64,
     pub last_ms: f64,
     pub last_error: Option<String>,
@@ -165,6 +169,11 @@ enum Job {
         catalog: serde_json::Value,
         reply: Sender<Result<(), String>>,
     },
+    /// Load a compile tier without a caller waiting on a page.
+    Warm {
+        full: bool,
+        reply: Sender<Result<(), String>>,
+    },
     Export {
         snapshot: String,
         name: String,
@@ -200,6 +209,16 @@ impl Engine {
                 title: title.map(str::to_string),
                 reply,
             })
+            .map_err(|_| "渲染线程已退出".to_string())?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+
+    /// 预热：`full=false` 只装编译器（预览页的导入组件要用），`full=true`
+    /// 再把 SSR/导出那一层装上。失败只回报，不改变任何状态。
+    pub fn warm(&self, full: bool) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Job::Warm { full, reply })
             .map_err(|_| "渲染线程已退出".to_string())?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
@@ -277,11 +296,36 @@ impl Engine {
 
 fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
     let mut worker: Option<Worker> = None;
+    // The component catalog is what `/api/components` needs; it is far cheaper
+    // than the QuickJS worker and must not wait for it.
+    let mut catalog: Option<components::Catalog> = None;
     let mut renders = 0u64;
     let mut last_ms = 0.0;
     let mut last_error: Option<String> = None;
+    // 后台预热请求：一轮只跑一小片，交互请求随时插队。
+    let mut warm: Option<Sender<Result<(), String>>> = None;
 
-    for job in rx {
+    loop {
+        if let Some(reply) = warm.take() {
+            let result = ensure_worker(&mut worker, &paths)
+                .and_then(|worker| worker.warm_tick(Duration::from_millis(80)));
+            match result {
+                Ok(true) => {
+                    let _ = reply.send(Ok(()));
+                }
+                // Not done yet: keep the ticket and look for jobs first.
+                Ok(false) => warm = Some(reply),
+                Err(error) => {
+                    last_error = Some(error.clone());
+                    let _ = reply.send(Err(error));
+                }
+            }
+        }
+        let job = match rx.recv_timeout(Duration::from_millis(4)) {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         match job {
             Job::Render {
                 snapshot,
@@ -327,6 +371,7 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
             Job::Status { reply } => {
                 let _ = reply.send(EngineStatus {
                     ready: worker.is_some(),
+                    server_ready: worker.as_ref().map_or(false, |worker| worker.server),
                     renders,
                     last_ms,
                     last_error: last_error.clone(),
@@ -335,20 +380,34 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
             }
             Job::Reload { reply } => {
                 worker = None;
+                catalog = None;
                 let _ = reply.send(Ok(()));
             }
             Job::List { reply } => {
-                let result = ensure_worker(&mut worker, &paths).map(|worker| EngineList {
-                    builtin: worker.catalog.builtin_names(),
-                    imported: worker
-                        .catalog
+                let result = ensure_catalog(&mut catalog, &paths).map(|catalog| EngineList {
+                    builtin: catalog.builtin_names(),
+                    imported: catalog
                         .imported()
                         .iter()
                         .map(|component| components::summary(component))
                         .collect(),
-                    components: worker.components.len(),
+                    components: catalog.components.len(),
                 });
                 let _ = reply.send(result);
+            }
+            Job::Warm { full, reply } => {
+                if full {
+                    // Sliced: the loop compiles a few components per tick so
+                    // /api/components and real renders never queue behind it.
+                    warm = Some(reply);
+                } else {
+                    let result = ensure_worker(&mut worker, &paths)
+                        .and_then(|worker| worker.ensure_compiler());
+                    if let Err(error) = &result {
+                        last_error = Some(error.clone());
+                    }
+                    let _ = reply.send(result);
+                }
             }
             Job::Module {
                 name,
@@ -372,6 +431,23 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
     }
 }
 
+/// `WEBXUI_ENGINE_TRACE=1` prints how long each compile tier took to load.
+fn trace(label: &str, started: Instant) {
+    if std::env::var_os("WEBXUI_ENGINE_TRACE").is_some() {
+        eprintln!("[webxui] {label} tier ready in {} ms", started.elapsed().as_millis());
+    }
+}
+
+fn ensure_catalog<'a>(
+    slot: &'a mut Option<components::Catalog>,
+    paths: &components::Paths,
+) -> Result<&'a components::Catalog, String> {
+    if slot.is_none() {
+        *slot = Some(components::load(paths)?);
+    }
+    Ok(slot.as_ref().expect("catalog was initialized above"))
+}
+
 fn ensure_worker<'a>(
     slot: &'a mut Option<Worker>,
     paths: &components::Paths,
@@ -389,6 +465,18 @@ struct Worker {
     catalog: components::Catalog,
     components: HashMap<String, String>,
     css_cache: HashMap<String, String>,
+    /// Svelte compiler evaluated into the context (the 869 KB bundle).
+    compiler: bool,
+    /// AOT bundle plus the imported-component manifest `WebxuiAot` resolves.
+    aot: bool,
+    /// SSR tier: bootstrap, helpers, server runtime, components compiled.
+    server: bool,
+    /// SSR scaffolding is in the context; `pending` still needs compiling.
+    server_setup: bool,
+    /// Components not yet compiled for the server, popped in budgeted slices.
+    pending: Vec<String>,
+    /// Export tier: the plan bundle behind `WXExport.planForSnapshot`.
+    export: bool,
 }
 
 impl Worker {
@@ -401,89 +489,217 @@ impl Worker {
         runtime.set_loader(WebxuiResolver, WebxuiLoader);
 
         let components = catalog.sources();
-        let mut worker = Self {
+        Ok(Self {
             _runtime: runtime,
             context,
             catalog,
             components,
             css_cache: HashMap::new(),
-        };
-        worker.init()?;
-        Ok(worker)
-    }
-
-    fn init(&mut self) -> Result<(), String> {
-        let Worker {
-            context,
-            components,
-            catalog,
-            ..
-        } = self;
-        let imported_manifest = catalog.imported_manifest();
-        context.with(|ctx| {
-            ctx.eval::<(), _>(COMPILER_JS)
-                .map_err(|error| format!("load Svelte compiler: {}", describe(&ctx, error)))?;
-            ctx.eval::<(), _>(AOT_BUNDLE_JS)
-                .map_err(|error| format!("load AOT bundle: {}", describe(&ctx, error)))?;
-            ctx.eval::<(), _>(EXPORT_PLAN_JS)
-                .map_err(|error| format!("load export plan bundle: {}", describe(&ctx, error)))?;
-            ctx.globals()
-                .set("__wx_components", imported_manifest)
-                .map_err(|error| format!("set imported catalog: {}", describe(&ctx, error)))?;
-            ctx.eval::<(), _>("WebxuiAot.registerComponents(__wx_components)")
-                .map_err(|error| {
-                    format!("register imported components: {}", describe(&ctx, error))
-                })?;
-            ctx.eval::<(), _>(MODULE_BOOTSTRAP)
-                .map_err(|error| format!("module bootstrap: {}", describe(&ctx, error)))?;
-            ctx.eval::<(), _>(SERVER_HELPERS_JS)
-                .map_err(|error| format!("load server helpers: {}", describe(&ctx, error)))?;
-
-            let modules: Object<'_> = ctx
-                .globals()
-                .get("__WX_MODULES")
-                .map_err(|error| format!("read __WX_MODULES: {}", describe(&ctx, error)))?;
-            modules
-                .set(SERVER_MODULE, SERVER_RUNTIME_JS)
-                .map_err(|error| format!("register svelte-server: {}", describe(&ctx, error)))?;
-            modules
-                .set(SERVER_SHIM_MODULE, SERVER_SVELTE_SHIM)
-                .map_err(|error| format!("register svelte shim: {}", describe(&ctx, error)))?;
-
-            let mut names: Vec<&String> = components.keys().collect();
-            names.sort();
-            for name in names {
-                let source = &components[name];
-                let (js, _css) = compile_component(
-                    &ctx,
-                    &format!("{name}.svelte"),
-                    source,
-                    CompileTarget::Server,
-                )?;
-                modules
-                    .set(format!("component:{name}"), rewrite_server_imports(&js))
-                    .map_err(|error| {
-                        format!("register component {name}: {}", describe(&ctx, error))
-                    })?;
-            }
-
-            let (module, promise) = Module::declare(ctx.clone(), SERVER_MODULE, SERVER_RUNTIME_JS)
-                .and_then(Module::eval)
-                .map_err(|error| format!("eval svelte-server: {}", describe(&ctx, error)))?;
-            promise
-                .finish::<()>()
-                .map_err(|error| format!("svelte-server promise: {}", describe(&ctx, error)))?;
-            let render: Function<'_> = module
-                .get("render")
-                .map_err(|error| format!("read svelte render: {}", describe(&ctx, error)))?;
-            ctx.globals()
-                .set("__wx_render", render)
-                .map_err(|error| format!("expose render: {}", describe(&ctx, error)))?;
-            Ok(())
+            compiler: false,
+            aot: false,
+            server: false,
+            server_setup: false,
+            pending: Vec::new(),
+            export: false,
         })
     }
 
+    /// The 869 KB Svelte compiler. `/api/component/<name>` (imported components
+    /// on the preview page) needs exactly this and nothing else.
+    fn ensure_compiler(&mut self) -> Result<(), String> {
+        if self.compiler {
+            return Ok(());
+        }
+        let started = Instant::now();
+        self.context.with(|ctx| {
+            ctx.eval::<(), _>(COMPILER_JS)
+                .map_err(|error| format!("load Svelte compiler: {}", describe(&ctx, error)))
+        })?;
+        self.compiler = true;
+        trace("compiler", started);
+        Ok(())
+    }
+
+    /// The A2UI bundle `compileSurface` lives in, plus the imported components
+    /// it has to know about. Both SSR and export need it.
+    fn ensure_aot(&mut self) -> Result<(), String> {
+        if self.aot {
+            return Ok(());
+        }
+        let started = Instant::now();
+        {
+            let Worker { context, catalog, .. } = self;
+            let imported_manifest = catalog.imported_manifest();
+            context.with(|ctx| -> Result<(), String> {
+                ctx.eval::<(), _>(AOT_BUNDLE_JS)
+                    .map_err(|error| format!("load AOT bundle: {}", describe(&ctx, error)))?;
+                ctx.globals()
+                    .set("__wx_components", imported_manifest)
+                    .map_err(|error| format!("set imported catalog: {}", describe(&ctx, error)))?;
+                ctx.eval::<(), _>("WebxuiAot.registerComponents(__wx_components)")
+                    .map_err(|error| {
+                        format!("register imported components: {}", describe(&ctx, error))
+                    })?;
+                Ok(())
+            })?;
+        }
+        self.aot = true;
+        trace("aot", started);
+        Ok(())
+    }
+
+    /// SSR tier. `render_in` imports whatever the page uses from `__WX_MODULES`,
+    /// so every component is compiled here — but only when a render happens, not
+    /// when the preview page merely asks for the component list.
+    fn ensure_server(&mut self) -> Result<(), String> {
+        self.ensure_compiler()?;
+        self.ensure_aot()?;
+        if self.server {
+            return Ok(());
+        }
+        let started = Instant::now();
+        self.server_setup()?;
+        self.compile_pending(None)?;
+        self.server_finish()?;
+        trace("server", started);
+        Ok(())
+    }
+
+    /// 后台预热的一小片：最多花 `budget`，返回是否已经全部就绪。真正的渲染走
+    /// `ensure_server`，两者共用同一条待编译队列，已经编过的不会重编。
+    fn warm_tick(&mut self, budget: Duration) -> Result<bool, String> {
+        self.ensure_compiler()?;
+        self.ensure_aot()?;
+        if self.server {
+            return Ok(true);
+        }
+        self.server_setup()?;
+        if !self.compile_pending(Some(budget))? {
+            return Ok(false);
+        }
+        self.server_finish()?;
+        Ok(true)
+    }
+
+    /// One-time SSR scaffolding: bootstrap, helpers, server runtime sources and
+    /// the queue of components still to compile.
+    fn server_setup(&mut self) -> Result<(), String> {
+        if self.server_setup {
+            return Ok(());
+        }
+        {
+            let Worker { context, .. } = self;
+            context.with(|ctx| -> Result<(), String> {
+                ctx.eval::<(), _>(MODULE_BOOTSTRAP)
+                    .map_err(|error| format!("module bootstrap: {}", describe(&ctx, error)))?;
+                ctx.eval::<(), _>(SERVER_HELPERS_JS)
+                    .map_err(|error| format!("load server helpers: {}", describe(&ctx, error)))?;
+                let modules: Object<'_> = ctx
+                    .globals()
+                    .get("__WX_MODULES")
+                    .map_err(|error| format!("read __WX_MODULES: {}", describe(&ctx, error)))?;
+                modules
+                    .set(SERVER_MODULE, SERVER_RUNTIME_JS)
+                    .map_err(|error| format!("register svelte-server: {}", describe(&ctx, error)))?;
+                modules
+                    .set(SERVER_SHIM_MODULE, SERVER_SVELTE_SHIM)
+                    .map_err(|error| format!("register svelte shim: {}", describe(&ctx, error)))?;
+                Ok(())
+            })?;
+        }
+        let mut names: Vec<String> = self.components.keys().cloned().collect();
+        names.sort();
+        self.pending = names;
+        self.server_setup = true;
+        Ok(())
+    }
+
+    /// Compile queued components for the server, honouring an optional time
+    /// budget. Returns true when the queue is empty.
+    fn compile_pending(&mut self, budget: Option<Duration>) -> Result<bool, String> {
+        let started = Instant::now();
+        while let Some(name) = self.pending.pop() {
+            {
+                let Worker {
+                    context,
+                    components,
+                    ..
+                } = self;
+                let source = components.get(&name).cloned().unwrap_or_default();
+                context.with(|ctx| -> Result<(), String> {
+                    let (js, _css) = compile_component(
+                        &ctx,
+                        &format!("{name}.svelte"),
+                        &source,
+                        CompileTarget::Server,
+                    )?;
+                    let modules: Object<'_> = ctx
+                        .globals()
+                        .get("__WX_MODULES")
+                        .map_err(|error| format!("read __WX_MODULES: {}", describe(&ctx, error)))?;
+                    modules
+                        .set(format!("component:{name}"), rewrite_server_imports(&js))
+                        .map_err(|error| {
+                            format!("register component {name}: {}", describe(&ctx, error))
+                        })?;
+                    Ok(())
+                })?;
+            }
+            if let Some(budget) = budget {
+                if started.elapsed() >= budget {
+                    return Ok(self.pending.is_empty());
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Last SSR step: evaluate the server runtime and expose `__wx_render`.
+    fn server_finish(&mut self) -> Result<(), String> {
+        if self.server {
+            return Ok(());
+        }
+        {
+            let Worker { context, .. } = self;
+            context.with(|ctx| -> Result<(), String> {
+                let (module, promise) = Module::declare(ctx.clone(), SERVER_MODULE, SERVER_RUNTIME_JS)
+                    .and_then(Module::eval)
+                    .map_err(|error| format!("eval svelte-server: {}", describe(&ctx, error)))?;
+                promise
+                    .finish::<()>()
+                    .map_err(|error| format!("svelte-server promise: {}", describe(&ctx, error)))?;
+                let render: Function<'_> = module
+                    .get("render")
+                    .map_err(|error| format!("read svelte render: {}", describe(&ctx, error)))?;
+                ctx.globals()
+                    .set("__wx_render", render)
+                    .map_err(|error| format!("expose render: {}", describe(&ctx, error)))?;
+                Ok(())
+            })?;
+        }
+        self.server = true;
+        Ok(())
+    }
+
+    /// Export tier: the plan bundle behind `WXExport.planForSnapshot` and
+    /// `WXExport.assemblePage`.
+    fn ensure_export(&mut self) -> Result<(), String> {
+        self.ensure_aot()?;
+        if self.export {
+            return Ok(());
+        }
+        let started = Instant::now();
+        self.context.with(|ctx| {
+            ctx.eval::<(), _>(EXPORT_PLAN_JS)
+                .map_err(|error| format!("load export plan bundle: {}", describe(&ctx, error)))
+        })?;
+        self.export = true;
+        trace("export", started);
+        Ok(())
+    }
+
     fn render(&mut self, snapshot: &str, title: Option<&str>) -> Result<RenderOutput, String> {
+        self.ensure_server()?;
         let Worker {
             context,
             components,
@@ -500,6 +716,8 @@ impl Worker {
         route: &str,
         title: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
+        self.ensure_export()?;
+        self.ensure_server()?;
         let Worker {
             context,
             components,
@@ -516,13 +734,15 @@ impl Worker {
         {
             return Err("runtimeBase 必须是绝对 URL 且以 / 结尾".to_string());
         }
-        let component = self
+        let catalog = self
             .catalog
             .get(name)
             .ok_or_else(|| format!("没有这个组件：{name}"))?;
-        if !component.imported {
+        if !catalog.imported {
             return Err(format!("{name} 是内置组件，不需要运行时模块"));
         }
+        let catalog = catalog.catalog.clone();
+        self.ensure_compiler()?;
         let base = runtime_base.to_string();
         let Worker {
             context,
@@ -534,7 +754,6 @@ impl Worker {
             .get(name)
             .ok_or_else(|| format!("没有这个组件：{name}"))?
             .clone();
-        let catalog = component.catalog.clone();
         context.with(|ctx| {
             let (implementation, _) = compile_component(
                 &ctx,
@@ -562,6 +781,7 @@ impl Worker {
 
     /// Compile a candidate package before it is written to the data dir.
     fn validate(&mut self, source: &str, catalog: &serde_json::Value) -> Result<(), String> {
+        self.ensure_compiler()?;
         let Worker { context, .. } = self;
         let adapter_source = components::adapter_source("Imported", catalog);
         context.with(|ctx| {
@@ -1138,6 +1358,30 @@ mod tests {
             std::env::temp_dir().join(format!("webxui-test-{}", std::process::id())),
         ))
         .expect("engine thread")
+    }
+
+    #[test]
+    fn listing_components_does_not_boot_the_worker() {
+        let engine = test_engine();
+        let list = engine.list().expect("list");
+        assert!(list.components > 0);
+        assert!(
+            !engine.status().ready,
+            "listing components must not create the QuickJS worker"
+        );
+    }
+
+    #[test]
+    fn warming_early_keeps_rendering_correct() {
+        let engine = test_engine();
+        engine.warm(false).expect("warm the compiler");
+        engine.warm(true).expect("warm the SSR tier");
+        assert!(engine.status().server_ready, "warm(true) must finish the tier");
+        let output = engine
+            .render(page("services").expect("services").snapshot, None)
+            .expect("render after warm");
+        assert!(output.html.contains("服务概览"));
+        assert_eq!(output.css_missing, 0);
     }
 
     #[test]
