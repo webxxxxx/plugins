@@ -15,7 +15,8 @@
 //! exclusively for the protocol.
 //!
 //! A plugin author implements [`Plugin`] (plus [`multiplex::RawPlugin`] when it
-//! speaks protocol 3) and nothing else.
+//! speaks protocol 3) and nothing else. A plugin whose capabilities are safe to
+//! overlap implements [`ParallelPlugin`] and is served by [`serve_parallel`].
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -500,9 +501,41 @@ pub trait Plugin: Send + 'static {
     }
 }
 
+/// A plugin whose capabilities are safe to run concurrently.
+///
+/// [`Plugin`] gets `&mut self`, so [`serve`] serialises every call behind one
+/// mutex: four workers, one call at a time. A `ParallelPlugin` gets `&self` and
+/// the runtime calls it from every worker thread at once, so concurrent calls
+/// actually overlap. State that needs exclusive access must sit behind the
+/// plugin's own lock, or be split so each call touches its own resource.
+///
+/// Use it for stateless work (spawning a child process, pure computation) and
+/// keep [`Plugin`] when a capability mutates a session (an MCP connection, a
+/// lazily loaded model cache).
+pub trait ParallelPlugin: Send + Sync + 'static {
+    /// Capability names this plugin serves. Must equal `capabilities[].name` in
+    /// `package/manifest.json`; the template ships a test that enforces it.
+    const CAPABILITIES: &'static [&'static str];
+
+    /// Run one capability. May be called from several worker threads at once.
+    fn call(&self, name: &str, arguments: &Value) -> ToolOutcome;
+
+    /// One line for `svc status`. Runs concurrently with calls, so it must not
+    /// block on the plugin's internal locks.
+    fn status(&self) -> Option<String> {
+        None
+    }
+}
+
 /// Serve protocol 1 until stdin closes or the host asks us to stop.
 pub fn serve<P: Plugin>(context: Context, plugin: P) -> Exit {
     serve_on(io::stdin(), io::stdout(), context, plugin)
+}
+
+/// Serve a [`ParallelPlugin`]: every worker calls `call(&self)` directly, with
+/// no plugin-wide lock, so concurrent capability calls actually overlap.
+pub fn serve_parallel<P: ParallelPlugin>(context: Context, plugin: P) -> Exit {
+    serve_on_parallel(io::stdin(), io::stdout(), context, plugin)
 }
 
 /// [`serve`] over an explicit reader/writer pair. Public for tests and for
@@ -514,13 +547,30 @@ where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
 {
+    serve_dispatcher(reader, writer, context, Arc::new(Mutex::new(plugin)))
+}
+
+/// [`serve_parallel`] over an explicit reader/writer pair.
+pub fn serve_on_parallel<P, R, W>(reader: R, writer: W, context: Context, plugin: P) -> Exit
+where
+    P: ParallelPlugin,
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    serve_dispatcher(reader, writer, context, Arc::new(runtime::Parallel(plugin)))
+}
+
+fn serve_dispatcher<D, R, W>(reader: R, writer: W, context: Context, dispatcher: Arc<D>) -> Exit
+where
+    D: runtime::Dispatcher,
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
     install_panic_hook();
     install_sink(Sink::Lines(Mutex::new(Box::new(writer))));
 
-    let plugin = Arc::new(Mutex::new(plugin));
-    let pool = runtime::Pool::new(Arc::clone(&plugin), context.id());
-
-    read_loop(BufReader::new(reader), &context, &pool, &plugin);
+    let pool = runtime::Pool::new(Arc::clone(&dispatcher), context.id());
+    read_loop(BufReader::new(reader), &context, &pool, &dispatcher);
 
     // Stop accepting work, tell the workers, refuse any core call still in
     // flight, and give them the stop budget to fold their loops and finish what
@@ -530,11 +580,11 @@ where
     pool.drain(STOP_BUDGET);
 }
 
-fn read_loop<P: Plugin, R: BufRead>(
+fn read_loop<D: runtime::Dispatcher, R: BufRead>(
     mut reader: R,
     context: &Context,
     pool: &runtime::Pool,
-    plugin: &Arc<Mutex<P>>,
+    dispatcher: &Arc<D>,
 ) {
     let mut line = String::new();
 
@@ -564,18 +614,10 @@ fn read_loop<P: Plugin, R: BufRead>(
             continue;
         }
 
-        match runtime::dispatch(&frame, context, pool, plugin) {
+        match runtime::dispatch(&frame, context, pool, dispatcher) {
             runtime::Action::Stop => return,
             runtime::Action::Continue => {}
         }
-    }
-}
-
-pub(crate) fn status_text<P: Plugin>(plugin: &Arc<Mutex<P>>) -> String {
-    match plugin.try_lock() {
-        Ok(guard) => guard.status().unwrap_or_else(|| "running".to_string()),
-        // A capability holds the lock; never block the probe behind it.
-        Err(_) => "busy".to_string(),
     }
 }
 
@@ -599,22 +641,42 @@ pub fn emit(method: &str, params: Value) {
 /// silently printing a `$blobPath` would hand the caller a path the host never
 /// materializes. A capability that returns blobs stays on the service carrier.
 pub fn oneshot<P: Plugin>(mut plugin: P, capability: &str) -> Result<(), String> {
-    if !P::CAPABILITIES.contains(&capability) {
-        return Err(format!(
-            "unknown capability {capability}; expected one of: {}",
-            P::CAPABILITIES.join(", ")
-        ));
+    check_capability(P::CAPABILITIES, capability)?;
+    let arguments = read_arguments()?;
+    finish(plugin.call(capability, &arguments))
+}
+
+/// [`oneshot`] for a [`ParallelPlugin`]: the same hook contract, with the
+/// capability called through `&self`.
+pub fn oneshot_parallel<P: ParallelPlugin>(plugin: P, capability: &str) -> Result<(), String> {
+    check_capability(P::CAPABILITIES, capability)?;
+    let arguments = read_arguments()?;
+    finish(plugin.call(capability, &arguments))
+}
+
+fn check_capability(capabilities: &[&str], capability: &str) -> Result<(), String> {
+    if capabilities.contains(&capability) {
+        return Ok(());
     }
+    Err(format!(
+        "unknown capability {capability}; expected one of: {}",
+        capabilities.join(", ")
+    ))
+}
+
+fn read_arguments() -> Result<Value, String> {
     let mut input = String::new();
     io::stdin()
         .read_to_string(&mut input)
         .map_err(|error| format!("cannot read arguments: {error}"))?;
-    let arguments = if input.trim().is_empty() {
-        Value::Object(Default::default())
-    } else {
-        serde_json::from_str(&input).map_err(|error| format!("arguments are not JSON: {error}"))?
-    };
-    match plugin.call(capability, &arguments) {
+    if input.trim().is_empty() {
+        return Ok(Value::Object(Default::default()));
+    }
+    serde_json::from_str(&input).map_err(|error| format!("arguments are not JSON: {error}"))
+}
+
+fn finish(outcome: ToolOutcome) -> Result<(), String> {
+    match outcome {
         ToolOutcome::Text(text) => {
             println!("{text}");
             Ok(())
@@ -974,5 +1036,135 @@ mod batch_tests {
             .as_str()
             .expect("error")
             .contains("cannot call itself"));
+    }
+
+    /// The runtime installs one process-wide sink, so tests that serve must not
+    /// run concurrently with each other.
+    static SERVE_GUARD: Mutex<()> = Mutex::new(());
+
+    fn serve_guard() -> std::sync::MutexGuard<'static, ()> {
+        match SERVE_GUARD.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn call_replies(plugin: impl ParallelPlugin, frames: &str) -> Vec<Value> {
+        let writer = Capture::default();
+        serve_on_parallel(
+            io::Cursor::new(frames.as_bytes().to_vec()),
+            writer.clone(),
+            Context::from_env(),
+            plugin,
+        );
+        let text = String::from_utf8(writer.0.lock().unwrap().clone()).expect("utf-8 replies");
+        text.lines()
+            .map(|line| serde_json::from_str(line).expect("reply is JSON"))
+            .collect()
+    }
+
+    /// Two calls that both wait for the other one: only a runtime that runs
+    /// them at the same time lets both get past the gate. A serialised runtime
+    /// times out on the first call and answers both with an error.
+    #[test]
+    fn parallel_plugins_run_two_calls_at_once() {
+        let _guard = serve_guard();
+
+        struct Gate {
+            entered: Mutex<usize>,
+            ready: std::sync::Condvar,
+        }
+        struct Overlap {
+            gate: Arc<Gate>,
+        }
+        impl ParallelPlugin for Overlap {
+            const CAPABILITIES: &'static [&'static str] = &["probe"];
+
+            fn call(&self, _name: &str, _arguments: &Value) -> ToolOutcome {
+                let mut entered = self.gate.entered.lock().unwrap();
+                *entered += 1;
+                self.gate.ready.notify_all();
+                let (entered, _) = self
+                    .gate
+                    .ready
+                    .wait_timeout_while(entered, Duration::from_secs(3), |count| *count < 2)
+                    .unwrap();
+                if *entered >= 2 {
+                    ToolOutcome::text("overlapped")
+                } else {
+                    ToolOutcome::error("the second call never started while the first was running")
+                }
+            }
+        }
+
+        let frames = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"probe","arguments":{}}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"probe","arguments":{}}}"#,
+            "\n",
+        );
+        let replies = call_replies(
+            Overlap {
+                gate: Arc::new(Gate {
+                    entered: Mutex::new(0),
+                    ready: std::sync::Condvar::new(),
+                }),
+            },
+            frames,
+        );
+        assert_eq!(replies.len(), 2, "both calls must be answered");
+        for reply in replies {
+            assert_eq!(reply["result"]["isError"], json!(false), "{reply}");
+        }
+    }
+
+    /// One panicking capability answers an error and leaves the pool usable:
+    /// the next call must still succeed.
+    #[test]
+    fn a_panicking_parallel_call_does_not_kill_the_pool() {
+        let _guard = serve_guard();
+
+        struct Panicky;
+        impl ParallelPlugin for Panicky {
+            const CAPABILITIES: &'static [&'static str] = &["boom", "ok"];
+
+            fn call(&self, name: &str, _arguments: &Value) -> ToolOutcome {
+                if name == "boom" {
+                    panic!("deliberate test panic");
+                }
+                ToolOutcome::text("alive")
+            }
+        }
+
+        let frames = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"boom","arguments":{}}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ok","arguments":{}}}"#,
+            "\n",
+        );
+        let replies = call_replies(Panicky, frames);
+        let by_id: std::collections::HashMap<String, Value> = replies
+            .into_iter()
+            .map(|reply| (reply["id"].to_string(), reply))
+            .collect();
+        assert_eq!(by_id["1"]["result"]["isError"], json!(true));
+        assert!(by_id["1"]["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text")
+            .contains("panicked"));
+        assert_eq!(by_id["2"]["result"]["isError"], json!(false));
     }
 }

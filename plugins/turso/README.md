@@ -114,9 +114,15 @@ svc logs turso --lines 100
 
 ## 说明与限制
 
-- **单写者**：SQLite/Turso 同一时间只允许一个写事务；`concurrent: false` 让宿主
-  把同一个包的 hook 调用串行化，避免并发写直接撞 `database is locked`。服务模式
-  的并发调用仍由宿主工作池处理，写多读少的场景建议只走 tool 模式。
+- **服务模式并行**：Turso 是 `ParallelPlugin`（`serve_parallel`），能力体外面没有插件级
+  互斥锁，4 个 worker 可以同时跑 4 条调用；不同 db 完全独立，各自起 `tursodb` 进程、
+  各自文件锁，不会互相排队。队列深度 64，满了返回 `-32603`。
+- **同一 db 的并发写**：仍受 SQLite 文件锁约束，写多读少时把写调用串起来。
+- **tool 模式串行**：清单里 `concurrent: false`，宿主会把同一个包的 hook 调用串行化；
+  每次调用仍是独立进程，跑完就退。
+- **临时目录**：`tursodb` 的大排序/连接会往 `TMP` 写临时文件；插件把
+  `TMP`/`TEMP`/`TMPDIR` 指到 `<plugin>/data/tmp`，因为 hook 环境是清空的（Windows 只留
+  `SystemRoot`/`WINDIR`），系统临时目录在那边不可写。
 - **大结果**：单帧 1 MiB。`SELECT` 返回很大的结果集时用 `LIMIT` 分页，或把结果
   写成文件再用其它插件读取；插件目前不产出 `$blob`。
 - **没有权限模型**：数据库文件的权限就是这次调用的权限，插件不区分读写用户；

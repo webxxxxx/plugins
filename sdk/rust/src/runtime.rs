@@ -15,12 +15,66 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{reply_error, reply_result, status_text, Context, Plugin, QUEUE_DEPTH, WORKER_THREADS};
+use crate::{
+    reply_error, reply_result, Context, ParallelPlugin, Plugin, ToolOutcome, QUEUE_DEPTH,
+    WORKER_THREADS,
+};
 
 pub(crate) struct Job {
     pub id: Value,
     pub name: String,
     pub arguments: Value,
+}
+
+/// How a worker turns a `tools/call` into an answer.
+///
+/// Two implementations: the shared `Mutex<Plugin>` serialises
+/// `call(&mut self)` behind the lock (`serve`), `Parallel` calls
+/// `ParallelPlugin::call(&self)` from every worker at once (`serve_parallel`).
+pub(crate) trait Dispatcher: Send + Sync + 'static {
+    fn capabilities(&self) -> &'static [&'static str];
+    fn invoke(&self, name: &str, arguments: &Value) -> ToolOutcome;
+    fn status(&self) -> String;
+}
+
+impl<P: Plugin> Dispatcher for Mutex<P> {
+    fn capabilities(&self) -> &'static [&'static str] {
+        P::CAPABILITIES
+    }
+
+    fn invoke(&self, name: &str, arguments: &Value) -> ToolOutcome {
+        let mut guard = match self.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.call(name, arguments)
+    }
+
+    /// `status()` must never wait behind a running call: a probe that blocks
+    /// would report the plugin as dead while it is only busy.
+    fn status(&self) -> String {
+        match self.try_lock() {
+            Ok(guard) => guard.status().unwrap_or_else(|| "running".to_string()),
+            Err(_) => "busy".to_string(),
+        }
+    }
+}
+
+/// Wraps a [`ParallelPlugin`] so the pool owns it without a lock.
+pub(crate) struct Parallel<P>(pub P);
+
+impl<P: ParallelPlugin> Dispatcher for Parallel<P> {
+    fn capabilities(&self) -> &'static [&'static str] {
+        P::CAPABILITIES
+    }
+
+    fn invoke(&self, name: &str, arguments: &Value) -> ToolOutcome {
+        self.0.call(name, arguments)
+    }
+
+    fn status(&self) -> String {
+        self.0.status().unwrap_or_else(|| "running".to_string())
+    }
 }
 
 /// What happened to a submitted call. The caller owns the reply in every case.
@@ -39,17 +93,17 @@ pub(crate) struct Pool {
 }
 
 impl Pool {
-    pub(crate) fn new<P: Plugin>(plugin: Arc<Mutex<P>>, id: &str) -> Pool {
+    pub(crate) fn new<D: Dispatcher>(dispatcher: Arc<D>, id: &str) -> Pool {
         let (sender, receiver) = mpsc::sync_channel::<Job>(QUEUE_DEPTH);
         let receiver = Arc::new(Mutex::new(receiver));
         let pending = Arc::new(AtomicUsize::new(0));
         for index in 0..WORKER_THREADS {
-            let plugin = Arc::clone(&plugin);
+            let dispatcher = Arc::clone(&dispatcher);
             let receiver = Arc::clone(&receiver);
             let pending = Arc::clone(&pending);
             let _ = thread::Builder::new()
                 .name(format!("{id}-call-{index}"))
-                .spawn(move || worker_loop(plugin, receiver, pending));
+                .spawn(move || worker_loop(dispatcher, receiver, pending));
         }
         Pool { sender, pending }
     }
@@ -83,8 +137,8 @@ impl Pool {
     }
 }
 
-fn worker_loop<P: Plugin>(
-    plugin: Arc<Mutex<P>>,
+fn worker_loop<D: Dispatcher>(
+    dispatcher: Arc<D>,
     receiver: Arc<Mutex<Receiver<Job>>>,
     pending: Arc<AtomicUsize>,
 ) {
@@ -99,13 +153,15 @@ fn worker_loop<P: Plugin>(
             guard.recv()
         };
         let Ok(job) = job else { return };
-        let outcome = {
-            let mut guard = match plugin.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            guard.call(&job.name, &job.arguments)
-        };
+        // A capability that panics must not kill the worker thread: the reply
+        // is an error, and the pool keeps all its workers. `AssertUnwindSafe`
+        // is fine here because the plugin cannot be observed by the next call
+        // until this one returns (the serial path re-locks; the parallel path
+        // requires `Sync` and plugin-owned state).
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            dispatcher.invoke(&job.name, &job.arguments)
+        }))
+        .unwrap_or_else(|_| ToolOutcome::error(format!("{} panicked", job.name)));
         crate::reply_result(&job.id, outcome.into_result());
         pending.fetch_sub(1, Ordering::SeqCst);
     }
@@ -122,11 +178,11 @@ pub(crate) enum Action {
 /// The method set, the reply shapes and the error codes are the contract: a
 /// plugin must hear the same answers whichever transport it speaks, so both
 /// read loops call this one function.
-pub(crate) fn dispatch<P: Plugin>(
+pub(crate) fn dispatch<D: Dispatcher>(
     frame: &Value,
     context: &Context,
     pool: &Pool,
-    plugin: &Arc<Mutex<P>>,
+    dispatcher: &Arc<D>,
 ) -> Action {
     let id = frame.get("id").cloned().unwrap_or(Value::Null);
     let method = frame.get("method").and_then(Value::as_str).unwrap_or("");
@@ -142,7 +198,7 @@ pub(crate) fn dispatch<P: Plugin>(
     match method {
         "svcd.ping" => reply_result(&id, json!({ "ok": true })),
         "svcd.status" => {
-            let summary = status_text(plugin);
+            let summary = dispatcher.status();
             reply_result(&id, json!({ "summary": summary, "details": {} }));
         }
         "svcd.shutdown" => {
@@ -158,7 +214,7 @@ pub(crate) fn dispatch<P: Plugin>(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            if !P::CAPABILITIES.contains(&name.as_str()) {
+            if !dispatcher.capabilities().contains(&name.as_str()) {
                 reply_error(&id, -32602, &format!("unknown tool: {name}"));
                 return Action::Continue;
             }

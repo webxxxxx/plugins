@@ -1130,7 +1130,9 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 | API | 作用 |
 | --- | --- |
 | `serve(Context::from_env(), plugin)` | 协议 1 循环：有界工作池、取消、按 id 乱序回复 |
+| `serve_parallel(Context::from_env(), plugin)` | 同上，但 `ParallelPlugin` 的能力体不加插件级锁，可真正并行 |
 | `serve_on(reader, writer, ctx, plugin)` | 测试/嵌入用，不占进程 stdio（协议 1） |
+| `serve_on_parallel(reader, writer, ctx, plugin)` | 同上，并行入口的测试/嵌入版本 |
 | `multiplex::serve(ctx, plugin)` | 协议 3：stream 0 JSON-RPC + raw 流 |
 | `multiplex::serve_with(ctx, plugin, Limits { .. })` | 显式设置 JSON/raw 单帧上限 |
 | `multiplex::serve_on(reader, writer, ctx, plugin, limits)` | 测试/嵌入用，不占进程 stdio |
@@ -1139,7 +1141,14 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 | `Streams::send(stream, bytes)` | 往 raw 流写帧；有界，满时 `SendError::Busy` |
 | `Streams::send_json(value)` | 从 raw 回调往 stream 0 发 JSON-RPC 通知 |
 | `Streams::close(stream)` | 主动结束一条 raw 流；宿主把 WebSocket 关闭（1000） |
-| `Plugin::call(name, args)` | 你的能力实现 |
+| `Plugin::call(name, args)` | 你的能力实现（`&mut self`，`serve` 会串行化） |
+| `ParallelPlugin::call(name, args)` | 无共享可变状态的能力实现（`&self`，`serve_parallel` 并行调用） |
+
+`serve` 把插件放进一把 `Mutex`，4 个 worker 同一时刻只有一个在跑能力；要真正并行，
+实现 `ParallelPlugin` 并用 `serve_parallel`。判断标准：能力体只读共享状态、每次调用
+自己拿资源（起子进程、读文件、纯计算）。需要独占会话的（MCP 连接、懒加载模型缓存）
+继续用 `Plugin`；也可以把可变状态收进插件自己的 `Mutex`，让锁的粒度由你决定。
+协议 3（`multiplex::serve`）仍是串行路径。
 | `Plugin::status()` | `svc status` 的一行摘要 |
 | `ToolOutcome::text / error` | 文本结果 / 错误结果 |
 | `ToolOutcome::Blob { path, name, mime_type }` | 大结果（`$blobPath`） |

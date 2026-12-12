@@ -2,9 +2,11 @@
 //
 // Every statement runs in a one-shot `tursodb` process against the configured
 // database file, so the plugin never holds the file open between calls and an
-// upgrade cannot leave a half-written WAL behind. Service mode keeps the plugin
-// resident so the host can route calls without a cold start; tool mode
-// (`modes: ["service", "tool"]`) runs the same capability body once and exits.
+// upgrade cannot leave a half-written WAL behind. The plugin has no shared
+// mutable state, so it is a `ParallelPlugin`: service-mode calls run on the
+// worker pool at the same time (different databases never queue behind each
+// other), and tool mode (`modes: ["service", "tool"]`) runs the same
+// capability body once and exits.
 
 mod config;
 
@@ -16,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-use svcd_plugin::{log_info, oneshot, serve, Context, Plugin, ToolOutcome};
+use svcd_plugin::{
+    log_info, oneshot_parallel, serve_parallel, Context, ParallelPlugin, ToolOutcome,
+};
 
 const SQL: &str = "sql";
 const TABLES: &str = "tables";
@@ -77,6 +81,15 @@ impl Turso {
         }
     }
 
+    /// Scratch directory for `tursodb`'s temp files. Lives under `data/` so it
+    /// survives upgrades and stays writable under the cleared hook environment.
+    fn scratch_dir(&self) -> Result<PathBuf, String> {
+        let dir = self.data_dir.join("tmp");
+        fs::create_dir_all(&dir)
+            .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+        Ok(dir)
+    }
+
     /// Run one SQL statement (or a `;`-separated batch) through `tursodb` and
     /// return its output. The child is killed when it outlives `timeout`, so a
     /// runaway query cannot pin a worker slot forever.
@@ -90,7 +103,13 @@ impl Turso {
                 .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
         }
         let format = format.unwrap_or(self.config.format.as_str());
-        let mut child = Command::new(&self.engine)
+        // tursodb spills large sorts/joins into the process temp directory.
+        // The hook environment is cleared (only PATH/SystemRoot/WINDIR survive
+        // on Windows), so the system temp dir is either missing or not
+        // writable there; point it at our own data directory instead.
+        let scratch = self.scratch_dir()?;
+        let mut command = Command::new(&self.engine);
+        command
             .arg(db)
             .arg(sql)
             .arg("-m")
@@ -99,6 +118,10 @@ impl Turso {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .env("TMP", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMPDIR", &scratch);
+        let mut child = command
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", self.engine.display()))?;
         let mut stdout = child
@@ -228,10 +251,10 @@ impl Turso {
     }
 }
 
-impl Plugin for Turso {
+impl ParallelPlugin for Turso {
     const CAPABILITIES: &'static [&'static str] = &[SQL, TABLES, DESCRIBE, INFO];
 
-    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+    fn call(&self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
             SQL => self.call_sql(arguments),
             TABLES => self.call_tables(arguments),
@@ -361,7 +384,7 @@ fn main() -> ExitCode {
     // caller's arguments on stdin; anything else starts the long-lived service.
     if let Some(capability) = args.first() {
         if Turso::CAPABILITIES.contains(&capability.as_str()) {
-            return match oneshot(turso, capability) {
+            return match oneshot_parallel(turso, capability) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     let line = format!("turso.{capability}: {error}");
@@ -374,7 +397,7 @@ fn main() -> ExitCode {
     }
 
     log_info!("starting Turso service");
-    serve(context, turso);
+    serve_parallel(context, turso);
     ExitCode::SUCCESS
 }
 

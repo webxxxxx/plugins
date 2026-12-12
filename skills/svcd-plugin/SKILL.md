@@ -155,6 +155,8 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 | API | 用途 |
 | --- | --- |
 | `serve(ctx, plugin)` | 协议 1 循环、工作池、取消、自动 ping/status/shutdown |
+| `serve_parallel(ctx, plugin)` | 同上，但 `ParallelPlugin::call(&self)` 不拿插件锁，多个 worker 真正并行 |
+| `oneshot_parallel(plugin, cap)` | 双模式（service+tool）里 `ParallelPlugin` 的一次性入口 |
 | `multiplex::serve(ctx, plugin)` | 协议 3；需实现 `RawPlugin` |
 | `Plugin::CAPABILITIES` | 必须等于 manifest 的 `capabilities[].name`；模板有 drift test |
 | `Plugin::call(name, args)` | 能力实现；返回 `ToolOutcome` |
@@ -170,6 +172,9 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 规则：
 
 - handler 在线程池里，`Plugin` 被 `Mutex` 串行化；不要做十几秒阻塞，不要自己起线程做阻塞活。
+- 要真正并行（不同数据库、不同文件各自跑）就实现 `ParallelPlugin` + `serve_parallel`：
+  `call(&self)`、无插件级锁，4 个 worker 同时进；代价是插件必须 `Sync`，可变状态得自己锁。
+  需要独占会话的（MCP 连接、懒加载模型缓存）留在 `Plugin`，别硬转。
 - 用户输入不要 `unwrap()`；缺参返回 `ToolOutcome::error`。
 - `Context::config_json` **只解析 JSON**；TOML/YAML 自己用 crate。
 - 能力名和 manifest 必须一一对应；改一处同步另一处。
