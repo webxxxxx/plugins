@@ -1,0 +1,60 @@
+{
+  "ir": "flow/2.0",
+  "id": "ocr-image",
+  "version": "1.0.0",
+  "meta": {
+    "title": "OCR 图片转文字",
+    "desc": "调用 OCR 插件识别一张图片。输入 image 是图片路径，输出 text。",
+    "tags": ["ocr", "image", "text"]
+  },
+  "contract": {
+    "input": {
+      "type": "object",
+      "required": ["image"],
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "图片绝对路径"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "interface": {
+    "capability": {
+      "name": "run",
+      "entry": "read",
+      "output": "done"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "read",
+        "kind": "task",
+        "uses": "ocr.ocr@0",
+        "in": {
+          "image": {"$from": "/input/image"},
+          "format": "text"
+        }
+      },
+      {
+        "id": "done",
+        "kind": "value",
+        "out": {
+          "text": {"$from": "/nodes/read/out"}
+        }
+      }
+    ],
+    "edges": [
+      {"from": "read", "to": "done"}
+    ]
+  }
+}

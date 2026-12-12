@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "id": "ocr",
+  "name": "OCR",
+  "version": "0.1.0",
+  "desc": "本地 OCR：用 oar-ocr + Indra 模型把图片转成文本、Markdown 或带坐标的行/版面 JSON",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/ocr",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/ocr/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.2.6",
+  "icons": {
+    "svg": "payload/icons/ocr.svg"
+  },
+  "protocol": 1,
+  "modes": [
+    "service",
+    "tool"
+  ],
+  "exec": {
+    "path": "payload/bin/ocr",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/ocr",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "ocr",
+      "desc": "识别一张图片：image 是图片路径；format=json（默认）返回文本、Markdown、行框和版面块，text 只返回文本，markdown 只返回 Markdown",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "description": "图片路径；配置了 read_root 时相对路径从该目录解析"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "text",
+              "markdown"
+            ],
+            "default": "json"
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "rotation": {
+            "type": "integer"
+          },
+          "skew": {
+            "type": "number"
+          },
+          "vertical": {
+            "type": "boolean"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "bbox": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "confidence": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "bbox": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "hook": {
+        "path": "payload/bin/ocr",
+        "args": [
+          "ocr"
+        ],
+        "timeout": 120
+      }
+    }
+  ]
+}

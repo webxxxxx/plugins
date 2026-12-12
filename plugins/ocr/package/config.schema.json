@@ -1,0 +1,53 @@
+{
+  "schema": 2,
+  "title": "OCR 设置",
+  "format": "json",
+  "fields": [
+    {
+      "key": "models_dir",
+      "label": "模型目录",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "留空使用包内 payload/models/indra-ocr；也可以填自己的 Indra 模型目录（绝对路径）。"
+    },
+    {
+      "key": "math",
+      "label": "识别数学公式",
+      "type": "bool",
+      "default": false,
+      "description": "把公式写成行内 LaTeX；需要模型目录包含 math_* 文件。"
+    },
+    {
+      "key": "keep_furniture",
+      "label": "保留页眉页脚",
+      "type": "bool",
+      "default": false,
+      "description": "在 Markdown 中保留页眉和页脚；默认把它们从正文里去掉。"
+    },
+    {
+      "key": "table_heads",
+      "label": "用阅读顺序模型重建表格",
+      "type": "bool",
+      "default": false,
+      "description": "使用 order 模型的表格头；关闭时按行几何关系生成表格。"
+    },
+    {
+      "key": "workers",
+      "label": "CPU worker 数",
+      "type": "integer",
+      "min": 1,
+      "max": 8,
+      "default": 1,
+      "description": "单次 OCR 调用内的并行 worker 数；每个 worker 复制一份 ONNX 会话，内存随之增加。"
+    },
+    {
+      "key": "read_root",
+      "label": "图片读取根目录",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "非空时，相对 image 从该目录解析，绝对路径越界会被拒绝；留空不限制路径。"
+    }
+  ]
+}

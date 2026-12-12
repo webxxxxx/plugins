@@ -1,0 +1,76 @@
+# OCR
+
+本地 OCR 插件：用 [`oar-ocr`](https://github.com/GreatV/oar-ocr) 的 Indra 管线，把图片识别成文本、Markdown，或带行框和版面块的 JSON。识别在本机 CPU 上完成，不需要 Python、GPU 或外部服务。
+
+## 能力
+
+| 能力 | 说明 |
+|---|---|
+| `ocr` | `image` 是图片路径；`format=json`（默认）返回文本、Markdown、行框、版面块，`text` 只返回纯文本，`markdown` 只返回 Markdown |
+
+```sh
+plugin call ocr ocr --arguments '{"image":"D:\\inbox\\scan.png","format":"markdown"}'
+```
+
+JSON 结果的主要字段：
+
+- `text`：按行拼接的纯文本
+- `markdown`：Indra 生成的 Markdown
+- `lines[]`：`text`、`bbox`、`confidence`
+- `blocks[]`：`label`、`bbox`、`text`
+- `width` / `height` / `rotation` / `skew` / `vertical`
+
+## 配置
+
+`config/config.json`：
+
+```json
+{
+  "models_dir": "",
+  "math": false,
+  "keep_furniture": false,
+  "table_heads": false,
+  "workers": 1,
+  "read_root": ""
+}
+```
+
+- `models_dir` 留空使用包内 `payload/models/indra-ocr`；也可以指向自己的 Indra 模型目录。
+- `math=true` 需要模型目录里有 `math_*` 文件；本包默认只带非数学模型。
+- `workers` 是单次调用内的 CPU worker 数（1–8）。每个 worker 复制一份 ONNX 会话，内存随之增加。
+- `read_root` 非空时，相对 `image` 从该目录解析，绝对路径越界会被拒绝；留空不限制路径。
+
+
+## flow 示例
+
+`examples/ocr-image.flow.json` 是一份 `flow/2.0` 定义，节点只调用 `ocr.ocr@0`，输入 `image`，输出 `text`：
+
+```sh
+flow upsert examples/ocr-image.flow.json
+flow run ocr-image \
+  --binding ocr.ocr@0=ocr \
+  --input '{"image":"D:/inbox/scan.png"}'
+```
+
+服务模式和工具模式都能跑同一份定义：服务在运行时走协议通道；服务停着时宿主走 `capabilities[].hook`，一次调用加载一次模型。
+
+## 模型与体积
+
+包内默认带 Indra 1.1.0 的完整非数学模型（det/rec/order/script/多语种识别/语言模型），约 **76 MB**；加上 ONNX Runtime、Rust 可执行文件，`.spk` 约 **100 MB** 左右。模型权重不进入 git，由 `build.sh` 按固定 SHA-256 下载并打进 `package/`。
+
+Indra 权重使用 **modified OpenRAIL-M**，不是 Apache-2.0；商用前请读 `payload/licenses/INDRA-MODEL-LICENSE`。插件代码本身按仓库的 Apache-2.0 发布。
+
+## 构建
+
+```sh
+plugin-tools build --platform x86_64-pc-windows-msvc
+```
+
+`build.sh` 会：
+
+1. 从 `datalab-to/indra-ocr` 的 `v1.1.0` 标签下载模型到 `out/models-cache/`，校验 SHA-256；
+2. 把模型和模型许可证放进 `package/payload/`；
+3. 编译 Rust 可执行文件；
+4. 把 `ort` 下载的 ONNX Runtime 动态库复制到 `package/payload/bin/`。
+
+模型首次下载约 76 MB，之后复用缓存。

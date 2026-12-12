@@ -1,0 +1,7 @@
+# Build output never ships; the packer collects package/ only.
+/target
+/dist
+/out
+/package/payload/bin/*
+/package/payload/models/
+/package/payload/licenses/INDRA-MODEL-LICENSE

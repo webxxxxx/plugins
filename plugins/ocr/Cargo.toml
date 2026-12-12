@@ -1,0 +1,24 @@
+[package]
+name = "ocr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+svcd-plugin = { path = "../../sdk/rust" }
+serde_json = "1"
+# Load ONNX Runtime at runtime (`load-dynamic`) instead of linking the 343 MB
+# static onnxruntime.lib. The build script ships onnxruntime.dll beside the
+# binary, so the .spk stays self-contained and the link does not depend on the
+# prebuilt static library's C++ runtime.
+oar-ocr = { version = "0.11.2", default-features = false, features = ["simd"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = [
+    "std",
+    "ndarray",
+    "tracing",
+    "load-dynamic",
+] }
+
+[[bin]]
+name = "ocr"
+path = "src/main.rs"
