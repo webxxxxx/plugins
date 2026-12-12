@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WebxUI 嵌入示例</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: linear-gradient(135deg, #eff6ff, #f5f3ff);
+        color: #111827;
+      }
+      main {
+        max-width: 520px;
+        margin: 0 auto;
+        padding: 24px;
+        border: 1px solid #dbeafe;
+        border-radius: 16px;
+        background: #fff;
+        box-shadow: 0 12px 32px rgb(37 99 235 / 12%);
+      }
+      h1 { margin: 0 0 8px; font-size: 22px; }
+      p { margin: 0 0 16px; color: #5c6370; line-height: 1.6; }
+      button {
+        padding: 8px 14px;
+        border: 0;
+        border-radius: 8px;
+        background: #2563eb;
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:active { background: #1d4ed8; }
+      output { margin-left: 10px; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>WebxUI Embed</h1>
+      <p>这是一个同源嵌入页。它证明 iframe 能加载内容，也能在嵌入上下文里交互。</p>
+      <button id="count" type="button">点我 +1</button>
+      <output id="value">0</output>
+    </main>
+    <script>
+      const value = document.querySelector("#value");
+      let count = 0;
+      document.querySelector("#count").addEventListener("click", () => {
+        count += 1;
+        value.textContent = String(count);
+      });
+    </script>
+  </body>
+</html>

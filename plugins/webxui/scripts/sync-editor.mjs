@@ -34,6 +34,15 @@ const html = readFileSync(indexPath, "utf8")
   .replace("</head>", '  <link rel="icon" type="image/svg+xml" href="webxui.svg" />\n  </head>');
 writeFileSync(indexPath, html);
 
+// 编辑器演示用的同源静态资源（图片/嵌入页）。编辑器的 <base> 指向插件根，
+// 所以这些相对路径必须复制到 payload/web 根，而不是只留在 editor/ 下。
+for (const asset of ["demo-image.svg", "embed-demo.html"]) {
+  const source = join(editorSource, asset);
+  if (existsSync(source)) {
+    cpSync(source, join(plugin, "package", "payload", "web", asset));
+  }
+}
+
 // The preview is served by the plugin's own static server at /p/<name>; its
 // assets are the editor chunks (`/assets/*`), so paths are absolute from the
 // server root, not relative to the plugin UI token directory.
