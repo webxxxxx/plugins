@@ -107,6 +107,7 @@ name = "anydoc"
 version = "0.1.0"
 dependencies = [
  "anydoc 0.2.5",
+ "pdf-inspector",
  "serde_json",
  "svcd-plugin",
 ]

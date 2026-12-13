@@ -8,7 +8,8 @@
 
 | 能力 | 说明 |
 |---|---|
-| `convert` | `path` 是文档路径；返回 `{markdown, needsOcr, bytes}` |
+| `convert` | `path` 是文档路径；返回 `{markdown, needsOcr, bytes}`，PDF 混排时另带 `pages` 与 `textPages` |
+| `assemble` | `parts` 是 `[{page, markdown}]`；按页码拼成整份文档，返回 `{markdown, pages, bytes}` |
 
 ```sh
 plugin call anydoc convert --arguments '{"path":"D:\\inbox\\report.docx"}'
@@ -17,27 +18,40 @@ plugin call anydoc convert --arguments '{"path":"D:\\inbox\\report.docx"}'
 返回的 JSON：
 
 - `markdown`：整份文档的 Markdown
-- `needsOcr`：PDF 里有扫描页、anydoc 读不出来时为 `true`（此时 `markdown` 是空串）
-- `pages` / `pageCount`：`needsOcr=true` 时给出待识别的页码与总页数
+- `needsOcr`：PDF 里有扫描页时为 `true`（此时 `markdown` 是空串）
+- `pages` / `pageCount`：`needsOcr=true` 时给出待识别的页码（1 起）与总页数
+- `textPages`：`needsOcr=true` 时其它页的 Markdown，`[{page, markdown}]`，交给 `assemble` 用
 - `bytes`：Markdown 的 UTF-8 字节数
+
+**纯文字 PDF 直接由 anydoc 出整份 Markdown**（与不带 OCR 的环境完全一致）；只有出现
+扫描页时才走 `needsOcr` + `assemble` 的混合路径。
 
 支持格式：`doc` `docx` `docm` `odt` `rtf` `epub` `pdf` `ppt` `pptx` `ppsx`
 `xls` `xlsx` `xlsb` `ods` `odp` `csv`。格式按文件内容识别，扩展名只作兜底
 （CSV 没有签名，必须靠扩展名）；PDF 里混排的图片与文本都按 anydoc 的模型输出。
 
-## 扫描件：交给 ocr 插件
+## 扫描件：只把图片页交给 ocr，其余由 anydoc 出
 
-anydoc 不做 OCR。扫描或纯图片的 PDF 会返回 `needsOcr=true` 而不是“少几页的
-Markdown”，这样调用方不会把缺页的结果当成完整文档。
+anydoc 不做 OCR。一页扫描件会让整份 PDF 失败（缺页的输出不算完整），所以本插件
+对 PDF 逐页判断：
+
+```
+anydoc.convert
+  ├─ 全部页有文字层 → 直接出整份 Markdown
+  └─ 有扫描页       → {needsOcr, pages:[5,7], textPages:[{page:1,markdown:…}, …]}
+                        │
+                        ├─ ocr.ocr 只识别 pages 那几页
+                        │
+                        └─ anydoc.assemble 把 textPages 与 OCR 结果按页码拼成整份
+```
+
+扫描页只做 OCR，文字页仍然是 anydoc 的 Markdown（标题层级、表格、列表都保留），
+最后按原页码顺序拼成一份。跨页结构（跨页表格、脚注、目录链接）在混合路径里会退化成
+逐页拼接——纯文字 PDF 不走这条路，没有这个损失。
 
 **插件之间没有调用通道**（宿主没有开放，`README.md` §“插件不互相调能力”），所以
-“OCR 部分接 ocr 插件”由 flow 编排完成，本插件不直接调另一个插件：
-
-```
-anydoc.convert ──成功──> 输出 Markdown
-      │
-      └─needsOcr──> ocr.ocr（同一份 PDF，ocr 插件自己按页光栅化并识别）
-```
+这条路是 `examples/anydoc-to-markdown.flow.json` 里的 flow 编排，本插件不直接调
+另一个插件。
 
 `examples/anydoc-to-markdown.flow.json` 就是这条 flow：
 
@@ -48,12 +62,13 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/runs \
   -d '{"flow":"anydoc-to-markdown","bindings":{},"input":{"path":"D:\\inbox\\scan.pdf"}}'
 ```
 
-它的输出是 `{markdown, via}`：`via=anydoc` 表示 anydoc 直接转换，`via=ocr` 表示
-扫描件走了 ocr 插件。要装 ocr 插件：`plugin install ocr-<version>-<platform>.spk`。
+它的输出是 `{markdown, via}`：
 
-混排 PDF（几页有文字层、几页是扫描图）也会整份走 OCR：anydoc 对这类文档不返回
-部分结果（缺页的输出不算完整），所以 flow 让 ocr 插件从第 1 页识别到最后一页。
-只想识别扫描页时，直接调 `ocr.ocr` 并用 `pages` 选页。
+- `via=anydoc`：整份直接转换（Office 文档、纯文字 PDF）
+- `via=ocr`：整份都是扫描页，文字全来自 OCR
+- `via=anydoc+ocr`：文字页来自 anydoc，扫描页来自 ocr，按页码拼回整份
+
+要装 ocr 插件：`plugin install ocr-<version>-<platform>.spk`。
 
 ## 配置
 

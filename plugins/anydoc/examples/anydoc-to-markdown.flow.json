@@ -1,11 +1,11 @@
 {
   "ir": "flow/2.0",
   "id": "anydoc-to-markdown",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "meta": {
-    "title": "文档转 Markdown（扫描件走 OCR）",
-    "desc": "anydoc 把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 Markdown；PDF 里出现扫描页时 anydoc 返回 needsOcr，这条 flow 把同一份文件交给 ocr 插件逐页识别。插件之间没有调用通道，所以 OCR 这一段只能靠 flow 编排。",
-    "tags": ["anydoc", "ocr", "markdown", "document"]
+    "title": "文档转 Markdown（扫描页交给 OCR，按页拼回整份）",
+    "desc": "anydoc 把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 Markdown。PDF 逐页处理：有文字层的页由 anydoc 出 Markdown，扫描页交给 ocr 插件识别，最后由 anydoc.assemble 按页码拼成整份文档。插件之间没有调用通道，所以拼装由 flow 编排。",
+    "tags": ["anydoc", "ocr", "markdown", "document", "pdf"]
   },
   "contract": {
     "input": {
@@ -27,8 +27,8 @@
         },
         "via": {
           "type": "string",
-          "enum": ["anydoc", "ocr"],
-          "description": "anydoc 直接转换，还是扫描件走了 ocr 插件"
+          "enum": ["anydoc", "ocr", "anydoc+ocr"],
+          "description": "anydoc 直接转换；整份都是扫描页交给 ocr；或者文字页与扫描页混合"
         }
       }
     }
@@ -57,7 +57,22 @@
         "uses": "ocr.ocr@0",
         "in": {
           "image": {"$from": "/input/path"},
-          "format": "markdown"
+          "pages": {"$from": "/nodes/convert/out/pages"},
+          "format": "json"
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "assemble",
+        "kind": "task",
+        "uses": "anydoc.assemble@0",
+        "in": {
+          "parts": {
+            "$flatten": [
+              {"$from": "/nodes/convert/out/textPages"},
+              {"$from": "/nodes/ocr/out/pages"}
+            ]
+          }
         },
         "on_error": "fail"
       },
@@ -69,14 +84,32 @@
           "markdown": {
             "$if": [
               {"$from": "/nodes/convert/out/needsOcr"},
-              {"$from": "/nodes/ocr/out"},
+              {"$from": "/nodes/assemble/out/markdown"},
               {"$from": "/nodes/convert/out/markdown"}
             ]
           },
           "via": {
             "$if": [
               {"$from": "/nodes/convert/out/needsOcr"},
-              "ocr",
+              {
+                "$if": [
+                  {
+                    "$eq": [
+                      {
+                        "$len": {
+                          "$default": [
+                            {"$from": "/nodes/convert/out/textPages"},
+                            []
+                          ]
+                        }
+                      },
+                      0
+                    ]
+                  },
+                  "ocr",
+                  "anydoc+ocr"
+                ]
+              },
               "anydoc"
             ]
           }
@@ -96,6 +129,10 @@
       },
       {
         "from": "ocr",
+        "to": "assemble"
+      },
+      {
+        "from": "assemble",
         "to": "done"
       }
     ]

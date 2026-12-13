@@ -11,6 +11,10 @@ serde_json = "1"
 # no network calls. Scanned PDFs come back as `NeedsOcr` instead of silently
 # dropping pages; the flow hands those to the `ocr` plugin.
 anydoc = "0.2.5"
+# anydoc's PDF frontend: per-page Markdown and the page list that needs OCR.
+# Same crate anydoc itself uses, so the hybrid path (text pages from anydoc,
+# scanned pages from the OCR plugin) reads the document the same way.
+pdf-inspector = "1.27"
 
 [[bin]]
 name = "anydoc"

@@ -8,11 +8,12 @@ PDF 不是另做一套：每一页先用纯 Rust 光栅化器 [`hayro`](https://
 
 | 能力 | 说明 |
 |---|---|
-| `ocr` | `image` 是图片或 PDF 路径；`format=json`（默认）返回文本、Markdown、行框、版面块，`text` 只返回纯文本，`markdown` 只返回 Markdown。PDF 用 `pages` 选页（如 `"1-3,5"`），缺省识别全部页 |
+| `ocr` | `image` 是图片或 PDF 路径；`format=json`（默认）返回文本、Markdown、行框、版面块，`text` 只返回纯文本，`markdown` 只返回 Markdown。PDF 用 `pages` 选页（`"1-3,5"` 或 `[1,3,5]`），缺省识别全部页 |
 
 ```sh
 plugin call ocr ocr --arguments '{"image":"D:\\inbox\\scan.png","format":"markdown"}'
 plugin call ocr ocr --arguments '{"image":"D:\\inbox\\scan.pdf","pages":"1-3","format":"markdown"}'
+plugin call ocr ocr --arguments '{"image":"D:\\inbox\\scan.pdf","pages":[2,5],"format":"json"}'
 ```
 
 PDF 输入的结果：`text` / `markdown` 是各页按空行拼接；`format=json` 时多出

@@ -36,7 +36,7 @@
   "capabilities": [
     {
       "name": "convert",
-      "desc": "把一个文档转成 Markdown：path 是文档路径；成功时返回 markdown 与 needsOcr=false，扫描件 PDF 返回 needsOcr=true、pages（待 OCR 的页码）与 pageCount，由 anydoc-to-markdown flow 转交 ocr 插件",
+      "desc": "把一个文档转成 Markdown：path 是文档路径。PDF 逐页判断——有文字层的页用 anydoc 的 Markdown，扫描页返回 needsOcr=true、pages（待 OCR 页码）与 textPages（其它页的 Markdown），由 anydoc-to-markdown flow 把扫描页交给 ocr 插件后再调 assemble 拼成整份",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -76,6 +76,25 @@
           "bytes": {
             "type": "integer",
             "description": "markdown 的 UTF-8 字节数"
+          },
+          "textPages": {
+            "type": "array",
+            "description": "needsOcr=true 时其它页的 Markdown（按页）；needsOcr=false 时缺省",
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "integer"
+                },
+                "markdown": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "page",
+                "markdown"
+              ]
+            }
           }
         },
         "required": [
@@ -87,6 +106,67 @@
         "path": "payload/bin/anydoc",
         "args": [
           "convert"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "assemble",
+      "desc": "把逐页 Markdown 按页码拼成整份文档：parts 是 [{page, markdown}]，同一页后写的覆盖先写的，空页跳过；返回 {markdown, pages, bytes}。供 anydoc-to-markdown flow 把文字页与 OCR 页合并",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parts": {
+            "type": "array",
+            "description": "[{page, markdown}]，page 从 1 开始",
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "markdown": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "page",
+                "markdown"
+              ]
+            }
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "markdown": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "markdown",
+          "pages"
+        ]
+      },
+      "hook": {
+        "path": "payload/bin/anydoc",
+        "args": [
+          "assemble"
         ],
         "timeout": 120
       }

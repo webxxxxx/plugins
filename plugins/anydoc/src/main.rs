@@ -17,6 +17,7 @@ use std::process::ExitCode;
 use svcd_plugin::{log_info, oneshot, serve, Context, Plugin, ToolOutcome};
 
 const CAPABILITY: &str = "convert";
+const ASSEMBLE: &str = "assemble";
 
 struct Anydoc {
     config: Config,
@@ -24,11 +25,12 @@ struct Anydoc {
 }
 
 impl Plugin for Anydoc {
-    const CAPABILITIES: &'static [&'static str] = &["convert"];
+    const CAPABILITIES: &'static [&'static str] = &["convert", "assemble"];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
             CAPABILITY => self.convert(arguments),
+            ASSEMBLE => self.assemble(arguments),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -53,10 +55,127 @@ impl Anydoc {
             Ok(path) => path,
             Err(error) => return ToolOutcome::error(error),
         };
-        match anydoc::to_markdown(&path) {
-            Ok(markdown) => ToolOutcome::text(converted(markdown).to_string()),
-            Err(error) => outcome(&path, error),
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return ToolOutcome::error(format!("读取 {} 失败：{error}", path.display()))
+            }
+        };
+        if bytes.starts_with(b"%PDF-") {
+            return self.convert_pdf(&path, &bytes);
         }
+        self.whole_document(&path)
+    }
+
+    /// A PDF is read page by page: pages with a text layer keep anydoc's
+    /// Markdown, pages anydoc cannot read are reported for the OCR plugin, and
+    /// `assemble` puts the two back together in page order.
+    ///
+    /// Whole documents with no scanned page take the plain `anydoc::to_markdown`
+    /// path, so their output is byte-for-byte what anydoc would produce.
+    fn convert_pdf(&self, path: &Path, bytes: &[u8]) -> ToolOutcome {
+        let process = match pdf_inspector::process_pdf_mem(bytes) {
+            Ok(process) => process,
+            Err(error) => {
+                return ToolOutcome::error(format!("解析 PDF {} 失败：{error}", path.display()))
+            }
+        };
+        if process.pages_needing_ocr.is_empty() {
+            return self.whole_document(path);
+        }
+        // Detection samples content streams and over-reports short or
+        // image-heavy text pages; extraction knows which of them yielded none.
+        let flagged: Vec<u32> = process
+            .pages_needing_ocr
+            .iter()
+            .map(|page| page.saturating_sub(1))
+            .collect();
+        let checked = match pdf_inspector::extract_pages_markdown_mem(bytes, Some(&flagged)) {
+            Ok(checked) => checked,
+            Err(error) => {
+                return ToolOutcome::error(format!("解析 PDF {} 失败：{error}", path.display()))
+            }
+        };
+        if checked.pages_needing_ocr.is_empty() {
+            return self.whole_document(path);
+        }
+        let all = match pdf_inspector::extract_pages_markdown_mem(bytes, None) {
+            Ok(all) => all,
+            Err(error) => {
+                return ToolOutcome::error(format!("解析 PDF {} 失败：{error}", path.display()))
+            }
+        };
+        let text_pages: Vec<Value> = all
+            .pages
+            .iter()
+            .filter(|page| !page.needs_ocr && !page.markdown.trim().is_empty())
+            .map(|page| {
+                json!({
+                    "page": page.page + 1,
+                    "markdown": page.markdown,
+                })
+            })
+            .collect();
+        ToolOutcome::text(
+            json!({
+                "markdown": "",
+                "needsOcr": true,
+                "pages": checked.pages_needing_ocr,
+                "pageCount": process.page_count,
+                "textPages": text_pages,
+            })
+            .to_string(),
+        )
+    }
+
+    /// The plain anydoc path, kept in one place so both callers report the same
+    /// shapes and errors.
+    fn whole_document(&self, path: &Path) -> ToolOutcome {
+        match anydoc::to_markdown(path) {
+            Ok(markdown) => ToolOutcome::text(converted(markdown).to_string()),
+            Err(error) => outcome(path, error),
+        }
+    }
+
+    /// Put the document back together: every part is one page of Markdown, from
+    /// anydoc (text pages) or from the OCR plugin (scanned pages). Parts are
+    /// ordered by page number; a page that had no text at all is dropped.
+    fn assemble(&self, arguments: &Value) -> ToolOutcome {
+        let Some(parts) = arguments.get("parts").and_then(Value::as_array) else {
+            return ToolOutcome::error("缺少参数 parts（[{page, markdown}]）");
+        };
+        let mut pages = std::collections::BTreeMap::<u32, String>::new();
+        for part in parts {
+            let Some(page) = part.get("page").and_then(Value::as_u64) else {
+                return ToolOutcome::error("parts 里每一项都要有整数 page");
+            };
+            let Some(markdown) = part.get("markdown").and_then(Value::as_str) else {
+                return ToolOutcome::error("parts 里每一项都要有字符串 markdown");
+            };
+            let markdown = markdown.trim();
+            if markdown.is_empty() {
+                continue;
+            }
+            if page > u32::MAX as u64 {
+                return ToolOutcome::error("parts 里的 page 超出范围");
+            }
+            // 后写的覆盖先写的：OCR 段排在文字段后面。
+            pages.insert(page as u32, markdown.to_string());
+        }
+        if pages.is_empty() {
+            return ToolOutcome::error("parts 里没有可拼装的页面");
+        }
+        let numbers: Vec<u32> = pages.keys().copied().collect();
+        let mut markdown = pages.values().cloned().collect::<Vec<_>>().join("\n\n");
+        markdown.push('\n');
+        ToolOutcome::text(
+            json!({
+                "markdown": markdown,
+                "pages": numbers,
+                "bytes": markdown.len(),
+            })
+            .to_string(),
+        )
     }
 }
 
@@ -298,6 +417,52 @@ mod tests {
         };
         let text = error_of(app.convert(&json!({"path": path.to_string_lossy()})));
         assert!(text.contains("失败"), "{text}");
+    }
+
+    fn app() -> Anydoc {
+        Anydoc {
+            config: Config::default(),
+            plugin_dir: None,
+        }
+    }
+
+    #[test]
+    fn assemble_orders_parts_by_page_number() {
+        let text = text_of(app().assemble(&json!({
+            "parts": [
+                {"page": 3, "markdown": "## 第三页"},
+                {"page": 1, "markdown": "# 第一页"},
+                {"page": 2, "markdown": "扫描页 OCR"},
+            ]
+        })));
+        let value: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(
+            value["markdown"],
+            json!("# 第一页\n\n扫描页 OCR\n\n## 第三页\n")
+        );
+        assert_eq!(value["pages"], json!([1, 2, 3]));
+    }
+
+    #[test]
+    fn assemble_lets_the_ocr_page_win_and_skips_empty_pages() {
+        let text = text_of(app().assemble(&json!({
+            "parts": [
+                {"page": 2, "markdown": "text layer,"},
+                {"page": 2, "markdown": "OCR wins"},
+                {"page": 3, "markdown": "   "}
+            ]
+        })));
+        let value: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(value["markdown"], json!("OCR wins\n"));
+        assert_eq!(value["pages"], json!([2]));
+    }
+
+    #[test]
+    fn assemble_without_pages_is_an_error() {
+        let text = error_of(app().assemble(&json!({"parts": []})));
+        assert!(text.contains("parts"), "{text}");
+        let text = error_of(app().assemble(&json!({"parts": [{"page": 1}]})));
+        assert!(text.contains("markdown"), "{text}");
     }
 
     #[test]
