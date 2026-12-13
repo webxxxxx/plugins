@@ -132,7 +132,8 @@ versions/<n>.json     不可变版本快照
 数据目录与插件版本目录分离，所以**升级/重装插件不会丢导入组件和文件**。
 
 版本：`versions/<n>.json` 是不可变快照，`save_version` 打点，`restore_version` 恢复，
-`delete_version` 删除单个历史记录（不影响当前工作文档）
+`delete_version` 删除单个历史记录（不影响当前工作文档）。带 `page` 参数时是页面级
+版本：历史按页面文件隔离，恢复只回滚该页面；旧的不带 `page` 的记录仍是项目级版本。
 （恢复前把当前文档存成 `before-restore-<n>`，所以恢复本身也能再回滚）。
 
 `.wxui` 就是 `webxui-file/1` 文档的 JSON 文件；导出只写文档字段，导入由 `import_file`
