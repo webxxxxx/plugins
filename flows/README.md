@@ -126,6 +126,25 @@ flow run poster-from-brief \
 - `turso` 服务在跑（`svc start turso`），缺省库 `main.db`；
 - `openai` core 已配置（`api_key` / `base_url` / `default_model`）。
 
+### 控制台「查看完整输入/输出」404
+
+跑多轮时点「查看完整输入」会报 `HTTP 404` / `no such output blob`。原因是**宿主的轮次保留策略**：
+`flow_retention_loop_items` 默认 `failed`——成功的轮次在轮次边界就把节点输出 blob 删了，
+run 视图里只剩 500 字符的 preview，控制台的完整输入/输出按钮就去读一个已经不存在的 blob。
+
+修法是让宿主保留每一轮的输出（`d:\svcd\config\svcd.conf`）：
+
+```ini
+# 每轮/每帧的输入输出保留下来，运行详情里才能看到完整输入/输出
+flow_retention_loop_items = all
+```
+
+改完要**重启 daemon**（配置只读在启动时）。重启会停掉所有插件服务，记得把用到的再 `svc start`。
+代价是每轮输入（约 46 KB）都留在 `<data>/run/flow/<run>/blobs/`，按 `flow_runs_max` 叠加磁盘占用；
+不想留就改回 `failed`。
+
+已经跑完、blob 被删掉的 run 找不回来——但**脚本还在 turso**（`poster_rounds`），那是更稳的留档。
+
 ### 已知坑
 
 - **`transparency` 名字反直觉**：值是不透明度百分比，`0` = 全透明、`100` = 完全不透明。

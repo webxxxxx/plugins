@@ -1,7 +1,7 @@
 {
   "ir": "flow/2.0",
   "id": "poster-from-brief",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "meta": {
     "title": "按描述生成动漫海报（AI 写 PS 脚本，photocraft 执行）",
     "desc": "openai 直接写 PhotoCraft 脚本（一行一条命令，动漫/漫画风，命令不设限：提示词里附带完整的 961 条命令目录），交给 photocraft 执行并导出 PNG。支持初始图、轮次可配；每轮脚本和失败步骤都回灌给下一轮，脚本存进 turso 的 poster_rounds 表。",
@@ -42,8 +42,8 @@
         "rounds": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 4,
-          "description": "生成轮次，缺省 2：第一轮出脚本，后面几轮让 AI 自查改稿"
+          "maximum": 20,
+          "description": "生成轮次，缺省 2：第一轮出脚本，后面几轮让 AI 自查改稿（每轮一次 LLM 调用）"
         },
         "session": {
           "type": "string",
@@ -154,7 +154,7 @@
             }
           ]
         },
-        "max": 5,
+        "max": 21,
         "next": {
           "round": {
             "$add": [
