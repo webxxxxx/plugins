@@ -55,7 +55,7 @@
 | `assets/wx-runtime.js` | `04a62947c5460f4c97eadf138867b666d0974199916f35b7ac3ae3b68cf01277` |
 | `assets/wx-helpers.js` | `eff981beac2e676bc9a3508ef960148068b67927d5ab59174fc0782cf10cec65` |
 | `assets/wx-boot.js` | `81ed7dda9b72d1425ad8e235d84133f071195c625f21637cb095687479d8e41a` |
-| `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
+| `assets/base.css` | `7502c6798a5c3b1b7eca99b7f69e41376a20872f6becf0c2e85cd4bece889bdb` |
 | `package/payload/web/editor/index.html` | `7bf3beb014f381c38b05a76eb3e3a14c34227e5e05485a66123d3aae3f624de7` |
 | `package/payload/web/preview/preview.html` | `c9accebcebceadb35543cb4faefccc1aadd9b84b029cf0498544317801caa898` |
 
