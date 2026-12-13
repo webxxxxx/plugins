@@ -79,6 +79,7 @@ icons/...              可选：包图标
 | `templates/{rust,c,shell,powershell,script}` | 五种语言的模板；`plugin-tools template` 从这些目录生成项目 |
 | `samples/hello-*` | 四份等价的手写参考实现（Rust / C / Shell / PowerShell），同一组五能力 |
 | `plugins/<id>` | 真实插件；每个插件的 `package/` 是唯一打包根 |
+| `flows/` | 跨插件的 `flow/2.0` 工作流（目前有 `poster-from-brief`：openai + mcp + photocraft 出海报） |
 | `tools/cli` | 单二进制工具链 `plugin-tools`：template / build / units / dev / devkey / sync / check |
 | `tools/cross-env.sh` | 目标三元组到交叉工具链的唯一表 |
 | `tools/pack.sh` | 在 docker 里构建打包（给 `build.sh` 的信号是 `SVCD_DOCKER=1`） |

@@ -1,0 +1,1121 @@
+{
+  "ir": "flow/2.0",
+  "id": "poster-from-brief",
+  "version": "1.0.0",
+  "meta": {
+    "title": "按描述生成海报图",
+    "desc": "openai 把一句描述写成主标题 / 副标题 / 英文 tagline，photocraft 按主题配色排成一张竖版海报并导出 PNG，mcp 把这次的设计稿（描述、文案、配色）写成 .md 留档到内置 file 根。没有 AI 出图：画面是渐变、光斑与文字排版。",
+    "tags": [
+      "openai",
+      "mcp",
+      "photocraft",
+      "image",
+      "poster"
+    ]
+  },
+  "contract": {
+    "input": {
+      "type": "object",
+      "required": [
+        "brief"
+      ],
+      "properties": {
+        "brief": {
+          "type": "string",
+          "minLength": 1,
+          "description": "画面描述，一句话即可，例如「深夜便利店，暖光和冷雨」"
+        },
+        "output": {
+          "type": "string",
+          "description": "photocraft 写根（write_root）内的输出路径，扩展名决定格式，默认 poster.png"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 200,
+          "description": "画布宽度，默认 1080"
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 200,
+          "description": "画布高度，默认 1350（竖版 4:5）"
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "dark",
+            "light",
+            "vivid"
+          ],
+          "description": "配色主题，默认 dark"
+        },
+        "plan_path": {
+          "type": "string",
+          "description": "设计稿留档的相对路径（相对内置 file 根，当前是 <data>/temp）；留空时用 <output>.plan.md"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "photocraft 写根内的图片路径"
+        },
+        "plan": {
+          "type": "string",
+          "description": "设计稿留档路径（mcp file.write 写入）；写失败时是 -"
+        },
+        "title": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "tagline": {
+          "type": "string"
+        },
+        "theme": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  "interface": {
+    "capability": {
+      "name": "run",
+      "entry": "prompt",
+      "output": "done"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "prompt",
+        "kind": "task",
+        "uses": "openai.chat@0",
+        "in": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "你是资深平面设计师。用户给一句画面描述，你把它写成一张竖版海报的三层文案。\n只输出一行，用 | 分成三段，顺序固定：\n1) 主标题：不超过 10 个汉字，不加引号、不加书名号、结尾不加标点；\n2) 副标题：一句中文，不超过 22 个汉字，补充主标题，结尾不加标点；\n3) 英文 tagline：不超过 28 个字符，全大写，只用字母、数字和空格。\n不要输出解释、编号、换行或代码块。"
+            },
+            {
+              "role": "user",
+              "content": {
+                "$concat": [
+                  "画面描述：",
+                  {
+                    "$from": "/input/brief"
+                  }
+                ]
+              }
+            }
+          ],
+          "temperature": 0.6,
+          "max_tokens": 200
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "fields",
+        "kind": "value",
+        "out": {
+          "content": {
+            "$from": "/nodes/prompt/out/choices/0/message/content"
+          },
+          "parts": {
+            "$split": [
+              {
+                "$from": "/nodes/prompt/out/choices/0/message/content"
+              },
+              "|"
+            ]
+          }
+        }
+      },
+      {
+        "id": "copy",
+        "kind": "value",
+        "out": {
+          "title": {
+            "$join": [
+              {
+                "$filter": [
+                  {
+                    "$split": [
+                      {
+                        "$from": "/nodes/fields/out/parts/0"
+                      },
+                      " "
+                    ]
+                  },
+                  {
+                    "$gt": [
+                      {
+                        "$len": {
+                          "$from": "/item"
+                        }
+                      },
+                      0
+                    ]
+                  }
+                ]
+              },
+              " "
+            ]
+          },
+          "subtitle": {
+            "$join": [
+              {
+                "$filter": [
+                  {
+                    "$split": [
+                      {
+                        "$default": [
+                          {
+                            "$from": "/nodes/fields/out/parts/1"
+                          },
+                          ""
+                        ]
+                      },
+                      " "
+                    ]
+                  },
+                  {
+                    "$gt": [
+                      {
+                        "$len": {
+                          "$from": "/item"
+                        }
+                      },
+                      0
+                    ]
+                  }
+                ]
+              },
+              " "
+            ]
+          },
+          "tagline": {
+            "$join": [
+              {
+                "$filter": [
+                  {
+                    "$split": [
+                      {
+                        "$default": [
+                          {
+                            "$from": "/nodes/fields/out/parts/2"
+                          },
+                          ""
+                        ]
+                      },
+                      " "
+                    ]
+                  },
+                  {
+                    "$gt": [
+                      {
+                        "$len": {
+                          "$from": "/item"
+                        }
+                      },
+                      0
+                    ]
+                  }
+                ]
+              },
+              " "
+            ]
+          }
+        }
+      },
+      {
+        "id": "mode",
+        "kind": "value",
+        "out": {
+          "theme": {
+            "$default": [
+              {
+                "$from": "/input/theme"
+              },
+              "dark"
+            ]
+          }
+        }
+      },
+      {
+        "id": "palette",
+        "kind": "value",
+        "out": {
+          "bg": {
+            "$if": [
+              {
+                "$eq": [
+                  {
+                    "$from": "/nodes/mode/out/theme"
+                  },
+                  "light"
+                ]
+              },
+              "#f4f1ea",
+              {
+                "$if": [
+                  {
+                    "$eq": [
+                      {
+                        "$from": "/nodes/mode/out/theme"
+                      },
+                      "vivid"
+                    ]
+                  },
+                  "#12002b",
+                  "#0b0f19"
+                ]
+              }
+            ]
+          },
+          "ink": {
+            "$if": [
+              {
+                "$eq": [
+                  {
+                    "$from": "/nodes/mode/out/theme"
+                  },
+                  "light"
+                ]
+              },
+              "#111827",
+              {
+                "$if": [
+                  {
+                    "$eq": [
+                      {
+                        "$from": "/nodes/mode/out/theme"
+                      },
+                      "vivid"
+                    ]
+                  },
+                  "#ffffff",
+                  "#f8fafc"
+                ]
+              }
+            ]
+          },
+          "muted": {
+            "$if": [
+              {
+                "$eq": [
+                  {
+                    "$from": "/nodes/mode/out/theme"
+                  },
+                  "light"
+                ]
+              },
+              "#6b7280",
+              {
+                "$if": [
+                  {
+                    "$eq": [
+                      {
+                        "$from": "/nodes/mode/out/theme"
+                      },
+                      "vivid"
+                    ]
+                  },
+                  "#c4b5fd",
+                  "#94a3b8"
+                ]
+              }
+            ]
+          },
+          "accent": {
+            "$if": [
+              {
+                "$eq": [
+                  {
+                    "$from": "/nodes/mode/out/theme"
+                  },
+                  "light"
+                ]
+              },
+              "#e4572e",
+              {
+                "$if": [
+                  {
+                    "$eq": [
+                      {
+                        "$from": "/nodes/mode/out/theme"
+                      },
+                      "vivid"
+                    ]
+                  },
+                  "#f0abfc",
+                  "#22d3ee"
+                ]
+              }
+            ]
+          },
+          "glow": {
+            "$if": [
+              {
+                "$eq": [
+                  {
+                    "$from": "/nodes/mode/out/theme"
+                  },
+                  "light"
+                ]
+              },
+              [
+                0.89,
+                0.34,
+                0.18,
+                0.08
+              ],
+              {
+                "$if": [
+                  {
+                    "$eq": [
+                      {
+                        "$from": "/nodes/mode/out/theme"
+                      },
+                      "vivid"
+                    ]
+                  },
+                  [
+                    0.94,
+                    0.67,
+                    0.99,
+                    0.12
+                  ],
+                  [
+                    0.13,
+                    0.83,
+                    0.93,
+                    0.1
+                  ]
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "layout",
+        "kind": "value",
+        "out": {
+          "w": {
+            "$default": [
+              {
+                "$from": "/input/width"
+              },
+              1080
+            ]
+          },
+          "h": {
+            "$default": [
+              {
+                "$from": "/input/height"
+              },
+              1350
+            ]
+          },
+          "m": {
+            "$mul": [
+              {
+                "$default": [
+                  {
+                    "$from": "/input/width"
+                  },
+                  1080
+                ]
+              },
+              0.085
+            ]
+          }
+        }
+      },
+      {
+        "id": "new",
+        "kind": "task",
+        "uses": "photocraft.doc_new@0",
+        "in": {
+          "width": {
+            "$from": "/nodes/layout/out/w"
+          },
+          "height": {
+            "$from": "/nodes/layout/out/h"
+          },
+          "background": {
+            "$from": "/nodes/palette/out/bg"
+          },
+          "name": "poster"
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "draw",
+        "kind": "task",
+        "uses": "photocraft.command_batch@0",
+        "in": {
+          "stop_on_error": true,
+          "steps": [
+            {
+              "id": "gradient.fill.create",
+              "params": {
+                "from": [
+                  0,
+                  0
+                ],
+                "to": [
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.9
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.62
+                    ]
+                  }
+                ],
+                "style": "linear",
+                "stops": [
+                  [
+                    0,
+                    {
+                      "$from": "/nodes/palette/out/accent"
+                    }
+                  ],
+                  [
+                    0.5,
+                    {
+                      "$from": "/nodes/palette/out/bg"
+                    }
+                  ],
+                  [
+                    1,
+                    {
+                      "$from": "/nodes/palette/out/bg"
+                    }
+                  ]
+                ],
+                "transparency": [
+                  [
+                    0,
+                    35
+                  ],
+                  [
+                    0.5,
+                    100
+                  ],
+                  [
+                    1,
+                    100
+                  ]
+                ]
+              }
+            },
+            {
+              "id": "shape.create",
+              "params": {
+                "kind": "ellipse",
+                "rect": [
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.52
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      -0.05
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.62
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.62
+                    ]
+                  }
+                ],
+                "fill": {
+                  "$from": "/nodes/palette/out/glow"
+                }
+              }
+            },
+            {
+              "id": "shape.create",
+              "params": {
+                "kind": "ellipse",
+                "rect": [
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      -0.25
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.45
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.55
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.55
+                    ]
+                  }
+                ],
+                "fill": {
+                  "$from": "/nodes/palette/out/glow"
+                }
+              }
+            },
+            {
+              "id": "shape.create",
+              "params": {
+                "kind": "ellipse",
+                "rect": [
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.4
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.14
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.66
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.66
+                    ]
+                  }
+                ],
+                "fill": null,
+                "stroke": {
+                  "width": 1,
+                  "color": {
+                    "$from": "/nodes/palette/out/muted"
+                  }
+                }
+              }
+            },
+            {
+              "id": "shape.create",
+              "params": {
+                "kind": "rect",
+                "rect": [
+                  {
+                    "$from": "/nodes/layout/out/m"
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.1
+                    ]
+                  },
+                  {
+                    "$sub": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      {
+                        "$mul": [
+                          {
+                            "$from": "/nodes/layout/out/m"
+                          },
+                          2
+                        ]
+                      }
+                    ]
+                  },
+                  1
+                ],
+                "fill": {
+                  "$from": "/nodes/palette/out/muted"
+                }
+              }
+            },
+            {
+              "id": "type.create",
+              "params": {
+                "box": [
+                  {
+                    "$from": "/nodes/layout/out/m"
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.048
+                    ]
+                  },
+                  {
+                    "$sub": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      {
+                        "$mul": [
+                          {
+                            "$from": "/nodes/layout/out/m"
+                          },
+                          2
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.04
+                    ]
+                  }
+                ],
+                "text": "SVCD  /  FLOW  /  POSTER",
+                "size": {
+                  "$mul": [
+                    {
+                      "$from": "/nodes/layout/out/w"
+                    },
+                    0.013
+                  ]
+                },
+                "color": {
+                  "$from": "/nodes/palette/out/muted"
+                },
+                "font": "Arial",
+                "align": "left"
+              }
+            },
+            {
+              "id": "type.create",
+              "params": {
+                "box": [
+                  {
+                    "$from": "/nodes/layout/out/m"
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.648
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.82
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.05
+                    ]
+                  }
+                ],
+                "text": {
+                  "$from": "/nodes/copy/out/tagline"
+                },
+                "size": {
+                  "$mul": [
+                    {
+                      "$from": "/nodes/layout/out/w"
+                    },
+                    0.019
+                  ]
+                },
+                "color": {
+                  "$from": "/nodes/palette/out/accent"
+                },
+                "font": "Arial",
+                "align": "left"
+              }
+            },
+            {
+              "id": "type.create",
+              "params": {
+                "box": [
+                  {
+                    "$from": "/nodes/layout/out/m"
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.688
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.82
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.18
+                    ]
+                  }
+                ],
+                "text": {
+                  "$from": "/nodes/copy/out/title"
+                },
+                "size": {
+                  "$mul": [
+                    {
+                      "$from": "/nodes/layout/out/w"
+                    },
+                    0.062
+                  ]
+                },
+                "color": {
+                  "$from": "/nodes/palette/out/ink"
+                },
+                "font": "Microsoft YaHei",
+                "align": "left"
+              }
+            },
+            {
+              "id": "shape.create",
+              "params": {
+                "kind": "rect",
+                "rect": [
+                  {
+                    "$from": "/nodes/layout/out/m"
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.868
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.14
+                    ]
+                  },
+                  {
+                    "$add": [
+                      {
+                        "$mul": [
+                          {
+                            "$from": "/nodes/layout/out/h"
+                          },
+                          0.004
+                        ]
+                      },
+                      3
+                    ]
+                  }
+                ],
+                "fill": {
+                  "$from": "/nodes/palette/out/accent"
+                }
+              }
+            },
+            {
+              "id": "type.create",
+              "params": {
+                "box": [
+                  {
+                    "$from": "/nodes/layout/out/m"
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.888
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/w"
+                      },
+                      0.72
+                    ]
+                  },
+                  {
+                    "$mul": [
+                      {
+                        "$from": "/nodes/layout/out/h"
+                      },
+                      0.09
+                    ]
+                  }
+                ],
+                "text": {
+                  "$from": "/nodes/copy/out/subtitle"
+                },
+                "size": {
+                  "$mul": [
+                    {
+                      "$from": "/nodes/layout/out/w"
+                    },
+                    0.025
+                  ]
+                },
+                "color": {
+                  "$from": "/nodes/palette/out/muted"
+                },
+                "font": "Microsoft YaHei",
+                "align": "left"
+              }
+            }
+          ]
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "export",
+        "kind": "task",
+        "uses": "photocraft.doc_export@0",
+        "in": {
+          "path": {
+            "$default": [
+              {
+                "$from": "/input/output"
+              },
+              "poster.png"
+            ]
+          },
+          "format": "png"
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "archive",
+        "kind": "task",
+        "uses": "mcp.call@0",
+        "in": {
+          "server": "local",
+          "tool": "file.write",
+          "arguments": {
+            "path": {
+              "$if": [
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$default": [
+                          {
+                            "$from": "/input/plan_path"
+                          },
+                          ""
+                        ]
+                      }
+                    },
+                    0
+                  ]
+                },
+                {
+                  "$concat": [
+                    {
+                      "$from": "/input/output"
+                    },
+                    ".plan.md"
+                  ]
+                },
+                {
+                  "$from": "/input/plan_path"
+                }
+              ]
+            },
+            "text": {
+              "$concat": [
+                "# 海报设计稿\n\n画面描述：",
+                {
+                  "$from": "/input/brief"
+                },
+                "\n主题：",
+                {
+                  "$from": "/nodes/mode/out/theme"
+                },
+                "\n\n主标题：",
+                {
+                  "$from": "/nodes/copy/out/title"
+                },
+                "\n副标题：",
+                {
+                  "$from": "/nodes/copy/out/subtitle"
+                },
+                "\nTagline：",
+                {
+                  "$from": "/nodes/copy/out/tagline"
+                },
+                "\n\n输出：",
+                {
+                  "$from": "/input/output"
+                },
+                "\n生成器：poster-from-brief（openai → mcp → photocraft）\n"
+              ]
+            }
+          }
+        },
+        "on_error": "continue"
+      },
+      {
+        "id": "done",
+        "kind": "value",
+        "out": {
+          "image": {
+            "$from": "/input/output"
+          },
+          "plan": {
+            "$default": [
+              {
+                "$from": "/nodes/archive/out/path"
+              },
+              "-"
+            ]
+          },
+          "title": {
+            "$from": "/nodes/copy/out/title"
+          },
+          "subtitle": {
+            "$from": "/nodes/copy/out/subtitle"
+          },
+          "tagline": {
+            "$from": "/nodes/copy/out/tagline"
+          },
+          "theme": {
+            "$from": "/nodes/mode/out/theme"
+          },
+          "width": {
+            "$from": "/nodes/layout/out/w"
+          },
+          "height": {
+            "$from": "/nodes/layout/out/h"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "prompt",
+        "to": "fields"
+      },
+      {
+        "from": "fields",
+        "to": "copy"
+      },
+      {
+        "from": "copy",
+        "to": "mode"
+      },
+      {
+        "from": "mode",
+        "to": "palette"
+      },
+      {
+        "from": "palette",
+        "to": "layout"
+      },
+      {
+        "from": "layout",
+        "to": "new"
+      },
+      {
+        "from": "new",
+        "to": "draw"
+      },
+      {
+        "from": "draw",
+        "to": "export"
+      },
+      {
+        "from": "export",
+        "to": "archive"
+      },
+      {
+        "from": "archive",
+        "to": "done"
+      }
+    ]
+  }
+}

@@ -212,6 +212,8 @@ GitHub Actions 入口是 `photocraft prebuild mirror`（workflow_dispatch，默�
 ## flow 示例
 
 服务模式和工具模式各有一份：前者要求 `photocraft` 正在运行，后者要求它已停止。
+跨插件的完整例子在仓库根 `flows/poster-from-brief.flow.json`：openai 写文案 → photocraft
+排版导出 → mcp 留档（见 `flows/README.md`）。
 
 `examples/photocraft-text.flow.json` 是一份可直接 `flow upsert` 的 `flow/2.0` 定义：打开读根里的
 图片，用 `command_run` 执行 `type.create` 加一层文字，再 `doc_export` 到写根。输入 `image`
