@@ -109,9 +109,11 @@ impl Photocraft {
                 "command_run",
                 checked(args, &["id", "params", "wait"], &["id"])?,
             ),
+            // `steps` 既可以是数组，也可以是脚本文本（JSON）；AI 生成的脚本是
+            // 一段字符串，直接交给这里，不用在 flow 里先解析。
             "command_batch" => (
                 "command_batch",
-                checked(args, &["steps", "stop_on_error"], &["steps"])?,
+                script_arguments(checked(args, &["steps", "script", "stop_on_error"], &[])?)?,
             ),
             "doc_new" => (
                 "doc_new",
@@ -266,6 +268,62 @@ fn checked(
         }
     }
     Ok(args.clone())
+}
+
+/// `command_batch` 的参数归一：`steps` 或 `script` 二选一，字符串按 JSON 解析。
+///
+/// 解析失败直接报错而不是把字符串透传给 PhotoCraft——子进程那边只会说
+/// `steps must be an array`，看不出是脚本本身写坏了。
+fn script_arguments(mut args: Map<String, Value>) -> Result<Map<String, Value>, Error> {
+    let steps = match (args.remove("steps"), args.remove("script")) {
+        (Some(steps), None) | (None, Some(steps)) => steps,
+        (None, None) => return Err(Error::Protocol("missing required argument steps".into())),
+        (Some(steps), Some(script)) => {
+            return Err(Error::Protocol(format!(
+                "command_batch 只接受 steps 或 script 之一：两者都给了（{} 步 vs {} 字节）",
+                steps.as_array().map_or(1, Vec::len),
+                script.as_str().map_or(0, str::len)
+            )))
+        }
+    };
+    let steps = match steps {
+        Value::String(text) => parse_steps(&text)?,
+        other => other,
+    };
+    if !steps.is_array() {
+        return Err(Error::Protocol(
+            "command_batch.steps 必须是步骤数组或 JSON 数组文本".into(),
+        ));
+    }
+    args.insert("steps".to_string(), steps);
+    Ok(args)
+}
+
+/// 脚本文本 → 步骤数组。接受裸数组，也接受 `{"steps"|"commands"|"actions": [...]}`
+/// 这几种常见包装；模型习惯把 JSON 包在 ```json 围栏里，一并剥掉。
+fn parse_steps(text: &str) -> Result<Value, Error> {
+    let body = strip_fence(text);
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| Error::Protocol(format!("command_batch.script 不是合法 JSON：{error}")))?;
+    let unwrapped = match &value {
+        Value::Object(map) => ["steps", "commands", "actions"]
+            .iter()
+            .find_map(|key| map.get(*key))
+            .cloned()
+            .unwrap_or_else(|| value.clone()),
+        _ => value.clone(),
+    };
+    Ok(unwrapped)
+}
+
+fn strip_fence(text: &str) -> &str {
+    let mut body = text.trim();
+    if let Some(rest) = body.strip_prefix("```") {
+        body = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+        body = body.trim_start();
+        body = body.strip_suffix("```").unwrap_or(body).trim();
+    }
+    body
 }
 
 fn required_string(args: &Map<String, Value>, key: &str) -> Result<String, Error> {

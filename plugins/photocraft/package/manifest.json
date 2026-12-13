@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "photocraft",
   "name": "PhotoCraft",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "desc": "PhotoCraft 无头 MCP 桥 + 内置 WebASM 版：打开/保存/导出文档、执行引擎命令、渲染预览；文件访问限定在配置的读/写根目录",
   "category": "tools",
   "author": {
@@ -178,40 +178,37 @@
     },
     {
       "name": "command_batch",
-      "desc": "按顺序执行最多 256 个命令；不是原子事务，失败前的步骤会保留",
+      "desc": "按顺序执行最多 256 个命令；steps 可以是步骤数组，也可以直接给 JSON 脚本文本（或改用 script）。不是原子事务，失败前的步骤会保留",
       "inputSchema": {
         "type": "object",
         "properties": {
           "steps": {
-            "type": "array",
-            "maxItems": 256,
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "params": {
-                  "type": "object"
-                },
-                "wait": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "id"
-              ],
-              "additionalProperties": false
-            }
+            "type": [
+              "array",
+              "string"
+            ],
+            "description": "步骤数组，每项 {id, params?, wait?}；给字符串时按 JSON 解析，接受裸数组或 {\"steps\"|\"commands\"|\"actions\": [...]} 包装"
+          },
+          "script": {
+            "type": "string",
+            "description": "steps 的别名：一段 JSON 脚本文本（AI 生成的那种，可带 ```json 围栏）"
           },
           "stop_on_error": {
             "type": "boolean",
             "description": "第一个失败步骤后停止，默认 true"
           }
         },
-        "required": [
-          "steps"
+        "anyOf": [
+          {
+            "required": [
+              "steps"
+            ]
+          },
+          {
+            "required": [
+              "script"
+            ]
+          }
         ],
         "additionalProperties": false
       },

@@ -5,140 +5,150 @@
 
 | 文件 | 串了谁 | 做什么 |
 |---|---|---|
-| `poster-from-brief.flow.json` | openai（core）+ mcp（core）+ photocraft | 一句描述 → 文案 → 竖版海报 PNG → 设计稿留档 |
+| `poster-from-brief.flow.json` | openai（core）+ photocraft + turso | 一句话 → AI 写 PS 脚本 → photocraft 画 → 每轮脚本存 turso |
 
-## poster-from-brief · 按描述生成海报图
+## poster-from-brief · AI 写脚本，photocraft 画
 
-![深色主题](preview-dark.jpg) ![浅色主题](preview-light.jpg)
+![有原图](preview-cover.jpg) ![纯脚本](preview-jazz.jpg)
 
-（左：`theme=dark`；右：`theme=light`；4:5。9:16 见 [preview-9x16.jpg](preview-9x16.jpg)。）
+（左：给一张初始图，AI 在图上排杂志封面；右：空白画布，3 轮脚本迭代出来的爵士海报。）
 
-输入一句话，输出一张 1080×1350 的宣传海报：主标题、副标题、英文 tagline 由 openai
-按描述现写，画面由 photocraft 用渐变、光斑、细环和排版实时画出来，最后把这一版的
-设计稿（描述 + 文案 + 配色）写成 Markdown 留档。
-
-**它不是 AI 出图。** 这条流里没有任何扩散模型或图像生成服务：画面是矢量图形和文字，
-所以风格稳定、可复现，但没有照片级细节。要真出图，见文末「换成 MCP 出图」。
+**没有固定模板。** openai 直接写一段 PhotoCraft 脚本——一个 JSON 步骤数组（渐变 / 形状 /
+文字 / 调色），flow 把这串文本原样交给 `photocraft.command_batch` 执行，photocraft 按脚本
+一步步画出来再导出 PNG。版式、配色、字号、坐标全在脚本里，改版式就是改提示词里的命令目录。
 
 ### 管线
 
-| 节点 | 能力 | 做什么 |
-|---|---|---|
-| `prompt` | `openai.chat@0` | 系统提示词把描述压成一行 `主标题｜副标题｜英文 tagline` |
-| `fields` | `value` | 取 `choices[0].message.content`，按竖线切成三段 |
-| `copy` | `value` | 删首尾空格、合并连续空格（模型常在分隔符两侧加空格） |
-| `mode` | `value` | 主题输入缺省 `dark` |
-| `palette` | `value` | 主题 → 背景 / 文字 / 弱化 / 强调 / 光斑五个颜色 |
-| `layout` | `value` | 画布宽高（缺省 1080×1350）与页边距 |
-| `new` | `photocraft.doc_new@0` | 按主题底色建画布 |
-| `draw` | `photocraft.command_batch@0` | 一次跑 10 条引擎命令：渐变 → 两团光斑 → 细环 → 顶线 → 品牌行 → tagline → 主标题 → 强调条 → 副标题 |
-| `export` | `photocraft.doc_export@0` | 导出 PNG 到写根 |
-| `archive` | `mcp.call@0` → `local` / `file.write` | 设计稿写成 `<output>.plan.md` |
-| `done` | `value` | 回图片路径、文案、主题、尺寸 |
+```text
+setup (turso: CREATE TABLE)
+  └─ rounds (recursion / iterate，每轮一次)
+       ask (openai.chat → 脚本 JSON 文本)
+        ├─ 给了 base_image ─→ open (doc_open) → fit (等比放到高 1350) → pad (canvasSize 裁成 1080×1350)
+        └─ 没给 ───────────→ blank (doc_new 1080×1350)
+       → paint (command_batch ← 脚本字符串) → export (doc_export) → record (turso INSERT)
+  └─ done
+```
 
-一次 run 只调一次 LLM，其余都是本地渲染。
+轮次可配：`rounds` 默认 2。**第一轮**写初稿；**第二轮起**把上一轮脚本塞回提示词，让模型逐条
+自查（越界 / 文字被压 / 字号层级 / 配色太杂）再输出完整新版。每轮都覆盖同一个输出文件，
+最后一轮就是成品；每一轮的脚本都留在 turso 里，随时能翻和复用。
 
 ### 输入
 
 | 键 | 必填 | 缺省 | 说明 |
 |---|---|---|---|
-| `brief` | 是 | — | 画面描述，一句话即可，例如「深夜便利店，暖光和冷雨」 |
-| `output` | 否 | `poster.png` | photocraft 写根内的路径；扩展名决定格式（`png`/`jpg`/`webp`…） |
-| `width` | 否 | `1080` | 画布宽，≥200 |
-| `height` | 否 | `1350` | 画布高，≥200 |
-| `theme` | 否 | `dark` | `dark` / `light` / `vivid` |
-| `plan_path` | 否 | `<output>.plan.md` | 设计稿留档路径，相对内置 file 根 |
+| `brief` | 是 | — | 画面描述，一句话即可 |
+| `base_image` | 否 | — | 初始图，photocraft 读根（`read_root`）内的路径；给了就在图上改 |
+| `output` | 否 | `poster.png` | photocraft 写根内的输出路径 |
+| `style` | 否 | — | 风格提示，例如「极简、大字、留白多」 |
+| `rounds` | 否 | `2` | 生成轮次，1–4（引擎侧还有 `max: 5` 兜底） |
+| `session` | 否 | 同 `output` | 历史行归到这个会话名下 |
 
-版式按宽高比例定位，所以 4:5、3:4、9:16 都能用；**横版不保证好看**（文字块固定在下方三分之一）。
+画布固定 1080×1350。给了 `base_image` 时先等比放到高 1350，再用 `image.canvasSize` 从中间
+裁成 1080×1350——也就是 **cover**：长边被裁掉一点，不会变形、也不会留黑边。
 
 ### 输出
 
 ```json
 {
-  "image": "poster.png",
-  "plan": "poster.png.plan.md",
-  "title": "深夜便利店",
-  "subtitle": "加班到很晚的人在这里歇脚",
-  "tagline": "LATE NIGHT WARM LIGHT",
-  "theme": "dark",
-  "width": 1080,
-  "height": 1350
+  "image": "cover2.png",
+  "session": "cover2.png",
+  "rounds": 2,
+  "base_image": "mountain.jpg",
+  "history": "SELECT round, created_at, image, length(script) AS bytes FROM poster_rounds WHERE session='cover2.png' ORDER BY round;"
 }
 ```
 
-### 装进去
+`history` 是现成的查询语句，直接丢给 `turso.sql` 就能看这个会话的每一轮。
+
+### 脚本长什么样
+
+模型实际生成的第一轮脚本（节选，图见左）：
+
+```json
+[
+  {"id": "image.adjustments.brightnessContrast", "params": {"brightness": -12, "contrast": 8}},
+  {"id": "shape.create", "params": {"kind": "rect", "rect": [80, 80, 920, 1350], "fill": null, "stroke": {"width": 2, "color": "#f8fafc"}}},
+  {"id": "shape.create", "params": {"kind": "rect", "rect": [80, 880, 920, 390], "fill": [0.04, 0.05, 0.07, 0.55]}},
+  {"id": "shape.create", "params": {"kind": "line", "from": [80, 860], "to": [300, 860], "fill": null, "stroke": {"width": 3, "color": "#f8fafc"}}},
+  {"id": "type.create", "params": {"box": [110, 900, 860, 220], "text": "山间民宿的清晨", "size": 88, "color": "#f8fafc", "font": "Microsoft YaHei", "align": "left"}},
+  {"id": "type.create", "params": {"box": [110, 1120, 860, 100], "text": "薄雾漫过屋檐，木头香还留在枕边", "size": 30, "color": "#e6e9ee", "font": "Microsoft YaHei", "align": "left"}}
+]
+```
+
+可用的四类命令都写在工作流的系统提示词里（`flows/poster-from-brief.flow.json` 的
+`rounds.body.nodes[ask].in.messages[0].content`）：`gradient.fill.create`、`shape.create`、
+`type.create`、`image.adjustments.*`。要解锁别的引擎命令，改那段目录即可——
+`photocraft.command_list` 里有 961 条。
+
+### 会话历史（turso）
+
+```sql
+CREATE TABLE IF NOT EXISTS poster_rounds (
+  session TEXT NOT NULL, round INTEGER NOT NULL, brief TEXT NOT NULL,
+  script TEXT NOT NULL, image TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE UNIQUE INDEX IF NOT EXISTS poster_rounds_key ON poster_rounds(session, round);
+```
+
+`session + round` 唯一，写入用 `INSERT OR REPLACE ... SELECT COALESCE(MAX(round),0)+1`，
+所以重跑同一会话不会插重复行，轮次由 SQLite 自己算（flow 表达式没有数字转字符串，交给 SQL
+反而干净）。脚本里的单引号在 flow 里用 `$join($split(x,"'"), "''")` 转义，不会被 JSON 文本
+里的引号噎住。
+
+```sh
+# 看每一轮的索引（history 字段里就是这句）
+curl -s -X POST http://127.0.0.1:8787/api/v1/call -H 'Content-Type: application/json' \
+  -d '{"name":"turso.sql","arguments":{"sql":"SELECT session, round, length(script) AS bytes, created_at FROM poster_rounds ORDER BY session, round"}}'
+
+# 取某一轮的完整脚本（单列是 JSON 文本，接口会解析成数组返回）
+curl -s -X POST http://127.0.0.1:8787/api/v1/call -H 'Content-Type: application/json' \
+  -d '{"name":"turso.sql","arguments":{"sql":"SELECT script FROM poster_rounds WHERE session='"'"'cover2.png'"'"' AND round=1"}}'
+```
+
+数据库文件默认在 `<data>/plugins/turso/data/main.db`。
+
+### 装进去 / 跑起来
 
 ```sh
 flow upsert flows/poster-from-brief.flow.json
-# 已存在时加 --if-match "$(flow show poster-from-brief | ... 里的 revision)"
-```
 
-也可以走控制台「编排」页面粘贴同一份 JSON，或者 `PUT /api/v1/flows/poster-from-brief/definition`
-（已存在的定义要带 `If-Match: <revision>`，否则 409）。
-
-### 跑起来
-
-`bindings` 必填：`uses → provider` 一一对应，不猜默认 provider。
-
-```sh
 flow run poster-from-brief \
   --binding openai.chat@0=openai \
+  --binding photocraft.doc_open@0=photocraft \
+  --binding photocraft.command_run@0=photocraft \
   --binding photocraft.doc_new@0=photocraft \
   --binding photocraft.command_batch@0=photocraft \
   --binding photocraft.doc_export@0=photocraft \
-  --binding mcp.call@0=mcp \
-  --input '{"brief":"雨后老城区的书店窗口，暖黄灯和湿石板","theme":"dark","output":"shop.png"}'
-# → run-1797146130331-25
-flow show-run run-1797146130331-25
+  --binding turso.sql@0=turso \
+  --input '{"brief":"山间民宿的清晨，薄雾和木头香","style":"杂志封面、安静、大字","base_image":"mountain.jpg","rounds":2,"output":"cover.png"}'
 ```
 
 前置条件：
 
-- `photocraft` 插件已安装，**服务在跑**（`svc start photocraft`）。`doc_new` /
-  `doc_export` 这类能力没有 hook，服务停着时直接报 `plugin photocraft is not running`，
-  run 会在 `new` 节点失败。想让「停着也能跑」，把三个节点换成一条 `photocraft.batch@0`，
-  见 `plugins/photocraft/examples/photocraft-tool-text.flow.json`；
-- `openai` 与 `mcp` 两个 core 包在（设置 → 系统组件），且 `openai` 配了
-  `api_key` / `base_url` / `default_model`；
-- `mcp` 的配置里至少要有一个 server 能用 `file.write`：当前模板里是 `local`，指向宿主自己的 MCP 面。
-
-### 文件落在哪
-
-- **图片**：photocraft 的 `write_root`，缺省 `<data>/plugins/photocraft/data/write/<output>`。
-- **设计稿**：`mcp.call` 走宿主内置的 `file` 能力，只能写它自己的根。当前环境是
-  `<data>/temp`，宿主按 `temp_retention_secs`（缺省 2 小时）清理。要长期保留，把
-  `svcd.conf` 的 `file_roots` 指到持久目录，或者把这个 `.md` 和 PNG 一起拷走。
-  这一步失败不影响出图（`on_error: continue`），此时输出里的 `plan` 是 `-`。
-
-### 主题
-
-| 主题 | 背景 | 文字 | 弱化 | 强调 | 光斑 |
-|---|---|---|---|---|---|
-| `dark` | `#0b0f19` | `#f8fafc` | `#94a3b8` | `#22d3ee` | 青，10% |
-| `light` | `#f4f1ea` | `#111827` | `#6b7280` | `#e4572e` | 珊瑚，8% |
-| `vivid` | `#12002b` | `#ffffff` | `#c4b5fd` | `#f0abfc` | 品红，12% |
-
-改配色只动 `palette` 节点；改版式只动 `draw` 节点里的 10 条命令——都是
-`photocraft.command_list` 里公开的引擎命令，参数见 `photocraft.command_list`。
+- `photocraft` ≥ **0.1.5**：`command_batch` 收脚本字符串（`script` / `steps` 都行）；
+- `photocraft` 服务在跑（`svc start photocraft`）——`doc_open` / `doc_new` / `doc_export`
+  没有 hook，停着会报 `plugin photocraft is not running`；
+- `turso` 服务在跑（`svc start turso`），缺省库 `main.db`；
+- `openai` core 已配置（`api_key` / `base_url` / `default_model`）。
 
 ### 边界
 
-- **文案靠格式约定**：系统提示词要求模型只输出 `A｜B｜C` 一行，`fields` 按 `|` 切。
-  模型跑偏时：说多了（前缀、解释）会混进主标题，画面上看得见；少一段则副标题或
-  tagline 变空字符串，`type.create` 会建一个空文字层（不报错，就是那两行没了）；
-  真正会失败的是主标题整段缺失。修法是收紧提示词或换 `model`。
-- **中文字体走系统字体**：`Microsoft YaHei`，英文 `Arial`。目标机器缺字体时
-  PhotoCraft 会回退并在 `photocraft` 日志里打警告。
-- **photocraft 的导出是拍平的**：`doc_export` 会把图层压成一张图，PSD 图层不保留；
-  要可编辑的工程文件，把 `draw` 之后的 `doc_export` 换成 `doc_save` + `.pcraft`。
-- **一次 run 一张图**：批量出图在外面循环调 run，别在流里塞循环。
+- **一轮一次 LLM 调用**，脚本 1–2 KB，`max_tokens 1600`；轮次是重复调用，代价随 `rounds` 线性涨。
+- **没有视觉反馈**：模型看不到渲染结果，第二轮的"改稿"是读自己的脚本做结构化自查。要真按图
+  改，得换带视觉的模型并把 `render_preview` 的 blob 喂进消息里——现在这条路走不通（`openai.chat`
+  只发文本，flow 也没有把 blob 塞进 messages 的算子）。
+- **脚本只有 4 类命令**：故意收窄，模型不容易写出跑不通的步骤。要画得更花就扩目录，代价是出错率。
+- **失败策略**：脚本 JSON 不合法 → `paint` 节点失败、run failed（一眼能看出来）；单条命令失败 →
+  `stop_on_error: false`，后面继续画，只是少一笔。
+- **同一会话重跑会覆盖历史**：`session + round` 唯一 + `INSERT OR REPLACE`，想保留旧版本就换
+  `session`。
+- **`base_image` 只认 photocraft 读根里的路径**，写根不授予读权限（插件本身的边界）。
+- **导出是拍平的**：`doc_export` 压成一张图，PSD 图层不保留；要工程文件把 `export` 换成
+  `doc_save` + `.pcraft`。
 
 ### 换成 MCP 出图
 
-这条流里 `mcp` 那一步只用了相邻的 `file.write`，为的是把链路跑通、留档可查。
-要接真正的图像生成 MCP server（nano-banana、fal、ComfyUI 之类）：
-
-1. 在 **设置 → 系统组件 → mcp** 的配置里加一个 `servers` 条目（`http` 或 `stdio`）；
-2. 把 `archive` 节点换成那个 server 的生成工具（`server`/`tool`/`arguments` 三个参数原样改），
-   把返回的图片路径交给 `new`/`place`（`photocraft.doc_place` 可以把外部图片放成智能对象）；
-3. 文字层和导出节点不用动——photocraft 依旧负责排版、加字和压平导出。
+这条流里没有 mcp：留档交给 turso 了。要接外部图像生成 MCP server（nano-banana、fal、ComfyUI
+之类）出底图，在 `paint` 之前插一个 `mcp.call` 节点，把结果 `doc_place` 成智能对象，再让 AI
+脚本在上面加字——脚本目录和导出节点都不用动。

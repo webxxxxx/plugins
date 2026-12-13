@@ -213,6 +213,53 @@ fn the_plugin_maps_capabilities_and_rejects_typos() {
 }
 
 #[test]
+fn a_script_string_becomes_the_steps_array() {
+    let temp = Temp::new("script");
+    let config_path = temp.path().join("config.json");
+    std::fs::write(
+        &config_path,
+        json!({
+            "cli_path": stub(),
+            "read_roots": [temp.path().join("read")],
+            "write_root": temp.path().join("write"),
+            "timeout_ms": 5000
+        })
+        .to_string(),
+    )
+    .expect("write config");
+    let mut app = Photocraft::new(Some(temp.path().to_path_buf()), Some(config_path));
+
+    // 围栏包住的 JSON 文本，模型最常见的写法
+    let fenced = "```json\n[{\"id\":\"type.create\",\"params\":{\"text\":\"hi\"}}]\n```";
+    let echo = text(app.call("command_batch", &json!({ "script": fenced })));
+    assert!(echo.contains("type.create"), "{echo}");
+    assert!(echo.contains("\"steps\":["), "{echo}");
+
+    // {"steps": [...]} 这层包装也拆
+    let wrapped = text(app.call(
+        "command_batch",
+        &json!({ "script": "{\"steps\":[{\"id\":\"shape.create\"}]}" }),
+    ));
+    assert!(wrapped.contains("shape.create"), "{wrapped}");
+
+    // 数组照旧
+    let direct = text(app.call("command_batch", &json!({ "steps": [{"id": "file.new"}] })));
+    assert!(direct.contains("file.new"), "{direct}");
+
+    let broken = error(app.call("command_batch", &json!({ "script": "[{oops]" })));
+    assert!(broken.contains("不是合法 JSON"), "{broken}");
+
+    let both = error(app.call("command_batch", &json!({ "script": "[]", "steps": [] })));
+    assert!(both.contains("只接受 steps 或 script 之一"), "{both}");
+
+    let missing = error(app.call("command_batch", &json!({})));
+    assert!(
+        missing.contains("missing required argument steps"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn a_destructive_call_is_not_retried_after_the_child_dies() {
     let temp = Temp::new("die");
     let config_path = temp.path().join("config.json");

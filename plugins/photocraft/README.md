@@ -92,7 +92,7 @@ WebASM 版在浏览器里完成打开/保存/导出，图片不上传；需要 W
 | `call` | 任意 | `{tool, arguments, timeout_ms?}`，给没有单独封装的新工具用。 |
 | `command_list` | `command_list` | 发现命令、参数文档、当前是否可执行。 |
 | `command_run` | `command_run` | 执行一个命令；`wait: false` 返回 job id。 |
-| `command_batch` | `command_batch` | 顺序执行最多 256 步；不是原子事务。 |
+| `command_batch` | `command_batch` | 顺序执行最多 256 步；`steps` 可以是数组，也可以是一段 JSON 脚本文本（或 `script`）；不是原子事务。 |
 | `doc_new` | `doc_new` | 新建文档（默认 1920×1080 RGB 8-bit 白）。 |
 | `doc_open` | `doc_open` | 从读根打开文件。 |
 | `doc_inspect` | `doc_inspect` | 图层树、历史、选区、活动图层。 |
@@ -136,6 +136,24 @@ doc_new {width: 1920, height: 1080, background: "#ffffff"}
 
 长任务（滤镜、Content-Aware Fill、Photomerge）用 `command_run {wait: false}` 拿 job id，
 再 `jobs_list` / `jobs_cancel`；不要用一个大 `timeout_ms` 死等。
+
+### 脚本字符串
+
+`command_batch` 的 `steps` 除了数组，还接受**一段脚本文本**——`script` 是同义参数，
+两者给一个即可：
+
+```json
+{"script": "```json\n[{\"id\":\"type.create\",\"params\":{\"text\":\"hi\"}}]\n```"}
+```
+
+插件会先剥掉 markdown 围栏、按 JSON 解析，再交给 PhotoCraft 执行；也接受
+`{"steps": [...]}` / `{"commands": [...]}` / `{"actions": [...]}` 这层包装。解析在插件侧做，
+所以模型写的脚本不合法时，报错是 `command_batch.script 不是合法 JSON：…`，而不是子进程的
+`steps must be an array`。
+
+这条是给「AI 直接写脚本」用的：模型只能返回字符串，flow 里没有 JSON.parse 算子，把解析放在
+桥里，flow 就能一步 `command_batch {script: <模型输出>}` 把图渲出来。参考实现见仓库根
+`flows/poster-from-brief.flow.json`。
 
 ## 构建与验收
 
