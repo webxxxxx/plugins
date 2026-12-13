@@ -1,7 +1,7 @@
 # 资源来源
 
 `assets/`、`package/payload/web/{build,vendor,ui,editor,preview,components}`
-不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `d796c90`）。生成时间：2026-12-13。
+不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `4fe73b7`）。生成时间：2026-12-13。
 
 插件运行时不需要 Node：`assets/` 里的框架资源被 `include_str!` 进二进制；组件源码、
 编辑器产物作为普通文件放在 `payload/web/` 下。导入组件与页面在数据目录，不属于包。
