@@ -131,7 +131,8 @@ versions/<n>.json     不可变版本快照
 
 数据目录与插件版本目录分离，所以**升级/重装插件不会丢导入组件和文件**。
 
-版本：`versions/<n>.json` 是不可变快照，`save_version` 打点，`restore_version` 恢复
+版本：`versions/<n>.json` 是不可变快照，`save_version` 打点，`restore_version` 恢复，
+`delete_version` 删除单个历史记录（不影响当前工作文档）
 （恢复前把当前文档存成 `before-restore-<n>`，所以恢复本身也能再回滚）。
 
 `.wxui` 就是 `webxui-file/1` 文档的 JSON 文件；导出只写文档字段，导入由 `import_file`
@@ -158,7 +159,7 @@ http://127.0.0.1:7788/p/<name>
 | `save_page` / `list_pages` / `get_page` / `delete_page` | 单页读写（兼容旧数据） |
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
-| `save_version` / `list_versions` / `restore_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本） |
+| `save_version` / `list_versions` / `restore_version` / `delete_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本）、删除历史记录 |
 | `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
 | `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
 | `status` | 引擎状态、组件数、上次耗时 |
