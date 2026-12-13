@@ -38,6 +38,8 @@ pub const WX_RUNTIME_JS: &str = include_str!("../assets/wx-runtime.js");
 pub const WX_HELPERS_JS: &str = include_str!("../assets/wx-helpers.js");
 /// 按命名空间拆分的 helpers（JSON: name -> IIFE），导出时只拼页面用到的部分。
 const WX_HELPER_PARTS_JSON: &str = include_str!("../assets/wx-helpers-parts.json");
+/// 构建期预编译并 minify 的内置组件客户端模块（JSON: name -> {code}）。
+const COMPONENT_CLIENT_JSON: &str = include_str!("../assets/component-client.json");
 pub const WX_BOOT_JS: &str = include_str!("../assets/wx-boot.js");
 /// Self-contained Svelte 5 server runtime (`svelte/internal/server` + `svelte/server`).
 const SERVER_RUNTIME_JS: &str = include_str!("../assets/svelte-server.js");
@@ -839,6 +841,12 @@ impl Worker {
         self.context.with(|ctx| -> Result<(), String> {
             ctx.eval::<(), _>(EXPORT_PLAN_JS)
                 .map_err(|error| format!("load export plan bundle: {}", describe(&ctx, error)))?;
+            // 内置组件的客户端模块在构建期就编译好了；这里只注入一次，导出
+            // 时 assemblePage 直接取用，冷启动不再重编 63 个组件。
+            ctx.eval::<(), _>(format!(
+                "globalThis.__wx_precompiled = {COMPONENT_CLIENT_JSON};"
+            ))
+            .map_err(|error| format!("load precompiled components: {}", describe(&ctx, error)))?;
             // 导出计划同样要认导入组件，否则报「catalog 里没有组件 X」。
             ctx.eval::<(), _>("WXExport.registerComponents(__wx_components)")
                 .map_err(|error| {
@@ -1619,6 +1627,17 @@ mod tests {
             std::env::temp_dir().join(format!("webxui-test-{}", std::process::id())),
         ))
         .expect("engine thread")
+    }
+
+    #[test]
+    fn precompiled_component_clients_cover_the_builtins() {
+        let map: HashMap<String, serde_json::Value> =
+            serde_json::from_str(COMPONENT_CLIENT_JSON).expect("component client map");
+        assert!(map.len() >= 60, "内置组件预编译表不应为空");
+        for (name, entry) in &map {
+            let code = entry.get("code").and_then(|value| value.as_str()).unwrap_or("");
+            assert!(!code.is_empty(), "{name} 的预编译代码为空");
+        }
     }
 
     #[test]

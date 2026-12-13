@@ -117,6 +117,11 @@ const generated = [
     script: "node scripts/build-helper-parts.mjs",
   },
   {
+    source: join(webxui, ".scratch", "export-assets", "component-client.json"),
+    target: join(plugin, "assets", "component-client.json"),
+    script: "pnpm exec tsx scripts/build-component-client.ts",
+  },
+  {
     source: join(webxui, ".scratch", "export-assets", "wx-boot.js"),
     target: join(plugin, "assets", "wx-boot.js"),
     script: "node scripts/build-export-assets.mjs",

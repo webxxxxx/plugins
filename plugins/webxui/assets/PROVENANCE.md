@@ -1,7 +1,7 @@
 # 资源来源
 
 `assets/`、`package/payload/web/{build,vendor,ui,editor,preview,components}`
-不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `bdfacef`）。生成时间：2026-12-13。
+不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `a0a9716`）。生成时间：2026-12-13。
 
 插件运行时不需要 Node：`assets/` 里的框架资源被 `include_str!` 进二进制；组件源码、
 编辑器产物作为普通文件放在 `payload/web/` 下。导入组件与页面在数据目录，不属于包。
@@ -51,7 +51,8 @@
 | `assets/aot-bundle.js` | `1da79f5d5fcba691d09690895fb2d9ff3e3f7c77ef12e7c8552f35fbf4db642c` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
 | `assets/server-helpers.js` | `5f2c41aa1e0818c4715b0039c28187acfa9cb2c781cf8277600bcc95c17f95b3` |
-| `assets/export-plan.js` | `45421c22bb0fdd2c03b38510c7af850d4dbdee055d8d2fcff4ee5f805b6f5590` |
+| `assets/export-plan.js` | `da82e54c2c68e4cf47b20686ca44ce026c150cfa8dbd6b01c8b7b2dee1a08db3` |
+| `assets/component-client.json` | `1ea790ee48069d9cfad3fdad2b30aaa8917ce3f5f5e4dd1208200fbc8778fb58` |
 | `assets/wx-runtime.js` | `04a62947c5460f4c97eadf138867b666d0974199916f35b7ac3ae3b68cf01277` |
 | `assets/wx-helpers.js` | `eff981beac2e676bc9a3508ef960148068b67927d5ab59174fc0782cf10cec65` |
 | `assets/wx-helpers-parts.json` | `c3a03877e68c470c479e9f4dc73472606c0d0a056c2f9fb33c41bf0cdfa0968b` |
@@ -72,12 +73,13 @@ pnpm tsx spikes/rquickjs-aot/scripts/gen-server-helpers.mjs
 node scripts/build-export-plan.mjs
 node scripts/build-export-assets.mjs
 node scripts/build-helper-parts.mjs
+pnpm exec tsx scripts/build-component-client.ts
 cd <plugin>
 node scripts/sync-editor.mjs --webxui <webxui>
 cargo test
 ```
 
-`sync-editor.mjs` 会把上面七个生成物（aot-bundle / server-helpers / export-plan / wx-runtime / wx-helpers / wx-helpers-parts / wx-boot）复制到 `assets/`；生成物比 `src/a2ui`、`src/aot`、`src/components`、`src/export`、`src/runtime` 旧时直接失败，提示先跑哪条生成命令——catalog 改了却忘了重新生成，导出就会报「没有声明 prop」。
+`sync-editor.mjs` 会把上面八个生成物（aot-bundle / server-helpers / export-plan / wx-runtime / wx-helpers / wx-helpers-parts / component-client / wx-boot）复制到 `assets/`；生成物比 `src/a2ui`、`src/aot`、`src/components`、`src/export`、`src/runtime` 旧时直接失败，提示先跑哪条生成命令——catalog 改了却忘了重新生成，导出就会报「没有声明 prop」。
 
 同步后跑 `cargo test`（引擎渲染三个快照并断言 `css_missing == 0`）和
 `webxui --selftest`，再在浏览器里走一遍导入组件/保存页面/预览/导出，不要只看文件
