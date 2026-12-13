@@ -1,7 +1,7 @@
 # 资源来源
 
 `assets/`、`package/payload/web/{build,vendor,ui,editor,preview,components}`
-不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `b81c6c8`）。生成时间：2026-12-13。
+不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `bdfacef`）。生成时间：2026-12-13。
 
 插件运行时不需要 Node：`assets/` 里的框架资源被 `include_str!` 进二进制；组件源码、
 编辑器产物作为普通文件放在 `payload/web/` 下。导入组件与页面在数据目录，不属于包。
@@ -54,6 +54,7 @@
 | `assets/export-plan.js` | `45421c22bb0fdd2c03b38510c7af850d4dbdee055d8d2fcff4ee5f805b6f5590` |
 | `assets/wx-runtime.js` | `04a62947c5460f4c97eadf138867b666d0974199916f35b7ac3ae3b68cf01277` |
 | `assets/wx-helpers.js` | `eff981beac2e676bc9a3508ef960148068b67927d5ab59174fc0782cf10cec65` |
+| `assets/wx-helpers-parts.json` | `c3a03877e68c470c479e9f4dc73472606c0d0a056c2f9fb33c41bf0cdfa0968b` |
 | `assets/wx-boot.js` | `81ed7dda9b72d1425ad8e235d84133f071195c625f21637cb095687479d8e41a` |
 | `assets/base.css` | `7502c6798a5c3b1b7eca99b7f69e41376a20872f6becf0c2e85cd4bece889bdb` |
 | `package/payload/web/editor/index.html` | `7bf3beb014f381c38b05a76eb3e3a14c34227e5e05485a66123d3aae3f624de7` |
@@ -70,12 +71,13 @@ pnpm tsx spikes/rquickjs-aot/scripts/gen-aot-bundle.mjs
 pnpm tsx spikes/rquickjs-aot/scripts/gen-server-helpers.mjs
 node scripts/build-export-plan.mjs
 node scripts/build-export-assets.mjs
+node scripts/build-helper-parts.mjs
 cd <plugin>
 node scripts/sync-editor.mjs --webxui <webxui>
 cargo test
 ```
 
-`sync-editor.mjs` 会把上面六个生成物（aot-bundle / server-helpers / export-plan / wx-runtime / wx-helpers / wx-boot）复制到 `assets/`；生成物比 `src/a2ui`、`src/aot`、`src/components`、`src/export`、`src/runtime` 旧时直接失败，提示先跑哪条生成命令——catalog 改了却忘了重新生成，导出就会报「没有声明 prop」。
+`sync-editor.mjs` 会把上面七个生成物（aot-bundle / server-helpers / export-plan / wx-runtime / wx-helpers / wx-helpers-parts / wx-boot）复制到 `assets/`；生成物比 `src/a2ui`、`src/aot`、`src/components`、`src/export`、`src/runtime` 旧时直接失败，提示先跑哪条生成命令——catalog 改了却忘了重新生成，导出就会报「没有声明 prop」。
 
 同步后跑 `cargo test`（引擎渲染三个快照并断言 `css_missing == 0`）和
 `webxui --selftest`，再在浏览器里走一遍导入组件/保存页面/预览/导出，不要只看文件

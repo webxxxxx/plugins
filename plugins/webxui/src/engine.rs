@@ -13,10 +13,10 @@
 //!
 //! Assets are copied from the WebxUI repository; see `assets/PROVENANCE.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,8 @@ const EXPORT_PLAN_JS: &str = include_str!("../assets/export-plan.js");
 /// 浏览器运行时三件套（IIFE），由 webxui 的 scripts/build-export-assets.mjs 产出。
 pub const WX_RUNTIME_JS: &str = include_str!("../assets/wx-runtime.js");
 pub const WX_HELPERS_JS: &str = include_str!("../assets/wx-helpers.js");
+/// 按命名空间拆分的 helpers（JSON: name -> IIFE），导出时只拼页面用到的部分。
+const WX_HELPER_PARTS_JSON: &str = include_str!("../assets/wx-helpers-parts.json");
 pub const WX_BOOT_JS: &str = include_str!("../assets/wx-boot.js");
 /// Self-contained Svelte 5 server runtime (`svelte/internal/server` + `svelte/server`).
 const SERVER_RUNTIME_JS: &str = include_str!("../assets/svelte-server.js");
@@ -57,6 +59,42 @@ globalThis.__wxModuleSource = (name) => {\n\
   if (typeof source !== \"string\") throw new Error(\"missing module \" + name);\n\
   return source;\n\
 };\n";
+
+fn helper_parts() -> &'static HashMap<String, String> {
+    static PARTS: OnceLock<HashMap<String, String>> = OnceLock::new();
+    PARTS.get_or_init(|| serde_json::from_str(WX_HELPER_PARTS_JSON).unwrap_or_default())
+}
+
+/// 扫导出产物里的 `wx/helpers/<name>`，只拼这些命名空间的 IIFE。
+/// 任何未知名字都返回 `None`，调用方回退整包，避免产物缺模块。
+pub fn helpers_for_export(files: &[(String, String)]) -> Option<String> {
+    const PREFIX: &str = "wx/helpers/";
+    let mut used = BTreeSet::new();
+    for (_, content) in files {
+        let mut rest = content.as_str();
+        while let Some(index) = rest.find(PREFIX) {
+            rest = &rest[index + PREFIX.len()..];
+            let end = rest
+                .find(|ch: char| !ch.is_ascii_alphanumeric())
+                .unwrap_or(rest.len());
+            if end > 0 {
+                used.insert(rest[..end].to_string());
+            }
+            rest = &rest[end..];
+        }
+    }
+    if used.is_empty() {
+        return None;
+    }
+    let parts = helper_parts();
+    let mut bundle = String::new();
+    for name in used {
+        let part = parts.get(&name)?;
+        bundle.push_str(part);
+        bundle.push('\n');
+    }
+    Some(bundle)
+}
 
 /// `svelte` resolves to these in server compiles; `$effect`/lifecycle are
 /// browser-only, so no-ops are correct here.
@@ -1581,6 +1619,28 @@ mod tests {
             std::env::temp_dir().join(format!("webxui-test-{}", std::process::id())),
         ))
         .expect("engine thread")
+    }
+
+    #[test]
+    fn export_helpers_only_include_referenced_namespaces() {
+        assert_eq!(helper_parts().len(), 20, "20 个 helpers 命名空间都要有分包");
+        let files = vec![(
+            "assets/p-test-anchor.js".to_string(),
+            "r(\"wx/helpers/layout\"); r(\"wx/helpers/style\");".to_string(),
+        )];
+        let bundle = helpers_for_export(&files).expect("subset");
+        assert!(bundle.contains("wx/helpers/layout"));
+        assert!(bundle.contains("wx/helpers/style"));
+        assert!(!bundle.contains("wx/helpers/markdown"));
+    }
+
+    #[test]
+    fn unknown_helper_namespace_falls_back_to_full_bundle() {
+        let files = vec![(
+            "assets/p-test-anchor.js".to_string(),
+            "r(\"wx/helpers/not-a-real-helper\");".to_string(),
+        )];
+        assert!(helpers_for_export(&files).is_none());
     }
 
     #[test]

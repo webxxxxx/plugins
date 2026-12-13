@@ -612,10 +612,12 @@ impl Webui {
         std::fs::create_dir_all(&dir).map_err(|error| format!("建导出目录失败: {error}"))?;
 
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        // helpers 只打包页面真正 import 的命名空间；未知名字回退整包。
+        let helper_js = crate::engine::helpers_for_export(&files)
+            .unwrap_or_else(|| crate::engine::WX_HELPERS_JS.to_string());
         // 浏览器侧资产：经典脚本 + 注册表，直接进包。
         for (path, content) in [
             ("assets/wx-runtime.js", crate::engine::WX_RUNTIME_JS),
-            ("assets/wx-helpers.js", crate::engine::WX_HELPERS_JS),
             ("assets/wx-boot.js", crate::engine::WX_BOOT_JS),
         ] {
             let target = dir.join(path);
@@ -625,6 +627,14 @@ impl Webui {
             std::fs::write(&target, content).map_err(|error| format!("写资产失败 {path}: {error}"))?;
             entries.push((path.to_string(), content.as_bytes().to_vec()));
         }
+        let helpers_path = "assets/wx-helpers.js";
+        let helpers_target = dir.join(helpers_path);
+        if let Some(parent) = helpers_target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| format!("建目录失败: {error}"))?;
+        }
+        std::fs::write(&helpers_target, helper_js.as_bytes())
+            .map_err(|error| format!("写资产失败 {helpers_path}: {error}"))?;
+        entries.push((helpers_path.to_string(), helper_js.into_bytes()));
         for (path, content) in files {
             if path.starts_with('/') || path.contains("..") || path.contains('\\') {
                 return Err(format!("非法产物路径：{path}"));

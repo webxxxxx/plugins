@@ -112,6 +112,11 @@ const generated = [
     script: "node scripts/build-export-assets.mjs",
   },
   {
+    source: join(webxui, ".scratch", "export-assets", "wx-helpers-parts.json"),
+    target: join(plugin, "assets", "wx-helpers-parts.json"),
+    script: "node scripts/build-helper-parts.mjs",
+  },
+  {
     source: join(webxui, ".scratch", "export-assets", "wx-boot.js"),
     target: join(plugin, "assets", "wx-boot.js"),
     script: "node scripts/build-export-assets.mjs",
