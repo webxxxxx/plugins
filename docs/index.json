@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-13T04:46:10Z",
+  "generated_at": "2026-12-13T09:56:59Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -20,8 +20,8 @@
       "released": "2026-12-13T04:42:47Z",
       "id": "anydoc",
       "name": "anydoc",
-      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
-      "ui": false,
+      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；带网页，可以上传文件转换后下载；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+      "ui": true,
       "category": "tools",
       "author": {
         "name": "webxxxxx",
@@ -50,8 +50,8 @@
       "released": "2026-12-13T04:42:47Z",
       "id": "anydoc",
       "name": "anydoc",
-      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
-      "ui": false,
+      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；带网页，可以上传文件转换后下载；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+      "ui": true,
       "category": "tools",
       "author": {
         "name": "webxxxxx",
@@ -80,8 +80,8 @@
       "released": "2026-12-13T04:42:47Z",
       "id": "anydoc",
       "name": "anydoc",
-      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
-      "ui": false,
+      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；带网页，可以上传文件转换后下载；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+      "ui": true,
       "category": "tools",
       "author": {
         "name": "webxxxxx",
@@ -1063,6 +1063,93 @@
       },
       "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/photocraft",
       "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/photocraft/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.0",
+      "platform": "aarch64-unknown-linux-musl",
+      "device": null,
+      "file": "secret-0.2.0-aarch64-unknown-linux-musl.spk",
+      "size": 492544,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.0/secret-0.2.0-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-13T09:56:57Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.0",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "secret-0.2.0-x86_64-pc-windows-msvc.spk",
+      "size": 291840,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.0/secret-0.2.0-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-13T09:56:57Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
+      "license": "Apache-2.0",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.0",
+      "platform": "x86_64-unknown-linux-musl",
+      "device": null,
+      "file": "secret-0.2.0-x86_64-unknown-linux-musl.spk",
+      "size": 566784,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.0/secret-0.2.0-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-13T09:56:57Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
       "license": "Apache-2.0",
       "kind": "plugin",
       "publisher": {
