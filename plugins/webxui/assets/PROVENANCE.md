@@ -1,8 +1,7 @@
 # 资源来源
 
 `assets/`、`package/payload/web/{build,vendor,ui,editor,preview,components}`
-不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `5897567` 加上当时工作树里的
-编辑器/组件改动）。生成时间：2026-12-13。
+不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `15a1156`）。生成时间：2026-12-13。
 
 插件运行时不需要 Node：`assets/` 里的框架资源被 `include_str!` 进二进制；组件源码、
 编辑器产物作为普通文件放在 `payload/web/` 下。导入组件与页面在数据目录，不属于包。
@@ -49,16 +48,16 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `assets/svelte-compiler.js` | `96d07e09dfa9b1b131f9053997fa36cbc41890b6814b8de08c0242cf98a5a484` |
-| `assets/aot-bundle.js` | `1cb1345a45fc32c6110ecba531f9ba0497df566891b566069cc02fa8bad7593e` |
+| `assets/aot-bundle.js` | `655dbeca440be9c4000a0d363d5b9f6533d89de3da4778b55557b02639b4f110` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
-| `assets/server-helpers.js` | `8a4d0783ddc66157a4146d51f72f0b1f1b085bead555777f900eaec251d3f2e0` |
-| `assets/export-plan.js` | `c9a13d26cdf80cfe412130fdb2e5ee65a1db0c2b882c93c54e3de15f16f61a23` |
+| `assets/server-helpers.js` | `5f2c41aa1e0818c4715b0039c28187acfa9cb2c781cf8277600bcc95c17f95b3` |
+| `assets/export-plan.js` | `0b5d29a87259f79bdcbc7e126e4653bb3edfd86313f02d6ce6efd149927256d7` |
 | `assets/wx-runtime.js` | `398607999d4fa867c646aef608a32f50006f3b662ab2218f6e65bdf7fe7948d2` |
-| `assets/wx-helpers.js` | `d6161441e7adb29c02f9ccf396f8c7b354aa277abf6934874920bd29c1bd63ca` |
+| `assets/wx-helpers.js` | `eff981beac2e676bc9a3508ef960148068b67927d5ab59174fc0782cf10cec65` |
 | `assets/wx-boot.js` | `3bd3e6819e7f9e0d26cf2759f5a4a771874af2c20eb38bab3dd80b3ab9af12d8` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
-| `package/payload/web/editor/index.html` | `eb7d342dd34a19d951d44cf53d1b05bd72feb554b70087ccf475fccb5766034b` |
-| `package/payload/web/preview/preview.html` | `dfe855adda71ad8f2d800eb62e8306bf5fa585b7a3b31770492345dcc84f58e3` |
+| `package/payload/web/editor/index.html` | `f69b7e27fb06ff550ec8d4182162a30c6d49db320ae5533f7e1e5c72dbd8cd85` |
+| `package/payload/web/preview/preview.html` | `793cc74c31386a8ba0ab58f667a3aa5ca64b4749ae7a5b21b6415fb326fcc3e5` |
 
 ## 更新资源
 
