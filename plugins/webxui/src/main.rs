@@ -52,6 +52,7 @@ const CAPABILITIES: &[&str] = &[
     "save_version",
     "list_versions",
     "restore_version",
+    "delete_version",
     "list_snippets",
     "save_snippet",
     "delete_snippet",
@@ -162,6 +163,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "restore_version" => match self.restore_version(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "delete_version" => match self.delete_version(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -429,6 +434,18 @@ impl Webui {
             .and_then(Value::as_u64)
             .ok_or_else(|| "restore_version 需要 version".to_string())?;
         files::restore_version(&self.paths, id, version)
+    }
+
+    fn delete_version(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delete_version 需要 id".to_string())?;
+        let version = arguments
+            .get("version")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "delete_version 需要 version".to_string())?;
+        files::delete_version(&self.paths, id, version)
     }
 
     fn save_snippet(&mut self, arguments: &Value) -> Result<Value, String> {

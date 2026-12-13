@@ -465,6 +465,27 @@
       }
     },
     {
+      "name": "delete_version",
+      "desc": "删除一个历史版本（不影响当前工作文档；删除后不可恢复该版本）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "list_snippets",
       "desc": "列出自定义组件（磁盘上的 snippets/*.json，跨浏览器/清缓存仍在）",
       "inputSchema": {

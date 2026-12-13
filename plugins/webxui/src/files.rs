@@ -502,6 +502,23 @@ pub fn list_versions(paths: &Paths, id: &str) -> Result<Vec<Value>, String> {
     Ok(versions)
 }
 
+/// Delete one historical version. The working document and other versions are
+/// untouched; a restore of the deleted version can no longer be performed.
+pub fn delete_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
+    validate_id(id)?;
+    let path = versions_dir(paths, id).join(format!("{version}.json"));
+    if !path.is_file() {
+        return Err(format!("文件 {id} 没有版本 {version}"));
+    }
+    fs::remove_file(&path).map_err(|error| format!("delete {}: {error}", path.display()))?;
+    let resources = version_resources(paths, id, version);
+    if resources.is_dir() {
+        fs::remove_dir_all(&resources)
+            .map_err(|error| format!("delete {}: {error}", resources.display()))?;
+    }
+    Ok(json!({ "file": id, "version": version }))
+}
+
 /// Restore a version as the new working document. The document being replaced
 /// is checkpointed first, so a restore is itself recoverable.
 pub fn restore_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
@@ -1043,6 +1060,41 @@ mod tests {
         assert!(versions
             .iter()
             .any(|version| version["label"] == "before-restore-1"));
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn deletes_versions_without_touching_the_document() {
+        let paths = paths();
+        save(
+            &paths,
+            "demo",
+            Some("演示"),
+            &[page("home", "v1")],
+            Some("first"),
+            None,
+        )
+        .expect("save v1");
+        save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "v2")],
+            Some("second"),
+            None,
+        )
+        .expect("save v2");
+
+        let deleted = delete_version(&paths, "demo", 1).expect("delete");
+        assert_eq!(deleted["version"], 1);
+        let versions = list_versions(&paths, "demo").expect("versions");
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0]["version"], 2);
+        // 工作文档没有被删除版本影响。
+        let loaded = get(&paths, "demo").expect("get");
+        assert_eq!(loaded["pages"][0]["snapshot"]["dataModel"]["title"], "v2");
+        // 再删同一个版本明确报错，而不是静默成功。
+        assert!(delete_version(&paths, "demo", 1).is_err());
         let _ = fs::remove_dir_all(&paths.data);
     }
 
