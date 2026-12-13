@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "openai",
   "name": "OpenAI 客户端",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image；支持在配置里加多套 API（每套一个 id），调用时用 api 参数选",
   "category": "tools",
   "author": {

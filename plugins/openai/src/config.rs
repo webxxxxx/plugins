@@ -304,6 +304,9 @@ impl Config {
             Some(id) => Some(id),
             None => match self.default_api.as_deref() {
                 Some(id) => Some(id),
+                // 顶层那套已经配好了 key：它就是默认。往 `apis` 里加入口不会悄悄
+                // 抢走默认，老 flow 继续走原来那家。
+                None if !self.api_key.trim().is_empty() => None,
                 None if self.apis.len() == 1 => Some(self.apis[0].id.as_str()),
                 None if self.apis.len() > 1 => {
                     let ids: Vec<&str> = self.apis.iter().map(|entry| entry.id.as_str()).collect();
@@ -603,7 +606,6 @@ mod tests {
 
     fn two_apis() -> Config {
         parsed(json!({
-            "api_key": "sk-flat",
             "base_url": "https://flat.example/v1",
             "default_model": "flat-model",
             "apis": [
@@ -660,18 +662,22 @@ mod tests {
     }
 
     #[test]
-    fn a_single_entry_is_used_without_default_api() {
+    fn a_single_entry_is_used_when_the_flat_config_has_no_key() {
         let config = parsed(json!({
             "api_key": "sk-flat",
             "apis": [{"id": "only", "base_url": "https://only.example/v1"}]
         }))
         .expect("config");
-        let provider = config.provider(None).expect("single");
+        // 顶层配了 key：它仍是默认，单入口不抢
+        assert!(config.provider(None).expect("flat").id.is_none());
+
+        let entry_only = parsed(json!({
+            "apis": [{"id": "only", "base_url": "https://only.example/v1"}]
+        }))
+        .expect("config");
+        let provider = entry_only.provider(None).expect("single");
         assert_eq!(provider.id.as_deref(), Some("only"));
-        assert_eq!(
-            provider.api_key, "sk-flat",
-            "key falls back to the top level"
-        );
+        assert_eq!(provider.base_url, "https://only.example/v1");
     }
 
     #[test]
