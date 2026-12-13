@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-14T00:57:00Z",
+  "generated_at": "2026-12-14T01:12:00Z",
   "releases": [
+    {
+      "version": "0.1.4",
+      "released": "2026-12-14T01:12:00Z",
+      "notes": "AOT 导出整份文件并把页面链接改写成 .html；AOT 预览/导出收进一个菜单；顶栏与组件导入补专属图标。"
+    },
     {
       "version": "0.1.3",
       "released": "2026-12-14T00:57:00Z",

@@ -11,6 +11,7 @@
 // components live in the plugin data dir. Nothing is `include_str!`-ed except
 // the framework assets. No Node process is involved at runtime.
 
+use std::collections::HashMap;
 use std::io::Read;
 
 use serde_json::{json, Value};
@@ -520,6 +521,18 @@ impl Webui {
             };
             tokens = tokens.or_else(|| file.get("tokens").map(Value::to_string));
             let pages = file.get("pages").and_then(Value::as_array).cloned().unwrap_or_default();
+            // AOT 是静态文件：页面名 `aaabb` 必须落成 `aaabb.html`，否则硬导航会
+            // 请求 `/aaabb` 而 404。先把整份文件里的页面链接改写成产物文件名。
+            let mut link_files: HashMap<String, String> = HashMap::new();
+            if let Some(first) = pages.first().and_then(|page| page.get("name")).and_then(Value::as_str) {
+                link_files.insert(String::new(), "index.html".to_string());
+                link_files.insert(first.to_string(), "index.html".to_string());
+            }
+            for page in pages.iter().skip(1) {
+                if let Some(name) = page.get("name").and_then(Value::as_str) {
+                    link_files.insert(name.to_string(), format!("{name}.html"));
+                }
+            }
             for (index, page) in pages.iter().enumerate() {
                 let name = page.get("name").and_then(Value::as_str).unwrap_or("page").to_string();
                 let title = page
@@ -530,7 +543,9 @@ impl Webui {
                 let route = if index == 0 { "/".to_string() } else { format!("/{name}") };
                 if let Some(snapshot) = page.get("snapshot") {
                     let responsive = page.get("responsive").map(Value::to_string);
-                    targets.push((name, route, title, snapshot.to_string(), responsive));
+                    let mut rewritten = snapshot.clone();
+                    rewrite_page_links(&mut rewritten, &link_files);
+                    targets.push((name, route, title, rewritten.to_string(), responsive));
                 }
             }
             if targets.is_empty() {
@@ -943,6 +958,85 @@ fn tokens_json(value: Option<&Value>) -> Result<Option<String>, String> {
         Some(value @ Value::Object(_)) => Ok(Some(value.to_string())),
         Some(_) => Err("tokens 必须是对象或 JSON 字符串".to_string()),
     }
+}
+
+/// 把 snapshot 里所有 `href` 从页面名改写成 AOT 产物文件名。
+///
+/// 只在整份文件导出时调用；单页导出没有其它页面可指，原样保留。
+fn rewrite_page_links(value: &mut Value, links: &HashMap<String, String>) {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object.iter_mut() {
+                if key == "href" {
+                    if let Value::String(raw) = child {
+                        if let Some(target) = export_link_target(raw, links) {
+                            *raw = target;
+                        }
+                    }
+                } else {
+                    rewrite_page_links(child, links);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rewrite_page_links(item, links);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 将一个页面链接解析成导出文件；不是站内页面链接时返回 None。
+fn export_link_target(raw: &str, links: &HashMap<String, String>) -> Option<String> {
+    let value = raw.trim();
+    if value.is_empty() || value.starts_with('#') || value.starts_with("//") {
+        return None;
+    }
+    // http(s)、mailto、javascript 等带协议的地址不归 AOT 页面路由管。
+    if let Some((scheme, _)) = value.split_once(':') {
+        if !scheme.is_empty()
+            && scheme.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
+        {
+            return None;
+        }
+    }
+    let (before_hash, hash) = match value.split_once('#') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (value, None),
+    };
+    let path = before_hash.split('?').next().unwrap_or("");
+    let path = path.strip_prefix("./").unwrap_or(path);
+    if path == "index.html" {
+        return Some(match hash {
+            Some(tail) => format!("index.html#{tail}"),
+            None => "index.html".to_string(),
+        });
+    }
+    let name = if path == "/" {
+        ""
+    } else if let Some(rest) = path.strip_prefix("/p/") {
+        rest
+    } else if let Some(rest) = path.strip_prefix("/pages/") {
+        rest
+    } else if let Some(rest) = path.strip_prefix('/') {
+        rest
+    } else {
+        path
+    };
+    let name = name
+        .strip_suffix(".html")
+        .or_else(|| name.strip_suffix(".htm"))
+        .or_else(|| name.strip_suffix(".json"))
+        .unwrap_or(name);
+    if name.contains('/') {
+        return None;
+    }
+    let file = links.get(name)?;
+    Some(match hash {
+        Some(tail) => format!("{file}#{tail}"),
+        None => file.clone(),
+    })
 }
 
 /// 把一组页面导出成 (路径, 内容)；顺序与 targets 一致。
@@ -1613,6 +1707,42 @@ mod tests {
     fn stable_key_is_deterministic_and_sensitive() {
         assert_eq!(stable_key("same"), stable_key("same"));
         assert_ne!(stable_key("same"), stable_key("different"));
+    }
+
+    #[test]
+    fn aot_rewrites_page_links_to_export_files() {
+        let mut links = HashMap::new();
+        links.insert(String::new(), "index.html".to_string());
+        links.insert("home".to_string(), "index.html".to_string());
+        links.insert("aaabb".to_string(), "aaabb.html".to_string());
+        links.insert("faq".to_string(), "faq.html".to_string());
+
+        for (href, expected) in [
+            ("aaabb", "aaabb.html"),
+            ("aaabb.html", "aaabb.html"),
+            ("/aaabb", "aaabb.html"),
+            ("/p/aaabb", "aaabb.html"),
+            ("/pages/aaabb.html", "aaabb.html"),
+            ("./faq", "faq.html"),
+            ("/", "index.html"),
+            ("/p/aaabb#top", "aaabb.html#top"),
+        ] {
+            assert_eq!(export_link_target(href, &links).as_deref(), Some(expected), "{href}");
+        }
+        for href in ["https://example.com/a", "mailto:a@b.c", "#top", "/docs/readme"] {
+            assert_eq!(export_link_target(href, &links), None, "{href}");
+        }
+
+        let mut snapshot = json!({
+            "components": [
+                { "id": "l", "component": "Link", "href": "aaabb" },
+                { "id": "b", "component": "Button", "href": "https://example.com" },
+                { "id": "c", "component": "Column", "children": [] }
+            ]
+        });
+        rewrite_page_links(&mut snapshot, &links);
+        assert_eq!(snapshot["components"][0]["href"], "aaabb.html");
+        assert_eq!(snapshot["components"][1]["href"], "https://example.com");
     }
 
     #[test]

@@ -458,8 +458,26 @@ fn serve_file(root: &Path, relative: &str) -> Response {
 
 /// `/aot/<id>/` 是内容寻址快照：同一 id 的字节不会再变，整棵目录可永久缓存。
 /// 编辑后重新导出会换 id，所以缓存不会挡住新内容。
+///
+/// AOT 页面文件是 `aaabb.html`，但文档里的链接常写成页面名 `aaabb`；静态
+/// 服务器补一次扩展名，硬导航（没有软路由）也能落到文件。
 fn serve_export_file(root: &Path, relative: &str) -> Response {
     let mut response = serve_file(root, relative);
+    if response.status == 404 {
+        let fallback = if relative.ends_with('/') {
+            format!("{relative}index.html")
+        } else {
+            let name = relative.rsplit('/').next().unwrap_or(relative);
+            if name.contains('.') {
+                String::new()
+            } else {
+                format!("{relative}.html")
+            }
+        };
+        if !fallback.is_empty() {
+            response = serve_file(root, &fallback);
+        }
+    }
     if response.status == 200 {
         response.cache = "public, max-age=31536000, immutable";
     }
@@ -630,7 +648,10 @@ mod tests {
             cache_policy("index-BoTsInuw.js"),
             "public, max-age=31536000, immutable"
         );
-        assert_eq!(cache_policy("Button-CGmNnjeR.css"), "public, max-age=31536000, immutable");
+        assert_eq!(
+            cache_policy("Button-CGmNnjeR.css"),
+            "public, max-age=31536000, immutable"
+        );
         // Runtime entries keep stable names across builds: never cache them.
         assert_eq!(cache_policy("svelte-a2ui.js"), "no-cache");
         assert_eq!(cache_policy("preview.html"), "no-cache");
@@ -648,12 +669,20 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("create export dir");
         std::fs::write(root.join("a.js"), "console.log(1)").expect("write asset");
+        std::fs::write(root.join("page.html"), "<html>page</html>").expect("write page");
+        std::fs::create_dir_all(root.join("nested")).expect("create nested dir");
+        std::fs::write(root.join("nested/index.html"), "<html>nested</html>")
+            .expect("write nested page");
         let response = serve_export_file(&root, "a.js");
         let missing = serve_export_file(&root, "missing.js");
+        let page = serve_export_file(&root, "page");
+        let nested = serve_export_file(&root, "nested/");
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(response.status, 200);
         assert_eq!(response.cache, "public, max-age=31536000, immutable");
         assert_eq!(missing.status, 404);
+        assert_eq!(page.status, 200, "无扩展名的页面链接要落到 .html");
+        assert_eq!(nested.status, 200, "目录路径要落到 index.html");
     }
 
     #[test]
