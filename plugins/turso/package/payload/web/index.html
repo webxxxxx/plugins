@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="turso.svg">
+<title>Turso · 数据库查看器</title>
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header class="head">
+  <div class="brand">
+    <img class="brand-icon" src="turso.svg" alt="" width="42" height="42">
+    <div>
+      <h1>Turso</h1>
+      <p class="sub" id="db-path">正在读取数据库…</p>
+    </div>
+  </div>
+  <div class="head-meta">
+    <span class="chip" id="engine">引擎 …</span>
+    <span class="chip" id="size">大小 …</span>
+    <span class="chip" id="table-count">表 …</span>
+    <button type="button" class="ghost" id="reload">刷新</button>
+  </div>
+</header>
+
+<p class="notice" id="notice" hidden></p>
+
+<main class="body">
+  <aside class="side">
+    <div class="side-head">
+      <label class="search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.3 10.3 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <input id="filter" type="search" placeholder="筛选表名" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <ul class="tables" id="tables" role="listbox" aria-label="表和视图"></ul>
+    <p class="side-empty" id="tables-empty" hidden>还没有表。下面执行 <code>CREATE TABLE</code> 试试。</p>
+  </aside>
+
+  <section class="pane">
+    <div class="toolbar">
+      <div class="toolbar-title">
+        <strong id="table-title">选择一个表</strong>
+        <span class="muted" id="table-meta"></span>
+      </div>
+      <div class="toolbar-actions">
+        <label class="field">每页
+          <select id="page-size">
+            <option value="50">50</option>
+            <option value="100" selected>100</option>
+            <option value="200">200</option>
+          </select>
+        </label>
+        <button type="button" class="ghost" id="prev" disabled>上一页</button>
+        <span class="pager" id="pager">0 / 0</span>
+        <button type="button" class="ghost" id="next" disabled>下一页</button>
+        <button type="button" class="ghost" id="structure" disabled>结构</button>
+      </div>
+    </div>
+
+    <div class="grid-wrap" id="grid-wrap">
+      <table class="grid" id="grid">
+        <thead id="grid-head"></thead>
+        <tbody id="grid-body"></tbody>
+      </table>
+      <p class="empty" id="empty">左侧选一个表，这里显示它的行。</p>
+    </div>
+  </section>
+</main>
+
+<section class="console">
+  <div class="console-head">
+    <strong>SQL 控制台</strong>
+    <span class="muted">Ctrl/⌘ + Enter 运行；结果按 list/pretty 排版显示，写语句也会执行。</span>
+    <span class="spacer"></span>
+    <button type="button" class="primary" id="run">运行</button>
+  </div>
+  <textarea id="sql" rows="3" spellcheck="false" placeholder="SELECT * FROM sqlite_master LIMIT 20;"></textarea>
+  <pre class="out" id="sql-out" hidden></pre>
+  <p class="console-status" id="sql-status"></p>
+</section>
+
+<script type="module" src="viewer.mjs"></script>
+</body>
+</html>

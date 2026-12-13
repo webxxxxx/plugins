@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "turso",
   "name": "Turso",
-  "version": "0.1.2",
-  "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息；Turso CLI 随包分发，数据保存在插件 data 目录",
+  "version": "0.2.0",
+  "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息，自带网页查看器；Turso CLI 随包分发，数据保存在插件 data 目录",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -22,6 +22,10 @@
     "tool"
   ],
   "concurrent": false,
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  },
   "exec": {
     "path": "payload/bin/turso",
     "ready": "notify"
@@ -140,6 +144,48 @@
         "path": "payload/bin/turso",
         "args": [
           "info"
+        ],
+        "timeout": 60
+      }
+    },
+    {
+      "name": "rows",
+      "desc": "按页取一张表（或视图）的行，返回 JSON：columns、rows、total、limit、offset；BLOB 列显示成 [blob N bytes]",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表或视图名：字母、数字、下划线，不能以数字开头"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 100,
+            "description": "这一页取多少行，默认 100"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "跳过多少行，用于翻页"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "rows"
         ],
         "timeout": 60
       }

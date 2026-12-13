@@ -11,7 +11,7 @@
 mod config;
 
 use config::Config;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -28,6 +28,10 @@ const SQL: &str = "sql";
 const TABLES: &str = "tables";
 const DESCRIBE: &str = "describe";
 const INFO: &str = "info";
+/// Paged rows as JSON. The console's viewer draws a grid from this instead of
+/// parsing the CLI's text layout; see `call_rows` for why the SQL does the
+/// serialising.
+const ROWS: &str = "rows";
 
 struct Turso {
     config: Config,
@@ -112,6 +116,7 @@ impl Turso {
             TABLES => self.call_tables(arguments, cancel),
             DESCRIBE => self.call_describe(arguments, cancel),
             INFO => self.call_info(arguments, cancel),
+            ROWS => self.call_rows(arguments, cancel),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -255,6 +260,100 @@ impl Turso {
         }
     }
 
+    /// One page of a table as JSON: `{columns, rows, total, limit, offset}`.
+    ///
+    /// The JSON is built inside SQLite (`json_group_array(json_array(...))`),
+    /// so values travel as typed JSON instead of the CLI's `a|b` text and a
+    /// string containing the separator cannot shift columns. SQLite's JSON
+    /// functions reject BLOBs, so each column is wrapped and a binary value
+    /// shows up as `[blob N bytes]` rather than failing the whole page.
+    fn call_rows(&self, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
+        let Some(table) = arguments
+            .get("table")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        else {
+            return ToolOutcome::error("missing table: the table to page through");
+        };
+        if !is_identifier(table) {
+            return ToolOutcome::error(format!(
+                "invalid table name {table}: use letters, digits and underscores, not starting with a digit"
+            ));
+        }
+        let limit = match arguments.get("limit") {
+            None => 100,
+            Some(value) => match value.as_u64() {
+                Some(limit) if (1..=1000).contains(&limit) => limit,
+                _ => return ToolOutcome::error("limit must be an integer between 1 and 1000"),
+            },
+        };
+        let offset = match arguments.get("offset") {
+            None => 0,
+            Some(value) => match value.as_u64() {
+                Some(offset) => offset,
+                _ => return ToolOutcome::error("offset must be a non-negative integer"),
+            },
+        };
+        let db = self.database(arguments.get("database").and_then(Value::as_str));
+
+        // The column order of `SELECT *` is the pragma order, so the outer
+        // json_array can name the same columns the inner query returns.
+        let columns: Vec<String> = match self.run(
+            &db,
+            &format!("SELECT name FROM pragma_table_info('{table}');"),
+            Some("list"),
+            cancel,
+        ) {
+            Ok(text) => text
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Err(error) => return ToolOutcome::error(error),
+        };
+        if columns.is_empty() {
+            return ToolOutcome::error(format!("table {table} does not exist"));
+        }
+
+        let text = match self.run(
+            &db,
+            &rows_sql(table, &columns, limit, offset),
+            Some("list"),
+            cancel,
+        ) {
+            Ok(text) => text,
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let rows: Value = match serde_json::from_str(text.trim()) {
+            Ok(rows) => rows,
+            Err(error) => return ToolOutcome::error(format!("cannot decode rows: {error}")),
+        };
+        // A missing total degrades to "unknown" rather than failing a page
+        // that already has its rows.
+        let total = self
+            .run(
+                &db,
+                &format!("SELECT count(*) FROM {};", quote_identifier(table)),
+                Some("list"),
+                cancel,
+            )
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok());
+        ToolOutcome::text(
+            json!({
+                "table": table,
+                "columns": columns,
+                "rows": rows,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+            })
+            .to_string(),
+        )
+    }
+
     fn call_info(&self, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
         let db = self.database(arguments.get("database").and_then(Value::as_str));
         let version = Command::new(&self.engine)
@@ -288,7 +387,7 @@ impl Turso {
 }
 
 impl ParallelPlugin for Turso {
-    const CAPABILITIES: &'static [&'static str] = &[SQL, TABLES, DESCRIBE, INFO];
+    const CAPABILITIES: &'static [&'static str] = &[SQL, TABLES, DESCRIBE, INFO, ROWS];
 
     fn call(&self, name: &str, arguments: &Value) -> ToolOutcome {
         self.dispatch(name, arguments, None)
@@ -379,6 +478,42 @@ fn wait_for_lock<'a>(
             }
         }
     }
+}
+
+/// One page of a table as a single JSON array of rows.
+///
+/// The projection names the columns the inner query returns; the outer
+/// `json_array` wraps each row, and `json_group_array` collects them, so the
+/// result is one text value the plugin can hand back verbatim.
+fn rows_sql(table: &str, columns: &[String], limit: u64, offset: u64) -> String {
+    let projection = columns
+        .iter()
+        .map(|column| quote_identifier(column))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let as_json = columns
+        .iter()
+        .map(|column| {
+            let quoted = quote_identifier(column);
+            format!(
+                "CASE WHEN typeof({quoted}) = 'blob' \
+                 THEN '[blob ' || length({quoted}) || ' bytes]' ELSE {quoted} END"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT json_group_array(json_array({as_json})) \
+         FROM (SELECT {projection} FROM {} LIMIT {limit} OFFSET {offset});",
+        quote_identifier(table)
+    )
+}
+
+/// `"` inside a name is doubled; everything else is literal. Table names go
+/// through [`is_identifier`] first, but column names are whatever the schema
+/// says and can still carry a quote.
+fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 fn is_identifier(text: &str) -> bool {
@@ -515,6 +650,17 @@ mod tests {
         assert!(!is_identifier("1users"));
         assert!(!is_identifier("users; DROP TABLE t"));
         assert!(!is_identifier("us ers"));
+    }
+
+    #[test]
+    fn rows_sql_quotes_names_and_serialises_in_sqlite() {
+        let sql = rows_sql("users", &["id".to_string(), "a\"b".to_string()], 10, 20);
+        assert!(sql.contains("FROM \"users\" LIMIT 10 OFFSET 20"), "{sql}");
+        // A name with a quote is doubled, never allowed to end the identifier.
+        assert!(sql.contains("\"a\"\"b\""), "{sql}");
+        assert!(sql.contains("json_group_array(json_array("), "{sql}");
+        assert!(sql.contains("typeof(\"a\"\"b\") = 'blob'"), "{sql}");
+        assert_eq!(quote_identifier("t"), "\"t\"");
     }
 
     #[test]

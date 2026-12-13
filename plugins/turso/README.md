@@ -2,7 +2,8 @@
 
 把 [Turso Database](https://github.com/tursodatabase/turso)（原 libSQL / limbo，
 SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句，用 `tables` /
-`describe` / `info` 看结构和库状态。
+`describe` / `info` 看结构和库状态，还带一个网页版的数据库查看器（左侧表和
+视图、右侧分页表格、底部 SQL 控制台）。
 
 - 引擎是 Turso 官方的 `tursodb` CLI，随包分发在 `payload/bin/`，宿主不需要预装
   SQLite、Python 或任何运行时。
@@ -80,6 +81,44 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 {}
 ```
 
+### `rows`
+
+按页取一张表（或视图）的行，返回 JSON 而不是排版文本，网页查看器就是用这个
+画表格的：
+
+```json
+{ "table": "users", "limit": 100, "offset": 200 }
+```
+
+```json
+{ "columns": ["id", "name"], "rows": [[1, "alice"], [2, null]], "total": 3, "limit": 100, "offset": 0 }
+```
+
+- 行由 SQLite 自己序列化（`json_group_array(json_array(...))`），所以字符串里
+  带 `|` 不会串列，数字/`NULL` 保持类型；`total` 是这张表的总行数，供翻页；
+- BLOB 在 JSON 里放不下，显示成 `[blob N bytes]`；需要内容就自己用 `sql`
+  配合 `hex()` 取；
+- `limit` 1..1000（默认 100），`offset` ≥ 0；表名只接受字母、数字、下划线，
+  和 `describe` 一致。
+
+## 网页查看器
+
+插件声明了 `ui: web`，控制台里打开这个插件的界面就是查看器：
+
+- 左栏列出表和视图，可以按名字筛选；默认选中上次看的那张（记在
+  `localStorage`，换设备/清缓存就回到第一张）。
+- 右栏是分页表格：列头带 `describe` 拿到的类型，`NULL` 灰斜体、
+  `[blob N bytes]` 也是灰的，单元格悬停能看完整长文本；每页 50/100/200 行，
+  底部显示 `当前页 / 总页数`。
+- 底部 SQL 控制台：`Ctrl/⌘ + Enter` 或点「运行」执行，结果按 `pretty` 排版
+  显示；`CREATE`/`INSERT`/`UPDATE`/`DELETE` 这类写语句执行后会刷新表列表和
+  当前表的行。
+- 「结构」按钮把当前表的 `describe` 结果打到控制台输出区。
+
+页面没有自己的 HTTP 服务，走宿主反代的 `/plugin-ui/<id>/<token>/`，能力调用
+走同目录的 `./rpc`；`plugin-ui.mjs` 是 `sdk/web/` 的 vendor 副本，用
+`plugin-tools sync` 刷新。数据库文件始终留在宿主，浏览器只拿当前这一页的行。
+
 ## 构建
 
 在目标平台（或对应的 CI runner）上、仓库根目录：
@@ -87,7 +126,7 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 ```bash
 cd plugins/turso
 plugin-tools build --platform x86_64-unknown-linux-gnu --key ~/.svcd-dev/dev.pem
-plugin-tools check dist/turso-0.1.0-x86_64-unknown-linux-gnu.spk
+plugin-tools check dist/turso-0.2.0-x86_64-unknown-linux-gnu.spk
 ```
 
 `build.sh` 从 Turso `v0.8.4` release 下载当前平台的归档到 `out/turso-cache/`，
@@ -104,13 +143,14 @@ plugin-tools check dist/turso-0.1.0-x86_64-unknown-linux-gnu.spk
 ## 安装和打开
 
 ```bash
-plugin install dist/turso-0.1.0-x86_64-unknown-linux-gnu.spk
+plugin install dist/turso-0.2.0-x86_64-unknown-linux-gnu.spk
 plugin start turso
 svc logs turso --lines 100
 ```
 
-没有页面，`capabilities` 在控制台的“能力”页逐个调用即可；tool 模式不用先
-`plugin start`，宿主会直接起一次短命进程。
+网页查看器在控制台的插件卡片上点「打开界面」即可（见上一节）；不改页面的
+话，`capabilities` 也能在“能力”页逐个调用。tool 模式不用先 `plugin start`，
+宿主会直接起一次短命进程。
 
 ## 说明与限制
 
