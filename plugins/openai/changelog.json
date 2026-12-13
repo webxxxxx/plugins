@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "openai",
-  "generated_at": "2026-12-13T09:58:31Z",
+  "generated_at": "2026-12-13T09:59:09Z",
   "releases": [
+    {
+      "version": "0.3.2",
+      "released": "2026-12-13T09:58:48Z",
+      "notes": "- feat(secret,openai,mcp): secret 改成系统组件，配置页编辑分组，openai/mcp 用 ${secret:组.项} 取值\n- fix(openai): 顶层配好 key 时不会被单个 apis 入口抢走默认（0.3.1）\n- feat(openai): 多套 API，每套一个 id，调用时用 api 参数选（0.3.0）\n- feat(openai): 新增 image 生图能力，chat/responses 支持消息里的图片 blob（0.2.0）"
+    },
     {
       "version": "0.1.1",
       "released": "2026-12-11T16:21:24Z",
