@@ -11,6 +11,7 @@
 | `convert` | `path` 是文档路径（或 `input` 收 `$blob`）；返回 `{markdown, needsOcr, bytes}`，PDF 混排时另带 `pages` 与 `textPages`；给 `images_dir` 时导出嵌入图片 |
 | `assemble` | `parts` 是 `[{page, markdown}]`；按页码拼成整份文档，返回 `{markdown, pages, bytes}` |
 | `clear_data` | 清空插件数据目录（`<plugin>/data`），返回 `{removed, bytes, failed}` |
+| `bundle` | 把 Markdown 与导出的图片打成 zip 交回调用方（blob）：`markdown` 是字符串或 `$blob`，`dir` 是图片目录 |
 
 ```sh
 plugin call anydoc convert --arguments '{"path":"D:\\inbox\\report.docx"}'
@@ -80,7 +81,9 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/runs \
    能力帧），拿到 `sha256:…`；
 2. 调 `convert` 时参数是 `{"input": {"$blob": "<id>"}}`，宿主把它物化成
    `{path, size}`，插件读那份临时文件；
-3. 转换结果直接在页面里预览，`下载 .md` 由浏览器落盘；
+3. 转换结果直接在页面里预览并下载：没有图片时下载 `<原名>.md`；勾了导出图片且
+   确实有图时，先把 Markdown 传成 blob，再调 `bundle` 把 `名称.md` 与 `images/*`
+   打成一个 zip 下载（都是浏览器落盘，服务端不留文件）；
 4. 勾了“同时导出图片”时 `images_dir` 是相对路径，落到 `<plugin>/data/images/<时间戳>/`；
 5. `清空数据目录` 调 `clear_data`，删 `<plugin>/data` 下的所有内容（目录本身和
    插件配置都保留）。

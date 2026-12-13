@@ -20,6 +20,7 @@ use svcd_plugin::{log_info, oneshot, serve, Context, Plugin, ToolOutcome};
 const CAPABILITY: &str = "convert";
 const ASSEMBLE: &str = "assemble";
 const CLEAR_DATA: &str = "clear_data";
+const BUNDLE: &str = "bundle";
 
 struct Anydoc {
     config: Config,
@@ -27,16 +28,20 @@ struct Anydoc {
     /// `<plugin_dir>/data`: the one place the plugin may write its own files.
     /// The web page exports images below it and its "clear data" button wipes it.
     data_dir: Option<PathBuf>,
+    /// `SVCD_TEMP_DIR`: `bundle` writes its zip into `incoming/` there so the
+    /// host can materialize it as a blob the page downloads.
+    temp_dir: Option<PathBuf>,
 }
 
 impl Plugin for Anydoc {
-    const CAPABILITIES: &'static [&'static str] = &["convert", "assemble", "clear_data"];
+    const CAPABILITIES: &'static [&'static str] = &["convert", "assemble", "clear_data", "bundle"];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
             CAPABILITY => self.convert(arguments),
             ASSEMBLE => self.assemble(arguments),
             CLEAR_DATA => self.clear_data(),
+            BUNDLE => self.bundle(arguments),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -72,8 +77,9 @@ impl Anydoc {
             // cannot be exported; scanned pages are handled by the OCR flow.
             return self.convert_pdf(&path, &bytes);
         }
-        match images_argument(
+        match dir_argument(
             arguments,
+            "images_dir",
             &self.config,
             self.plugin_dir.as_deref(),
             self.data_dir.as_deref(),
@@ -345,6 +351,135 @@ impl Anydoc {
             .to_string(),
         )
     }
+
+    /// Zip the Markdown with the exported images so the page downloads one
+    /// file. Only called when a conversion actually exported images; a plain
+    /// conversion downloads the `.md` alone.
+    fn bundle(&self, arguments: &Value) -> ToolOutcome {
+        let Some(temp_dir) = &self.temp_dir else {
+            return ToolOutcome::error("宿主没有给临时目录（SVCD_TEMP_DIR 未设置）");
+        };
+        let name = arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .map(safe_stem)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "document".to_string());
+        let markdown = match markdown_argument(arguments) {
+            Ok(bytes) => bytes,
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let dir = match dir_argument(
+            arguments,
+            "dir",
+            &self.config,
+            self.plugin_dir.as_deref(),
+            self.data_dir.as_deref(),
+        ) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return ToolOutcome::error("缺少参数 dir（导出的图片目录）"),
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let incoming = temp_dir.join("incoming");
+        if let Err(error) = std::fs::create_dir_all(&incoming) {
+            return ToolOutcome::error(format!("创建 {} 失败：{error}", incoming.display()));
+        }
+        let path = incoming.join(format!(
+            "anydoc-{}-{}.zip",
+            stamp_millis(),
+            std::process::id()
+        ));
+        if let Err(error) = write_bundle(&path, &name, &markdown, &dir) {
+            let _ = std::fs::remove_file(&path);
+            return ToolOutcome::error(error);
+        }
+        ToolOutcome::Blob {
+            path,
+            name: format!("{name}.zip"),
+            mime_type: "application/zip".to_string(),
+        }
+    }
+}
+
+/// The Markdown to bundle: a plain string, or a `$blob` the host materialized.
+fn markdown_argument(arguments: &Value) -> Result<Vec<u8>, String> {
+    match arguments.get("markdown") {
+        Some(Value::String(text)) => Ok(text.clone().into_bytes()),
+        Some(value) => {
+            let path = value
+                .get("path")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "markdown 需要是字符串或 $blob 物化对象".to_string())?;
+            std::fs::read(path).map_err(|error| format!("读取 Markdown {path} 失败：{error}"))
+        }
+        None => Err("缺少参数 markdown".to_string()),
+    }
+}
+
+/// A file name safe to put inside the zip: no directories, no control chars.
+fn safe_stem(raw: &str) -> String {
+    raw.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(80)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn stamp_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0)
+}
+
+/// `<name>.md` plus `images/*` from `images_dir`, deflated into one archive.
+fn write_bundle(path: &Path, name: &str, markdown: &[u8], images_dir: &Path) -> Result<(), String> {
+    use std::io::Write;
+
+    let file = std::fs::File::create(path)
+        .map_err(|error| format!("创建压缩包 {} 失败：{error}", path.display()))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(0o644);
+    let bundle_error = |error: zip::result::ZipError| format!("写压缩包失败：{error}");
+    zip.start_file(format!("{name}.md"), options)
+        .map_err(bundle_error)?;
+    zip.write_all(markdown)
+        .map_err(|error| format!("写压缩包失败：{error}"))?;
+    if images_dir.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(images_dir)
+            .map_err(|error| format!("读取图片目录 {} 失败：{error}", images_dir.display()))?
+            .flatten()
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if file_name.contains(['/', '\\']) {
+                continue;
+            }
+            let bytes = std::fs::read(entry.path())
+                .map_err(|error| format!("读取图片 {} 失败：{error}", entry.path().display()))?;
+            zip.start_file(format!("images/{file_name}"), options)
+                .map_err(bundle_error)?;
+            zip.write_all(&bytes)
+                .map_err(|error| format!("写压缩包失败：{error}"))?;
+        }
+    }
+    zip.finish()
+        .map_err(|error| format!("写完压缩包失败：{error}"))?;
+    Ok(())
 }
 
 /// Recursive byte count for the "removed" report; unreadable entries count as
@@ -501,14 +636,15 @@ fn extension_for(media_type: &str) -> &'static str {
 /// `images_dir`: where to write the embedded images. Relative paths resolve
 /// below `read_root` like document paths, and an absolute path outside it is
 /// refused, so a read boundary also bounds where the plugin writes.
-fn images_argument(
+fn dir_argument(
     arguments: &Value,
+    key: &str,
     config: &Config,
     plugin_dir: Option<&Path>,
     data_dir: Option<&Path>,
 ) -> Result<Option<PathBuf>, String> {
     let Some(raw) = arguments
-        .get("images_dir")
+        .get(key)
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -523,7 +659,7 @@ fn images_argument(
         let root = resolve_root(root, plugin_dir)?;
         if !path.starts_with(&root) {
             return Err(format!(
-                "images_dir {} 不在 read_root {} 内",
+                "{key} {} 不在 read_root {} 内",
                 path.display(),
                 root.display()
             ));
@@ -802,10 +938,12 @@ fn main() -> ExitCode {
     };
     let plugin_dir = context.plugin_dir().map(PathBuf::from);
     let data_dir = context.data_dir().map(PathBuf::from);
+    let temp_dir = context.temp_dir().map(PathBuf::from);
     let app = Anydoc {
         config,
         plugin_dir,
         data_dir,
+        temp_dir,
     };
 
     // Dual-mode hook entry. The host runs `<exec> convert` with the caller's
@@ -887,6 +1025,7 @@ mod tests {
             config: Config::default(),
             plugin_dir: None,
             data_dir: None,
+            temp_dir: None,
         };
         let text = text_of(app.convert(&json!({"path": path.to_string_lossy()})));
         let value: Value = serde_json::from_str(&text).expect("json result");
@@ -918,6 +1057,7 @@ mod tests {
             config: Config::default(),
             plugin_dir: None,
             data_dir: None,
+            temp_dir: None,
         };
         let text = error_of(app.convert(&json!({"path": path.to_string_lossy()})));
         assert!(text.contains("失败"), "{text}");
@@ -928,6 +1068,7 @@ mod tests {
             config: Config::default(),
             plugin_dir: None,
             data_dir: None,
+            temp_dir: None,
         }
     }
 
@@ -1080,6 +1221,62 @@ mod tests {
     }
 
     #[test]
+    fn bundle_writes_markdown_and_images_into_one_zip() {
+        let data = scratch("bundle-data");
+        let images = data.join("images");
+        std::fs::create_dir_all(&images).expect("images dir");
+        std::fs::write(images.join("1.png"), b"png-bytes").expect("write png");
+        let temp = scratch("bundle-temp");
+        let app = Anydoc {
+            config: Config::default(),
+            plugin_dir: None,
+            data_dir: Some(data.clone()),
+            temp_dir: Some(temp.clone()),
+        };
+        let outcome = app.bundle(&json!({
+            "markdown": "# 标题\n",
+            "dir": "images",
+            "name": "../报告"
+        }));
+        let path = match outcome {
+            ToolOutcome::Blob {
+                path,
+                name,
+                mime_type,
+            } => {
+                assert_eq!(name, "报告.zip");
+                assert_eq!(mime_type, "application/zip");
+                path
+            }
+            ToolOutcome::Text(text) => panic!("unexpected text: {text}"),
+            ToolOutcome::Error(text) => panic!("unexpected error: {text}"),
+        };
+        assert!(
+            path.starts_with(temp.join("incoming")),
+            "{}",
+            path.display()
+        );
+        let mut archive =
+            zip::ZipArchive::new(std::fs::File::open(&path).expect("open zip")).expect("zip");
+        assert_eq!(archive.len(), 2);
+        assert!(archive.by_name("报告.md").is_ok(), "markdown entry");
+        assert!(archive.by_name("images/1.png").is_ok(), "image entry");
+    }
+
+    #[test]
+    fn bundle_without_a_temp_dir_is_an_error() {
+        let text = error_of(app().bundle(&json!({"markdown": "x", "dir": "."})));
+        assert!(text.contains("临时目录"), "{text}");
+    }
+
+    #[test]
+    fn safe_stem_drops_directories_and_control_characters() {
+        assert_eq!(safe_stem("../a/b\u{0}c"), "bc");
+        assert_eq!(safe_stem("报告"), "报告");
+        assert_eq!(safe_stem(""), "");
+    }
+
+    #[test]
     fn extension_for_maps_the_common_media_types() {
         assert_eq!(extension_for("image/png"), "png");
         assert_eq!(extension_for("image/jpeg; charset=binary"), "jpg");
@@ -1104,6 +1301,7 @@ mod tests {
             config: Config::default(),
             plugin_dir: None,
             data_dir: Some(data.clone()),
+            temp_dir: None,
         };
         let value: Value = serde_json::from_str(&text_of(app.clear_data())).expect("json");
         assert_eq!(value["removed"], json!(2), "{value}");
@@ -1121,8 +1319,9 @@ mod tests {
     #[test]
     fn a_relative_images_dir_lands_in_the_data_dir() {
         let data = scratch("images-dir");
-        let dir = images_argument(
+        let dir = dir_argument(
             &json!({"images_dir": "images"}),
+            "images_dir",
             &Config::default(),
             None,
             Some(&data),
@@ -1209,6 +1408,7 @@ mod tests {
             config: Config::default(),
             plugin_dir: None,
             data_dir: None,
+            temp_dir: None,
         };
         let text = error_of(app.convert(&json!({})));
         assert!(text.contains("path"), "{text}");
@@ -1226,6 +1426,7 @@ mod tests {
             config,
             plugin_dir: None,
             data_dir: None,
+            temp_dir: None,
         };
         let text = error_of(app.convert(&json!({"path": path.to_string_lossy()})));
         assert!(text.contains("max_bytes"), "{text}");

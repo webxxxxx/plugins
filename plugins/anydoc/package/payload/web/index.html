@@ -161,7 +161,7 @@
 
   const ui = pluginUI();
   const $ = (id) => document.getElementById(id);
-  const state = { file: null, markdown: '', name: '' };
+  const state = { file: null, markdown: '', name: '', images: [], imagesDir: '' };
 
   function bytes(n) {
     const value = Number(n) || 0;
@@ -204,6 +204,9 @@
     state.markdown = '';
     state.file = null;
     state.name = '';
+    state.images = [];
+    state.imagesDir = '';
+    $('download').textContent = '下载 .md';
   }
 
   async function pick(file) {
@@ -222,7 +225,9 @@
     try {
       const meta = await ui.uploadBlob(file);
       const args = { input: { $blob: meta.id } };
-      if ($('images').checked) args.images_dir = 'images/' + stamp();
+      const imagesDir = 'images/' + stamp();
+      if ($('images').checked) args.images_dir = imagesDir;
+      state.imagesDir = $('images').checked ? imagesDir : '';
       say('转换中…');
       const text = await ui.invoke('convert', args, { timeoutMs: 300000 });
       const result = JSON.parse(text);
@@ -246,7 +251,10 @@
       $('ocr-note').hidden = true;
     }
     state.markdown = result.markdown || '';
+    state.images = images;
+    state.imagesDir = images.length ? state.imagesDir : '';
     $('markdown').textContent = state.markdown;
+    $('download').textContent = images.length ? '下载 .zip（含图片）' : '下载 .md';
     const meta = [];
     meta.push(bytes(result.bytes || state.markdown.length));
     if (images.length) meta.push(images.length + ' 张图片已导出');
@@ -261,17 +269,46 @@
     else if (result.needsOcr) say('没有文字层可转换', 'warn');
   }
 
-  function download() {
-    if (!state.markdown) return;
+  function saveMarkdown(name) {
     const blob = new Blob([state.markdown], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = baseName(state.name || 'document') + '.md';
+    link.download = name + '.md';
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // 有图片就打一个 zip：Markdown 与 images/ 一起下载；只有 md 时直接下载。
+  async function download() {
+    if (!state.markdown) return;
+    const name = baseName(state.name || 'document');
+    if (!state.images.length) {
+      saveMarkdown(name);
+      return;
+    }
+    const button = $('download');
+    button.disabled = true;
+    say('打包中…');
+    try {
+      const markdown = new File([state.markdown], name + '.md', { type: 'text/markdown' });
+      const meta = await ui.uploadBlob(markdown);
+      const result = await ui.invokeResult(
+        'bundle',
+        { markdown: { $blob: meta.id }, dir: state.imagesDir, name },
+        { timeoutMs: 120000 }
+      );
+      const blob = result.structuredContent && result.structuredContent.$blob;
+      if (!blob) throw new Error(result.text || '打包没有返回 blob');
+      await ui.downloadBlob(blob, { filename: name + '.zip' });
+      say('已下载 ' + name + '.zip（' + state.images.length + ' 张图片）', 'ok');
+    } catch (error) {
+      say('打包失败：' + (error && error.message ? error.message : error), 'bad');
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function copy() {

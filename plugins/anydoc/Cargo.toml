@@ -15,6 +15,9 @@ anydoc = "0.2.5"
 # Same crate anydoc itself uses, so the hybrid path (text pages from anydoc,
 # scanned pages from the OCR plugin) reads the document the same way.
 pdf-inspector = "1.27"
+# `bundle` zips the Markdown with the exported images for the web page's
+# download. Same crate anydoc already builds for OOXML containers.
+zip = "9"
 
 [[bin]]
 name = "anydoc"

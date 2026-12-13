@@ -266,6 +266,42 @@
         ],
         "timeout": 60
       }
+    },
+    {
+      "name": "bundle",
+      "desc": "把 Markdown 与导出的图片打成 zip，作为 blob 交回调用方（网页下载用）：markdown 是字符串或 $blob 物化对象，dir 是导出的图片目录，name 是包内文件名（不含扩展名）。没有图片时不要调它，直接下载 .md",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "markdown": {
+            "type": [
+              "string",
+              "object"
+            ],
+            "description": "Markdown 文本，或 $blob 物化后的 {path, size}"
+          },
+          "dir": {
+            "type": "string",
+            "description": "导出的图片目录，解析规则与 images_dir 相同"
+          },
+          "name": {
+            "type": "string",
+            "description": "包内 .md 与 .zip 的文件名，不含扩展名；缺省 document"
+          }
+        },
+        "required": [
+          "markdown",
+          "dir"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/anydoc",
+        "args": [
+          "bundle"
+        ],
+        "timeout": 120
+      }
     }
   ],
   "ui": {
