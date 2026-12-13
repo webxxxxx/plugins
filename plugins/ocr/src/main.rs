@@ -404,6 +404,22 @@ fn image_argument(
     config: &Config,
     plugin_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
+    // 网页端上传/抓 URL 拿到的是 blob：宿主把 {"$blob": …} 解析成
+    // {"$blob": …, "path": <temp 里的只读副本>}，这里直接用那个副本。
+    // read_root 只约束调用方给的路径，不约束宿主自己落的这份。
+    if let Some(object) = arguments.get("image").and_then(Value::as_object) {
+        let Some(path) = object.get("path").and_then(Value::as_str) else {
+            return Err(
+                "image 对象缺少 path（网页端应传 {\"$blob\": \"sha256:…\"}，由宿主解析）"
+                    .to_string(),
+            );
+        };
+        let path = PathBuf::from(path);
+        if !path.is_file() {
+            return Err(format!("blob 文件 {} 不可用", path.display()));
+        }
+        return Ok(path);
+    }
     let raw = arguments
         .get("image")
         .and_then(Value::as_str)
@@ -586,6 +602,24 @@ mod tests {
         let error = image_argument(&json!({}), &Config::default(), Some(Path::new(".")))
             .expect_err("image is required");
         assert!(error.contains("image"), "{error}");
+    }
+
+    #[test]
+    fn a_blob_argument_uses_the_host_path_and_skips_read_root() {
+        let dir = std::env::temp_dir().join(format!("ocr-blob-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("9977");
+        std::fs::write(&file, b"png-ish").unwrap();
+        let config = Config {
+            read_root: Some(dir.join("only-this")),
+            ..Config::default()
+        };
+        let arguments = json!({ "image": { "$blob": "sha256:99", "path": file, "size": 7 } });
+        let resolved = image_argument(&arguments, &config, None).expect("blob path wins");
+        assert_eq!(resolved, file);
+        let missing = json!({ "image": { "$blob": "sha256:99" } });
+        let error = image_argument(&missing, &config, None).unwrap_err();
+        assert!(error.contains("path"), "{error}");
     }
 
     #[test]

@@ -8,7 +8,7 @@ PDF 不是另做一套：每一页先用纯 Rust 光栅化器 [`hayro`](https://
 
 | 能力 | 说明 |
 |---|---|
-| `ocr` | `image` 是图片或 PDF 路径；`format=json`（默认）返回文本、Markdown、行框、版面块，`text` 只返回纯文本，`markdown` 只返回 Markdown。PDF 用 `pages` 选页（`"1-3,5"` 或 `[1,3,5]`），缺省识别全部页 |
+| `ocr` | `image` 是图片或 PDF 路径（也可以传宿主解析过的 `{"$blob": …}`）；`format=json`（默认）返回文本、Markdown、行框、版面块，`text` 只返回纯文本，`markdown` 只返回 Markdown。PDF 用 `pages` 选页（`"1-3,5"` 或 `[1,3,5]`），缺省识别全部页 |
 
 ```sh
 plugin call ocr ocr --arguments '{"image":"D:\\inbox\\scan.png","format":"markdown"}'
@@ -27,6 +27,29 @@ JSON 结果的主要字段：
 - `lines[]`：`text`、`bbox`、`confidence`
 - `blocks[]`：`label`、`bbox`、`text`
 - `width` / `height` / `rotation` / `skew` / `vertical`
+
+## 网页界面
+
+插件声明了 `ui: web`，控制台里打开这个插件的界面就是一个识别页：
+
+- **拖入 / 选择文件**：PNG、JPEG、WebP、GIF、BMP、TIFF 或 PDF，直接上传识别；
+- **粘贴截图**：`Ctrl/⌘ + V` 把剪贴板里的图贴进来（和拖入走同一条路）；
+- **贴地址**：输入框填 `http(s)://…` 图片/PDF 地址回车，或者直接粘贴一个地址
+  （剪贴板里是文字且以 http(s) 开头时会自动识别）。地址由宿主的
+  `url.get` 下载成 blob，插件只拿 blob；
+- 结果有 **Markdown / 文本 / 按行 / JSON** 四个视图，右上「复制」「下载」按当前
+  视图取内容（`.md` / `.txt` / `.json`，文件名带时间戳）；
+- **历史** 存在浏览器 `localStorage`（最多 20 条，不含原图），点一条可以回看，
+  「清空」一键清掉。
+
+图片不是以 base64 塞进 JSON-RPC 的：页面先把文件传到宿主 blob store，调用
+`ocr` 时带 `{"image": {"$blob": "sha256:…"}}`，宿主把它解析成临时文件再交给
+插件（见 `docs/plugin-blob.md`）。所以 `image` 既可以是路径，也可以是这个
+blob 对象；blob 是宿主自己落的副本，不受 `read_root` 限制。
+
+识别在本机 CPU 上完成，页面不会把图片发给任何外部服务。宿主单次调用默认
+30 秒超时，很大的图或多页 PDF 可能来不及，需要在 `svcd.conf` 里调大
+`default_timeout`。
 
 ## 配置
 
