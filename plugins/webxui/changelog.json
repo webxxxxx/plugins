@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-13T19:46:00Z",
+  "generated_at": "2026-12-13T20:18:07Z",
   "releases": [
+    {
+      "version": "0.1.6",
+      "released": "2026-12-13T20:18:07Z",
+      "notes": "编辑器新增布局命令：多选同一容器的兄弟后，等宽、gap/gapX/gapY、容器 justify/align、两端分布、交叉轴对齐与 Row 换行；等宽按画布实测宽度扣掉间距占比，全部一次 undo。同步结构树的可见/锁定/排序与行内文本、命令面板。"
+    },
     {
       "version": "0.1.5",
       "released": "2026-12-13T19:46:00Z",

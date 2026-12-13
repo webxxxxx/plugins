@@ -141,7 +141,12 @@
   {...accessibilityAttributes(a11y)}
 >
   {#each entries as item, index (item.key)}
-    <section class="wx-accordion-item" data-accordion-key={item.key} data-open={isOpen(index)}>
+    <section
+      class="wx-accordion-item"
+      data-accordion-key={item.key}
+      data-accordion-panel={designMode ? index : undefined}
+      data-open={isOpen(index)}
+    >
       <h3 class="wx-accordion-heading">
         <button
           type="button"
@@ -173,6 +178,11 @@
       </div>
     </section>
   {/each}
+  {#if designMode}
+    <div class="wx-accordion-add" data-accordion-add={entries.length}>
+      拖组件到这里新增一页
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -236,5 +246,19 @@
 
   .wx-accordion-panel[hidden] {
     display: none;
+  }
+
+  /* 编辑器设计态专用：拖到这里追加一个折叠面板；预览/AOT 不渲染。 */
+  .wx-accordion-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: var(--wx-space-2);
+    border-top: 1px dashed var(--wx-color-border);
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-xs);
+    user-select: none;
   }
 </style>

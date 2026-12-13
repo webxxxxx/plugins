@@ -107,6 +107,9 @@
           {/if}
         </div>
       {/each}
+      <div class="wx-carousel-add" data-carousel-add={slides.length}>
+        拖组件到这里新增一页
+      </div>
     {:else if allPanels}
       {#each slides as slide, index (slide.key)}
         <div data-carousel-panel={index} hidden={index !== active}>
@@ -155,6 +158,23 @@
   .wx-carousel-viewport {
     min-height: 80px;
     padding: var(--wx-space-4);
+  }
+
+  /* 编辑器设计态专用：拖组件到这里追加一页；预览/AOT 不渲染。 */
+  .wx-carousel-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 44px;
+    margin-top: var(--wx-space-2);
+    padding: var(--wx-space-2);
+    border: 1px dashed var(--wx-color-border);
+    border-radius: var(--wx-radius-1);
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-xs);
+    line-height: 1.4;
+    user-select: none;
   }
 
   .wx-carousel-nav {

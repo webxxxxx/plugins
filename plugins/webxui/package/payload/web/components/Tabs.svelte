@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { normalizeTabs } from "./tabs";
-  import { nextEnabledIndex } from "./roving";
+  import { activeTabIndex, nextTabIndex, normalizeTabs } from "./tabs";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
@@ -64,23 +63,12 @@
 
   const items = $derived(normalizeTabs(tabs, closable));
 
-  const active = $derived.by((): number => {
-    if (items.length === 0) return 0;
-    if (activeKey !== "") {
-      const matched = items.findIndex((item) => item.key === activeKey);
-      if (matched >= 0 && !items[matched]!.disabled) return matched;
-    }
-    const fallback = Math.min(Math.max(0, Math.trunc(selected)), items.length - 1);
-    if (!items[fallback]!.disabled) return fallback;
-    const firstEnabled = items.findIndex((item) => !item.disabled);
-    return firstEnabled >= 0 ? firstEnabled : fallback;
-  });
+  const active = $derived(activeTabIndex(items, activeKey, selected));
 
   // activeKey 由宿主改变时，把下标同步给 runtime 的 Slot / AOT 的 selected。
   $effect(() => {
     if (selected !== active) selected = active;
   });
-
   function select(index: number): void {
     const item = items[index];
     if (item === undefined || item.disabled) return;
@@ -105,11 +93,7 @@
 
   function onTabKeydown(event: KeyboardEvent, index: number): void {
     if (event.target !== event.currentTarget) return;
-    const enabled = items.flatMap((item, itemIndex) =>
-      item.disabled ? [] : [itemIndex],
-    );
-    if (enabled.length === 0) return;
-    const next = nextEnabledIndex(enabled, index, event.key);
+    const next = nextTabIndex(items, index, event.key);
     if (next !== undefined) {
       event.preventDefault();
       select(next);
@@ -186,6 +170,7 @@
         {/if}
       </div>
     {/each}
+    <div class="wx-tabs-add" data-tabs-add={items.length}>拖组件到这里新增一页</div>
   {:else if allPanels && panels !== undefined}
     {#each items as _, index (index)}
       <div
@@ -301,6 +286,21 @@
   .wx-tabs-panel:focus-visible {
     outline: 2px solid var(--wx-color-focus-ring);
     outline-offset: 2px;
+  }
+
+  /* 编辑器设计态专用：拖到这里追加一个标签页；预览/AOT 不渲染。 */
+  .wx-tabs-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: var(--wx-space-2);
+    border: 1px dashed var(--wx-color-border);
+    border-radius: var(--wx-radius-1);
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-xs);
+    user-select: none;
   }
 
   /* 胶囊标签：控制台设置面板的标签条。与 underline 共用同一套键盘/选中语义。 */
