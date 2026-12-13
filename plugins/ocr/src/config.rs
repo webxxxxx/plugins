@@ -21,9 +21,15 @@ pub struct Config {
     /// CPU workers inside one OCR call. Each worker owns a copy of every ONNX
     /// session, so this multiplies memory use.
     pub workers: usize,
-    /// When set, relative image paths resolve below this directory and an
+    /// When set, relative image/PDF paths resolve below this directory and an
     /// absolute path outside it is refused. Empty means "no path boundary".
     pub read_root: Option<PathBuf>,
+    /// Rasterization resolution for PDF input. 72 dpi is the PDF unit, so this
+    /// is also the scale factor: 200 dpi renders a page about 2.8x larger.
+    pub pdf_dpi: u32,
+    /// Refuse a PDF whose page count exceeds this unless the caller names the
+    /// pages they want. Each page is rasterized and read on its own.
+    pub pdf_max_pages: usize,
 }
 
 impl Default for Config {
@@ -35,6 +41,8 @@ impl Default for Config {
             table_heads: false,
             workers: 1,
             read_root: None,
+            pdf_dpi: 200,
+            pdf_max_pages: 40,
         }
     }
 }
@@ -110,6 +118,27 @@ impl Config {
             }
             config.workers = workers as usize;
         }
+        if let Some(value) = object.get("pdf_dpi") {
+            let dpi = value
+                .as_u64()
+                .ok_or_else(|| format!("{}: pdf_dpi must be an integer", path.display()))?;
+            if !(72..=600).contains(&dpi) {
+                return Err(format!("{}: pdf_dpi must be 72..=600", path.display()));
+            }
+            config.pdf_dpi = dpi as u32;
+        }
+        if let Some(value) = object.get("pdf_max_pages") {
+            let pages = value
+                .as_u64()
+                .ok_or_else(|| format!("{}: pdf_max_pages must be an integer", path.display()))?;
+            if !(1..=2000).contains(&pages) {
+                return Err(format!(
+                    "{}: pdf_max_pages must be 1..=2000",
+                    path.display()
+                ));
+            }
+            config.pdf_max_pages = pages as usize;
+        }
         Ok(config)
     }
 
@@ -120,11 +149,13 @@ impl Config {
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "bundled".to_string());
         format!(
-            "models={models}; math={}; keep_furniture={}; table_heads={}; workers={}; read_root={}",
+            "models={models}; math={}; keep_furniture={}; table_heads={}; workers={}; pdf_dpi={}; pdf_max_pages={}; read_root={}",
             self.math,
             self.keep_furniture,
             self.table_heads,
             self.workers,
+            self.pdf_dpi,
+            self.pdf_max_pages,
             self.read_root
                 .as_ref()
                 .map(|path| path.display().to_string())
@@ -141,6 +172,8 @@ mod tests {
     fn defaults_are_valid() {
         let config = Config::default();
         assert_eq!(config.workers, 1);
+        assert_eq!(config.pdf_dpi, 200);
+        assert_eq!(config.pdf_max_pages, 40);
         assert!(!config.math);
         assert!(config.models_dir.is_none());
     }
@@ -154,7 +187,9 @@ mod tests {
                 "keep_furniture": true,
                 "table_heads": true,
                 "workers": 4,
-                "read_root": "D:\\inbox"
+                "read_root": "D:\\inbox",
+                "pdf_dpi": 300,
+                "pdf_max_pages": 10
             }"#,
             Path::new("config.json"),
         )
@@ -168,6 +203,8 @@ mod tests {
             PathBuf::from("D:\\models\\indra")
         );
         assert_eq!(config.read_root.unwrap(), PathBuf::from("D:\\inbox"));
+        assert_eq!(config.pdf_dpi, 300);
+        assert_eq!(config.pdf_max_pages, 10);
     }
 
     #[test]

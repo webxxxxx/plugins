@@ -48,6 +48,24 @@
       "maxLength": 4096,
       "default": "",
       "description": "非空时，相对 image 从该目录解析，绝对路径越界会被拒绝；留空不限制路径。"
+    },
+    {
+      "key": "pdf_dpi",
+      "label": "PDF 光栅化分辨率",
+      "type": "integer",
+      "min": 72,
+      "max": 600,
+      "default": 200,
+      "description": "72 dpi 是 PDF 的单位；200 约等于 2.8 倍放大，扫描件建议 200~300。"
+    },
+    {
+      "key": "pdf_max_pages",
+      "label": "一次最多识别的 PDF 页数",
+      "type": "integer",
+      "min": 1,
+      "max": 2000,
+      "default": 40,
+      "description": "调用方可以用 pages 选页；超过这个页数且没选页时拒绝，避免一次吃满内存。"
     }
   ]
 }

@@ -4,5 +4,7 @@
   "keep_furniture": false,
   "table_heads": false,
   "workers": 1,
-  "read_root": ""
+  "read_root": "",
+  "pdf_dpi": 200,
+  "pdf_max_pages": 40
 }

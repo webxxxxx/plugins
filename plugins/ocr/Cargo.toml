@@ -12,6 +12,13 @@ serde_json = "1"
 # binary, so the .spk stays self-contained and the link does not depend on the
 # prebuilt static library's C++ runtime.
 oar-ocr = { version = "0.11.2", default-features = false, features = ["simd"] }
+# PDF input: rasterize each page to a bitmap before OCR. hayro is a pure-Rust
+# CPU rasterizer (no pdfium/mupdf binaries to ship), so the payload stays the
+# same across the five targets.
+hayro = "0.10"
+# The pixel buffer hayro produces is handed to oar-ocr as an RgbImage; no
+# decoders are needed here, so keep the feature set minimal.
+image = { version = "0.25", default-features = false }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = [
     "std",
     "ndarray",

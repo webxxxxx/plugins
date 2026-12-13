@@ -3,10 +3,20 @@
 // The service keeps one IndraOcr instance alive between calls; the tool mode
 // (`ocr <capability>`) loads it for one call and exits. Both paths share the
 // same capability body.
+//
+// Input is an image or a PDF. A PDF is rasterized page by page with `hayro`
+// (pure-Rust CPU rasterizer, no pdfium/mupdf to ship) and each page is read
+// like an image, so the `anydoc-to-markdown` flow can hand a scanned document
+// straight to this plugin.
 
 mod config;
 
 use config::Config;
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
+use image::RgbImage;
 use oar_ocr::indra::{IndraOcr, IndraOcrBuilder};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -62,7 +72,7 @@ impl Ocr {
     }
 
     fn run(&mut self, arguments: &Value) -> ToolOutcome {
-        let image = match image_argument(arguments, &self.config, self.plugin_dir.as_deref()) {
+        let path = match image_argument(arguments, &self.config, self.plugin_dir.as_deref()) {
             Ok(path) => path,
             Err(error) => return ToolOutcome::error(error),
         };
@@ -74,11 +84,18 @@ impl Ocr {
         if !matches!(format, "json" | "text" | "markdown") {
             return ToolOutcome::error("format 只能是 json、text 或 markdown");
         }
+        match is_pdf(&path) {
+            Ok(true) => self.run_pdf(&path, format, arguments),
+            Ok(false) => self.run_image(&path, format),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
 
-        let image = match oar_ocr::utils::load_image(&image) {
+    fn run_image(&mut self, path: &Path, format: &str) -> ToolOutcome {
+        let image = match oar_ocr::utils::load_image(path) {
             Ok(image) => image,
             Err(error) => {
-                return ToolOutcome::error(format!("读取图片 {} 失败：{error}", image.display()))
+                return ToolOutcome::error(format!("读取图片 {} 失败：{error}", path.display()))
             }
         };
         let engine = match self.engine() {
@@ -92,49 +109,81 @@ impl Ocr {
         let Some(page) = pages.pop() else {
             return ToolOutcome::error("OCR 没有返回页面");
         };
+        match format {
+            "text" => ToolOutcome::text(page_text(&page)),
+            "markdown" => ToolOutcome::text(page_markdown(&page)),
+            _ => ToolOutcome::text(page_json(&page).to_string()),
+        }
+    }
 
-        let text = page
-            .lines
+    /// PDF input: render the selected pages, OCR each, and join them.
+    fn run_pdf(&mut self, path: &Path, format: &str, arguments: &Value) -> ToolOutcome {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return ToolOutcome::error(format!("读取 {} 失败：{error}", path.display()))
+            }
+        };
+        let pdf = match Pdf::new(bytes) {
+            Ok(pdf) => pdf,
+            Err(error) => {
+                return ToolOutcome::error(format!("解析 PDF {} 失败：{error}", path.display()))
+            }
+        };
+        let total = pdf.pages().len();
+        let selection = match page_selection(arguments, total, self.config.pdf_max_pages) {
+            Ok(selection) => selection,
+            Err(error) => return ToolOutcome::error(error),
+        };
+        let scale = self.config.pdf_dpi as f32 / 72.0;
+        let cache = RenderCache::new();
+        let mut read: Vec<(usize, oar_ocr::indra::IndraPage)> = Vec::with_capacity(selection.len());
+        for number in selection {
+            let image = match render_page(&pdf, &cache, number, scale) {
+                Ok(image) => image,
+                Err(error) => return ToolOutcome::error(error),
+            };
+            let engine = match self.engine() {
+                Ok(engine) => engine,
+                Err(error) => return ToolOutcome::error(error),
+            };
+            let mut pages = match engine.predict(vec![image]) {
+                Ok(pages) => pages,
+                Err(error) => {
+                    return ToolOutcome::error(format!("第 {} 页 OCR 失败：{error}", number + 1))
+                }
+            };
+            let Some(page) = pages.pop() else {
+                return ToolOutcome::error(format!("第 {} 页 OCR 没有返回结果", number + 1));
+            };
+            read.push((number, page));
+        }
+
+        let text = read
             .iter()
-            .map(|line| line.text.trim())
-            .filter(|line| !line.is_empty())
+            .map(|(_, page)| page_text(page))
             .collect::<Vec<_>>()
-            .join("\n");
+            .join("\n\n");
+        let markdown = read
+            .iter()
+            .map(|(_, page)| page_markdown(page))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         match format {
             "text" => ToolOutcome::text(text),
-            "markdown" => {
-                if page.markdown.trim().is_empty() {
-                    ToolOutcome::text(text)
-                } else {
-                    ToolOutcome::text(page.markdown)
-                }
-            }
+            "markdown" => ToolOutcome::text(markdown),
             _ => ToolOutcome::text(
                 json!({
                     "text": text,
-                    "markdown": page.markdown,
-                    "width": page.width,
-                    "height": page.height,
-                    "rotation": page.rotation,
-                    "skew": page.skew,
-                    "vertical": page.vertical,
-                    "lines": page
-                        .lines
+                    "markdown": markdown,
+                    "pageCount": total,
+                    "pages": read
                         .iter()
-                        .map(|line| json!({
-                            "text": line.text,
-                            "bbox": line.bbox,
-                            "confidence": line.confidence,
-                        }))
-                        .collect::<Vec<_>>(),
-                    "blocks": page
-                        .blocks
-                        .iter()
-                        .map(|block| json!({
-                            "label": block.label,
-                            "bbox": block.bbox,
-                            "text": block.text,
-                        }))
+                        .map(|(number, page)| {
+                            let mut value = page_json(page);
+                            value["page"] = json!(number + 1);
+                            value
+                        })
                         .collect::<Vec<_>>(),
                 })
                 .to_string(),
@@ -155,16 +204,201 @@ impl Plugin for Ocr {
 
     fn status(&self) -> Option<String> {
         Some(format!(
-            "Indra OCR; models={}; loaded={}; workers={}",
+            "Indra OCR; models={}; loaded={}; workers={}; pdf_dpi={}; pdf_max_pages={}",
             self.model_dir.display(),
             self.engine.is_some(),
-            self.config.workers
+            self.config.workers,
+            self.config.pdf_dpi,
+            self.config.pdf_max_pages
         ))
     }
 }
 
-/// `image`: a path. With `read_root`, relative paths resolve below it and an
-/// absolute path outside it is refused.
+/// One page's plain text: line by line, blank lines dropped.
+fn page_text(page: &oar_ocr::indra::IndraPage) -> String {
+    page.lines
+        .iter()
+        .map(|line| line.text.trim())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One page's Markdown, falling back to plain text when the pipeline produced
+/// no Markdown (an empty or almost empty page).
+fn page_markdown(page: &oar_ocr::indra::IndraPage) -> String {
+    if page.markdown.trim().is_empty() {
+        page_text(page)
+    } else {
+        page.markdown.clone()
+    }
+}
+
+/// The structured page projection shared by the single-image and PDF paths.
+fn page_json(page: &oar_ocr::indra::IndraPage) -> Value {
+    json!({
+        "text": page_text(page),
+        "markdown": page.markdown,
+        "width": page.width,
+        "height": page.height,
+        "rotation": page.rotation,
+        "skew": page.skew,
+        "vertical": page.vertical,
+        "lines": page
+            .lines
+            .iter()
+            .map(|line| json!({
+                "text": line.text,
+                "bbox": line.bbox,
+                "confidence": line.confidence,
+            }))
+            .collect::<Vec<_>>(),
+        "blocks": page
+            .blocks
+            .iter()
+            .map(|block| json!({
+                "label": block.label,
+                "bbox": block.bbox,
+                "text": block.text,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// A PDF is recognized by its signature, not its extension: a `.pdf` that is
+/// really a PNG still goes down the image path.
+fn is_pdf(path: &Path) -> Result<bool, String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+    let mut head = [0u8; 5];
+    match file.read_exact(&mut head) {
+        Ok(()) => Ok(&head == b"%PDF-"),
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(error) => Err(format!("读取 {} 失败：{error}", path.display())),
+    }
+}
+
+/// Which pages to read, zero-based. Without `pages` every page is read, but a
+/// document over `pdf_max_pages` is refused: each page is rasterized at
+/// `pdf_dpi`, so the page count is the memory bound.
+fn page_selection(arguments: &Value, total: usize, max_pages: usize) -> Result<Vec<usize>, String> {
+    let selected = match arguments.get("pages") {
+        None | Some(Value::Null) => (0..total).collect::<Vec<_>>(),
+        Some(Value::String(spec)) => parse_pages(spec, total)?,
+        Some(Value::Array(items)) => {
+            let mut pages = Vec::with_capacity(items.len());
+            for item in items {
+                let number = item
+                    .as_u64()
+                    .ok_or_else(|| "pages 数组里只能是整数页码".to_string())?;
+                pages.push(check_page(number, total)?);
+            }
+            pages
+        }
+        Some(_) => return Err("pages 必须是字符串（如 \"1-3,5\"）或整数数组".to_string()),
+    };
+    if selected.len() > max_pages {
+        return Err(format!(
+            "要读 {} 页，超过 pdf_max_pages={max_pages}；用 pages 缩小范围或调高配置",
+            selected.len()
+        ));
+    }
+    Ok(selected)
+}
+
+/// `"1-3,5"` → zero-based `[0,1,2,4]`. Whitespace and empty segments are
+/// ignored so `"1, 3-4"` works too.
+fn parse_pages(spec: &str, total: usize) -> Result<Vec<usize>, String> {
+    let mut pages = Vec::new();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        match part.split_once('-') {
+            Some((start, end)) => {
+                let start = start
+                    .trim()
+                    .parse::<u64>()
+                    .map_err(|_| format!("页码范围 {part:?} 不合法"))?;
+                let end = end
+                    .trim()
+                    .parse::<u64>()
+                    .map_err(|_| format!("页码范围 {part:?} 不合法"))?;
+                if start > end {
+                    return Err(format!("页码范围 {part:?} 起点大于终点"));
+                }
+                for number in start..=end {
+                    pages.push(check_page(number, total)?);
+                }
+            }
+            None => {
+                let number = part
+                    .parse::<u64>()
+                    .map_err(|_| format!("页码 {part:?} 不合法"))?;
+                pages.push(check_page(number, total)?);
+            }
+        }
+    }
+    if pages.is_empty() {
+        return Err("pages 没有给出任何页码".to_string());
+    }
+    Ok(pages)
+}
+
+/// 1-based user page number → 0-based index, bounded by the document.
+fn check_page(number: u64, total: usize) -> Result<usize, String> {
+    if number == 0 {
+        return Err("页码从 1 开始".to_string());
+    }
+    let index = (number - 1) as usize;
+    if index >= total {
+        return Err(format!("页码 {number} 超出总页数 {total}"));
+    }
+    Ok(index)
+}
+
+/// Render one page onto a white background. The pixmap is premultiplied RGBA;
+/// an opaque white background makes the RGB channels the final colors, so the
+/// alpha channel can simply be dropped.
+fn render_page<'a>(
+    pdf: &'a Pdf,
+    cache: &RenderCache<'a>,
+    index: usize,
+    scale: f32,
+) -> Result<RgbImage, String> {
+    let page = pdf
+        .pages()
+        .get(index)
+        .ok_or_else(|| format!("PDF 没有第 {} 页", index + 1))?;
+    let pixmap = render(
+        page,
+        cache,
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        },
+    );
+    let width = u32::from(pixmap.width());
+    let height = u32::from(pixmap.height());
+    if width == 0 || height == 0 {
+        return Err(format!("第 {} 页渲染成空位图", index + 1));
+    }
+    let data = pixmap.data_as_u8_slice();
+    let mut rgb = Vec::with_capacity(data.len() / 4 * 3);
+    for pixel in data.as_chunks::<4>().0 {
+        rgb.extend_from_slice(&pixel[..3]);
+    }
+    RgbImage::from_raw(width, height, rgb)
+        .ok_or_else(|| format!("第 {} 页渲染尺寸不合法", index + 1))
+}
+
+/// `image`: a path to an image or a PDF. With `read_root`, relative paths
+/// resolve below it and an absolute path outside it is refused.
 fn image_argument(
     arguments: &Value,
     config: &Config,
@@ -175,7 +409,7 @@ fn image_argument(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| "缺少参数 image（图片路径）".to_string())?;
+        .ok_or_else(|| "缺少参数 image（图片或 PDF 路径）".to_string())?;
     let path = PathBuf::from(raw);
     let Some(root) = &config.read_root else {
         return Ok(path);
@@ -377,5 +611,58 @@ mod tests {
         assert!(error.contains("read_root"), "{error}");
         let _ = std::fs::remove_file(&outside);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_pdf_is_recognized_by_its_signature() {
+        let dir = std::env::temp_dir().join(format!("ocr-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let pdf = dir.join("scan.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7\n%...\n").expect("write pdf");
+        assert!(is_pdf(&pdf).expect("signature"));
+        let fake = dir.join("really-a-png.pdf");
+        std::fs::write(&fake, b"\x89PNG\r\n\x1a\n").expect("write png");
+        assert!(
+            !is_pdf(&fake).expect("signature"),
+            "extension is not the signal"
+        );
+        let tiny = dir.join("tiny.bin");
+        std::fs::write(&tiny, b"%PD").expect("write tiny");
+        assert!(!is_pdf(&tiny).expect("short file"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_spec_is_one_based_and_inclusive() {
+        assert_eq!(parse_pages("1-3,5", 6).expect("pages"), vec![0, 1, 2, 4]);
+        assert_eq!(parse_pages(" 2 , 4-4 ", 4).expect("pages"), vec![1, 3]);
+        assert_eq!(parse_pages("4", 4).expect("pages"), vec![3]);
+    }
+
+    #[test]
+    fn an_out_of_range_or_reversed_spec_is_refused() {
+        assert!(parse_pages("0", 3).is_err(), "pages start at 1");
+        assert!(parse_pages("5", 3).is_err(), "past the end");
+        assert!(parse_pages("3-1", 3).is_err(), "reversed range");
+        assert!(parse_pages("", 3).is_err(), "empty selection");
+    }
+
+    #[test]
+    fn without_a_spec_every_page_is_selected() {
+        assert_eq!(
+            page_selection(&json!({}), 3, 10).expect("all"),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            page_selection(&json!({"pages": [2, 1]}), 3, 10).expect("list"),
+            vec![1, 0]
+        );
+    }
+
+    #[test]
+    fn a_document_over_the_page_cap_is_refused_with_a_hint() {
+        let error = page_selection(&json!({}), 50, 10).expect_err("too many pages");
+        assert!(error.contains("pdf_max_pages"), "{error}");
+        assert!(error.contains("pages"), "{error}");
     }
 }
