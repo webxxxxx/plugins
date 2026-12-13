@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "turso",
-  "generated_at": "2026-12-13T11:25:27Z",
+  "generated_at": "2026-12-13T12:42:02Z",
   "releases": [
+    {
+      "version": "0.4.1",
+      "released": "2026-12-13T12:41:37Z",
+      "notes": "- feat(turso): 单表查询结果也能就地改/删\n- feat(turso): 查看器支持选库、改/增/删行，SELECT 结果直接进表格（0.4.0）\n- feat(turso): 网页查看器 + rows 能力（0.2.0）"
+    },
     {
       "version": "0.1.2",
       "released": "2026-12-13T11:12:55Z",
