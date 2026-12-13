@@ -112,6 +112,7 @@ v1 约束：
 ```text
 current.json          工作文档（pages + revision）
 versions/<n>.json     不可变版本快照
+assets/<hash>-<name>  图片/字体资源（引用地址 /f/<id>/assets/<name>）
 ```
 
 旧的 `pages/<name>.json` 会先以只读的 `default` 文件出现（`synthetic: true`），第一次保存后落成真实文件，不做破坏性迁移。
@@ -136,10 +137,17 @@ versions/<n>.json     不可变版本快照
 版本：历史按页面文件隔离，恢复只回滚该页面；旧的不带 `page` 的记录仍是项目级版本。
 （恢复前把当前文档存成 `before-restore-<n>`，所以恢复本身也能再回滚）。
 
-`.wxui` 就是 `webxui-file/1` 文档的 JSON 文件；导出只写文档字段，导入由 `import_file`
-重新校验 pages 并分配 id（冲突时自动加 `-2` 后缀）。
+资源：`assets/<hash>-<name>` 存图片/字体，单文件 ≤ 8 MiB、项目总量 ≤ 64 MiB，
+只允许 png/jpeg/webp/svg/woff2。页面里保存稳定逻辑地址 `/f/<id>/assets/<name>`；
+预览服务按这个路径出图，编辑器画布通过预览 base 解析。删除只允许未引用资源；
+存版本时把当前页引用的资源复制进 `versions/<n>.resources/assets/`，恢复版本会把
+缺失的资源补回 live 目录。
 
-还没做：文件下的资源（图片/字体）存储、Project > File > Page 的项目层级。
+`.wxui` 有两种形态：没有资源时仍是 `webxui-file/1` 的 JSON；带资源时是 zip，
+内含 `document.json` + `assets/`，导入走 `import_file_archive`，会重写页面里的
+`/f/<旧 id>/assets/` 到新项目 id（冲突时自动加后缀）。旧的 JSON `.wxui` 仍可导入。
+
+还没做：Project > File > Page 的项目层级。
 
 预览地址由插件自己的服务给出：
 
@@ -161,6 +169,9 @@ http://127.0.0.1:7788/p/<name>
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
 | `save_version` / `list_versions` / `restore_version` / `delete_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本）、删除历史记录 |
+| `list_assets` / `upload_asset` / `delete_asset` | 项目资源读写；上传走 `$blob`，单文件 8 MiB / 总量 64 MiB，未引用才能删 |
+| `export_file_archive` / `import_file_archive` | 带资源的 `.wxui` zip 导出/导入；导入重写 `/f/` 项目 id |
+| `export_site` | 整份文件 AOT zip；资源进 `media/` 并改写页面 URL |
 | `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
 | `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
 | `status` | 引擎状态、组件数、上次耗时 |
@@ -250,8 +261,8 @@ src/preview.rs           内置预览/静态服务（std TCP）
   预览服务。
 - 导入组件不支持相对导入、npm 依赖、面板数组槽；需要这些时先在 WebXUI 侧打包成
   单文件组件。
-- 文件/版本已经有数据层、自动保存、冲突保护、文件浏览器与 `.wxui` 导入导出；资源
-  存储与项目层级仍在后续迭代。
+- 文件/版本/资源已经有数据层、自动保存、冲突保护、资源面板与 `.wxui` 导入导出；
+  Project > File > Page 的项目层级仍在后续迭代。
 - 本地只在 `x86_64-pc-windows-msvc` 上完整验证；其余 6 个平台沿用仓库交叉构建矩阵。
 
 ## 许可

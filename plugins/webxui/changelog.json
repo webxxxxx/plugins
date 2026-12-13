@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-13T20:30:00Z",
+  "generated_at": "2026-12-13T20:45:00Z",
   "releases": [
+    {
+      "version": "0.1.8",
+      "released": "2026-12-13T20:45:00Z",
+      "notes": "项目资源层：图片/字体可上传到 files/<id>/assets（8 MiB 单文件、64 MiB 项目上限），Image 的 src 可直接选文件回填；页面属性新增资源面板，列引用/未引用并可删未引用项。版本冻结引用资源，恢复旧版本会把删掉的资源补回来；AOT 导出把资源收进 media/ 并改写页面 URL；.wxui 可导出/导入带资源的 zip。"
+    },
     {
       "version": "0.1.7",
       "released": "2026-12-13T20:30:00Z",

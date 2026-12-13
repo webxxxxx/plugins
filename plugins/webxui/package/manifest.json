@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -491,6 +491,109 @@
         "required": [
           "id",
           "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_assets",
+      "desc": "列出项目文件里的二进制资源（图片/字体）与当前引用数；未引用资源可删除",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "upload_asset",
+      "desc": "上传一个资源（png/jpeg/webp/svg/woff2，单文件 ≤8 MiB，项目总量 ≤64 MiB）；blob 走宿主上传通道",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          },
+          "blob": {
+            "type": "object",
+            "description": "$blob：编辑器先 uploadBlob 再传 blobArg"
+          },
+          "name": {
+            "type": "string",
+            "description": "原始文件名，决定显示名与扩展名"
+          },
+          "mime": {
+            "type": "string",
+            "description": "可选 MIME；缺省按扩展名"
+          }
+        },
+        "required": [
+          "fileId",
+          "blob",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_asset",
+      "desc": "删除一个未被当前文档引用的资源；仍被引用时拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          },
+          "stored": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "stored"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_file_archive",
+      "desc": "把项目文件连同被引用的资源导出成 .wxui zip（document.json + assets/）；返回 $blob 供浏览器下载",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "import_file_archive",
+      "desc": "导入 .wxui zip：写文档、还原资源并把页面里的 /f/ URL 改到新项目 id",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archive": {
+            "type": "object",
+            "description": "$blob：编辑器先 uploadBlob 再传 blobArg"
+          },
+          "id": {
+            "type": "string",
+            "description": "可选的新项目 id"
+          }
+        },
+        "required": [
+          "archive"
         ],
         "additionalProperties": false
       }

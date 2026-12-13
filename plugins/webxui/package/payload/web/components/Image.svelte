@@ -62,6 +62,14 @@
   });
 
   const interactive = $derived(actions?.action !== undefined);
+  // 插件编辑器在 globalThis 上装解析器，把 /f/... 前缀成预览地址；AOT 没有
+  // 解析器，原样输出，避免组件源码多一个 AOT 模块依赖。
+  const resolvedSrc = $derived.by(() => {
+    if (!src.startsWith("/f/")) return src;
+    const resolve = (globalThis as { __wxResolveAssetUrl?: (url: string) => string })
+      .__wxResolveAssetUrl;
+    return typeof resolve === "function" ? resolve(src) : src;
+  });
 
   const inlineStyle = $derived(
     joinDeclarations(
@@ -95,13 +103,13 @@
     onclick={() => (open = true)}
     {...accessibilityAttributes(a11y)}
   >
-    <img class="wx-image" {src} {alt} loading="lazy" decoding="async" data-fit={fit} />
+    <img class="wx-image" src={resolvedSrc} {alt} loading="lazy" decoding="async" data-fit={fit} />
   </button>
 {:else}
   <img
     {...rest}
     class="wx-image"
-    {src}
+    src={resolvedSrc}
     {alt}
     loading="lazy"
     decoding="async"
@@ -149,7 +157,7 @@
       aria-label={zoomed ? "还原图片" : "放大图片"}
       onclick={() => (zoomed = !zoomed)}
     >
-      <img class="wx-image-full" class:is-zoomed={zoomed} {src} {alt} data-fit={fit} />
+      <img class="wx-image-full" class:is-zoomed={zoomed} src={resolvedSrc} {alt} data-fit={fit} />
     </button>
   </div>
 {/if}

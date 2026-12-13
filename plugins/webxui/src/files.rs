@@ -22,6 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::assets;
 use crate::components::Paths;
 use crate::pages;
 
@@ -37,6 +38,11 @@ pub fn files_dir(paths: &Paths) -> PathBuf {
 
 fn file_dir(paths: &Paths, id: &str) -> PathBuf {
     files_dir(paths).join(id)
+}
+
+/// Root of one project: current.json, versions/, assets/.
+pub fn file_root(paths: &Paths, id: &str) -> PathBuf {
+    file_dir(paths, id)
 }
 
 fn current_path(paths: &Paths, id: &str) -> PathBuf {
@@ -246,6 +252,107 @@ pub fn import_document(
     Ok(result)
 }
 
+/// Import a wxui archive: document.json plus assets/<stored> entries.
+///
+/// The new id differs from the source file, so every /f/<old>/assets/ URL in
+/// the pages is rewritten before the document is written.
+pub fn import_archive(
+    paths: &Paths,
+    document: &Value,
+    id_hint: Option<&str>,
+    imported_assets: &[(String, Vec<u8>)],
+) -> Result<Value, String> {
+    if let Some(format) = document.get("format").and_then(Value::as_str) {
+        if format != FILE_FORMAT {
+            return Err(format!("不支持的导入格式 {format}，需要 {FILE_FORMAT}"));
+        }
+    }
+    let pages = document
+        .get("pages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "导入文件缺 pages 数组".to_string())?;
+    validate_pages(pages)?;
+    let name = document
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("导入项目");
+    let base = id_hint
+        .map(str::to_string)
+        .or_else(|| {
+            document
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .filter(|id| validate_id(id).is_ok())
+        .unwrap_or_else(|| slugify(name));
+    let id = unique_id(paths, &base);
+    let mut rewritten = Value::Array(pages.clone());
+    rewrite_asset_ids(&mut rewritten, &id);
+
+    // Write assets before current.json: a failed import leaves no half document,
+    // and this directory did not exist before unique_id picked it.
+    if let Err(error) = (|| -> Result<(), String> {
+        for (stored, bytes) in imported_assets {
+            crate::assets::write_imported(paths, &id, stored, bytes)?;
+        }
+        create_from_pages(
+            paths,
+            &id,
+            Some(name),
+            rewritten.as_array().map(Vec::as_slice).unwrap_or(&[]),
+            document.get("tokens"),
+        )?;
+        Ok(())
+    })() {
+        let _ = fs::remove_dir_all(file_root(paths, &id));
+        return Err(error);
+    }
+    Ok(summary(paths, &get(paths, &id)?))
+}
+
+/// Replace /f/<any>/assets/ with /f/<new>/assets/ in all string values.
+fn rewrite_asset_ids(value: &mut Value, id: &str) {
+    match value {
+        Value::String(text) => *text = rewrite_asset_id_text(text, id),
+        Value::Array(items) => {
+            for item in items {
+                rewrite_asset_ids(item, id);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                rewrite_asset_ids(item, id);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_asset_id_text(text: &str, id: &str) -> String {
+    if !text.contains("/f/") || !text.contains("/assets/") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("/f/") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 3..];
+        if let Some(end) = after.find("/assets/") {
+            out.push_str("/f/");
+            out.push_str(id);
+            out.push_str("/assets/");
+            rest = &after[end + "/assets/".len()..];
+        } else {
+            out.push_str("/f/");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn create_from_pages(
     paths: &Paths,
     id: &str,
@@ -446,6 +553,17 @@ fn write_version(
     // 仍然能拿到当时渲染所需的全部资源；只存 pages 会丢组件的旧实现。
     let resources_dir = dir.join(format!("{version}.resources"));
     let components = snapshot_components(paths, &resources_dir)?;
+    // 版本除了组件源码，还要冻结页面真正引用的二进制资源；只记 URL 的话，
+    // 资产之后被删掉，回看/恢复这个版本就会坏图。
+    let asset_pages: Vec<Value> = match page_snapshot.as_ref() {
+        Some(snapshot) => vec![snapshot.clone()],
+        None => file
+            .get("pages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+    };
+    let assets = assets::snapshot(paths, id, &resources_dir, &asset_pages)?;
     let mut record = json!({
         "format": VERSION_FORMAT,
         "file": id,
@@ -455,6 +573,7 @@ fn write_version(
         "createdAt": now_secs(),
         "pages": file.get("pages").cloned().unwrap_or_else(|| json!([])),
         "components": components,
+        "assets": assets,
     });
     if let Some(page) = page {
         record["page"] = json!(page);
@@ -479,7 +598,8 @@ fn write_version(
 /// 读一个版本记录（不可变检查点）；导出据此保证「当时的内容」。
 pub fn get_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
     let path = versions_dir(paths, id).join(format!("{version}.json"));
-    let text = fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let text =
+        fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
     serde_json::from_str(&text).map_err(|error| format!("parse {}: {error}", path.display()))
 }
 
@@ -602,6 +722,9 @@ pub fn restore_version(
         .and_then(Value::as_str)
         .or_else(|| record.get("file").and_then(Value::as_str))
         .unwrap_or(id);
+    // 恢复后页面仍用 /f/<id>/assets/<stored>；把版本里冻结的字节补回 live 目录，
+    // 才能让「删掉资源后再恢复旧版本」也重新显示图片。
+    assets::restore(&version_resources(paths, id, version), paths, id)?;
     let file = json!({
         "format": FILE_FORMAT,
         "id": id,
@@ -669,6 +792,7 @@ fn restore_page_version(
     file["revision"] = json!(revision + 1);
     file["updatedAt"] = json!(now_secs());
     file["pages"] = Value::Array(pages);
+    assets::restore(&version_resources(paths, id, version), paths, id)?;
     write_current(paths, id, &file)?;
     Ok(json!({
         "id": id,
@@ -883,7 +1007,7 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|error| format!("parse {}: {error}", path.display()))
 }
 
-fn validate_id(id: &str) -> Result<(), String> {
+pub(crate) fn validate_id(id: &str) -> Result<(), String> {
     pages::validate_name(id)
 }
 
@@ -932,7 +1056,15 @@ mod tests {
             "title": "关于",
             "snapshot": { "surfaceId": "home", "dataModel": {}, "components": [] }
         });
-        save(&paths, "demo", None, &[page("home", "首页"), stale], None, None).expect("save");
+        save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "首页"), stale],
+            None,
+            None,
+        )
+        .expect("save");
         let loaded = get(&paths, "demo").expect("get");
         let pages = loaded["pages"].as_array().expect("pages");
         let about = pages
@@ -987,7 +1119,10 @@ mod tests {
         let responsive = &loaded["pages"][0]["responsive"];
         assert_eq!(responsive["version"], 1);
         assert_eq!(responsive["components"]["root"]["tablet"]["gap"], 4);
-        assert_eq!(responsive["components"]["title"]["mobile"]["visible"], false);
+        assert_eq!(
+            responsive["components"]["title"]["mobile"]["visible"],
+            false
+        );
 
         // 编辑器清空覆盖后不再提交 responsive：旧值不能残留。
         save(&paths, "demo", None, &[page("home", "首页")], None, None)
@@ -1180,8 +1315,8 @@ mod tests {
             .expect("home version")["version"]
             .as_u64()
             .expect("version");
-        let _about_version = save_version(&paths, "demo", Some("about 基线"), Some("about"))
-            .expect("about version");
+        let _about_version =
+            save_version(&paths, "demo", Some("about 基线"), Some("about")).expect("about version");
 
         let all = list_versions(&paths, "demo", None).expect("all");
         assert_eq!(all.len(), 2);

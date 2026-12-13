@@ -20,11 +20,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use crate::assets;
 use crate::components::Paths;
 use crate::engine::Engine;
 use crate::files;
@@ -231,6 +232,9 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
         let file = if tail.is_empty() { "index.html" } else { tail };
         return serve_export_file(&ctx.paths.data.join("exports").join(id), file);
     }
+    if let Some(rest) = path.strip_prefix("/f/") {
+        return serve_project_asset(ctx, rest);
+    }
     if path.starts_with("/p/") {
         // 页面嵌自己：iframe 里再加载同一个 /p/<name> 会无限套娃。用上一跳的
         // Referer 认出直接自嵌，给一个能看懂的占位页而不是继续递归。
@@ -428,6 +432,48 @@ fn api_component(ctx: &Ctx, raw_name: &str) -> Response {
             "css": module.css,
         })),
         Err(message) => not_found(&message),
+    }
+}
+
+/// /f/<id>/assets/<stored> and /f/<id>/versions/<n>/assets/<stored>.
+/// Stored names are content-addressed; both live and frozen copies are
+/// immutable, so they may be cached forever.
+fn serve_project_asset(ctx: &Ctx, rest: &str) -> Response {
+    let Some((root, stored)) = asset_target(&ctx.paths, rest) else {
+        return not_found("invalid asset path");
+    };
+    let mut response = serve_file(&root, &stored);
+    if response.status == 200 {
+        response.cache = "public, max-age=31536000, immutable";
+    }
+    response
+}
+
+/// Resolve /<file>/assets/<stored> and /<file>/versions/<n>/assets/<stored>.
+fn asset_target(paths: &Paths, rest: &str) -> Option<(PathBuf, String)> {
+    let parts: Vec<&str> = rest.split('/').collect();
+    match parts.as_slice() {
+        [id, "assets", stored] => {
+            if files::validate_id(id).is_err() || !assets::valid_stored(stored) {
+                return None;
+            }
+            Some((
+                files::file_root(paths, id).join("assets"),
+                (*stored).to_string(),
+            ))
+        }
+        [id, "versions", version, "assets", stored] => {
+            if files::validate_id(id).is_err() || !assets::valid_stored(stored) {
+                return None;
+            }
+            let version = version.parse::<u64>().ok()?;
+            let resources = files::version_resources(paths, id, version);
+            Some((
+                assets::version_assets_dir(&resources),
+                (*stored).to_string(),
+            ))
+        }
+        _ => None,
     }
 }
 
@@ -683,6 +729,24 @@ mod tests {
         assert_eq!(missing.status, 404);
         assert_eq!(page.status, 200, "无扩展名的页面链接要落到 .html");
         assert_eq!(nested.status, 200, "目录路径要落到 index.html");
+    }
+
+    #[test]
+    fn asset_targets_split_live_and_version_paths() {
+        let paths = Paths {
+            web: PathBuf::new(),
+            data: PathBuf::from("data"),
+        };
+        let (root, stored) = asset_target(&paths, "demo/assets/abc-logo.png").expect("live");
+        assert_eq!(stored, "abc-logo.png");
+        assert!(root.ends_with("files/demo/assets"));
+        let (root, stored) =
+            asset_target(&paths, "demo/versions/3/assets/abc-logo.png").expect("version");
+        assert_eq!(stored, "abc-logo.png");
+        assert!(root.ends_with("3.resources/assets"));
+        assert!(asset_target(&paths, "demo/assets/../x.png").is_none());
+        assert!(asset_target(&paths, "../assets/x.png").is_none());
+        assert!(asset_target(&paths, "demo/versions/x/assets/x.png").is_none());
     }
 
     #[test]

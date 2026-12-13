@@ -13,13 +13,15 @@
 
 use std::collections::HashMap;
 use std::io::Read;
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 use svcd_plugin::{log_error, log_info, Context, Exit, Plugin, ToolOutcome};
 
+mod assets;
 mod components;
-mod export_zip;
 mod engine;
+mod export_zip;
 mod files;
 mod pages;
 mod preview;
@@ -54,6 +56,11 @@ const CAPABILITIES: &[&str] = &[
     "list_versions",
     "restore_version",
     "delete_version",
+    "list_assets",
+    "upload_asset",
+    "delete_asset",
+    "export_file_archive",
+    "import_file_archive",
     "list_snippets",
     "save_snippet",
     "delete_snippet",
@@ -171,6 +178,26 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
+            "list_assets" => match self.list_assets(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "upload_asset" => match self.upload_asset(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "delete_asset" => match self.delete_asset(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "export_file_archive" => match self.export_file_archive(arguments) {
+                Ok(output) => output,
+                Err(error) => ToolOutcome::error(error),
+            },
+            "import_file_archive" => match self.import_file_archive(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             "list_snippets" => {
                 ToolOutcome::text(json!({ "snippets": snippets::list(&self.paths) }).to_string())
             }
@@ -221,9 +248,9 @@ impl Webui {
         };
         let responsive = responsive_json(arguments.get("responsive"))?;
         let tokens = tokens_json(arguments.get("tokens"))?;
-        let output = self
-            .engine
-            .render_with(&snapshot, title, responsive.as_deref(), tokens.as_deref())?;
+        let output =
+            self.engine
+                .render_with(&snapshot, title, responsive.as_deref(), tokens.as_deref())?;
         // The host caps one protocol frame at 1 MiB; JSON-escaping the document
         // inflates it further, so refuse oversized pages instead of truncating
         // the frame and wedging the channel.
@@ -452,6 +479,118 @@ impl Webui {
         files::delete_version(&self.paths, id, version)
     }
 
+    fn list_assets(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("fileId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "list_assets 需要 fileId".to_string())?;
+        assets::list(&self.paths, id)
+    }
+
+    /// 二进制资源走宿主传输面：编辑器先 uploadBlob，再把 $blob 交给这里。
+    fn upload_asset(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("fileId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "upload_asset 需要 fileId".to_string())?;
+        let blob = svcd_plugin::blob::blob_argument(arguments, "blob")?
+            .ok_or_else(|| "upload_asset 需要 blob（先 uploadBlob，再传 blobArg）".to_string())?;
+        let name = arguments.get("name").and_then(Value::as_str);
+        let mime = arguments.get("mime").and_then(Value::as_str);
+        let asset = assets::upload(&self.paths, id, &blob, name, mime)?;
+        Ok(json!({ "asset": asset }))
+    }
+
+    fn delete_asset(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("fileId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delete_asset 需要 fileId".to_string())?;
+        let stored = arguments
+            .get("stored")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delete_asset 需要 stored".to_string())?;
+        assets::delete(&self.paths, id, stored)
+    }
+
+    /// Export document.json + referenced assets as a zip the browser downloads.
+    fn export_file_archive(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "export_file_archive 需要 id".to_string())?;
+        let (name, zip) = file_archive(&self.paths, id)?;
+        let temp = std::env::var_os("SVCD_TEMP_DIR")
+            .map(PathBuf::from)
+            .ok_or_else(|| "没有 SVCD_TEMP_DIR：归档导出只能在宿主里运行".to_string())?;
+        let mut writer = svcd_plugin::blob::BlobWriter::create_in(&temp, &name, "application/zip")?;
+        writer
+            .write_all(&zip)
+            .map_err(|error| format!("写归档失败: {error}"))?;
+        Ok(writer.finish())
+    }
+
+    fn import_file_archive(&mut self, arguments: &Value) -> Result<Value, String> {
+        let blob = svcd_plugin::blob::blob_argument(arguments, "archive")?
+            .ok_or_else(|| "import_file_archive 需要 archive（$blob）".to_string())?;
+        if blob.size > 128 * 1024 * 1024 {
+            return Err("归档超过 128 MiB".to_string());
+        }
+        let source = blob.open()?;
+        let mut archive =
+            zip::ZipArchive::new(source).map_err(|error| format!("不是有效 zip: {error}"))?;
+        let mut document: Option<Value> = None;
+        let mut imported_assets: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut total: u64 = 0;
+        for index in 0..archive.len() {
+            let mut entry = archive
+                .by_index(index)
+                .map_err(|error| format!("读取 zip 条目失败: {error}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let Some(path) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
+                return Err("归档里有越界路径".to_string());
+            };
+            let name = path.to_string_lossy().replace('\\', "/");
+            if name == "document.json" {
+                if entry.size() > 4 * 1024 * 1024 {
+                    return Err("document.json 超过 4 MiB".to_string());
+                }
+                let mut text = String::new();
+                entry
+                    .read_to_string(&mut text)
+                    .map_err(|error| format!("读取 document.json 失败: {error}"))?;
+                document = Some(
+                    serde_json::from_str(&text)
+                        .map_err(|error| format!("document.json 不是 JSON: {error}"))?,
+                );
+                continue;
+            }
+            let Some(stored) = name.strip_prefix("assets/") else {
+                continue;
+            };
+            if !assets::valid_stored(stored) {
+                return Err(format!("归档资源名不合法: {stored}"));
+            }
+            if entry.size() > assets::MAX_ASSET_BYTES {
+                return Err(format!("资源 {stored} 超过 8 MiB"));
+            }
+            total = total.saturating_add(entry.size());
+            if total > assets::MAX_TOTAL_BYTES {
+                return Err("归档资源总量超过 64 MiB".to_string());
+            }
+            let mut bytes = Vec::with_capacity(entry.size() as usize);
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|error| format!("读取资源 {stored} 失败: {error}"))?;
+            imported_assets.push((stored.to_string(), bytes));
+        }
+        let document = document.ok_or_else(|| "归档缺 document.json".to_string())?;
+        let hint = arguments.get("id").and_then(Value::as_str);
+        files::import_archive(&self.paths, &document, hint, &imported_assets)
+    }
+
     fn save_snippet(&mut self, arguments: &Value) -> Result<Value, String> {
         let id = arguments
             .get("id")
@@ -513,6 +652,9 @@ impl Webui {
         let version = arguments.get("version").and_then(Value::as_u64);
         let mut tokens = tokens_json(arguments.get("tokens"))?;
         let mut targets: Vec<(String, String, String, String, Option<String>)> = Vec::new();
+        // 资源来源：当前文件读 live assets/；版本导出读版本冻结的 assets/。
+        let mut asset_owner: Option<String> = None;
+        let mut asset_root: Option<PathBuf> = None;
         if let Some(file_id) = arguments.get("file").and_then(Value::as_str) {
             // 带 version 就导出那一刻的冻结内容，否则导出当前文件。
             let file = match version {
@@ -520,11 +662,27 @@ impl Webui {
                 None => crate::files::get(&self.paths, file_id)?,
             };
             tokens = tokens.or_else(|| file.get("tokens").map(Value::to_string));
-            let pages = file.get("pages").and_then(Value::as_array).cloned().unwrap_or_default();
+            asset_owner = Some(file_id.to_string());
+            asset_root =
+                Some(match version {
+                    Some(value) => crate::assets::version_assets_dir(
+                        &crate::files::version_resources(&self.paths, file_id, value),
+                    ),
+                    None => crate::assets::assets_dir(&self.paths, file_id),
+                });
+            let pages = file
+                .get("pages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             // AOT 是静态文件：页面名 `aaabb` 必须落成 `aaabb.html`，否则硬导航会
             // 请求 `/aaabb` 而 404。先把整份文件里的页面链接改写成产物文件名。
             let mut link_files: HashMap<String, String> = HashMap::new();
-            if let Some(first) = pages.first().and_then(|page| page.get("name")).and_then(Value::as_str) {
+            if let Some(first) = pages
+                .first()
+                .and_then(|page| page.get("name"))
+                .and_then(Value::as_str)
+            {
                 link_files.insert(String::new(), "index.html".to_string());
                 link_files.insert(first.to_string(), "index.html".to_string());
             }
@@ -534,13 +692,21 @@ impl Webui {
                 }
             }
             for (index, page) in pages.iter().enumerate() {
-                let name = page.get("name").and_then(Value::as_str).unwrap_or("page").to_string();
+                let name = page
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("page")
+                    .to_string();
                 let title = page
                     .get("title")
                     .and_then(Value::as_str)
                     .unwrap_or(&name)
                     .to_string();
-                let route = if index == 0 { "/".to_string() } else { format!("/{name}") };
+                let route = if index == 0 {
+                    "/".to_string()
+                } else {
+                    format!("/{name}")
+                };
                 if let Some(snapshot) = page.get("snapshot") {
                     let responsive = page.get("responsive").map(Value::to_string);
                     let mut rewritten = snapshot.clone();
@@ -554,9 +720,18 @@ impl Webui {
         } else {
             let snapshot = snapshot_argument(arguments.get("snapshot"))
                 .ok_or_else(|| "export_site 需要 file 或 snapshot".to_string())?;
-            let name = arguments.get("name").and_then(Value::as_str).unwrap_or("page");
-            let route = arguments.get("route").and_then(Value::as_str).unwrap_or("/");
-            let title = arguments.get("title").and_then(Value::as_str).unwrap_or(name);
+            let name = arguments
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("page");
+            let route = arguments
+                .get("route")
+                .and_then(Value::as_str)
+                .unwrap_or("/");
+            let title = arguments
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or(name);
             targets.push((
                 name.to_string(),
                 route.to_string(),
@@ -565,6 +740,18 @@ impl Webui {
                 responsive_json(arguments.get("responsive"))?,
             ));
         }
+
+        // 页面里的 /f/<id>/assets/<stored> 换成包内 media/<stored>，并把字节
+        // 一起收进 zip；这样导出的站点离开插件数据目录也能显示图片。
+        let asset_entries = match (asset_owner.as_deref(), asset_root.as_deref()) {
+            (Some(owner), Some(root)) => rewrite_export_assets(&mut targets, owner, root)?,
+            _ => Vec::new(),
+        };
+        let asset_stamp: String = asset_entries
+            .iter()
+            .map(|(stored, bytes)| format!("{stored}:{}", bytes.len()))
+            .collect::<Vec<_>>()
+            .join(",");
 
         // 版本导出要读冻结的组件目录，所以 worker 的 data 根不同。
         let engine_paths = match (arguments.get("file").and_then(Value::as_str), version) {
@@ -577,10 +764,9 @@ impl Webui {
         // 缓存键是稳定内容哈希：公开 id 故意混了时间/进程（防枚举），拿它做键
         // 永远命不中。标题/路由也进键；组件源码与插件构建时间也进键，否则改了
         // 组件或升级插件后同一份快照会命中旧产物。
-        let components_stamp =
-            components_fingerprint(&self.paths.web, &engine_paths.data);
+        let components_stamp = components_fingerprint(&self.paths.web, &engine_paths.data);
         let build_stamp = build_stamp();
-        let content_source: String = targets
+        let mut content_source: String = targets
             .iter()
             .map(|(name, route, title, snapshot, responsive)| {
                 format!(
@@ -590,6 +776,8 @@ impl Webui {
                 )
             })
             .collect();
+        content_source.push('\u{0}');
+        content_source.push_str(&asset_stamp);
         let content_key = stable_key(&content_source);
         let index_path = self
             .paths
@@ -604,11 +792,7 @@ impl Webui {
                     meta.get("bytes").and_then(Value::as_u64),
                 ) {
                     let cached_dir = self.paths.data.join("exports").join(id);
-                    let cached_zip = self
-                        .paths
-                        .data
-                        .join("exports")
-                        .join(format!("{id}.zip"));
+                    let cached_zip = self.paths.data.join("exports").join(format!("{id}.zip"));
                     if cached_dir.is_dir() && cached_zip.is_file() {
                         return Ok(json!({
                             "id": id,
@@ -660,7 +844,8 @@ impl Webui {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| format!("建目录失败: {error}"))?;
             }
-            std::fs::write(&target, content).map_err(|error| format!("写资产失败 {path}: {error}"))?;
+            std::fs::write(&target, content)
+                .map_err(|error| format!("写资产失败 {path}: {error}"))?;
             entries.push((path.to_string(), content.as_bytes().to_vec()));
         }
         let helpers_path = "assets/wx-helpers.js";
@@ -683,10 +868,19 @@ impl Webui {
                 .map_err(|error| format!("写产物失败 {path}: {error}"))?;
             entries.push((path, content.into_bytes()));
         }
+        for (stored, bytes) in &asset_entries {
+            let path = format!("media/{stored}");
+            let target = dir.join(&path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| format!("建目录失败: {error}"))?;
+            }
+            std::fs::write(&target, bytes)
+                .map_err(|error| format!("写资源失败 {path}: {error}"))?;
+            entries.push((path, bytes.clone()));
+        }
         let zip_bytes = crate::export_zip::build_zip(&entries)?;
         // 下载 URL 是 /export/<id>.zip，所以 ZIP 落在 exports/<id>.zip。
-        std::fs::write(&zip_path, &zip_bytes)
-            .map_err(|error| format!("写 ZIP 失败: {error}"))?;
+        std::fs::write(&zip_path, &zip_bytes).map_err(|error| format!("写 ZIP 失败: {error}"))?;
         // 缓存命中只认「索引 + zip + 目录」同时存在；半途失败不会留下假命中。
         let index = serde_json::json!({
             "id": id.clone(),
@@ -713,14 +907,12 @@ impl Webui {
 
     fn export_page(&mut self, arguments: &Value) -> Result<Value, String> {
         let (snapshot, title, responsive, tokens) = self.resolve_export(arguments)?;
-        let output = self
-            .engine
-            .render_with(
-                &snapshot,
-                title.as_deref(),
-                responsive.as_deref(),
-                tokens.as_deref(),
-            )?;
+        let output = self.engine.render_with(
+            &snapshot,
+            title.as_deref(),
+            responsive.as_deref(),
+            tokens.as_deref(),
+        )?;
         if output.html.len() > MAX_RESULT_BYTES {
             return Err(format!(
                 "导出 HTML {} B 超过 {} B 上限",
@@ -996,7 +1188,9 @@ fn export_link_target(raw: &str, links: &HashMap<String, String>) -> Option<Stri
     // http(s)、mailto、javascript 等带协议的地址不归 AOT 页面路由管。
     if let Some((scheme, _)) = value.split_once(':') {
         if !scheme.is_empty()
-            && scheme.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
+            && scheme
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
         {
             return None;
         }
@@ -1114,6 +1308,122 @@ fn export_targets(
 }
 
 /// 每个内置组件一页的最小快照：样式/事件矩阵测试的输入。
+/// Build document.json + referenced assets as a zip, and the suggested name.
+fn file_archive(paths: &Paths, id: &str) -> Result<(String, Vec<u8>), String> {
+    let file = files::get(paths, id)?;
+    let pages = file
+        .get("pages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let document =
+        serde_json::to_vec_pretty(&file).map_err(|error| format!("序列化文档失败: {error}"))?;
+    entries.push(("document.json".to_string(), document));
+    for (stored, bytes) in assets::read_referenced(paths, id, &pages)? {
+        entries.push((format!("assets/{stored}"), bytes));
+    }
+    let raw = format!(
+        "{}-r{}.wxui",
+        file.get("name").and_then(Value::as_str).unwrap_or(id),
+        file.get("revision").and_then(Value::as_u64).unwrap_or(0)
+    );
+    let name: String = raw
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    Ok((name, crate::export_zip::build_zip(&entries)?))
+}
+
+/// Replace /f/<id>/assets/<stored> in every page snapshot with media/<stored>
+/// and collect the referenced bytes. Missing files fail the export instead of
+/// silently producing a broken image.
+fn rewrite_export_assets(
+    targets: &mut [(String, String, String, String, Option<String>)],
+    id: &str,
+    root: &std::path::Path,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let prefix = format!("/f/{id}/assets/");
+    let mut names: Vec<String> = Vec::new();
+    for target in targets.iter_mut() {
+        let mut snapshot: Value = serde_json::from_str(&target.3)
+            .map_err(|error| format!("导出页面快照不是 JSON: {error}"))?;
+        rewrite_asset_nodes(&mut snapshot, &prefix, &mut names);
+        target.3 = snapshot.to_string();
+    }
+    names.sort();
+    names.dedup();
+    let mut entries = Vec::new();
+    for stored in names {
+        let path = root.join(&stored);
+        let bytes = std::fs::read(&path).map_err(|error| {
+            format!(
+                "资源 {stored} 不存在或读不出来（{}）：{error}",
+                path.display()
+            )
+        })?;
+        entries.push((stored, bytes));
+    }
+    Ok(entries)
+}
+
+fn rewrite_asset_nodes(value: &mut Value, prefix: &str, names: &mut Vec<String>) {
+    match value {
+        Value::String(text) => *text = rewrite_asset_text(text, prefix, names),
+        Value::Array(items) => {
+            for item in items {
+                rewrite_asset_nodes(item, prefix, names);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                rewrite_asset_nodes(item, prefix, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_asset_text(text: &str, prefix: &str, names: &mut Vec<String>) -> String {
+    if !text.contains(prefix) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find(prefix) {
+        out.push_str(&rest[..index]);
+        let tail = &rest[index + prefix.len()..];
+        let end = tail
+            .char_indices()
+            .find(|(_, ch)| {
+                matches!(
+                    ch,
+                    '"' | '\'' | ' ' | ')' | '(' | '?' | '#' | '\n' | '\r' | '\t' | '<' | '>'
+                )
+            })
+            .map(|(offset, _)| offset)
+            .unwrap_or(tail.len());
+        let stored = &tail[..end];
+        if crate::assets::valid_stored(stored) {
+            out.push_str("media/");
+            out.push_str(stored);
+            names.push(stored.to_string());
+        } else {
+            out.push_str(prefix);
+            out.push_str(stored);
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn matrix_snapshot(component: &components::Component, catalog_id: &str) -> String {
     let props = component
         .catalog
@@ -1125,13 +1435,22 @@ fn matrix_snapshot(component: &components::Component, catalog_id: &str) -> Strin
     subject.insert("id".to_string(), json!("subject"));
     subject.insert("component".to_string(), json!(component.name));
     for (key, definition) in &props {
-        let required = definition.get("required").and_then(Value::as_bool).unwrap_or(false);
+        let required = definition
+            .get("required")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         // 可选属性里这几个能明显改善可测性（可见文案、尺寸、状态）。
-        let helpful = matches!(key.as_str(), "label" | "text" | "title" | "value" | "checked");
+        let helpful = matches!(
+            key.as_str(),
+            "label" | "text" | "title" | "value" | "checked"
+        );
         if !required && !helpful {
             continue;
         }
-        let kind = definition.get("type").and_then(Value::as_str).unwrap_or("string");
+        let kind = definition
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("string");
         let value = match kind {
             "boolean" => json!(false),
             "number" | "integer" => json!(1),
@@ -1210,35 +1529,38 @@ fn export_matrix_cli(args: &[String]) {
     }
     let started = std::time::Instant::now();
     let workers = engine.workers();
-    let results: Vec<(String, Result<Vec<(String, String)>, String>)> = std::thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for component in catalog.components.iter().filter(|item| !item.imported) {
-            let engine = engine.clone();
-            let snapshot = matrix_snapshot(component, "https://webxui.dev/catalogs/webxui/v1");
-            let name = component.name.clone();
-            handles.push((
-                name.clone(),
-                scope.spawn(move || engine.export_page(&snapshot, &format!("m-{name}"), "/", Some(&name))),
-            ));
-        }
-        handles
-            .into_iter()
-            .map(|(name, handle)| {
-                let result = handle
-                    .join()
-                    .map_err(|_| "导出线程崩溃".to_string())
-                    .and_then(|result| result);
-                (name, result)
-            })
-            .collect()
-    });
+    let results: Vec<(String, Result<Vec<(String, String)>, String>)> =
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for component in catalog.components.iter().filter(|item| !item.imported) {
+                let engine = engine.clone();
+                let snapshot = matrix_snapshot(component, "https://webxui.dev/catalogs/webxui/v1");
+                let name = component.name.clone();
+                handles.push((
+                    name.clone(),
+                    scope.spawn(move || {
+                        engine.export_page(&snapshot, &format!("m-{name}"), "/", Some(&name))
+                    }),
+                ));
+            }
+            handles
+                .into_iter()
+                .map(|(name, handle)| {
+                    let result = handle
+                        .join()
+                        .map_err(|_| "导出线程崩溃".to_string())
+                        .and_then(|result| result);
+                    (name, result)
+                })
+                .collect()
+        });
     let mut ok = 0usize;
     let mut failed: Vec<(String, String)> = Vec::new();
     for (name, result) in results {
         match result {
             Ok(files) => {
                 let dir = out.join(&name);
-                let mut write = |path: &str, content: &str| {
+                let write = |path: &str, content: &str| {
                     let target = dir.join(path);
                     if let Some(parent) = target.parent() {
                         let _ = std::fs::create_dir_all(parent);
@@ -1408,7 +1730,10 @@ fn export_cli(args: &[String]) {
             return;
         }
     };
-    let snapshot = page.get("snapshot").map(Value::to_string).unwrap_or_default();
+    let snapshot = page
+        .get("snapshot")
+        .map(Value::to_string)
+        .unwrap_or_default();
     let title = page.get("title").and_then(Value::as_str);
     let out = match args.get(1) {
         Some(dir) => std::path::PathBuf::from(dir),
@@ -1500,10 +1825,7 @@ fn hash_tree(dir: &std::path::Path, hash: &mut u64) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<std::path::PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
+    let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
     for path in paths {
         if path.is_dir() {
@@ -1620,9 +1942,9 @@ fn selftest() {
                         }
                         match crate::export_zip::build_zip(&entries) {
                             Ok(zip) => {
-                                let has_island = files
-                                    .iter()
-                                    .any(|(path, content)| path.ends_with(".html") && content.contains("wx-island"));
+                                let has_island = files.iter().any(|(path, content)| {
+                                    path.ends_with(".html") && content.contains("wx-island")
+                                });
                                 println!(
                                     "     export {:<12} {} 个文件  zip {} B  island={}  dir={}",
                                     page.name,
@@ -1709,6 +2031,184 @@ mod tests {
         assert_ne!(stable_key("same"), stable_key("different"));
     }
 
+
+
+    #[test]
+    fn file_archive_round_trips_document_and_assets() {
+        let paths = Paths {
+            web: PathBuf::new(),
+            data: std::env::temp_dir().join(format!(
+                "webxui-archive-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.as_nanos())
+                    .unwrap_or_default()
+            )),
+        };
+        let snapshot = json!({
+            "surfaceId": "home",
+            "dataModel": {},
+            "components": [
+                { "id": "img", "component": "Image", "src": "/f/demo/assets/abc-logo.png" }
+            ]
+        });
+        let page = json!({ "name": "home", "title": "首页", "snapshot": snapshot });
+        files::save(&paths, "demo", None, &[page], None, None).expect("save");
+        let assets_dir = assets::assets_dir(&paths, "demo");
+        std::fs::create_dir_all(&assets_dir).expect("asset dir");
+        std::fs::write(assets_dir.join("abc-logo.png"), b"png-bytes").expect("asset");
+
+        let (name, zip) = file_archive(&paths, "demo").expect("archive");
+        assert!(name.ends_with("-r1.wxui"), "{name}");
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).expect("zip");
+        let mut document = Value::Null;
+        let mut imported = Vec::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).expect("entry");
+            let entry_name = entry.name().to_string();
+            if entry_name == "document.json" {
+                let mut text = String::new();
+                entry.read_to_string(&mut text).expect("doc");
+                document = serde_json::from_str(&text).expect("doc json");
+            } else if let Some(stored) = entry_name.strip_prefix("assets/") {
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).expect("asset");
+                imported.push((stored.to_string(), bytes));
+            }
+        }
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].0, "abc-logo.png");
+        assert_eq!(imported[0].1, b"png-bytes");
+
+        let summary =
+            files::import_archive(&paths, &document, Some("copy"), &imported).expect("import");
+        assert_eq!(summary["id"], "copy");
+        let copy = files::get(&paths, "copy").expect("copy");
+        assert!(copy.to_string().contains("/f/copy/assets/abc-logo.png"));
+        assert!(assets::assets_dir(&paths, "copy")
+            .join("abc-logo.png")
+            .is_file());
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn export_site_bundles_referenced_assets_as_media() {
+        let base = components::resolve_paths_for_selftest().expect("web root");
+        let data = std::env::temp_dir().join(format!(
+            "webxui-export-site-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let paths = Paths {
+            web: base.web,
+            data: data.clone(),
+        };
+        let snapshot = json!({
+            "surfaceId": "home",
+            "dataModel": {},
+            "components": [
+                { "id": "root", "component": "Column", "children": ["img"] },
+                { "id": "img", "component": "Image", "src": "/f/demo/assets/abc-logo.png", "alt": "logo" }
+            ]
+        });
+        let page = json!({
+            "name": "home",
+            "title": "首页",
+            "snapshot": snapshot,
+        });
+        files::save(&paths, "demo", None, &[page], None, None).expect("save file");
+        let assets_dir = assets::assets_dir(&paths, "demo");
+        std::fs::create_dir_all(&assets_dir).expect("asset dir");
+        std::fs::write(assets_dir.join("abc-logo.png"), b"png-bytes").expect("asset");
+
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let mut webui = Webui {
+            engine,
+            paths: paths.clone(),
+            preview: None,
+            export_engine: None,
+            export_version: None,
+        };
+        let result = webui
+            .export_site(&json!({ "file": "demo" }))
+            .expect("export site");
+        let id = result["id"].as_str().expect("export id");
+        let zip_path = paths.data.join("exports").join(format!("{id}.zip"));
+        let file = std::fs::File::open(&zip_path).expect("zip");
+        let mut archive = zip::ZipArchive::new(file).expect("zip archive");
+        let mut media = Vec::new();
+        let mut index_html = String::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).expect("entry");
+            let name = entry.name().to_string();
+            if name == "media/abc-logo.png" {
+                entry.read_to_end(&mut media).expect("media");
+            } else if name == "index.html" {
+                entry.read_to_string(&mut index_html).expect("index");
+            }
+        }
+        assert_eq!(media, b"png-bytes");
+        assert!(index_html.contains("media/abc-logo.png"), "{index_html}");
+        assert!(!index_html.contains("/f/demo/assets/"), "{index_html}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn aot_export_rewrites_and_collects_project_assets() {
+        let root =
+            std::env::temp_dir().join(format!("webxui-export-assets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("abc-logo.png"), b"png-bytes").expect("asset");
+        let snapshot = json!({
+            "surfaceId": "home",
+            "components": [
+                { "id": "img", "component": "Image", "src": "/f/demo/assets/abc-logo.png" }
+            ]
+        });
+        let mut targets = vec![(
+            "home".to_string(),
+            "/".to_string(),
+            "首页".to_string(),
+            snapshot.to_string(),
+            None,
+        )];
+        let entries = rewrite_export_assets(&mut targets, "demo", &root).expect("rewrite assets");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "abc-logo.png");
+        assert_eq!(entries[0].1, b"png-bytes");
+        assert!(
+            targets[0].3.contains("media/abc-logo.png"),
+            "{}",
+            targets[0].3
+        );
+        assert!(
+            !targets[0].3.contains("/f/demo/assets/"),
+            "{}",
+            targets[0].3
+        );
+
+        let missing = json!({
+            "components": [
+                { "id": "img", "component": "Image", "src": "/f/demo/assets/missing.png" }
+            ]
+        });
+        let mut broken = vec![(
+            "home".to_string(),
+            "/".to_string(),
+            "首页".to_string(),
+            missing.to_string(),
+            None,
+        )];
+        let error = rewrite_export_assets(&mut broken, "demo", &root).expect_err("missing asset");
+        assert!(error.contains("missing.png"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn aot_rewrites_page_links_to_export_files() {
         let mut links = HashMap::new();
@@ -1727,9 +2227,18 @@ mod tests {
             ("/", "index.html"),
             ("/p/aaabb#top", "aaabb.html#top"),
         ] {
-            assert_eq!(export_link_target(href, &links).as_deref(), Some(expected), "{href}");
+            assert_eq!(
+                export_link_target(href, &links).as_deref(),
+                Some(expected),
+                "{href}"
+            );
         }
-        for href in ["https://example.com/a", "mailto:a@b.c", "#top", "/docs/readme"] {
+        for href in [
+            "https://example.com/a",
+            "mailto:a@b.c",
+            "#top",
+            "/docs/readme",
+        ] {
             assert_eq!(export_link_target(href, &links), None, "{href}");
         }
 
