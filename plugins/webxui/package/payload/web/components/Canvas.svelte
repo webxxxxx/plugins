@@ -572,7 +572,7 @@
     let nextY = dy / zoom;
     if (snap) {
       const movingIds = new Set(current.origins.keys());
-      const snapped = snapDelta(diagramNodes, movingIds, { x: nextX, y: nextY });
+      const snapped = snapDelta(diagramNodes, movingIds, { x: nextX, y: nextY }, 8, current.origins);
       nextX = snapped.dx;
       nextY = snapped.dy;
       guides = snapped.guides;
