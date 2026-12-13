@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "ocr",
-  "generated_at": "2026-12-13T04:43:06Z",
+  "generated_at": "2026-12-13T04:46:30Z",
   "releases": [
+    {
+      "version": "0.1.1",
+      "released": "2026-12-13T04:46:08Z",
+      "notes": "- feat(ocr): PDF 输入按页光栅化，扫描件直接可识别"
+    },
     {
       "version": "0.1.0",
       "released": "2026-12-12T16:33:07Z",
