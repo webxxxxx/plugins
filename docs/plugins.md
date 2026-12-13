@@ -4,7 +4,7 @@
 >
 > 安装前先信任发布公钥：[docs/signing.pub](signing.pub)。
 
-最后更新：2026-12-13 · 共 64 个包
+最后更新：2026-12-13 · 共 66 个包
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
@@ -44,9 +44,11 @@
 | photocraft | 0.1.4 | aarch64-unknown-linux-musl | 151.6 MiB | [photocraft-0.1.4-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/photocraft-v0.1.4/photocraft-0.1.4-aarch64-unknown-linux-musl.spk) | 插件 |
 | photocraft | 0.1.4 | x86_64-pc-windows-msvc | 178.8 MiB | [photocraft-0.1.4-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/photocraft-v0.1.4/photocraft-0.1.4-x86_64-pc-windows-msvc.spk) | 插件 |
 | photocraft | 0.1.4 | x86_64-unknown-linux-gnu | 163.4 MiB | [photocraft-0.1.4-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/photocraft-v0.1.4/photocraft-0.1.4-x86_64-unknown-linux-gnu.spk) | 插件 |
-| secret | 0.2.0 | aarch64-unknown-linux-musl | 0.5 MiB | [secret-0.2.0-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.0/secret-0.2.0-aarch64-unknown-linux-musl.spk) | 插件 |
-| secret | 0.2.0 | x86_64-pc-windows-msvc | 0.3 MiB | [secret-0.2.0-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.0/secret-0.2.0-x86_64-pc-windows-msvc.spk) | 插件 |
-| secret | 0.2.0 | x86_64-unknown-linux-musl | 0.5 MiB | [secret-0.2.0-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.0/secret-0.2.0-x86_64-unknown-linux-musl.spk) | 插件 |
+| secret | 0.2.1 | aarch64-unknown-linux-musl | 0.5 MiB | [secret-0.2.1-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-aarch64-unknown-linux-musl.spk) | 系统组件 |
+| secret | 0.2.1 | armv7-unknown-linux-musleabihf | 0.4 MiB | [secret-0.2.1-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-armv7-unknown-linux-musleabihf.spk) | 系统组件 |
+| secret | 0.2.1 | x86_64-pc-windows-msvc | 0.3 MiB | [secret-0.2.1-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-x86_64-pc-windows-msvc.spk) | 系统组件 |
+| secret | 0.2.1 | x86_64-unknown-linux-gnu | 0.5 MiB | [secret-0.2.1-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-x86_64-unknown-linux-gnu.spk) | 系统组件 |
+| secret | 0.2.1 | x86_64-unknown-linux-musl | 0.5 MiB | [secret-0.2.1-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-x86_64-unknown-linux-musl.spk) | 系统组件 |
 | sshd | 1.0.7 | aarch64-unknown-linux-musl | 0.6 MiB | [sshd-1.0.7-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshd-1.0.7-aarch64-unknown-linux-musl.spk) | 插件 |
 | sshd | 1.0.7 | armv7-unknown-linux-musleabihf | 0.5 MiB | [sshd-1.0.7-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshd-1.0.7-armv7-unknown-linux-musleabihf.spk) | 插件 |
 | sshd | 1.0.7 | x86_64-unknown-linux-gnu | 2.9 MiB | [sshd-1.0.7-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.16/sshd-1.0.7-x86_64-unknown-linux-gnu.spk) | 插件 |

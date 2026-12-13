@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-13T09:58:50Z",
+  "generated_at": "2026-12-13T10:05:55Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -290,6 +290,151 @@
       },
       "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/openai",
       "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/openai/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.1",
+      "platform": "aarch64-unknown-linux-musl",
+      "device": null,
+      "file": "secret-0.2.1-aarch64-unknown-linux-musl.spk",
+      "size": 492544,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-13T10:05:54Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.1",
+      "platform": "armv7-unknown-linux-musleabihf",
+      "device": null,
+      "file": "secret-0.2.1-armv7-unknown-linux-musleabihf.spk",
+      "size": 458240,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-13T10:05:54Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.1",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "secret-0.2.1-x86_64-pc-windows-msvc.spk",
+      "size": 291840,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-13T10:05:54Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.1",
+      "platform": "x86_64-unknown-linux-gnu",
+      "device": null,
+      "file": "secret-0.2.1-x86_64-unknown-linux-gnu.spk",
+      "size": 480768,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-13T10:05:54Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "secret",
+      "version": "0.2.1",
+      "platform": "x86_64-unknown-linux-musl",
+      "device": null,
+      "file": "secret-0.2.1-x86_64-unknown-linux-musl.spk",
+      "size": 566784,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/secret-v0.2.1/secret-0.2.1-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-13T10:05:54Z",
+      "id": "secret",
+      "name": "Secret 管理",
+      "desc": "系统组件：本地加密的分组密钥。在配置页里加分组（每组一个 id、描述和多个配置项），保存时明文值用 AES-256-GCM 加密进 vault，主密钥来自配置页指定的文件；openai / mcp 的配置里用 ${secret:组.项} 取值",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/secret",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/secret/README.md",
       "license": "Apache-2.0",
       "kind": "core",
       "publisher": {
