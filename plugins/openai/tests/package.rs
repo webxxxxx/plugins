@@ -78,8 +78,11 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         "project",
         "default_model",
         "embedding_model",
+        "image_model",
         "timeout_ms",
         "headers",
+        "apis",
+        "default_api",
     ] {
         assert!(expected.contains_key(key), "schema is missing {key}");
     }

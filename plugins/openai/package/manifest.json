@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "openai",
   "name": "OpenAI 客户端",
-  "version": "0.2.0",
-  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image（宿主托管的系统组件，无常驻进程）",
+  "version": "0.3.0",
+  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image；支持在配置里加多套 API（每套一个 id），调用时用 api 参数选",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -132,6 +132,10 @@
             "minimum": 1,
             "maximum": 300000,
             "description": "覆盖本次调用的超时；不发送给 OpenAI"
+          },
+          "api": {
+            "type": "string",
+            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
           }
         },
         "required": [
@@ -204,6 +208,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 300000
+          },
+          "api": {
+            "type": "string",
+            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
           }
         },
         "required": [
@@ -233,6 +241,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 300000
+          },
+          "api": {
+            "type": "string",
+            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
           }
         },
         "additionalProperties": true
@@ -330,6 +342,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 300000
+          },
+          "api": {
+            "type": "string",
+            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
           }
         },
         "required": [
@@ -392,6 +408,10 @@
             "minimum": 1,
             "maximum": 300000,
             "description": "覆盖本次调用的超时；不发送给 OpenAI"
+          },
+          "api": {
+            "type": "string",
+            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
           }
         },
         "required": [

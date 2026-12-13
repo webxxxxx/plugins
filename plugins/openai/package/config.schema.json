@@ -65,6 +65,80 @@
       "type": "text",
       "secret": true,
       "description": "可选；填 JSON 对象字符串，例如 {\"X-Custom\":\"value\"}。凭据优先放 API Key。"
+    },
+    {
+      "key": "apis",
+      "label": "多套 API",
+      "type": "array",
+      "items": {
+        "ref": "OpenAiApi"
+      },
+      "titleKey": "id",
+      "description": "每项一个 id；调用能力时传 {\"api\":\"<id>\"}。留空就用上面那套默认配置。"
+    },
+    {
+      "key": "default_api",
+      "label": "默认 API ID",
+      "type": "string",
+      "description": "没有传 api 时用哪个入口；留空时，只有一个入口就用它。"
     }
-  ]
+  ],
+  "definitions": {
+    "OpenAiApi": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "id",
+          "label": "ID",
+          "type": "string",
+          "required": true,
+          "description": "[a-z0-9][a-z0-9_-]{0,63}，不能重复；调用时 api 参数写它。"
+        },
+        {
+          "key": "base_url",
+          "label": "Base URL",
+          "type": "string",
+          "description": "这套 API 的根地址；留空回退上面的 Base URL。"
+        },
+        {
+          "key": "api_key",
+          "label": "API Key",
+          "type": "string",
+          "secret": true,
+          "description": "这套 API 的 key；留空回退上面的 API Key / OPENAI_API_KEY。"
+        },
+        {
+          "key": "organization",
+          "label": "Organization",
+          "type": "string"
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "string"
+        },
+        {
+          "key": "default_model",
+          "label": "默认对话模型",
+          "type": "string"
+        },
+        {
+          "key": "embedding_model",
+          "label": "默认向量模型",
+          "type": "string"
+        },
+        {
+          "key": "image_model",
+          "label": "默认生图模型",
+          "type": "string"
+        },
+        {
+          "key": "headers",
+          "label": "额外请求头（JSON 对象）",
+          "type": "text",
+          "secret": true
+        }
+      ]
+    }
+  }
 }

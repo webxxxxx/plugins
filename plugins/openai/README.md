@@ -2,6 +2,7 @@
 
 宿主托管的 **core 包**：把 OpenAI API 暴露成宿主能力
 `openai.chat` / `openai.embed` / `openai.models` / `openai.responses` / `openai.image`。
+配置里可以加**多套 API**（每套一个 `id`），调用时用 `api` 参数选。
 与普通插件同一种 `.spk`，但装进 `data/cores/openai`，只在「设置 → 系统组件」里看到与升级，
 不进插件列表。
 
@@ -37,9 +38,26 @@
   "embedding_model": "text-embedding-3-small",
   "image_model": "gpt-image-1",
   "timeout_ms": 120000,
-  "headers": "{}"
+  "headers": "{}",
+  "apis": [],
+  "default_api": ""
 }
 ```
+
+`apis` 里每一项是同一组键，只多一个必填的 `id`：
+
+```json
+{
+  "apis": [
+    { "id": "ds",  "base_url": "https://api.deepseek.com/v1", "api_key": "sk-…", "default_model": "deepseek-chat" },
+    { "id": "oai", "base_url": "https://api.openai.com/v1",  "api_key": "sk-…", "image_model": "gpt-image-1" }
+  ],
+  "default_api": "ds"
+}
+```
+
+入口没写的键回退到顶层那套，所以一套只写 `id` + `base_url` + `api_key` 就够；
+顶层的 `api_key` / `base_url` / 模型名继续作为「没有 `apis` 时」的默认配置（老配置不用改）。
 
 | 键 | 规则 |
 | --- | --- |
@@ -51,6 +69,8 @@
 | `image_model` | `image` 没有传 `model` 时使用；缺省 `gpt-image-1`。兼容服务填它自己的模型名。 |
 | `timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
 | `headers` | 可选，JSON 对象字符串（表单 text，如 `"{}"`）；手写配置也接受对象，但表单读取只认字符串。键值不能含换行。 |
+| `apis` | 可选，数组；每项 `id` 必填（`[a-z0-9][a-z0-9_-]{0,63}`，不重复），其余键同上。 |
+| `default_api` | 可选；没传 `api` 时用哪个入口。不设且只有一个入口时就用它；多个入口又没设时，调用必须带 `api`，否则报错并列出可选 id。 |
 
 未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，
 不联网、不写文件。配置表单的 `api_key` / `headers` 只是界面遮挡，不是保密边界；
@@ -58,8 +78,22 @@
 
 ## 能力
 
-所有能力都接受可选参数 `timeout_ms`（覆盖本次超时，不会发给 OpenAI）。返回值是 **OpenAI 的原始
+所有能力都接受两个本地参数——`api`（用哪个入口）和 `timeout_ms`（覆盖本次超时），
+两个都不会发给 OpenAI。返回值是 **OpenAI 的原始
 JSON 对象**，不做字段裁剪；Flow 的 step 会按文本 JSON 解析成对象，MCP 面则是 text 内容。
+
+### 用 `api` 选一套 API
+
+```json
+{ "api": "oai", "messages": [{ "role": "user", "content": "hi" }] }
+```
+
+`api` 是入口 id；省掉时按 `default_api` → 唯一入口 → 顶层配置的顺序回落。
+key 在**选中的入口**上解析，所以不同入口可以用不同 key；未知 id 会在发请求前失败并列出可选项：
+
+```
+unknown api "nope"; configured apis: ds, oai
+```
 
 ### `openai.chat`
 

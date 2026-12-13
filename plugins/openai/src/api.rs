@@ -14,7 +14,7 @@ use base64::Engine as _;
 use serde_json::{json, Map, Value};
 use tokio::time::timeout;
 
-use crate::config::{Config, MAX_TIMEOUT_MS};
+use crate::config::{Config, Provider, MAX_TIMEOUT_MS};
 
 pub const CAPABILITIES: &[&str] = &["chat", "embed", "models", "responses", "image"];
 
@@ -46,7 +46,6 @@ impl Dirs {
 }
 
 pub struct Api {
-    client: Client<OpenAIConfig>,
     config: Config,
     dirs: Dirs,
 }
@@ -57,47 +56,55 @@ impl Api {
     }
 
     pub fn with_dirs(config: Config, dirs: Dirs) -> Result<Api, String> {
-        let key = config.resolved_api_key()?;
+        // 这里只校验配置形状；真正用哪套 API 由每次调用的 `api` 参数决定。
+        if let Some(id) = config.default_api.as_deref() {
+            config.provider(Some(id))?;
+        }
+        Ok(Api { config, dirs })
+    }
+
+    /// 按 `api` 参数选出一套 API 并建好客户端。Key 在**选中的入口**上解析，
+    /// 所以不同的入口可以用不同的 key。
+    fn client_for(&self, provider: &Provider) -> Result<Client<OpenAIConfig>, String> {
+        let key = provider.resolved_api_key()?;
         let mut openai = OpenAIConfig::new()
             .with_api_key(key)
-            .with_api_base(&config.base_url);
-        if let Some(organization) = config.organization.as_deref() {
+            .with_api_base(&provider.base_url);
+        if let Some(organization) = provider.organization.as_deref() {
             openai = openai.with_org_id(organization);
         }
-        if let Some(project) = config.project.as_deref() {
+        if let Some(project) = provider.project.as_deref() {
             openai = openai.with_project_id(project);
         }
-        for (name, value) in &config.headers {
+        for (name, value) in &provider.headers {
             let header = http::header::HeaderName::from_bytes(name.as_bytes())
                 .map_err(|error| format!("config.headers.{name}: {error}"))?;
             openai = openai
                 .with_header(header, value.clone())
                 .map_err(|error| format!("config.headers.{name}: {error}"))?;
         }
-        Ok(Api {
-            client: Client::with_config(openai),
-            config,
-            dirs,
-        })
+        Ok(Client::with_config(openai))
     }
 
     pub async fn call(&self, capability: &str, arguments: &Value) -> Result<Value, String> {
         let object = arguments
             .as_object()
             .ok_or_else(|| format!("{capability}: arguments must be a JSON object"))?;
-        let timeout_ms = call_timeout(object, &self.config)?;
+        let provider = self.config.provider(api_argument(object)?)?;
+        let client = self.client_for(&provider)?;
+        let timeout_ms = call_timeout(object, &provider)?;
         match capability {
             "chat" => {
-                let body = chat_body(object, &self.config)?;
+                let body = chat_body(object, &provider)?;
                 // The API group borrows the client; bind it so the request
                 // future below outlives the temporary.
-                let chat = self.client.chat();
+                let chat = client.chat();
                 let request = chat.create_byot::<Value, Value>(body);
                 request_with_timeout(timeout_ms, request).await
             }
             "embed" => {
-                let body = embed_body(object, &self.config)?;
-                let embeddings = self.client.embeddings();
+                let body = embed_body(object, &provider)?;
+                let embeddings = client.embeddings();
                 if body.get("encoding_format").and_then(Value::as_str) == Some("base64") {
                     let request = embeddings.create_base64_byot::<Value, Value>(body);
                     request_with_timeout(timeout_ms, request).await
@@ -107,19 +114,19 @@ impl Api {
                 }
             }
             "models" => {
-                let models = self.client.models();
+                let models = client.models();
                 let request = models.list_byot::<Value>();
                 request_with_timeout(timeout_ms, request).await
             }
             "responses" => {
-                let body = responses_body(object, &self.config)?;
-                let responses = self.client.responses();
+                let body = responses_body(object, &provider)?;
+                let responses = client.responses();
                 let request = responses.create_byot::<Value, Value>(body);
                 request_with_timeout(timeout_ms, request).await
             }
             "image" => {
-                let body = image_body(object, &self.config)?;
-                let images = self.client.images();
+                let body = image_body(object, &provider)?;
+                let images = client.images();
                 let request = images.generate_byot::<Value, Value>(body);
                 let response = request_with_timeout(timeout_ms, request).await?;
                 self.finish_image(response, object.get("output"))
@@ -132,9 +139,18 @@ impl Api {
     }
 }
 
-fn call_timeout(object: &Map<String, Value>, config: &Config) -> Result<u64, String> {
+/// 选 API 的参数：`{"api": "<id>"}`，缺省看配置的 `default_api`。
+fn api_argument(object: &Map<String, Value>) -> Result<Option<&str>, String> {
+    match object.get("api") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) => Ok(Some(id.as_str())),
+        Some(_) => Err("api must be a string".to_string()),
+    }
+}
+
+fn call_timeout(object: &Map<String, Value>, provider: &Provider) -> Result<u64, String> {
     match object.get("timeout_ms") {
-        None | Some(Value::Null) => Ok(config.timeout_ms),
+        None | Some(Value::Null) => Ok(provider.timeout_ms),
         Some(value) => {
             let ms = value
                 .as_u64()
@@ -151,34 +167,35 @@ fn call_timeout(object: &Map<String, Value>, config: &Config) -> Result<u64, Str
 fn request_body(object: &Map<String, Value>) -> Map<String, Value> {
     let mut body = object.clone();
     body.remove("timeout_ms");
+    body.remove("api");
     body
 }
 
-fn chat_body(object: &Map<String, Value>, config: &Config) -> Result<Value, String> {
+fn chat_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value, String> {
     let mut body = request_body(object);
     match body.get("messages") {
         Some(Value::Array(messages)) if !messages.is_empty() => {}
         _ => return Err("chat: messages must be a non-empty array".to_string()),
     }
     inline_blobs(&mut body)?;
-    default_model(&mut body, &config.default_model);
+    default_model(&mut body, &provider.default_model);
     // A one-shot hook has one stdout at the end; there is nothing to stream to.
     body.insert("stream".to_string(), Value::Bool(false));
     Ok(Value::Object(body))
 }
 
-fn embed_body(object: &Map<String, Value>, config: &Config) -> Result<Value, String> {
+fn embed_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value, String> {
     let mut body = request_body(object);
     match body.get("input") {
         Some(Value::String(input)) if !input.is_empty() => {}
         Some(Value::Array(input)) if !input.is_empty() => {}
         _ => return Err("embed: input must be a non-empty string or array".to_string()),
     }
-    default_model(&mut body, &config.embedding_model);
+    default_model(&mut body, &provider.embedding_model);
     Ok(Value::Object(body))
 }
 
-fn responses_body(object: &Map<String, Value>, config: &Config) -> Result<Value, String> {
+fn responses_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value, String> {
     let mut body = request_body(object);
     match body.get("input") {
         Some(Value::String(input)) if !input.is_empty() => {}
@@ -186,7 +203,7 @@ fn responses_body(object: &Map<String, Value>, config: &Config) -> Result<Value,
         _ => return Err("responses: input must be a non-empty string or array".to_string()),
     }
     inline_blobs(&mut body)?;
-    default_model(&mut body, &config.default_model);
+    default_model(&mut body, &provider.default_model);
     body.insert("stream".to_string(), Value::Bool(false));
     Ok(Value::Object(body))
 }
@@ -202,7 +219,7 @@ fn default_model(body: &mut Map<String, Value>, model: &str) {
     }
 }
 
-fn image_body(object: &Map<String, Value>, config: &Config) -> Result<Value, String> {
+fn image_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value, String> {
     let mut body = request_body(object);
     // `output` 是我们的落盘参数，不发给提供方。
     body.remove("output");
@@ -210,7 +227,7 @@ fn image_body(object: &Map<String, Value>, config: &Config) -> Result<Value, Str
         Some(Value::String(prompt)) if !prompt.trim().is_empty() => {}
         _ => return Err("image: prompt must be a non-empty string".to_string()),
     }
-    default_model(&mut body, &config.image_model);
+    default_model(&mut body, &provider.image_model);
     Ok(Value::Object(body))
 }
 
@@ -488,13 +505,17 @@ mod tests {
         }
     }
 
+    fn provider() -> Provider {
+        config().provider(None).expect("provider")
+    }
+
     #[test]
     fn chat_defaults_the_model_and_disables_streaming() {
         let body = chat_body(
             json!({"messages": [{"role": "user", "content": "hi"}]})
                 .as_object()
                 .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         assert_eq!(body["model"], "gpt-4o-mini");
@@ -507,7 +528,7 @@ mod tests {
             json!({"messages": [{"role": "user", "content": "hi"}], "model": "gpt-4o"})
                 .as_object()
                 .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         assert_eq!(body["model"], "gpt-4o");
@@ -515,13 +536,13 @@ mod tests {
 
     #[test]
     fn missing_messages_or_input_is_rejected_before_the_network() {
-        assert!(chat_body(&Map::new(), &config())
+        assert!(chat_body(&Map::new(), &provider())
             .expect_err("messages")
             .contains("messages"));
-        assert!(embed_body(&Map::new(), &config())
+        assert!(embed_body(&Map::new(), &provider())
             .expect_err("input")
             .contains("input"));
-        assert!(responses_body(&Map::new(), &config())
+        assert!(responses_body(&Map::new(), &provider())
             .expect_err("input")
             .contains("input"));
     }
@@ -532,14 +553,14 @@ mod tests {
         let body = request_body(object.as_object().expect("object"));
         assert!(!body.contains_key("timeout_ms"));
         assert_eq!(
-            call_timeout(object.as_object().expect("object"), &config()).expect("timeout"),
+            call_timeout(object.as_object().expect("object"), &provider()).expect("timeout"),
             5
         );
         let error = call_timeout(
             json!({"timeout_ms": MAX_TIMEOUT_MS + 1})
                 .as_object()
                 .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect_err("too large");
         assert!(error.contains("between 1"), "{error}");
@@ -547,14 +568,14 @@ mod tests {
 
     #[test]
     fn image_requires_a_prompt_and_takes_the_configured_model() {
-        assert!(image_body(&Map::new(), &config())
+        assert!(image_body(&Map::new(), &provider())
             .expect_err("prompt")
             .contains("prompt"));
         let body = image_body(
             json!({"prompt": "a cat", "output": "x.png", "timeout_ms": 5})
                 .as_object()
                 .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         assert_eq!(body["model"], "gpt-image-1");
@@ -592,7 +613,7 @@ mod tests {
             ]}]})
             .as_object()
             .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         let url = body["messages"][0]["content"][1]["image_url"]["url"]
@@ -614,7 +635,7 @@ mod tests {
             ]}]})
             .as_object()
             .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         let url = body["input"][0]["content"][0]["image_url"]
@@ -633,7 +654,7 @@ mod tests {
             ]}]})
             .as_object()
             .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         let url = body["messages"][0]["content"][0]["image_url"]["url"]
@@ -652,7 +673,7 @@ mod tests {
             ]}]})
             .as_object()
             .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         assert_eq!(
@@ -690,7 +711,7 @@ mod tests {
             json!({"input": "hi", "encoding_format": "base64"})
                 .as_object()
                 .expect("object"),
-            &config(),
+            &provider(),
         )
         .expect("body");
         assert_eq!(body["encoding_format"], "base64");

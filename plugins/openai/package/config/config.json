@@ -7,5 +7,7 @@
   "embedding_model": "text-embedding-3-small",
   "image_model": "gpt-image-1",
   "timeout_ms": 120000,
-  "headers": "{}"
+  "headers": "{}",
+  "apis": [],
+  "default_api": ""
 }

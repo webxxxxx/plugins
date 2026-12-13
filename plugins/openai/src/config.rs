@@ -27,13 +27,52 @@ const ALLOWED_KEYS: &[&str] = &[
     "image_model",
     "timeout_ms",
     "headers",
+    "apis",
+    "default_api",
 ];
+
+/// `apis[].id` 的形状：小写字母数字开头，后面可以带 `_` `-`。
+const ID_MAX: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Empty means "fall back to `OPENAI_API_KEY` at call time".
     pub api_key: String,
     pub base_url: String,
+    pub organization: Option<String>,
+    pub project: Option<String>,
+    pub default_model: String,
+    pub embedding_model: String,
+    pub image_model: String,
+    pub timeout_ms: u64,
+    pub headers: BTreeMap<String, String>,
+    /// 多套 API：每项一个 `id`，调用时用 `api` 参数选。
+    pub apis: Vec<ApiEntry>,
+    /// 没有传 `api` 时用哪个入口；不设且只有一个入口时就用它。
+    pub default_api: Option<String>,
+}
+
+/// 一套 API 的设置。没写的字段回退到顶层默认值，所以只需要 id + base_url + api_key。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApiEntry {
+    pub id: String,
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub organization: Option<String>,
+    pub project: Option<String>,
+    pub default_model: Option<String>,
+    pub embedding_model: Option<String>,
+    pub image_model: Option<String>,
+    pub headers: Option<BTreeMap<String, String>>,
+}
+
+/// 一次调用真正生效的设置：入口字段覆盖顶层默认值之后的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provider {
+    /// 入口 id；`None` 表示用的是顶层那套（没有 `apis` 时的老配置）。
+    pub id: Option<String>,
+    pub base_url: String,
+    pub api_key: String,
     pub organization: Option<String>,
     pub project: Option<String>,
     pub default_model: String,
@@ -55,6 +94,8 @@ impl Default for Config {
             image_model: DEFAULT_IMAGE_MODEL.to_string(),
             timeout_ms: DEFAULT_TIMEOUT_MS,
             headers: BTreeMap::new(),
+            apis: Vec::new(),
+            default_api: None,
         }
     }
 }
@@ -101,13 +142,17 @@ impl Config {
             "missing"
         };
         format!(
-            "base_url={}; chat_model={}; embedding_model={}; image_model={}; key={}; timeout_ms={}",
+            "base_url={}; chat_model={}; embedding_model={}; image_model={}; key={}; timeout_ms={}; apis={}",
             self.base_url,
             self.default_model,
             self.embedding_model,
             self.image_model,
             key,
-            self.timeout_ms
+            self.timeout_ms,
+            match (&self.default_api, self.apis.len()) {
+                (Some(id), _) => format!("{}（default_api={id}）", self.apis.len()),
+                (None, count) => count.to_string(),
+            }
         )
     }
 }
@@ -141,6 +186,21 @@ pub fn parse(text: &str) -> Result<Config, String> {
         None | Some(Value::Null) => BTreeMap::new(),
         Some(value) => parse_headers(value, "headers")?,
     };
+    let apis = parse_apis(root.get("apis"))?;
+    let default_api = non_empty(optional_string(root, "default_api")?);
+    if let Some(id) = default_api.as_deref() {
+        if !apis.iter().any(|entry| entry.id == id) {
+            let known: Vec<&str> = apis.iter().map(|entry| entry.id.as_str()).collect();
+            return Err(format!(
+                "default_api {id:?} is not one of apis: {}",
+                if known.is_empty() {
+                    "(apis 是空的)".to_string()
+                } else {
+                    known.join(", ")
+                }
+            ));
+        }
+    }
 
     Ok(Config {
         api_key,
@@ -152,7 +212,183 @@ pub fn parse(text: &str) -> Result<Config, String> {
         image_model,
         timeout_ms,
         headers,
+        apis,
+        default_api,
     })
+}
+
+/// 解析并校验 `apis`：每项一个 id，id 不重复、形状合法；未知键点名。
+fn parse_apis(value: Option<&Value>) -> Result<Vec<ApiEntry>, String> {
+    let items = match value {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err("apis must be an array".to_string()),
+    };
+    let mut apis = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let path = format!("apis[{index}]");
+        let root = item
+            .as_object()
+            .ok_or_else(|| format!("{path} must be an object"))?;
+        for key in root.keys() {
+            if !ALLOWED_ENTRY_KEYS.contains(&key.as_str()) {
+                return Err(format!(
+                    "{path}: unknown key {key}; allowed keys: {}",
+                    ALLOWED_ENTRY_KEYS.join(", ")
+                ));
+            }
+        }
+        let id = root
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        if !valid_id(&id) {
+            return Err(format!(
+                "{path}.id must match [a-z0-9][a-z0-9_-]{{0,{}}}",
+                ID_MAX - 1
+            ));
+        }
+        if apis.iter().any(|entry: &ApiEntry| entry.id == id) {
+            return Err(format!("{path}.id {id:?} is duplicated"));
+        }
+        let headers = match root.get("headers") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(parse_headers(value, &format!("{path}.headers"))?),
+        };
+        apis.push(ApiEntry {
+            id,
+            base_url: non_empty(optional_string(root, "base_url")?),
+            api_key: non_empty(optional_string(root, "api_key")?),
+            organization: non_empty(optional_string(root, "organization")?),
+            project: non_empty(optional_string(root, "project")?),
+            default_model: non_empty(optional_string(root, "default_model")?),
+            embedding_model: non_empty(optional_string(root, "embedding_model")?),
+            image_model: non_empty(optional_string(root, "image_model")?),
+            headers,
+        });
+    }
+    Ok(apis)
+}
+
+const ALLOWED_ENTRY_KEYS: &[&str] = &[
+    "id",
+    "base_url",
+    "api_key",
+    "organization",
+    "project",
+    "default_model",
+    "embedding_model",
+    "image_model",
+    "headers",
+];
+
+fn valid_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > ID_MAX {
+        return false;
+    }
+    let mut chars = id.chars();
+    let first = chars.next().unwrap_or(' ');
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+impl Config {
+    /// 选出生效的设置：`api` 指到哪个入口就用哪个，没给就看 `default_api`，
+    /// 再不行就只有一套入口时用它，最后回退到顶层那套（老配置）。
+    pub fn provider(&self, api: Option<&str>) -> Result<Provider, String> {
+        let wanted = match api.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => Some(id),
+            None => match self.default_api.as_deref() {
+                Some(id) => Some(id),
+                None if self.apis.len() == 1 => Some(self.apis[0].id.as_str()),
+                None if self.apis.len() > 1 => {
+                    let ids: Vec<&str> = self.apis.iter().map(|entry| entry.id.as_str()).collect();
+                    return Err(format!(
+                        "有多套 API，调用时要指定 api：{}；或者在配置里设 default_api",
+                        ids.join(", ")
+                    ));
+                }
+                None => None,
+            },
+        };
+        let entry = match wanted {
+            None => None,
+            Some(id) => match self.apis.iter().find(|entry| entry.id == id) {
+                Some(entry) => Some(entry),
+                None => {
+                    let ids: Vec<&str> = self.apis.iter().map(|entry| entry.id.as_str()).collect();
+                    return Err(format!(
+                        "unknown api {id:?}; configured apis: {}",
+                        if ids.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            ids.join(", ")
+                        }
+                    ));
+                }
+            },
+        };
+        let pick =
+            |entry: &Option<&ApiEntry>, field: fn(&ApiEntry) -> &Option<String>, base: &str| {
+                entry
+                    .and_then(|entry| field(entry).clone())
+                    .unwrap_or_else(|| base.to_string())
+            };
+        let base_url = match entry.and_then(|entry| entry.base_url.clone()) {
+            Some(url) => normalize_base_url(&url)?,
+            None => self.base_url.clone(),
+        };
+        let api_key = entry
+            .and_then(|entry| entry.api_key.clone())
+            .unwrap_or_else(|| self.api_key.clone());
+        let organization = entry
+            .and_then(|entry| entry.organization.clone())
+            .or_else(|| self.organization.clone());
+        let project = entry
+            .and_then(|entry| entry.project.clone())
+            .or_else(|| self.project.clone());
+        let headers = match entry.and_then(|entry| entry.headers.clone()) {
+            Some(headers) if !headers.is_empty() => headers,
+            _ => self.headers.clone(),
+        };
+        Ok(Provider {
+            id: entry.map(|entry| entry.id.clone()),
+            base_url,
+            api_key,
+            organization,
+            project,
+            default_model: pick(&entry, |entry| &entry.default_model, &self.default_model),
+            embedding_model: pick(
+                &entry,
+                |entry| &entry.embedding_model,
+                &self.embedding_model,
+            ),
+            image_model: pick(&entry, |entry| &entry.image_model, &self.image_model),
+            timeout_ms: self.timeout_ms,
+            headers,
+        })
+    }
+}
+
+impl Provider {
+    /// 入口的 key 优先；空时回退 `OPENAI_API_KEY`。错误里不回显任何 key。
+    pub fn resolved_api_key(&self) -> Result<String, String> {
+        let from_config = self.api_key.trim();
+        if !from_config.is_empty() {
+            return Ok(from_config.to_string());
+        }
+        match env::var("OPENAI_API_KEY") {
+            Ok(value) if !value.trim().is_empty() => Ok(value.trim().to_string()),
+            _ => Err(
+                "no API key: set config.api_key (或 apis[].api_key) or the OPENAI_API_KEY environment variable"
+                    .to_string(),
+            ),
+        }
+    }
 }
 
 fn optional_string(root: &Map<String, Value>, key: &str) -> Result<Option<String>, String> {
@@ -193,8 +429,16 @@ fn base_url(value: Option<&Value>) -> Result<String, String> {
     } else {
         raw
     };
+    normalize_base_url(&raw)
+}
+
+/// 校验并规范化一个 base_url（不做环境变量回退）。
+fn normalize_base_url(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
     if !(raw.starts_with("http://") || raw.starts_with("https://")) {
-        return Err("base_url must start with http:// or https://".to_string());
+        return Err(format!(
+            "base_url must start with http:// or https://: {raw}"
+        ));
     }
     let trimmed = raw.trim_end_matches('/');
     if trimmed == "http://" || trimmed == "https://" {
@@ -322,6 +566,8 @@ mod tests {
         assert_eq!(config.embedding_model, DEFAULT_EMBEDDING_MODEL);
         assert_eq!(config.timeout_ms, DEFAULT_TIMEOUT_MS);
         assert!(config.api_key.is_empty());
+        assert!(config.apis.is_empty());
+        assert!(config.default_api.is_none());
     }
 
     #[test]
@@ -353,6 +599,118 @@ mod tests {
         assert!(error.contains("between 1"), "{error}");
         let error = parsed(json!({"timeout_ms": MAX_TIMEOUT_MS + 1})).expect_err("max");
         assert!(error.contains("between 1"), "{error}");
+    }
+
+    fn two_apis() -> Config {
+        parsed(json!({
+            "api_key": "sk-flat",
+            "base_url": "https://flat.example/v1",
+            "default_model": "flat-model",
+            "apis": [
+                {"id": "ds", "base_url": "https://a.example/v1", "api_key": "sk-a", "default_model": "a-model"},
+                {"id": "oai", "base_url": "https://b.example/v1/", "api_key": "sk-b", "image_model": "b-image"}
+            ]
+        }))
+        .expect("config")
+    }
+
+    #[test]
+    fn an_api_id_selects_that_entry() {
+        let config = two_apis();
+        let b = config.provider(Some("oai")).expect("b");
+        assert_eq!(b.id.as_deref(), Some("oai"));
+        assert_eq!(b.base_url, "https://b.example/v1", "trailing slash trimmed");
+        assert_eq!(b.api_key, "sk-b");
+        assert_eq!(b.image_model, "b-image");
+        assert_eq!(b.default_model, "flat-model", "falls back to the top level");
+
+        let a = config.provider(Some("ds")).expect("a");
+        assert_eq!(a.base_url, "https://a.example/v1");
+        assert_eq!(a.default_model, "a-model");
+    }
+
+    #[test]
+    fn an_unknown_api_id_names_the_configured_ones() {
+        let error = two_apis().provider(Some("nope")).expect_err("unknown");
+        assert!(error.contains("unknown api"), "{error}");
+        assert!(error.contains("ds, oai"), "{error}");
+    }
+
+    #[test]
+    fn several_entries_without_default_api_ask_for_one() {
+        let error = two_apis().provider(None).expect_err("ambiguous");
+        assert!(error.contains("default_api"), "{error}");
+        assert!(error.contains("ds, oai"), "{error}");
+    }
+
+    #[test]
+    fn default_api_is_used_when_the_call_omits_it() {
+        let config = parsed(json!({
+            "default_api": "ds",
+            "apis": [
+                {"id": "ds", "base_url": "https://a.example/v1"},
+                {"id": "oai", "base_url": "https://b.example/v1"}
+            ]
+        }))
+        .expect("config");
+        assert_eq!(
+            config.provider(None).expect("default").id.as_deref(),
+            Some("ds")
+        );
+    }
+
+    #[test]
+    fn a_single_entry_is_used_without_default_api() {
+        let config = parsed(json!({
+            "api_key": "sk-flat",
+            "apis": [{"id": "only", "base_url": "https://only.example/v1"}]
+        }))
+        .expect("config");
+        let provider = config.provider(None).expect("single");
+        assert_eq!(provider.id.as_deref(), Some("only"));
+        assert_eq!(
+            provider.api_key, "sk-flat",
+            "key falls back to the top level"
+        );
+    }
+
+    #[test]
+    fn no_entries_keeps_the_flat_config() {
+        let provider = parsed(json!({"api_key": "sk-flat"}))
+            .expect("config")
+            .provider(None)
+            .expect("flat");
+        assert!(provider.id.is_none());
+        assert_eq!(provider.base_url, DEFAULT_BASE_URL);
+    }
+
+    #[test]
+    fn api_ids_must_be_unique_and_well_formed() {
+        let duplicate = parsed(json!({"apis": [
+            {"id": "a", "base_url": "https://x/v1"},
+            {"id": "a", "base_url": "https://y/v1"}
+        ]}))
+        .expect_err("duplicate");
+        assert!(duplicate.contains("duplicated"), "{duplicate}");
+
+        let bad = parsed(json!({"apis": [{"id": "Bad Id", "base_url": "https://x/v1"}]}))
+            .expect_err("bad id");
+        assert!(bad.contains("must match"), "{bad}");
+
+        let typo =
+            parsed(json!({"apis": [{"id": "a", "base_urll": "https://x/v1"}]})).expect_err("typo");
+        assert!(typo.contains("unknown key base_urll"), "{typo}");
+    }
+
+    #[test]
+    fn default_api_must_point_at_an_entry() {
+        let error = parsed(json!({
+            "default_api": "missing",
+            "apis": [{"id": "a", "base_url": "https://x/v1"}]
+        }))
+        .expect_err("dangling");
+        assert!(error.contains("default_api"), "{error}");
+        assert!(error.contains("missing"), "{error}");
     }
 
     #[test]

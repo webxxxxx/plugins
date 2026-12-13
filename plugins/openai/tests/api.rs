@@ -276,6 +276,56 @@ fn responses_sends_the_body_to_the_responses_path() {
 }
 
 #[test]
+fn the_api_id_picks_that_entry_and_is_not_forwarded() {
+    let (base_url, server) = serve_once("200 OK", r#"{"id":"chatcmpl-1","choices":[]}"#);
+    let config = openai::config::parse(
+        &json!({
+            "api_key": "sk-flat",
+            "base_url": base_url,
+            "apis": [
+                {"id": "a", "api_key": "sk-a"},
+                {"id": "b", "api_key": "sk-b", "default_model": "b-model"}
+            ]
+        })
+        .to_string(),
+    )
+    .expect("config");
+    let api = Api::new(config).expect("api");
+    let _ = runtime()
+        .block_on(api.call(
+            "chat",
+            &json!({"api": "b", "messages": [{"role": "user", "content": "hi"}]}),
+        ))
+        .expect("chat");
+
+    let request = server.join().expect("server");
+    assert_eq!(
+        request.headers.get("authorization").map(String::as_str),
+        Some("Bearer sk-b")
+    );
+    let body: Value = serde_json::from_str(&request.body).expect("body json");
+    assert_eq!(body["model"], "b-model");
+    assert!(body.get("api").is_none(), "api is ours, not the provider's");
+}
+
+#[test]
+fn an_unknown_api_id_fails_before_the_request() {
+    let api = Api::new(Config {
+        api_key: "sk-test".to_string(),
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        ..Config::default()
+    })
+    .expect("api");
+    let error = runtime()
+        .block_on(api.call(
+            "chat",
+            &json!({"api": "nope", "messages": [{"role": "user", "content": "hi"}]}),
+        ))
+        .expect_err("unknown api");
+    assert!(error.contains("unknown api"), "{error}");
+}
+
+#[test]
 fn an_api_error_is_readable_and_mentions_the_provider_message() {
     let (base_url, server) = serve_once(
         "401 Unauthorized",
