@@ -8,8 +8,9 @@
 
 | 能力 | 说明 |
 |---|---|
-| `convert` | `path` 是文档路径；返回 `{markdown, needsOcr, bytes}`，PDF 混排时另带 `pages` 与 `textPages` |
+| `convert` | `path` 是文档路径（或 `input` 收 `$blob`）；返回 `{markdown, needsOcr, bytes}`，PDF 混排时另带 `pages` 与 `textPages`；给 `images_dir` 时导出嵌入图片 |
 | `assemble` | `parts` 是 `[{page, markdown}]`；按页码拼成整份文档，返回 `{markdown, pages, bytes}` |
+| `clear_data` | 清空插件数据目录（`<plugin>/data`），返回 `{removed, bytes, failed}` |
 
 ```sh
 plugin call anydoc convert --arguments '{"path":"D:\\inbox\\report.docx"}'
@@ -70,6 +71,22 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/runs \
 
 要装 ocr 插件：`plugin install ocr-<version>-<platform>.spk`。
 
+## 网页
+
+`payload/web/index.html` 是一个不依赖别处的页面，宿主反代到
+`/plugin-ui/anydoc/<token>/`（令牌用 `POST /api/v1/plugins/anydoc/ui-token` 取）：
+
+1. 选择或拖入文档 → 页面用 `POST /api/v1/blobs` 上传（流式落盘，不走 1 MiB 的
+   能力帧），拿到 `sha256:…`；
+2. 调 `convert` 时参数是 `{"input": {"$blob": "<id>"}}`，宿主把它物化成
+   `{path, size}`，插件读那份临时文件；
+3. 转换结果直接在页面里预览，`下载 .md` 由浏览器落盘；
+4. 勾了“同时导出图片”时 `images_dir` 是相对路径，落到 `<plugin>/data/images/<时间戳>/`；
+5. `清空数据目录` 调 `clear_data`，删 `<plugin>/data` 下的所有内容（目录本身和
+   插件配置都保留）。
+
+网页只做直接转换：扫描件 PDF 会提示用 `anydoc-to-markdown` flow（OCR 需要 ocr 插件）。
+
 ## 配置
 
 `config/config.json`：
@@ -85,6 +102,9 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/runs \
   该目录内。
 - `max_bytes` 是单个文档的大小上限（默认 64 MiB）。anydoc 会把整份文件读进内存，
   所以它也是内存闸门：超过就拒绝，不去试解析。
+
+`images_dir` 的解析顺序：绝对路径按 `read_root` 判边界；相对路径先按 `read_root`
+拼，没有 `read_root` 就落到插件数据目录 `<plugin>/data/`（网页用的就是这条）。
 
 `--check-config` 会校验上面的键（`plugin editconfig` 保存前宿主会跑一次）。
 

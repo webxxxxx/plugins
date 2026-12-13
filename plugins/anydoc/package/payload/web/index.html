@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>anydoc</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f3f6fb;
+    --surface: #ffffff;
+    --surface-2: #f7f9fd;
+    --line: #dbe3f0;
+    --ink: #101b30;
+    --muted: #5f6f88;
+    --brand: #1f56c4;
+    --brand-ink: #ffffff;
+    --ok: #11805c;
+    --bad: #c0322f;
+    --warn: #a35c00;
+    --shadow: 0 1px 2px rgba(16, 27, 48, .05), 0 10px 28px rgba(16, 27, 48, .07);
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #0d1420;
+      --surface: #151d2c;
+      --surface-2: #1a2436;
+      --line: #27344a;
+      --ink: #e7eef9;
+      --muted: #93a3bb;
+      --brand: #6ea0ff;
+      --brand-ink: #0b1322;
+      --ok: #4ed1a4;
+      --bad: #ff8b87;
+      --warn: #f0b45f;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body {
+    font: 14px/1.55 "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 20px;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: var(--shadow); padding: 16px 18px;
+  }
+  header.card { display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 9px; background: var(--brand); color: var(--brand-ink);
+    display: grid; place-items: center; font-weight: 800; font-size: 15px; flex: none;
+  }
+  h1 { font-size: 17px; margin: 0; font-weight: 700; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .spacer { flex: 1; }
+  .pill {
+    font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+    padding: 3px 10px; background: var(--surface-2);
+  }
+
+  .drop {
+    border: 1.5px dashed var(--line); border-radius: 11px; background: var(--surface-2);
+    padding: 26px 18px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.hot { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 6%, var(--surface-2)); }
+  .drop strong { display: block; font-size: 14.5px; margin-bottom: 4px; }
+  .drop span { color: var(--muted); font-size: 12.5px; }
+  .drop .name { margin-top: 10px; font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+  label.check { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+  input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--brand); }
+  .btn {
+    appearance: none; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    border-radius: 8px; padding: 7px 13px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.05); color: var(--brand-ink); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.danger:hover:not(:disabled) { border-color: var(--bad); color: var(--bad); }
+
+  .status { font-size: 12.5px; color: var(--muted); min-height: 18px; }
+  .status.ok { color: var(--ok); }
+  .status.bad { color: var(--bad); }
+  .status.warn { color: var(--warn); }
+
+  .result { display: none; }
+  .result.show { display: block; }
+  .result-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .result-head .meta { color: var(--muted); font-size: 12.5px; }
+  pre.md {
+    margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface-2); max-height: 420px; overflow: auto;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+  }
+  .note {
+    margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 12.5px;
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+    background: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  }
+  .data-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
+</style>
+
+<div class="wrap">
+  <header class="card">
+    <div class="logo">A</div>
+    <div>
+      <h1>anydoc</h1>
+      <div class="sub">本地文档转 Markdown · 文件不出这台机器</div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill" id="version">0.1.0</span>
+  </header>
+
+  <section class="card">
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="选择要转换的文件">
+      <strong>选择或拖入一个文档</strong>
+      <span>doc / docx / odt / rtf / epub / pdf / ppt / pptx / xls / xlsx / ods / odp / csv</span>
+      <div class="name" id="picked"></div>
+    </div>
+    <input type="file" id="file" hidden accept=".doc,.docx,.docm,.odt,.rtf,.epub,.pdf,.ppt,.pptx,.ppsx,.xls,.xlsx,.xlsb,.ods,.odp,.csv">
+
+    <div class="row">
+      <label class="check"><input type="checkbox" id="images"> 同时导出图片（存到插件数据目录）</label>
+      <div class="spacer"></div>
+      <div class="status" id="status"></div>
+    </div>
+
+    <div class="note" id="ocr-note" hidden></div>
+  </section>
+
+  <section class="card result" id="result">
+    <div class="result-head">
+      <strong>转换结果</strong>
+      <span class="meta" id="result-meta"></span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="download">下载 .md</button>
+      <button class="btn" id="copy">复制</button>
+    </div>
+    <pre class="md" id="markdown"></pre>
+  </section>
+
+  <section class="card">
+    <div class="data-line">
+      <strong>数据目录</strong>
+      <span class="sub">导出的图片、临时产物都在插件的 <code>data/</code> 下；配置不在其中，清空不会动配置。</span>
+      <div class="spacer"></div>
+      <button class="btn danger" id="clear">清空数据目录</button>
+    </div>
+    <p class="hint" id="data-status"></p>
+  </section>
+</div>
+
+<script type="module">
+  import { pluginUI } from './plugin-ui.mjs';
+
+  const ui = pluginUI();
+  const $ = (id) => document.getElementById(id);
+  const state = { file: null, markdown: '', name: '' };
+
+  function bytes(n) {
+    const value = Number(n) || 0;
+    if (value < 1024) return value + ' B';
+    if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB';
+    return (value / 1024 / 1024).toFixed(1) + ' MB';
+  }
+
+  function say(text, tone) {
+    const node = $('status');
+    node.textContent = text || '';
+    node.className = 'status' + (tone ? ' ' + tone : '');
+  }
+
+  function baseName(name) {
+    const index = name.lastIndexOf('.');
+    return index > 0 ? name.slice(0, index) : name;
+  }
+
+  function stamp() {
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, '0');
+    return (
+      now.getFullYear() +
+      pad(now.getMonth() + 1) +
+      pad(now.getDate()) +
+      '-' +
+      pad(now.getHours()) +
+      pad(now.getMinutes()) +
+      pad(now.getSeconds())
+    );
+  }
+
+  function reset() {
+    $('result').classList.remove('show');
+    $('ocr-note').hidden = true;
+    $('markdown').textContent = '';
+    state.markdown = '';
+  }
+
+  async function pick(file) {
+    if (!file) return;
+    reset();
+    state.file = file;
+    state.name = file.name;
+    $('picked').textContent = file.name + ' · ' + bytes(file.size);
+    await convert(file);
+  }
+
+  async function convert(file) {
+    const drop = $('drop');
+    drop.style.pointerEvents = 'none';
+    say('上传中…');
+    try {
+      const meta = await ui.uploadBlob(file);
+      const args = { input: { $blob: meta.id } };
+      if ($('images').checked) args.images_dir = 'images/' + stamp();
+      say('转换中…');
+      const text = await ui.invoke('convert', args, { timeoutMs: 300000 });
+      const result = JSON.parse(text);
+      show(result, file);
+    } catch (error) {
+      say('转换失败：' + (error && error.message ? error.message : error), 'bad');
+    } finally {
+      drop.style.pointerEvents = '';
+    }
+  }
+
+  function show(result, file) {
+    const images = Array.isArray(result.images) ? result.images : [];
+    if (result.needsOcr) {
+      const pages = Array.isArray(result.pages) ? result.pages.join('、') : '';
+      $('ocr-note').hidden = false;
+      $('ocr-note').textContent =
+        '这份 PDF 有扫描页（第 ' + pages + ' 页），anydoc 读不出文字层。' +
+        '可以用 anydoc-to-markdown flow 让 ocr 插件只识别扫描页再拼回整份；网页这里只做直接转换。';
+    } else {
+      $('ocr-note').hidden = true;
+    }
+    state.markdown = result.markdown || '';
+    $('markdown').textContent = state.markdown;
+    const meta = [];
+    meta.push(bytes(result.bytes || state.markdown.length));
+    if (images.length) meta.push(images.length + ' 张图片已导出');
+    if (result.needsOcr) meta.push('有扫描页');
+    $('result-meta').textContent = meta.join(' · ');
+    $('result').classList.toggle('show', Boolean(state.markdown));
+    $('download').disabled = !state.markdown;
+    $('copy').disabled = !state.markdown;
+    if (state.markdown) say('完成：' + baseName(file.name) + '.md', 'ok');
+    else if (result.needsOcr) say('没有文字层可转换', 'warn');
+  }
+
+  function download() {
+    if (!state.markdown) return;
+    const blob = new Blob([state.markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = baseName(state.name || 'document') + '.md';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function copy() {
+    if (!state.markdown) return;
+    try {
+      await navigator.clipboard.writeText(state.markdown);
+      say('已复制到剪贴板', 'ok');
+    } catch {
+      say('复制失败：浏览器不允许读写剪贴板', 'bad');
+    }
+  }
+
+  async function clearData() {
+    if (!confirm('清空插件数据目录？导出的图片和临时产物会删除，插件配置保留。')) return;
+    const button = $('clear');
+    button.disabled = true;
+    $('data-status').textContent = '清理中…';
+    try {
+      const text = await ui.invoke('clear_data');
+      const result = JSON.parse(text);
+      const failed = Array.isArray(result.failed) ? result.failed.length : 0;
+      $('data-status').textContent =
+        '已清空 ' + (result.removed || 0) + ' 项，释放 ' + bytes(result.bytes) +
+        (failed ? '；' + failed + ' 项删不掉' : '');
+    } catch (error) {
+      $('data-status').textContent = '清空失败：' + (error && error.message ? error.message : error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  const drop = $('drop');
+  const input = $('file');
+  drop.addEventListener('click', () => input.click());
+  drop.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      input.click();
+    }
+  });
+  input.addEventListener('change', () => {
+    const file = input.files && input.files[0];
+    input.value = '';
+    pick(file);
+  });
+  ['dragenter', 'dragover'].forEach((type) =>
+    drop.addEventListener(type, (event) => {
+      event.preventDefault();
+      drop.classList.add('hot');
+    })
+  );
+  ['dragleave', 'drop'].forEach((type) =>
+    drop.addEventListener(type, (event) => {
+      event.preventDefault();
+      drop.classList.remove('hot');
+    })
+  );
+  drop.addEventListener('drop', (event) => {
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    pick(file);
+  });
+  $('download').addEventListener('click', download);
+  $('copy').addEventListener('click', copy);
+  $('clear').addEventListener('click', clearData);
+
+  // 版本号只是展示：从能力回包里读不到，就试 /api/v1/call 之外的信息没有意义，
+  // 这里固定展示 packaging 版本即可（升级后页面一起换）。
+  $('version').textContent = '0.1.0';
+</script>
+</html>

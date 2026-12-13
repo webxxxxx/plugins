@@ -3,7 +3,7 @@
   "id": "anydoc",
   "name": "anydoc",
   "version": "0.1.0",
-  "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+  "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；带网页，可以上传文件转换后下载；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -44,6 +44,25 @@
             "type": "string",
             "minLength": 1,
             "description": "文档路径；配置了 read_root 时相对路径从该目录解析"
+          },
+          "images_dir": {
+            "type": "string",
+            "description": "给了就把嵌入图片写到这个目录，并把 Markdown 里对应的 alt 文本替换成 ![alt](images_dir/文件名)。只对走文档模型的格式有效（docx/pptx/odt/epub/rtf）；PDF 的插图不在文档模型里，导出不了"
+          },
+          "input": {
+            "type": "object",
+            "description": "$blob 物化后的对象 {path, size}：网页上传文件走这个参数，此时不用再给 path",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "path"
+            ]
           }
         },
         "required": [
@@ -94,6 +113,43 @@
                 "page",
                 "markdown"
               ]
+            }
+          },
+          "images": {
+            "type": "array",
+            "description": "导出的图片文件（给 images_dir 时）",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "mediaType": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "mediaType"
+              ]
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "description": "没能插进 Markdown 的图片：alt 为空、找不到 alt、或资产缺失",
+            "items": {
+              "type": "object",
+              "properties": {
+                "alt": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
             }
           }
         },
@@ -170,6 +226,50 @@
         ],
         "timeout": 120
       }
+    },
+    {
+      "name": "clear_data",
+      "desc": "清空插件数据目录（<plugin>/data）：导出的图片、临时产物都在这里。目录本身保留，删不掉的项按项返回",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "description": "删掉的顶层条目数"
+          },
+          "bytes": {
+            "type": "integer",
+            "description": "释放的字节数"
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "删不掉的条目"
+          }
+        },
+        "required": [
+          "removed",
+          "bytes"
+        ]
+      },
+      "hook": {
+        "path": "payload/bin/anydoc",
+        "args": [
+          "clear_data"
+        ],
+        "timeout": 60
+      }
     }
-  ]
+  ],
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  }
 }
