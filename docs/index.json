@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-13T10:37:53Z",
+  "generated_at": "2026-12-13T11:12:57Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -1743,6 +1743,96 @@
       "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store-ui/README.md",
       "license": "Apache-2.0",
       "icon": "icons/store-ui-89df9c5b.svg",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "turso",
+      "version": "0.1.2",
+      "platform": "aarch64-unknown-linux-gnu",
+      "device": null,
+      "file": "turso-0.1.2-aarch64-unknown-linux-gnu.spk",
+      "size": 110652416,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/turso-v0.1.2/turso-0.1.2-aarch64-unknown-linux-gnu.spk",
+      "released": "2026-12-13T11:12:55Z",
+      "id": "turso",
+      "name": "Turso",
+      "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息；Turso CLI 随包分发，数据保存在插件 data 目录",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/turso",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/turso/README.md",
+      "license": "MIT",
+      "icon": "icons/turso-c8fb06ea.svg",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "turso",
+      "version": "0.1.2",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "turso-0.1.2-x86_64-pc-windows-msvc.spk",
+      "size": 20188672,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/turso-v0.1.2/turso-0.1.2-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-13T11:12:55Z",
+      "id": "turso",
+      "name": "Turso",
+      "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息；Turso CLI 随包分发，数据保存在插件 data 目录",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/turso",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/turso/README.md",
+      "license": "MIT",
+      "icon": "icons/turso-c8fb06ea.svg",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "turso",
+      "version": "0.1.2",
+      "platform": "x86_64-unknown-linux-gnu",
+      "device": null,
+      "file": "turso-0.1.2-x86_64-unknown-linux-gnu.spk",
+      "size": 109009408,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/turso-v0.1.2/turso-0.1.2-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-13T11:12:55Z",
+      "id": "turso",
+      "name": "Turso",
+      "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息；Turso CLI 随包分发，数据保存在插件 data 目录",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/turso",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/turso/README.md",
+      "license": "MIT",
+      "icon": "icons/turso-c8fb06ea.svg",
       "kind": "plugin",
       "publisher": {
         "vendorId": "webxxxxx",

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "turso",
+  "generated_at": "2026-12-13T11:13:17Z",
+  "releases": [
+    {
+      "version": "0.1.2",
+      "released": "2026-12-13T11:12:55Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/photocraft-v0.1.6...turso-v0.1.2"
+    }
+  ]
+}

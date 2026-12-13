@@ -4,7 +4,7 @@
 >
 > 安装前先信任发布公钥：[docs/signing.pub](signing.pub)。
 
-最后更新：2026-12-13 · 共 66 个包
+最后更新：2026-12-13 · 共 69 个包
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
@@ -67,6 +67,9 @@
 | store-ui | 0.1.3 | x86_64-pc-windows-msvc | 0.4 MiB | [store-ui-0.1.3-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/store-ui-v0.1.3/store-ui-0.1.3-x86_64-pc-windows-msvc.spk) | 插件 |
 | store-ui | 0.1.3 | x86_64-unknown-linux-gnu | 0.6 MiB | [store-ui-0.1.3-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/store-ui-v0.1.3/store-ui-0.1.3-x86_64-unknown-linux-gnu.spk) | 插件 |
 | store-ui | 0.1.3 | x86_64-unknown-linux-musl | 0.6 MiB | [store-ui-0.1.3-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/store-ui-v0.1.3/store-ui-0.1.3-x86_64-unknown-linux-musl.spk) | 插件 |
+| turso | 0.1.2 | aarch64-unknown-linux-gnu | 105.5 MiB | [turso-0.1.2-aarch64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/turso-v0.1.2/turso-0.1.2-aarch64-unknown-linux-gnu.spk) | 插件 |
+| turso | 0.1.2 | x86_64-pc-windows-msvc | 19.3 MiB | [turso-0.1.2-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/turso-v0.1.2/turso-0.1.2-x86_64-pc-windows-msvc.spk) | 插件 |
+| turso | 0.1.2 | x86_64-unknown-linux-gnu | 104.0 MiB | [turso-0.1.2-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/turso-v0.1.2/turso-0.1.2-x86_64-unknown-linux-gnu.spk) | 插件 |
 | webbind | 1.0.11 | aarch64-unknown-linux-musl | 0.0 MiB | [webbind-1.0.11-aarch64-unknown-linux-musl-sr6110.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.16/webbind-1.0.11-aarch64-unknown-linux-musl-sr6110.spk) | 插件 |
 | wireguard | 1.2.19 | aarch64-unknown-linux-musl | 3.1 MiB | [wireguard-1.2.19-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-aarch64-unknown-linux-musl.spk) | 插件 |
 | wireguard | 1.2.19 | aarch64-unknown-linux-musl | 0.6 MiB | [wireguard-1.2.19-aarch64-unknown-linux-musl-sr6110.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.16/wireguard-1.2.19-aarch64-unknown-linux-musl-sr6110.spk) | 插件 |
