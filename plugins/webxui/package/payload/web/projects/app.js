@@ -99,7 +99,6 @@ function toast(text) {
 function setBusy(busy) {
   state.busy = busy;
   document.body.toggleAttribute("data-busy", busy);
-  renderActions();
 }
 
 function fail(error) {
@@ -254,15 +253,6 @@ function renderTree() {
 
 // ---------- 主窗口 ----------
 
-function renderActions() {
-  const file = selectedFile();
-  const page = selectedPage();
-  $("new-page").disabled = file === null || state.busy;
-  $("edit-item").disabled = file === null || state.busy;
-  $("delete-item").disabled = file === null || state.busy;
-  $("delete-item").textContent = page === null ? "删除项目" : "删除页面";
-}
-
 function renderCrumbs() {
   const file = selectedFile();
   const page = selectedPage();
@@ -289,7 +279,7 @@ function showOverview(file) {
   panel.innerHTML = `
     <h2>${escapeHtml(file.name)}</h2>
     <p>项目 <code>${escapeHtml(file.id)}</code>${
-      file.pages === 0 ? " · 还没有页面，点「新建页面」开始" : ""
+      file.pages === 0 ? " · 还没有页面，展开项目后点行尾的 + 新建" : ""
     }</p>
     <dl>
       <div><dt>页面</dt><dd>${file.pages}</dd></div>
@@ -307,7 +297,7 @@ function showBlank(page, seq) {
   $("stage-empty").hidden = false;
   $("stage-empty").innerHTML = `
     <strong>这一页还没有内容</strong>
-    <span>点右上角「编辑」，在画布里加组件，保存后这里就有预览。</span>`;
+    <span>展开左侧项目，点页面行尾的编辑图标或双击页面进画布。</span>`;
 }
 
 async function renderPreview(file, page, seq) {
@@ -346,7 +336,6 @@ async function renderPreview(file, page, seq) {
 async function renderStage() {
   const seq = (stageSeq += 1);
   renderCrumbs();
-  renderActions();
   const file = selectedFile();
   if (file === null) {
     showEmpty();
@@ -882,22 +871,6 @@ $("tree").addEventListener("keydown", (event) => {
 $("new-project").addEventListener("click", () => void newProject());
 $("open-project").addEventListener("click", openProjectFile);
 $("file-input").addEventListener("change", (event) => void importProject(event));
-$("new-page").addEventListener("click", () => {
-  if (state.selected !== null) void newPage(state.selected.fileId);
-});
-$("edit-item").addEventListener("click", () =>
-  openEditor(
-    state.selected?.fileId,
-    state.selected?.kind === "page" ? state.selected.page : undefined,
-  ),
-);
-$("delete-item").addEventListener("click", () => {
-  if (state.selected === null) return;
-  const file = selectedFile();
-  if (file === null) return;
-  if (state.selected.kind === "page") void deletePage(file.id, state.selected.page);
-  else void deleteProject(file);
-});
 // ---------- 启动 ----------
 
 async function boot() {

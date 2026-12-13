@@ -146,8 +146,6 @@ body {
   font-weight: 600;
 }
 
-.stage-actions { display: flex; gap: 6px; }
-
 .stage-body {
   position: relative;
   flex: 1 1 auto;
