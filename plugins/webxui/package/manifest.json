@@ -409,7 +409,7 @@
     },
     {
       "name": "save_version",
-      "desc": "为当前文件写一个不可变版本快照（不带 label 时自动 v<n>）",
+      "desc": "为当前文件写一个不可变版本快照（不带 label 时自动 v<n>）；带 page 时是页面级版本",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -419,6 +419,10 @@
           "label": {
             "type": "string",
             "maxLength": 120
+          },
+          "page": {
+            "type": "string",
+            "description": "页面文件名；历史按页面隔离"
           }
         },
         "required": [
@@ -429,11 +433,14 @@
     },
     {
       "name": "list_versions",
-      "desc": "列出版本历史（version/label/revision/createdAt/bytes，新到旧）",
+      "desc": "列出版本历史（version/label/revision/createdAt/bytes，新到旧）；带 page 时只列该页面",
       "inputSchema": {
         "type": "object",
         "properties": {
           "id": {
+            "type": "string"
+          },
+          "page": {
             "type": "string"
           }
         },
@@ -445,7 +452,7 @@
     },
     {
       "name": "restore_version",
-      "desc": "把某个版本恢复为工作文档；恢复前会先把当前文档存成一个 before-restore 版本",
+      "desc": "把某个版本恢复为工作文档；带 page 时只恢复该页面，恢复前会先把当前内容存成一个 before-restore 版本",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -455,6 +462,9 @@
           "version": {
             "type": "integer",
             "minimum": 1
+          },
+          "page": {
+            "type": "string"
           }
         },
         "required": [

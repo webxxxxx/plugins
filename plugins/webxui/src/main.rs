@@ -413,7 +413,8 @@ impl Webui {
             .and_then(Value::as_str)
             .ok_or_else(|| "save_version 需要 id".to_string())?;
         let label = arguments.get("label").and_then(Value::as_str);
-        files::save_version(&self.paths, id, label)
+        let page = arguments.get("page").and_then(Value::as_str);
+        files::save_version(&self.paths, id, label, page)
     }
 
     fn list_versions(&mut self, arguments: &Value) -> Result<Value, String> {
@@ -421,7 +422,8 @@ impl Webui {
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| "list_versions 需要 id".to_string())?;
-        Ok(json!({ "versions": files::list_versions(&self.paths, id)? }))
+        let page = arguments.get("page").and_then(Value::as_str);
+        Ok(json!({ "versions": files::list_versions(&self.paths, id, page)? }))
     }
 
     fn restore_version(&mut self, arguments: &Value) -> Result<Value, String> {
@@ -433,7 +435,8 @@ impl Webui {
             .get("version")
             .and_then(Value::as_u64)
             .ok_or_else(|| "restore_version 需要 version".to_string())?;
-        files::restore_version(&self.paths, id, version)
+        let page = arguments.get("page").and_then(Value::as_str);
+        files::restore_version(&self.paths, id, version, page)
     }
 
     fn delete_version(&mut self, arguments: &Value) -> Result<Value, String> {

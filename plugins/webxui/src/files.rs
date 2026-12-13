@@ -159,7 +159,7 @@ pub fn save_with_tokens(
     write_current(paths, id, &file)?;
     let mut result = summary(paths, &file);
     if let Some(label) = checkpoint {
-        let version = write_version(paths, id, label, &file, revision)?;
+        let version = write_version(paths, id, label, &file, revision, None)?;
         result["version"] = version;
     }
     Ok(result)
@@ -357,10 +357,15 @@ pub fn delete(paths: &Paths, id: &str) -> Result<(), String> {
 }
 
 /// Write an immutable checkpoint of the current document.
-pub fn save_version(paths: &Paths, id: &str, label: Option<&str>) -> Result<Value, String> {
+pub fn save_version(
+    paths: &Paths,
+    id: &str,
+    label: Option<&str>,
+    page: Option<&str>,
+) -> Result<Value, String> {
     let file = get(paths, id)?;
     let revision = file.get("revision").and_then(Value::as_u64).unwrap_or(0);
-    write_version(paths, id, label.unwrap_or(""), &file, revision)
+    write_version(paths, id, label.unwrap_or(""), &file, revision, page)
 }
 
 /// 把当前所有导入组件源码复制进版本目录；返回组件名列表。
@@ -414,6 +419,7 @@ fn write_version(
     label: &str,
     file: &Value,
     revision: u64,
+    page: Option<&str>,
 ) -> Result<Value, String> {
     let dir = versions_dir(paths, id);
     fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
@@ -423,11 +429,24 @@ fn write_version(
     } else {
         label.trim().to_string()
     };
+    let page_snapshot = page.and_then(|name| {
+        file.get("pages")
+            .and_then(Value::as_array)
+            .and_then(|pages| {
+                pages
+                    .iter()
+                    .find(|entry| entry.get("name").and_then(Value::as_str) == Some(name))
+            })
+            .cloned()
+    });
+    if page.is_some() && page_snapshot.is_none() {
+        return Err(format!("文件 {id} 没有页面 {}", page.unwrap_or("")));
+    }
     // 版本 = 文档 + 当时的导入组件源码。插件升级/组件改版后，回看这个版本
     // 仍然能拿到当时渲染所需的全部资源；只存 pages 会丢组件的旧实现。
     let resources_dir = dir.join(format!("{version}.resources"));
     let components = snapshot_components(paths, &resources_dir)?;
-    let record = json!({
+    let mut record = json!({
         "format": VERSION_FORMAT,
         "file": id,
         "version": version,
@@ -437,6 +456,12 @@ fn write_version(
         "pages": file.get("pages").cloned().unwrap_or_else(|| json!([])),
         "components": components,
     });
+    if let Some(page) = page {
+        record["page"] = json!(page);
+    }
+    if let Some(snapshot) = page_snapshot {
+        record["pageSnapshot"] = snapshot;
+    }
     let body = serde_json::to_vec_pretty(&record).map_err(|error| format!("serialize: {error}"))?;
     atomic_write(&dir.join(format!("{version}.json")), &body)?;
     Ok(json!({
@@ -463,7 +488,7 @@ pub fn version_resources(paths: &Paths, id: &str, version: u64) -> PathBuf {
     versions_dir(paths, id).join(format!("{version}.resources"))
 }
 
-pub fn list_versions(paths: &Paths, id: &str) -> Result<Vec<Value>, String> {
+pub fn list_versions(paths: &Paths, id: &str, page: Option<&str>) -> Result<Vec<Value>, String> {
     validate_id(id)?;
     let dir = versions_dir(paths, id);
     let entries = match fs::read_dir(&dir) {
@@ -483,11 +508,18 @@ pub fn list_versions(paths: &Paths, id: &str) -> Result<Vec<Value>, String> {
         if record.get("format").and_then(Value::as_str) != Some(VERSION_FORMAT) {
             continue;
         }
+        // 页面历史只列这个页面自己的版本；项目级旧版本没有 page 标记，不混进来。
+        if let Some(page) = page {
+            if record.get("page").and_then(Value::as_str) != Some(page) {
+                continue;
+            }
+        }
         versions.push(json!({
             "version": record.get("version").cloned().unwrap_or(Value::Null),
             "label": record.get("label").cloned().unwrap_or(Value::Null),
             "revision": record.get("revision").cloned().unwrap_or(Value::Null),
             "createdAt": record.get("createdAt").cloned().unwrap_or(Value::Null),
+            "page": record.get("page").cloned().unwrap_or(Value::Null),
             "bytes": fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0),
             "components": record
                 .get("components")
@@ -521,7 +553,12 @@ pub fn delete_version(paths: &Paths, id: &str, version: u64) -> Result<Value, St
 
 /// Restore a version as the new working document. The document being replaced
 /// is checkpointed first, so a restore is itself recoverable.
-pub fn restore_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
+pub fn restore_version(
+    paths: &Paths,
+    id: &str,
+    version: u64,
+    page: Option<&str>,
+) -> Result<Value, String> {
     validate_id(id)?;
     let path = versions_dir(paths, id).join(format!("{version}.json"));
     if !path.is_file() {
@@ -533,6 +570,9 @@ pub fn restore_version(paths: &Paths, id: &str, version: u64) -> Result<Value, S
             "{}: format 必须是 {VERSION_FORMAT}",
             path.display()
         ));
+    }
+    if let Some(page) = page {
+        return restore_page_version(paths, id, version, page, &record);
     }
     let pages = record
         .get("pages")
@@ -553,6 +593,7 @@ pub fn restore_version(paths: &Paths, id: &str, version: u64) -> Result<Value, S
             &format!("before-restore-{version}"),
             current,
             revision,
+            None,
         )?;
     }
     let name = current
@@ -574,6 +615,66 @@ pub fn restore_version(paths: &Paths, id: &str, version: u64) -> Result<Value, S
         "id": id,
         "revision": file["revision"],
         "restoredFrom": version,
+        "pages": file["pages"].as_array().map_or(0, Vec::len),
+    }))
+}
+
+fn restore_page_version(
+    paths: &Paths,
+    id: &str,
+    version: u64,
+    page: &str,
+    record: &Value,
+) -> Result<Value, String> {
+    if record.get("page").and_then(Value::as_str) != Some(page) {
+        return Err(format!("版本 {version} 不属于页面 {page}"));
+    }
+    let restored = record
+        .get("pageSnapshot")
+        .cloned()
+        .or_else(|| {
+            record
+                .get("pages")
+                .and_then(Value::as_array)
+                .and_then(|pages| {
+                    pages
+                        .iter()
+                        .find(|entry| entry.get("name").and_then(Value::as_str) == Some(page))
+                })
+                .cloned()
+        })
+        .ok_or_else(|| format!("版本 {version} 没有页面 {page} 的快照"))?;
+    let current = get(paths, id)?;
+    let mut pages = current
+        .get("pages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let index = pages
+        .iter()
+        .position(|entry| entry.get("name").and_then(Value::as_str) == Some(page))
+        .ok_or_else(|| format!("当前文件已经没有页面 {page}"))?;
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    // 页面级恢复也要可撤销：先把这个页面当前内容存成页面版本。
+    write_version(
+        paths,
+        id,
+        &format!("before-restore-page-{version}"),
+        &current,
+        revision,
+        Some(page),
+    )?;
+    pages[index] = restored;
+    let mut file = current.clone();
+    file["revision"] = json!(revision + 1);
+    file["updatedAt"] = json!(now_secs());
+    file["pages"] = Value::Array(pages);
+    write_current(paths, id, &file)?;
+    Ok(json!({
+        "id": id,
+        "revision": file["revision"],
+        "restoredFrom": version,
+        "page": page,
         "pages": file["pages"].as_array().map_or(0, Vec::len),
     }))
 }
@@ -1045,21 +1146,76 @@ mod tests {
             None,
         )
         .expect("save v2");
-        let versions = list_versions(&paths, "demo").expect("versions");
+        let versions = list_versions(&paths, "demo", None).expect("versions");
         assert_eq!(versions.len(), 2);
         assert_eq!(versions[0]["label"], "second");
         assert_eq!(list(&paths)[0]["versions"], 2);
 
-        let restored = restore_version(&paths, "demo", 1).expect("restore");
+        let restored = restore_version(&paths, "demo", 1, None).expect("restore");
         assert_eq!(restored["restoredFrom"], 1);
         let loaded = get(&paths, "demo").expect("get");
         let snapshot = &loaded["pages"][0]["snapshot"];
         assert_eq!(snapshot["dataModel"]["title"], "v1");
         // The replaced document was checkpointed before restore.
-        let versions = list_versions(&paths, "demo").expect("versions after");
+        let versions = list_versions(&paths, "demo", None).expect("versions after");
         assert!(versions
             .iter()
             .any(|version| version["label"] == "before-restore-1"));
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn page_versions_are_isolated_and_restore_only_that_page() {
+        let paths = paths();
+        save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "home v1"), page("about", "about v1")],
+            None,
+            None,
+        )
+        .expect("save base");
+        let home_version = save_version(&paths, "demo", Some("home 基线"), Some("home"))
+            .expect("home version")["version"]
+            .as_u64()
+            .expect("version");
+        let _about_version = save_version(&paths, "demo", Some("about 基线"), Some("about"))
+            .expect("about version");
+
+        let all = list_versions(&paths, "demo", None).expect("all");
+        assert_eq!(all.len(), 2);
+        let home = list_versions(&paths, "demo", Some("home")).expect("home list");
+        assert_eq!(home.len(), 1);
+        assert_eq!(home[0]["label"], "home 基线");
+
+        save(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "home v2"), page("about", "about v2")],
+            None,
+            None,
+        )
+        .expect("save changed");
+        restore_version(&paths, "demo", home_version, Some("home")).expect("restore home");
+        let loaded = get(&paths, "demo").expect("get");
+        let pages = loaded["pages"].as_array().expect("pages");
+        let home_page = pages
+            .iter()
+            .find(|entry| entry["name"] == "home")
+            .expect("home");
+        let about_page = pages
+            .iter()
+            .find(|entry| entry["name"] == "about")
+            .expect("about");
+        assert_eq!(home_page["snapshot"]["dataModel"]["title"], "home v1");
+        // 页面级恢复不能把别的页面一起回滚。
+        assert_eq!(about_page["snapshot"]["dataModel"]["title"], "about v2");
+        assert!(list_versions(&paths, "demo", Some("home"))
+            .expect("home after")
+            .iter()
+            .any(|version| version["label"] == "before-restore-page-1"));
         let _ = fs::remove_dir_all(&paths.data);
     }
 
@@ -1087,7 +1243,7 @@ mod tests {
 
         let deleted = delete_version(&paths, "demo", 1).expect("delete");
         assert_eq!(deleted["version"], 1);
-        let versions = list_versions(&paths, "demo").expect("versions");
+        let versions = list_versions(&paths, "demo", None).expect("versions");
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0]["version"], 2);
         // 工作文档没有被删除版本影响。
@@ -1230,7 +1386,7 @@ mod tests {
             fs::read_to_string(snapshot.join("Acme.svelte")).expect("snapshot"),
             "<div>acme</div>"
         );
-        let versions = list_versions(&paths, "demo").expect("list");
+        let versions = list_versions(&paths, "demo", None).expect("list");
         assert_eq!(versions[0]["components"], 1);
         let _ = fs::remove_dir_all(&paths.data);
     }
