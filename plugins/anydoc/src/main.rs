@@ -105,8 +105,8 @@ impl Anydoc {
             Ok(markdown) => markdown,
             Err(error) => return outcome(path, error),
         };
-        let images = collect_images(&document);
-        if images.is_empty() {
+        let anchors = collect_anchors(&document);
+        if anchors.iter().all(|anchor| anchor.images.is_empty()) {
             return ToolOutcome::text(converted(markdown).to_string());
         }
         if let Err(error) = std::fs::create_dir_all(images_dir) {
@@ -124,43 +124,41 @@ impl Anydoc {
             .unwrap_or("images");
 
         let mut exported = std::collections::HashMap::<AssetId, (String, String)>::new();
-        let mut linked: Vec<(String, String)> = Vec::new();
+        let mut grouped: Vec<(String, Vec<(String, String)>)> = Vec::new();
         let mut skipped: Vec<Value> = Vec::new();
-        for image in &images {
-            let Some(asset) = document.assets.get(image.asset.0) else {
-                skipped.push(json!({"alt": image.alt, "reason": "asset 不存在"}));
-                continue;
-            };
-            let (file, media_type) = match exported.get(&image.asset) {
-                Some(entry) => entry.clone(),
-                None => {
-                    let file = format!(
-                        "{}.{}",
-                        exported.len() + 1,
-                        extension_for(&asset.media_type)
-                    );
-                    if let Err(error) = std::fs::write(images_dir.join(&file), &asset.bytes) {
-                        return ToolOutcome::error(format!(
-                            "写入图片 {} 失败：{error}",
-                            images_dir.join(&file).display()
-                        ));
+        for anchor in &anchors {
+            let mut links = Vec::new();
+            for image in &anchor.images {
+                let Some(asset) = document.assets.get(image.asset.0) else {
+                    skipped.push(json!({"alt": image.alt, "reason": "asset 不存在"}));
+                    continue;
+                };
+                let (file, _media_type) = match exported.get(&image.asset) {
+                    Some(entry) => entry.clone(),
+                    None => {
+                        let file = format!(
+                            "{}.{}",
+                            exported.len() + 1,
+                            extension_for(&asset.media_type)
+                        );
+                        if let Err(error) = std::fs::write(images_dir.join(&file), &asset.bytes) {
+                            return ToolOutcome::error(format!(
+                                "写入图片 {} 失败：{error}",
+                                images_dir.join(&file).display()
+                            ));
+                        }
+                        let entry = (file, asset.media_type.clone());
+                        exported.insert(image.asset, entry.clone());
+                        entry
                     }
-                    let entry = (file, asset.media_type.clone());
-                    exported.insert(image.asset, entry.clone());
-                    entry
-                }
-            };
-            let _ = media_type;
-            if image.alt.trim().is_empty() {
-                skipped.push(json!({
-                    "file": file,
-                    "reason": "alt 为空：Markdown 里没有可替换的位置",
-                }));
-                continue;
+                };
+                links.push((image.alt.clone(), format!("{link_root}/{file}")));
             }
-            linked.push((image.alt.clone(), format!("{link_root}/{file}")));
+            // Anchors without images still matter: they move the cursor, so a
+            // later image-only block lands after the text that precedes it.
+            grouped.push((anchor.text.clone(), links));
         }
-        let (markdown, unlinked) = insert_links(&markdown, &linked);
+        let (markdown, unlinked) = insert_links(&markdown, &grouped);
         skipped.extend(unlinked);
         let files: Vec<Value> = exported
             .values()
@@ -400,42 +398,64 @@ fn outcome(path: &Path, error: anydoc::ConvertError) -> ToolOutcome {
     }
 }
 
-/// An embedded image in document order: the alt text as the renderer will see
-/// it, and the asset its bytes live in.
+/// One leaf block of the document: the plain text Markdown renders for it, and
+/// the embedded images that live inside it, in order.
+///
+/// The renderer only emits an image's alt text, so the surrounding block text
+/// is the anchor that tells us where in the Markdown the image sits.
+struct Anchor {
+    text: String,
+    images: Vec<ImageRef>,
+}
+
+/// An embedded image: the alt text as the renderer will see it, and the asset
+/// its bytes live in.
 struct ImageRef {
     alt: String,
     asset: AssetId,
 }
 
-fn collect_images(document: &Document) -> Vec<ImageRef> {
-    let mut images = Vec::new();
-    walk_blocks(&document.blocks, &mut images);
-    images
+fn collect_anchors(document: &Document) -> Vec<Anchor> {
+    let mut anchors = Vec::new();
+    walk_anchors(&document.blocks, &mut anchors);
+    anchors
 }
 
-fn walk_blocks(blocks: &[Block], images: &mut Vec<ImageRef>) {
+fn walk_anchors(blocks: &[Block], anchors: &mut Vec<Anchor>) {
     for block in blocks {
         match block {
-            Block::Heading { content, .. } => walk_inlines(content, images),
-            Block::Paragraph(inlines) => walk_inlines(inlines, images),
+            Block::Heading { content, .. } => push_anchor(content, anchors),
+            Block::Paragraph(inlines) => push_anchor(inlines, anchors),
             Block::List(list) => {
                 for item in &list.items {
-                    walk_blocks(&item.blocks, images);
+                    walk_anchors(&item.blocks, anchors);
                 }
             }
             Block::Table(table) => {
                 for row in &table.grid {
                     for slot in row {
                         if let CellSlot::Origin(cell) = slot {
-                            walk_blocks(&cell.blocks, images);
+                            walk_anchors(&cell.blocks, anchors);
                         }
                     }
                 }
             }
-            Block::BlockQuote(inner) => walk_blocks(inner, images),
+            Block::BlockQuote(inner) => walk_anchors(inner, anchors),
             _ => {}
         }
     }
+}
+
+fn push_anchor(inlines: &[Inline], anchors: &mut Vec<Anchor>) {
+    let text = anydoc::model::inlines_to_plain_text(inlines)
+        .trim()
+        .to_string();
+    let mut images = Vec::new();
+    walk_inlines(inlines, &mut images);
+    if text.is_empty() && images.is_empty() {
+        return;
+    }
+    anchors.push(Anchor { text, images });
 }
 
 fn walk_inlines(inlines: &[Inline], images: &mut Vec<ImageRef>) {
@@ -538,46 +558,92 @@ fn resolve_root(root: &Path, plugin_dir: Option<&Path>) -> Result<PathBuf, Strin
 /// (an image on its own line is the common case); otherwise the next
 /// occurrence in the text is used. Images whose alt cannot be located are
 /// reported, never silently dropped.
-fn insert_links(markdown: &str, links: &[(String, String)]) -> (String, Vec<Value>) {
-    let mut out = String::with_capacity(markdown.len() + links.len() * 32);
+fn insert_links(
+    markdown: &str,
+    anchors: &[(String, Vec<(String, String)>)],
+) -> (String, Vec<Value>) {
+    let mut out = String::with_capacity(markdown.len() + anchors.len() * 48);
     let mut cursor = 0usize;
     let mut skipped = Vec::new();
-    for (alt, link) in links {
-        let Some((start, end)) = find_anchor(markdown, cursor, alt) else {
-            skipped.push(json!({"alt": alt, "reason": "Markdown 里找不到这段 alt 文本"}));
+    for (text, images) in anchors {
+        // A block that is nothing but images has no text to anchor on: put its
+        // links where the block sits, i.e. right where the previous one ended.
+        if text.is_empty() {
+            if images.is_empty() {
+                continue;
+            }
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push_str("\n\n");
+            }
+            for (index, (alt, link)) in images.iter().enumerate() {
+                if index > 0 {
+                    out.push_str("\n\n");
+                }
+                out.push_str(&image_markdown(alt, link));
+            }
+            out.push_str("\n\n");
+            continue;
+        }
+        let Some((start, end)) = find_anchor(markdown, cursor, text) else {
+            for (alt, _link) in images {
+                skipped.push(json!({"alt": alt, "reason": "Markdown 里找不到这段文本"}));
+            }
             continue;
         };
-        out.push_str(&markdown[cursor..start]);
-        out.push_str(&format!("![{}]({})", escape_alt(alt), link));
+        if images.is_empty() {
+            // Walk past it so a later image block lands after this block.
+            push_chunk(&mut out, &markdown[cursor..end]);
+            cursor = end;
+            continue;
+        }
+        push_chunk(&mut out, &markdown[cursor..start]);
+        // An image-only paragraph renders as exactly its alt text, so the
+        // anchor *is* the image: replace it in place.
+        let only_image = images.len() == 1 && images[0].0.trim() == text;
+        if only_image {
+            out.push_str(&image_markdown(&images[0].0, &images[0].1));
+        } else {
+            out.push_str(&markdown[start..end]);
+            for (alt, link) in images {
+                out.push_str("\n\n");
+                out.push_str(&image_markdown(alt, link));
+            }
+        }
         cursor = end;
     }
-    out.push_str(&markdown[cursor..]);
+    push_chunk(&mut out, &markdown[cursor..]);
     (out, skipped)
 }
 
-/// Where the alt text sits: a whole line that is exactly the alt first, then a
-/// plain substring, then a match that tolerates the backslash escapes everydoc
-/// adds to special characters.
-fn find_anchor(markdown: &str, from: usize, alt: &str) -> Option<(usize, usize)> {
-    let alt = alt.trim();
-    if alt.is_empty() {
+/// Append a chunk of the original Markdown, dropping its leading newlines when
+/// the output already ends with a blank line. Both sides think they are adding
+/// the separator, and one of them has to give.
+fn push_chunk(out: &mut String, chunk: &str) {
+    if out.ends_with("\n\n") {
+        out.push_str(chunk.trim_start_matches('\n'));
+    } else {
+        out.push_str(chunk);
+    }
+}
+
+fn image_markdown(alt: &str, link: &str) -> String {
+    format!("![{}]({})", escape_alt(alt), link)
+}
+
+/// Where the block's text sits, searching forward from `from`. The anchor is
+/// the text the renderer emitted for that block, so a plain substring match is
+/// enough: an image-only paragraph is exactly its alt text, and replacing that
+/// substring replaces the whole line.
+fn find_anchor(markdown: &str, from: usize, text: &str) -> Option<(usize, usize)> {
+    let text = text.trim();
+    if text.is_empty() {
         return None;
     }
     let hay = &markdown[from..];
-    let mut offset = 0usize;
-    for line in hay.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if trimmed == alt || trimmed == escape_alt(alt) {
-            let lead = line.len() - line.trim_start().len();
-            let start = from + offset + lead;
-            return Some((start, start + trimmed.len()));
-        }
-        offset += line.len();
+    if let Some(index) = hay.find(text) {
+        return Some((from + index, from + index + text.len()));
     }
-    if let Some(index) = hay.find(alt) {
-        return Some((from + index, from + index + alt.len()));
-    }
-    loose_find(hay, alt).map(|(start, end)| (from + start, from + end))
+    loose_find(hay, text).map(|(start, end)| (from + start, from + end))
 }
 
 /// Find `needle` allowing one backslash before any matched character, which is
@@ -881,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn collect_images_walks_quotes_tables_and_links_in_order() {
+    fn collect_anchors_walks_quotes_tables_and_links_in_order() {
         use anydoc::model::{Cell, Table, TableKind};
         let quoted = Block::BlockQuote(vec![Block::Paragraph(vec![asset_image("引用里的图", 1)])]);
         let table = Block::Table(Table {
@@ -893,10 +959,7 @@ mod tests {
             header_rows: 0,
             kind: TableKind::Data,
         });
-        let nested = Block::Paragraph(vec![Inline::Link {
-            content: vec![asset_image("链接里的图", 3)],
-            target: anydoc::model::LinkTarget::External("https://example.com".into()),
-        }]);
+        let mixed = Block::Paragraph(vec![Inline::plain("看图："), asset_image("链接里的图", 3)]);
         let document = document_with(vec![
             Block::Heading {
                 level: 1,
@@ -905,22 +968,28 @@ mod tests {
             },
             quoted,
             table,
-            nested,
+            mixed,
         ]);
-        let images = collect_images(&document);
-        let alts: Vec<&str> = images.iter().map(|image| image.alt.as_str()).collect();
-        assert_eq!(alts, vec!["引用里的图", "表格里的图", "链接里的图"]);
-        assert_eq!(images[0].asset, AssetId(1));
-        assert_eq!(images[2].asset, AssetId(3));
+        let anchors = collect_anchors(&document);
+        let images: Vec<&str> = anchors
+            .iter()
+            .flat_map(|anchor| anchor.images.iter().map(|image| image.alt.as_str()))
+            .collect();
+        assert_eq!(images, vec!["引用里的图", "表格里的图", "链接里的图"]);
+        assert_eq!(anchors[0].text, "标题");
+        assert_eq!(anchors[3].text, "看图：链接里的图");
     }
 
     #[test]
-    fn insert_links_replaces_the_whole_line_that_is_the_alt() {
+    fn an_image_only_block_replaces_its_alt_line() {
         // anydoc 把独占一行的嵌入图片渲染成一行 alt 文本。
         let markdown = "# 图片测试\n\n下面是一张图片：\n\n扫描件示意图\n\n图片之后的段落。\n";
         let (out, skipped) = insert_links(
             markdown,
-            &[("扫描件示意图".to_string(), "images/1.png".to_string())],
+            &[(
+                "扫描件示意图".to_string(),
+                vec![("扫描件示意图".to_string(), "images/1.png".to_string())],
+            )],
         );
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(
@@ -930,31 +999,81 @@ mod tests {
     }
 
     #[test]
-    fn insert_links_falls_back_to_an_inline_occurrence() {
+    fn a_block_without_text_puts_the_link_after_the_previous_block() {
+        // 图片没有 alt：渲染器什么都不输出，块里也没有文字可锚。
+        let markdown = "# 标题\n\n第一段文字。\n\n图片后的段落。\n";
+        let (out, skipped) = insert_links(
+            markdown,
+            &[(
+                String::new(),
+                vec![(String::new(), "images/1.png".to_string())],
+            )],
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(
+            out,
+            "![](images/1.png)\n\n# 标题\n\n第一段文字。\n\n图片后的段落。\n"
+        );
+    }
+
+    #[test]
+    fn a_pure_image_block_lands_where_it_sits_in_the_document() {
+        let markdown = "# 标题\n\n第一段文字。\n\n图片后的段落。\n";
+        let (out, skipped) = insert_links(
+            markdown,
+            &[
+                ("标题".to_string(), Vec::new()),
+                ("第一段文字。".to_string(), Vec::new()),
+                (
+                    String::new(),
+                    vec![(String::new(), "images/1.png".to_string())],
+                ),
+                ("图片后的段落。".to_string(), Vec::new()),
+            ],
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(
+            out,
+            "# 标题\n\n第一段文字。\n\n![](images/1.png)\n\n图片后的段落。\n"
+        );
+    }
+
+    #[test]
+    fn a_text_block_appends_its_images_after_the_text() {
         let markdown = "前文 示意图 后文\n";
         let (out, skipped) = insert_links(
             markdown,
-            &[("示意图".to_string(), "images/2.png".to_string())],
+            &[(
+                "前文 示意图 后文".to_string(),
+                vec![("示意图".to_string(), "images/2.png".to_string())],
+            )],
         );
         assert!(skipped.is_empty(), "{skipped:?}");
-        assert_eq!(out, "前文 ![示意图](images/2.png) 后文\n");
+        assert_eq!(out, "前文 示意图 后文\n\n![示意图](images/2.png)\n");
     }
 
     #[test]
     fn insert_links_tolerates_the_renderer_backslash_escapes() {
-        let markdown = "看图 C:\\\\path\\\\a_b 结束\n";
+        // Renderer escaped the underscore in the visible text.
+        let markdown = "看图 a\\_b 结束\n";
         let (out, _skipped) = insert_links(
             markdown,
-            &[("C:\\path\\a_b".to_string(), "images/3.png".to_string())],
+            &[(
+                "a_b".to_string(),
+                vec![("a_b".to_string(), "images/3.png".to_string())],
+            )],
         );
         assert!(out.contains("](images/3.png)"), "{out}");
     }
 
     #[test]
-    fn an_alt_that_is_not_in_the_markdown_is_reported() {
+    fn a_block_that_is_not_in_the_markdown_is_reported() {
         let (_out, skipped) = insert_links(
             "没有这张图\n",
-            &[("缺失的图".to_string(), "images/4.png".to_string())],
+            &[(
+                "缺失的图".to_string(),
+                vec![("缺失的图".to_string(), "images/4.png".to_string())],
+            )],
         );
         assert_eq!(skipped.len(), 1, "{skipped:?}");
         assert_eq!(skipped[0]["alt"], json!("缺失的图"));

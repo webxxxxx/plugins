@@ -199,7 +199,11 @@
     $('result').classList.remove('show');
     $('ocr-note').hidden = true;
     $('markdown').textContent = '';
+    $('result-meta').textContent = '';
+    $('picked').textContent = '';
     state.markdown = '';
+    state.file = null;
+    state.name = '';
   }
 
   async function pick(file) {
@@ -246,6 +250,8 @@
     const meta = [];
     meta.push(bytes(result.bytes || state.markdown.length));
     if (images.length) meta.push(images.length + ' 张图片已导出');
+    const skipped = Array.isArray(result.skipped) ? result.skipped.length : 0;
+    if (skipped) meta.push(skipped + ' 张图片没插进正文');
     if (result.needsOcr) meta.push('有扫描页');
     $('result-meta').textContent = meta.join(' · ');
     $('result').classList.toggle('show', Boolean(state.markdown));
@@ -287,6 +293,9 @@
       const text = await ui.invoke('clear_data');
       const result = JSON.parse(text);
       const failed = Array.isArray(result.failed) ? result.failed.length : 0;
+      // 清数据目录也把页面上的转换结果收掉：图片没了，预览还留着会误导。
+      reset();
+      say('');
       $('data-status').textContent =
         '已清空 ' + (result.removed || 0) + ' 项，释放 ' + bytes(result.bytes) +
         (failed ? '；' + failed + ' 项删不掉' : '');

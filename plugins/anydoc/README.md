@@ -106,6 +106,11 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/runs \
 `images_dir` 的解析顺序：绝对路径按 `read_root` 判边界；相对路径先按 `read_root`
 拼，没有 `read_root` 就落到插件数据目录 `<plugin>/data/`（网页用的就是这条）。
 
+图片在 Markdown 里的位置：渲染器只把嵌入图片写成 alt 文本，所以按块定位——
+独占一段的图片（alt 即该段文字）原地替换成 `![alt](图片)`；段里有文字就插在这段
+文字之后；图片没有 alt、整段只有图片时，插在上一个块结束的位置（文档顺序不变）。
+一个块在 Markdown 里找不到时才进 `skipped`，不会静默丢图。
+
 `--check-config` 会校验上面的键（`plugin editconfig` 保存前宿主会跑一次）。
 
 ## 双模式
