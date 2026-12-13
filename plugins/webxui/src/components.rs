@@ -744,15 +744,15 @@ pub fn adapter_source(_name: &str, catalog: &Value) -> String {
         ""
     };
     let head = format!(
-        "<script>\n{slot_import}  import {{ adapterView }} from \"webxui/runtime\";\n  import Implementation from \"__IMPL__\";\n  const input = $props();\n  const view = $derived(adapterView(input));\n</script>\n\n"
+        "<script>\n{slot_import}  import {{ adapterView, applyChildTextStyle }} from \"webxui/runtime\";\n  import Implementation from \"__IMPL__\";\n  const input = $props();\n  const view = $derived(adapterView(input));\n</script>\n\n"
     );
     if snippets.is_empty() && children.is_empty() {
         return format!(
-            "{head}<div style={{view.rootStyle ?? \"display: contents\"}} {{...view.attributes}}><Implementation {{...view.props}} style={{undefined}} /></div>\n"
+            "{head}<div style={{view.rootStyle ?? \"display: contents\"}} use:applyChildTextStyle={{view.props.style}} {{...view.attributes}}><Implementation {{...view.props}} style={{undefined}} /></div>\n"
         );
     }
     format!(
-        "{head}<div style={{view.rootStyle ?? \"display: contents\"}} {{...view.attributes}}><Implementation {{...view.props}} style={{undefined}}>\n{children}{snippets}</Implementation></div>\n"
+        "{head}<div style={{view.rootStyle ?? \"display: contents\"}} use:applyChildTextStyle={{view.props.style}} {{...view.attributes}}><Implementation {{...view.props}} style={{undefined}}>\n{children}{snippets}</Implementation></div>\n"
     )
 }
 
@@ -826,6 +826,7 @@ mod tests {
         assert!(source.contains("__IMPL__"));
         assert!(source.contains("view.rootStyle"));
         assert!(source.contains("style={undefined}"));
+        assert!(source.contains("applyChildTextStyle"));
     }
 
     #[test]
