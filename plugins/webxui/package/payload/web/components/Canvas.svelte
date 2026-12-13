@@ -99,7 +99,7 @@
   // 静态场景绘制：DPR 缩放 + 重绘；没有 2D context 时跳过。
   $effect(() => {
     const canvas = canvasElement;
-    if (canvas === undefined) return;
+    if (canvas === undefined || canvas === null) return;
     const paint = () => {
       const ctx = canvas.getContext("2d");
       if (ctx === null) return;
@@ -185,7 +185,7 @@
   // 记录容器尺寸：fit / 缩略图都要用。
   $effect(() => {
     const element = frame;
-    if (element === undefined) return;
+    if (element === undefined || element === null) return;
     const measure = () => {
       frameSize = {
         width: Math.max(1, element.clientWidth),

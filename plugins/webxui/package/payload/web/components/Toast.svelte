@@ -147,10 +147,13 @@
     }
   });
 
-  onDestroy(() => {
-    for (const timer of timers.values()) clearTimeout(timer);
-    timers.clear();
-  });
+  // SSR 没有组件销毁阶段；直接调用 onDestroy 会在 svelte/server 里读到空 context。
+  if (typeof window !== "undefined") {
+    onDestroy(() => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    });
+  }
 
   const inlineStyle = $derived(styleDeclarationsOf(style));
   const visible = $derived(
