@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "turso",
   "name": "Turso",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息，自带网页查看器（切换数据库、查询结果直接进表格、就地改/增/删行）；Turso CLI 随包分发，数据保存在插件 data 目录",
   "category": "tools",
   "author": {
