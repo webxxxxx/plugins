@@ -85,7 +85,7 @@ impl Anydoc {
             self.data_dir.as_deref(),
         ) {
             Ok(None) => self.whole_document(&path),
-            Ok(Some(dir)) => self.convert_with_images(&path, &bytes, &dir, arguments),
+            Ok(Some(dir)) => self.convert_with_images(&path, &bytes, &dir),
             Err(error) => ToolOutcome::error(error),
         }
     }
@@ -94,13 +94,7 @@ impl Anydoc {
     /// `Document::assets`, but anydoc's Markdown renderer only prints their
     /// alt text. Export the bytes next to the Markdown and turn that alt text
     /// into a link, in document order.
-    fn convert_with_images(
-        &self,
-        path: &Path,
-        bytes: &[u8],
-        images_dir: &Path,
-        arguments: &Value,
-    ) -> ToolOutcome {
+    fn convert_with_images(&self, path: &Path, bytes: &[u8], images_dir: &Path) -> ToolOutcome {
         let document = match anydoc::to_document(bytes, None) {
             Ok(document) => document,
             // No document model (or it did not parse): let anydoc report the
@@ -121,13 +115,10 @@ impl Anydoc {
                 images_dir.display()
             ));
         }
-        // The link target as the caller wrote it: the Markdown usually lands
-        // wherever they point this directory at.
-        let link_root = arguments
-            .get("images_dir")
-            .and_then(Value::as_str)
-            .map(|value| value.trim().trim_end_matches(['\\', '/']))
-            .unwrap_or("images");
+        // Links are always `images/<file>` and never the on-disk directory:
+        // the Markdown stays portable, and the `bundle` zip stores exactly
+        // those paths, so an extracted md renders its images offline.
+        let link_root = "images";
 
         let mut exported = std::collections::HashMap::<AssetId, (String, String)>::new();
         let mut grouped: Vec<(String, Vec<(String, String)>)> = Vec::new();

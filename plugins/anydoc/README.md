@@ -83,7 +83,8 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/runs \
    `{path, size}`，插件读那份临时文件；
 3. 转换结果直接在页面里预览并下载：没有图片时下载 `<原名>.md`；勾了导出图片且
    确实有图时，先把 Markdown 传成 blob，再调 `bundle` 把 `名称.md` 与 `images/*`
-   打成一个 zip 下载（都是浏览器落盘，服务端不留文件）；
+   打成一个 zip 下载（都是浏览器落盘，服务端不留文件）。md 里的链接就是
+   `images/1.png`，解压后与 zip 内的 `images/` 对应，预览能显示图片；
 4. 勾了“同时导出图片”时 `images_dir` 是相对路径，落到 `<plugin>/data/images/<时间戳>/`；
 5. `清空数据目录` 调 `clear_data`，删 `<plugin>/data` 下的所有内容（目录本身和
    插件配置都保留）。
@@ -108,6 +109,10 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/runs \
 
 `images_dir` 的解析顺序：绝对路径按 `read_root` 判边界；相对路径先按 `read_root`
 拼，没有 `read_root` 就落到插件数据目录 `<plugin>/data/`（网页用的就是这条）。
+
+**Markdown 里的图片链接固定写成 `images/<文件名>`**，与磁盘上的目录名无关：
+`bundle` 打包时 zip 内同样是 `images/<文件名>`，解压后 md 与图片在同一层，
+Markdown 预览器能直接显示。
 
 图片在 Markdown 里的位置：渲染器只把嵌入图片写成 alt 文本，所以按块定位——
 独占一段的图片（alt 即该段文字）原地替换成 `![alt](图片)`；段里有文字就插在这段
