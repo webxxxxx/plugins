@@ -341,8 +341,28 @@ impl Engine {
         responsive: Option<&str>,
         tokens: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
+        let index = self.next.fetch_add(1, Ordering::Relaxed) % self.txs.len();
+        self.export_page_with_on(index, snapshot, name, route, title, responsive, tokens)
+    }
+
+    /// 固定派发到某个 worker。单页预览必须钉在一个 VM 上，否则每次导出轮询到
+    /// 另一个 VM，组件编译缓存（QuickJS 进程内）永远命不中，页页重编译。
+    pub fn export_page_with_on(
+        &self,
+        index: usize,
+        snapshot: &str,
+        name: &str,
+        route: &str,
+        title: Option<&str>,
+        responsive: Option<&str>,
+        tokens: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
         let (reply, rx) = mpsc::channel();
-        self.send(Job::Export {
+        let tx = self
+            .txs
+            .get(index % self.txs.len())
+            .ok_or_else(|| "导出 worker 不存在".to_string())?;
+        tx.send(Job::Export {
             snapshot: snapshot.to_string(),
             name: name.to_string(),
             route: route.to_string(),
@@ -350,7 +370,8 @@ impl Engine {
             responsive: responsive.map(str::to_string),
             tokens: tokens.map(str::to_string),
             reply,
-        })?;
+        })
+        .map_err(|_| "渲染线程已退出".to_string())?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
 

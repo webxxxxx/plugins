@@ -229,7 +229,7 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
             return not_found("invalid export");
         }
         let file = if tail.is_empty() { "index.html" } else { tail };
-        return serve_file(&ctx.paths.data.join("exports").join(id), file);
+        return serve_export_file(&ctx.paths.data.join("exports").join(id), file);
     }
     if path.starts_with("/p/") {
         // 页面嵌自己：iframe 里再加载同一个 /p/<name> 会无限套娃。用上一跳的
@@ -456,6 +456,16 @@ fn serve_file(root: &Path, relative: &str) -> Response {
     }
 }
 
+/// `/aot/<id>/` 是内容寻址快照：同一 id 的字节不会再变，整棵目录可永久缓存。
+/// 编辑后重新导出会换 id，所以缓存不会挡住新内容。
+fn serve_export_file(root: &Path, relative: &str) -> Response {
+    let mut response = serve_file(root, relative);
+    if response.status == 200 {
+        response.cache = "public, max-age=31536000, immutable";
+    }
+    response
+}
+
 /// 构建产物的文件名带 8 位内容哈希（`index-BoTsInuw.js`），可以永久缓存；
 /// 其余文件（`rt/*.js`、HTML、页面 JSON）必须每次回源，换了构建就换内容。
 fn cache_policy(relative: &str) -> &'static str {
@@ -507,7 +517,9 @@ fn gzip(body: &[u8]) -> std::io::Result<Vec<u8>> {
     use flate2::write::GzEncoder;
     use flate2::Compression;
     use std::io::Write;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    // AOT 产物是静态文件、且导出目录已按 id 永久缓存，值得用最高压缩比换
+    // 更小的首屏传输；一次压缩的 CPU 远小于网络/解析成本。
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
     encoder.write_all(body)?;
     encoder.finish()
 }
@@ -622,6 +634,26 @@ mod tests {
         // Runtime entries keep stable names across builds: never cache them.
         assert_eq!(cache_policy("svelte-a2ui.js"), "no-cache");
         assert_eq!(cache_policy("preview.html"), "no-cache");
+    }
+
+    #[test]
+    fn export_snapshots_are_cached_immutably() {
+        let root = std::env::temp_dir().join(format!(
+            "webxui-export-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&root).expect("create export dir");
+        std::fs::write(root.join("a.js"), "console.log(1)").expect("write asset");
+        let response = serve_export_file(&root, "a.js");
+        let missing = serve_export_file(&root, "missing.js");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(response.status, 200);
+        assert_eq!(response.cache, "public, max-age=31536000, immutable");
+        assert_eq!(missing.status, 404);
     }
 
     #[test]

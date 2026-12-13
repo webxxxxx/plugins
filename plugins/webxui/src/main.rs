@@ -539,11 +539,69 @@ impl Webui {
             },
             _ => self.paths.clone(),
         };
+        // 缓存键是稳定内容哈希：公开 id 故意混了时间/进程（防枚举），拿它做键
+        // 永远命不中。标题/路由也进键；组件源码与插件构建时间也进键，否则改了
+        // 组件或升级插件后同一份快照会命中旧产物。
+        let components_stamp =
+            components_fingerprint(&self.paths.web, &engine_paths.data);
+        let build_stamp = build_stamp();
+        let content_source: String = targets
+            .iter()
+            .map(|(name, route, title, snapshot, responsive)| {
+                format!(
+                    "{name}\u{0}{route}\u{0}{title}\u{0}{snapshot}\u{0}{}\u{0}{}\u{0}{components_stamp}\u{0}{build_stamp}",
+                    responsive.as_deref().unwrap_or(""),
+                    tokens.as_deref().unwrap_or("")
+                )
+            })
+            .collect();
+        let content_key = stable_key(&content_source);
+        let index_path = self
+            .paths
+            .data
+            .join("export-cache")
+            .join(format!("{content_key}.json"));
+        if let Ok(raw) = std::fs::read_to_string(&index_path) {
+            if let Ok(meta) = serde_json::from_str::<Value>(&raw) {
+                if let (Some(id), Some(files), Some(bytes)) = (
+                    meta.get("id").and_then(Value::as_str),
+                    meta.get("files").and_then(Value::as_u64),
+                    meta.get("bytes").and_then(Value::as_u64),
+                ) {
+                    let cached_dir = self.paths.data.join("exports").join(id);
+                    let cached_zip = self
+                        .paths
+                        .data
+                        .join("exports")
+                        .join(format!("{id}.zip"));
+                    if cached_dir.is_dir() && cached_zip.is_file() {
+                        return Ok(json!({
+                            "id": id,
+                            "url": format!("/export/{id}.zip"),
+                            "files": files,
+                            "bytes": bytes,
+                            "cached": true,
+                        }));
+                    }
+                }
+            }
+        }
+
+        let id = export_token(&content_source);
+        let dir = self.paths.data.join("exports").join(&id);
+        let zip_path = self.paths.data.join("exports").join(format!("{id}.zip"));
+
         if self.export_engine.is_none() || self.export_version != version {
-            self.export_engine = Some(
+            // 当前文件直接复用启动时预热好的 worker 池；只有冻结版本才另起
+            // 一个绑定版本资源目录的单 worker。这里若无条件 spawn，会把预热
+            // 好的池换掉，第一次 AOT 预览重新付一遍 QuickJS 冷启动。
+            let spawned = if version.is_none() {
+                Engine::spawn_pool(engine_paths, Engine::worker_count())
+            } else {
                 Engine::spawn(engine_paths)
-                    .map_err(|error| format!("导出 worker 启动失败: {error}"))?,
-            );
+            };
+            self.export_engine =
+                Some(spawned.map_err(|error| format!("导出 worker 启动失败: {error}"))?);
             self.export_version = version;
         }
         let engine = self
@@ -551,20 +609,6 @@ impl Webui {
             .as_ref()
             .ok_or_else(|| "导出 worker 不可用".to_string())?;
         let files = export_targets(engine, &targets, tokens.as_deref())?;
-
-        // 下载 URL 里的 id 必须不可枚举：混入快照、时间、进程 id 与栈/堆地址。
-        let token_source: String = targets
-            .iter()
-            .map(|(name, _, _, snapshot, responsive)| {
-                format!(
-                    "{name}|{snapshot}|{}|{}",
-                    responsive.as_deref().unwrap_or(""),
-                    tokens.as_deref().unwrap_or("")
-                )
-            })
-            .collect();
-        let id = export_token(&token_source);
-        let dir = self.paths.data.join("exports").join(&id);
         std::fs::create_dir_all(&dir).map_err(|error| format!("建导出目录失败: {error}"))?;
 
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
@@ -595,8 +639,20 @@ impl Webui {
         }
         let zip_bytes = crate::export_zip::build_zip(&entries)?;
         // 下载 URL 是 /export/<id>.zip，所以 ZIP 落在 exports/<id>.zip。
-        std::fs::write(self.paths.data.join("exports").join(format!("{id}.zip")), &zip_bytes)
+        std::fs::write(&zip_path, &zip_bytes)
             .map_err(|error| format!("写 ZIP 失败: {error}"))?;
+        // 缓存命中只认「索引 + zip + 目录」同时存在；半途失败不会留下假命中。
+        let index = serde_json::json!({
+            "id": id.clone(),
+            "files": entries.len(),
+            "bytes": zip_bytes.len(),
+        });
+        if let Some(parent) = index_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("建导出缓存目录失败: {error}"))?;
+        }
+        std::fs::write(&index_path, index.to_string())
+            .map_err(|error| format!("写导出缓存索引失败: {error}"))?;
 
         let _ = prune_exports(&self.paths.data.join("exports"), 20);
 
@@ -605,6 +661,7 @@ impl Webui {
             "url": format!("/export/{id}.zip"),
             "files": entries.len(),
             "bytes": zip_bytes.len(),
+            "cached": false,
         }))
     }
 
@@ -904,6 +961,18 @@ fn export_targets(
         for (_, page_files) in per_page {
             merge(page_files);
         }
+    } else if targets.len() == 1 {
+        // 单页预览钉在 worker 0：同一份组件缓存跨次导出复用，第二次起只编译岛。
+        let (name, route, title, snapshot, responsive) = &targets[0];
+        merge(engine.export_page_with_on(
+            0,
+            snapshot,
+            name,
+            route,
+            Some(title),
+            responsive.as_deref(),
+            tokens,
+        )?);
     } else {
         for (name, route, title, snapshot, responsive) in targets {
             merge(engine.export_page_with(
@@ -1280,6 +1349,61 @@ fn prune_exports(root: &std::path::Path, keep: usize) {
     }
 }
 
+/// 稳定的内容键（FNV-1a）。跨进程一致，只用于缓存查找，不暴露给 URL。
+fn stable_key(value: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    hash_bytes(&mut hash, value.as_bytes());
+    format!("{hash:016x}")
+}
+
+fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
+    for byte in bytes {
+        *hash ^= u64::from(*byte);
+        *hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+}
+
+/// 内置 + 导入组件的源码指纹；组件改了但快照没变时缓存必须失效。
+fn components_fingerprint(web: &std::path::Path, data: &std::path::Path) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    hash_tree(&web.join("components"), &mut hash);
+    hash_tree(&data.join("components"), &mut hash);
+    format!("{hash:016x}")
+}
+
+fn hash_tree(dir: &std::path::Path, hash: &mut u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            hash_tree(&path, hash);
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        hash_bytes(hash, path.to_string_lossy().as_bytes());
+        hash_bytes(hash, &bytes);
+    }
+}
+
+/// 插件二进制的时间戳；升级/重装后缓存全部失效，避免旧导出跨版本存活。
+fn build_stamp() -> u128 {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| std::fs::metadata(path).ok())
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|value| value.as_nanos())
+        .unwrap_or(0)
+}
+
 /// 导出包的下载 token：快照 + 时间 + 进程/堆信息，猜不到也枚举不了。
 fn export_token(snapshot: &str) -> String {
     use std::collections::hash_map::DefaultHasher;
@@ -1452,6 +1576,32 @@ mod tests {
         );
         assert_eq!(snapshot_argument(Some(&Value::String("  ".into()))), None);
         assert_eq!(snapshot_argument(None), None);
+    }
+
+    #[test]
+    fn stable_key_is_deterministic_and_sensitive() {
+        assert_eq!(stable_key("same"), stable_key("same"));
+        assert_ne!(stable_key("same"), stable_key("different"));
+    }
+
+    #[test]
+    fn component_fingerprint_changes_when_source_changes() {
+        let root = std::env::temp_dir().join(format!(
+            "webxui-fingerprint-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let components = root.join("components");
+        std::fs::create_dir_all(&components).expect("create components dir");
+        std::fs::write(components.join("A.svelte"), "one").expect("write source");
+        let first = components_fingerprint(&root, &root);
+        std::fs::write(components.join("A.svelte"), "two").expect("rewrite source");
+        let second = components_fingerprint(&root, &root);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_ne!(first, second, "组件源码变了，缓存键必须跟着变");
     }
 
     #[test]
