@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "photocraft",
-  "generated_at": "2026-12-13T10:06:10Z",
+  "generated_at": "2026-12-13T10:38:09Z",
   "releases": [
+    {
+      "version": "0.1.6",
+      "released": "2026-12-13T10:37:52Z",
+      "notes": "- fix(photocraft): 图标改成 120×120，进得了商店目录\n- feat(photocraft,flows): 动漫风提示词 + 行式脚本 + 失败回灌\n- feat(photocraft,flows): AI 写 PS 脚本，photocraft 执行；海报流改为多轮生成\n- feat(flows): 新增 poster-from-brief 工作流（openai → mcp → photocraft 出海报图）\n- fix(photocraft): 去掉跑不通的 aarch64 musl 平台"
+    },
     {
       "version": "0.1.4",
       "released": "2026-12-12T15:07:45Z",
