@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-13T20:18:07Z",
+  "generated_at": "2026-12-13T20:30:00Z",
   "releases": [
+    {
+      "version": "0.1.7",
+      "released": "2026-12-13T20:30:00Z",
+      "notes": "Grid/List 的 height 改为下限：窄屏网格塌成一列、列表换行时容器跟着变高，不再把内容溢出到后面的兄弟下面（表现为按钮跑到文字中间）。Row/Column 原有语义不变，Card 等固定高度组件不受影响。"
+    },
     {
       "version": "0.1.6",
       "released": "2026-12-13T20:18:07Z",

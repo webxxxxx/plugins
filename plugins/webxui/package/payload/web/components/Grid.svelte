@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { boxStyleOf, layoutStyleOf, type BoxProps, type LayoutAlign } from "./layout";
+  import { layoutStyleOf, type BoxProps, type LayoutAlign } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
   let {
@@ -62,9 +62,11 @@
         minHeight,
         maxWidth,
         maxHeight,
+        // 网格在窄屏会塌成一列，内容随行数变高；height 只能当下限，
+        // 否则固定高度会把多出来的行溢出到后面的兄弟下面。
+        heightAsMinimum: true,
       }),
       styleDeclarationsOf(style),
-      boxStyleOf({ width, height, minWidth, minHeight, maxWidth, maxHeight }),
     ),
   );
 </script>

@@ -87,7 +87,10 @@
   data-responsive={responsive}
   style={joinDeclarations(
     inlineStyle,
-    boxStyleOf({ width, height, minWidth, minHeight, maxWidth, maxHeight }),
+    // 横向列表会换行、纵向列表内容可能超出给定高度：height 只当下限。
+    boxStyleOf({ width, height, minWidth, minHeight, maxWidth, maxHeight }, {
+      heightAsMinimum: true,
+    }),
     flexItemStyleOf({ grow, shrink, basis, alignSelf, order, widthPercent, heightPercent }),
   )}
   onclick={handleClick}
