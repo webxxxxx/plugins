@@ -151,9 +151,23 @@ doc_new {width: 1920, height: 1080, background: "#ffffff"}
 所以模型写的脚本不合法时，报错是 `command_batch.script 不是合法 JSON：…`，而不是子进程的
 `steps must be an array`。
 
+更省事的写法是**一行一条命令**（模型更喜欢，也不容易把整段写坏）：
+
+```json
+{"script": "gradient.fill.create {\"from\":[0,0],\"to\":[1080,1350],\"stops\":[[0,\"#1b3a7a\"],[1,\"#ffe6b0\"]]}\ntype.create {\"box\":[80,900,900,200],\"text\":\"夏日\",\"size\":120,\"color\":\"#ffffff\",\"font\":\"Microsoft YaHei\"}"}
+```
+
+- 每行 `命令 id` + 可选的一行 JSON 参数；`#` / `//` 开头是注释，空行忽略。
+- 按行独立解析：写坏的行被跳过，并在结果里追加一条 `{"ok":false,"error":"第 N 行..."}`，
+  `failed` 计数一并加上——调用方（flow）可以拿这个去修下一轮。
+- 只修两种最常见的手滑：**末尾多余逗号**、以及 **```json 围栏**；其它语法错误照旧报错。
+
 这条是给「AI 直接写脚本」用的：模型只能返回字符串，flow 里没有 JSON.parse 算子，把解析放在
 桥里，flow 就能一步 `command_batch {script: <模型输出>}` 把图渲出来。参考实现见仓库根
 `flows/poster-from-brief.flow.json`。
+
+顺带记一笔引擎的坑：`gradient.fill.create` 的 `transparency` 数值其实是**不透明度**百分比
+（`0` 全透明、`100` 完全不透明），写反了整层会看不见。
 
 ## 构建与验收
 

@@ -246,6 +246,21 @@ fn a_script_string_becomes_the_steps_array() {
     let direct = text(app.call("command_batch", &json!({ "steps": [{"id": "file.new"}] })));
     assert!(direct.contains("file.new"), "{direct}");
 
+    // 行式脚本：一行一条命令，坏行只丢那一行，并作为失败项回给调用方
+    let lines = "# 皮肤\ngradient.fill.create {\"from\":[0,0],\"to\":[1,1]}\nshape.create {oops}\ntype.create {\"text\":\"hi\",}\n";
+    let mixed = text(app.call("command_batch", &json!({ "script": lines })));
+    assert!(mixed.contains("gradient.fill.create"), "{mixed}");
+    assert!(mixed.contains("type.create"), "{mixed}");
+    assert!(mixed.contains("第 3 行"), "{mixed}");
+    assert!(mixed.contains("\"failed\":1"), "{mixed}");
+
+    // 末尾多一个逗号：模型的高频手滑，插件顺手修掉
+    let trailing = text(app.call(
+        "command_batch",
+        &json!({ "script": "{\"steps\":[{\"id\":\"type.create\",},]}" }),
+    ));
+    assert!(trailing.contains("type.create"), "{trailing}");
+
     let broken = error(app.call("command_batch", &json!({ "script": "[{oops]" })));
     assert!(broken.contains("不是合法 JSON"), "{broken}");
 

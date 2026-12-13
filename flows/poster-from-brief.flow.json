@@ -1,10 +1,10 @@
 {
   "ir": "flow/2.0",
   "id": "poster-from-brief",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "meta": {
-    "title": "按描述生成海报（AI 写 PS 脚本，photocraft 执行）",
-    "desc": "openai 直接写一段 PhotoCraft 脚本（JSON 步骤：渐变/形状/文字/调色），交给 photocraft 执行并导出 PNG。支持给一张初始图让 AI 在图上改；轮次可配，每轮把脚本存进 turso 的 poster_rounds 表当会话历史。",
+    "title": "按描述生成动漫海报（AI 写 PS 脚本，photocraft 执行）",
+    "desc": "openai 直接写 PhotoCraft 脚本（一行一条命令，动漫/漫画风，命令不设限：提示词里附带完整的 961 条命令目录），交给 photocraft 执行并导出 PNG。支持初始图、轮次可配；每轮脚本和失败步骤都回灌给下一轮，脚本存进 turso 的 poster_rounds 表。",
     "tags": [
       "openai",
       "mcp",
@@ -93,12 +93,51 @@
         "on_error": "fail"
       },
       {
+        "id": "catalog",
+        "kind": "task",
+        "uses": "photocraft.command_list@0",
+        "in": {
+          "compact": true
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "catalog_text",
+        "kind": "value",
+        "out": {
+          "text": {
+            "$join": [
+              {
+                "$map": [
+                  {
+                    "$from": "/nodes/catalog/out"
+                  },
+                  {
+                    "$concat": [
+                      {
+                        "$from": "/item/id"
+                      },
+                      " — ",
+                      {
+                        "$from": "/item/label"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "\n"
+            ]
+          }
+        }
+      },
+      {
         "id": "rounds",
         "kind": "recursion",
         "mode": "iterate",
         "in": {
           "round": 1,
-          "script": ""
+          "script": "",
+          "fails": ""
         },
         "until": {
           "$ge": [
@@ -127,6 +166,9 @@
           },
           "script": {
             "$from": "/nodes/ask/out/choices/0/message/content"
+          },
+          "fails": {
+            "$from": "/nodes/audit/out/fails"
           }
         },
         "body": {
@@ -139,7 +181,7 @@
                 "messages": [
                   {
                     "role": "system",
-                    "content": "你是 Photoshop 脚本作者。目标：在 1080×1350 的竖版画布上做一张有设计感的海报。\n坐标原点在左上角，x 向右、y 向下。\n\n只输出一个 JSON 数组，不要解释、不要注释、不要代码围栏。每项 {\"id\":\"命令\",\"params\":{...}}。\n可用命令（参数键名必须一模一样）：\n\n1 渐变铺底 {\"id\":\"gradient.fill.create\",\"params\":{\"from\":[0,0],\"to\":[1080,900],\"style\":\"linear|radial\",\"stops\":[[0,\"#22d3ee\"],[0.5,\"#0b0f19\"],[1,\"#0b0f19\"]],\"transparency\":[[0,0],[0.5,100],[1,100]]}}\n   transparency 的数是\"透明百分比\"：0=完全不透明，100=全透明。\n2 形状 {\"id\":\"shape.create\",\"params\":{\"kind\":\"rect|roundedRect|ellipse|line|polygon|star\",\"rect\":[x,y,w,h],\"radii\":[0,0,0,0],\"fill\":\"#rrggbb\"|null|[r,g,b,a],\"stroke\":{\"width\":2,\"color\":\"#rrggbb\"}}}\n   fill 用 [r,g,b,a]（0..1 小数）做半透明；line 用 from/to 代替 rect。\n3 文字 {\"id\":\"type.create\",\"params\":{\"box\":[x,y,w,h],\"text\":\"…\",\"size\":72,\"color\":\"#f8fafc\",\"font\":\"Microsoft YaHei\"|\"Arial\",\"align\":\"left|center|right\"}}\n   box 内自动换行；中文用 Microsoft YaHei，英文用 Arial。\n4 调色（只有画布上已有照片时才用，最多一条） {\"id\":\"image.adjustments.brightnessContrast\",\"params\":{\"brightness\":-30,\"contrast\":15}}\n   {\"id\":\"image.adjustments.hueSaturation\",\"params\":{\"hue\":0,\"saturation\":-20,\"lightness\":0}}\n\n规则：\n- 6 到 14 步。有原图时：先调色（可选），再形状，最后文字；没有原图时：第 1 步必须是铺底渐变。\n- 顺序是硬规则：所有形状和调色都在前面，文字必须是脚本的最后几步；画完文字后不许再画任何形状或色块，否则文字会被盖住。\n- 不要用半透明色块盖在文字上；文字区域下方保持干净。\n- 四周留白 ≥ 80px；主标题 64–96，副标题 24–34，小标签 16–22，层级必须拉开。\n- 从描述里取 3–5 个颜色，整张图只用这几个色。\n- 形状不要画出画布（x+w ≤ 1080，y+h ≤ 1350），装饰色块可以出血。\n- 深色底不要压深色字。\n"
+                    "content": "你是漫画/动画海报的作者，用 PhotoCraft 的引擎命令作画。目标风格：动漫、漫画、赛璐璐上色。\n画布 1080×1350，坐标原点在左上角，x 向右、y 向下。\n\n【输出格式】这就是脚本：一行一条命令，按行顺序执行。\n命令id {\"参数\":...}\n- 每行一条命令；参数是紧凑的单行 JSON；没有参数就只写 id。\n- 不要 JSON 数组、不要外层大括号、不要解释、不要代码围栏。`#` 开头的行是注释（可以不用）。\n- 最多 16 行。写坏的一行只会丢那一步，不会毁掉整张图；但别故意写坏。\n\n【常用写法】照抄结构：\ngradient.fill.create {\"from\":[0,0],\"to\":[1080,900],\"style\":\"linear\",\"stops\":[[0,\"#0d1b3e\"],[0.55,\"#ff6f91\"],[1,\"#ffd166\"]]}\n  默认完全不透明。要淡出才加 \"transparency\":[[0,100],[1,0]]——这里的数是不透明度百分比：\n  0 = 全透明、100 = 完全不透明（名字反直觉，别写成 [[0,0],[1,0]]，那样整层看不见）。\nshape.create {\"kind\":\"rect|roundedRect|ellipse|triangle|polygon|star|path\",\"rect\":[x,y,w,h],\"fill\":\"#rrggbb\"或null或[r,g,b,a],\"stroke\":{\"width\":6,\"color\":\"#0b0b12\"}}\n  漫画感靠粗描边：stroke 4–10px 的深色线。要画线条/速度线就用很窄的 rect（例如 [x,y,3,300]），\n  不要用 kind:\"line\"（它要 from/to，容易写错）。\nshape.create {\"kind\":\"path\",\"path\":{\"subpaths\":[{\"closed\":true,\"knots\":[[x,y],[x,y],[x,y],[x,y],[x,y]]}]},\"fill\":\"#ffffff\"}\n  knots 用 [x,y] 点数组（4–8 个点）；要圆滑才用 {\"anchor\":[x,y],\"in\":[x,y],\"out\":[x,y],\"smooth\":true}，一条 path 最多 4 个这种对象。\ntype.create {\"box\":[x,y,w,h],\"text\":\"…\",\"size\":96,\"color\":\"#ffffff\",\"font\":\"Microsoft YaHei\"或\"Arial\",\"align\":\"left|center|right\"}\nimage.adjustments.hueSaturation {\"hue\":0,\"saturation\":25,\"lightness\":0}\nfilter.blur.gaussianBlur {\"radius\":60}\n  滤镜要求活动层是像素层：放在最前，或先 rasterize。\n\n【完整命令目录】在用户消息末尾，id — 名称，一共 961 条。目录里的命令都能用，参数按 Photoshop\n的习惯写；写错了不会中断整张图，失败的步骤会在下一轮告诉你。\n不要用 file.* / document.* / actions.* / jobs.*——那些会换掉文档或卡住流程。\n\n【规则】\n- 8 到 16 行。大块在先（天空、远景、主体剪影），细节在后（高光、网点、线），文字最后。\n- 【硬规则】最后 2–3 行必须是 type.create（主标题 + 副标题），一张海报不能没有文字。\n- 【硬规则】第 1 行固定是渐变铺底，from [0,0]、to [1080,1350]，至少 3 个色标值，铺满整张画布：\n  gradient.fill.create {\"from\":[0,0],\"to\":[1080,1350],\"style\":\"linear\",\"stops\":[[0,\"#1b3a7a\"],[0.5,\"#7fc4e8\"],[1,\"#ffe6b0\"]]}\n  铺满之后再画云、山、建筑、人物。\n- 优先画\"动漫风景/城市剪影\"，它比人物特写容易好看：渐变天空（2 层）→ 云 → 海/地面/街道 → 远景剪影 → 前���剪影 → 标题。\n  真需要人物时只做中景小剪影（占画面 1/4~1/3），不要画特写和五官。\n- 云的画法：3~5 个横长椭圆叠在一起，底部再压一块同宽矩形把下沿切平。\n- 空气感：铺一层天空渐变后，再叠一条从画布底部往上淡出的渐变（transparency 从 0 到 100），或叠一层 10~25% 的同色块。\n- 4 到 6 个颜色：天空渐变 + 主体暗部 + 1~2 个荧光强调色（青、洋红、柠檬黄）+ 白。\n- 动漫感靠：大面积渐变天空、纯色平涂、粗描边、一两个巨大的几何形（太阳/月/光圈）、速度线、网点。\n- 人物画剪影或背影，不要画五官和手指（这个尺寸下只会糊）；宁可少画几笔，把轮廓画准。\n- 网点/速度线最多 4~6 条，不要用几十个小圆点。\n- 标题字号 80–140，副标题 24–34，字号差要拉开；副标题放在标题下方至少 80px，不要压住标题。\n- 文字对比：浅色天空上不要用白字。要么用深色字（如 #1a2233），要么先在文字区放一块实色/半透明底块再写字。\n- 主标题 90–140，放在画面下三分之一或上方的深色区域；不要把标题压在云、太阳这类浅色形状上。\n- 形状不要越界（x+w ≤ 1080，y+h ≤ 1350）；装饰可以出血。\n- 文字不要贴边：文字框 y + h ≤ 1290，x + w ≤ 1000，否则会被裁掉。\n- 不确定参数的命令，宁可换成【常用写法】里的形式。\n"
                   },
                   {
                     "role": "user",
@@ -171,7 +213,7 @@
                               "$exists": "/input/base_image"
                             },
                             "\n\n原图已经打开并铺满 1080×1350（长边被裁掉一点，不会变形）。在照片上做设计：可以调色、加形状、加文字；不要重画整块背景，也不要把照片完全盖住。照片可能很亮或很暗：文字要压得住（必要时先在文字区加一层半透明深色或浅色）。",
-                            "\n\n画布是空白的 1080×1350（底色 #0b0f19），先铺底再画。"
+                            "\n\n画布是空白的 1080×1350（底色白），第一行先铺满整张画布的渐变或大色块。"
                           ]
                         },
                         {
@@ -192,17 +234,44 @@
                                 "\n\n修订要求：这是同一张海报的下一轮。上一轮脚本在下面。逐条自查：有没有越界、文字被形状压住、字号层级不清、颜色太杂、留白太小；改完输出完整脚本，必须和上一轮肉眼可见地不同：\n",
                                 {
                                   "$from": "/frame/input/script"
+                                },
+                                {
+                                  "$if": [
+                                    {
+                                      "$gt": [
+                                        {
+                                          "$len": {
+                                            "$from": "/frame/input/fails"
+                                          }
+                                        },
+                                        0
+                                      ]
+                                    },
+                                    {
+                                      "$concat": [
+                                        "\n\n上一轮失败的步骤（别再用同样的写法，或换成参数样例里的命令）：\n",
+                                        {
+                                          "$from": "/frame/input/fails"
+                                        }
+                                      ]
+                                    },
+                                    ""
+                                  ]
                                 }
                               ]
                             }
                           ]
+                        },
+                        "\n\n【完整命令目录】\n",
+                        {
+                          "$from": "/nodes/catalog_text/out/text"
                         }
                       ]
                     }
                   }
                 ],
                 "temperature": 0.75,
-                "max_tokens": 1600
+                "max_tokens": 2500
               },
               "on_error": "fail"
             },
@@ -240,7 +309,7 @@
                   "width": 1080,
                   "height": 1350,
                   "anchor": "center",
-                  "extensionColor": "#0b0f19"
+                  "extensionColor": "#ffffff"
                 }
               },
               "on_error": "fail"
@@ -252,7 +321,7 @@
               "in": {
                 "width": 1080,
                 "height": 1350,
-                "background": "#0b0f19",
+                "background": "#ffffff",
                 "name": "poster"
               },
               "on_error": "fail"
@@ -269,6 +338,39 @@
                 "stop_on_error": false
               },
               "on_error": "fail"
+            },
+            {
+              "id": "audit",
+              "kind": "value",
+              "out": {
+                "fails": {
+                  "$join": [
+                    {
+                      "$map": [
+                        {
+                          "$filter": [
+                            {
+                              "$from": "/nodes/paint/out/results"
+                            },
+                            {
+                              "$eq": [
+                                {
+                                  "$from": "/item/ok"
+                                },
+                                false
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "$from": "/item/error"
+                        }
+                      ]
+                    },
+                    "\n"
+                  ]
+                }
+              }
             },
             {
               "id": "export",
@@ -436,6 +538,10 @@
             },
             {
               "from": "paint",
+              "to": "audit"
+            },
+            {
+              "from": "audit",
               "to": "export"
             },
             {
@@ -525,6 +631,14 @@
     "edges": [
       {
         "from": "setup",
+        "to": "catalog"
+      },
+      {
+        "from": "catalog",
+        "to": "catalog_text"
+      },
+      {
+        "from": "catalog_text",
         "to": "rounds"
       },
       {

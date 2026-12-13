@@ -78,12 +78,33 @@ impl Photocraft {
             return project::render(&tool, &result, self.temp_dir.as_deref());
         }
 
+        if name == "command_batch" {
+            return self.command_batch(arguments);
+        }
+
         let retry = is_read_only(name);
         let (tool, args) = self.map_call(name, arguments)?;
         let result = self.with_session(retry, |session| {
             session.call_tool(&tool, &args, self.timeout()?)
         })?;
         project::render(&tool, &result, self.temp_dir.as_deref())
+    }
+
+    /// `command_batch` 接受三种输入：步骤数组、JSON 脚本文本、一行一条命令的脚本文本。
+    /// 行式脚本里写坏的行不会拖垮整段：它们变成结果里的失败项，下一轮告诉模型。
+    fn command_batch(&mut self, arguments: &Value) -> Result<ToolOutcome, Error> {
+        let args = object(arguments)?;
+        let checked = checked(args, &["steps", "script", "stop_on_error"], &[])?;
+        let (tool_args, line_errors) = script_arguments(checked)?;
+        let tool_args = Value::Object(tool_args);
+        let outcome = self.with_session(false, |session| {
+            session.call_tool("command_batch", &tool_args, self.timeout()?)
+        })?;
+        let outcome = project::render("command_batch", &outcome, self.temp_dir.as_deref())?;
+        if line_errors.is_empty() {
+            return Ok(outcome);
+        }
+        merge_step_errors(outcome, &line_errors)
     }
 
     fn timeout(&self) -> Result<Duration, Error> {
@@ -108,12 +129,6 @@ impl Photocraft {
             "command_run" => (
                 "command_run",
                 checked(args, &["id", "params", "wait"], &["id"])?,
-            ),
-            // `steps` 既可以是数组，也可以是脚本文本（JSON）；AI 生成的脚本是
-            // 一段字符串，直接交给这里，不用在 flow 里先解析。
-            "command_batch" => (
-                "command_batch",
-                script_arguments(checked(args, &["steps", "script", "stop_on_error"], &[])?)?,
             ),
             "doc_new" => (
                 "doc_new",
@@ -274,7 +289,9 @@ fn checked(
 ///
 /// 解析失败直接报错而不是把字符串透传给 PhotoCraft——子进程那边只会说
 /// `steps must be an array`，看不出是脚本本身写坏了。
-fn script_arguments(mut args: Map<String, Value>) -> Result<Map<String, Value>, Error> {
+fn script_arguments(
+    mut args: Map<String, Value>,
+) -> Result<(Map<String, Value>, Vec<String>), Error> {
     let steps = match (args.remove("steps"), args.remove("script")) {
         (Some(steps), None) | (None, Some(steps)) => steps,
         (None, None) => return Err(Error::Protocol("missing required argument steps".into())),
@@ -286,34 +303,188 @@ fn script_arguments(mut args: Map<String, Value>) -> Result<Map<String, Value>, 
             )))
         }
     };
-    let steps = match steps {
-        Value::String(text) => parse_steps(&text)?,
-        other => other,
+    let (steps, errors) = match steps {
+        Value::String(text) => parse_script(&text)?,
+        Value::Array(items) => (Value::Array(items), Vec::new()),
+        _ => {
+            return Err(Error::Protocol(
+                "command_batch.steps 必须是步骤数组、JSON 脚本文本或行式脚本文本".into(),
+            ))
+        }
     };
-    if !steps.is_array() {
-        return Err(Error::Protocol(
-            "command_batch.steps 必须是步骤数组或 JSON 数组文本".into(),
-        ));
-    }
     args.insert("steps".to_string(), steps);
-    Ok(args)
+    Ok((args, errors))
 }
 
-/// 脚本文本 → 步骤数组。接受裸数组，也接受 `{"steps"|"commands"|"actions": [...]}`
-/// 这几种常见包装；模型习惯把 JSON 包在 ```json 围栏里，一并剥掉。
-fn parse_steps(text: &str) -> Result<Value, Error> {
+/// 脚本文本 → (步骤数组, 行级错误)。
+///
+/// 两种文本都收：
+/// - 整段 JSON：`[{...}]` 或 `{"steps": [...]}`（含 ```json 围栏、末尾多余逗号）；
+/// - 一行一条命令：`type.create {"text":"hi"}`，`#` 开头是注释。
+///
+/// 行式脚本按行独立解析，写坏的行只丢那一行，错误随结果回给调用方——模型下一轮能看到。
+fn parse_script(text: &str) -> Result<(Value, Vec<String>), Error> {
     let body = strip_fence(text);
-    let value: Value = serde_json::from_str(body)
-        .map_err(|error| Error::Protocol(format!("command_batch.script 不是合法 JSON：{error}")))?;
-    let unwrapped = match &value {
+    let trimmed = body.trim_start();
+    if trimmed.starts_with('[') || trimmed.starts_with('{') {
+        return Ok((parse_json_steps(body)?, Vec::new()));
+    }
+    let (steps, errors) = parse_line_steps(body);
+    if steps.is_empty() && !errors.is_empty() {
+        return Err(Error::Protocol(format!(
+            "command_batch.script 没有一条能执行：{}",
+            errors.join("；")
+        )));
+    }
+    Ok((Value::Array(steps), errors))
+}
+
+/// 整段 JSON → 步骤数组。接受裸数组，也接受 `{"steps"|"commands"|"actions": [...]}`。
+fn parse_json_steps(body: &str) -> Result<Value, Error> {
+    let value: Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        // 模型最常见的手滑是对象/数组末尾多一个逗号；只修这一种，其余照旧报错。
+        Err(first) => match strip_trailing_commas(body) {
+            Some(repaired) => serde_json::from_str(&repaired).map_err(|_| {
+                Error::Protocol(format!("command_batch.script 不是合法 JSON：{first}"))
+            })?,
+            None => {
+                return Err(Error::Protocol(format!(
+                    "command_batch.script 不是合法 JSON：{first}"
+                )))
+            }
+        },
+    };
+    Ok(match &value {
         Value::Object(map) => ["steps", "commands", "actions"]
             .iter()
             .find_map(|key| map.get(*key))
             .cloned()
             .unwrap_or_else(|| value.clone()),
         _ => value.clone(),
+    })
+}
+
+/// 行式脚本：`<命令 id> {params JSON}`，params 可省略。返回 (步骤, 错误)。
+fn parse_line_steps(body: &str) -> (Vec<Value>, Vec<String>) {
+    let mut steps = Vec::new();
+    let mut errors = Vec::new();
+    for (index, raw) in body.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        let number = index + 1;
+        let (id, rest) = match line.split_once(char::is_whitespace) {
+            Some((id, rest)) => (id.trim(), rest.trim()),
+            None => (line, ""),
+        };
+        if id.is_empty() || id.contains(|c: char| c.is_whitespace()) {
+            errors.push(format!("第 {number} 行没有命令 id"));
+            continue;
+        }
+        let params = if rest.is_empty() {
+            json!({})
+        } else {
+            match parse_params(rest) {
+                Ok(params) => params,
+                Err(error) => {
+                    errors.push(format!("第 {number} 行（{id}）的 params {error}"));
+                    continue;
+                }
+            }
+        };
+        steps.push(json!({ "id": id, "params": params }));
+    }
+    (steps, errors)
+}
+
+/// 一行的 params：JSON 对象；只修「末尾多逗号」这一种手滑。
+fn parse_params(text: &str) -> Result<Value, String> {
+    let parse = |body: &str| {
+        serde_json::from_str::<Value>(body)
+            .ok()
+            .filter(Value::is_object)
     };
-    Ok(unwrapped)
+    if let Some(value) = parse(text) {
+        return Ok(value);
+    }
+    if let Some(repaired) = strip_trailing_commas(text) {
+        if let Some(value) = parse(&repaired) {
+            return Ok(value);
+        }
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(_) => Err("不是 JSON 对象".to_string()),
+        Err(error) => Err(format!("不是合法 JSON：{error}")),
+    }
+}
+
+/// 把行级解析错误并进 PhotoCraft 的结果：追加失败项、抬高 failed，再原样当文本交回。
+fn merge_step_errors(outcome: ToolOutcome, errors: &[String]) -> Result<ToolOutcome, Error> {
+    let ToolOutcome::Text(text) = outcome else {
+        return Ok(outcome);
+    };
+    let mut value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        // 子进程给的不是我们认识的形状：别动它，行级错误单独附在文本后面。
+        Err(_) => {
+            let suffix = errors.join("；");
+            return Ok(ToolOutcome::Text(format!(
+                "{text}\n脚本有 {} 行没执行：{suffix}",
+                errors.len()
+            )));
+        }
+    };
+    if let Some(results) = value.get_mut("results").and_then(Value::as_array_mut) {
+        for error in errors {
+            results.push(json!({ "ok": false, "error": error }));
+        }
+        let failed = value.get("failed").and_then(Value::as_u64).unwrap_or(0);
+        value["failed"] = json!(failed + errors.len() as u64);
+    }
+    Ok(ToolOutcome::Text(value.to_string()))
+}
+
+/// 去掉 `}` / `]` 前的多余逗号（字符串里的不动）。返回 `None` 表示文本没变。
+fn strip_trailing_commas(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut changed = false;
+    for (index, ch) in chars.iter().enumerate() {
+        if in_string {
+            out.push(*ch);
+            if escaped {
+                escaped = false;
+            } else if *ch == '\\' {
+                escaped = true;
+            } else if *ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_string = true;
+                out.push(*ch);
+            }
+            ',' => {
+                let next = chars[index + 1..]
+                    .iter()
+                    .find(|c| !c.is_whitespace())
+                    .copied();
+                if matches!(next, Some('}') | Some(']')) {
+                    changed = true;
+                } else {
+                    out.push(*ch);
+                }
+            }
+            _ => out.push(*ch),
+        }
+    }
+    changed.then_some(out)
 }
 
 fn strip_fence(text: &str) -> &str {

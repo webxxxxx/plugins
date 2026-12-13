@@ -102,6 +102,18 @@ fn tool_call(frame: &Value) -> Value {
                 "isError": false
             })
         }
+        "command_batch" => {
+            let steps = arguments.get("steps").cloned().unwrap_or_else(|| json!([]));
+            let count = steps.as_array().map_or(0, Vec::len);
+            json!({
+                "content": [{"type": "text", "text": serde_json::to_string(&json!({
+                    "completed": count,
+                    "failed": 0,
+                    "results": [{"ok": true, "steps": steps}]
+                })).expect("json")}],
+                "isError": false
+            })
+        }
         "command_run" => json!({
             "content": [{"type": "text", "text": serde_json::to_string(&json!({
                 "id": arguments.get("id").cloned().unwrap_or(Value::Null),
