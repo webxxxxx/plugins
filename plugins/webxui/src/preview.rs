@@ -338,9 +338,10 @@ fn aot(ctx: &Ctx, raw_name: &str) -> Response {
     };
     let title = page.get("title").and_then(serde_json::Value::as_str);
     let responsive = page.get("responsive").map(serde_json::Value::to_string);
+    let tokens = page.get("tokens").map(serde_json::Value::to_string);
     match ctx
         .engine
-        .render_with(&snapshot, title, responsive.as_deref())
+        .render_with(&snapshot, title, responsive.as_deref(), tokens.as_deref())
     {
         Ok(output) => {
             let body = output.html.into_bytes();

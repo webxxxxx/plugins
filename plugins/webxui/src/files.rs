@@ -106,6 +106,19 @@ pub fn save(
     checkpoint: Option<&str>,
     expected_revision: Option<u64>,
 ) -> Result<Value, String> {
+    save_with_tokens(paths, id, name, pages, None, checkpoint, expected_revision)
+}
+
+/// Token-aware save; `save` keeps the old signature for callers without variables.
+pub fn save_with_tokens(
+    paths: &Paths,
+    id: &str,
+    name: Option<&str>,
+    pages: &[Value],
+    tokens: Option<&Value>,
+    checkpoint: Option<&str>,
+    expected_revision: Option<u64>,
+) -> Result<Value, String> {
     validate_id(id)?;
     let existing = get(paths, id).ok();
     let actual = existing
@@ -119,6 +132,9 @@ pub fn save(
         }
     }
     let pages = validate_pages(pages)?;
+    if let Some(tokens) = tokens {
+        validate_tokens(tokens)?;
+    }
     let revision = actual + 1;
     let fallback = existing
         .as_ref()
@@ -126,7 +142,7 @@ pub fn save(
         .and_then(Value::as_str)
         .unwrap_or(id);
     let name = clean_name(name, fallback)?;
-    let file = json!({
+    let mut file = json!({
         "format": FILE_FORMAT,
         "id": id,
         "name": name,
@@ -134,6 +150,12 @@ pub fn save(
         "updatedAt": now_secs(),
         "pages": pages,
     });
+    if let Some(tokens) = tokens {
+        file["tokens"] = tokens.clone();
+    } else if let Some(tokens) = existing.as_ref().and_then(|file| file.get("tokens")) {
+        // 老的 save 调用没有 tokens 参数：保留文件里已有的变量，不能静默丢掉。
+        file["tokens"] = tokens.clone();
+    }
     write_current(paths, id, &file)?;
     let mut result = summary(paths, &file);
     if let Some(label) = checkpoint {
@@ -157,8 +179,8 @@ pub fn create(
         return Err(format!("文件 {id} 已存在"));
     }
     match page {
-        Some(page) => create_from_pages(paths, id, name, std::slice::from_ref(page)),
-        None => create_from_pages(paths, id, name, &[]),
+        Some(page) => create_from_pages(paths, id, name, std::slice::from_ref(page), None),
+        None => create_from_pages(paths, id, name, &[], None),
     }
 }
 
@@ -178,7 +200,13 @@ pub fn duplicate(paths: &Paths, from: &str, to: &str, name: Option<&str>) -> Res
         .ok_or_else(|| format!("文件 {from} 没有 pages"))?;
     let source_name = source.get("name").and_then(Value::as_str).unwrap_or(from);
     let fallback = format!("{source_name} 副本");
-    create_from_pages(paths, to, name.or(Some(fallback.as_str())), &pages)
+    create_from_pages(
+        paths,
+        to,
+        name.or(Some(fallback.as_str())),
+        &pages,
+        source.get("tokens"),
+    )
 }
 
 /// Import an exported document (`.wxui`, `webxui-file/1`). The id comes from
@@ -214,7 +242,7 @@ pub fn import_document(
         .filter(|id| validate_id(id).is_ok())
         .unwrap_or_else(|| slugify(name));
     let id = unique_id(paths, &base);
-    let result = create_from_pages(paths, &id, Some(name), pages)?;
+    let result = create_from_pages(paths, &id, Some(name), pages, document.get("tokens"))?;
     Ok(result)
 }
 
@@ -223,13 +251,17 @@ fn create_from_pages(
     id: &str,
     name: Option<&str>,
     pages: &[Value],
+    tokens: Option<&Value>,
 ) -> Result<Value, String> {
     if current_path(paths, id).is_file() {
         return Err(format!("文件 {id} 已存在"));
     }
     let pages = validate_pages(pages)?;
+    if let Some(tokens) = tokens {
+        validate_tokens(tokens)?;
+    }
     let name = clean_name(name, id)?;
-    let file = json!({
+    let mut file = json!({
         "format": FILE_FORMAT,
         "id": id,
         "name": name,
@@ -237,6 +269,9 @@ fn create_from_pages(
         "updatedAt": now_secs(),
         "pages": pages,
     });
+    if let Some(tokens) = tokens {
+        file["tokens"] = tokens.clone();
+    }
     write_current(paths, id, &file)?;
     Ok(summary(paths, &file))
 }
@@ -564,6 +599,15 @@ fn next_version(dir: &Path) -> Result<u64, String> {
     Ok(max + 1)
 }
 
+/** 文件级变量文档必须是对象；具体 schema（集合/模式/别名）由编辑器/AOT 校验。 */
+fn validate_tokens(tokens: &Value) -> Result<(), String> {
+    if tokens.is_object() {
+        Ok(())
+    } else {
+        Err("tokens 必须是对象".to_string())
+    }
+}
+
 fn validate_pages(pages: &[Value]) -> Result<Value, String> {
     // 空文件合法：项目可以先建出来，页面随后再加。
     let mut seen = HashSet::new();
@@ -779,6 +823,33 @@ mod tests {
             .expect("renamed page");
         assert_eq!(about["snapshot"]["surfaceId"], "about");
         assert_eq!(about["name"], "about");
+    }
+
+    #[test]
+    fn saves_and_preserves_tokens() {
+        let paths = paths();
+        let tokens = json!({
+            "version": 2,
+            "name": "brand",
+            "collections": [],
+            "themes": {}
+        });
+        save_with_tokens(
+            &paths,
+            "demo",
+            None,
+            &[page("home", "首页")],
+            Some(&tokens),
+            None,
+            None,
+        )
+        .expect("save tokens");
+        let loaded = get(&paths, "demo").expect("get");
+        assert_eq!(loaded["tokens"], tokens);
+
+        // 老调用（不带 tokens）不能把已有变量丢掉。
+        save(&paths, "demo", None, &[page("home", "首页")], None, None).expect("save again");
+        assert_eq!(get(&paths, "demo").expect("get")["tokens"], tokens);
     }
 
     #[test]

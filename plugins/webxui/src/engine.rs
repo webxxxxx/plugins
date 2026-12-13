@@ -46,7 +46,7 @@ const BASE_CSS: &str = include_str!("../assets/base.css");
 
 /// The same document prelude the builder's `renderDocumentShell` emits: reset,
 /// box-sizing, and the `#app` sizing contract the components assume.
-const PAGE_PRELUDE_CSS: &str = "html,body{height:100%}body{margin:0}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}wx-island{display:contents}";
+const PAGE_PRELUDE_CSS: &str = "html,body{height:100%}body{margin:0;background:var(--wx-color-bg);color:var(--wx-color-text)}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}wx-island{display:contents}";
 const SERVER_MODULE: &str = "svelte-server";
 const SERVER_SHIM_MODULE: &str = "svelte-server-shim";
 
@@ -151,6 +151,7 @@ enum Job {
         snapshot: String,
         title: Option<String>,
         responsive: Option<String>,
+        tokens: Option<String>,
         reply: Sender<Result<RenderOutput, String>>,
     },
     Status {
@@ -183,6 +184,7 @@ enum Job {
         route: String,
         title: Option<String>,
         responsive: Option<String>,
+        tokens: Option<String>,
         reply: Sender<Result<Vec<(String, String)>, String>>,
     },
 }
@@ -244,7 +246,7 @@ impl Engine {
     }
 
     pub fn render(&self, snapshot: &str, title: Option<&str>) -> Result<RenderOutput, String> {
-        self.render_with(snapshot, title, None)
+        self.render_with(snapshot, title, None, None)
     }
 
     /// 预览/导出带页面响应式 profile；不传时保持原有 AOT 产物。
@@ -253,12 +255,14 @@ impl Engine {
         snapshot: &str,
         title: Option<&str>,
         responsive: Option<&str>,
+        tokens: Option<&str>,
     ) -> Result<RenderOutput, String> {
         let (reply, rx) = mpsc::channel();
         self.send(Job::Render {
             snapshot: snapshot.to_string(),
             title: title.map(str::to_string),
             responsive: responsive.map(str::to_string),
+            tokens: tokens.map(str::to_string),
             reply,
         })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
@@ -324,7 +328,7 @@ impl Engine {
         route: &str,
         title: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
-        self.export_page_with(snapshot, name, route, title, None)
+        self.export_page_with(snapshot, name, route, title, None, None)
     }
 
     /// 导出带页面响应式 profile；sidecar CSS 由 AOT bundle 追加到页面 CSS。
@@ -335,6 +339,7 @@ impl Engine {
         route: &str,
         title: Option<&str>,
         responsive: Option<&str>,
+        tokens: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         let (reply, rx) = mpsc::channel();
         self.send(Job::Export {
@@ -343,6 +348,7 @@ impl Engine {
             route: route.to_string(),
             title: title.map(str::to_string),
             responsive: responsive.map(str::to_string),
+            tokens: tokens.map(str::to_string),
             reply,
         })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
@@ -396,10 +402,16 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                 snapshot,
                 title,
                 responsive,
+                tokens,
                 reply,
             } => {
                 let result = ensure_worker(&mut worker, &paths).and_then(|worker| {
-                    worker.render_with(&snapshot, title.as_deref(), responsive.as_deref())
+                    worker.render_with(
+                        &snapshot,
+                        title.as_deref(),
+                        responsive.as_deref(),
+                        tokens.as_deref(),
+                    )
                 });
                 match result {
                     Ok(output) => {
@@ -420,6 +432,7 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                 route,
                 title,
                 responsive,
+                tokens,
                 reply,
             } => {
                 let result = ensure_worker(&mut worker, &paths).and_then(|worker| {
@@ -429,6 +442,7 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                         &route,
                         title.as_deref(),
                         responsive.as_deref(),
+                        tokens.as_deref(),
                     )
                 });
                 match result {
@@ -783,6 +797,7 @@ impl Worker {
         snapshot: &str,
         title: Option<&str>,
         responsive: Option<&str>,
+        tokens: Option<&str>,
     ) -> Result<RenderOutput, String> {
         self.ensure_server()?;
         let Worker {
@@ -792,7 +807,7 @@ impl Worker {
             ..
         } = self;
         context.with(|ctx| {
-            render_in(&ctx, components, css_cache, snapshot, title, responsive)
+            render_in(&ctx, components, css_cache, snapshot, title, responsive, tokens)
         })
     }
 
@@ -803,6 +818,7 @@ impl Worker {
         route: &str,
         title: Option<&str>,
         responsive: Option<&str>,
+        tokens: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         self.ensure_export()?;
         self.ensure_server()?;
@@ -822,6 +838,7 @@ impl Worker {
                 route,
                 title,
                 responsive,
+                tokens,
             )
         })
     }
@@ -897,6 +914,13 @@ impl Worker {
     }
 }
 
+fn set_tokens(ctx: &Ctx<'_>, tokens: Option<&str>) -> Result<(), String> {
+  ctx.globals()
+    .set("__wx_tokens", tokens.unwrap_or("null").to_string())
+    .map_err(|error| format!("set tokens: {}", describe(ctx, error)))?;
+  Ok(())
+}
+
 fn set_responsive(ctx: &Ctx<'_>, responsive: Option<&str>) -> Result<(), String> {
   let (ids, profile) = match responsive {
     Some(json) => {
@@ -930,6 +954,7 @@ fn render_in(
     snapshot: &str,
     title: Option<&str>,
     responsive: Option<&str>,
+    tokens: Option<&str>,
 ) -> Result<RenderOutput, String> {
     let started = Instant::now();
     let modules: Object<'_> = ctx
@@ -941,6 +966,7 @@ fn render_in(
         .set("__wx_snapshot", snapshot)
         .map_err(|error| format!("set snapshot: {}", describe(ctx, error)))?;
     set_responsive(ctx, responsive)?;
+    set_tokens(ctx, tokens)?;
     let source: String = ctx
         .eval("WebxuiAot.compileSource(__wx_snapshot)")
         .map_err(|error| format!("compileSurface: {}", describe(ctx, error)))?;
@@ -1007,6 +1033,15 @@ fn render_in(
         "{PAGE_PRELUDE_CSS}\n{BASE_CSS}\n{}",
         page_css(ctx, &used, components, css_cache)?
     );
+    if tokens.is_some() {
+        let theme: String = ctx
+            .eval("WebxuiAot.themeCssFor(__wx_tokens)")
+            .map_err(|error| format!("生成变量 CSS: {}", describe(ctx, error)))?;
+        if !theme.is_empty() {
+            css.push('\n');
+            css.push_str(&theme);
+        }
+    }
     if responsive.is_some() {
         let sidecar: String = ctx
             .eval("WebxuiAot.responsiveCssFor(__wx_snapshot, __wx_responsive_profile)")
@@ -1050,6 +1085,7 @@ fn export_in(
     route: &str,
     title: Option<&str>,
     responsive: Option<&str>,
+    tokens: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     ctx.globals()
         .set("__wx_snapshot", snapshot)
@@ -1091,7 +1127,7 @@ fn export_in(
         .set("__wx_islands", hints.as_str())
         .map_err(|error| format!("set islands: {}", describe(ctx, error)))?;
 
-    let output = render_in(ctx, components, css_cache, snapshot, title, responsive)?;
+    let output = render_in(ctx, components, css_cache, snapshot, title, responsive, tokens)?;
 
     let meta = serde_json::json!({
         "name": name,
@@ -1680,6 +1716,54 @@ mod tests {
     }
 
     #[test]
+    fn exported_site_carries_project_theme_css() {
+        let engine = test_engine();
+        let contact = page("contact-form").expect("contact-form");
+        let tokens = serde_json::json!({
+            "$schema": "webxui/tokens-2",
+            "version": 2,
+            "name": "test-theme",
+            "breakpoints": {},
+            "defaultTheme": "light",
+            "collections": [{
+                "id": "color",
+                "token": "color",
+                "css": "color",
+                "modes": ["light", "dark"],
+                "default": "light",
+                "variables": {
+                    "bg": { "type": "color", "values": { "light": "#ffffff", "dark": "#000000" } }
+                }
+            }],
+            "themes": {
+                "light": { "color": "light", "colorScheme": "light" },
+                "dark": { "color": "dark", "colorScheme": "dark" }
+            }
+        })
+        .to_string();
+        let files: HashMap<String, String> = engine
+            .export_page_with(
+                contact.snapshot,
+                "theme-contact",
+                "/",
+                None,
+                None,
+                Some(tokens.as_str()),
+            )
+            .expect("theme export")
+            .into_iter()
+            .collect();
+        let css = files
+            .iter()
+            .find(|(path, _)| path.ends_with(".css") && path.contains("theme-contact"))
+            .map(|(_, content)| content)
+            .expect("page css");
+        assert!(css.contains("--wx-color-bg: #ffffff"), "light theme vars missing");
+        assert!(css.contains(r#"[data-theme="dark"]"#), "dark theme block missing");
+        assert!(css.contains("--wx-color-bg: #000000"), "dark theme value missing");
+    }
+
+    #[test]
     fn exported_site_carries_responsive_sidecar() {
         let engine = test_engine();
         let contact = page("contact-form").expect("contact-form");
@@ -1696,6 +1780,7 @@ mod tests {
                 "/",
                 None,
                 Some(responsive.as_str()),
+                None,
             )
             .expect("responsive export")
             .into_iter()

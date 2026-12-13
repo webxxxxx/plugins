@@ -214,9 +214,10 @@ impl Webui {
             }
         };
         let responsive = responsive_json(arguments.get("responsive"))?;
+        let tokens = tokens_json(arguments.get("tokens"))?;
         let output = self
             .engine
-            .render_with(&snapshot, title, responsive.as_deref())?;
+            .render_with(&snapshot, title, responsive.as_deref(), tokens.as_deref())?;
         // The host caps one protocol frame at 1 MiB; JSON-escaping the document
         // inflates it further, so refuse oversized pages instead of truncating
         // the frame and wedging the channel.
@@ -347,11 +348,13 @@ impl Webui {
         let checkpoint = arguments.get("checkpoint").and_then(Value::as_bool) == Some(true);
         let label = arguments.get("label").and_then(Value::as_str).unwrap_or("");
         let expected = arguments.get("expectedRevision").and_then(Value::as_u64);
-        files::save(
+        let tokens = arguments.get("tokens");
+        files::save_with_tokens(
             &self.paths,
             id,
             name,
             pages,
+            tokens,
             if checkpoint { Some(label) } else { None },
             expected,
         )
@@ -487,6 +490,7 @@ impl Webui {
     fn export_site(&mut self, arguments: &Value) -> Result<Value, String> {
         // 三种入参：file（整份文件的所有页）、snapshot（单页）、两者都没有就报错。
         let version = arguments.get("version").and_then(Value::as_u64);
+        let mut tokens = tokens_json(arguments.get("tokens"))?;
         let mut targets: Vec<(String, String, String, String, Option<String>)> = Vec::new();
         if let Some(file_id) = arguments.get("file").and_then(Value::as_str) {
             // 带 version 就导出那一刻的冻结内容，否则导出当前文件。
@@ -494,6 +498,7 @@ impl Webui {
                 Some(value) => crate::files::get_version(&self.paths, file_id, value)?,
                 None => crate::files::get(&self.paths, file_id)?,
             };
+            tokens = tokens.or_else(|| file.get("tokens").map(Value::to_string));
             let pages = file.get("pages").and_then(Value::as_array).cloned().unwrap_or_default();
             for (index, page) in pages.iter().enumerate() {
                 let name = page.get("name").and_then(Value::as_str).unwrap_or("page").to_string();
@@ -545,13 +550,17 @@ impl Webui {
             .export_engine
             .as_ref()
             .ok_or_else(|| "导出 worker 不可用".to_string())?;
-        let files = export_targets(engine, &targets)?;
+        let files = export_targets(engine, &targets, tokens.as_deref())?;
 
         // 下载 URL 里的 id 必须不可枚举：混入快照、时间、进程 id 与栈/堆地址。
         let token_source: String = targets
             .iter()
             .map(|(name, _, _, snapshot, responsive)| {
-                format!("{name}|{snapshot}|{}", responsive.as_deref().unwrap_or(""))
+                format!(
+                    "{name}|{snapshot}|{}|{}",
+                    responsive.as_deref().unwrap_or(""),
+                    tokens.as_deref().unwrap_or("")
+                )
             })
             .collect();
         let id = export_token(&token_source);
@@ -600,10 +609,15 @@ impl Webui {
     }
 
     fn export_page(&mut self, arguments: &Value) -> Result<Value, String> {
-        let (snapshot, title, responsive) = self.resolve_export(arguments)?;
+        let (snapshot, title, responsive, tokens) = self.resolve_export(arguments)?;
         let output = self
             .engine
-            .render_with(&snapshot, title.as_deref(), responsive.as_deref())?;
+            .render_with(
+                &snapshot,
+                title.as_deref(),
+                responsive.as_deref(),
+                tokens.as_deref(),
+            )?;
         if output.html.len() > MAX_RESULT_BYTES {
             return Err(format!(
                 "导出 HTML {} B 超过 {} B 上限",
@@ -625,7 +639,7 @@ impl Webui {
     fn resolve_export(
         &mut self,
         arguments: &Value,
-    ) -> Result<(String, Option<String>, Option<String>), String> {
+    ) -> Result<(String, Option<String>, Option<String>, Option<String>), String> {
         if let Some(snapshot) = arguments.get("snapshot") {
             let text = match snapshot {
                 Value::String(text) => text.clone(),
@@ -639,6 +653,7 @@ impl Webui {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 responsive_json(arguments.get("responsive"))?,
+                tokens_json(arguments.get("tokens"))?,
             ));
         }
         let name = arguments
@@ -663,6 +678,7 @@ impl Webui {
             snapshot.to_string(),
             title,
             page.get("responsive").map(Value::to_string),
+            page.get("tokens").map(Value::to_string),
         ))
     }
 }
@@ -831,10 +847,21 @@ fn responsive_json(value: Option<&Value>) -> Result<Option<String>, String> {
     }
 }
 
+/// RPC 的 tokens 参数：对象或 JSON 字符串；空值表示用全局默认主题。
+fn tokens_json(value: Option<&Value>) -> Result<Option<String>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.clone())),
+        Some(value @ Value::Object(_)) => Ok(Some(value.to_string())),
+        Some(_) => Err("tokens 必须是对象或 JSON 字符串".to_string()),
+    }
+}
+
 /// 把一组页面导出成 (路径, 内容)；顺序与 targets 一致。
 fn export_targets(
     engine: &Engine,
     targets: &[(String, String, String, String, Option<String>)],
+    tokens: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     let mut files: Vec<(String, String)> = Vec::new();
     let mut merge = |page_files: Vec<(String, String)>| {
@@ -862,6 +889,7 @@ fn export_targets(
                             route,
                             Some(title),
                             responsive.as_deref(),
+                            tokens,
                         )
                     }),
                 ));
@@ -884,6 +912,7 @@ fn export_targets(
                 route,
                 Some(title),
                 responsive.as_deref(),
+                tokens,
             )?);
         }
     }

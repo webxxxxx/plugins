@@ -4,7 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>WebxUI 预览</title>
-    <script type="module" crossorigin src="/assets/preview-BJILNOQQ.js"></script>
+    <script>
+      (() => {
+        const mode = new URLSearchParams(location.search).get("mode");
+        if (mode !== null && mode !== "") document.documentElement.dataset.theme = mode;
+      })();
+    </script>
+    <style>body{background:var(--wx-color-bg,#fff);color:var(--wx-color-text,#111827)}</style>
+    <script type="module" crossorigin src="/assets/preview-JEeZfIdg.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/runtime-C36L-Phe.js">
     <link rel="modulepreload" crossorigin href="/assets/index-client-s8bqDixi.js">
     <link rel="modulepreload" crossorigin href="/assets/init-operations-nBE_rx02.js">
@@ -12,10 +19,10 @@
     <link rel="modulepreload" crossorigin href="/assets/context-B9NqUBk_.js">
     <link rel="modulepreload" crossorigin href="/assets/component-events-C9GHMN6j.js">
     <link rel="modulepreload" crossorigin href="/assets/http-BiqEXMcu.js">
-    <link rel="modulepreload" crossorigin href="/assets/builtin-actions-C2K1fXBH.js">
+    <link rel="modulepreload" crossorigin href="/assets/builtin-actions-B6f8u2RJ.js">
     <link rel="stylesheet" crossorigin href="/assets/http-CZqi2yse.css">
-    <link rel="stylesheet" crossorigin href="/assets/builtin-actions-K6YYLzhS.css">
-    <link rel="stylesheet" crossorigin href="/assets/preview-rJstqBGC.css">
+    <link rel="stylesheet" crossorigin href="/assets/builtin-actions-Dtr055nU.css">
+    <link rel="stylesheet" crossorigin href="/assets/preview-enyQF632.css">
     <link rel="icon" type="image/svg+xml" href="/webxui.svg" />
   </head>
   <body>
