@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "mcp",
-  "generated_at": "2026-12-13T09:57:18Z",
+  "generated_at": "2026-12-13T09:58:31Z",
   "releases": [
+    {
+      "version": "0.1.4",
+      "released": "2026-12-13T09:58:16Z",
+      "notes": "- feat(secret,openai,mcp): secret 改成系统组件，配置页编辑分组，openai/mcp 用 ${secret:组.项} 取值"
+    },
     {
       "version": "0.1.1",
       "released": "2026-12-06T05:02:06Z",
