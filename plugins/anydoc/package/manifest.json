@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "id": "anydoc",
+  "name": "anydoc",
+  "version": "0.1.0",
+  "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/anydoc",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/anydoc/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.2.6",
+  "icons": {
+    "svg": "payload/icons/anydoc.svg"
+  },
+  "protocol": 1,
+  "modes": [
+    "service",
+    "tool"
+  ],
+  "exec": {
+    "path": "payload/bin/anydoc",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/anydoc",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "convert",
+      "desc": "把一个文档转成 Markdown：path 是文档路径；成功时返回 markdown 与 needsOcr=false，扫描件 PDF 返回 needsOcr=true、pages（待 OCR 的页码）与 pageCount，由 anydoc-to-markdown flow 转交 ocr 插件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "文档路径；配置了 read_root 时相对路径从该目录解析"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "description": "转换出的 Markdown；needsOcr=true 时为空串"
+          },
+          "needsOcr": {
+            "type": "boolean",
+            "description": "PDF 有扫描页，anydoc 不 OCR：把整个文档交给 ocr 插件"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "需要 OCR 的页码（1 起）；needsOcr=false 时缺省"
+          },
+          "pageCount": {
+            "type": "integer",
+            "description": "PDF 总页数；只有 needsOcr=true 时给"
+          },
+          "bytes": {
+            "type": "integer",
+            "description": "markdown 的 UTF-8 字节数"
+          }
+        },
+        "required": [
+          "markdown",
+          "needsOcr"
+        ]
+      },
+      "hook": {
+        "path": "payload/bin/anydoc",
+        "args": [
+          "convert"
+        ],
+        "timeout": 120
+      }
+    }
+  ]
+}

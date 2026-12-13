@@ -1,0 +1,24 @@
+{
+  "schema": 2,
+  "title": "anydoc 设置",
+  "format": "json",
+  "fields": [
+    {
+      "key": "read_root",
+      "label": "文档读取根目录",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "非空时，相对 path 从该目录解析，绝对路径越界会被拒绝；留空不限制路径。"
+    },
+    {
+      "key": "max_bytes",
+      "label": "单个文档大小上限（字节）",
+      "type": "integer",
+      "min": 1024,
+      "max": 1073741824,
+      "default": 67108864,
+      "description": "anydoc 会把整份文件读进内存，超过就拒绝转换；默认 64 MiB。"
+    }
+  ]
+}

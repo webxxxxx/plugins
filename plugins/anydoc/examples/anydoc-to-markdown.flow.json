@@ -1,0 +1,103 @@
+{
+  "ir": "flow/2.0",
+  "id": "anydoc-to-markdown",
+  "version": "1.0.0",
+  "meta": {
+    "title": "文档转 Markdown（扫描件走 OCR）",
+    "desc": "anydoc 把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 Markdown；PDF 里出现扫描页时 anydoc 返回 needsOcr，这条 flow 把同一份文件交给 ocr 插件逐页识别。插件之间没有调用通道，所以 OCR 这一段只能靠 flow 编排。",
+    "tags": ["anydoc", "ocr", "markdown", "document"]
+  },
+  "contract": {
+    "input": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "文档绝对路径；两个插件都按自己的 read_root 解释相对路径"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string",
+          "description": "整份文档的 Markdown"
+        },
+        "via": {
+          "type": "string",
+          "enum": ["anydoc", "ocr"],
+          "description": "anydoc 直接转换，还是扫描件走了 ocr 插件"
+        }
+      }
+    }
+  },
+  "interface": {
+    "capability": {
+      "name": "run",
+      "entry": "convert",
+      "output": "done"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "convert",
+        "kind": "task",
+        "uses": "anydoc.convert@0",
+        "in": {
+          "path": {"$from": "/input/path"}
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "ocr",
+        "kind": "task",
+        "uses": "ocr.ocr@0",
+        "in": {
+          "image": {"$from": "/input/path"},
+          "format": "markdown"
+        },
+        "on_error": "fail"
+      },
+      {
+        "id": "done",
+        "kind": "value",
+        "join": "any",
+        "out": {
+          "markdown": {
+            "$if": [
+              {"$from": "/nodes/convert/out/needsOcr"},
+              {"$from": "/nodes/ocr/out"},
+              {"$from": "/nodes/convert/out/markdown"}
+            ]
+          },
+          "via": {
+            "$if": [
+              {"$from": "/nodes/convert/out/needsOcr"},
+              "ocr",
+              "anydoc"
+            ]
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "convert",
+        "to": "ocr",
+        "when": {"$eq": [{"$from": "/nodes/convert/out/needsOcr"}, true]}
+      },
+      {
+        "from": "convert",
+        "to": "done",
+        "when": {"$eq": [{"$from": "/nodes/convert/out/needsOcr"}, false]}
+      },
+      {
+        "from": "ocr",
+        "to": "done"
+      }
+    ]
+  }
+}
