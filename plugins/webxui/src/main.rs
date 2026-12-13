@@ -213,7 +213,10 @@ impl Webui {
                 page.snapshot.to_string()
             }
         };
-        let output = self.engine.render(&snapshot, title)?;
+        let responsive = responsive_json(arguments.get("responsive"))?;
+        let output = self
+            .engine
+            .render_with(&snapshot, title, responsive.as_deref())?;
         // The host caps one protocol frame at 1 MiB; JSON-escaping the document
         // inflates it further, so refuse oversized pages instead of truncating
         // the frame and wedging the channel.
@@ -484,7 +487,7 @@ impl Webui {
     fn export_site(&mut self, arguments: &Value) -> Result<Value, String> {
         // 三种入参：file（整份文件的所有页）、snapshot（单页）、两者都没有就报错。
         let version = arguments.get("version").and_then(Value::as_u64);
-        let mut targets: Vec<(String, String, String, String)> = Vec::new();
+        let mut targets: Vec<(String, String, String, String, Option<String>)> = Vec::new();
         if let Some(file_id) = arguments.get("file").and_then(Value::as_str) {
             // 带 version 就导出那一刻的冻结内容，否则导出当前文件。
             let file = match version {
@@ -501,7 +504,8 @@ impl Webui {
                     .to_string();
                 let route = if index == 0 { "/".to_string() } else { format!("/{name}") };
                 if let Some(snapshot) = page.get("snapshot") {
-                    targets.push((name, route, title, snapshot.to_string()));
+                    let responsive = page.get("responsive").map(Value::to_string);
+                    targets.push((name, route, title, snapshot.to_string(), responsive));
                 }
             }
             if targets.is_empty() {
@@ -513,7 +517,13 @@ impl Webui {
             let name = arguments.get("name").and_then(Value::as_str).unwrap_or("page");
             let route = arguments.get("route").and_then(Value::as_str).unwrap_or("/");
             let title = arguments.get("title").and_then(Value::as_str).unwrap_or(name);
-            targets.push((name.to_string(), route.to_string(), title.to_string(), snapshot));
+            targets.push((
+                name.to_string(),
+                route.to_string(),
+                title.to_string(),
+                snapshot,
+                responsive_json(arguments.get("responsive"))?,
+            ));
         }
 
         // 版本导出要读冻结的组件目录，所以 worker 的 data 根不同。
@@ -540,7 +550,9 @@ impl Webui {
         // 下载 URL 里的 id 必须不可枚举：混入快照、时间、进程 id 与栈/堆地址。
         let token_source: String = targets
             .iter()
-            .map(|(name, _, _, snapshot)| format!("{name}|{snapshot}"))
+            .map(|(name, _, _, snapshot, responsive)| {
+                format!("{name}|{snapshot}|{}", responsive.as_deref().unwrap_or(""))
+            })
             .collect();
         let id = export_token(&token_source);
         let dir = self.paths.data.join("exports").join(&id);
@@ -588,8 +600,10 @@ impl Webui {
     }
 
     fn export_page(&mut self, arguments: &Value) -> Result<Value, String> {
-        let (snapshot, title) = self.resolve_export(arguments)?;
-        let output = self.engine.render(&snapshot, title.as_deref())?;
+        let (snapshot, title, responsive) = self.resolve_export(arguments)?;
+        let output = self
+            .engine
+            .render_with(&snapshot, title.as_deref(), responsive.as_deref())?;
         if output.html.len() > MAX_RESULT_BYTES {
             return Err(format!(
                 "导出 HTML {} B 超过 {} B 上限",
@@ -608,7 +622,10 @@ impl Webui {
         }))
     }
 
-    fn resolve_export(&mut self, arguments: &Value) -> Result<(String, Option<String>), String> {
+    fn resolve_export(
+        &mut self,
+        arguments: &Value,
+    ) -> Result<(String, Option<String>, Option<String>), String> {
         if let Some(snapshot) = arguments.get("snapshot") {
             let text = match snapshot {
                 Value::String(text) => text.clone(),
@@ -621,6 +638,7 @@ impl Webui {
                     .get("title")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                responsive_json(arguments.get("responsive"))?,
             ));
         }
         let name = arguments
@@ -641,7 +659,11 @@ impl Webui {
                     .and_then(Value::as_str)
                     .map(str::to_string)
             });
-        Ok((snapshot.to_string(), title))
+        Ok((
+            snapshot.to_string(),
+            title,
+            page.get("responsive").map(Value::to_string),
+        ))
     }
 }
 
@@ -799,10 +821,20 @@ fn main() -> Exit {
     )
 }
 
+/// RPC 的 responsive 参数：对象或 JSON 字符串；空值表示没有 sidecar。
+fn responsive_json(value: Option<&Value>) -> Result<Option<String>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.clone())),
+        Some(value @ Value::Object(_)) => Ok(Some(value.to_string())),
+        Some(_) => Err("responsive 必须是对象或 JSON 字符串".to_string()),
+    }
+}
+
 /// 把一组页面导出成 (路径, 内容)；顺序与 targets 一致。
 fn export_targets(
     engine: &Engine,
-    targets: &[(String, String, String, String)],
+    targets: &[(String, String, String, String, Option<String>)],
 ) -> Result<Vec<(String, String)>, String> {
     let mut files: Vec<(String, String)> = Vec::new();
     let mut merge = |page_files: Vec<(String, String)>| {
@@ -819,11 +851,19 @@ fn export_targets(
         let mut per_page: Vec<(usize, Vec<(String, String)>)> = Vec::new();
         std::thread::scope(|scope| -> Result<(), String> {
             let mut handles = Vec::new();
-            for (index, (name, route, title, snapshot)) in targets.iter().enumerate() {
+            for (index, (name, route, title, snapshot, responsive)) in targets.iter().enumerate() {
                 let engine = engine.clone();
                 handles.push((
                     index,
-                    scope.spawn(move || engine.export_page(snapshot, name, route, Some(title))),
+                    scope.spawn(move || {
+                        engine.export_page_with(
+                            snapshot,
+                            name,
+                            route,
+                            Some(title),
+                            responsive.as_deref(),
+                        )
+                    }),
                 ));
             }
             for (index, handle) in handles {
@@ -837,8 +877,14 @@ fn export_targets(
             merge(page_files);
         }
     } else {
-        for (name, route, title, snapshot) in targets {
-            merge(engine.export_page(snapshot, name, route, Some(title))?);
+        for (name, route, title, snapshot, responsive) in targets {
+            merge(engine.export_page_with(
+                snapshot,
+                name,
+                route,
+                Some(title),
+                responsive.as_deref(),
+            )?);
         }
     }
     Ok(files)

@@ -150,6 +150,7 @@ enum Job {
     Render {
         snapshot: String,
         title: Option<String>,
+        responsive: Option<String>,
         reply: Sender<Result<RenderOutput, String>>,
     },
     Status {
@@ -181,6 +182,7 @@ enum Job {
         name: String,
         route: String,
         title: Option<String>,
+        responsive: Option<String>,
         reply: Sender<Result<Vec<(String, String)>, String>>,
     },
 }
@@ -242,10 +244,21 @@ impl Engine {
     }
 
     pub fn render(&self, snapshot: &str, title: Option<&str>) -> Result<RenderOutput, String> {
+        self.render_with(snapshot, title, None)
+    }
+
+    /// 预览/导出带页面响应式 profile；不传时保持原有 AOT 产物。
+    pub fn render_with(
+        &self,
+        snapshot: &str,
+        title: Option<&str>,
+        responsive: Option<&str>,
+    ) -> Result<RenderOutput, String> {
         let (reply, rx) = mpsc::channel();
         self.send(Job::Render {
             snapshot: snapshot.to_string(),
             title: title.map(str::to_string),
+            responsive: responsive.map(str::to_string),
             reply,
         })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
@@ -311,12 +324,25 @@ impl Engine {
         route: &str,
         title: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
+        self.export_page_with(snapshot, name, route, title, None)
+    }
+
+    /// 导出带页面响应式 profile；sidecar CSS 由 AOT bundle 追加到页面 CSS。
+    pub fn export_page_with(
+        &self,
+        snapshot: &str,
+        name: &str,
+        route: &str,
+        title: Option<&str>,
+        responsive: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
         let (reply, rx) = mpsc::channel();
         self.send(Job::Export {
             snapshot: snapshot.to_string(),
             name: name.to_string(),
             route: route.to_string(),
             title: title.map(str::to_string),
+            responsive: responsive.map(str::to_string),
             reply,
         })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
@@ -369,10 +395,12 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
             Job::Render {
                 snapshot,
                 title,
+                responsive,
                 reply,
             } => {
-                let result = ensure_worker(&mut worker, &paths)
-                    .and_then(|worker| worker.render(&snapshot, title.as_deref()));
+                let result = ensure_worker(&mut worker, &paths).and_then(|worker| {
+                    worker.render_with(&snapshot, title.as_deref(), responsive.as_deref())
+                });
                 match result {
                     Ok(output) => {
                         renders += 1;
@@ -391,10 +419,17 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                 name,
                 route,
                 title,
+                responsive,
                 reply,
             } => {
                 let result = ensure_worker(&mut worker, &paths).and_then(|worker| {
-                    worker.export(&snapshot, &name, &route, title.as_deref())
+                    worker.export_with(
+                        &snapshot,
+                        &name,
+                        &route,
+                        title.as_deref(),
+                        responsive.as_deref(),
+                    )
                 });
                 match result {
                     Ok(files) => {
@@ -743,7 +778,12 @@ impl Worker {
         Ok(())
     }
 
-    fn render(&mut self, snapshot: &str, title: Option<&str>) -> Result<RenderOutput, String> {
+    fn render_with(
+        &mut self,
+        snapshot: &str,
+        title: Option<&str>,
+        responsive: Option<&str>,
+    ) -> Result<RenderOutput, String> {
         self.ensure_server()?;
         let Worker {
             context,
@@ -751,15 +791,18 @@ impl Worker {
             css_cache,
             ..
         } = self;
-        context.with(|ctx| render_in(&ctx, components, css_cache, snapshot, title))
+        context.with(|ctx| {
+            render_in(&ctx, components, css_cache, snapshot, title, responsive)
+        })
     }
 
-    fn export(
+    fn export_with(
         &mut self,
         snapshot: &str,
         name: &str,
         route: &str,
         title: Option<&str>,
+        responsive: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         self.ensure_export()?;
         self.ensure_server()?;
@@ -769,7 +812,18 @@ impl Worker {
             css_cache,
             ..
         } = self;
-        context.with(|ctx| export_in(&ctx, components, css_cache, snapshot, name, route, title))
+        context.with(|ctx| {
+            export_in(
+                &ctx,
+                components,
+                css_cache,
+                snapshot,
+                name,
+                route,
+                title,
+                responsive,
+            )
+        })
     }
 
     /// Compile one imported component to client modules the editor can Blob-import.
@@ -843,12 +897,39 @@ impl Worker {
     }
 }
 
+fn set_responsive(ctx: &Ctx<'_>, responsive: Option<&str>) -> Result<(), String> {
+  let (ids, profile) = match responsive {
+    Some(json) => {
+      let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|error| format!("解析响应式 profile: {error}"))?;
+      let ids: Vec<String> = value
+        .get("components")
+        .and_then(serde_json::Value::as_object)
+        .map(|components| components.keys().cloned().collect())
+        .unwrap_or_default();
+      (
+        serde_json::to_string(&ids).map_err(|error| format!("序列化响应式 id: {error}"))?,
+        json.to_string(),
+      )
+    }
+    None => ("null".to_string(), "null".to_string()),
+  };
+  ctx.globals()
+    .set("__wx_responsive", ids)
+    .map_err(|error| format!("set responsive ids: {}", describe(ctx, error)))?;
+  ctx.globals()
+    .set("__wx_responsive_profile", profile)
+    .map_err(|error| format!("set responsive profile: {}", describe(ctx, error)))?;
+  Ok(())
+}
+
 fn render_in(
     ctx: &Ctx<'_>,
     components: &HashMap<String, String>,
     css_cache: &mut HashMap<String, String>,
     snapshot: &str,
     title: Option<&str>,
+    responsive: Option<&str>,
 ) -> Result<RenderOutput, String> {
     let started = Instant::now();
     let modules: Object<'_> = ctx
@@ -859,6 +940,7 @@ fn render_in(
     ctx.globals()
         .set("__wx_snapshot", snapshot)
         .map_err(|error| format!("set snapshot: {}", describe(ctx, error)))?;
+    set_responsive(ctx, responsive)?;
     let source: String = ctx
         .eval("WebxuiAot.compileSource(__wx_snapshot)")
         .map_err(|error| format!("compileSurface: {}", describe(ctx, error)))?;
@@ -921,10 +1003,19 @@ fn render_in(
     // 预置样式必须进 CSS 文件本身：导出站点只链接 p-<page>.css，不再有内联 <style>。
     // 其中 wx-island{display:contents} 让岛像透明包裹层，按钮等直接参与父级 flex，
     // 否则导出后岛元素成了 flex item，组件被挤成内容宽度（预览正常、AOT 变窄）。
-    let css = format!(
+    let mut css = format!(
         "{PAGE_PRELUDE_CSS}\n{BASE_CSS}\n{}",
         page_css(ctx, &used, components, css_cache)?
     );
+    if responsive.is_some() {
+        let sidecar: String = ctx
+            .eval("WebxuiAot.responsiveCssFor(__wx_snapshot, __wx_responsive_profile)")
+            .map_err(|error| format!("生成响应式 CSS: {}", describe(ctx, error)))?;
+        if !sidecar.is_empty() {
+            css.push('\n');
+            css.push_str(&sidecar);
+        }
+    }
     let css_missing = scoped_classes(&body)
         .into_iter()
         .filter(|token| !css.contains(token))
@@ -958,6 +1049,7 @@ fn export_in(
     name: &str,
     route: &str,
     title: Option<&str>,
+    responsive: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     ctx.globals()
         .set("__wx_snapshot", snapshot)
@@ -999,7 +1091,7 @@ fn export_in(
         .set("__wx_islands", hints.as_str())
         .map_err(|error| format!("set islands: {}", describe(ctx, error)))?;
 
-    let output = render_in(ctx, components, css_cache, snapshot, title)?;
+    let output = render_in(ctx, components, css_cache, snapshot, title, responsive)?;
 
     let meta = serde_json::json!({
         "name": name,
@@ -1009,6 +1101,7 @@ fn export_in(
     .to_string();
     let request = serde_json::json!({
         "snapshot": snapshot,
+        "responsive": responsive,
         "plan": plan,
         "body": output.body,
         "css": output.css_text,
@@ -1583,6 +1676,44 @@ mod tests {
         assert!(
             anchor.contains("__wx.define(\"wx/TextField\""),
             "component modules are missing from the anchor chunk"
+        );
+    }
+
+    #[test]
+    fn exported_site_carries_responsive_sidecar() {
+        let engine = test_engine();
+        let contact = page("contact-form").expect("contact-form");
+        let responsive = serde_json::json!({
+            "version": 1,
+            "breakpoints": { "tablet": 899, "mobile": 639 },
+            "components": { "root": { "tablet": { "gap": 4 } } }
+        })
+        .to_string();
+        let files: HashMap<String, String> = engine
+            .export_page_with(
+                contact.snapshot,
+                "responsive-contact",
+                "/",
+                None,
+                Some(responsive.as_str()),
+            )
+            .expect("responsive export")
+            .into_iter()
+            .collect();
+        let html = files.get("index.html").expect("index.html");
+        assert!(
+            html.contains(r#"data-wx-r="root""#),
+            "responsive component root is not tagged in SSR output"
+        );
+        let css = files
+            .iter()
+            .find(|(path, _)| path.ends_with(".css") && path.contains("responsive-contact"))
+            .map(|(_, content)| content)
+            .expect("page css");
+        assert!(css.contains("@media (max-width: 899px)"), "sidecar media rule missing");
+        assert!(
+            css.contains(r#"[data-wx-r="root"]"#),
+            "sidecar selector missing"
         );
     }
 

@@ -337,7 +337,11 @@ fn aot(ctx: &Ctx, raw_name: &str) -> Response {
         None => return failure(500, "page has no snapshot"),
     };
     let title = page.get("title").and_then(serde_json::Value::as_str);
-    match ctx.engine.render(&snapshot, title) {
+    let responsive = page.get("responsive").map(serde_json::Value::to_string);
+    match ctx
+        .engine
+        .render_with(&snapshot, title, responsive.as_deref())
+    {
         Ok(output) => {
             let body = output.html.into_bytes();
             if let Ok(mut cache) = ctx.aot_cache.lock() {
