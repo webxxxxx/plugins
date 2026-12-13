@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "anydoc",
+  "generated_at": "2026-12-13T04:43:06Z",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "released": "2026-12-13T04:42:47Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/ocr-v0.1.0...anydoc-v0.1.0"
+    }
+  ]
+}

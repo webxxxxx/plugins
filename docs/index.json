@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-12T16:33:09Z",
+  "generated_at": "2026-12-13T04:42:49Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -9,6 +9,96 @@
     "keyId": "signing"
   },
   "packages": [
+    {
+      "plugin": "anydoc",
+      "version": "0.1.0",
+      "platform": "aarch64-unknown-linux-musl",
+      "device": null,
+      "file": "anydoc-0.1.0-aarch64-unknown-linux-musl.spk",
+      "size": 12478976,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/anydoc-v0.1.0/anydoc-0.1.0-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-13T04:42:47Z",
+      "id": "anydoc",
+      "name": "anydoc",
+      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/anydoc",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/anydoc/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/anydoc-af32e128.svg",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "anydoc",
+      "version": "0.1.0",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "anydoc-0.1.0-x86_64-pc-windows-msvc.spk",
+      "size": 10923008,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/anydoc-v0.1.0/anydoc-0.1.0-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-13T04:42:47Z",
+      "id": "anydoc",
+      "name": "anydoc",
+      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/anydoc",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/anydoc/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/anydoc-af32e128.svg",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "anydoc",
+      "version": "0.1.0",
+      "platform": "x86_64-unknown-linux-musl",
+      "device": null,
+      "file": "anydoc-0.1.0-x86_64-unknown-linux-musl.spk",
+      "size": 13448192,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/anydoc-v0.1.0/anydoc-0.1.0-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-13T04:42:47Z",
+      "id": "anydoc",
+      "name": "anydoc",
+      "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/anydoc",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/anydoc/README.md",
+      "license": "Apache-2.0",
+      "icon": "icons/anydoc-af32e128.svg",
+      "kind": "plugin",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
     {
       "plugin": "ddns",
       "version": "0.1.18",
