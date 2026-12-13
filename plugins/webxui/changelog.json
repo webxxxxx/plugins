@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "webxui",
+  "generated_at": "2026-12-13T11:25:27Z",
+  "releases": [
+    {
+      "version": "0.1.2",
+      "released": "2026-12-13T11:25:12Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/turso-v0.1.2...webxui-v0.1.2"
+    }
+  ]
+}
