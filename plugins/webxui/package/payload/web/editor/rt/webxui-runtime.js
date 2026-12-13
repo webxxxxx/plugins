@@ -1,1 +1,1 @@
-export{t as adapterView}from"../assets/adapter-props-qgEKARpe.js";
+export{t as adapterView}from"../assets/adapter-props-D2UZpH7A.js";
