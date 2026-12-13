@@ -599,7 +599,19 @@ fn validate_pages(pages: &[Value]) -> Result<Value, String> {
         if title.chars().count() > MAX_NAME_CHARS {
             return Err(format!("{name}: 标题超过 {MAX_NAME_CHARS} 字符"));
         }
-        clean.push(json!({ "name": name, "title": title, "snapshot": snapshot }));
+        // 响应式 sidecar 由编辑器按页面随 FilePage.responsive 提交；插件只做
+        // 形状校验并原样落盘，不解释断点字段（A2UI snapshot 保持纯净）。
+        let responsive = object.get("responsive").cloned();
+        if let Some(value) = &responsive {
+            if !value.is_object() {
+                return Err(format!("{name}: responsive 必须是对象"));
+            }
+        }
+        let mut cleaned = json!({ "name": name, "title": title, "snapshot": snapshot });
+        if let Some(responsive) = responsive {
+            cleaned["responsive"] = responsive;
+        }
+        clean.push(cleaned);
     }
     Ok(Value::Array(clean))
 }
@@ -767,6 +779,43 @@ mod tests {
             .expect("renamed page");
         assert_eq!(about["snapshot"]["surfaceId"], "about");
         assert_eq!(about["name"], "about");
+    }
+
+    #[test]
+    fn saves_and_loads_responsive_sidecar() {
+        let paths = paths();
+        let mut home = page("home", "首页");
+        home["responsive"] = json!({
+            "version": 1,
+            "breakpoints": { "tablet": 899, "mobile": 639 },
+            "components": {
+                "root": { "tablet": { "gap": 4 } },
+                "title": { "mobile": { "visible": false } }
+            }
+        });
+        save(&paths, "demo", None, &[home], None, None).expect("save responsive");
+        let loaded = get(&paths, "demo").expect("get");
+        let responsive = &loaded["pages"][0]["responsive"];
+        assert_eq!(responsive["version"], 1);
+        assert_eq!(responsive["components"]["root"]["tablet"]["gap"], 4);
+        assert_eq!(responsive["components"]["title"]["mobile"]["visible"], false);
+
+        // 编辑器清空覆盖后不再提交 responsive：旧值不能残留。
+        save(&paths, "demo", None, &[page("home", "首页")], None, None)
+            .expect("save without responsive");
+        let loaded = get(&paths, "demo").expect("get again");
+        assert!(loaded["pages"][0].get("responsive").is_none());
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn rejects_non_object_responsive() {
+        let paths = paths();
+        let mut home = page("home", "首页");
+        home["responsive"] = json!("not-an-object");
+        let error = save(&paths, "demo", None, &[home], None, None).expect_err("reject");
+        assert!(error.contains("responsive 必须是对象"), "{error}");
+        let _ = fs::remove_dir_all(&paths.data);
     }
 
     #[test]
