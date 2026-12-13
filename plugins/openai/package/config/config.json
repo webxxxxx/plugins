@@ -5,6 +5,7 @@
   "project": "",
   "default_model": "gpt-4o-mini",
   "embedding_model": "text-embedding-3-small",
+  "image_model": "gpt-image-1",
   "timeout_ms": 120000,
   "headers": "{}"
 }

@@ -44,6 +44,13 @@
       "description": "embed 没有传 model 时使用。"
     },
     {
+      "key": "image_model",
+      "label": "默认生图模型",
+      "type": "string",
+      "default": "gpt-image-1",
+      "description": "image 没有传 model 时使用；OpenAI 兼容的生图服务按它自己的模型名填。"
+    },
+    {
       "key": "timeout_ms",
       "label": "默认超时（毫秒）",
       "type": "integer",

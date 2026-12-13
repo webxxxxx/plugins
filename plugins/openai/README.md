@@ -1,7 +1,7 @@
 # openai · OpenAI 客户端
 
 宿主托管的 **core 包**：把 OpenAI API 暴露成宿主能力
-`openai.chat` / `openai.embed` / `openai.models` / `openai.responses`。
+`openai.chat` / `openai.embed` / `openai.models` / `openai.responses` / `openai.image`。
 与普通插件同一种 `.spk`，但装进 `data/cores/openai`，只在「设置 → 系统组件」里看到与升级，
 不进插件列表。
 
@@ -35,6 +35,7 @@
   "project": "",
   "default_model": "gpt-4o-mini",
   "embedding_model": "text-embedding-3-small",
+  "image_model": "gpt-image-1",
   "timeout_ms": 120000,
   "headers": "{}"
 }
@@ -47,6 +48,7 @@
 | `organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
 | `default_model` | `chat` / `responses` 没有传 `model` 时使用；缺省 `gpt-4o-mini`。 |
 | `embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
+| `image_model` | `image` 没有传 `model` 时使用；缺省 `gpt-image-1`。兼容服务填它自己的模型名。 |
 | `timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
 | `headers` | 可选，JSON 对象字符串（表单 text，如 `"{}"`）；手写配置也接受对象，但表单读取只认字符串。键值不能含换行。 |
 
@@ -74,6 +76,49 @@ Chat Completions（非流式）。必填 `messages`；`model` 缺省用 `default
   "temperature": 0.2
 }
 ```
+
+**图片走 blob**：`content` 数组里可以放图片块，blob 由宿主物化（`$blob` → `{path,size}`），
+插件读文件、按文件头判断类型，转成 `data:<mime>;base64,…` 再发出去，视觉模型就能看。
+`type` 写 `image_url`（Chat Completions）或 `input_image`（Responses），也可以把 blob 直接放在
+`image_url` 上：
+
+```json
+{
+  "messages": [{
+    "role": "user",
+    "content": [
+      { "type": "text", "text": "这张海报的问题在哪？" },
+      { "type": "image_url", "blob": { "$blob": "<blob-id>" } }
+    ]
+  }]
+}
+```
+
+单张上限 20 MiB；文本块、`https://` 的 `image_url` 原样透传。
+
+### `openai.image`
+
+生成图片（`POST /v1/images/generations`）。必填 `prompt`；`model` 缺省用 `image_model`；
+`n`、`size`、`quality`、`background`、`output_format`、`response_format` 原样透传。
+
+结果怎么回取决于拿没拿到字节（`b64_json`）：
+
+| 情况 | 返回 |
+| --- | --- |
+| 一张图、没给 `output` | `$blobPath`：宿主存成 blob，MCP/UI 能直接下载（`mimeType` 按文件头判断） |
+| 一张图、给了 `output` | 写进插件数据目录，回 `{"path","bytes","mime"}` |
+| `n` > 1 | `{"images":[{"path","bytes","mime"}, …]}`（每张都是 blob） |
+| 提供方只回 `url`（DALL·E 3 的默认） | 原始 JSON 原样返回，不下载 |
+
+`output` 是 `d:\svcd\data\cores\openai\data` 下的**相对路径**（拒绝绝对路径与 `..`），
+父目录自动创建。要交给别的插件（比如 photocraft 的 `doc_place`）就用它，并把该目录加进对方的
+读根；想直接在界面下载就不传 `output`。
+
+```json
+{ "prompt": "雨夜的电车轨道，动漫背景，霓虹倒影", "size": "1536x1024", "n": 1 }
+```
+
+`n` > 1 时不能给 `output`（一次只能写一个文件）；想要多张又都要文件，就分几次调用。
 
 ### `openai.embed`
 

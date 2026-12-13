@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "openai",
   "name": "OpenAI 客户端",
-  "version": "0.1.1",
-  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses（宿主托管的系统组件，无常驻进程）",
+  "version": "0.2.0",
+  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image（宿主托管的系统组件，无常驻进程）",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -31,7 +31,7 @@
   "capabilities": [
     {
       "name": "chat",
-      "desc": "Chat Completions（非流式）；messages 必填，model 缺省用配置里的 default_model，其余字段原样透传",
+      "desc": "Chat Completions（非流式）；messages 必填，model 缺省用配置里的 default_model，其余字段原样透传。content 数组里的图片可以用 blob：{\"type\":\"image_url\",\"blob\":{\"$blob\":\"<id>\"}}——宿主把 $blob 物化成 {\"path\":…}，插件读文件转成 data URI 再发（视觉模型用）",
       "hook": {
         "path": "payload/bin/openai",
         "args": [
@@ -244,7 +244,7 @@
     },
     {
       "name": "responses",
-      "desc": "Responses API（非流式）；input 必填，model 缺省用配置里的 default_model，其余字段原样透传",
+      "desc": "Responses API（非流式）；input 必填，model 缺省用配置里的 default_model，其余字段原样透传。input 里的 content 也可以放 {\"type\":\"input_image\",\"blob\":{\"$blob\":\"<id>\"}}，插件转 data URI",
       "hook": {
         "path": "payload/bin/openai",
         "args": [
@@ -340,6 +340,71 @@
       "outputSchema": {
         "type": "object",
         "description": "OpenAI response 原始对象（id/model/output/usage/...）"
+      }
+    },
+    {
+      "name": "image",
+      "desc": "生成图片（POST /v1/images/generations）。返回 b64_json 时落盘：不给 output 就作为 blob 交回（宿主存 blob，UI 能下载），给了 output 就写进插件数据目录并回 {path,bytes,mime}；提供方只回 URL 时原样返回。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "画面描述，必填"
+          },
+          "model": {
+            "type": "string",
+            "description": "缺省用配置里的 image_model"
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "一次出几张，默认 1"
+          },
+          "size": {
+            "type": "string",
+            "description": "如 1024x1024 / 1536x1024 / auto，按提供方支持为准"
+          },
+          "quality": {
+            "type": "string",
+            "description": "如 low / medium / high"
+          },
+          "background": {
+            "type": "string",
+            "description": "transparent / opaque"
+          },
+          "output_format": {
+            "type": "string",
+            "description": "png / jpeg / webp"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "b64_json / url；不传按提供方默认，只有 b64_json 能落盘"
+          },
+          "output": {
+            "type": "string",
+            "description": "写到插件数据目录下的相对路径，例如 posters/hero.png；不给就作为 blob 返回"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000,
+            "description": "覆盖本次调用的超时；不发送给 OpenAI"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": true
+      },
+      "hook": {
+        "path": "payload/bin/openai",
+        "args": [
+          "image"
+        ],
+        "timeout": 300
       }
     }
   ]

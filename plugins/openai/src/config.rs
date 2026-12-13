@@ -13,6 +13,7 @@ pub const ID: &str = "openai";
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_MODEL: &str = "gpt-4o-mini";
 pub const DEFAULT_EMBEDDING_MODEL: &str = "text-embedding-3-small";
+pub const DEFAULT_IMAGE_MODEL: &str = "gpt-image-1";
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 pub const MAX_TIMEOUT_MS: u64 = 300_000;
 
@@ -23,6 +24,7 @@ const ALLOWED_KEYS: &[&str] = &[
     "project",
     "default_model",
     "embedding_model",
+    "image_model",
     "timeout_ms",
     "headers",
 ];
@@ -36,6 +38,7 @@ pub struct Config {
     pub project: Option<String>,
     pub default_model: String,
     pub embedding_model: String,
+    pub image_model: String,
     pub timeout_ms: u64,
     pub headers: BTreeMap<String, String>,
 }
@@ -49,6 +52,7 @@ impl Default for Config {
             project: None,
             default_model: DEFAULT_MODEL.to_string(),
             embedding_model: DEFAULT_EMBEDDING_MODEL.to_string(),
+            image_model: DEFAULT_IMAGE_MODEL.to_string(),
             timeout_ms: DEFAULT_TIMEOUT_MS,
             headers: BTreeMap::new(),
         }
@@ -97,8 +101,13 @@ impl Config {
             "missing"
         };
         format!(
-            "base_url={}; chat_model={}; embedding_model={}; key={}; timeout_ms={}",
-            self.base_url, self.default_model, self.embedding_model, key, self.timeout_ms
+            "base_url={}; chat_model={}; embedding_model={}; image_model={}; key={}; timeout_ms={}",
+            self.base_url,
+            self.default_model,
+            self.embedding_model,
+            self.image_model,
+            key,
+            self.timeout_ms
         )
     }
 }
@@ -126,6 +135,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     let project = non_empty(optional_string(root, "project")?);
     let default_model = model_name(root, "default_model", DEFAULT_MODEL)?;
     let embedding_model = model_name(root, "embedding_model", DEFAULT_EMBEDDING_MODEL)?;
+    let image_model = model_name(root, "image_model", DEFAULT_IMAGE_MODEL)?;
     let timeout_ms = timeout(root.get("timeout_ms"))?;
     let headers = match root.get("headers") {
         None | Some(Value::Null) => BTreeMap::new(),
@@ -139,6 +149,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
         project,
         default_model,
         embedding_model,
+        image_model,
         timeout_ms,
         headers,
     })

@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread::{self, JoinHandle};
 
-use openai::api::Api;
+use openai::api::{Api, Dirs};
 use openai::config::Config;
 use serde_json::{json, Value};
 
@@ -15,7 +15,11 @@ struct Request {
 }
 
 /// Answer exactly one HTTP request. `status` is e.g. `200 OK`.
-fn serve_once(status: &'static str, response_body: &'static str) -> (String, JoinHandle<Request>) {
+fn serve_once(
+    status: &'static str,
+    response_body: impl Into<String>,
+) -> (String, JoinHandle<Request>) {
+    let response_body = response_body.into();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let address = listener.local_addr().expect("address");
     let handle = thread::spawn(move || {
@@ -101,6 +105,115 @@ fn chat_sends_the_expected_request_and_returns_the_raw_object() {
     assert_eq!(body["model"], "gpt-4o-mini");
     assert_eq!(body["stream"], false);
     assert_eq!(body["messages"][0]["content"], "hello");
+}
+
+const TINY_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+fn tempdir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "openai-test-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("create dir");
+    dir
+}
+
+#[test]
+fn image_posts_to_generations_and_returns_a_blob() {
+    let (base_url, server) = serve_once(
+        "200 OK",
+        format!(r#"{{"created":1,"data":[{{"b64_json":"{TINY_PNG}"}}]}}"#),
+    );
+    let temp = tempdir("image");
+    let api = Api::with_dirs(
+        Config {
+            api_key: "sk-test".to_string(),
+            base_url,
+            ..Config::default()
+        },
+        Dirs {
+            temp: Some(temp.clone()),
+            data: None,
+        },
+    )
+    .expect("api");
+    let result = runtime()
+        .block_on(api.call("image", &json!({"prompt": "a cat", "size": "1024x1024"})))
+        .expect("image");
+    let path = result["$blobPath"].as_str().expect("blob path");
+    assert!(result["name"]
+        .as_str()
+        .unwrap_or_default()
+        .ends_with(".png"));
+    assert_eq!(result["mimeType"], "image/png");
+    let bytes = std::fs::read(path).expect("blob file");
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "not a png");
+
+    let request = server.join().expect("server");
+    assert_eq!(request.path, "/v1/images/generations");
+    let body: Value = serde_json::from_str(&request.body).expect("body json");
+    assert_eq!(body["model"], "gpt-image-1");
+    assert_eq!(body["prompt"], "a cat");
+    assert_eq!(body["size"], "1024x1024");
+    assert!(body.get("output").is_none());
+    std::fs::remove_dir_all(temp).expect("cleanup");
+}
+
+#[test]
+fn image_output_writes_into_the_plugin_data_dir() {
+    let (base_url, server) = serve_once(
+        "200 OK",
+        format!(r#"{{"created":1,"data":[{{"b64_json":"{TINY_PNG}"}}]}}"#),
+    );
+    let temp = tempdir("output");
+    let data = temp.join("data");
+    let api = Api::with_dirs(
+        Config {
+            api_key: "sk-test".to_string(),
+            base_url,
+            ..Config::default()
+        },
+        Dirs {
+            temp: Some(temp.clone()),
+            data: Some(data.clone()),
+        },
+    )
+    .expect("api");
+    let result = runtime()
+        .block_on(api.call(
+            "image",
+            &json!({"prompt": "a cat", "output": "posters/hero.png"}),
+        ))
+        .expect("image");
+    let path = result["path"].as_str().expect("path");
+    assert!(path.ends_with("posters/hero.png"), "{path}");
+    assert!(result["bytes"].as_u64().unwrap_or(0) > 0);
+    assert!(std::path::Path::new(path).exists());
+    assert_eq!(result["mime"], "image/png");
+    // 模板里的 output 不发给提供方
+    let request = server.join().expect("server");
+    let body: Value = serde_json::from_str(&request.body).expect("body json");
+    assert!(body.get("output").is_none());
+    std::fs::remove_dir_all(temp).expect("cleanup");
+}
+
+#[test]
+fn image_urls_are_returned_untouched_when_the_provider_sends_no_bytes() {
+    let (base_url, server) = serve_once(
+        "200 OK",
+        r#"{"created":1,"data":[{"url":"https://example.com/a.png"}]}"#,
+    );
+    let api = api(base_url);
+    let result = runtime()
+        .block_on(api.call("image", &json!({"prompt": "a cat"})))
+        .expect("image");
+    assert_eq!(result["data"][0]["url"], "https://example.com/a.png");
+    let _ = server.join();
 }
 
 #[test]

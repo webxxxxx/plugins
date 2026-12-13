@@ -2,26 +2,61 @@
 //! OpenAI-compatible providers and newer fields keep working without a release
 //! of this package for every API addition.
 
+use std::fs;
 use std::future::Future;
-use std::time::Duration;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_openai::config::OpenAIConfig;
 use async_openai::error::OpenAIError;
 use async_openai::Client;
-use serde_json::{Map, Value};
+use base64::Engine as _;
+use serde_json::{json, Map, Value};
 use tokio::time::timeout;
 
 use crate::config::{Config, MAX_TIMEOUT_MS};
 
-pub const CAPABILITIES: &[&str] = &["chat", "embed", "models", "responses"];
+pub const CAPABILITIES: &[&str] = &["chat", "embed", "models", "responses", "image"];
+
+/// 单张图上限（OpenAI 也是 20 MiB）；超过就在本地报错，别把请求发出去。
+pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// The two host-provided directories a tool-only package may touch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dirs {
+    /// `$SVCD_TEMP_DIR`：blob 结果必须写在这里。
+    pub temp: Option<PathBuf>,
+    /// `<plugin_dir>/data`：`image.output` 的相对根。
+    pub data: Option<PathBuf>,
+}
+
+impl Dirs {
+    pub fn from_env() -> Dirs {
+        let env = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        Dirs {
+            temp: env("SVCD_TEMP_DIR"),
+            data: env("SVCD_PLUGIN_DIR").map(|dir| dir.join("data")),
+        }
+    }
+}
 
 pub struct Api {
     client: Client<OpenAIConfig>,
     config: Config,
+    dirs: Dirs,
 }
 
 impl Api {
     pub fn new(config: Config) -> Result<Api, String> {
+        Api::with_dirs(config, Dirs::from_env())
+    }
+
+    pub fn with_dirs(config: Config, dirs: Dirs) -> Result<Api, String> {
         let key = config.resolved_api_key()?;
         let mut openai = OpenAIConfig::new()
             .with_api_key(key)
@@ -42,6 +77,7 @@ impl Api {
         Ok(Api {
             client: Client::with_config(openai),
             config,
+            dirs,
         })
     }
 
@@ -81,6 +117,13 @@ impl Api {
                 let request = responses.create_byot::<Value, Value>(body);
                 request_with_timeout(timeout_ms, request).await
             }
+            "image" => {
+                let body = image_body(object, &self.config)?;
+                let images = self.client.images();
+                let request = images.generate_byot::<Value, Value>(body);
+                let response = request_with_timeout(timeout_ms, request).await?;
+                self.finish_image(response, object.get("output"))
+            }
             other => Err(format!(
                 "unknown capability {other}; expected one of: {}",
                 CAPABILITIES.join(", ")
@@ -117,6 +160,7 @@ fn chat_body(object: &Map<String, Value>, config: &Config) -> Result<Value, Stri
         Some(Value::Array(messages)) if !messages.is_empty() => {}
         _ => return Err("chat: messages must be a non-empty array".to_string()),
     }
+    inline_blobs(&mut body)?;
     default_model(&mut body, &config.default_model);
     // A one-shot hook has one stdout at the end; there is nothing to stream to.
     body.insert("stream".to_string(), Value::Bool(false));
@@ -141,6 +185,7 @@ fn responses_body(object: &Map<String, Value>, config: &Config) -> Result<Value,
         Some(Value::Array(input)) if !input.is_empty() => {}
         _ => return Err("responses: input must be a non-empty string or array".to_string()),
     }
+    inline_blobs(&mut body)?;
     default_model(&mut body, &config.default_model);
     body.insert("stream".to_string(), Value::Bool(false));
     Ok(Value::Object(body))
@@ -155,6 +200,245 @@ fn default_model(body: &mut Map<String, Value>, model: &str) {
     if missing {
         body.insert("model".to_string(), Value::String(model.to_string()));
     }
+}
+
+fn image_body(object: &Map<String, Value>, config: &Config) -> Result<Value, String> {
+    let mut body = request_body(object);
+    // `output` 是我们的落盘参数，不发给提供方。
+    body.remove("output");
+    match body.get("prompt") {
+        Some(Value::String(prompt)) if !prompt.trim().is_empty() => {}
+        _ => return Err("image: prompt must be a non-empty string".to_string()),
+    }
+    default_model(&mut body, &config.image_model);
+    Ok(Value::Object(body))
+}
+
+impl Api {
+    /// 把 `/images/generations` 的应答变成宿主能用的结果：
+    /// - 只有一张图、没有 `output` → `$blobPath`（宿主存成 blob，UI 能下载）；
+    /// - 有 `output` → 写进插件数据目录，回 `{path, bytes, mime}`；
+    /// - 多张图 → `{images: [...]}`；
+    /// - 提供方只回 URL（DALL·E 3 的默认）→ 原样返回，不下载。
+    fn finish_image(&self, response: Value, output: Option<&Value>) -> Result<Value, String> {
+        let output = match output {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
+            Some(Value::String(_)) => None,
+            Some(_) => return Err("image: output must be a string path".to_string()),
+        };
+        let mut images: Vec<(Vec<u8>, &'static str)> = Vec::new();
+        if let Some(items) = response.get("data").and_then(Value::as_array) {
+            for item in items {
+                let Some(encoded) = item.get("b64_json").and_then(Value::as_str) else {
+                    continue;
+                };
+                let bytes = decode_base64(encoded)
+                    .map_err(|error| format!("image: b64_json is not valid base64: {error}"))?;
+                let mime = sniff_mime(&bytes, None);
+                images.push((bytes, mime));
+            }
+        }
+        if images.is_empty() {
+            return Ok(response);
+        }
+        if images.len() > 1 && output.is_some() {
+            return Err(format!(
+                "image: n={} 张图时不能指定 output；先设 n=1，或用 $blob 一张张拿",
+                images.len()
+            ));
+        }
+        let mut written = Vec::new();
+        for (index, (bytes, mime)) in images.iter().enumerate() {
+            let path = match &output {
+                Some(relative) => {
+                    let root =
+                        self.dirs.data.as_deref().ok_or_else(|| {
+                            "image.output 需要宿主提供 SVCD_PLUGIN_DIR".to_string()
+                        })?;
+                    let path = under(root, relative)?;
+                    if let Some(parent) = path.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+                    }
+                    path
+                }
+                None => blob_path_for(self.dirs.temp.as_deref(), index, mime)?,
+            };
+            fs::write(&path, bytes)
+                .map_err(|error| format!("write {}: {error}", path.display()))?;
+            written.push((path, bytes.len(), *mime));
+        }
+        if written.len() == 1 {
+            let (path, bytes, mime) = &written[0];
+            if output.is_none() {
+                return Ok(json!({
+                    "$blobPath": path.to_string_lossy(),
+                    "name": format!("openai-image.{}", extension_for(mime)),
+                    "mimeType": mime,
+                }));
+            }
+            return Ok(json!({
+                "path": path.to_string_lossy(),
+                "bytes": bytes,
+                "mime": mime,
+            }));
+        }
+        Ok(json!({
+            "images": written
+                .iter()
+                .map(|(path, bytes, mime)| json!({
+                    "path": path.to_string_lossy(),
+                    "bytes": bytes,
+                    "mime": mime,
+                }))
+                .collect::<Vec<_>>(),
+        }))
+    }
+}
+
+fn decode_base64(text: &str) -> Result<Vec<u8>, String> {
+    base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .map_err(|error| error.to_string())
+}
+
+/// blob 结果的落点：`$SVCD_TEMP_DIR/incoming/openai-image-<stamp>-<i>.<ext>`。
+fn blob_path_for(temp: Option<&Path>, index: usize, mime: &str) -> Result<PathBuf, String> {
+    let temp = temp.ok_or_else(|| {
+        "SVCD_TEMP_DIR is not set: blob results only work inside a host; pass output instead"
+            .to_string()
+    })?;
+    let incoming = temp.join("incoming");
+    fs::create_dir_all(&incoming)
+        .map_err(|error| format!("create {}: {error}", incoming.display()))?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    Ok(incoming.join(format!(
+        "openai-image-{}-{stamp}-{index}.{}",
+        std::process::id(),
+        extension_for(mime)
+    )))
+}
+
+/// 把参数里的相对路径钉死在 `root` 下：拒绝绝对路径、`..`、盘符。
+fn under(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let path = Path::new(relative);
+    if path.is_absolute() {
+        return Err(format!("{relative}: must be relative, not absolute"));
+    }
+    for component in path.components() {
+        match component {
+            Component::Normal(_) | Component::CurDir => {}
+            _ => return Err(format!("{relative}: must not contain .. or a prefix")),
+        }
+    }
+    Ok(root.join(path))
+}
+
+fn extension_for(mime: &str) -> &'static str {
+    match mime {
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "png",
+    }
+}
+
+/// 按文件头判断图片类型，头认不出来再看扩展名，最后按 PNG 处理。
+pub fn sniff_mime(bytes: &[u8], path: Option<&Path>) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return "image/png";
+    }
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return "image/jpeg";
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return "image/gif";
+    }
+    if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    match path
+        .and_then(|path| path.extension())
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("png") => "image/png",
+        _ => "image/png",
+    }
+}
+
+/// 把 `messages` / `input` 里的图片 blob 变成 data URI。
+///
+/// 宿主把参数里的 `{"$blob": "<id>"}` 物化成 `{"path": "...", "size": N}`，所以这里
+/// 认的是「带 path 的对象」：放在消息块的 `blob` 上，或者直接放在 `image_url` 上。
+fn inline_blobs(body: &mut Map<String, Value>) -> Result<(), String> {
+    for key in ["messages", "input"] {
+        let Some(Value::Array(items)) = body.get_mut(key) else {
+            continue;
+        };
+        for item in items {
+            let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for part in parts {
+                inline_part(part)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn inline_part(part: &mut Value) -> Result<(), String> {
+    let Value::Object(object) = part else {
+        return Ok(());
+    };
+    let Some(path) = blob_path(object.get("blob")).or_else(|| blob_path(object.get("image_url")))
+    else {
+        return Ok(());
+    };
+    let bytes = fs::read(&path).map_err(|error| format!("blob {}: {error}", path.display()))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(format!(
+            "image blob {} is {} bytes; the limit is {MAX_IMAGE_BYTES}",
+            path.display(),
+            bytes.len()
+        ));
+    }
+    let mime = sniff_mime(&bytes, Some(&path));
+    let uri = format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    );
+    let kind = object
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("image_url");
+    if kind == "input_image" {
+        *part = json!({ "type": "input_image", "image_url": uri });
+    } else {
+        let mut image_url = json!({ "url": uri });
+        if let Some(detail) = object.get("detail").filter(|value| value.is_string()) {
+            image_url["detail"] = detail.clone();
+        }
+        *part = json!({ "type": "image_url", "image_url": image_url });
+    }
+    Ok(())
+}
+
+fn blob_path(value: Option<&Value>) -> Option<PathBuf> {
+    let path = value?.get("path")?.as_str()?;
+    if path.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(path))
 }
 
 async fn request_with_timeout<T>(
@@ -259,6 +543,145 @@ mod tests {
         )
         .expect_err("too large");
         assert!(error.contains("between 1"), "{error}");
+    }
+
+    #[test]
+    fn image_requires_a_prompt_and_takes_the_configured_model() {
+        assert!(image_body(&Map::new(), &config())
+            .expect_err("prompt")
+            .contains("prompt"));
+        let body = image_body(
+            json!({"prompt": "a cat", "output": "x.png", "timeout_ms": 5})
+                .as_object()
+                .expect("object"),
+            &config(),
+        )
+        .expect("body");
+        assert_eq!(body["model"], "gpt-image-1");
+        let object = body.as_object().expect("object");
+        assert!(!object.contains_key("output"));
+        assert!(!object.contains_key("timeout_ms"));
+    }
+
+    fn write_temp_png(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "openai-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("shot.png");
+        // 1x1 PNG
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
+            .expect("b64");
+        std::fs::write(&file, bytes).expect("write");
+        (dir, file)
+    }
+
+    #[test]
+    fn an_image_blob_in_chat_messages_becomes_a_data_uri() {
+        let (dir, file) = write_temp_png("chat");
+        let body = chat_body(
+            json!({"messages": [{"role": "user", "content": [
+                {"type": "text", "text": "what is this?"},
+                {"type": "image_url", "blob": {"path": file.to_string_lossy(), "size": 68}}
+            ]}]})
+            .as_object()
+            .expect("object"),
+            &config(),
+        )
+        .expect("body");
+        let url = body["messages"][0]["content"][1]["image_url"]["url"]
+            .as_str()
+            .expect("url");
+        assert!(url.starts_with("data:image/png;base64,"), "{url}");
+        assert_eq!(body["messages"][0]["content"][1]["type"], "image_url");
+        // 文本块不动
+        assert_eq!(body["messages"][0]["content"][0]["text"], "what is this?");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_input_image_blob_uses_the_responses_shape() {
+        let (dir, file) = write_temp_png("responses");
+        let body = responses_body(
+            json!({"input": [{"role": "user", "content": [
+                {"type": "input_image", "blob": {"path": file.to_string_lossy()}}
+            ]}]})
+            .as_object()
+            .expect("object"),
+            &config(),
+        )
+        .expect("body");
+        let url = body["input"][0]["content"][0]["image_url"]
+            .as_str()
+            .expect("url");
+        assert!(url.starts_with("data:image/png;base64,"), "{url}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_blob_object_inside_image_url_is_also_inlined() {
+        let (dir, file) = write_temp_png("image-url");
+        let body = chat_body(
+            json!({"messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"path": file.to_string_lossy()}}
+            ]}]})
+            .as_object()
+            .expect("object"),
+            &config(),
+        )
+        .expect("body");
+        let url = body["messages"][0]["content"][0]["image_url"]["url"]
+            .as_str()
+            .expect("url");
+        assert!(url.starts_with("data:image/png;base64,"), "{url}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_plain_url_and_plain_text_stay_untouched() {
+        let body = chat_body(
+            json!({"messages": [{"role": "user", "content": [
+                {"type": "text", "text": "hi"},
+                {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}
+            ]}]})
+            .as_object()
+            .expect("object"),
+            &config(),
+        )
+        .expect("body");
+        assert_eq!(
+            body["messages"][0]["content"][1]["image_url"]["url"],
+            "https://example.com/a.png"
+        );
+    }
+
+    #[test]
+    fn mime_sniffing_reads_the_magic_bytes_first() {
+        assert_eq!(sniff_mime(&[0xff, 0xd8, 0xff, 0xe0], None), "image/jpeg");
+        assert_eq!(sniff_mime(b"GIF89a....", None), "image/gif");
+        assert_eq!(
+            sniff_mime(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0], None),
+            "image/png"
+        );
+        assert_eq!(sniff_mime(b"", Some(Path::new("a.webp"))), "image/webp");
+        assert_eq!(sniff_mime(b"", None), "image/png");
+    }
+
+    #[test]
+    fn output_paths_cannot_escape_the_data_dir() {
+        let root = Path::new("/data");
+        assert!(under(root, "../x.png").is_err());
+        assert!(under(root, "/etc/x.png").is_err());
+        assert_eq!(
+            under(root, "posters/x.png").expect("relative"),
+            PathBuf::from("/data").join("posters/x.png")
+        );
     }
 
     #[test]
