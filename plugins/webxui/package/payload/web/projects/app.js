@@ -738,7 +738,8 @@ async function newPage(fileId) {
     });
     state.docs.delete(fileId);
     await refresh();
-    await selectPage(fileId, values.name);
+    // 新建页面后直接进编辑器：用户刚输入的文件应当立即成为当前编辑目标。
+    openEditor(fileId, values.name);
   } catch (error) {
     fail(error);
   } finally {
