@@ -1,7 +1,7 @@
 # 资源来源
 
 `assets/`、`package/payload/web/{build,vendor,ui,editor,preview,components}`
-不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `c8e6ba7`）。生成时间：2026-12-13。
+不是手写的：来自 [WebXUI](../../../webxui) 仓库（HEAD `b6ea470`）。生成时间：2026-12-13。
 
 插件运行时不需要 Node：`assets/` 里的框架资源被 `include_str!` 进二进制；组件源码、
 编辑器产物作为普通文件放在 `payload/web/` 下。导入组件与页面在数据目录，不属于包。
@@ -48,13 +48,13 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `assets/svelte-compiler.js` | `96d07e09dfa9b1b131f9053997fa36cbc41890b6814b8de08c0242cf98a5a484` |
-| `assets/aot-bundle.js` | `643e2c340143fd2b5f53c75e02b5fbbddbdad9aa66a2899a1dd000cbfbab0310` |
+| `assets/aot-bundle.js` | `9ec46e163cadc47e814e9e9af148267baa961f72fb4ecb5ed52c26bd11236975` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
 | `assets/server-helpers.js` | `5f2c41aa1e0818c4715b0039c28187acfa9cb2c781cf8277600bcc95c17f95b3` |
-| `assets/export-plan.js` | `bc3724f1055090f6acf8ad77c0c6e1d5226409f7dc59bb6809bb6c3213afe4d2` |
-| `assets/wx-runtime.js` | `c2e19c16b79b14fe2c4850a64b6a8900a897f60b18ca54a47c9945a1d5effc06` |
+| `assets/export-plan.js` | `37d58871db10e9aea58e0cc07a5d984d9ab457ee6c22151a8b7873515e0b034a` |
+| `assets/wx-runtime.js` | `da5089e29a5ba820d549226e4ebd285cd747725ce23fa9b50a25708b35064b9d` |
 | `assets/wx-helpers.js` | `eff981beac2e676bc9a3508ef960148068b67927d5ab59174fc0782cf10cec65` |
-| `assets/wx-boot.js` | `3bd3e6819e7f9e0d26cf2759f5a4a771874af2c20eb38bab3dd80b3ab9af12d8` |
+| `assets/wx-boot.js` | `81ed7dda9b72d1425ad8e235d84133f071195c625f21637cb095687479d8e41a` |
 | `assets/base.css` | `0462ffa716e5b723d553913132b3f6fe948a8bf0b520a3d4f2f5dc0eb66fe253` |
 | `package/payload/web/editor/index.html` | `7bf3beb014f381c38b05a76eb3e3a14c34227e5e05485a66123d3aae3f624de7` |
 | `package/payload/web/preview/preview.html` | `c9accebcebceadb35543cb4faefccc1aadd9b84b029cf0498544317801caa898` |
