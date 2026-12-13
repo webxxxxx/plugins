@@ -25,6 +25,10 @@ const state = {
   filter: '',
   table: null,
   view: 'table', // table | query
+  // 编辑目标：表视图就是 state.table；查询结果是那条 SELECT 的基表（来自
+  // query 返回的 table），拼不出来时为 null，整个表格只读。
+  keyTable: null,
+  querySql: '',
   columns: [],
   types: {},
   rows: [],
@@ -226,6 +230,7 @@ function renderTables() {
 async function selectTable(name) {
   state.table = name;
   state.view = 'table';
+  state.querySql = '';
   state.offset = 0;
   renderTables();
   remember(STORE_TABLE, name);
@@ -262,6 +267,7 @@ async function loadRows() {
 }
 
 function applyPayload(payload) {
+  state.keyTable = typeof payload.table === 'string' && payload.table ? payload.table : null;
   state.columns = Array.isArray(payload.columns) ? payload.columns : [];
   state.rows = Array.isArray(payload.rows) ? payload.rows : [];
   state.rowids = Array.isArray(payload.rowids) ? payload.rowids : [];
@@ -312,8 +318,9 @@ function renderGrid() {
     return;
   }
 
-  const showActions = !isQuery && state.editable;
-  const renderedTable = state.table;
+  const editableHere = state.editable && Boolean(state.keyTable);
+  const showActions = editableHere;
+  const renderedTable = state.keyTable;
   const headerRow = document.createElement('tr');
   const rowno = document.createElement('th');
   rowno.className = 'rowno';
@@ -346,7 +353,7 @@ function renderGrid() {
     number.textContent = String((isQuery ? 0 : state.offset) + index + 1);
     line.append(number);
     for (let column = 0; column < state.columns.length; column += 1) {
-      line.append(cellFor(row ? row[column] : undefined, index, column, !isQuery, renderedTable));
+      line.append(cellFor(row ? row[column] : undefined, index, column, editableHere, renderedTable));
     }
     if (showActions) {
       const actions = document.createElement('td');
@@ -425,7 +432,7 @@ function beginEdit(rowIndex, columnIndex, cell, table, rowid) {
   const column = state.columns[columnIndex];
   if (rowid === null || rowid === undefined || !column) return;
   // 单元格是上一次渲染留下的（切库/切表瞬间）：目标已经作废，别拿它写库。
-  if (state.table !== table || state.view !== 'table') return;
+  if (state.keyTable !== table) return;
   const original = state.rows[rowIndex][columnIndex];
   const input = document.createElement('input');
   input.className = 'cell-input';
@@ -472,11 +479,13 @@ function beginEdit(rowIndex, columnIndex, cell, table, rowid) {
         })
       );
       state.rows[rowIndex][columnIndex] = next;
-      renderGrid();
       setStatus(
         '已保存 ' + table + ' 第 ' + (state.offset + rowIndex + 1) + ' 行 · ' + column +
           '（影响 ' + (reply.updated ?? 0) + ' 行）'
       );
+      // 查询结果会重新跑一遍 SELECT：改了 WHERE/ORDER 涉及的列，就地改
+      // 内存里的值会和库里的结果对不上。
+      await reloadAfterWrite();
     } catch (error) {
       renderGrid();
       setStatus('保存失败：' + errorText(error), true);
@@ -498,13 +507,13 @@ function beginEdit(rowIndex, columnIndex, cell, table, rowid) {
 /* ---- 删除 / 新增行 --------------------------------------------------- */
 
 async function deleteRow(rowIndex, table, rowid) {
-  if (rowid === null || rowid === undefined || state.table !== table) return;
+  if (rowid === null || rowid === undefined || state.keyTable !== table) return;
   const where = table + ' 第 ' + (state.offset + rowIndex + 1) + ' 行';
   if (typeof window.confirm === 'function' && !window.confirm('删除 ' + where + '？')) return;
   try {
     const reply = JSON.parse(await call('delete_row', { table, rowid }));
     setStatus('已删除 ' + (reply.deleted ?? 0) + ' 行（' + where + '）');
-    await loadRows();
+    await reloadAfterWrite();
   } catch (error) {
     setStatus('删除失败：' + errorText(error), true);
   }
@@ -603,7 +612,9 @@ function updateToolbar() {
   const hint = $('edit-hint');
   if (isQuery) {
     hint.hidden = false;
-    hint.textContent = '查询结果只读；回到左侧的表可以改行。';
+    hint.textContent = state.editable && state.keyTable
+      ? '查询结果也能改：双击单元格，改完会自动重跑这条 SQL；点左侧的表切回整表视图。'
+      : '这条查询只读（多表、聚合或视图取不到 rowid）；回到左侧的表可以改行。';
   } else if (!hasTable) {
     hint.hidden = true;
   } else if (state.editable) {
@@ -650,6 +661,29 @@ async function showStructure() {
 
 /* ---- SQL 控制台 ----------------------------------------------------- */
 
+/** 写操作之后按当前视图刷新：查询视图重跑那条 SELECT，表视图重读这一页。 */
+async function reloadAfterWrite() {
+  if (state.view === 'query' && state.querySql) {
+    await runQuery(state.querySql);
+    return;
+  }
+  if (state.table) await loadRows();
+}
+
+/** 跑一条 SELECT 并把结果画进表格；失败时抛给调用方。 */
+async function runQuery(sql) {
+  const payload = JSON.parse(
+    await call('query', { sql, limit: state.limit, offset: 0 }, { timeoutMs: 60000 })
+  );
+  state.view = 'query';
+  state.querySql = sql;
+  applyPayload(payload);
+  state.offset = 0;
+  renderTables();
+  renderGrid();
+  return payload;
+}
+
 async function runSql() {
   const sql = $('sql').value.trim();
   if (!sql) {
@@ -663,18 +697,12 @@ async function runSql() {
   if (SELECT_RE.test(sql)) {
     // SELECT 的结果直接进上面的表格，不像写语句那样只有文本输出。
     try {
-      const payload = JSON.parse(
-        await call('query', { sql, limit: state.limit, offset: 0 }, { timeoutMs: 60000 })
-      );
+      const payload = await runQuery(sql);
       const elapsed = Math.round(performance.now() - started);
-      state.view = 'query';
-      applyPayload(payload);
-      state.offset = 0;
-      renderTables();
-      renderGrid();
       setStatus(
         '查询返回 ' + state.rows.length + ' 行' +
           (payload.empty ? '（没有行）' : '') +
+          (state.editable ? '，可直接改' : '') +
           '，用时 ' + elapsed + ' ms'
       );
       hideOutput();

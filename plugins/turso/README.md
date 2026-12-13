@@ -159,7 +159,12 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
   不会出现「跑两遍」；
 - 列名来自一次 `LIMIT 1` 的 `pretty` 探测（SQLite 没有通用的一行转 JSON 的
   函数），探测没有行时返回 `columns: []` 和 `empty: true`；
-- 结果永远只读：`rowids` 为 `null`、`editable` 为 `false`，要改行回表视图；
+- **单表 SELECT 可以改**：没有 `DISTINCT`、聚合、JOIN、`GROUP BY` 的
+  `SELECT … FROM <表> [WHERE|ORDER BY|LIMIT]` 会被改写成
+  `SELECT rowid, … FROM <表> …`，返回 `rowids`、`editable: true` 和基表名
+  `table`，查看器因此能直接改/删查询结果里的行；
+- 其它查询（多表、聚合、视图、`WITH`）取不到 rowid：`rowids: null`、
+  `editable: false`，只读；
 - `limit` 1..1000（默认 200）。
 
 ## 网页查看器
@@ -179,9 +184,11 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
   留空的列用默认值、`NULL` 表示空值。改/增/删都是真写库，走的分别是
   `update_row` / `insert_row` / `delete_row`。
 - **查询**：底部 SQL 控制台 `Ctrl/⌘ + Enter` 或点「运行」；`SELECT`/`WITH`
-  的结果**直接画到上面的表格里**（标题变成「查询结果」，只读），回到左侧点表
-  就切回可编辑视图；其它语句（DDL/DML）按 `pretty` 排版显示在输出面板里，写
-  语句执行后会刷新表列表、当前页和库大小。
+  的结果**直接画到上面的表格里**（标题变成「查询结果」）。单表查询的结果同样
+  能双击改、行尾删（改完自动重跑这条 SQL，免得 `WHERE`/`ORDER BY` 变了还显示
+  旧值）；多表/聚合/视图的查询只读，会写明原因。回到左侧点表就切回整表视图；
+  其它语句（DDL/DML）按 `pretty` 排版显示在输出面板里，写语句执行后会刷新
+  表列表、当前页和库大小。
 - 「结构」按钮把当前表的 `describe` 结果打到输出面板；输出面板右上角「关闭」
   可以收起来。
 

@@ -12,7 +12,7 @@ mod config;
 
 use config::Config;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -598,6 +598,78 @@ impl Turso {
         }
     }
 
+    /// The editable variant of `query`: rewrite a single-table SELECT so every
+    /// row carries its rowid, then aggregate the same way `rows` does.
+    ///
+    /// `None` means "not editable" and hands back to the read-only path — a
+    /// view has no rowid, a duplicate column name cannot be addressed, and the
+    /// rewritten statement may simply not parse.
+    fn keyed_query(
+        &self,
+        db: &Path,
+        simple: &SimpleSelect,
+        limit: u64,
+        offset: u64,
+        cancel: Option<&CallCancel>,
+    ) -> Option<ToolOutcome> {
+        let alias = "__svcd_rowid";
+        let tail = if simple.tail.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", simple.tail)
+        };
+        let rewritten = format!(
+            "SELECT rowid AS \"{alias}\", {} FROM {}{tail}",
+            simple.select,
+            quote_identifier(&simple.table)
+        );
+        // Wrap instead of appending: the user's own `LIMIT` cannot be followed
+        // by a second one, and the wrapper keeps the rowid alias as a column.
+        let text = self
+            .run(
+                db,
+                &format!("SELECT * FROM ({rewritten}) LIMIT 1;"),
+                Some("pretty"),
+                cancel,
+            )
+            .ok()?;
+        let mut headers = pretty_columns(&text);
+        if headers.len() < 2 || headers.first().is_none_or(|first| first != alias) {
+            return None;
+        }
+        headers.remove(0);
+        // `SELECT id, id FROM t` would make the aggregate address one column
+        // twice; refuse rather than guess which one the header meant.
+        let mut seen = HashSet::new();
+        if !headers.iter().all(|name| seen.insert(name.clone())) {
+            return None;
+        }
+        let page = format!("SELECT * FROM ({rewritten}) LIMIT {limit} OFFSET {offset}");
+        let sql = keyed_aggregation_sql(alias, &headers, &page);
+        let text = match self.run(db, &sql, Some("list"), cancel) {
+            Ok(text) => text,
+            Err(error) => return Some(ToolOutcome::error(error)),
+        };
+        let rows: Value = match serde_json::from_str(text.trim()) {
+            Ok(rows) => rows,
+            Err(error) => return Some(ToolOutcome::error(format!("cannot decode rows: {error}"))),
+        };
+        let (rows, rowids) = split_rows(rows, true);
+        Some(ToolOutcome::text(
+            json!({
+                "columns": headers,
+                "rows": rows,
+                "rowids": rowids,
+                "editable": true,
+                "table": simple.table,
+                "total": Value::Null,
+                "limit": limit,
+                "offset": offset,
+            })
+            .to_string(),
+        ))
+    }
+
     /// Run a SELECT and return its rows as JSON, so the viewer can draw a grid
     /// for an arbitrary query instead of only for a whole table.
     ///
@@ -637,6 +709,13 @@ impl Turso {
             return ToolOutcome::error("missing sql: the SELECT to run");
         }
         let db = self.database(arguments.get("database").and_then(Value::as_str));
+        // A single-table SELECT can carry its rowid, so the grid edits it in
+        // place; anything else (joins, aggregates, views) stays read-only.
+        if let Some(simple) = split_simple_select(sql) {
+            if let Some(outcome) = self.keyed_query(&db, &simple, limit, offset, cancel) {
+                return outcome;
+            }
+        }
         let probe = format!("SELECT * FROM ({sql}) LIMIT 1;");
         let text = match self.run(&db, &probe, Some("pretty"), cancel) {
             Ok(text) => text,
@@ -996,6 +1075,251 @@ fn aggregation_sql(columns: &[String], page: &str) -> String {
     format!("SELECT json_group_array(json_array({as_json})) FROM ({page});")
 }
 
+/// One `SELECT … FROM <table> [WHERE|ORDER BY|LIMIT …]` over a single plain
+/// table, without `DISTINCT`, aggregates or joins: the shape the viewer can
+/// add `rowid` to and therefore edit in place. Everything else stays read-only.
+struct SimpleSelect {
+    select: String,
+    table: String,
+    tail: String,
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
+}
+
+/// Top-level words of a statement as `(start, end, depth)`, skipping quoted
+/// text and parenthesised subqueries. `None` for anything with a comment: the
+/// scanner does not parse comments, and a rewrite must not guess at them.
+fn scan_words(sql: &str) -> Option<Vec<(usize, usize, usize)>> {
+    let bytes = sql.as_bytes();
+    let mut words = Vec::new();
+    let mut depth = 0usize;
+    let mut start: Option<usize> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        match byte {
+            b'\'' | b'"' | b'`' => {
+                if let Some(found) = start.take() {
+                    words.push((found, i, depth));
+                }
+                let quote = byte;
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == quote {
+                        if i + 1 < bytes.len() && bytes[i + 1] == quote {
+                            i += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'[' => {
+                if let Some(found) = start.take() {
+                    words.push((found, i, depth));
+                }
+                i += 1;
+                while i < bytes.len() && bytes[i] != b']' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'(' => {
+                if let Some(found) = start.take() {
+                    words.push((found, i, depth));
+                }
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                if let Some(found) = start.take() {
+                    words.push((found, i, depth));
+                }
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => return None,
+            b'/' if bytes.get(i + 1) == Some(&b'*') => return None,
+            _ if is_word_byte(byte) => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                i += 1;
+            }
+            _ => {
+                if let Some(found) = start.take() {
+                    words.push((found, i, depth));
+                }
+                i += 1;
+            }
+        }
+    }
+    if let Some(found) = start {
+        words.push((found, bytes.len(), depth));
+    }
+    Some(words)
+}
+
+/// Read one table name at `start`: bare identifier, `"…"`, `` `…` `` or `[…]`.
+fn read_table_name(sql: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = sql.as_bytes();
+    let mut i = start;
+    match *bytes.get(i)? {
+        b'"' | b'`' => {
+            let quote = bytes[i];
+            i += 1;
+            let mut name = String::new();
+            while i < bytes.len() {
+                if bytes[i] == quote {
+                    if i + 1 < bytes.len() && bytes[i + 1] == quote {
+                        name.push(quote as char);
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                name.push(bytes[i] as char);
+                i += 1;
+            }
+            is_identifier(&name).then_some((name, i))
+        }
+        b'[' => {
+            i += 1;
+            let mut name = String::new();
+            while i < bytes.len() && bytes[i] != b']' {
+                name.push(bytes[i] as char);
+                i += 1;
+            }
+            i += 1;
+            is_identifier(&name).then_some((name, i))
+        }
+        byte if is_word_byte(byte) => {
+            let begin = i;
+            while i < bytes.len() && is_word_byte(bytes[i]) {
+                i += 1;
+            }
+            let name = &sql[begin..i];
+            is_identifier(name).then(|| (name.to_string(), i))
+        }
+        _ => None,
+    }
+}
+
+fn split_simple_select(sql: &str) -> Option<SimpleSelect> {
+    let words = scan_words(sql)?;
+    let (from_start, from_end, _) = *words.iter().find(|(start, end, depth)| {
+        *depth == 0 && sql[*start..*end].eq_ignore_ascii_case("from")
+    })?;
+    let head = sql[..from_start].trim_end();
+    let lower = head.to_ascii_lowercase();
+    if !lower.starts_with("select") {
+        return None;
+    }
+    // Keep only the select list: the rewrite prepends its own `SELECT rowid…`.
+    let select = head["select".len()..].trim_start();
+    if select.is_empty() {
+        return None;
+    }
+    // `DISTINCT` and aggregates stop mapping one result row to one table row
+    // once `rowid` joins the projection.
+    const BLOCKED: &[&str] = &[
+        "distinct",
+        "count",
+        "sum",
+        "avg",
+        "total",
+        "min",
+        "max",
+        "group_concat",
+        "string_agg",
+        "json_group_array",
+        "json_group_object",
+    ];
+    for (start, end, depth) in &words {
+        if *depth != 0 || *start >= from_start {
+            continue;
+        }
+        let word = &sql[*start..*end];
+        if BLOCKED
+            .iter()
+            .any(|blocked| word.eq_ignore_ascii_case(blocked))
+        {
+            return None;
+        }
+    }
+    let mut i = from_end;
+    while i < sql.len() && sql.as_bytes()[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let (table, after) = read_table_name(sql, i)?;
+    let mut j = after;
+    while j < sql.len() && sql.as_bytes()[j].is_ascii_whitespace() {
+        j += 1;
+    }
+    let tail = &sql[j..];
+    if !tail.is_empty() {
+        let first = tail.split_whitespace().next().unwrap_or("");
+        if !matches!(
+            first.to_ascii_lowercase().as_str(),
+            "where" | "order" | "limit" | "offset"
+        ) {
+            return None;
+        }
+        // A join, union or GROUP BY would change which rows the grid addresses.
+        for (start, end, depth) in &words {
+            if *depth != 0 || *start < from_end {
+                continue;
+            }
+            let word = sql[*start..*end].to_ascii_lowercase();
+            if matches!(
+                word.as_str(),
+                "join"
+                    | "left"
+                    | "right"
+                    | "inner"
+                    | "outer"
+                    | "cross"
+                    | "natural"
+                    | "union"
+                    | "intersect"
+                    | "except"
+                    | "group"
+                    | "having"
+                    | "window"
+            ) {
+                return None;
+            }
+        }
+    }
+    Some(SimpleSelect {
+        select: select.to_string(),
+        table,
+        tail: tail.to_string(),
+    })
+}
+
+/// `json_group_array(json_array(<key>, …columns))` over one page, with the key
+/// first and BLOB columns shown as a placeholder.
+fn keyed_aggregation_sql(key: &str, columns: &[String], page: &str) -> String {
+    let mut parts = vec![quote_identifier(key)];
+    for column in columns {
+        let quoted = quote_identifier(column);
+        parts.push(format!(
+            "CASE WHEN typeof({quoted}) = 'blob' \
+             THEN '[blob ' || length({quoted}) || ' bytes]' ELSE {quoted} END"
+        ));
+    }
+    format!(
+        "SELECT json_group_array(json_array({})) FROM ({page});",
+        parts.join(", ")
+    )
+}
+
 /// Column names from one `pretty` header: the first line that starts with the
 /// box-drawing bar, split on that bar. The CLI prints the header only when it
 /// has a row to print, which is why `query` probes with `LIMIT 1`.
@@ -1228,6 +1552,48 @@ mod tests {
         assert!(sql.contains("json_group_array(json_array("), "{sql}");
         assert!(sql.contains("typeof(\"a\") = 'blob'"), "{sql}");
         assert!(sql.contains(page), "{sql}");
+    }
+
+    #[test]
+    fn only_single_table_selects_are_rewritable() {
+        let simple =
+            split_simple_select("SELECT id, name FROM users WHERE id > 1 ORDER BY id LIMIT 5")
+                .expect("plain select");
+        assert_eq!(simple.table, "users");
+        assert_eq!(simple.select, "id, name");
+        assert_eq!(simple.tail, "WHERE id > 1 ORDER BY id LIMIT 5");
+        assert_eq!(split_simple_select("SELECT * FROM t").unwrap().tail, "");
+        assert_eq!(
+            split_simple_select("select * from \"weird\"")
+                .unwrap()
+                .table,
+            "weird"
+        );
+
+        // Anything that changes which row a result row addresses stays read-only.
+        assert!(split_simple_select("SELECT count(*) FROM t").is_none());
+        assert!(split_simple_select("SELECT DISTINCT name FROM t").is_none());
+        assert!(split_simple_select("SELECT * FROM a JOIN b ON a.id = b.id").is_none());
+        assert!(split_simple_select("SELECT * FROM a, b").is_none());
+        assert!(split_simple_select("SELECT * FROM t GROUP BY id").is_none());
+        assert!(split_simple_select("WITH x AS (SELECT 1) SELECT * FROM x").is_none());
+        assert!(split_simple_select("SELECT * FROM t -- comment").is_none());
+        assert!(split_simple_select("SELECT * FROM (SELECT * FROM t)").is_none());
+        assert!(split_simple_select("SELECT 1").is_none());
+    }
+
+    #[test]
+    fn a_keyed_aggregation_starts_with_the_rowid() {
+        let sql = keyed_aggregation_sql(
+            "__svcd_rowid",
+            &["name".to_string()],
+            "SELECT * FROM (SELECT 1)",
+        );
+        assert!(
+            sql.starts_with("SELECT json_group_array(json_array(\"__svcd_rowid\", CASE"),
+            "{sql}"
+        );
+        assert!(sql.contains("SELECT * FROM (SELECT 1)"), "{sql}");
     }
 
     #[test]
