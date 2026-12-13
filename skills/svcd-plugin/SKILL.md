@@ -277,7 +277,7 @@ await ui.restartSelf();                             // 改完启动配置后让�
 | `config` / `configSchema` / `configCheck` | 见 §6 |
 | `dependencies` | 依赖的服务 id 数组；宿主在 `start` 前检查，缺依赖拒绝启动；core 已安装即满足 |
 | `ui` | `{type: web|gui|headerless, entry?}`；页面在 `payload/web/` |
-| `icons` | `{png|ico|icns|svg: 包内路径}`；单张 ≤1 MiB，总计 ≤2 MiB |
+| `icons` | `{png|ico|icns|svg: 包内路径}`；单张 ≤1 MiB，总计 ≤2 MiB；进商店目录时单张 ≤256 KiB |
 | `tray` | 一个对象；legacy `{name, command, default?}` 或 menu `{name, items:[...], default?, state?}`；items 1..16 |
 | `author` / `homepage` / `detailUrl` / `license` | 发布建议写全；`detailUrl` 仅 https |
 | `compat` | `{devices:[…]}`；含 `.ko` 必须写；`variants` 在 `.plugin.json` |

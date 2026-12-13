@@ -612,3 +612,26 @@ class CatalogKind(unittest.TestCase):
         self.assertTrue(demo.endswith("| 插件 |"), demo)
         self.assertTrue(mcp.endswith("| 系统组件 |"), mcp)
 
+
+class CheckoutIconsSurviveTheCatalog(unittest.TestCase):
+    """A package icon the catalog can copy, or the store shows a placeholder.
+
+    `icon_for` drops an icon above `MAX_ICON_BYTES` with nothing but a warning
+    in the release log, so an oversized PNG ships and every row for that
+    plugin renders the store's default window drawing. The store never sees
+    the manifest's file, only the catalog copy, so a test in the checkout is
+    the only place this is cheap to notice (photocraft 0.1.4: 305 KiB > 256
+    KiB limit, first format wins so the smaller SVG was never tried).
+    """
+
+    def test_every_plugin_that_declares_an_icon_yields_one(self) -> None:
+        project = ROOT / "plugins"
+        with tempfile.TemporaryDirectory() as icons:
+            for manifest_path in sorted(project.glob("*/package/manifest.json")):
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if not isinstance(manifest.get("icons"), dict):
+                    continue
+                plugin = str(manifest.get("id") or manifest_path.parent.parent.name)
+                icon = catalog.icon_for(manifest_path.parent, manifest, Path(icons), plugin)
+                self.assertIsNotNone(icon, f"{plugin}: 声明的图标超过目录上限或读不出来")
+
