@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "turso",
   "name": "Turso",
-  "version": "0.2.0",
-  "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息，自带网页查看器；Turso CLI 随包分发，数据保存在插件 data 目录",
+  "version": "0.4.0",
+  "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息，自带网页查看器（切换数据库、查询结果直接进表格、就地改/增/删行）；Turso CLI 随包分发，数据保存在插件 data 目录",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -186,6 +186,171 @@
         "path": "payload/bin/turso",
         "args": [
           "rows"
+        ],
+        "timeout": 60
+      }
+    },
+    {
+      "name": "databases",
+      "desc": "列出可切换的数据库文件：插件 data 目录下的 .db/.sqlite/.sqlite3，加上配置里指向别处的那个；返回 JSON：default、data_dir、databases[{file,path,size}]",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "databases"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "name": "update_row",
+      "desc": "按 rowid 修改一行的若干列，返回 {updated}；值会转成 SQL 字面量、列名按标识符引用，列必须已存在。更新前会用 changes() 核对真正改动的行数",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表名：字母、数字、下划线，不能以数字开头"
+          },
+          "rowid": {
+            "type": "integer",
+            "description": "要改的那一行的 rowid（查看器的 rows 能力会一并返回）"
+          },
+          "changes": {
+            "type": "object",
+            "minProperties": 1,
+            "description": "列名 → 新值；值只能是字符串、数字、布尔或 null"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          }
+        },
+        "required": [
+          "table",
+          "rowid",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "update_row"
+        ],
+        "timeout": 60
+      }
+    },
+    {
+      "name": "query",
+      "desc": "执行一条 SELECT 并把结果按 JSON 返回（columns/rows），查看器直接画成表格；只接受单条 SELECT，不能是 INSERT/UPDATE/CREATE",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string",
+            "minLength": 1,
+            "description": "要执行的 SELECT（可带 WITH）"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 200,
+            "description": "最多取多少行，默认 200"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "跳过多少行"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "query"
+        ],
+        "timeout": 60
+      }
+    },
+    {
+      "name": "insert_row",
+      "desc": "插入一行，返回新行的 rowid（{table,rowid}）；values 省略或为空时插入一行默认值",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表名：字母、数字、下划线，不能以数字开头"
+          },
+          "values": {
+            "type": "object",
+            "description": "列名 → 值；值只能是字符串、数字、布尔或 null"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "insert_row"
+        ],
+        "timeout": 60
+      }
+    },
+    {
+      "name": "delete_row",
+      "desc": "按 rowid 删除一行，返回真正删掉的行数（{table,rowid,deleted}）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表名：字母、数字、下划线，不能以数字开头"
+          },
+          "rowid": {
+            "type": "integer",
+            "description": "要删的那一行的 rowid"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          }
+        },
+        "required": [
+          "table",
+          "rowid"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "delete_row"
         ],
         "timeout": 60
       }

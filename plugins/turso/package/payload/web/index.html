@@ -17,6 +17,11 @@
     </div>
   </div>
   <div class="head-meta">
+    <label class="field db-field">数据库
+      <select id="database" aria-label="选择数据库"></select>
+    </label>
+    <input id="db-custom" class="db-custom" type="text" hidden spellcheck="false"
+           placeholder="绝对路径，或 data 目录下的相对路径，回车打开">
     <span class="chip" id="engine">引擎 …</span>
     <span class="chip" id="size">大小 …</span>
     <span class="chip" id="table-count">表 …</span>
@@ -55,9 +60,12 @@
         <button type="button" class="ghost" id="prev" disabled>上一页</button>
         <span class="pager" id="pager">0 / 0</span>
         <button type="button" class="ghost" id="next" disabled>下一页</button>
+        <button type="button" class="ghost" id="insert" disabled>＋ 新增行</button>
         <button type="button" class="ghost" id="structure" disabled>结构</button>
       </div>
     </div>
+
+    <p class="edit-hint" id="edit-hint" hidden>双击单元格改值：Enter 保存，Esc 取消，输入 <code>NULL</code> 置空。</p>
 
     <div class="grid-wrap" id="grid-wrap">
       <table class="grid" id="grid">
@@ -72,14 +80,38 @@
 <section class="console">
   <div class="console-head">
     <strong>SQL 控制台</strong>
-    <span class="muted">Ctrl/⌘ + Enter 运行；结果按 list/pretty 排版显示，写语句也会执行。</span>
+    <span class="muted">Ctrl/⌘ + Enter 运行；SELECT 的结果直接进上面的表格，其它语句按 pretty 排版显示。</span>
     <span class="spacer"></span>
     <button type="button" class="primary" id="run">运行</button>
   </div>
   <textarea id="sql" rows="3" spellcheck="false" placeholder="SELECT * FROM sqlite_master LIMIT 20;"></textarea>
-  <pre class="out" id="sql-out" hidden></pre>
+  <div class="out-wrap" id="out-wrap" hidden>
+    <div class="out-head">
+      <strong id="out-title">输出</strong>
+      <span class="spacer"></span>
+      <button type="button" class="ghost small" id="out-close">关闭</button>
+    </div>
+    <pre class="out" id="sql-out"></pre>
+  </div>
   <p class="console-status" id="sql-status"></p>
 </section>
+
+<div class="modal" id="insert-modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="新增行">
+    <header class="dialog-head">
+      <strong id="insert-title">新增行</strong>
+      <span class="spacer"></span>
+      <button type="button" class="ghost small" id="insert-close">关闭</button>
+    </header>
+    <div class="dialog-body" id="insert-fields"></div>
+    <p class="dialog-hint">留空的列用默认值；输入 <code>NULL</code> 表示空值；数字列会按数字插入。</p>
+    <footer class="dialog-foot">
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="insert-cancel">取消</button>
+      <button type="button" class="primary" id="insert-ok">插入</button>
+    </footer>
+  </div>
+</div>
 
 <script type="module" src="viewer.mjs"></script>
 </body>

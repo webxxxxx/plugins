@@ -99,21 +99,91 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 - BLOB 在 JSON 里放不下，显示成 `[blob N bytes]`；需要内容就自己用 `sql`
   配合 `hex()` 取；
 - `limit` 1..1000（默认 100），`offset` ≥ 0；表名只接受字母、数字、下划线，
-  和 `describe` 一致。
+  和 `describe` 一致；
+- 每一行还带一个 `rowid`（放在 `rowids` 里，和 `rows` 一一对应），`editable`
+  说明这张表能不能就地改；取不到 rowid 时返回空 `rowids` 和 `editable: false`。
+
+### `databases`
+
+列出查看器能切过去的库：插件 `data/` 下的 `.db` / `.sqlite` / `.sqlite3`（最多两
+层，跳过 `tmp/`），再加上配置里那个库（它在 data 外面时就给绝对路径）：
+
+```json
+{ "default": "main.db", "data_dir": "/…/turso/data", "databases": [{ "file": "main.db", "path": "…", "size": 8192 }] }
+```
+
+`file` 就是其它能力 `database` 参数要的值：相对路径从 data 目录解析，绝对路径
+原样使用。
+
+### `update_row`
+
+按 rowid 改一行的若干列：
+
+```json
+{ "table": "users", "rowid": 2, "changes": { "name": "bob", "score": null } }
+→ { "table": "users", "rowid": 2, "updated": 1 }
+```
+
+值只能是字符串、数字、布尔或 `null`：插件把它转成 SQL 字面量（字符串里的 `'` 会
+写成 `''`），列名按标识符引用，所以值里带 `;`、引号或注释也只是一段文本。列必须
+已经存在，否则报错而不是悄悄拼出一个新赋值。`updated` 是 `changes()` 的结果。
+
+### `insert_row`
+
+```json
+{ "table": "users", "values": { "name": "carol", "score": 3.5 } }
+→ { "table": "users", "rowid": 3 }
+```
+
+`values` 省略或为空时插入一行默认值（`INSERT INTO t DEFAULT VALUES`），返回
+`last_insert_rowid()`。NOT NULL 且没有默认值的列必须给值，否则引擎自己报错。
+
+### `delete_row`
+
+```json
+{ "table": "users", "rowid": 2 }
+→ { "table": "users", "rowid": 2, "deleted": 1 }
+```
+
+### `query`
+
+执行一条 SELECT，把结果按 JSON 返回，查看器直接画成表格：
+
+```json
+{ "sql": "SELECT round, count(*) AS n FROM poster_rounds GROUP BY round", "limit": 200 }
+→ { "columns": ["round", "n"], "rows": [[1, 12], [2, 8]], "limit": 200, "offset": 0 }
+```
+
+- 只接受单条 SELECT（可以带 `WITH`）：语句会被包成 `SELECT * FROM (<sql>)`，
+  `INSERT`/`UPDATE`/`CREATE` 或分号拼起来的脚本都会在包装层报语法错误，所以
+  不会出现「跑两遍」；
+- 列名来自一次 `LIMIT 1` 的 `pretty` 探测（SQLite 没有通用的一行转 JSON 的
+  函数），探测没有行时返回 `columns: []` 和 `empty: true`；
+- 结果永远只读：`rowids` 为 `null`、`editable` 为 `false`，要改行回表视图；
+- `limit` 1..1000（默认 200）。
 
 ## 网页查看器
 
 插件声明了 `ui: web`，控制台里打开这个插件的界面就是查看器：
 
-- 左栏列出表和视图，可以按名字筛选；默认选中上次看的那张（记在
-  `localStorage`，换设备/清缓存就回到第一张）。
+- 右上「数据库」下拉列出 `databases` 找到的库（带文件大小），选一个就切过去；
+  最后一项「自定义路径…」可以填绝对路径，或 data 目录下的相对路径。选择记在
+  `localStorage`，刷新页面还在。
+- 左栏列出表和视图，可以按名字筛选；默认选中上次看的那张。
 - 右栏是分页表格：列头带 `describe` 拿到的类型，`NULL` 灰斜体、
   `[blob N bytes]` 也是灰的，单元格悬停能看完整长文本；每页 50/100/200 行，
   底部显示 `当前页 / 总页数`。
-- 底部 SQL 控制台：`Ctrl/⌘ + Enter` 或点「运行」执行，结果按 `pretty` 排版
-  显示；`CREATE`/`INSERT`/`UPDATE`/`DELETE` 这类写语句执行后会刷新表列表和
-  当前表的行。
-- 「结构」按钮把当前表的 `describe` 结果打到控制台输出区。
+- **改行**：双击单元格进入编辑，`Enter` 保存、`Esc` 取消，输入 `NULL` 置空；
+  数字列填非数字会先在本地拦下（不然 SQLite 只回一句 datatype mismatch）。
+  行尾「删除」删整行（会弹确认），工具栏「＋ 新增行」弹出按列生成的表单，
+  留空的列用默认值、`NULL` 表示空值。改/增/删都是真写库，走的分别是
+  `update_row` / `insert_row` / `delete_row`。
+- **查询**：底部 SQL 控制台 `Ctrl/⌘ + Enter` 或点「运行」；`SELECT`/`WITH`
+  的结果**直接画到上面的表格里**（标题变成「查询结果」，只读），回到左侧点表
+  就切回可编辑视图；其它语句（DDL/DML）按 `pretty` 排版显示在输出面板里，写
+  语句执行后会刷新表列表、当前页和库大小。
+- 「结构」按钮把当前表的 `describe` 结果打到输出面板；输出面板右上角「关闭」
+  可以收起来。
 
 页面没有自己的 HTTP 服务，走宿主反代的 `/plugin-ui/<id>/<token>/`，能力调用
 走同目录的 `./rpc`；`plugin-ui.mjs` 是 `sdk/web/` 的 vendor 副本，用
@@ -126,7 +196,7 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 ```bash
 cd plugins/turso
 plugin-tools build --platform x86_64-unknown-linux-gnu --key ~/.svcd-dev/dev.pem
-plugin-tools check dist/turso-0.2.0-x86_64-unknown-linux-gnu.spk
+plugin-tools check dist/turso-0.4.0-x86_64-unknown-linux-gnu.spk
 ```
 
 `build.sh` 从 Turso `v0.8.4` release 下载当前平台的归档到 `out/turso-cache/`，
@@ -143,7 +213,7 @@ plugin-tools check dist/turso-0.2.0-x86_64-unknown-linux-gnu.spk
 ## 安装和打开
 
 ```bash
-plugin install dist/turso-0.2.0-x86_64-unknown-linux-gnu.spk
+plugin install dist/turso-0.4.0-x86_64-unknown-linux-gnu.spk
 plugin start turso
 svc logs turso --lines 100
 ```

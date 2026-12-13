@@ -29,6 +29,9 @@
     --bad-bg: #2d1717;
   }
 }
+/* 组件自己的 display 规则会盖掉 UA 的 [hidden]；统一兜底，否则
+   hidden=true 的元素（输出面板、新增行对话框）仍然可见。 */
+[hidden] { display: none !important; }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
@@ -145,6 +148,60 @@ select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); ba
 }
 .console-status { margin: 0; min-height: 18px; color: var(--muted); font-size: 12px; }
 .console-status.bad { color: var(--bad); }
+
+/* ---- 选库与就地编辑 -------------------------------------------------- */
+.db-field { color: var(--muted); font-size: 12px; }
+.db-field select { max-width: 260px; }
+.db-custom {
+  width: 300px; max-width: 50vw; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--accent); background: var(--panel); color: var(--ink);
+  font-family: var(--mono); font-size: 12.5px;
+}
+.edit-hint { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.grid td.editable { cursor: text; }
+.grid td.editable:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.grid td .cell-input {
+  width: 100%; min-width: 120px; border: 0; outline: 0; border-radius: 4px;
+  background: var(--soft); color: var(--ink); padding: 2px 5px;
+  font: inherit; font-family: var(--mono); font-size: 13px;
+}
+
+/* ---- 输出面板与新增行对话框 ------------------------------------------ */
+button.small { padding: 3px 9px; font-size: 12px; border-radius: 7px; }
+.out-wrap { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+.out-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.out-head strong { color: var(--ink); font-size: 12px; }
+.out { border: 0; border-radius: 0; max-height: 240px; }
+
+.grid td.actions, .grid th.actions { width: 1%; white-space: nowrap; padding: 4px 8px; }
+.grid .row-del {
+  border: 1px solid transparent; background: transparent; color: var(--muted);
+  padding: 2px 7px; border-radius: 6px; font-size: 12px; cursor: pointer;
+}
+.grid .row-del:hover { color: var(--bad); border-color: var(--bad); }
+
+.modal {
+  position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-start; justify-content: center;
+  padding: 10vh 16px; background: rgba(15, 23, 42, .42);
+}
+.dialog {
+  width: min(560px, 100%); max-height: 80vh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+}
+.dialog-head { display: flex; align-items: center; gap: 8px; }
+.dialog-head strong { font-size: 15px; }
+.dialog-body { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.field-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 10px; align-items: center; }
+.field-row label { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.field-row label .type { color: var(--muted); font-weight: 400; font-size: 11px; margin-left: 6px; }
+.field-row input {
+  width: 100%; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); font-family: var(--mono); font-size: 13px;
+}
+.field-row input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 1px; }
+.dialog-hint { margin: 0; color: var(--muted); font-size: 12px; }
+.dialog-foot { display: flex; gap: 8px; align-items: center; }
 
 /* ---- 窄屏 ----------------------------------------------------------- */
 @media (max-width: 760px) {
