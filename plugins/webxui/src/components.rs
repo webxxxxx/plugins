@@ -260,6 +260,7 @@ fn load_package_dir(dir: &Path, builtin: &[String]) -> Result<Component, String>
         catalog: manifest
             .get("catalog")
             .cloned()
+            .map(ensure_style_prop)
             .ok_or_else(|| format!("{name}: component.json 缺 catalog"))?,
         name,
         source,
@@ -347,6 +348,7 @@ pub fn extract(bytes: &[u8], builtin: &[String]) -> Result<Package, String> {
         catalog: manifest
             .get("catalog")
             .cloned()
+            .map(ensure_style_prop)
             .ok_or_else(|| format!("{name}: component.json 缺 catalog"))?,
         name,
         source,
@@ -426,6 +428,30 @@ fn validate_component_name(name: &str) -> Result<(), String> {
         return Err("组件名只能包含 ASCII 字母和数字".to_string());
     }
     Ok(())
+}
+
+/// 给导入组件的 catalog 补上通用的 `style`。
+///
+/// 组件作者只需要声明业务 props；样式是编辑器的跨组件能力，不应该要求每个
+/// component.json 重复一遍。适配器会把 style 落到包装层，所以补进 catalog
+/// 后编辑器命令、AOT 校验和实际渲染三处口径一致。作者已声明 style 时原样保留。
+fn ensure_style_prop(mut catalog: Value) -> Value {
+    let Some(object) = catalog.as_object_mut() else {
+        return catalog;
+    };
+    let props = object
+        .entry("props".to_string())
+        .or_insert_with(|| json!({}));
+    let Some(props) = props.as_object_mut() else {
+        return catalog;
+    };
+    props.entry("style".to_string()).or_insert_with(|| {
+        json!({
+            "type": "json",
+            "description": "受控样式子集（颜色/边框/圆角/字号/字重/行高/字距/对齐/透明度/阴影）"
+        })
+    });
+    catalog
 }
 
 fn validate_catalog(catalog: &Value) -> Result<(), String> {
@@ -685,8 +711,10 @@ fn inline_assets(source: &str, assets: &HashMap<String, String>) -> Result<Strin
 /// `__IMPL__` with the compiled implementation's blob URL before importing.
 ///
 /// 导入组件的实现不保证把 `data-a2ui-*` 转发到自己的根元素，所以适配器把地址
-/// 属性挂在 `display: contents` 的 wrapper 上：画布靠它命中和量尺寸，wrapper
-/// 本身不参与布局（`canvas-dom.ts` 用子元素并集算几何）。
+/// 属性挂在 wrapper 上：没有样式时 wrapper 是 `display: contents`，画布靠子元素
+/// 并集量尺寸；有样式时 wrapper 变成 inline-block 盒子，背景/边框/圆角才有
+/// 可绘制的矩形，文本类样式再继承给实现。`style` 不再转发给实现，避免不支持
+/// 它的组件把对象摊成 DOM 属性。
 pub fn adapter_source(_name: &str, catalog: &Value) -> String {
     let slots = catalog
         .get("slots")
@@ -720,11 +748,11 @@ pub fn adapter_source(_name: &str, catalog: &Value) -> String {
     );
     if snippets.is_empty() && children.is_empty() {
         return format!(
-            "{head}<div style=\"display: contents\" {{...view.attributes}}><Implementation {{...view.props}} /></div>\n"
+            "{head}<div style={{view.rootStyle ?? \"display: contents\"}} {{...view.attributes}}><Implementation {{...view.props}} style={{undefined}} /></div>\n"
         );
     }
     format!(
-        "{head}<div style=\"display: contents\" {{...view.attributes}}><Implementation {{...view.props}}>\n{children}{snippets}</Implementation></div>\n"
+        "{head}<div style={{view.rootStyle ?? \"display: contents\"}} {{...view.attributes}}><Implementation {{...view.props}} style={{undefined}}>\n{children}{snippets}</Implementation></div>\n"
     )
 }
 
@@ -774,6 +802,20 @@ mod tests {
     }
 
     #[test]
+    fn imported_catalog_gets_a_universal_style_prop() {
+        let catalog = ensure_style_prop(json!({
+            "props": { "label": { "type": "string" } }
+        }));
+        assert_eq!(catalog["props"]["style"]["type"], "json");
+        assert_eq!(catalog["props"]["label"]["type"], "string");
+
+        let declared = ensure_style_prop(json!({
+            "props": { "style": { "type": "json", "description": "作者自定义" } }
+        }));
+        assert_eq!(declared["props"]["style"]["description"], "作者自定义");
+    }
+
+    #[test]
     fn adapter_renders_declared_slots() {
         let catalog =
             json!({ "props": {}, "slots": { "children": "children", "trigger": "child" } });
@@ -782,6 +824,8 @@ mod tests {
         assert!(source.contains("{#snippet trigger()}"));
         assert!(source.contains("import { Slot } from \"svelte-a2ui\""));
         assert!(source.contains("__IMPL__"));
+        assert!(source.contains("view.rootStyle"));
+        assert!(source.contains("style={undefined}"));
     }
 
     #[test]
