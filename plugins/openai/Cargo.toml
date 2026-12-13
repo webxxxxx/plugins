@@ -1,6 +1,6 @@
 [package]
 name = "openai"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 publish = false
 
@@ -27,6 +27,8 @@ async-openai = { version = "0.32.0", default-features = false, features = [
     "image",
 ] }
 serde_json = "1"
+# 配置里的 ${secret:组.项} 由共享库展开。
+svcd-secret = { path = "../../sdk/secret" }
 # 图片结果解码 / 消息里的 blob 转 data URI（cargo 树里已有，锁版本）。
 base64 = "0.22"
 # Same http crate reqwest 0.12 uses; HeaderName is the owned name that

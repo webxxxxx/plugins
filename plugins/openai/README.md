@@ -76,6 +76,26 @@
 不联网、不写文件。配置表单的 `api_key` / `headers` 只是界面遮挡，不是保密边界；
 `GET /config`、导出备份、`editconfig --print` 都是明文。
 
+### 用 secret 取值
+
+配置里的任何字符串都可以写 `${secret:组.项}`，加载时由 `svcd-secret` 库换成明文
+（`secret` 系统组件里的值，见 `plugins/secret/README.md`）：
+
+```json
+{
+  "api_key": "${secret:intern.key}",
+  "base_url": "https://discovery-api.intern-ai.org.cn/v1",
+  "apis": [
+    { "id": "ds", "base_url": "https://api.deepseek.com/v1", "api_key": "${secret:ds.key}" }
+  ],
+  "headers": { "X-Trace": "static", "X-Key": "${secret:ds.key}" }
+}
+```
+
+- 组/项不存在时整次调用失败并点名（`没有 intern.key；该组的项：url, key`），不会发空 key；
+- `--check-config` 拿不到组件目录，不展开表达式，只校验形状；
+- 只有字符串会被展开，数字/布尔原样。
+
 ## 能力
 
 所有能力都接受两个本地参数——`api`（用哪个入口）和 `timeout_ms`（覆盖本次超时），

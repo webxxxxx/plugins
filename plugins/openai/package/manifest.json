@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "openai",
   "name": "OpenAI 客户端",
-  "version": "0.3.1",
-  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image；支持在配置里加多套 API（每套一个 id），调用时用 api 参数选",
+  "version": "0.3.2",
+  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image；支持多套 API（api 参数选 id），配置里的字符串可以用 ${secret:组.项} 从 secret 组件取值",
   "category": "tools",
   "author": {
     "name": "webxxxxx",

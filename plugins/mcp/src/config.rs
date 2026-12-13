@@ -90,7 +90,12 @@ impl Config {
             return Ok(Config::default());
         };
         match std::fs::read_to_string(path) {
-            Ok(text) => parse(&text).map_err(|error| format!("{}: {error}", path.display())),
+            Ok(text) => {
+                // 配置里可以写 `${secret:组.项}`（headers / env 里最常见）：先展开再解析。
+                let value = svcd_secret::expand_document(&text)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                parse_value(&value).map_err(|error| format!("{}: {error}", path.display()))
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(error) => Err(format!("{}: {error}", path.display())),
         }
@@ -155,7 +160,11 @@ impl ServerSpec {
 pub fn parse(text: &str) -> Result<Config, String> {
     let value: Value =
         serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}"))?;
-    let root = match &value {
+    parse_value(&value)
+}
+
+pub fn parse_value(value: &Value) -> Result<Config, String> {
+    let root = match value {
         Value::Object(root) => root,
         _ => return Err("the config root must be a JSON object".to_string()),
     };

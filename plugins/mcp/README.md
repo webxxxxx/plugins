@@ -60,6 +60,16 @@ map 形状不再接受；模板与表单都写数组。
 | `timeout_ms` | 单次请求超时，1..=300000，缺省 30000。`mcp.call` 的 `timeout_ms` 参数可单次覆盖。 |
 | `cache_ttl_s` | 工具清单缓存秒数，0..=86400，缺省 300；0 表示不缓存。 |
 
+配置里的字符串也支持 `${secret:组.项}`（`secret` 系统组件的值），在加载配置时展开：
+`headers` / `env` / `url` 里放凭据就不用把 key 明文写在 mcp 配置里。
+
+```json
+{ "servers": [{ "name": "gh", "transport": "http", "url": "https://example.com/mcp",
+                "headers": { "Authorization": "Bearer ${secret:gh.key}" } }] }
+```
+
+组/项不存在时整次调用失败并点名，不会带着空凭据去连。
+
 未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，不联网；
 保存期的回环校验由宿主 #615 负责，运行期由本包兜底（见下）。
 
