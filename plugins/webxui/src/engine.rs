@@ -41,6 +41,8 @@ const WX_HELPER_PARTS_JSON: &str = include_str!("../assets/wx-helpers-parts.json
 /// 构建期预编译并 minify 的内置组件客户端模块（JSON: name -> {code}）。
 const COMPONENT_CLIENT_JSON: &str = include_str!("../assets/component-client.json");
 pub const WX_BOOT_JS: &str = include_str!("../assets/wx-boot.js");
+/// 首屏后加载四个脚本的小 loader（JSON 配置在 #wx-scripts）。
+pub const WX_LOADER_JS: &str = include_str!("../assets/wx-loader.js");
 /// Self-contained Svelte 5 server runtime (`svelte/internal/server` + `svelte/server`).
 const SERVER_RUNTIME_JS: &str = include_str!("../assets/svelte-server.js");
 /// The components' TypeScript helper modules, already transformed to ESM.
@@ -1213,6 +1215,7 @@ fn export_in(
             "runtime": "assets/wx-runtime.js",
             "helpers": "assets/wx-helpers.js",
             "boot": "assets/wx-boot.js",
+            "loader": "assets/wx-loader.js",
         },
         // 岛 chunk 里的 r("wx/<Name>") 需要每个组件的客户端模块。
         "components": components,

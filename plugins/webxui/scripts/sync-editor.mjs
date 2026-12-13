@@ -126,6 +126,11 @@ const generated = [
     target: join(plugin, "assets", "wx-boot.js"),
     script: "node scripts/build-export-assets.mjs",
   },
+  {
+    source: join(webxui, ".scratch", "export-assets", "wx-loader.js"),
+    target: join(plugin, "assets", "wx-loader.js"),
+    script: "node scripts/build-export-assets.mjs",
+  },
 ];
 
 function newestMtime(path) {

@@ -636,6 +636,7 @@ impl Webui {
         for (path, content) in [
             ("assets/wx-runtime.js", crate::engine::WX_RUNTIME_JS),
             ("assets/wx-boot.js", crate::engine::WX_BOOT_JS),
+            ("assets/wx-loader.js", crate::engine::WX_LOADER_JS),
         ] {
             let target = dir.join(path);
             if let Some(parent) = target.parent() {
