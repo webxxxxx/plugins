@@ -25,7 +25,9 @@ pub fn build_zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
                 .write_all(content)
                 .map_err(|error| format!("zip 写入失败 {path}: {error}"))?;
         }
-        writer.finish().map_err(|error| format!("zip 收尾失败: {error}"))?;
+        writer
+            .finish()
+            .map_err(|error| format!("zip 收尾失败: {error}"))?;
     }
     Ok(buffer.into_inner())
 }

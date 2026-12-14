@@ -177,6 +177,7 @@ http://127.0.0.1:7788/p/<name>
 | `status` | 引擎状态、组件数、上次耗时 |
 | `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |
 | `save_refine_session` / `get_refine_session` / `list_refine_sessions` / `delete_refine_session` | AI refine 会话历史：插件数据目录 `refine-sessions/<id>.json`，原子写；列表按 project/page 过滤并清理超过保留期的会话 |
+| `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
 | `cleanup_refine_sessions` | 删除超过保留期（默认 30 天）的 refine 会话 |
 
 `save_file` 的乐观锁失败时返回机器可读的 `CONFLICT actual=<n> expected=<m>`：编辑器据此

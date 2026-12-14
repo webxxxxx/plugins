@@ -728,6 +728,19 @@
       }
     },
     {
+      "name": "get_refine_asset",
+      "desc": "把会话里的图片 asset 还原成 data URL；asset 只能是该会话目录内的文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "maxLength": 96 },
+          "asset": { "type": "string", "maxLength": 128 }
+        },
+        "required": ["id", "asset"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "list_refine_sessions",
       "desc": "按 projectId/pageId 列出 refine 会话摘要（新到旧），顺手清理超过保留期的会话",
       "inputSchema": {

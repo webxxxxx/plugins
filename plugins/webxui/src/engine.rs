@@ -251,8 +251,14 @@ impl Engine {
             .and_then(|value| value.trim().parse::<usize>().ok())
             .map(|count| count.clamp(1, 8))
             .unwrap_or_else(|| {
-                let cpus = thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-                if cpus >= 2 { 2 } else { 1 }
+                let cpus = thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(1);
+                if cpus >= 2 {
+                    2
+                } else {
+                    1
+                }
             })
     }
 
@@ -585,7 +591,10 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
 /// `WEBXUI_ENGINE_TRACE=1` prints how long each compile tier took to load.
 fn trace(label: &str, started: Instant) {
     if std::env::var_os("WEBXUI_ENGINE_TRACE").is_some() {
-        eprintln!("[webxui] {label} tier ready in {} ms", started.elapsed().as_millis());
+        eprintln!(
+            "[webxui] {label} tier ready in {} ms",
+            started.elapsed().as_millis()
+        );
     }
 }
 
@@ -679,7 +688,9 @@ impl Worker {
         }
         let started = Instant::now();
         {
-            let Worker { context, catalog, .. } = self;
+            let Worker {
+                context, catalog, ..
+            } = self;
             let imported_manifest = catalog.imported_manifest();
             context.with(|ctx| -> Result<(), String> {
                 ctx.eval::<(), _>(AOT_BUNDLE_JS)
@@ -751,7 +762,9 @@ impl Worker {
                     .map_err(|error| format!("read __WX_MODULES: {}", describe(&ctx, error)))?;
                 modules
                     .set(SERVER_MODULE, SERVER_RUNTIME_JS)
-                    .map_err(|error| format!("register svelte-server: {}", describe(&ctx, error)))?;
+                    .map_err(|error| {
+                        format!("register svelte-server: {}", describe(&ctx, error))
+                    })?;
                 modules
                     .set(SERVER_SHIM_MODULE, SERVER_SVELTE_SHIM)
                     .map_err(|error| format!("register svelte shim: {}", describe(&ctx, error)))?;
@@ -813,9 +826,12 @@ impl Worker {
         {
             let Worker { context, .. } = self;
             context.with(|ctx| -> Result<(), String> {
-                let (module, promise) = Module::declare(ctx.clone(), SERVER_MODULE, SERVER_RUNTIME_JS)
-                    .and_then(Module::eval)
-                    .map_err(|error| format!("eval svelte-server: {}", describe(&ctx, error)))?;
+                let (module, promise) =
+                    Module::declare(ctx.clone(), SERVER_MODULE, SERVER_RUNTIME_JS)
+                        .and_then(Module::eval)
+                        .map_err(|error| {
+                            format!("eval svelte-server: {}", describe(&ctx, error))
+                        })?;
                 promise
                     .finish::<()>()
                     .map_err(|error| format!("svelte-server promise: {}", describe(&ctx, error)))?;
@@ -852,7 +868,10 @@ impl Worker {
             // 导出计划同样要认导入组件，否则报「catalog 里没有组件 X」。
             ctx.eval::<(), _>("WXExport.registerComponents(__wx_components)")
                 .map_err(|error| {
-                    format!("register imported components for export: {}", describe(&ctx, error))
+                    format!(
+                        "register imported components for export: {}",
+                        describe(&ctx, error)
+                    )
                 })?;
             Ok(())
         })?;
@@ -876,7 +895,9 @@ impl Worker {
             ..
         } = self;
         context.with(|ctx| {
-            render_in(&ctx, components, css_cache, snapshot, title, responsive, tokens)
+            render_in(
+                &ctx, components, css_cache, snapshot, title, responsive, tokens,
+            )
         })
     }
 
@@ -899,15 +920,7 @@ impl Worker {
         } = self;
         context.with(|ctx| {
             export_in(
-                &ctx,
-                components,
-                css_cache,
-                snapshot,
-                name,
-                route,
-                title,
-                responsive,
-                tokens,
+                &ctx, components, css_cache, snapshot, name, route, title, responsive, tokens,
             )
         })
     }
@@ -984,36 +997,36 @@ impl Worker {
 }
 
 fn set_tokens(ctx: &Ctx<'_>, tokens: Option<&str>) -> Result<(), String> {
-  ctx.globals()
-    .set("__wx_tokens", tokens.unwrap_or("null").to_string())
-    .map_err(|error| format!("set tokens: {}", describe(ctx, error)))?;
-  Ok(())
+    ctx.globals()
+        .set("__wx_tokens", tokens.unwrap_or("null").to_string())
+        .map_err(|error| format!("set tokens: {}", describe(ctx, error)))?;
+    Ok(())
 }
 
 fn set_responsive(ctx: &Ctx<'_>, responsive: Option<&str>) -> Result<(), String> {
-  let (ids, profile) = match responsive {
-    Some(json) => {
-      let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|error| format!("解析响应式 profile: {error}"))?;
-      let ids: Vec<String> = value
-        .get("components")
-        .and_then(serde_json::Value::as_object)
-        .map(|components| components.keys().cloned().collect())
-        .unwrap_or_default();
-      (
-        serde_json::to_string(&ids).map_err(|error| format!("序列化响应式 id: {error}"))?,
-        json.to_string(),
-      )
-    }
-    None => ("null".to_string(), "null".to_string()),
-  };
-  ctx.globals()
-    .set("__wx_responsive", ids)
-    .map_err(|error| format!("set responsive ids: {}", describe(ctx, error)))?;
-  ctx.globals()
-    .set("__wx_responsive_profile", profile)
-    .map_err(|error| format!("set responsive profile: {}", describe(ctx, error)))?;
-  Ok(())
+    let (ids, profile) = match responsive {
+        Some(json) => {
+            let value: serde_json::Value = serde_json::from_str(json)
+                .map_err(|error| format!("解析响应式 profile: {error}"))?;
+            let ids: Vec<String> = value
+                .get("components")
+                .and_then(serde_json::Value::as_object)
+                .map(|components| components.keys().cloned().collect())
+                .unwrap_or_default();
+            (
+                serde_json::to_string(&ids).map_err(|error| format!("序列化响应式 id: {error}"))?,
+                json.to_string(),
+            )
+        }
+        None => ("null".to_string(), "null".to_string()),
+    };
+    ctx.globals()
+        .set("__wx_responsive", ids)
+        .map_err(|error| format!("set responsive ids: {}", describe(ctx, error)))?;
+    ctx.globals()
+        .set("__wx_responsive_profile", profile)
+        .map_err(|error| format!("set responsive profile: {}", describe(ctx, error)))?;
+    Ok(())
 }
 
 fn render_in(
@@ -1196,7 +1209,9 @@ fn export_in(
         .set("__wx_islands", hints.as_str())
         .map_err(|error| format!("set islands: {}", describe(ctx, error)))?;
 
-    let output = render_in(ctx, components, css_cache, snapshot, title, responsive, tokens)?;
+    let output = render_in(
+        ctx, components, css_cache, snapshot, title, responsive, tokens,
+    )?;
 
     let meta = serde_json::json!({
         "name": name,
@@ -1638,7 +1653,10 @@ mod tests {
             serde_json::from_str(COMPONENT_CLIENT_JSON).expect("component client map");
         assert!(map.len() >= 60, "内置组件预编译表不应为空");
         for (name, entry) in &map {
-            let code = entry.get("code").and_then(|value| value.as_str()).unwrap_or("");
+            let code = entry
+                .get("code")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
             assert!(!code.is_empty(), "{name} 的预编译代码为空");
         }
     }
@@ -1681,7 +1699,10 @@ mod tests {
         let engine = test_engine();
         engine.warm(false).expect("warm the compiler");
         engine.warm(true).expect("warm the SSR tier");
-        assert!(engine.status().server_ready, "warm(true) must finish the tier");
+        assert!(
+            engine.status().server_ready,
+            "warm(true) must finish the tier"
+        );
         let output = engine
             .render(page("services").expect("services").snapshot, None)
             .expect("render after warm");
@@ -1861,9 +1882,18 @@ mod tests {
             .find(|(path, _)| path.ends_with(".css") && path.contains("theme-contact"))
             .map(|(_, content)| content)
             .expect("page css");
-        assert!(css.contains("--wx-color-bg: #ffffff"), "light theme vars missing");
-        assert!(css.contains(r#"[data-theme="dark"]"#), "dark theme block missing");
-        assert!(css.contains("--wx-color-bg: #000000"), "dark theme value missing");
+        assert!(
+            css.contains("--wx-color-bg: #ffffff"),
+            "light theme vars missing"
+        );
+        assert!(
+            css.contains(r#"[data-theme="dark"]"#),
+            "dark theme block missing"
+        );
+        assert!(
+            css.contains("--wx-color-bg: #000000"),
+            "dark theme value missing"
+        );
     }
 
     #[test]
@@ -1898,7 +1928,10 @@ mod tests {
             .find(|(path, _)| path.ends_with(".css") && path.contains("responsive-contact"))
             .map(|(_, content)| content)
             .expect("page css");
-        assert!(css.contains("@media (max-width: 899px)"), "sidecar media rule missing");
+        assert!(
+            css.contains("@media (max-width: 899px)"),
+            "sidecar media rule missing"
+        );
         assert!(
             css.contains(r#"[data-wx-r="root"]"#),
             "sidecar selector missing"

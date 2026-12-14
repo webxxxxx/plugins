@@ -24,6 +24,8 @@
     type SnapGuide,
   } from "./canvas-scene";
   import { removeEdge, reconnectEdge } from "./canvas-edges";
+  import { rectBetweenPoints, restoreNodePositions } from "./canvas-drag";
+  import { edgeSelection } from "./canvas-selection";
   import { FALLBACK_ICON_PATHS, ICON_PATHS } from "./icon-paths";
 
   let {
@@ -34,6 +36,7 @@
     selected = $bindable(null as string | null),
     selectedIds = $bindable([] as string[]),
     selectedEdge = $bindable(null as EdgeRef | null),
+    selectedNode = $bindable(null as DiagramNode | null),
     snap = true,
     minimap = true,
     grid = true,
@@ -65,6 +68,8 @@
     selectedIds?: string[];
     /** 选中的连线 `{ from, to }`；bindable。点边选中，Delete 删除，拖端点重连。 */
     selectedEdge?: EdgeRef | null;
+    /** 选中的完整节点对象；bindable，节点详情弹窗可直接绑定 id/label。 */
+    selectedNode?: DiagramNode | null;
     /** 显示点阵背景。 */
     grid?: boolean;
     minZoom?: number;
@@ -223,9 +228,15 @@
     selected === null ? null : (nodeById.get(selected) ?? null),
   );
 
+  /** 把选中节点的完整对象同步到 selectedNode 绑定，供详情弹窗读取。 */
+  function selectNodeDetail(nodeId: string | null): void {
+    selectedNode = nodeId === null ? null : (nodeById.get(nodeId) ?? null);
+  }
+
   function selectOnly(nodeId: string): void {
     selectedIds = [nodeId];
     selected = nodeId;
+    selectNodeDetail(nodeId);
   }
 
   /** Shift/Ctrl/Cmd 切换；加入时成为主选择，移除时主选择回落到剩余第一个。 */
@@ -235,19 +246,11 @@
       const next = current.filter((id) => id !== nodeId);
       selectedIds = next;
       if (selected === nodeId) selected = next[0] ?? null;
-      return;
+    } else {
+      selectedIds = [...current, nodeId];
+      selected = nodeId;
     }
-    selectedIds = [...current, nodeId];
-    selected = nodeId;
-  }
-
-  function rectBetween(start: Point, end: Point): Rect {
-    return {
-      x: Math.min(start.x, end.x),
-      y: Math.min(start.y, end.y),
-      width: Math.abs(end.x - start.x),
-      height: Math.abs(end.y - start.y),
-    };
+    selectNodeDetail(selected);
   }
 
   function nodeInRect(node: DiagramNode, rect: Rect): boolean {
@@ -342,9 +345,10 @@
 
   /** 点选中边：节点选择被清空（节点单选/多选与边单选互斥）。 */
   function selectEdge(edge: DiagramEdge): void {
-    selectedEdge = { from: edge.from, to: edge.to };
+    selectedEdge = edgeSelection(edge, nodeById);
     selected = null;
     selectedIds = [];
+    selectNodeDetail(null);
     focusFrame();
     actions?.edgeClick?.({ from: edge.from, to: edge.to });
   }
@@ -482,12 +486,13 @@
     } else {
       selectOnly(nodeId);
     }
+    selectNodeDetail(selected);
 
     const origins = new Map<string, Point>();
     if (isNodeSelected(nodeId)) {
       for (const id of effectiveSelection()) {
-        const selectedNode = nodeById.get(id);
-        if (selectedNode !== undefined) origins.set(id, { x: selectedNode.x, y: selectedNode.y });
+        const originNode = nodeById.get(id);
+        if (originNode !== undefined) origins.set(id, { x: originNode.x, y: originNode.y });
       }
     }
     if (!origins.has(nodeId)) origins.set(nodeId, { x: node.x, y: node.y });
@@ -523,10 +528,11 @@
         additive,
         moved: false,
       };
-      marquee = rectBetween(start, start);
+      marquee = rectBetweenPoints(start, start);
     } else {
       selected = null;
       selectedIds = [];
+      selectNodeDetail(null);
       drag = {
         kind: "pan",
         startX: event.clientX,
@@ -537,16 +543,6 @@
       };
     }
     trackPointer(onDragMove, onDragEnd);
-  }
-
-  /** 把节点位置恢复到拖动起点（pointercancel 用）。 */
-  function restorePositions(origins: ReadonlyMap<string, Point>): unknown[] {
-    return (nodes as unknown[]).map((entry) => {
-      if (typeof entry !== "object" || entry === null) return entry;
-      const record = entry as Record<string, unknown>;
-      const origin = typeof record.id === "string" ? origins.get(record.id) : undefined;
-      return origin === undefined ? entry : { ...record, x: origin.x, y: origin.y };
-    });
   }
 
   function onDragMove(event: PointerEvent): void {
@@ -564,7 +560,7 @@
       const point = worldPoint(event);
       current.currentX = point.x;
       current.currentY = point.y;
-      marquee = rectBetween({ x: current.startX, y: current.startY }, point);
+      marquee = rectBetweenPoints({ x: current.startX, y: current.startY }, point);
       return;
     }
     const zoom = viewport.zoom === 0 ? 1 : viewport.zoom;
@@ -599,7 +595,7 @@
     if (current === null) return;
     // pointercancel：指针被系统接管（触控滚动/浏览器手势），回到起点且不提交 action。
     if (event.type === "pointercancel") {
-      if (current.kind === "node") nodes = restorePositions(current.origins);
+      if (current.kind === "node") nodes = restoreNodePositions(nodes, current.origins);
       if (current.kind === "marquee") marquee = null;
       if (current.kind === "pan") viewport = { ...viewport, x: current.originX, y: current.originY };
       return;
@@ -618,10 +614,11 @@
       if (!current.moved) {
         selected = null;
         selectedIds = [];
+        selectNodeDetail(null);
         actions?.canvasClick?.();
         return;
       }
-      const box = rectBetween(
+      const box = rectBetweenPoints(
         { x: current.startX, y: current.startY },
         { x: current.currentX, y: current.currentY },
       );
@@ -631,6 +628,7 @@
         : hits;
       selectedIds = ids;
       selected = hits[0] ?? (current.additive ? selected : null);
+      selectNodeDetail(selected);
       return;
     }
     if (current.moved) {

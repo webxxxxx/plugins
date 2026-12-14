@@ -69,6 +69,7 @@ const CAPABILITIES: &[&str] = &[
     "refine",
     "save_refine_session",
     "get_refine_session",
+    "get_refine_asset",
     "list_refine_sessions",
     "delete_refine_session",
     "cleanup_refine_sessions",
@@ -233,6 +234,10 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
+            "get_refine_asset" => match self.get_refine_asset(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             "list_refine_sessions" => match self.list_refine_sessions(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
@@ -276,6 +281,18 @@ impl Webui {
             .and_then(Value::as_str)
             .ok_or_else(|| "get_refine_session 需要 id".to_string())?;
         refine_sessions::get(&self.paths, id)
+    }
+
+    fn get_refine_asset(&self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_refine_asset 需要 id".to_string())?;
+        let asset = arguments
+            .get("asset")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_refine_asset 需要 asset".to_string())?;
+        refine_sessions::get_asset(&self.paths, id, asset)
     }
 
     fn list_refine_sessions(&self, arguments: &Value) -> Result<Value, String> {
