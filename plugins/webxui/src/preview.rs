@@ -163,6 +163,8 @@ struct Response {
     disposition: Option<String>,
     /// 已 gzip 时写 `Content-Encoding`。
     encoding: Option<&'static str>,
+    /// 重定向目标；`/aot/<id>` 不带尾斜杠时补斜杠，保证相对资源路径正确。
+    location: Option<String>,
 }
 
 fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response {
@@ -173,7 +175,14 @@ fn response(status: u16, content_type: &'static str, body: Vec<u8>) -> Response 
         cache: "no-store",
         disposition: None,
         encoding: None,
+        location: None,
     }
+}
+
+fn redirect(location: String) -> Response {
+    let mut result = response(302, "text/plain; charset=utf-8", Vec::new());
+    result.location = Some(location);
+    result
 }
 
 fn html(body: String) -> Response {
@@ -224,7 +233,12 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
         return serve_file(&ctx.paths.data.join("exports"), rest);
     }
     // 导出网站的静态预览：/aot/<id>/<path>，缺省 index.html。
+    // `/aot/<id>` 必须先补尾斜杠：否则页面里的 `./assets/...` 会解析到
+    // `/aot/assets/...`，CSS 与脚本全部 404，页面看起来“没样式”。
     if let Some(rest) = path.strip_prefix("/aot/") {
+        if !rest.is_empty() && !rest.contains('/') {
+            return redirect(format!("/aot/{rest}/"));
+        }
         let (id, tail) = rest.split_once('/').unwrap_or((rest, ""));
         if id.is_empty() || id.contains("..") {
             return not_found("invalid export");
@@ -607,6 +621,7 @@ fn write_response(
         .unwrap_or_default();
     let reason = match response.status {
         200 => "OK",
+        302 => "Found",
         404 => "Not Found",
         405 => "Method Not Allowed",
         500 => "Internal Server Error",
@@ -617,14 +632,20 @@ fn write_response(
         .as_ref()
         .map(|value| format!("Content-Disposition: {value}\r\n"))
         .unwrap_or_default();
+    let location = response
+        .location
+        .as_ref()
+        .map(|value| format!("Location: {value}\r\n"))
+        .unwrap_or_default();
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n{}{}Connection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n{}{}{}Connection: close\r\n\r\n",
         response.status,
         reason,
         response.content_type,
         response.body.len(),
         response.cache,
         disposition,
+        location,
         encoding
     );
     stream.write_all(head.as_bytes())?;
