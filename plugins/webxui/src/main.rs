@@ -25,6 +25,7 @@ mod export_zip;
 mod files;
 mod pages;
 mod preview;
+mod refine_sessions;
 mod snippets;
 
 use components::Paths;
@@ -66,6 +67,11 @@ const CAPABILITIES: &[&str] = &[
     "delete_snippet",
     "status",
     "refine",
+    "save_refine_session",
+    "get_refine_session",
+    "list_refine_sessions",
+    "delete_refine_session",
+    "cleanup_refine_sessions",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -219,6 +225,26 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
+            "save_refine_session" => match self.save_refine_session(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "get_refine_session" => match self.get_refine_session(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "list_refine_sessions" => match self.list_refine_sessions(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "delete_refine_session" => match self.delete_refine_session(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "cleanup_refine_sessions" => match self.cleanup_refine_sessions(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -237,6 +263,45 @@ impl Plugin for Webui {
 impl Webui {
     /// AI refine 的模型调用：不在插件里持有 API key，直接转给宿主托管的
     /// openai 系统组件（openai.chat 当前是非流式）。
+    fn save_refine_session(&self, arguments: &Value) -> Result<Value, String> {
+        let session = arguments
+            .get("session")
+            .ok_or_else(|| "save_refine_session 需要 session 对象".to_string())?;
+        refine_sessions::save(&self.paths, session)
+    }
+
+    fn get_refine_session(&self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_refine_session 需要 id".to_string())?;
+        refine_sessions::get(&self.paths, id)
+    }
+
+    fn list_refine_sessions(&self, arguments: &Value) -> Result<Value, String> {
+        let project = arguments.get("projectId").and_then(Value::as_str);
+        let page = arguments.get("pageId").and_then(Value::as_str);
+        Ok(json!({ "sessions": refine_sessions::list(&self.paths, project, page) }))
+    }
+
+    fn delete_refine_session(&self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delete_refine_session 需要 id".to_string())?;
+        refine_sessions::delete(&self.paths, id)?;
+        Ok(json!({ "deleted": true }))
+    }
+
+    fn cleanup_refine_sessions(&self, arguments: &Value) -> Result<Value, String> {
+        let days = arguments
+            .get("retentionDays")
+            .and_then(Value::as_u64)
+            .unwrap_or(refine_sessions::RETENTION_DAYS);
+        let removed = refine_sessions::cleanup(&self.paths, days)?;
+        Ok(json!({ "removed": removed, "retentionDays": days.max(1) }))
+    }
+
     fn refine(&self, arguments: &Value) -> Result<Value, String> {
         let messages = arguments
             .get("messages")

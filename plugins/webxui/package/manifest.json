@@ -699,6 +699,72 @@
         ],
         "additionalProperties": true
       }
+    },
+    {
+      "name": "save_refine_session",
+      "desc": "把一份 AI refine 会话（消息 + 自动运行记录）原子写入插件数据目录 refine-sessions/<id>.json",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "object",
+            "description": "{id, projectId, pageId, title, mode, status, messages, runs, ...}；服务端补 format/createdAt/updatedAt"
+          }
+        },
+        "required": ["session"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_refine_session",
+      "desc": "读取一份 refine 会话完整 JSON",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "maxLength": 96 }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_refine_sessions",
+      "desc": "按 projectId/pageId 列出 refine 会话摘要（新到旧），顺手清理超过保留期的会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": { "type": "string" },
+          "pageId": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_refine_session",
+      "desc": "删除一份 refine 会话文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "maxLength": 96 }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cleanup_refine_sessions",
+      "desc": "删除超过保留期的 refine 会话；默认 30 天",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "retentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650
+          }
+        },
+        "additionalProperties": false
+      }
     }
   ]
 }
