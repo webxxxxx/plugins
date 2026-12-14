@@ -1,7 +1,7 @@
 <script lang="ts">
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { boxStyleOf, type BoxProps } from "./layout";
-  import { joinDeclarations, styleDeclarationsOf } from "./style";
+  import type { BoxProps, FlexItemProps } from "./layout";
+  import { canvasStyleOf } from "./canvas-style";
   import {
     drawScene,
     edgeAtPoint,
@@ -43,15 +43,9 @@
     minZoom = 0.25,
     maxZoom = 2.5,
     background,
-    width,
-    height,
-    minWidth,
-    minHeight,
-    maxWidth,
-    maxHeight,
-    style,
-    a11y,
-    actions,
+    width, height, minWidth, minHeight, maxWidth, maxHeight,
+    grow, shrink, basis, alignSelf, order, widthPercent, heightPercent,
+    style, a11y, actions,
     ...rest
   }: {
     /** 静态场景：rect/line/circle/text 的 JSON 数组（nodes 为空时使用）。 */
@@ -79,7 +73,7 @@
     a11y?: unknown;
     /** 组件事件/配置型 action；事件会带 payload（例如 nodeTool 的 { nodeId, tool }）。 */
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
-  } & BoxProps = $props();
+  } & BoxProps & FlexItemProps = $props();
 
   const shapes = $derived(normalizeScene(scene));
   const diagramNodes = $derived(normalizeNodes(nodes));
@@ -95,10 +89,10 @@
   const boxHeight = $derived(isDiagram ? height : (height ?? 200));
 
   const inlineStyle = $derived(
-    joinDeclarations(
-      styleDeclarationsOf(style),
-      boxStyleOf({ width: boxWidth, height: boxHeight, minWidth, minHeight, maxWidth, maxHeight }),
-    ),
+    canvasStyleOf({
+      width: boxWidth, height: boxHeight, minWidth, minHeight, maxWidth, maxHeight,
+      grow, shrink, basis, alignSelf, order, widthPercent, heightPercent, style,
+    }),
   );
 
   // 静态场景绘制：DPR 缩放 + 重绘；没有 2D context 时跳过。

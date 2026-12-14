@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { layoutStyleOf, type BoxProps, type LayoutAlign } from "./layout";
+  import { layoutStyleOf, type BoxProps, type FlexItemProps, type LayoutAlign } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
   let {
@@ -13,6 +13,8 @@
     paddingX,
     paddingY,
     align,
+    widthPercent,
+    heightPercent,
     width,
     height,
     minWidth,
@@ -38,7 +40,7 @@
     style?: unknown;
     a11y?: unknown;
     children?: Snippet;
-  } & BoxProps = $props();
+  } & BoxProps & FlexItemProps = $props();
 
   const columnCount = $derived(
     Number.isFinite(columns) ? Math.min(12, Math.max(1, Math.trunc(columns))) : 1,
@@ -56,6 +58,8 @@
         paddingX,
         paddingY,
         align,
+        widthPercent,
+        heightPercent,
         width,
         height,
         minWidth,
