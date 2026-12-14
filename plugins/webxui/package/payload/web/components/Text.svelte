@@ -48,6 +48,14 @@
   } & BoxProps & FlexItemProps = $props();
 
   const clamp = $derived(lineClampDeclarations(maxLines));
+  // 契约上 text 是 string（或 { path } 解析后的值）；对象字面量不应显示成 [object Object]。
+  const renderedText = $derived(
+    typeof text === "string"
+      ? text
+      : typeof text === "number" || typeof text === "boolean"
+        ? String(text)
+        : "",
+  );
 
   // 布局/样式分离：weight 是 flex-grow（布局），style 是外观。
   const inlineStyle = $derived(
@@ -74,7 +82,7 @@
   aria-label={ariaLabel}
   {...accessibilityAttributes(a11y)}
 >
-  <span class="wx-text-content">{String(text ?? "")}</span>
+  <span class="wx-text-content">{renderedText}</span>
 </span>
 
 <style>
