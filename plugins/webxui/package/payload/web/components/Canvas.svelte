@@ -336,7 +336,7 @@
     const exists = diagramEdges.some((edge) => edge.from === draft.from && edge.to === to);
     if (!exists) {
       edges = [...(edges as unknown[]), { from: draft.from, to }];
-      actions?.connect?.();
+      actions?.connect?.({ from: draft.from, to });
     }
   }
 
@@ -346,7 +346,7 @@
     selected = null;
     selectedIds = [];
     focusFrame();
-    actions?.edgeClick?.();
+    actions?.edgeClick?.({ from: edge.from, to: edge.to });
   }
 
   /** Delete：边由组件自己删（edges 是 bindable），节点交给宿主的 deleteSelected。 */
@@ -355,7 +355,7 @@
     if (edge === null) return;
     edges = removeEdge(edges as unknown[], edge);
     selectedEdge = null;
-    actions?.edgeDelete?.();
+    actions?.edgeDelete?.({ from: edge.from, to: edge.to });
   }
 
   function startReconnect(event: PointerEvent, edge: DiagramEdge, end: "from" | "to"): void {
@@ -388,7 +388,7 @@
     if (result === null) return;
     edges = result.edges;
     selectedEdge = result.next;
-    actions?.edgeReconnect?.();
+    actions?.edgeReconnect?.({ from: result.next.from, to: result.next.to });
   }
 
   /** 缩略图拖动：布局与元素位置在按下时冻结，之后每次移动只换算世界坐标。 */
@@ -609,7 +609,7 @@
         actions?.nodeMove?.();
       } else {
         if (current.collapseOnClick) selectOnly(current.nodeId);
-        actions?.nodeClick?.();
+        actions?.nodeClick?.({ nodeId: current.nodeId });
       }
       return;
     }
