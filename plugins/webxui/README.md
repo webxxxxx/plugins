@@ -45,7 +45,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 出错统一走右下角红色 toast；输入用应用内 `<dialog>`（新建/重命名/存版本/恢复版本），
   不再弹浏览器原生 prompt；
 - 「存版本」/「历史」：命名版本与恢复（恢复前自动落 `before-restore-<n>`）；
-- 「AOT 导出」：下载**交互站点** zip（HTML + 岛 chunk + CSS + 运行时，`file://` 直接打开）；「AOT 预览」在浏览器里看同一份产物；页面有响应式覆盖时，sidecar 的 `@media` CSS 与 `data-wx-r` 标记会一起进产物（编辑器把当前 profile 作为 `export_site.responsive` 传入，插件只透传）；
+- 「AOT 导出」：下载**交互站点** zip（HTML + 岛 chunk + CSS + 运行时，`file://` 直接打开）；菜单可选 **导出 MPA**（默认整页跳转）或 **导出 SPA**（`soft-document` 软导航：每页仍是完整 HTML，HTTP 下站内链接无刷新切换，`file://` 自动退回 MPA）；「AOT 预览」在浏览器里看同一份产物；页面有响应式覆盖时，sidecar 的 `@media` CSS 与 `data-wx-r` 标记会一起进产物（编辑器把当前 profile 作为 `export_site.responsive` 传入，插件只透传）；
 - 顶栏最右侧「返回」回项目工作台；所有动作按钮统一有边框。
 
 **预览服务**由插件在 Rust 里启动（std TCP，无框架）：
@@ -171,7 +171,7 @@ http://127.0.0.1:7788/p/<name>
 | `save_version` / `list_versions` / `restore_version` / `delete_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本）、删除历史记录 |
 | `list_assets` / `upload_asset` / `delete_asset` | 项目资源读写；上传走 `$blob`，单文件 8 MiB / 总量 64 MiB，未引用才能删 |
 | `export_file_archive` / `import_file_archive` | 带资源的 `.wxui` zip 导出/导入；导入重写 `/f/` 项目 id |
-| `export_site` | 整份文件 AOT zip；资源进 `media/` 并改写页面 URL |
+| `export_site` | 整份文件 AOT zip；资源进 `media/` 并改写页面 URL；`navigation: "hard" | "soft-document"` 切换 MPA / SPA 软导航 |
 | `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
 | `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
 | `status` | 引擎状态、组件数、上次耗时 |

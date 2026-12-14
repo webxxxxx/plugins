@@ -754,6 +754,11 @@ impl Webui {
     fn export_site(&mut self, arguments: &Value) -> Result<Value, String> {
         // 三种入参：file（整份文件的所有页）、snapshot（单页）、两者都没有就报错。
         let version = arguments.get("version").and_then(Value::as_u64);
+        let navigation = match arguments.get("navigation").and_then(Value::as_str) {
+            None | Some("hard") => None,
+            Some("soft-document") => Some("soft-document"),
+            Some(value) => return Err(format!("不支持的 navigation：{value}")),
+        };
         let mut tokens = tokens_json(arguments.get("tokens"))?;
         let mut targets: Vec<(String, String, String, String, Option<String>)> = Vec::new();
         // 资源来源：当前文件读 live assets/；版本导出读版本冻结的 assets/。
@@ -874,9 +879,10 @@ impl Webui {
             .iter()
             .map(|(name, route, title, snapshot, responsive)| {
                 format!(
-                    "{name}\u{0}{route}\u{0}{title}\u{0}{snapshot}\u{0}{}\u{0}{}\u{0}{components_stamp}\u{0}{build_stamp}",
+                    "{name}\u{0}{route}\u{0}{title}\u{0}{snapshot}\u{0}{}\u{0}{}\u{0}{}\u{0}{components_stamp}\u{0}{build_stamp}",
                     responsive.as_deref().unwrap_or(""),
-                    tokens.as_deref().unwrap_or("")
+                    tokens.as_deref().unwrap_or(""),
+                    navigation.unwrap_or("hard")
                 )
             })
             .collect();
@@ -931,7 +937,7 @@ impl Webui {
             .export_engine
             .as_ref()
             .ok_or_else(|| "导出 worker 不可用".to_string())?;
-        let files = export_targets(engine, &targets, tokens.as_deref())?;
+        let files = export_targets(engine, &targets, tokens.as_deref(), navigation)?;
         std::fs::create_dir_all(&dir).map_err(|error| format!("建导出目录失败: {error}"))?;
 
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1357,6 +1363,7 @@ fn export_targets(
     engine: &Engine,
     targets: &[(String, String, String, String, Option<String>)],
     tokens: Option<&str>,
+    navigation: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     let mut files: Vec<(String, String)> = Vec::new();
     let mut merge = |page_files: Vec<(String, String)>| {
@@ -1385,6 +1392,7 @@ fn export_targets(
                             Some(title),
                             responsive.as_deref(),
                             tokens,
+                            navigation,
                         )
                     }),
                 ));
@@ -1410,6 +1418,7 @@ fn export_targets(
             Some(title),
             responsive.as_deref(),
             tokens,
+            navigation,
         )?);
     } else {
         for (name, route, title, snapshot, responsive) in targets {
@@ -1420,6 +1429,7 @@ fn export_targets(
                 Some(title),
                 responsive.as_deref(),
                 tokens,
+                navigation,
             )?);
         }
     }

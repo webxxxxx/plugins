@@ -227,6 +227,7 @@ enum Job {
         title: Option<String>,
         responsive: Option<String>,
         tokens: Option<String>,
+        navigation: Option<String>,
         reply: Sender<Result<Vec<(String, String)>, String>>,
     },
 }
@@ -376,7 +377,7 @@ impl Engine {
         route: &str,
         title: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
-        self.export_page_with(snapshot, name, route, title, None, None)
+        self.export_page_with(snapshot, name, route, title, None, None, None)
     }
 
     /// 导出带页面响应式 profile；sidecar CSS 由 AOT bundle 追加到页面 CSS。
@@ -388,9 +389,10 @@ impl Engine {
         title: Option<&str>,
         responsive: Option<&str>,
         tokens: Option<&str>,
+        navigation: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         let index = self.next.fetch_add(1, Ordering::Relaxed) % self.txs.len();
-        self.export_page_with_on(index, snapshot, name, route, title, responsive, tokens)
+        self.export_page_with_on(index, snapshot, name, route, title, responsive, tokens, navigation)
     }
 
     /// 固定派发到某个 worker。单页预览必须钉在一个 VM 上，否则每次导出轮询到
@@ -404,6 +406,7 @@ impl Engine {
         title: Option<&str>,
         responsive: Option<&str>,
         tokens: Option<&str>,
+        navigation: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         let (reply, rx) = mpsc::channel();
         let tx = self
@@ -417,6 +420,7 @@ impl Engine {
             title: title.map(str::to_string),
             responsive: responsive.map(str::to_string),
             tokens: tokens.map(str::to_string),
+            navigation: navigation.map(str::to_string),
             reply,
         })
         .map_err(|_| "渲染线程已退出".to_string())?;
@@ -502,6 +506,7 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                 title,
                 responsive,
                 tokens,
+                navigation,
                 reply,
             } => {
                 let result = ensure_worker(&mut worker, &paths).and_then(|worker| {
@@ -512,6 +517,7 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                         title.as_deref(),
                         responsive.as_deref(),
                         tokens.as_deref(),
+                        navigation.as_deref(),
                     )
                 });
                 match result {
@@ -909,6 +915,7 @@ impl Worker {
         title: Option<&str>,
         responsive: Option<&str>,
         tokens: Option<&str>,
+        navigation: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         self.ensure_export()?;
         self.ensure_server()?;
@@ -921,6 +928,7 @@ impl Worker {
         context.with(|ctx| {
             export_in(
                 &ctx, components, css_cache, snapshot, name, route, title, responsive, tokens,
+                navigation,
             )
         })
     }
@@ -1168,6 +1176,7 @@ fn export_in(
     title: Option<&str>,
     responsive: Option<&str>,
     tokens: Option<&str>,
+    navigation: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     ctx.globals()
         .set("__wx_snapshot", snapshot)
@@ -1234,6 +1243,7 @@ fn export_in(
         },
         // 岛 chunk 里的 r("wx/<Name>") 需要每个组件的客户端模块。
         "components": components,
+        "navigation": navigation,
     })
     .to_string();
     ctx.globals()
@@ -1663,7 +1673,7 @@ mod tests {
 
     #[test]
     fn export_helpers_only_include_referenced_namespaces() {
-        assert_eq!(helper_parts().len(), 20, "20 个 helpers 命名空间都要有分包");
+        assert_eq!(helper_parts().len(), 22, "22 个 helpers 命名空间都要有分包");
         let files = vec![(
             "assets/p-test-anchor.js".to_string(),
             "r(\"wx/helpers/layout\"); r(\"wx/helpers/style\");".to_string(),
@@ -1873,6 +1883,7 @@ mod tests {
                 None,
                 None,
                 Some(tokens.as_str()),
+                None,
             )
             .expect("theme export")
             .into_iter()
@@ -1897,6 +1908,34 @@ mod tests {
     }
 
     #[test]
+    fn exported_site_can_enable_soft_document_navigation() {
+        let engine = test_engine();
+        let contact = page("contact-form").expect("contact-form");
+        let files: HashMap<String, String> = engine
+            .export_page_with(
+                contact.snapshot,
+                "spa-contact",
+                "/",
+                None,
+                None,
+                None,
+                Some("soft-document"),
+            )
+            .expect("spa export")
+            .into_iter()
+            .collect();
+        let html = files.get("index.html").expect("index.html");
+        assert!(
+            html.contains(r#"data-wx-nav="soft-document""#),
+            "soft navigation mode is not written to the document root"
+        );
+        assert!(
+            html.contains("data-wx-swap") || html.contains("wx-boot.js"),
+            "soft navigation boot is missing"
+        );
+    }
+
+    #[test]
     fn exported_site_carries_responsive_sidecar() {
         let engine = test_engine();
         let contact = page("contact-form").expect("contact-form");
@@ -1913,6 +1952,7 @@ mod tests {
                 "/",
                 None,
                 Some(responsive.as_str()),
+                None,
                 None,
             )
             .expect("responsive export")

@@ -214,7 +214,7 @@
     },
     {
       "name": "export_site",
-      "desc": "AOT 交互导出：按 snapshot 生成可交互站点（岛 + 经典脚本 + 确定性 ZIP），返回下载 URL",
+      "desc": "AOT 交互导出：按 snapshot 生成可交互站点（岛 + 经典脚本 + 确定性 ZIP），navigation 可选 MPA 或 SPA 软导航，返回下载 URL",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -238,6 +238,11 @@
           },
           "title": {
             "type": "string"
+          },
+          "navigation": {
+            "type": "string",
+            "enum": ["hard", "soft-document"],
+            "description": "站内导航模式：hard（默认）= MPA 整页跳转；soft-document = SPA 软导航，每页仍是完整 HTML，站内链接无刷新切换，file:// 自动退回 MPA"
           }
         },
         "additionalProperties": false
