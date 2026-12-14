@@ -228,6 +228,9 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
     if let Some(rest) = path.strip_prefix("/rt/") {
         return serve_file(&ctx.paths.web.join("editor").join("rt"), rest);
     }
+    if path == "/icons-sprite.svg" || path == "/icons-index.json" {
+        return serve_file(&ctx.paths.web.join("editor"), path.trim_start_matches('/'));
+    }
     // 导出包：只认 exports/<id>.zip；serve_file 已经拒绝 .. 与空段。
     if let Some(rest) = path.strip_prefix("/export/") {
         return serve_file(&ctx.paths.data.join("exports"), rest);

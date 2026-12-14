@@ -4,7 +4,7 @@
   import { joinDeclarations, styleDeclarationsOf } from "./style";
   import { FALLBACK_ICON_PATHS, ICON_PATHS } from "./icon-paths";
 
-  // 路径表与 Canvas 节点共用（见 icon-paths.ts）。
+  // 核心图标直接用内置路径；其余 Lucide 图标由页面/编辑器的 sprite symbol 提供。
   let {
     name = "",
     label,
@@ -25,7 +25,7 @@
     a11y,
     ...rest
   }: {
-    /** 图标名（check/close/plus/minus/star/search/info/warning/user/mail/arrowRight/calendar/clock/inbox）。 */
+    /** 图标名：核心内置名或任意 Lucide 图标名（如 arrow-right / calendar-heart）。 */
     name?: string;
     /** 读屏名；不给时用 name。装饰性图标请把 aria-hidden 交给 @accessibility.hidden。 */
     label?: string;
@@ -35,7 +35,10 @@
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
 
-  const paths = $derived(ICON_PATHS[name] ?? FALLBACK_ICON_PATHS);
+  const paths = $derived(ICON_PATHS[name]);
+  const useSymbol = $derived(
+    paths === undefined && /^[A-Za-z0-9_-]+$/.test(name) ? `#wx-icon-${name}` : null,
+  );
 
   const inlineStyle = $derived(
     joinDeclarations(
@@ -61,9 +64,17 @@
   style={inlineStyle}
   {...accessibilityAttributes(a11y)}
 >
-  {#each paths as path (path)}
-    <path d={path}></path>
-  {/each}
+  {#if paths !== undefined}
+    {#each paths as path (path)}
+      <path d={path}></path>
+    {/each}
+  {:else if useSymbol !== null}
+    <use href={useSymbol}></use>
+  {:else}
+    {#each FALLBACK_ICON_PATHS as path (path)}
+      <path d={path}></path>
+    {/each}
+  {/if}
 </svg>
 
 <style>

@@ -84,7 +84,7 @@ rmSync(join(plugin, "package", "payload", "web", "preview.html"), { force: true 
  * 改了 catalog 却没重新生成时，编辑器能编辑、一导出就报「没有声明 prop」。
  * 这里先把生成物复制过来，并在比源码旧时直接失败，逼出重新生成。
  */
-const watchers = ["src/a2ui", "src/aot", "src/components", "src/export", "src/runtime"];
+const watchers = ["src/a2ui", "src/aot", "src/components", "src/export", "src/icons", "src/runtime"];
 const generated = [
   {
     source: join(webxui, "spikes", "rquickjs-aot", "assets", "aot-bundle.js"),

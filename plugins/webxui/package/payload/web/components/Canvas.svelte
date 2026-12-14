@@ -26,7 +26,7 @@
   import { removeEdge, reconnectEdge } from "./canvas-edges";
   import { rectBetweenPoints, restoreNodePositions } from "./canvas-drag";
   import { edgeSelection } from "./canvas-selection";
-  import { FALLBACK_ICON_PATHS, ICON_PATHS } from "./icon-paths";
+  import { ICON_PATHS } from "./icon-paths";
 
   let {
     scene = [],
@@ -683,7 +683,13 @@
     actions?.viewportChange?.();
   }
 </script>
-
+{#snippet iconGlyph(name: string)}
+  {#if ICON_PATHS[name]}
+    {#each ICON_PATHS[name] as path (path)}<path d={path}></path>{/each}
+  {:else}
+    <use href={`#wx-icon-${name}`}></use>
+  {/if}
+{/snippet}
 {#if isDiagram}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (role=application 是可聚焦的复合组件) -->
   <div
@@ -820,16 +826,12 @@
               stroke-linejoin="round"
               aria-hidden="true"
             >
-              {#each (node.status === "success" ? ICON_PATHS.check : ICON_PATHS.warning) ?? FALLBACK_ICON_PATHS as path (path)}
-                <path d={path}></path>
-              {/each}
+              {@render iconGlyph(node.status === "success" ? "check" : "warning")}
             </svg>
           {/if}
           {#if node.icon !== ""}
             <svg class="wx-diagram-node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              {#each ICON_PATHS[node.icon] ?? FALLBACK_ICON_PATHS as path (path)}
-                <path d={path}></path>
-              {/each}
+              {@render iconGlyph(node.icon)}
             </svg>
           {/if}
           <span class="wx-diagram-node-text">
@@ -897,9 +899,7 @@
               }}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                {#each ICON_PATHS[tool] ?? FALLBACK_ICON_PATHS as path (path)}
-                  <path d={path}></path>
-                {/each}
+                {@render iconGlyph(tool)}
               </svg>
             </button>
           {/each}

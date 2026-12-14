@@ -70,7 +70,7 @@
     /** 原生 pattern（字符串形式）。 */
     pattern?: string;
     autocomplete?: string;
-    /** 输入框左侧内置图标名（Icon 路径表）；单行输入生效。 */
+    /** 输入框左侧图标名（Lucide 或旧核心名）；单行输入生效。 */
     leadingIcon?: string;
     /** 辅助说明；有 error 时让位给错误文案。 */
     helperText?: string;
