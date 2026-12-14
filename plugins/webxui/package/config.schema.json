@@ -1,0 +1,41 @@
+{
+  "schema": 2,
+  "title": "WebXUI",
+  "format": "json",
+  "fields": [
+    {
+      "key": "refine",
+      "label": "AI refine 自动模式",
+      "type": "object",
+      "fields": [
+        {
+          "key": "max_rounds",
+          "label": "最大轮次",
+          "type": "integer",
+          "min": 1,
+          "max": 50,
+          "default": 8,
+          "description": "自动模式单次运行最多执行多少轮。"
+        },
+        {
+          "key": "max_duration_ms",
+          "label": "超时时间（毫秒）",
+          "type": "integer",
+          "min": 1000,
+          "max": 3600000,
+          "default": 90000,
+          "description": "一次自动运行的最长时间上限，超时后会停止并保留已完成的轮次。"
+        },
+        {
+          "key": "round_interval_ms",
+          "label": "轮间等待（毫秒）",
+          "type": "integer",
+          "min": 0,
+          "max": 30000,
+          "default": 1200,
+          "description": "相邻两轮之间的等待时间；0 表示不等待。"
+        }
+      ]
+    }
+  ]
+}

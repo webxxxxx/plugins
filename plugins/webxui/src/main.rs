@@ -25,6 +25,7 @@ mod export_zip;
 mod files;
 mod pages;
 mod preview;
+mod refine_config;
 mod refine_sessions;
 mod snippets;
 
@@ -70,6 +71,7 @@ const CAPABILITIES: &[&str] = &[
     "save_refine_session",
     "get_refine_session",
     "get_refine_asset",
+    "get_refine_config",
     "list_refine_sessions",
     "delete_refine_session",
     "cleanup_refine_sessions",
@@ -90,6 +92,8 @@ struct Webui {
     export_version: Option<u64>,
     /// 宿主托管 core 的调用桥；refine 只透传给 openai 系统组件。
     peer: Peer,
+    /// 宿主活动配置路径；refine 轮次/超时每次从这里读。
+    config_path: Option<PathBuf>,
 }
 
 impl Plugin for Webui {
@@ -238,6 +242,10 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
+            "get_refine_config" => match self.get_refine_config() {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             "list_refine_sessions" => match self.list_refine_sessions(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
@@ -281,6 +289,15 @@ impl Webui {
             .and_then(Value::as_str)
             .ok_or_else(|| "get_refine_session 需要 id".to_string())?;
         refine_sessions::get(&self.paths, id)
+    }
+
+    fn get_refine_config(&self) -> Result<Value, String> {
+        let config = refine_config::RefineConfig::load(self.config_path.as_deref())?;
+        Ok(json!({
+            "maxRounds": config.max_rounds,
+            "maxDurationMs": config.max_duration_ms,
+            "roundIntervalMs": config.round_interval_ms,
+        }))
     }
 
     fn get_refine_asset(&self, arguments: &Value) -> Result<Value, String> {
@@ -1138,6 +1155,13 @@ fn round1(value: f64) -> f64 {
 }
 
 fn main() -> Exit {
+    if std::env::args().skip(1).any(|arg| arg == "--check-config") {
+        let code = refine_config::check_config();
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return;
+    }
     if std::env::args().skip(1).any(|arg| arg == "--selftest") {
         selftest();
         return;
@@ -1157,6 +1181,7 @@ fn main() -> Exit {
         return;
     }
     let context = Context::from_env();
+    let config_path = context.config_path().map(PathBuf::from);
     let paths = match components::resolve_paths(&context) {
         Ok(paths) => paths,
         Err(error) => {
@@ -1240,6 +1265,7 @@ fn main() -> Exit {
             export_engine,
             export_version: None,
             peer,
+            config_path,
         },
     )
 }
@@ -2260,6 +2286,7 @@ mod tests {
             export_engine: None,
             export_version: None,
             peer: Context::from_env().peer(),
+            config_path: None,
         };
         let result = webui
             .export_site(&json!({ "file": "demo" }))

@@ -21,6 +21,14 @@
     "path": "payload/bin/webxui",
     "ready": "notify"
   },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/webxui",
+    "args": [
+      "--check-config"
+    ]
+  },
   "ui": {
     "type": "web",
     "entry": "index.html"
@@ -729,6 +737,15 @@
           "id": { "type": "string", "maxLength": 96 }
         },
         "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_refine_config",
+      "desc": "读取 WebXUI 插件配置里的 AI refine 自动运行参数（maxRounds / maxDurationMs / roundIntervalMs）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       }
     },
