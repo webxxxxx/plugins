@@ -1,1 +1,0 @@
-var e=null;function t(t){e=t}function n(t){return t.startsWith(`/f/`)?e===null?t:e(t):t}export{t as n,n as t};
