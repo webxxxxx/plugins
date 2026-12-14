@@ -175,6 +175,7 @@ http://127.0.0.1:7788/p/<name>
 | `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
 | `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
 | `status` | 引擎状态、组件数、上次耗时 |
+| `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |
 
 `save_file` 的乐观锁失败时返回机器可读的 `CONFLICT actual=<n> expected=<m>`：编辑器据此
 区分「版本冲突」与普通错误，不靠中文文案匹配。

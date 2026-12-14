@@ -16,7 +16,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
-use svcd_plugin::{log_error, log_info, Context, Exit, Plugin, ToolOutcome};
+use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, ToolOutcome};
 
 mod assets;
 mod components;
@@ -65,6 +65,7 @@ const CAPABILITIES: &[&str] = &[
     "save_snippet",
     "delete_snippet",
     "status",
+    "refine",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -80,6 +81,8 @@ struct Webui {
     export_engine: Option<Engine>,
     /// 当前导出 worker 绑定的版本（None = 当前文件，Some(n) = 冻结版本）。
     export_version: Option<u64>,
+    /// 宿主托管 core 的调用桥；refine 只透传给 openai 系统组件。
+    peer: Peer,
 }
 
 impl Plugin for Webui {
@@ -212,6 +215,10 @@ impl Plugin for Webui {
             "status" => {
                 ToolOutcome::text(status_json(&self.engine, self.preview.as_ref()).to_string())
             }
+            "refine" => match self.refine(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -228,6 +235,21 @@ impl Plugin for Webui {
 }
 
 impl Webui {
+    /// AI refine 的模型调用：不在插件里持有 API key，直接转给宿主托管的
+    /// openai 系统组件（openai.chat 当前是非流式）。
+    fn refine(&self, arguments: &Value) -> Result<Value, String> {
+        let messages = arguments
+            .get("messages")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "refine 需要 messages 数组".to_string())?;
+        if messages.is_empty() {
+            return Err("refine 的 messages 不能为空".to_string());
+        }
+        self.peer
+            .call("openai", "chat", arguments.clone())
+            .map_err(openai_error)
+    }
+
     /// `render` takes either a packaged page name or an inline snapshot; an
     /// explicit `title` wins over the snapshot's `dataModel.title`.
     fn render(&mut self, arguments: &Value) -> Result<Value, String> {
@@ -1120,6 +1142,7 @@ fn main() -> Exit {
                 }
             });
     }
+    let peer = context.peer();
     svcd_plugin::serve(
         context,
         Webui {
@@ -1128,8 +1151,22 @@ fn main() -> Exit {
             preview,
             export_engine,
             export_version: None,
+            peer,
         },
     )
+}
+
+/// 宿主 openai 系统组件缺失/未配置时说清楚怎么修，而不是把底层错误原样丢给用户。
+fn openai_error(error: CallError) -> String {
+    match error {
+        CallError::Unauthorized => {
+            "系统组件 openai 未安装或未配置：去 设置 → 系统组件 安装/配置".to_string()
+        }
+        CallError::Unavailable => {
+            "本宿主不支持插件调 core（svcd.call 桥不可用），先升级 svcd".to_string()
+        }
+        other => format!("系统组件 openai 调用失败：{other}"),
+    }
 }
 
 /// RPC 的 responsive 参数：对象或 JSON 字符串；空值表示没有 sidecar。
@@ -2031,8 +2068,6 @@ mod tests {
         assert_ne!(stable_key("same"), stable_key("different"));
     }
 
-
-
     #[test]
     fn file_archive_round_trips_document_and_assets() {
         let paths = Paths {
@@ -2132,6 +2167,7 @@ mod tests {
             preview: None,
             export_engine: None,
             export_version: None,
+            peer: Context::from_env().peer(),
         };
         let result = webui
             .export_site(&json!({ "file": "demo" }))

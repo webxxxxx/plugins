@@ -658,6 +658,47 @@
         "properties": {},
         "additionalProperties": false
       }
+    },
+    {
+      "name": "refine",
+      "desc": "把 AI refine 的对话请求转给宿主托管的 openai 系统组件（openai.chat，非流式）；API key 留在宿主配置，不经过 WebXUI",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "OpenAI chat messages：system / user / assistant，content 可含 image_url 图片块"
+          },
+          "model": {
+            "type": "string",
+            "description": "覆盖宿主 openai 的 default_model"
+          },
+          "response_format": {
+            "type": "object",
+            "description": "结构化输出参数，原样透传给 openai.chat"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "api": {
+            "type": "string",
+            "description": "宿主 openai 配置里的多套 API 入口 id"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000,
+            "description": "本次调用的超时覆盖"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "additionalProperties": true
+      }
     }
   ]
 }
