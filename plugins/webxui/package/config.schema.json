@@ -9,6 +9,17 @@
       "type": "object",
       "fields": [
         {
+          "key": "format",
+          "label": "推理格式",
+          "type": "enum",
+          "options": [
+            { "value": "express", "label": "Express（默认，统一结构生成）" },
+            { "value": "ops", "label": "ops（旧版，保留给 Express 无法表达的选区操作）" }
+          ],
+          "default": "express",
+          "description": "模型输出格式。express 用 A2UI Express 更新块；ops 保留旧版 RefineProposal JSON，用于给选中叶子添加兄弟节点等 Express 受限场景。"
+        },
+        {
           "key": "max_rounds",
           "label": "最大轮次",
           "type": "integer",

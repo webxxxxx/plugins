@@ -14,6 +14,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 ```json
 {
   "refine": {
+    "format": "express",
     "max_rounds": 8,
     "max_duration_ms": 90000,
     "round_interval_ms": 1200
@@ -23,6 +24,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 | 字段 | 范围 | 默认 | 含义 |
 | --- | --- | --- | --- |
+| `refine.format` | `express` / `ops` | `express` | 模型推理格式；`ops` 保留旧版 JSON patch，用于给选中 leaf 加兄弟节点等 Express 受限场景 |
 | `refine.max_rounds` | 1–50 | 8 | 自动模式单次最多执行轮次 |
 | `refine.max_duration_ms` | 1000–3600000 | 90000 | 单次自动运行超时（毫秒） |
 | `refine.round_interval_ms` | 0–30000 | 1200 | 相邻轮等待（毫秒） |
@@ -200,7 +202,7 @@ http://127.0.0.1:7788/p/<name>
 | `status` | 引擎状态、组件数、上次耗时 |
 | `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |
 | `save_refine_session` / `get_refine_session` / `list_refine_sessions` / `delete_refine_session` | AI refine 会话历史：插件数据目录 `refine-sessions/<id>.json`，原子写；列表按 project/page 过滤并清理超过保留期的会话 |
-| `get_refine_config` | 读取活动配置里的 refine 自动模式限制：maxRounds / maxDurationMs / roundIntervalMs |
+| `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs |
 | `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
 | `cleanup_refine_sessions` | 删除超过保留期（默认 30 天）的 refine 会话 |
 

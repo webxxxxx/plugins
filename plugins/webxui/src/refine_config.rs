@@ -13,13 +13,15 @@ use serde_json::Value;
 pub const DEFAULT_MAX_ROUNDS: u32 = 8;
 pub const DEFAULT_MAX_DURATION_MS: u64 = 90_000;
 pub const DEFAULT_ROUND_INTERVAL_MS: u64 = 1200;
+pub const DEFAULT_FORMAT: &str = "express";
 pub const MAX_ROUNDS_LIMIT: u32 = 50;
 pub const MIN_DURATION_MS: u64 = 1_000;
 pub const MAX_DURATION_MS_LIMIT: u64 = 3_600_000;
 pub const MAX_ROUND_INTERVAL_MS: u64 = 30_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefineConfig {
+    pub format: String,
     pub max_rounds: u32,
     pub max_duration_ms: u64,
     pub round_interval_ms: u64,
@@ -28,6 +30,7 @@ pub struct RefineConfig {
 impl Default for RefineConfig {
     fn default() -> Self {
         RefineConfig {
+            format: DEFAULT_FORMAT.to_string(),
             max_rounds: DEFAULT_MAX_ROUNDS,
             max_duration_ms: DEFAULT_MAX_DURATION_MS,
             round_interval_ms: DEFAULT_ROUND_INTERVAL_MS,
@@ -78,6 +81,17 @@ impl RefineConfig {
                 "round_interval_ms" => {
                     config.round_interval_ms = integer(value, key, 0, MAX_ROUND_INTERVAL_MS)?;
                 }
+                "format" => {
+                    let Some(format) = value.as_str() else {
+                        return Err("refine.format 必须是字符串（express 或 ops）".to_string());
+                    };
+                    if format != "express" && format != "ops" {
+                        return Err(format!(
+                            "refine.format 只能是 express 或 ops，当前 {format:?}"
+                        ));
+                    }
+                    config.format = format.to_string();
+                }
                 _ => return Err(format!("未知 refine 配置项：{key}")),
             }
         }
@@ -100,8 +114,8 @@ impl RefineConfig {
 
     pub fn summary(&self) -> String {
         format!(
-            "refine.max_rounds={}; refine.max_duration_ms={}; refine.round_interval_ms={}",
-            self.max_rounds, self.max_duration_ms, self.round_interval_ms
+            "refine.format={}; refine.max_rounds={}; refine.max_duration_ms={}; refine.round_interval_ms={}",
+            self.format, self.max_rounds, self.max_duration_ms, self.round_interval_ms
         )
     }
 }
@@ -163,7 +177,12 @@ mod tests {
         assert!(RefineConfig::parse(r#"{"refine":{"max_rounds":51}}"#).is_err());
         assert!(RefineConfig::parse(r#"{"refine":{"max_duration_ms":999}}"#).is_err());
         assert!(RefineConfig::parse(r#"{"refine":{"round_interval_ms":-1}}"#).is_err());
+        assert!(RefineConfig::parse(r#"{"refine":{"format":"yaml"}}"#).is_err());
+        assert!(RefineConfig::parse(r#"{"refine":{"format":1}}"#).is_err());
         assert!(RefineConfig::parse("[]").is_err());
+        let ops = RefineConfig::parse(r#"{"refine":{"format":"ops"}}"#).expect("ops");
+        assert_eq!(ops.format, "ops");
+        assert_eq!(ops.max_rounds, DEFAULT_MAX_ROUNDS);
     }
 
     #[test]

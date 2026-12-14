@@ -294,6 +294,7 @@ impl Webui {
     fn get_refine_config(&self) -> Result<Value, String> {
         let config = refine_config::RefineConfig::load(self.config_path.as_deref())?;
         Ok(json!({
+            "format": config.format,
             "maxRounds": config.max_rounds,
             "maxDurationMs": config.max_duration_ms,
             "roundIntervalMs": config.round_interval_ms,
