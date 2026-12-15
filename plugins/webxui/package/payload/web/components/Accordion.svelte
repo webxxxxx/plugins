@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { accessibilityAttributes } from "../a2ui/accessibility";
+  import Icon from "./Icon.svelte";
   import { nextEnabledIndex } from "./roving";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
@@ -8,6 +9,9 @@
   interface AccordionItem {
     readonly key: string;
     readonly title: string;
+    readonly icon: string | undefined;
+    /** 是否声明了自定义折叠标题组件（header 为组件 id）。 */
+    readonly header: boolean;
     readonly disabled: boolean;
   }
 
@@ -16,6 +20,8 @@
     mode = "single",
     openKeys = [],
     panels,
+    headers,
+    header,
     panel,
     designMode = false,
     actions,
@@ -36,13 +42,17 @@
     a11y,
     ...rest
   }: {
-    /** `{ key, title, child?, disabled? }[]`。 */
+    /** `{ key, title, child?, header?, icon?, disabled? }[]`。 */
     items?: unknown;
     mode?: "single" | "multiple";
     /** 初始展开的 key；后续展开由组件本地维护。 */
     openKeys?: unknown;
     /** AOT 编译出的每个面板 snippet。 */
     panels?: readonly Snippet[];
+    /** AOT 编译出的每个折叠标题 snippet。 */
+    headers?: readonly Snippet[];
+    /** 运行时按项下标渲染自定义标题内容（适配器传入）。 */
+    header?: Snippet<[number]>;
     /** 编辑器设计态：所有面板展开，收起的内容也能在画布上选中。 */
     designMode?: boolean;
     /** 运行时按面板下标渲染（适配器传入）。 */
@@ -65,6 +75,11 @@
         {
           key,
           title: typeof title === "string" ? title : key,
+          icon:
+            typeof record.icon === "string" && record.icon.trim() !== ""
+              ? record.icon.trim()
+              : undefined,
+          header: typeof record.header === "string" && record.header.trim() !== "",
           disabled: record.disabled === true,
         },
       ];
@@ -159,7 +174,18 @@
           onclick={() => toggle(index)}
           onkeydown={(event) => onHeaderKeydown(event, index)}
         >
-          <span class="wx-accordion-title">{item.title}</span>
+          <span class="wx-accordion-title">
+            {#if item.header && header}
+              {@render header(index)}
+            {:else if item.header && headers?.[index] !== undefined}
+              {@render headers[index]()}
+            {:else}
+              {#if item.icon !== undefined}
+                <Icon name={item.icon} width={16} height={16} a11y={{ hidden: true }} />
+              {/if}
+              <span class="wx-accordion-title-text">{item.title}</span>
+            {/if}
+          </span>
           <span class="wx-accordion-indicator" aria-hidden="true">{isOpen(index) ? "−" : "+"}</span>
         </button>
       </h3>
@@ -232,6 +258,19 @@
   .wx-accordion-trigger:disabled {
     opacity: var(--wx-disabled-opacity);
     cursor: not-allowed;
+  }
+
+  .wx-accordion-title {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wx-space-1);
+    min-width: 0;
+  }
+
+  .wx-accordion-title-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .wx-accordion-indicator {
