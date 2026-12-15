@@ -9,7 +9,6 @@
     edgeLabelPoint,
     edgePath,
     fitViewport,
-    minimapLayout,
     snapDelta,
     normalizeEdges,
     normalizeNodes,
@@ -24,13 +23,37 @@
     type SnapGuide,
   } from "./canvas-scene";
   import { removeEdge, reconnectEdge } from "./canvas-edges";
-  import { rectBetweenPoints, restoreNodePositions } from "./canvas-drag";
+  import {
+    ARROW_DIRECTIONS,
+    nodeIntersectsRect,
+    rectBetweenPoints,
+    restoreNodePositions,
+    trackPointer,
+    untrackPointer,
+    type DragState,
+    type Point,
+    type Rect,
+  } from "./canvas-drag";
   import { edgeSelection } from "./canvas-selection";
+  import { insideClientRect, registerDropTarget } from "./canvas-drop";
+  import CanvasMinimap from "./CanvasMinimap.svelte";
+  import CanvasPalette from "./CanvasPalette.svelte";
+  import {
+    insertNodeFromTemplate,
+    normalizeNodeTemplates,
+    resolveDropTemplate,
+    viewportCenter,
+    type CanvasNodeTemplate,
+  } from "./canvas-palette";
   import { ICON_PATHS } from "./icon-paths";
 
   let {
     scene = [],
     nodes = $bindable([] as unknown[]),
+    nodeTemplates = [],
+    paletteTitle = "节点库",
+    palette = true,
+    acceptDrop = false,
     edges = $bindable([] as unknown[]),
     viewport = $bindable({ x: 0, y: 0, zoom: 1 } as DiagramViewport),
     selected = $bindable(null as string | null),
@@ -52,6 +75,14 @@
     scene?: unknown;
     /** 工作流节点：`{ id, x, y, label?, kind?, width?, height? }[]`。 */
     nodes?: unknown[];
+    /** 左侧节点库模板：非空时渲染节点库，拖入/点击生成节点写回 nodes 并转发 nodeAdd。 */
+    nodeTemplates?: unknown;
+    /** 节点库标题；空串只隐藏标题，不影响 aria-label。 */
+    paletteTitle?: string;
+    /** 是否渲染内置节点库；false 时仍可用 nodeTemplates 解析外部拖拽的 kind。 */
+    palette?: boolean;
+    /** 接受 DragSource 投放；为空画布也进入工作流模式并成为投放目标。 */
+    acceptDrop?: boolean;
     /** 连线：`{ from, to, label? }[]`。 */
     edges?: unknown;
     /** 视口平移/缩放；bindable，拖拽与滚轮会写回。 */
@@ -76,13 +107,17 @@
   } & BoxProps & FlexItemProps = $props();
 
   const shapes = $derived(normalizeScene(scene));
+  const templates = $derived(normalizeNodeTemplates(nodeTemplates));
   const diagramNodes = $derived(normalizeNodes(nodes));
   const diagramEdges = $derived(normalizeEdges(edges));
   const nodeById = $derived(new Map(diagramNodes.map((node) => [node.id, node])));
-  const isDiagram = $derived(diagramNodes.length > 0);
+  const isDiagram = $derived(
+    diagramNodes.length > 0 || templates.length > 0 || acceptDrop,
+  );
 
   let canvasElement = $state<HTMLCanvasElement>();
   let frame = $state<HTMLDivElement>();
+  let externalDropActive = $state(false);
 
   // 静态画布默认 320×200；工作流模式不套默认宽高，让容器自己撑开。
   const boxWidth = $derived(isDiagram ? width : (width ?? 320));
@@ -135,48 +170,6 @@
     readonly y: number;
   } | null>(null);
 
-  interface Point {
-    readonly x: number;
-    readonly y: number;
-  }
-
-  interface Rect {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  }
-
-  type DragState =
-    | {
-        readonly kind: "node";
-        readonly nodeId: string;
-        readonly startX: number;
-        readonly startY: number;
-        readonly origins: ReadonlyMap<string, Point>;
-        readonly collapseOnClick: boolean;
-        moved: boolean;
-      }
-    | {
-        readonly kind: "pan";
-        readonly startX: number;
-        readonly startY: number;
-        readonly originX: number;
-        readonly originY: number;
-        moved: boolean;
-      }
-    | {
-        readonly kind: "marquee";
-        readonly startX: number;
-        readonly startY: number;
-        currentX: number;
-        currentY: number;
-        /** 并集模式下的基础选择；替换模式为空。 */
-        readonly baseSelection: readonly string[];
-        readonly additive: boolean;
-        moved: boolean;
-      };
-
   /** 拖动吸附产生的对齐参考线（世界坐标）。 */
   let guides = $state<readonly SnapGuide[]>([]);
   let frameSize = $state({ width: 1, height: 1 });
@@ -196,6 +189,23 @@
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
+  });
+
+  // 注册为 DragSource 的投放目标；$effect 只在客户端运行并负责注销。
+  $effect(() => {
+    const element = frame;
+    if (element === undefined) return;
+    return registerDropTarget({
+      contains: (clientX, clientY) =>
+        insideClientRect(element.getBoundingClientRect(), clientX, clientY),
+      over: (active) => {
+        externalDropActive = active;
+      },
+      drop: (item, point) => {
+        externalDropActive = false;
+        dropExternalItem(item, point);
+      },
+    });
   });
 
   let drag: DragState | null = null;
@@ -247,15 +257,6 @@
     selectNodeDetail(selected);
   }
 
-  function nodeInRect(node: DiagramNode, rect: Rect): boolean {
-    return (
-      node.x < rect.x + rect.width &&
-      node.x + node.width > rect.x &&
-      node.y < rect.y + rect.height &&
-      node.y + node.height > rect.y
-    );
-  }
-
   /** pointerdown 的 preventDefault 会阻止默认聚焦，这里显式聚焦让 Delete 收到键盘事件。 */
   function focusFrame(): void {
     frame?.focus({ preventScroll: true });
@@ -284,26 +285,49 @@
     };
   }
 
-  /**
-   * 一次窗口级拖拽的监听组合。pointerup 与 pointercancel 都收尾：触控滚动、
-   * 浏览器手势或 esc 抢走指针时，没有 cancel 分支就会留下“永远在拖”的状态。
-   */
-  function trackPointer(
-    onMove: (event: PointerEvent) => void,
-    onEnd: (event: PointerEvent) => void,
-  ): void {
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd, { once: true });
-    window.addEventListener("pointercancel", onEnd, { once: true });
+  /** 插入一个模板节点并写回 bindings/选中态，同时转发 nodeAdd。 */
+  function insertTemplateNode(
+    template: CanvasNodeTemplate,
+    center: { readonly x: number; readonly y: number },
+  ): DiagramNode {
+    const currentNodes = Array.isArray(nodes) ? nodes : [];
+    const result = insertNodeFromTemplate(currentNodes, template, center);
+    nodes = result.nodes;
+    selectedEdge = null;
+    selected = result.node.id;
+    selectedIds = [result.node.id];
+    selectedNode = result.node;
+    actions?.nodeAdd?.({ nodeId: result.node.id });
+    return result.node;
   }
 
-  function untrackPointer(
-    onMove: (event: PointerEvent) => void,
-    onEnd: (event: PointerEvent) => void,
+  /** 从节点库添加节点：拖拽用指针的世界坐标，点击/键盘用视口中心。 */
+  function addNodeFromPalette(
+    template: CanvasNodeTemplate,
+    point: { clientX: number; clientY: number } | null,
   ): void {
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onEnd);
-    window.removeEventListener("pointercancel", onEnd);
+    const center = point === null ? viewportCenter(frameSize, viewport) : worldPoint(point);
+    insertTemplateNode(template, center);
+  }
+
+  /**
+   * 外部 DragSource 投放：payload 能解析成节点模板时自动插入并选中；否则只转发
+   * nodeDrop 给宿主，由宿主用函数写回 nodes（预览里可由模板 payload 直接工作）。
+   */
+  function dropExternalItem(item: unknown, point: { clientX: number; clientY: number }): void {
+    const center = worldPoint(point);
+    const template = resolveDropTemplate(item, templates);
+    if (template === null) {
+      actions?.nodeDrop?.({ item, x: Math.round(center.x), y: Math.round(center.y) });
+      return;
+    }
+    const node = insertTemplateNode(template, center);
+    actions?.nodeDrop?.({
+      item,
+      x: Math.round(center.x),
+      y: Math.round(center.y),
+      nodeId: node.id,
+    });
   }
 
   function startConnect(event: PointerEvent, nodeId: string, side: "right" | "bottom"): void {
@@ -387,72 +411,6 @@
     edges = result.edges;
     selectedEdge = result.next;
     actions?.edgeReconnect?.({ from: result.next.from, to: result.next.to });
-  }
-
-  /** 缩略图拖动：布局与元素位置在按下时冻结，之后每次移动只换算世界坐标。 */
-  let minimapDrag: {
-    readonly layout: ReturnType<typeof minimapLayout>;
-    readonly left: number;
-    readonly top: number;
-    readonly startX: number;
-    readonly startY: number;
-    moved: boolean;
-  } | null = null;
-
-  const MINIMAP_DRAG_THRESHOLD = 3;
-
-  function centerFromMinimap(clientX: number, clientY: number): void {
-    const current = minimapDrag;
-    if (current === null) return;
-    const { layout } = current;
-    const worldX = layout.worldLeft + (clientX - current.left - layout.offsetX) / layout.scale;
-    const worldY = layout.worldTop + (clientY - current.top - layout.offsetY) / layout.scale;
-    viewport = {
-      ...viewport,
-      x: frameSize.width / 2 - worldX * viewport.zoom,
-      y: frameSize.height / 2 - worldY * viewport.zoom,
-    };
-  }
-
-  function handleMinimap(event: PointerEvent): void {
-    if (event.button !== 0 || frame === undefined || diagramNodes.length === 0) return;
-    const target = event.currentTarget as Element | null;
-    if (target === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = target.getBoundingClientRect();
-    minimapDrag = {
-      layout: minimapLayout(diagramNodes, viewport, frameSize),
-      left: rect.left,
-      top: rect.top,
-      startX: event.clientX,
-      startY: event.clientY,
-      moved: false,
-    };
-    centerFromMinimap(event.clientX, event.clientY);
-    actions?.viewportChange?.();
-    trackPointer(onMinimapMove, onMinimapEnd);
-  }
-
-  function onMinimapMove(event: PointerEvent): void {
-    const current = minimapDrag;
-    if (current === null) return;
-    if (
-      Math.abs(event.clientX - current.startX) + Math.abs(event.clientY - current.startY) >
-      MINIMAP_DRAG_THRESHOLD
-    ) {
-      current.moved = true;
-    }
-    centerFromMinimap(event.clientX, event.clientY);
-  }
-
-  function onMinimapEnd(event: PointerEvent): void {
-    untrackPointer(onMinimapMove, onMinimapEnd);
-    const current = minimapDrag;
-    minimapDrag = null;
-    if (current === null || event.type === "pointercancel") return;
-    // 点击已在 pointerdown 通知过；拖动结束再通知一次最终视口。
-    if (current.moved) actions?.viewportChange?.();
   }
 
   function handleWheel(event: WheelEvent): void {
@@ -616,7 +574,7 @@
         { x: current.startX, y: current.startY },
         { x: current.currentX, y: current.currentY },
       );
-      const hits = diagramNodes.filter((node) => nodeInRect(node, box)).map((node) => node.id);
+      const hits = diagramNodes.filter((node) => nodeIntersectsRect(node, box)).map((node) => node.id);
       const ids = current.additive
         ? [...new Set([...current.baseSelection, ...hits])]
         : hits;
@@ -638,13 +596,6 @@
     }
     actions?.canvasClick?.();
   }
-
-  const ARROW_DIRECTIONS: Record<string, { readonly x: number; readonly y: number }> = {
-    ArrowLeft: { x: -1, y: 0 },
-    ArrowRight: { x: 1, y: 0 },
-    ArrowUp: { x: 0, y: -1 },
-    ArrowDown: { x: 0, y: 1 },
-  };
 
   /** 方向键微调：1px，Shift = 10px；有选中节点才消费事件。 */
   function nudgeSelection(event: KeyboardEvent): void {
@@ -691,26 +642,35 @@
   {/if}
 {/snippet}
 {#if isDiagram}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex (role=application 是可聚焦的复合组件) -->
-  <div
-    {...rest}
-    class="wx-canvas wx-diagram"
-    class:has-grid={grid}
-    bind:this={frame}
-    role="application"
-    aria-label="工作流画布"
-    tabindex="0"
-    data-diagram-nodes={diagramNodes.length}
-    data-diagram-zoom={viewport.zoom}
-    data-selected-count={effectiveSelection().length}
-    data-selected-edge={activeEdge === null ? "" : `${activeEdge.from}->${activeEdge.to}`}
-    style={inlineStyle}
-    onwheel={handleWheel}
-    onpointerdown={startPan}
-    onkeydown={handleKeyDown}
-    ondblclick={handleDoubleClick}
-    {...accessibilityAttributes(a11y)}
-  >
+  <div class="wx-canvas wx-diagram-shell" style={inlineStyle}>
+    {#if templates.length > 0 && palette}
+      <CanvasPalette
+        templates={templates}
+        title={paletteTitle}
+        stage={frame}
+        onadd={addNodeFromPalette}
+      />
+    {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (role=application 是可聚焦的复合组件) -->
+    <div
+      {...rest}
+      class="wx-diagram"
+      class:has-grid={grid}
+      class:is-drop-target={externalDropActive}
+      bind:this={frame}
+      role="application"
+      aria-label="工作流画布"
+      tabindex="0"
+      data-diagram-nodes={diagramNodes.length}
+      data-diagram-zoom={viewport.zoom}
+      data-selected-count={effectiveSelection().length}
+      data-selected-edge={activeEdge === null ? "" : `${activeEdge.from}->${activeEdge.to}`}
+      onwheel={handleWheel}
+      onpointerdown={startPan}
+      onkeydown={handleKeyDown}
+      ondblclick={handleDoubleClick}
+      {...accessibilityAttributes(a11y)}
+    >
     <div
       class="wx-diagram-layer"
       data-diagram-layer
@@ -944,23 +904,15 @@
     </div>
 
     {#if minimap}
-      {@const layout = minimapLayout(diagramNodes, viewport, frameSize)}
-      <svg
-        class="wx-diagram-minimap"
-        data-minimap
-        role="application"
-        aria-label="缩略图导航"
-        tabindex="-1"
-        width={layout.width}
-        height={layout.height}
-        onpointerdown={handleMinimap}
-      >
-        {#each layout.nodes as node (node.id)}
-          <rect class="wx-minimap-node" data-minimap-node={node.id} x={node.x} y={node.y} width={node.width} height={node.height} rx="2"></rect>
-        {/each}
-        <rect class="wx-minimap-viewport" data-minimap-viewport x={layout.viewport.x} y={layout.viewport.y} width={layout.viewport.width} height={layout.viewport.height} rx="2"></rect>
-      </svg>
+      <CanvasMinimap
+        nodes={diagramNodes}
+        viewport={viewport}
+        frameSize={frameSize}
+        onviewport={(next) => (viewport = next)}
+        oncommit={() => actions?.viewportChange?.()}
+      />
     {/if}
+  </div>
   </div>
 {:else}
   <canvas
@@ -981,12 +933,23 @@
     background: var(--wx-color-surface);
   }
 
-  .wx-diagram {
-    position: relative;
+  .wx-diagram-shell {
+    display: flex;
+    align-items: stretch;
     width: 100%;
     height: 100%;
     overflow: hidden;
+    border-radius: var(--wx-radius-2);
+    background: var(--wx-color-surface);
+  }
+
+  .wx-diagram {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
     min-height: 240px;
+    overflow: hidden;
     cursor: grab;
     touch-action: none;
   }
@@ -994,6 +957,11 @@
   .wx-diagram.has-grid {
     background-image: radial-gradient(var(--wx-color-border) 1px, transparent 1px);
     background-size: 20px 20px;
+  }
+
+  .wx-diagram.is-drop-target {
+    outline: 2px dashed var(--wx-color-primary);
+    outline-offset: -4px;
   }
 
   .wx-diagram-layer {
@@ -1271,26 +1239,4 @@
     pointer-events: none;
   }
 
-  .wx-diagram-minimap {
-    position: absolute;
-    right: var(--wx-space-3);
-    bottom: var(--wx-space-3);
-    overflow: hidden;
-    border: 1px solid var(--wx-color-border);
-    border-radius: var(--wx-radius-2);
-    background: var(--wx-color-surface);
-    box-shadow: var(--wx-shadow-sm);
-    cursor: pointer;
-  }
-
-  .wx-minimap-node {
-    fill: var(--wx-color-border);
-  }
-
-  .wx-minimap-viewport {
-    fill: var(--wx-color-primary);
-    fill-opacity: 0.12;
-    stroke: var(--wx-color-primary);
-    stroke-width: 1;
-  }
 </style>
