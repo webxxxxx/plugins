@@ -62,6 +62,16 @@
   });
 
   const interactive = $derived(actions?.action !== undefined);
+
+  function runAction(): void {
+    actions?.action?.();
+  }
+
+  function activateOnKey(event: KeyboardEvent): void {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    runAction();
+  }
   // 插件编辑器在 globalThis 上装解析器，把 /f/... 前缀成预览地址；AOT 没有
   // 解析器，原样输出，避免组件源码多一个 AOT 模块依赖。
   const resolvedSrc = $derived.by(() => {
@@ -88,14 +98,18 @@
 </script>
 
 {#if src === ""}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     {...rest}
     class="wx-image wx-image-empty"
     class:is-auto-height={placeholderAutoHeight}
-    role="img"
+    role={interactive ? "button" : "img"}
+    tabindex={interactive ? 0 : undefined}
     aria-label={alt === "" ? "图片" : alt}
     data-empty="true"
     style={inlineStyle}
+    onclick={interactive ? runAction : undefined}
+    onkeydown={interactive ? activateOnKey : undefined}
     {...accessibilityAttributes(a11y)}
   >
     <span class="wx-image-placeholder" aria-hidden="true">图片</span>
@@ -108,12 +122,16 @@
     aria-label={alt === "" ? "放大图片" : `放大：${alt}`}
     style={inlineStyle}
     data-preview-trigger
-    onclick={() => (open = true)}
+    onclick={() => {
+      runAction();
+      open = true;
+    }}
     {...accessibilityAttributes(a11y)}
   >
     <img class="wx-image" src={resolvedSrc} {alt} loading="lazy" decoding="async" data-fit={fit} />
   </button>
 {:else}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <img
     {...rest}
     class="wx-image"
@@ -125,13 +143,8 @@
     data-fit={fit}
     role={interactive ? "button" : undefined}
     tabindex={interactive ? 0 : undefined}
-    onclick={interactive ? () => actions?.action?.() : undefined}
-    onkeydown={interactive ? (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        actions?.action?.();
-      }
-    } : undefined}
+    onclick={interactive ? runAction : undefined}
+    onkeydown={interactive ? activateOnKey : undefined}
     {...accessibilityAttributes(a11y)}
   />
 {/if}

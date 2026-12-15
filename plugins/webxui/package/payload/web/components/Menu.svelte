@@ -7,6 +7,7 @@
   import { resolveFloatingPosition, type FloatingPlacement } from "./floating";
 
   interface MenuEntry {
+    readonly index: number;
     readonly key: string;
     readonly label: string;
     readonly disabled: boolean;
@@ -19,6 +20,7 @@
     placement = "bottom",
     trigger,
     actions,
+    itemActions,
     style,
     width,
     height,
@@ -42,6 +44,7 @@
     placement?: FloatingPlacement;
     trigger?: Snippet;
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
+    itemActions?: readonly ((() => void) | undefined)[];
     style?: unknown;
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
@@ -56,9 +59,14 @@
       if (typeof entry !== "object" || entry === null) return [];
       const record = entry as Record<string, unknown>;
       const separator = record.separator === true;
-      const key = typeof record.key === "string" && record.key !== "" ? record.key : `item-${index}`;
+      const key =
+        typeof record.key === "string" && record.key !== ""
+          ? record.key
+          : typeof record.value === "string" && record.value !== ""
+            ? record.value
+            : `item-${index}`;
       const label = typeof record.label === "string" ? record.label : separator ? "" : key;
-      return [{ key, label, disabled: record.disabled === true, separator }];
+      return [{ index, key, label, disabled: record.disabled === true, separator }];
     });
   });
 
@@ -94,6 +102,7 @@
   function select(entry: MenuEntry): void {
     if (entry.disabled) return;
     actions?.select?.({ key: entry.key });
+    itemActions?.[entry.index]?.();
     hide();
   }
 

@@ -35,13 +35,13 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 - 调用链：编辑器 `PluginApi.invoke("refine", { messages, temperature?, timeout_ms? })` → 本插件 `refine` 能力 → 宿主 `peer.call("openai", "chat", 参数)`。**没有 SSE，也没有 WebXUI 自有 HTTP server**；单次非流式返回，`timeout_ms` 由编辑器传入（默认 180000）。`openai` 系统组件未安装/未配置或宿主不支持 `svcd.call` 桥时返回可读错误。
 - 模型与 API key 只在 svcd 的 openai 系统组件配置里；WebXUI 插件不读取、不保存、不记录 key，也不打印请求/响应正文。token 用量与计费由宿主 openai 负责；客户端只记录每轮耗时 ms。
-- `refine.format` 默认 `express`：整页与选区局部修改默认都用 A2UI Express 更新块；`ops` 保留旧版 JSON patch，用于给选中 leaf 加兄弟节点等 Express 受限场景。自动运行每次开始读取 `max_rounds` / `max_duration_ms` / `round_interval_ms` 并在编辑器侧硬限制。
+- `refine.format` 默认 `express`：模型直接输出 A2UI Express `<a2ui>...</a2ui>` 更新块（不再 JSON 包裹；多个候选用单独一行 `---` 分隔，无需修改返回 `NO_CHANGE`，自定义组件草稿走 `<components>[...]</components>` 侧栏）；`ops` 保留旧版 JSON patch，用于给选中 leaf 加兄弟节点等 Express 受限场景。自动运行每次开始读取 `max_rounds` / `max_duration_ms` / `round_interval_ms` 并在编辑器侧硬限制；空提案、无 diff 或重复快照的轮次会记录为跳过轮并继续尝试，连续两轮未产生改动则自动停止。
 
 ## AI refine 会话历史与清理
 
 会话保存在插件数据目录（`context.data_dir()`；本机部署为 `d:/svcd/data/plugins/webxui/data/`）下的 `refine-sessions/`：
 
-- `<id>.json`：一个会话一个文件，格式 `webxui-refine-session/1`，保存时先写 `.json.tmp` 再原子 rename。单会话上限 2 MiB、500 条消息、100 次自动运行；id 为 1–96 个 ASCII 字母/数字/`-`/`_`/`.`。只保存消息文本、附件引用、自动运行指令/追加要求/停止原因与每轮 title/summary/diff 摘要、耗时；**不保存完整 snapshot、proposal ops 或模型原始 Express/a2ui 输出**。
+- `<id>.json`：一个会话一个文件，格式 `webxui-refine-session/1`，保存时先写 `.json.tmp` 再原子 rename。单会话上限 2 MiB、500 条消息、100 次自动运行；id 为 1–96 个 ASCII 字母/数字/`-`/`_`/`.`。只保存消息文本、附件引用、自动运行指令/追加要求/停止原因与每轮 title/summary/diff 摘要、耗时；**不保存完整 snapshot、proposal ops 或模型原始 Express/a2ui 输出**。同一会话里开始新一轮自动修改前，旧运行会先转成只读历史消息保留，不会覆盖已有轮次。
 - `assets/<id>/<name>`：会话图片。保存时把 data URL 抽成文件，JSON 只留 `asset` 引用；单图上限 5 MiB、单会话图片总计 32 MiB；删除/清理会话时级联删除该目录。
 - 保留期默认 30 天（按 `updatedAt`，已关闭会话还看 `closedAt`）；保存、列表与手动 cleanup 会顺手清理过期会话，没有常驻清理任务。
 - 操作方式：
