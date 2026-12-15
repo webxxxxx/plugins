@@ -157,7 +157,7 @@
 
   /* 胶囊标签：控制台设置面板的标签条。与 underline 共用同一套键盘/选中语义。 */
   .wx-tabs-tab[data-variant="pill"] {
-    height: 30px;
+    min-height: 30px;
     padding: 0 13px;
     border: 1px solid transparent;
     border-radius: 999px;

@@ -78,12 +78,20 @@
       styleDeclarationsOf(style),
     ),
   );
+
+  // 占位块默认 120px 高；显式给了高度时让 props 说了算。默认值用 height
+  // 而不是 min-height：拖边时画布先写内联 height，内联能压过类上的 height，
+  // 预览会实时跟手（min-height 会把小于 120 的拖动顶住）。
+  const placeholderAutoHeight = $derived(
+    height === undefined && minHeight === undefined && heightPercent === undefined,
+  );
 </script>
 
 {#if src === ""}
   <div
     {...rest}
     class="wx-image wx-image-empty"
+    class:is-auto-height={placeholderAutoHeight}
     role="img"
     aria-label={alt === "" ? "图片" : alt}
     data-empty="true"
@@ -195,12 +203,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 120px;
     border: 1px dashed var(--wx-color-border);
     border-radius: var(--wx-radius-2);
     background: var(--wx-color-surface);
     color: var(--wx-color-muted);
     font-size: var(--wx-font-size-sm);
+  }
+
+  .wx-image-empty.is-auto-height {
+    height: 120px;
   }
 
   .wx-image-lightbox {
