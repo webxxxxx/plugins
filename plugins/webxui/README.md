@@ -31,6 +31,25 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。非法键/类型/范围由 `--check-config` 拒绝，保存配置时宿主会先跑校验。缺失配置文件时使用内置默认值；修改后重开聊天或刷新页面即可生效。
 
+## AI refine 后端
+
+- 调用链：编辑器 `PluginApi.invoke("refine", { messages, temperature?, timeout_ms? })` → 本插件 `refine` 能力 → 宿主 `peer.call("openai", "chat", 参数)`。**没有 SSE，也没有 WebXUI 自有 HTTP server**；单次非流式返回，`timeout_ms` 由编辑器传入（默认 180000）。`openai` 系统组件未安装/未配置或宿主不支持 `svcd.call` 桥时返回可读错误。
+- 模型与 API key 只在 svcd 的 openai 系统组件配置里；WebXUI 插件不读取、不保存、不记录 key，也不打印请求/响应正文。token 用量与计费由宿主 openai 负责；客户端只记录每轮耗时 ms。
+- `refine.format` 默认 `express`：整页与选区局部修改默认都用 A2UI Express 更新块；`ops` 保留旧版 JSON patch，用于给选中 leaf 加兄弟节点等 Express 受限场景。自动运行每次开始读取 `max_rounds` / `max_duration_ms` / `round_interval_ms` 并在编辑器侧硬限制。
+
+## AI refine 会话历史与清理
+
+会话保存在插件数据目录（`context.data_dir()`；本机部署为 `d:/svcd/data/plugins/webxui/data/`）下的 `refine-sessions/`：
+
+- `<id>.json`：一个会话一个文件，格式 `webxui-refine-session/1`，保存时先写 `.json.tmp` 再原子 rename。单会话上限 2 MiB、500 条消息、100 次自动运行；id 为 1–96 个 ASCII 字母/数字/`-`/`_`/`.`。只保存消息文本、附件引用、自动运行指令/追加要求/停止原因与每轮 title/summary/diff 摘要、耗时；**不保存完整 snapshot、proposal ops 或模型原始 Express/a2ui 输出**。
+- `assets/<id>/<name>`：会话图片。保存时把 data URL 抽成文件，JSON 只留 `asset` 引用；单图上限 5 MiB、单会话图片总计 32 MiB；删除/清理会话时级联删除该目录。
+- 保留期默认 30 天（按 `updatedAt`，已关闭会话还看 `closedAt`）；保存、列表与手动 cleanup 会顺手清理过期会话，没有常驻清理任务。
+- 操作方式：
+  - 删除单个会话：编辑器 AI 聊天头部「历史」里两步删除，或调用 `delete_refine_session { id }`（同时删除图片目录）。
+  - 手动清理过期会话：调用 `cleanup_refine_sessions { retentionDays? }`（默认 30 天），返回 `{ removed, retentionDays }`。
+  - 直接维护数据目录：先 `plugin stop webxui`，删除 `refine-sessions/<id>.json` 与 `refine-sessions/assets/<id>/`（或整个 `refine-sessions/`），再 `plugin start webxui`。
+  - 只读排查：会话 JSON 可直接查看；图片用 `get_refine_asset { id, asset }` 还原 data URL。
+
 ## 能做什么
 
 **项目工作台**（`index.html`）是插件首页，面向日常使用而不是演示：
@@ -201,10 +220,10 @@ http://127.0.0.1:7788/p/<name>
 | `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
 | `status` | 引擎状态、组件数、上次耗时 |
 | `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |
-| `save_refine_session` / `get_refine_session` / `list_refine_sessions` / `delete_refine_session` | AI refine 会话历史：插件数据目录 `refine-sessions/<id>.json`，原子写；列表按 project/page 过滤并清理超过保留期的会话 |
+| `save_refine_session` / `get_refine_session` / `list_refine_sessions` / `delete_refine_session` | AI refine 会话历史：插件数据目录 `refine-sessions/<id>.json`，原子写；列表按 project/page 过滤并清理超过保留期的会话；删除会级联删除图片目录 |
 | `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs |
 | `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
-| `cleanup_refine_sessions` | 删除超过保留期（默认 30 天）的 refine 会话 |
+| `cleanup_refine_sessions` | 删除超过保留期（默认 30 天，可传 `retentionDays`）的 refine 会话，返回删除数量 |
 
 `save_file` 的乐观锁失败时返回机器可读的 `CONFLICT actual=<n> expected=<m>`：编辑器据此
 区分「版本冲突」与普通错误，不靠中文文案匹配。
