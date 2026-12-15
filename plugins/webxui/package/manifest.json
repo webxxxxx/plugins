@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -249,7 +249,10 @@
           },
           "navigation": {
             "type": "string",
-            "enum": ["hard", "soft-document"],
+            "enum": [
+              "hard",
+              "soft-document"
+            ],
             "description": "站内导航模式：hard（默认）= MPA 整页跳转；soft-document = SPA 软导航，每页仍是完整 HTML，站内链接无刷新切换，file:// 自动退回 MPA"
           }
         },
@@ -724,7 +727,9 @@
             "description": "{id, projectId, pageId, title, mode, status, messages, runs, ...}；服务端补 format/createdAt/updatedAt"
           }
         },
-        "required": ["session"],
+        "required": [
+          "session"
+        ],
         "additionalProperties": false
       }
     },
@@ -734,9 +739,14 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "maxLength": 96 }
+          "id": {
+            "type": "string",
+            "maxLength": 96
+          }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": false
       }
     },
@@ -755,10 +765,19 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "maxLength": 96 },
-          "asset": { "type": "string", "maxLength": 128 }
+          "id": {
+            "type": "string",
+            "maxLength": 96
+          },
+          "asset": {
+            "type": "string",
+            "maxLength": 128
+          }
         },
-        "required": ["id", "asset"],
+        "required": [
+          "id",
+          "asset"
+        ],
         "additionalProperties": false
       }
     },
@@ -768,8 +787,12 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "projectId": { "type": "string" },
-          "pageId": { "type": "string" }
+          "projectId": {
+            "type": "string"
+          },
+          "pageId": {
+            "type": "string"
+          }
         },
         "additionalProperties": false
       }
@@ -780,9 +803,14 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "maxLength": 96 }
+          "id": {
+            "type": "string",
+            "maxLength": 96
+          }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": false
       }
     },
