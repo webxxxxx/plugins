@@ -82,3 +82,7 @@ _Avoid_: CI、流水线
 **期（Phase）**:
 一次交付范围的封口；一期只覆盖三个平台与双仓库的最小改动。
 _Avoid_: 版本、里程碑
+
+**应用工程（App project）**:
+WebXUI 导出、按本仓插件目录布局组织的工程（`.plugin.json`、`build.json`/`build.sh`、`package/`，含静态 UI 产物、flow 定义、依赖组件 `.spk` 或引用锁）；由 `plugin-tools build` → 宿主 `plugin bundle` 打成复合应用包。见 ADR-0008。
+_Avoid_: 项目（那是 WebXUI 的编辑单元）、应用包（包是 `.spk` 产物）
