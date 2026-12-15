@@ -89,7 +89,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 出错统一走右下角红色 toast；输入用应用内 `<dialog>`（新建/重命名/存版本/恢复版本），
   不再弹浏览器原生 prompt；
 - 「存版本」/「历史」：命名版本与恢复（恢复前自动落 `before-restore-<n>`）；
-- 「AOT 导出」：下载**交互站点** zip（HTML + 岛 chunk + CSS + 运行时，`file://` 直接打开）；菜单可选 **导出 MPA**（默认整页跳转）或 **导出 SPA**（`soft-document` 软导航：每页仍是完整 HTML，HTTP 下站内链接无刷新切换，`file://` 自动退回 MPA）；「AOT 预览」在插件编辑器内嵌 iframe 里看同一份产物（仍可点「新标签打开」）；页面有响应式覆盖时，sidecar 的 `@media` CSS 与 `data-wx-r` 标记会一起进产物（编辑器把当前 profile 作为 `export_site.responsive` 传入，插件只透传）；
+- 「AOT 导出」：下载**交互站点** zip（HTML + 岛 chunk + CSS + 运行时，`file://` 直接打开）；菜单可选 **导出 MPA**（默认整页跳转）或 **导出 SPA**（`soft-document` 软导航：每页仍是完整 HTML，HTTP 下站内链接无刷新切换，`file://` 自动退回 MPA）；「AOT 预览」在插件编辑器内嵌 iframe 里看同一份产物（仍可点「新标签打开」）；页面有响应式覆盖时，sidecar 的 `@media` CSS 与 `data-wx-r` 标记会一起进产物（编辑器把当前 profile 作为 `export_site.responsive` 传入，插件只透传）；导出/AOT 产物写到宿主临时目录（`svcd.conf` 的临时根，由宿主按 `temp_retention_secs` 定时回收），下载 zip 在响应完成后立即删除；
 - 顶栏最右侧「返回」回项目工作台；所有动作按钮统一有边框。
 
 **预览服务**由插件在 Rust 里启动（std TCP，无框架）：
@@ -114,7 +114,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 开发自检：`--selftest` 导三页；`--export <页面名>` / `--export-file <文件 id>`
 把一页或整份文件写成站点目录。
 
-装载编译栈（Svelte 编译器 + 63 个组件的 SSR 编译）要 2～3 秒。插件启动后在
+装载编译栈（Svelte 编译器 + 64 个组件的 SSR 编译）要 2～3 秒。插件启动后在
 后台线程里分层预热：`/api/components` 只读组件目录，根本不建 QuickJS worker；
 SSR 那一层按 80 ms 切片编译，交互请求随时插队。所以第一个预览页是几百毫秒，
 不是几秒；预热是否装完看 `/api/status` 的 `serverReady`。带内容哈希的构建产物
@@ -122,7 +122,7 @@ SSR 那一层按 80 ms 切片编译，交互请求随时插队。所以第一个
 
 ## 组件
 
-内置 63 个组件以 `.svelte` 源文件存在 `package/payload/web/components/`，**不是**
+内置 64 个组件以 `.svelte` 源文件存在 `package/payload/web/components/`，**不是**
 `include_str!` 进二进制。引擎启动时从磁盘读；缺目录会显式报错。
 
 导入组件放在 `$SVCD_DATA_DIR/components/<Name>/`：
@@ -133,8 +133,13 @@ component.json        { format, name, title, description, catalog, entry }
 assets/*              可选，按数据 URI 内联
 ```
 
-导入包是 zip，由 WebXUI 仓库的 `tools/pack-component.mjs` 生成。`import_component`
-会先编译校验（server + client + 生成的适配器），通过才原子写入数据目录并重载引擎。
+导入包是 zip，可由 WebXUI 编辑器（浏览器内打包，不依赖 Node）或 `tools/pack-component.mjs` 生成。`import_component`
+会先编译校验（server + client + 生成的适配器），通过才原子写入数据目录并重载引擎。AI refine 可以生成
+`components` 草稿并由编辑器自动打包导入；`catalog.category=ai` / `catalog.origin=ai` 标记 AI 组件，编辑器据此
+把它们放进独立的「AI 组件」分组，并限制 AI 只能更新 `origin=ai` 的组件。组件更新会刷新 catalog 与 runtime，
+AOT 导出仍使用同一份导入组件目录。
+编辑器「AI 组件」分组项上有删除入口（`remove_component`）；如果组件仍被当前文件任一页面引用，会先提示
+移除页面里的实例。组件安装/更新/删除后导出 worker 会重建，避免 AOT 继续使用旧源码缓存。
 
 v1 约束：
 

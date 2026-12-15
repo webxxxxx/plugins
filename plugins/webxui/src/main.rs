@@ -90,6 +90,9 @@ struct Webui {
     export_engine: Option<Engine>,
     /// 当前导出 worker 绑定的版本（None = 当前文件，Some(n) = 冻结版本）。
     export_version: Option<u64>,
+    /// 导出产物与索引放在宿主临时目录（svcd.conf 的临时根），由宿主定时回收。
+    exports_dir: PathBuf,
+    export_cache_dir: PathBuf,
     /// 宿主托管 core 的调用桥；refine 只透传给 openai 系统组件。
     peer: Peer,
     /// 宿主活动配置路径；refine 轮次/超时每次从这里读。
@@ -428,6 +431,10 @@ impl Webui {
         self.engine.validate(&package.source, &package.catalog)?;
         let target = components::install(&self.paths, &package)?;
         self.engine.reload()?;
+        // 导出 worker 在创建时缓存了组件源码与 catalog；组件安装/更新后必须重建，
+        // 否则 AOT 预览/导出会继续用旧源码（例如更新后的 AI 组件不生效）。
+        self.export_engine = None;
+        self.export_version = None;
         Ok(json!({
             "name": package.name,
             "title": package.title,
@@ -444,6 +451,8 @@ impl Webui {
             .ok_or_else(|| "remove_component 需要 name".to_string())?;
         components::remove(&self.paths, name)?;
         self.engine.reload()?;
+        self.export_engine = None;
+        self.export_version = None;
         Ok(json!({ "name": name, "removed": true }))
     }
 
@@ -908,9 +917,7 @@ impl Webui {
         content_source.push_str(&asset_stamp);
         let content_key = stable_key(&content_source);
         let index_path = self
-            .paths
-            .data
-            .join("export-cache")
+            .export_cache_dir
             .join(format!("{content_key}.json"));
         if let Ok(raw) = std::fs::read_to_string(&index_path) {
             if let Ok(meta) = serde_json::from_str::<Value>(&raw) {
@@ -919,8 +926,8 @@ impl Webui {
                     meta.get("files").and_then(Value::as_u64),
                     meta.get("bytes").and_then(Value::as_u64),
                 ) {
-                    let cached_dir = self.paths.data.join("exports").join(id);
-                    let cached_zip = self.paths.data.join("exports").join(format!("{id}.zip"));
+                    let cached_dir = self.exports_dir.join(id);
+                    let cached_zip = self.exports_dir.join(format!("{id}.zip"));
                     if cached_dir.is_dir() && cached_zip.is_file() {
                         return Ok(json!({
                             "id": id,
@@ -935,8 +942,8 @@ impl Webui {
         }
 
         let id = export_token(&content_source);
-        let dir = self.paths.data.join("exports").join(&id);
-        let zip_path = self.paths.data.join("exports").join(format!("{id}.zip"));
+        let dir = self.exports_dir.join(&id);
+        let zip_path = self.exports_dir.join(format!("{id}.zip"));
 
         if self.export_engine.is_none() || self.export_version != version {
             // 当前文件直接复用启动时预热好的 worker 池；只有冻结版本才另起
@@ -1022,7 +1029,7 @@ impl Webui {
         std::fs::write(&index_path, index.to_string())
             .map_err(|error| format!("写导出缓存索引失败: {error}"))?;
 
-        let _ = prune_exports(&self.paths.data.join("exports"), 20);
+        let _ = prune_exports(&self.exports_dir, 20);
 
         Ok(serde_json::json!({
             "id": id,
@@ -1155,6 +1162,17 @@ fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
+/// 导出产物统一放在宿主临时根（svcd.conf 配置）的 webxui 子目录，宿主定时回收；
+/// 没有宿主临时根（开发/单测）时退回 <data>/temp。
+fn export_dirs(context: &Context, paths: &Paths) -> (PathBuf, PathBuf) {
+    let root = context
+        .temp_dir()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.data.join("temp"))
+        .join("webxui");
+    (root.join("exports"), root.join("export-cache"))
+}
+
 fn main() -> Exit {
     if std::env::args().skip(1).any(|arg| arg == "--check-config") {
         let code = refine_config::check_config();
@@ -1208,7 +1226,11 @@ fn main() -> Exit {
             None
         }
     };
-    let preview = match preview::start(paths.clone(), engine.clone()) {
+    let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
+    // 旧版本把导出缓存留在项目数据目录；迁移到宿主临时目录后清掉旧产物。
+    let _ = std::fs::remove_dir_all(paths.data.join("exports"));
+    let _ = std::fs::remove_dir_all(paths.data.join("export-cache"));
+    let preview = match preview::start(paths.clone(), engine.clone(), exports_dir.clone()) {
         Ok(preview) => {
             log_info!("preview server: {}/", preview.base);
             Some(preview)
@@ -1265,6 +1287,8 @@ fn main() -> Exit {
             preview,
             export_engine,
             export_version: None,
+            exports_dir,
+            export_cache_dir,
             peer,
             config_path,
         },
@@ -2280,20 +2304,24 @@ mod tests {
         std::fs::write(assets_dir.join("abc-logo.png"), b"png-bytes").expect("asset");
 
         let engine = Engine::spawn(paths.clone()).expect("engine");
+        let context = Context::from_env();
+        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
         let mut webui = Webui {
             engine,
             paths: paths.clone(),
             preview: None,
             export_engine: None,
             export_version: None,
-            peer: Context::from_env().peer(),
+            exports_dir: exports_dir.clone(),
+            export_cache_dir,
+            peer: context.peer(),
             config_path: None,
         };
         let result = webui
             .export_site(&json!({ "file": "demo" }))
             .expect("export site");
         let id = result["id"].as_str().expect("export id");
-        let zip_path = paths.data.join("exports").join(format!("{id}.zip"));
+        let zip_path = exports_dir.join(format!("{id}.zip"));
         let file = std::fs::File::open(&zip_path).expect("zip");
         let mut archive = zip::ZipArchive::new(file).expect("zip archive");
         let mut media = Vec::new();

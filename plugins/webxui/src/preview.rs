@@ -39,10 +39,16 @@ struct Ctx {
     paths: Paths,
     engine: Engine,
     base: String,
+    /// AOT 导出产物位于宿主临时目录，由宿主按 svcd.conf 的临时文件策略回收。
+    exports_dir: PathBuf,
     aot_cache: Mutex<HashMap<String, (u64, Vec<u8>)>>,
 }
 
-pub fn start(paths: Paths, engine: Engine) -> Result<Preview, String> {
+pub fn start(
+    paths: Paths,
+    engine: Engine,
+    exports_dir: PathBuf,
+) -> Result<Preview, String> {
     let explicit = std::env::var("WEBXUI_PREVIEW_BIND")
         .ok()
         .filter(|value| !value.is_empty());
@@ -78,6 +84,7 @@ pub fn start(paths: Paths, engine: Engine) -> Result<Preview, String> {
         paths,
         engine,
         base: base.clone(),
+        exports_dir,
         aot_cache: Mutex::new(HashMap::new()),
     });
     thread::Builder::new()
@@ -150,7 +157,27 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
         })
     });
     let response = route(&ctx, &path, query, referer.as_deref());
+    // AOT 导出 zip 下载完成就删掉临时包；同一份导出目录仍可给 /aot 预览用，
+    // 预览文件由宿主临时目录策略定时回收。
+    let remove_export = if method == "GET" && response.status == 200 {
+        path.strip_prefix("/export/").and_then(|relative| {
+            if relative.ends_with(".zip")
+                && !relative.contains('/')
+                && !relative.contains("..")
+                && !relative.contains('\\')
+            {
+                Some(ctx.exports_dir.join(relative))
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
     let _ = write_response(&mut stream, response, method == "HEAD", gzip_ok);
+    if let Some(file) = remove_export {
+        let _ = fs::remove_file(file);
+    }
 }
 
 struct Response {
@@ -233,7 +260,7 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
     }
     // 导出包：只认 exports/<id>.zip；serve_file 已经拒绝 .. 与空段。
     if let Some(rest) = path.strip_prefix("/export/") {
-        return serve_file(&ctx.paths.data.join("exports"), rest);
+        return serve_file(&ctx.exports_dir, rest);
     }
     // 导出网站的静态预览：/aot/<id>/<path>，缺省 index.html。
     // `/aot/<id>` 必须先补尾斜杠：否则页面里的 `./assets/...` 会解析到
@@ -247,7 +274,7 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
             return not_found("invalid export");
         }
         let file = if tail.is_empty() { "index.html" } else { tail };
-        return serve_export_file(&ctx.paths.data.join("exports").join(id), file);
+        return serve_export_file(&ctx.exports_dir.join(id), file);
     }
     if let Some(rest) = path.strip_prefix("/f/") {
         return serve_project_asset(ctx, rest);
