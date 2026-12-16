@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "store-ui",
   "name": "插件商店",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "minSvcd": "0.1.92",
   "dependencies": [
     "store"

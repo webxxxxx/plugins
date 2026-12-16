@@ -117,9 +117,11 @@ pub(crate) fn sync_packages(
     let packages_dir = root.join("packages");
     let details_dir = root.join("details");
     let changelog_dir = root.join("changelog");
+    let icons_dir = root.join("icons");
     fs::create_dir_all(&packages_dir)
         .and_then(|_| fs::create_dir_all(&details_dir))
         .and_then(|_| fs::create_dir_all(&changelog_dir))
+        .and_then(|_| fs::create_dir_all(&icons_dir))
         .map_err(|error| format!("创建本地目录失败：{error}"))?;
 
     let stamp = format!("{}-{}", std::process::id(), now_millis());
@@ -153,6 +155,7 @@ pub(crate) fn sync_packages(
             document.insert("packages".into(), Value::Array(Vec::new()));
         }
 
+        let mut warnings = Vec::new();
         let mut downloaded = Vec::new();
         for (index, entry) in chosen.iter().enumerate() {
             if cancelled() {
@@ -170,7 +173,16 @@ pub(crate) fn sync_packages(
             )
             .map_err(|error| format!("下载 {}@{} 失败：{error}", entry.name, entry.version))?;
             let sha256 = sha256_file(&temp)?;
-            downloaded.push((entry.clone(), file, temp, size, sha256));
+            let icon = sync_icon(
+                entry,
+                &remote_url,
+                &icons_dir,
+                &stage,
+                index,
+                &mut warnings,
+                cancelled,
+            );
+            downloaded.push((entry.clone(), file, temp, size, sha256, icon));
         }
 
         // 先把包落进 packages/（覆盖同身份文件），再一次性写 index；元数据
@@ -181,7 +193,7 @@ pub(crate) fn sync_packages(
             .cloned()
             .unwrap_or_default();
         let mut new_rows = Vec::new();
-        for (entry, file, temp, size, sha256) in &downloaded {
+        for (entry, file, temp, size, sha256, icon) in &downloaded {
             let dest = packages_dir.join(file);
             #[cfg(windows)]
             if dest.exists() {
@@ -193,11 +205,11 @@ pub(crate) fn sync_packages(
                     .map_err(|copy| format!("写入 {} 失败：{error} / {copy}", dest.display()))?;
                 let _ = fs::remove_file(temp);
             }
-            new_rows.push(local_row(entry, file, *size, sha256, &remote_url));
+            new_rows.push(local_row(entry, file, *size, sha256, icon.as_deref()));
         }
         let selected_keys: BTreeSet<(String, String, String)> = downloaded
             .iter()
-            .map(|(entry, _, _, _, _)| {
+            .map(|(entry, _, _, _, _, _)| {
                 (
                     entry.name.clone(),
                     entry.platform.clone(),
@@ -228,14 +240,13 @@ pub(crate) fn sync_packages(
         fs::rename(&index_tmp, &metadata_file)
             .map_err(|error| format!("写入 {} 失败：{error}", metadata_file.display()))?;
 
-        let mut warnings = Vec::new();
         let mut synced_ids = BTreeSet::new();
-        for (entry, _, _, _, _) in &downloaded {
+        for (entry, _, _, _, _, _) in &downloaded {
             synced_ids.insert(entry.name.clone());
         }
         let by_name: BTreeMap<String, &catalog::Entry> = downloaded
             .iter()
-            .map(|(entry, _, _, _, _)| (entry.name.clone(), entry))
+            .map(|(entry, _, _, _, _, _)| (entry.name.clone(), entry))
             .collect();
         for name in synced_ids {
             let Some(entry) = by_name.get(&name) else {
@@ -247,7 +258,7 @@ pub(crate) fn sync_packages(
 
         let synced: Vec<Value> = downloaded
             .iter()
-            .map(|(entry, file, _, size, _)| {
+            .map(|(entry, file, _, size, _, _)| {
                 json!({
                     "name": entry.name,
                     "version": entry.version,
@@ -274,7 +285,7 @@ fn local_row(
     file: &str,
     size: u64,
     sha256: &str,
-    remote_url: &str,
+    icon: Option<&str>,
 ) -> Value {
     let mut row = Map::new();
     row.insert("plugin".into(), json!(entry.name));
@@ -329,16 +340,74 @@ fn local_row(
     if let Some(license) = &entry.meta.license {
         row.insert("license".into(), json!(license));
     }
-    if let Some(icon) = entry
-        .meta
-        .icon
-        .as_deref()
-        .and_then(|icon| crate::resolve_icon(Some(remote_url), icon))
-        .filter(|url| url.starts_with("https://"))
-    {
+    if let Some(icon) = icon {
         row.insert("icon".into(), json!(icon));
     }
     Value::Object(row)
+}
+
+/// 远程图标下载到本地 `icons/`，让本地模式也能显示图标（不依赖远程 URL）。
+fn sync_icon(
+    entry: &catalog::Entry,
+    remote_url: &str,
+    icons_dir: &Path,
+    stage: &Path,
+    index: usize,
+    warnings: &mut Vec<String>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<String> {
+    let raw = entry.meta.icon.as_deref()?;
+    let resolved = if raw.starts_with("http://") || raw.starts_with("https://") {
+        raw.to_string()
+    } else {
+        crate::resolve_icon(Some(remote_url), raw)?
+    };
+    let base = resolved
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(&resolved)
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    let lower = base.to_ascii_lowercase();
+    if !(lower.ends_with(".png") || lower.ends_with(".svg") || lower.ends_with(".webp")) {
+        return None;
+    }
+    let stem: String = base
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(base)
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let ext = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("png");
+    let file = format!("{}-{}.{}", safe_part(&entry.name), stem, ext);
+    let temp = stage.join(format!("icon-{index}-{file}"));
+    let mut progress = |_done: u64, _total: Option<u64>| {};
+    match net::download(&resolved, &temp, 0, &mut progress, cancelled) {
+        Ok(_) => {
+            let dest = icons_dir.join(&file);
+            #[cfg(windows)]
+            if dest.exists() {
+                let _ = fs::remove_file(&dest);
+            }
+            if let Err(error) = fs::rename(&temp, &dest) {
+                warnings.push(format!("写入图标 {} 失败：{error}", dest.display()));
+                return None;
+            }
+            Some(format!("icons/{file}"))
+        }
+        Err(error) => {
+            warnings.push(format!("{} 的图标未同步：{error}", entry.name));
+            None
+        }
+    }
 }
 
 fn sync_detail(

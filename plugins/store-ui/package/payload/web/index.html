@@ -147,8 +147,16 @@
   }
   .menu button { width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; text-align: left; white-space: nowrap; }
   .menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); }
-  .list-top { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .more-button { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted); }
+  .more-button:hover:not(:disabled) { border: 0; background: var(--bg); color: var(--accent); }
+  .more-button svg { display: block; width: 18px; height: 18px; }
+  .list-top { position: relative; flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
   .list-top .sync-info { color: var(--muted); font-size: 12px; }
+  .sync-progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: color-mix(in srgb, var(--accent) 12%, transparent); overflow: hidden; }
+  .sync-progress > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+  .sync-progress.is-busy > i { width: 35%; animation: sync-slide 1.05s ease-in-out infinite; }
+  @keyframes sync-slide { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
+  @media (prefers-reduced-motion: reduce) { .sync-progress.is-busy > i { animation: none; width: 100%; opacity: .6; } }
   .sync-check { flex: 0 0 auto; width: 16px; height: 16px; margin: 0 2px 0 0; accent-color: var(--accent); cursor: pointer; }
   tbody tr.sync-selected { background: color-mix(in srgb, var(--accent) 6%, transparent); }
   /* 分类是服务端筛选：词表固定、图标内联，横向平铺一行；窄屏可横向滚动。
@@ -551,8 +559,8 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
     </button>
     <div class="more-wrap">
-      <button id="more" class="refresh-icon" type="button" title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+      <button id="more" class="more-button" type="button" title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
       </button>
       <div id="moremenu" class="menu hidden" role="menu" aria-labelledby="more">
         <button id="sync-toggle" type="button" role="menuitem">同步</button>
@@ -566,6 +574,7 @@
     <div id="list-top" class="list-top hidden">
       <span id="sync-info" class="sync-info"></span>
       <button id="sync-start" class="primary small" type="button" hidden>开始同步</button>
+      <div id="sync-progress" class="sync-progress hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sync-bar"></i></div>
     </div>
     <div class="table-wrap">
       <table>
@@ -683,6 +692,8 @@
   const listTop = $('list-top');
   const syncInfo = $('sync-info');
   const syncStart = $('sync-start');
+  const syncProgress = $('sync-progress');
+  const syncBar = $('sync-bar');
   const prevButton = $('prev');
   const nextButton = $('next');
   const pageInfo = $('pageinfo');
@@ -762,6 +773,9 @@
   const state = { page: 1, query: '', filter: 'all', category: '', data: null, job: null, installed: new Map(), loading: false, pending: false, selfId: null, syncMode: false, syncing: false };
   // 同步模式下按行记录选择；翻页/筛选后仍保留，开始同步时一次提交包身份。
   const syncSelected = new Map();
+  let syncDone = 0;
+  let syncTotal = 0;
+  let syncCurrent = '';
   // The variant (device id, '' for the portable build) the operator picked for
   // a row, per plugin. The installed variant wins over this once the host
   // reports one; this only remembers a deliberate switch.
@@ -1109,15 +1123,33 @@
     listTop.classList.toggle('hidden', !active);
     syncToggle.textContent = active ? '退出同步' : '同步';
     syncStart.hidden = !active;
+    syncProgress.classList.toggle('hidden', !active || !state.syncing);
+    if (!active || !state.syncing) {
+      syncProgress.classList.remove('is-busy');
+      if (!active) {
+        syncBar.style.width = '0%';
+        syncProgress.setAttribute('aria-valuenow', '0');
+      }
+    }
     if (!active) return;
     const count = syncSelected.size;
     syncStart.disabled = state.syncing || count === 0;
     syncStart.textContent = state.syncing ? '同步中…' : '开始同步';
-    syncInfo.textContent = state.syncing
-      ? '正在下载并写入本地目录…'
-      : count > 0
-        ? '已选 ' + count + ' 个包'
-        : '勾选要同步到本地的远程包';
+    if (state.syncing) {
+      const total = Math.max(1, syncTotal);
+      const done = Math.min(syncDone, total);
+      const current = done < total ? done + 1 : total;
+      syncProgress.classList.add('is-busy');
+      syncInfo.textContent = '正在同步 ' + current + '/' + total +
+        (syncCurrent ? '：' + syncCurrent : '');
+      const percent = Math.round((done / total) * 100);
+      syncProgress.setAttribute('aria-valuenow', String(percent));
+      syncBar.style.width = percent + '%';
+      return;
+    }
+    syncInfo.textContent = count > 0
+      ? '已选 ' + count + ' 个包'
+      : '勾选要同步到本地的远程包';
   }
 
   function closeMoreMenu() {
@@ -2490,6 +2522,9 @@
     closeMoreMenu();
     state.syncMode = !state.syncMode;
     state.syncing = false;
+    syncDone = 0;
+    syncTotal = 0;
+    syncCurrent = '';
     syncSelected.clear();
     state.page = 1;
     clearNotice();
@@ -2500,15 +2535,35 @@
 
   syncStart.onclick = async () => {
     if (state.syncing || syncSelected.size === 0) return;
-    const items = [...syncSelected.values()].flatMap((entry) => entry.items);
+    const rawItems = [...syncSelected.values()].flatMap((entry) => entry.items);
+    const seen = new Set();
+    const items = rawItems.filter((item) => {
+      const key = [item.name, item.version, item.platform, item.device || ''].join('\u0000');
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    syncDone = 0;
+    syncTotal = items.length;
+    syncCurrent = items[0] ? items[0].name + '@' + items[0].version : '';
     state.syncing = true;
     clearNotice();
     showNotice('正在同步选中的包到本地目录…', 'warn');
     updateSyncControls();
+    let syncedCount = 0;
+    const warnings = [];
     try {
-      const result = await call('sync', { items }, 30 * 60 * 1000);
-      const count = Array.isArray(result.synced) ? result.synced.length : items.length;
-      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index];
+        syncDone = index;
+        syncCurrent = item.name + '@' + item.version;
+        updateSyncControls();
+        const result = await call('sync', { items: [item] }, 30 * 60 * 1000);
+        syncedCount += Array.isArray(result.synced) ? result.synced.length : 1;
+        if (Array.isArray(result.warnings)) warnings.push(...result.warnings);
+        syncDone = index + 1;
+        updateSyncControls();
+      }
       state.syncing = false;
       state.syncMode = false;
       syncSelected.clear();
@@ -2516,14 +2571,14 @@
       updateSyncControls();
       await load({ quiet: true, refreshInstalled: true });
       if (warnings.length > 0) {
-        showNotice('已同步 ' + count + ' 个包到本地目录（' + warnings.length + ' 条元数据警告）', 'warn');
+        showNotice('已同步 ' + syncedCount + ' 个包到本地目录（' + warnings.length + ' 条元数据警告）', 'warn');
       } else {
-        showNotice('已同步 ' + count + ' 个包到本地目录', 'ok');
+        showNotice('已同步 ' + syncedCount + ' 个包到本地目录', 'ok');
       }
     } catch (error) {
       state.syncing = false;
       updateSyncControls();
-      showNotice('同步失败：' + (error.message || error), 'bad');
+      showNotice('同步失败：' + (error.message || error) + '（已完成 ' + syncDone + '/' + syncTotal + '）', 'bad');
     }
   };
 

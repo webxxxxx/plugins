@@ -22,6 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use serde_json::{json, Value};
 use svcd_plugin::{log_error, log_info, log_warn, Cancel, Context, Exit, Plugin, ToolOutcome};
 
@@ -552,6 +554,11 @@ impl Store {
                                 &self.download_dir,
                                 source_url,
                                 &self.settings,
+                                (remote_fetched.is_none()
+                                    && self.settings.mode == settings::Mode::Local)
+                                    .then(|| self.settings.local_catalog_root(&self.host_data_dir()).ok())
+                                    .flatten()
+                                    .as_deref(),
                             )
                         })
                         .collect::<Vec<Value>>(),
@@ -1386,6 +1393,7 @@ fn entry_json(
     download_dir: &Path,
     base: Option<&str>,
     settings: &settings::Settings,
+    local_root: Option<&Path>,
 ) -> Value {
     let file = package_file(entry);
     let cached = download_dir
@@ -1407,11 +1415,9 @@ fn entry_json(
             "keyId": publisher.key_id,
         })
     });
-    let icon_url = entry
-        .meta
-        .icon
-        .as_deref()
-        .and_then(|icon| resolve_icon(base, icon));
+    let icon_url = entry.meta.icon.as_deref().and_then(|icon| {
+        resolve_icon(base, icon).or_else(|| local_icon_data_url(local_root?, icon))
+    });
     json!({
         "name": entry.name,
         "kind": entry.kind.as_str(),
@@ -1441,6 +1447,36 @@ fn entry_json(
 /// Turn a catalog-relative icon path into a URL against the catalog that
 /// produced it. The catalog is cached as text, so the base URL is stored beside
 /// it; an absolute icon URL passes through unchanged.
+/// 本地 catalog 的 icon 是相对路径，页面拿不到目录地址；直接读成 data URL，
+/// 本地模式也能显示图标且不产生远程请求。
+fn local_icon_data_url(root: &Path, icon: &str) -> Option<String> {
+    if icon.is_empty()
+        || icon.starts_with('/')
+        || icon.contains("..")
+        || icon.contains('\\')
+        || icon.contains("://")
+    {
+        return None;
+    }
+    let path = root.join(icon);
+    let bytes = fs::read(&path).ok()?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let lower = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match lower.as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return None,
+    };
+    Some(format!("data:{mime};base64,{}", BASE64.encode(bytes)))
+}
+
 fn resolve_icon(base: Option<&str>, icon: &str) -> Option<String> {
     if icon.starts_with("https://") {
         return Some(icon.to_string());
