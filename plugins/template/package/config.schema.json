@@ -58,10 +58,16 @@
     {
       "key": "default_platforms",
       "label": "默认目标平台",
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
+      "type": "multi",
+      "options": [
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-musl",
+        "armv7-unknown-linux-musleabihf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
       "description": "create 未显式给 platforms 时采用的三元组列表；留空则用本机三元组。"
     },
     {

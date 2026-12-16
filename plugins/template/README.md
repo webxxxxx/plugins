@@ -35,7 +35,7 @@ JSON 结果。组件包自带 `templates/` 与 `sdk/`（构建时从仓库根复
 | `cache_refresh_minutes` | 缓存超过该时间重新 fetch；0 = 每次 fetch；上限 1440 | 60 |
 | `projects_root` | 默认项目根目录；`create` 未给 `dir` 时使用 | 空（`<svcd data>/projects`） |
 | `default_language` | 默认模板：`rust` / `c` / `shell` / `powershell` / `script` / `app` | `rust` |
-| `default_platforms` | 默认平台三元组列表；留空用本机三元组 | `[]` |
+| `default_platforms` | 默认平台三元组列表（配置页多选）；留空用本机三元组 | `[]` |
 | `default_ui` | 默认 UI：`headerless` / `web` / `gui` | `headerless` |
 | `allow_overwrite` | 是否允许覆盖同名工程 | `false` |
 | `host_plugin_bin` | 可选覆盖；留空自动从宿主安装目录 / `SVCD_PLUGIN_DIR` / 宿主配置 `install_dir` 查找 `plugin` 别名，回退 `SVCD_PLUGIN_BIN` 与 PATH | 空 |
