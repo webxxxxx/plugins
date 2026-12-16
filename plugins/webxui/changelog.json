@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T01:55:00Z",
+  "generated_at": "2026-12-17T01:58:00Z",
   "releases": [
+    {
+      "version": "0.2.6",
+      "released": "2026-12-17T01:58:00Z",
+      "notes": "PluginView 插入后自动滚动画布到新组件；iframe 改为立即加载（不再 lazy），放到画布下方或被遮挡时也能显示并接受 plugin.action。"
+    },
     {
       "version": "0.2.5",
       "released": "2026-12-17T01:55:00Z",

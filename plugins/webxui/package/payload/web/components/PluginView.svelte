@@ -87,7 +87,6 @@
       class="wx-plugin-view-frame"
       src={url}
       title={frameTitle}
-      loading="lazy"
       referrerpolicy="strict-origin-when-cross-origin"
     ></iframe>
   {:else if loading}
