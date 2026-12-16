@@ -190,6 +190,13 @@ try {
     options: [...document.querySelectorAll('#publish-entry-page option')].map((el) => el.value),
     selected: document.getElementById('publish-entry-page')?.value ?? null,
   })`);
+  const controls = await evaluate(`({
+    exportRemoved: document.getElementById('publish-export') === null,
+    filePickerButton: document.querySelector('.file-picker .file-picker-button')?.textContent?.trim() ?? null,
+    filePicked: document.getElementById('publish-icon-picked')?.textContent?.trim() ?? null,
+    entryAppearance: getComputedStyle(document.getElementById('publish-entry-page')).appearance,
+    targetAppearance: getComputedStyle(document.getElementById('publish-target-kind')).appearance,
+  })`);
 
   await evaluate(`(() => {
     const set = (id, value) => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); };
@@ -243,6 +250,11 @@ try {
       targetFields.buildRemoved === true &&
       entryInfo.options.join(",") === "home,about" &&
       entryInfo.selected === "home" &&
+      controls.exportRemoved === true &&
+      controls.filePickerButton === "选择文件" &&
+      controls.filePicked === "未选择文件" &&
+      controls.entryAppearance === "none" &&
+      controls.targetAppearance === "none" &&
       saved !== null &&
       saved.id === "smoke-app" &&
       saved.name === "冒烟应用" &&
@@ -252,7 +264,7 @@ try {
       saved.entryPage === "about" &&
       typeof planText === "string" &&
       planText.includes("入口页面：about"),
-    { treeReady, created, hasPublish, dialogOpen, defaultThin, platformCount, targetKinds, targetFields, entryInfo, saved, planText: planText?.slice(0, 160) },
+    { treeReady, created, hasPublish, dialogOpen, defaultThin, platformCount, targetKinds, targetFields, entryInfo, controls, saved, planText: planText?.slice(0, 160) },
   );
 
   // 清理测试项目。

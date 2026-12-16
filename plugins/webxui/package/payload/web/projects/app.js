@@ -489,6 +489,14 @@ function importDialog(name) {
 let publishFileId = null;
 let publishIcon = "";
 
+function setPickedIconName(name) {
+  const label = $("publish-icon-picked");
+  if (!label) return;
+  const hasFile = typeof name === "string" && name !== "";
+  label.textContent = hasFile ? name : "未选择文件";
+  label.classList.toggle("has-file", hasFile);
+}
+
 function renderPublishPlatforms(selected) {
   const chosen = new Set(selected ?? []);
   $("publish-platforms").innerHTML = PUBLISH_PLATFORMS.map(
@@ -717,6 +725,8 @@ async function openPublishDialog(file) {
     ]);
     const app = info.app ?? {};
     publishIcon = typeof app.icon === "string" ? app.icon : "";
+    $("publish-icon").value = "";
+    setPickedIconName("");
     $("publish-id").value = app.id ?? "";
     $("publish-name").value = app.name ?? "";
     $("publish-version").value = app.version ?? "";
@@ -759,62 +769,6 @@ async function savePublishMeta() {
     host.classList.add("error");
     host.textContent = error instanceof Error ? error.message : String(error);
     fail(error);
-  }
-}
-
-/** 仅导出工程 zip（发布走下面的 publish_app 闭环）。 */
-async function runExport() {
-  if (publishFileId === null) return;
-  const meta = readPublishMeta();
-  const mode = document.querySelector('input[name="publish-mode"]:checked')?.value ?? "thin";
-  const button = $("publish-export");
-  button.disabled = true;
-  const host = $("publish-plan");
-  try {
-    host.className = "publish-plan";
-    host.textContent = "正在保存元数据并检查…";
-    await invoke("save_app_meta", { id: publishFileId, app: meta });
-    await refresh();
-    const descriptors = await fetchDescriptors();
-    const plan = await invoke("publish_plan", {
-      id: publishFileId,
-      app: meta,
-      descriptors,
-    });
-    renderPublishPlan(plan);
-    if (!plan.ok) {
-      toast("发布前检查未通过，先处理缺项");
-      return;
-    }
-    host.textContent = "正在读取 flow 定义与依赖组件…";
-    const flowDefinitions = {};
-    for (const flow of plan.flows ?? []) {
-      flowDefinitions[flow.id] = await fetchFlowDefinition(flow.id);
-    }
-    const { packages, fields } = await collectInstalledPackages(plan.requirements);
-    host.textContent = "正在导出应用工程（依赖组件从本机导出或商城下载）…";
-    const args = {
-      id: publishFileId,
-      mode,
-      descriptors,
-      flowDefinitions,
-      packages,
-      ...fields,
-    };
-    const result = await ui.invokeResult("publish_project", args, { timeoutMs: 600000 });
-    if (result.isError) throw new Error(result.text || "导出失败");
-    const blobId = result.structuredContent && result.structuredContent.$blob;
-    if (typeof blobId === "string" && blobId !== "") {
-      await ui.downloadBlob(blobId, { filename: `${meta.id}-${mode}.zip` });
-      toast(`已导出 ${meta.id}-${mode}.zip`);
-    }
-    host.textContent = `已导出：${meta.id}（${mode === "fat" ? "完整包" : "精简包"}）`;
-  } catch (error) {
-    host.classList.add("error");
-    host.textContent = error instanceof Error ? error.message : String(error);
-    fail(error);
-  } finally {
-    button.disabled = false;
   }
 }
 
@@ -883,7 +837,6 @@ async function runPublish() {
 
 $("publish-cancel").addEventListener("click", () => closeDialog($("publish-dialog")));
 $("publish-save").addEventListener("click", () => void savePublishMeta());
-$("publish-export").addEventListener("click", () => void runExport());
 $("publish-run").addEventListener("click", () => void runPublish());
 for (const id of ["publish-id", "publish-name", "publish-version", "publish-desc", "publish-entry-page"]) {
   $(id).addEventListener("change", () => void refreshPublishPlan());
@@ -903,6 +856,7 @@ for (const id of [
 }
 $("publish-icon").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
+  setPickedIconName(file?.name);
   if (file === undefined || publishFileId === null) return;
   try {
     const uploaded = await ui.uploadBlob(file);

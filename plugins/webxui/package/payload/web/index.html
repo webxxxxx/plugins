@@ -73,7 +73,7 @@
       <div class="dialog-body publish-body">
         <div class="field">
           <label for="publish-id">应用 id</label>
-          <input id="publish-id" maxlength="64" placeholder="小写字母/数字/_-，例如 my-app" />
+          <input id="publish-id" maxlength="64" placeholder="小写字母/数字/_-，例如 my-app" autofocus />
         </div>
         <div class="field">
           <label for="publish-name">名称</label>
@@ -88,9 +88,19 @@
           <input id="publish-desc" maxlength="200" />
         </div>
         <div class="field">
-          <label for="publish-icon">图标（png / svg / ico / icns）</label>
-          <input id="publish-icon" type="file" accept=".png,.svg,.ico,.icns,image/png,image/svg+xml" />
-          <span class="hint" id="publish-icon-name"></span>
+          <label id="publish-icon-label" for="publish-icon">图标（png / svg / ico / icns）</label>
+          <label class="file-picker" for="publish-icon">
+            <span class="file-picker-button">选择文件</span>
+            <span class="file-picker-name" id="publish-icon-picked">未选择文件</span>
+            <input
+              id="publish-icon"
+              class="file-input"
+              type="file"
+              accept=".png,.svg,.ico,.icns,image/png,image/svg+xml"
+              aria-label="选择图标文件"
+            />
+          </label>
+          <span class="hint" id="publish-icon-name">未设置</span>
         </div>
         <div class="field">
           <label for="publish-entry-page">入口页面</label>
@@ -136,7 +146,6 @@
       <div class="dialog-actions">
         <button class="btn" type="button" id="publish-cancel">取消</button>
         <button class="btn" type="button" id="publish-save">保存元数据</button>
-        <button class="btn" type="button" id="publish-export">导出</button>
         <button class="btn primary" type="button" id="publish-run">发布</button>
       </div>
     </form>
