@@ -615,12 +615,33 @@ function renderPublishPlan(plan) {
   host.textContent = lines.join("\n");
 }
 
-async function fetchDescriptors() {
+function pluginViewPlugins(doc) {
+  const found = new Set();
+  const walk = (value) => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (value === null || typeof value !== "object") return;
+    if (
+      value.component === "PluginView" &&
+      typeof value.plugin === "string" &&
+      value.plugin.trim() !== ""
+    ) {
+      found.add(value.plugin.trim());
+    }
+    for (const child of Object.values(value)) walk(child);
+  };
+  for (const page of doc?.pages ?? []) walk(page?.snapshot);
+  return [...found];
+}
+
+async function fetchDescriptors(extraPlugins = []) {
   const descriptors = await ui.hostRequest("editor/descriptors");
   // 能力描述符不带插件 manifest 的 dependencies；把可达插件的 manifest 取回附上，
   // 计划才能把「被调用插件 → manifest dependencies」也闭包进去。
   const plugins = {};
-  const queue = [];
+  const queue = [...extraPlugins];
   for (const capability of descriptors?.capabilities ?? []) {
     if (typeof capability?.plugin === "string") queue.push(capability.plugin);
   }
@@ -701,7 +722,9 @@ async function refreshPublishPlan() {
   if (publishFileId === null) return;
   const meta = readPublishMeta();
   try {
-    const descriptors = await fetchDescriptors();
+    const descriptors = await fetchDescriptors(
+      pluginViewPlugins(state.docs.get(publishFileId)),
+    );
     const plan = await invoke("publish_plan", {
       id: publishFileId,
       app: meta,
@@ -786,7 +809,9 @@ async function runPublish() {
   try {
     host.className = "publish-plan";
     host.textContent = "正在检查发布目标与版本…";
-    const descriptors = await fetchDescriptors();
+    const descriptors = await fetchDescriptors(
+      pluginViewPlugins(state.docs.get(publishFileId)),
+    );
     const plan = await invoke("publish_plan", {
       id: publishFileId,
       app: meta,

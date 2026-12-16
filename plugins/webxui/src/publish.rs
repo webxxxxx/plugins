@@ -318,6 +318,45 @@ fn collect_refs(file: &Value) -> Vec<ActionRef> {
     refs
 }
 
+fn collect_plugin_views(value: &Value, plugins: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("component").and_then(Value::as_str) == Some("PluginView") {
+                if let Some(plugin) = map
+                    .get("plugin")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|plugin| !plugin.is_empty())
+                {
+                    plugins.insert(plugin.to_string());
+                }
+            }
+            for child in map.values() {
+                collect_plugin_views(child, plugins);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_plugin_views(item, plugins);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 页面里 PluginView 组件引用的插件 id；这些插件是运行时依赖，要随应用发布。
+fn collect_view_plugins(file: &Value) -> Vec<String> {
+    let mut plugins = BTreeSet::new();
+    if let Some(pages) = file.get("pages").and_then(Value::as_array) {
+        for page in pages {
+            if let Some(snapshot) = page.get("snapshot") {
+                collect_plugin_views(snapshot, &mut plugins);
+            }
+        }
+    }
+    plugins.into_iter().collect()
+}
+
 fn add_missing(missing: &mut Vec<Value>, kind: &str, id: &str, message: String) {
     missing.push(json!({ "kind": kind, "id": id, "message": message }));
 }
@@ -423,6 +462,7 @@ pub fn plan(file: &Value, raw_meta: &Value, descriptors: &Value) -> Value {
     let refs = collect_refs(file);
     let mut cap_queue: Vec<String> = Vec::new();
     let mut flow_queue: Vec<(String, Option<String>)> = Vec::new();
+    let mut view_plugins: Vec<String> = collect_view_plugins(file);
     for reference in refs {
         match reference.kind {
             RefKind::Capability => cap_queue.push(reference.address),
@@ -435,9 +475,62 @@ pub fn plan(file: &Value, raw_meta: &Value, descriptors: &Value) -> Value {
     let mut host_deps: BTreeSet<String> = BTreeSet::new();
     let mut processed_caps: BTreeSet<String> = BTreeSet::new();
     let mut processed_flows: BTreeSet<String> = BTreeSet::new();
+    let mut processed_view_plugins: BTreeSet<String> = BTreeSet::new();
 
     loop {
         let mut progressed = false;
+        while let Some(plugin_id) = view_plugins.pop() {
+            progressed = true;
+            if !processed_view_plugins.insert(plugin_id.clone()) {
+                continue;
+            }
+            let manifest = plugin_manifests.get(&plugin_id);
+            let fallback = caps
+                .values()
+                .find(|row| row.get("plugin").and_then(Value::as_str) == Some(plugin_id.as_str()));
+            let version = manifest
+                .and_then(|value| value.get("version"))
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    fallback
+                        .and_then(|row| row.get("version"))
+                        .and_then(Value::as_str)
+                })
+                .unwrap_or("");
+            let platforms = manifest
+                .map(|value| {
+                    let listed = str_array(value.get("platforms"));
+                    if listed.is_empty() {
+                        value
+                            .get("platform")
+                            .and_then(Value::as_str)
+                            .map(|platform| vec![platform.to_string()])
+                            .unwrap_or_default()
+                    } else {
+                        listed
+                    }
+                })
+                .filter(|platforms| !platforms.is_empty())
+                .or_else(|| fallback.map(|row| str_array(row.get("platforms"))))
+                .unwrap_or_default();
+            if version.is_empty() {
+                add_missing(
+                    &mut missing,
+                    "plugin",
+                    &plugin_id,
+                    format!("PluginView 引用的插件 {plugin_id} 没有安装版本"),
+                );
+            } else {
+                merge_plugin(
+                    &mut plugin_deps,
+                    &plugin_id,
+                    version,
+                    &platforms,
+                    &mut errors,
+                );
+                // 这个插件的 manifest dependencies 也要继续闭包。
+            }
+        }
         while let Some(address) = cap_queue.pop() {
             progressed = true;
             if !processed_caps.insert(address.clone()) {
@@ -1781,6 +1874,59 @@ mod tests {
         assert_eq!(flows, ["child", "greet"]);
         assert_eq!(planned["requirements"].as_array().unwrap().len(), 1);
         assert_eq!(planned["hostDependencies"], json!(["openai (core)"]));
+    }
+
+    #[test]
+    fn plan_includes_plugins_referenced_by_plugin_view() {
+        let file = page(json!({
+            "components": [{
+                "id": "doc",
+                "component": "PluginView",
+                "plugin": "anydoc",
+            }]
+        }));
+        let mut descriptors = descriptors();
+        descriptors["plugins"] = json!({
+            "anydoc": {
+                "id": "anydoc",
+                "version": "0.1.0",
+                "platform": "x86_64-unknown-linux-musl",
+            }
+        });
+        let planned = plan(&file, &metadata(), &descriptors);
+        assert_eq!(planned["ok"], true, "{planned}");
+        let deps: Vec<&str> = planned["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(deps, ["anydoc"]);
+        assert_eq!(planned["dependencies"][0]["version"], "0.1.0");
+        assert_eq!(
+            planned["requirements"].as_array().unwrap().len(),
+            1
+        );
+
+        let missing = plan(
+            &file,
+            &metadata(),
+            &json!({
+                "version": 1,
+                "platform": "x86_64-unknown-linux-musl",
+                "capabilities": [],
+                "flows": [],
+            }),
+        );
+        assert_eq!(missing["ok"], false, "{missing}");
+        assert!(
+            missing["missing"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == "anydoc"),
+            "{missing}"
+        );
     }
 
     #[test]
