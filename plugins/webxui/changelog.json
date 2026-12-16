@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:12:00Z",
+  "generated_at": "2026-12-17T03:24:00Z",
   "releases": [
+    {
+      "version": "0.2.15",
+      "released": "2026-12-17T03:24:00Z",
+      "notes": "组件演示页右上角退出按钮改为返回箭头图标。"
+    },
     {
       "version": "0.2.14",
       "released": "2026-12-17T03:12:00Z",
