@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:44:00Z",
+  "generated_at": "2026-12-17T03:52:00Z",
   "releases": [
+    {
+      "version": "0.2.18",
+      "released": "2026-12-17T03:52:00Z",
+      "notes": "关闭独立预览页里动作桥成功/失败的调试 toast。"
+    },
     {
       "version": "0.2.17",
       "released": "2026-12-17T03:44:00Z",
