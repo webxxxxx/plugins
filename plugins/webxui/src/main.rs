@@ -1517,7 +1517,13 @@ impl Webui {
                 .map(str::to_string)
                 .collect();
             let entry_name = match requested_entry.as_deref() {
-                None => names.first().cloned().unwrap_or_else(|| "page".to_string()),
+                // 没有显式入口时，名为 index 的页面是默认入口；否则第一页作入口。
+                None => names
+                    .iter()
+                    .find(|name| name.as_str() == "index")
+                    .cloned()
+                    .or_else(|| names.first().cloned())
+                    .unwrap_or_else(|| "page".to_string()),
                 Some(name) if names.iter().any(|candidate| candidate == name) => name.to_string(),
                 Some(name) => return Err(format!("入口页面不存在：{name}")),
             };
@@ -3321,6 +3327,18 @@ mod tests {
                     ]
                 }
             }),
+            json!({
+                "name": "index",
+                "title": "索引页",
+                "snapshot": {
+                    "surfaceId": "index",
+                    "dataModel": {},
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["text"] },
+                        { "id": "text", "component": "Text", "text": "索引页内容" }
+                    ]
+                }
+            }),
         ];
         files::save(&paths, "demo", None, &pages, None, None).expect("save file");
         let engine = Engine::spawn(paths.clone()).expect("engine");
@@ -3364,6 +3382,30 @@ mod tests {
                 .export_site(&json!({ "file": "demo", "entryPage": "missing" }))
                 .is_err()
         );
+        // 默认入口优先选名为 index 的页面，而不是文件里的第一页。
+        let default_result = webui
+            .export_site(&json!({ "file": "demo" }))
+            .expect("default export site");
+        let default_id = default_result["id"].as_str().expect("default export id");
+        let default_file =
+            std::fs::File::open(exports_dir.join(format!("{default_id}.zip"))).expect("default zip");
+        let mut default_archive = zip::ZipArchive::new(default_file).expect("default archive");
+        let mut default_index = String::new();
+        let mut default_home = String::new();
+        for i in 0..default_archive.len() {
+            let mut entry = default_archive.by_index(i).expect("default entry");
+            match entry.name() {
+                "index.html" => {
+                    entry.read_to_string(&mut default_index).expect("default index");
+                }
+                "home.html" => {
+                    entry.read_to_string(&mut default_home).expect("default home");
+                }
+                _ => {}
+            }
+        }
+        assert!(default_index.contains("索引页内容"), "{default_index}");
+        assert!(default_home.contains("首页内容"), "{default_home}");
         let _ = std::fs::remove_dir_all(&data);
     }
 
