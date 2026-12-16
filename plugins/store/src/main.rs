@@ -1627,11 +1627,15 @@ fn run_install(
     let package = download_dir.join(package_file(&entry));
     let mut last_emit = Instant::now() - Duration::from_secs(1);
     let job_id = job.id;
+    // 本地 catalog 里的同名包可能被替换/重新发布；不能复用 host temp 里
+    // 按文件名缓存的旧字节，否则仍会拿到上一份包并造成锁不一致。
+    let local_mode = local_root.is_some();
 
-    if !package
-        .metadata()
-        .map(|meta| meta.is_file() && meta.len() > 0)
-        .unwrap_or(false)
+    if local_mode
+        || !package
+            .metadata()
+            .map(|meta| meta.is_file() && meta.len() > 0)
+            .unwrap_or(false)
     {
         job.phase = "downloading".into();
         job.message = "下载中".into();
@@ -1687,6 +1691,9 @@ fn run_install(
         if !job_is_current(&state, job_id) {
             discard_transfer(&download_dir, &entry, job_id);
             return;
+        }
+        if local_mode && package.exists() {
+            let _ = fs::remove_file(&package);
         }
         if let Err(error) = fs::rename(&transfer, &package) {
             job.phase = "error".into();

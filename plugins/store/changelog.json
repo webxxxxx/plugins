@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "store",
-  "generated_at": "2026-12-17T03:02:00Z",
+  "generated_at": "2026-12-17T03:20:00Z",
   "releases": [
+    {
+      "version": "0.3.6",
+      "released": "2026-12-17T03:20:00Z",
+      "notes": "本地 catalog 包下载不再复用 host temp 里按文件名缓存的旧包：本地模式每次从 catalog 重新复制，避免替换同版本包后仍拿到旧字节和旧组件锁。"
+    },
     {
       "version": "0.3.5",
       "released": "2026-12-17T03:02:00Z",
