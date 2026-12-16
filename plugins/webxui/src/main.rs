@@ -1312,7 +1312,16 @@ impl Webui {
             "plugins": plugin_ids,
             "flows": flow_ids,
         });
-        let export = self.export_site(&json!({ "file": id, "namespace": namespace }))?;
+        let entry_page = app
+            .get("entryPage")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut export_args = json!({ "file": id, "namespace": namespace });
+        if !entry_page.is_empty() {
+            export_args["entryPage"] = json!(entry_page);
+        }
+        let export = self.export_site(&export_args)?;
         let export_id = export
             .get("id")
             .and_then(Value::as_str)
@@ -1371,6 +1380,7 @@ impl Webui {
                 "mode": mode,
                 "path": target.to_string_lossy(),
                 "platforms": platforms,
+                "entryPage": entry_page,
                 "flows": flows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
                 "packages": dep_ids,
                 "files": entries.len(),
@@ -1463,6 +1473,12 @@ impl Webui {
             Some(value) if !value.is_null() => Some(publish::parse_namespace(value)?),
             _ => None,
         };
+        let requested_entry = arguments
+            .get("entryPage")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
         let mut targets: Vec<(String, String, String, String, Option<String>)> = Vec::new();
         // 资源来源：当前文件读 live assets/；版本导出读版本冻结的 assets/。
         let mut asset_owner: Option<String> = None;
@@ -1488,22 +1504,31 @@ impl Webui {
                 .cloned()
                 .unwrap_or_default();
             // AOT 是静态文件：页面名 `aaabb` 必须落成 `aaabb.html`，否则硬导航会
-            // 请求 `/aaabb` 而 404。先把整份文件里的页面链接改写成产物文件名。
+            // 请求 `/aaabb` 而 404。入口页面落到 `index.html`（根路径 `/`），其余
+            // 页面落到 `<name>.html`；先把整份文件里的页面链接改写成产物文件名。
+            let names: Vec<String> = pages
+                .iter()
+                .filter_map(|page| page.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect();
+            let entry_name = match requested_entry.as_deref() {
+                None => names.first().cloned().unwrap_or_else(|| "page".to_string()),
+                Some(name) if names.iter().any(|candidate| candidate == name) => name.to_string(),
+                Some(name) => return Err(format!("入口页面不存在：{name}")),
+            };
             let mut link_files: HashMap<String, String> = HashMap::new();
-            if let Some(first) = pages
-                .first()
-                .and_then(|page| page.get("name"))
-                .and_then(Value::as_str)
-            {
-                link_files.insert(String::new(), "index.html".to_string());
-                link_files.insert(first.to_string(), "index.html".to_string());
+            link_files.insert(String::new(), "index.html".to_string());
+            for name in &names {
+                let file = if name == &entry_name {
+                    "index.html".to_string()
+                } else if name == "index" {
+                    "page-index.html".to_string()
+                } else {
+                    format!("{name}.html")
+                };
+                link_files.insert(name.clone(), file);
             }
-            for page in pages.iter().skip(1) {
-                if let Some(name) = page.get("name").and_then(Value::as_str) {
-                    link_files.insert(name.to_string(), format!("{name}.html"));
-                }
-            }
-            for (index, page) in pages.iter().enumerate() {
+            for page in pages.iter() {
                 let name = page
                     .get("name")
                     .and_then(Value::as_str)
@@ -1514,8 +1539,10 @@ impl Webui {
                     .and_then(Value::as_str)
                     .unwrap_or(&name)
                     .to_string();
-                let route = if index == 0 {
+                let route = if name == entry_name {
                     "/".to_string()
+                } else if name == "index" {
+                    "/page-index".to_string()
                 } else {
                     format!("/{name}")
                 };
@@ -3219,6 +3246,92 @@ mod tests {
         assert_eq!(media, b"png-bytes");
         assert!(index_html.contains("media/abc-logo.png"), "{index_html}");
         assert!(!index_html.contains("/f/demo/assets/"), "{index_html}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn export_site_places_the_selected_entry_page_at_the_root() {
+        let base = components::resolve_paths_for_selftest().expect("web root");
+        let data = std::env::temp_dir().join(format!(
+            "webxui-export-entry-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let paths = Paths {
+            web: base.web,
+            data: data.clone(),
+        };
+        let pages = vec![
+            json!({
+                "name": "home",
+                "title": "首页",
+                "snapshot": {
+                    "surfaceId": "home",
+                    "dataModel": {},
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["text"] },
+                        { "id": "text", "component": "Text", "text": "首页内容" }
+                    ]
+                }
+            }),
+            json!({
+                "name": "about",
+                "title": "关于",
+                "snapshot": {
+                    "surfaceId": "about",
+                    "dataModel": {},
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["text"] },
+                        { "id": "text", "component": "Text", "text": "入口页内容" }
+                    ]
+                }
+            }),
+        ];
+        files::save(&paths, "demo", None, &pages, None, None).expect("save file");
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let context = Context::from_env();
+        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
+        let mut webui = Webui {
+            engine,
+            paths: paths.clone(),
+            preview: None,
+            export_engine: None,
+            export_version: None,
+            exports_dir: exports_dir.clone(),
+            export_cache_dir,
+            peer: context.peer(),
+            config_path: None,
+        };
+        let result = webui
+            .export_site(&json!({ "file": "demo", "entryPage": "about" }))
+            .expect("export site");
+        let id = result["id"].as_str().expect("export id");
+        let file = std::fs::File::open(exports_dir.join(format!("{id}.zip"))).expect("zip");
+        let mut archive = zip::ZipArchive::new(file).expect("zip archive");
+        let mut index_html = String::new();
+        let mut home_html = String::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).expect("entry");
+            match entry.name() {
+                "index.html" => {
+                    entry.read_to_string(&mut index_html).expect("index");
+                }
+                "home.html" => {
+                    entry.read_to_string(&mut home_html).expect("home");
+                }
+                _ => {}
+            }
+        }
+        assert!(index_html.contains("入口页内容"), "{index_html}");
+        assert!(home_html.contains("首页内容"), "{home_html}");
+        assert!(
+            webui
+                .export_site(&json!({ "file": "demo", "entryPage": "missing" }))
+                .is_err()
+        );
         let _ = std::fs::remove_dir_all(&data);
     }
 

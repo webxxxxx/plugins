@@ -85,8 +85,24 @@ fn pretty(value: &Value) -> Vec<u8> {
     text.into_bytes()
 }
 
+/// 项目里可导出的页面名，保持文档顺序。
+fn page_names(file: &Value) -> Vec<String> {
+    file.get("pages")
+        .and_then(Value::as_array)
+        .map(|pages| {
+            pages
+                .iter()
+                .filter_map(|page| page.get("name").and_then(Value::as_str))
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// 应用元数据（写入项目 current.json 的 app 字段）。缺省值来自项目本身，
-/// 这样只填了 id 的用户也能先保存再补字段。
+/// 这样只填了 id 的用户也能先保存再补字段。`entryPage` 是发布时作为应用
+/// 入口的页面名；省略时默认第一个页面。
 pub fn normalize_meta(file: &Value, raw: &Value) -> (Value, Vec<String>) {
     let mut errors = Vec::new();
     let object = raw.as_object();
@@ -135,6 +151,20 @@ pub fn normalize_meta(file: &Value, raw: &Value) -> (Value, Vec<String>) {
         .unwrap_or("")
         .trim()
         .to_string();
+    let pages = page_names(file);
+    let requested_entry = object
+        .and_then(|map| map.get("entryPage"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let entry_page = if requested_entry.is_empty() {
+        pages.first().cloned().unwrap_or_default()
+    } else if pages.iter().any(|name| name == requested_entry) {
+        requested_entry.to_string()
+    } else {
+        errors.push(format!("入口页面不存在：\"{requested_entry}\""));
+        requested_entry.to_string()
+    };
     let mut platforms: Vec<String> = Vec::new();
     match object.and_then(|map| map.get("platforms")) {
         Some(Value::Array(items)) => {
@@ -160,6 +190,7 @@ pub fn normalize_meta(file: &Value, raw: &Value) -> (Value, Vec<String>) {
             "version": version,
             "desc": desc,
             "icon": icon,
+            "entryPage": entry_page,
             "platforms": platforms,
         }),
         errors,
@@ -319,6 +350,9 @@ fn merge_plugin(
 /// dependencies、requirements（每个依赖 x 平台）、missing、errors。
 pub fn plan(file: &Value, raw_meta: &Value, descriptors: &Value) -> Value {
     let (app, mut errors) = normalize_meta(file, raw_meta);
+    if page_names(file).is_empty() {
+        errors.push("项目没有可导出的页面：请先新建页面".into());
+    }
     let mut missing: Vec<Value> = Vec::new();
 
     let caps: BTreeMap<String, Value> = descriptors
@@ -718,9 +752,7 @@ pub fn plan(file: &Value, raw_meta: &Value, descriptors: &Value) -> Value {
         }
     }
 
-    if plugin_deps.is_empty() {
-        errors.push("没有依赖组件：复合包至少需要一个依赖插件（components/*.spk）".into());
-    }
+    // 依赖组件不是必需的：只有应用 flow 或单个插件能力的应用同样可以发布。
     let app_id = app.get("id").and_then(Value::as_str).unwrap_or("");
     for dep in plugin_deps.values() {
         if dep.get("id").and_then(Value::as_str) == Some(app_id) {
@@ -1505,6 +1537,7 @@ mod tests {
         assert_eq!(meta["id"], "demoapp");
         assert_eq!(meta["version"], "0.1.0");
         assert_eq!(meta["name"], "Demo App");
+        assert_eq!(meta["entryPage"], "");
 
         let (_, errors) = normalize_meta(
             &file,
@@ -1525,6 +1558,70 @@ mod tests {
         assert!(
             errors.iter().any(|error| error.contains("未知目标平台")),
             "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn entry_page_defaults_to_first_page_and_must_exist() {
+        let file = json!({
+            "id": "demoapp",
+            "name": "Demo App",
+            "pages": [{ "name": "home" }, { "name": "about" }],
+        });
+        let (meta, errors) = normalize_meta(&file, &json!({}));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(meta["entryPage"], "home");
+
+        let (meta, errors) = normalize_meta(&file, &json!({ "entryPage": "about" }));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(meta["entryPage"], "about");
+
+        let (_, errors) = normalize_meta(&file, &json!({ "entryPage": "missing" }));
+        assert!(
+            errors.iter().any(|error| error.contains("入口页面不存在")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn plan_allows_a_flow_only_app_without_dependency_plugins() {
+        let file = page(json!({
+            "components": [{
+                "id": "btn",
+                "component": "Button",
+                "action": { "functionCall": {
+                    "call": "flow.start",
+                    "args": { "address": "solo" }
+                }},
+            }]
+        }));
+        let descriptors = json!({
+            "version": 1,
+            "platform": "x86_64-unknown-linux-musl",
+            "capabilities": [],
+            "flows": [{
+                "kind": "flow",
+                "id": "solo",
+                "version": "1.0.0",
+                "platforms": ["x86_64-unknown-linux-musl"],
+                "bindings": [],
+                "dependencies": [],
+            }],
+        });
+        let planned = plan(&file, &metadata(), &descriptors);
+        assert_eq!(planned["ok"], true, "{planned}");
+        assert_eq!(planned["app"]["entryPage"], "home");
+        assert!(planned["dependencies"].as_array().unwrap().is_empty());
+        assert_eq!(planned["flows"][0]["id"], "solo");
+
+        let empty = plan(&json!({ "id": "demoapp", "pages": [] }), &metadata(), &descriptors);
+        assert!(
+            empty["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message.as_str().unwrap().contains("没有可导出的页面")),
+            "{empty}"
         );
     }
 

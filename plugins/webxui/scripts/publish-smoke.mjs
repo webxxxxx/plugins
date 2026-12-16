@@ -136,6 +136,31 @@ try {
   await evaluate("document.getElementById('form-submit').click()");
   const created = await waitFor(`${projectRow(title)} !== undefined`, 20000);
 
+  async function createPage(name, pageTitle) {
+    await evaluate(`${projectRow(title)}?.querySelector('[data-action="new-page"]').click()`);
+    const opened = await waitFor("document.getElementById('form-dialog')?.open === true", 10000);
+    if (!opened) throw new Error(`新建页面 ${name} 对话框没有打开`);
+    await evaluate(`(() => {
+      const set = (id, value) => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); };
+      set('field-name', ${JSON.stringify(name)});
+      set('field-title', ${JSON.stringify(pageTitle)});
+      document.getElementById('form-submit').click();
+    })()`);
+    const navigated = await waitFor(
+      "location.pathname.includes('/editor/index.html')",
+      20000,
+    );
+    if (!navigated) throw new Error(`新建页面 ${name} 后没有进入编辑器`);
+    await send("Page.navigate", { url: BASE });
+    const ready = await waitFor(
+      `${projectRow(title)} !== undefined && ${projectRow(title)}?.querySelector('[data-action="new-page"]') !== null`,
+      20000,
+    );
+    if (!ready) throw new Error(`新建页面 ${name} 后没有回到工作台`);
+  }
+  await createPage("home", "首页");
+  await createPage("about", "关于");
+
   // 项目行有发布入口，点开对话框。
   const hasPublish = await evaluate(
     `${projectRow(title)}?.querySelector('[data-action="publish"]') !== null`,
@@ -157,6 +182,13 @@ try {
     remoteHidden: document.getElementById('publish-target-remote')?.hidden,
     official: document.getElementById('publish-target-official')?.checked,
     run: document.getElementById('publish-run')?.textContent?.trim(),
+    entryPage: document.getElementById('publish-entry-page') !== null,
+    outDirRemoved: document.getElementById('publish-outdir') === null,
+    buildRemoved: document.getElementById('publish-build') === null,
+  })`);
+  const entryInfo = await evaluate(`({
+    options: [...document.querySelectorAll('#publish-entry-page option')].map((el) => el.value),
+    selected: document.getElementById('publish-entry-page')?.value ?? null,
   })`);
 
   await evaluate(`(() => {
@@ -165,20 +197,21 @@ try {
     set('publish-name', '冒烟应用');
     set('publish-version', '1.2.3');
     set('publish-desc', 'browser publish smoke');
+    set('publish-entry-page', 'about');
   })()`);
   await evaluate("document.getElementById('publish-save').click()");
   const planText = await waitFor(
-    "document.getElementById('publish-plan')?.textContent?.trim().length > 0 ? document.getElementById('publish-plan').textContent : null",
+    "document.getElementById('publish-plan')?.textContent?.includes('入口页面：about') ? document.getElementById('publish-plan').textContent : null",
     10000,
   );
   await sleep(800);
   await evaluate("document.getElementById('publish-cancel').click()");
   await waitFor("document.getElementById('publish-dialog')?.open === false", 6000);
 
-  // 重开对话框，元数据表单回填。
+  // 重开对话框，元数据表单和入口页面回填。
   await evaluate(`${projectRow(title)}?.querySelector('[data-action="publish"]').click()`);
   const reopened = await waitFor(
-    "document.getElementById('publish-dialog')?.open === true && document.getElementById('publish-id')?.value === 'smoke-app'",
+    "document.getElementById('publish-dialog')?.open === true && document.getElementById('publish-id')?.value === 'smoke-app' && document.getElementById('publish-entry-page')?.value === 'about'",
     10000,
   );
   const saved = reopened
@@ -188,10 +221,11 @@ try {
         version: document.getElementById('publish-version').value,
         desc: document.getElementById('publish-desc').value,
         mode: document.querySelector('input[name="publish-mode"]:checked')?.value ?? null,
+        entryPage: document.getElementById('publish-entry-page')?.value ?? null,
       })`)
     : null;
   record(
-    "发布对话框：入口、默认精简包、保存并回填",
+    "发布对话框：入口、入口页面选择、默认精简包、保存并回填",
     treeReady === true &&
       created === true &&
       hasPublish === true &&
@@ -204,15 +238,21 @@ try {
       targetFields.remoteHidden === true &&
       targetFields.official === true &&
       targetFields.run === "发布" &&
+      targetFields.entryPage === true &&
+      targetFields.outDirRemoved === true &&
+      targetFields.buildRemoved === true &&
+      entryInfo.options.join(",") === "home,about" &&
+      entryInfo.selected === "home" &&
       saved !== null &&
       saved.id === "smoke-app" &&
       saved.name === "冒烟应用" &&
       saved.version === "1.2.3" &&
       saved.desc === "browser publish smoke" &&
       saved.mode === "thin" &&
+      saved.entryPage === "about" &&
       typeof planText === "string" &&
-      planText.length > 0,
-    { treeReady, created, hasPublish, dialogOpen, defaultThin, platformCount, targetKinds, targetFields, saved, planText: planText?.slice(0, 120) },
+      planText.includes("入口页面：about"),
+    { treeReady, created, hasPublish, dialogOpen, defaultThin, platformCount, targetKinds, targetFields, entryInfo, saved, planText: planText?.slice(0, 160) },
   );
 
   // 清理测试项目。

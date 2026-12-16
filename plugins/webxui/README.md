@@ -97,10 +97,10 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 项目工作台里每个项目行有「发布」按钮，打开发布对话框：
 
-- 填/存应用元数据：id（小写字母/数字/`_`/`-`）、名称、版本（`x.y.z`）、描述、图标（上传为项目资源，png/svg/ico/icns）、目标平台（7 个三元组；不选时按本机平台）。元数据存在项目 `current.json` 的 `app` 字段，页面保存、复制、`.wxui` 导入导出都会保留；`get_app_meta` / `save_app_meta` 是两个能力。
+- 填/存应用元数据：id（小写字母/数字/`_`/`-`）、名称、版本（`x.y.z`）、描述、图标（上传为项目资源，png/svg/ico/icns）、入口页面（默认第一个页面；导出时映射到根 `index.html`，其余页面为 `<name>.html`）、目标平台（7 个三元组；不选时按本机平台）。元数据存在项目 `current.json` 的 `app` 字段，页面保存、复制、`.wxui` 导入导出都会保留；`get_app_meta` / `save_app_meta` 是两个能力。
 - 发布目标：本地发布目录（`local`）、GitHub（`github`）、Gitee（`gitee`）；远程可填目标仓库/分支与是否官方。官方目标直接提交，非官方目标走 fork + PR；本地目标由 store 用配置的私有签名密钥签名并更新本地 catalog。目标、已有版本与下一版本由商店组件 `store.publish_plan` 解析并显示在发布计划里。
 - 依赖跟踪（`publish_plan`）：扫描所有页面快照里的 `capability.invoke` / `flow.start` / `runActions` 动作，结合宿主 `GET /api/v1/editor/descriptors` 的描述符算闭包——插件能力、flow、子 flow、provider 插件；core/builtin/management 组件只列宿主依赖、不打包。平台取目标平台与所有依赖平台的交集；缺能力、缺 flow、缺唯一 provider、依赖插件不可用、平台不相交都会在发布前列入缺项。带 `target` 时还会把 store 的目标/版本计划并入结果。
-- 导出（`publish_project`）：先保存元数据并重跑检查，再取依赖组件 `.spk`（工作台经宿主 `/api/v1/export/<id>/spk` 导出本机已安装且 id/version/platform 匹配的版本并作为 blob 传入；缺失或版本不匹配的平台由插件后端通过 `store.download` 按精确版本下载到宿主临时目录），缺任一项都会中止并列出；flow 定义从宿主 `/api/v1/flows/<id>/definition` 读取后固定 `bindings`。产物是符合 plugins 仓布局的工程目录：`.plugin.json`（`language: "app"`、`bundle: "thin"|"fat"`）、`build.json`（`{"build": null}`）、`package/manifest.json` 骨架（无外层 `exec`）、`package/flows/*.json`、`package/payload/web/`（AOT 静态产物与图标）、`platforms/<triple>/components/*.spk` 与 `platforms/<triple>.json` 引用锁。`publish_project` 仍保留“写绝对目录 / 返回 zip blob”的导出能力（含可选的旧 `plugin-tools build` 开关）：对话框的「导出」按钮继续调用它，「发布」按钮走下面的新闭环。
+- 导出（`publish_project`）：先保存元数据并重跑检查，再取依赖组件 `.spk`（工作台经宿主 `/api/v1/export/<id>/spk` 导出本机已安装且 id/version/platform 匹配的版本并作为 blob 传入；缺失或版本不匹配的平台由插件后端通过 `store.download` 按精确版本下载到宿主临时目录），缺任一项都会中止并列出；flow 定义从宿主 `/api/v1/flows/<id>/definition` 读取后固定 `bindings`。依赖组件不是必需的：只有应用 flow 或单个插件能力的应用同样可以发布。产物是符合 plugins 仓布局的工程目录：`.plugin.json`（`language: "app"`、`bundle: "thin"|"fat"`）、`build.json`（`{"build": null}`）、`package/manifest.json` 骨架（无外层 `exec`）、`package/flows/*.json`、`package/payload/web/`（AOT 静态产物与图标，选中的入口页面落在 `index.html`）、`platforms/<triple>/components/*.spk` 与 `platforms/<triple>.json` 引用锁。`publish_project` 仍保留“写绝对目录 / 返回 zip blob”的导出能力；对话框的「导出」按钮下载工程 zip，「发布」按钮走下面的新闭环。
 - 发布闭环（`publish_app`）：store 解析目标与下一版本（默认 patch+1，允许手动更高版本）→ 导出应用工程（带新版本）→ 模板工具链 core `template.build` 构建未签名包（本地发布逐平台产出 stage，远程只构建一个平台做校验）→ `store.publish`：本地私有发布由 store 签名并更新 catalog/详情/日志，官方远程提交工程源码，非官方 fork + PR → 成功后保存项目元数据版本；任一步失败都会清理临时导出目录且不提前写入新版本。不依赖开发机的 `plugin-tools` CLI，也不把打包/签名逻辑复制到 webxui。
 - 打包逻辑不在本插件：模板创建/构建由 core 组件 `template`（`plugin-tools` 打包）负责，最终 `plugin bundle` 和签名由宿主 CLI 负责；完整包用 `--fat` 或工程 `.plugin.json` 的 `bundle: "fat"`。工程里的 `platforms/<triple>/components/*.spk` 是宿主 bundle 的输入；完整/精简的差别只在最终 `.spk`：精简包只带引用锁，完整包把依赖载荷解到 `payload/components/<dep>/`。
 - 导出/发布时会把页面快照里的动作与 `FlowRun` 的 `flow` 引用改写成应用命名空间：打包插件的能力地址变为 `<app>.<dep>.<cap>`，`flow.start` 地址与 flow 内部 id 变为 `<app>.<flow>`，flow 定义的 `uses`/`bindings` provider 固定到应用服务 `<app>`（core/builtin 地址保持不变）。编辑器里仍填宿主当前的 `<plugin>.<cap>` / `<flow>`，预览使用宿主地址；发布产物不依赖宿主里另装同名插件。
@@ -109,7 +109,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 1. 在项目工作台新建项目和页面，进编辑器；把「插件能力」「流程」描述符拖进画布，表单、动作与 `FlowRun` 会自动生成；
 2. 在「预览」里填写入口表单、起 flow、处理 human/wait signal 表单，确认进度/结果/非法提交/暂停继续取消都与宿主一致；
-3. 回项目工作台点项目行「发布」，填应用 id/名称/版本/平台，发布计划通过后选择精简包或完整包发布到本地 catalog 或远程目标；同一应用再次发布会自动 patch+1 并保留旧版本包；
+3. 回项目工作台点项目行「发布」，填应用 id/名称/版本/入口页面/平台，发布计划通过后选择精简包或完整包发布到本地 catalog 或远程目标；同一应用再次发布会自动 patch+1 并保留旧版本包；
 4. 在 svcd 控制台「上传安装」或由宿主安装该 `.spk`：精简包会按引用锁经 store 下载缺失组件，完整包内嵌载荷可离线安装；失败时列出缺项且不留半装状态；
 5. 安装后主列表只多一个应用服务条目，打开应用 UI 即可运行；展开手风琴查看依赖子插件、打开子插件界面、按应用编辑配置 tabs；编排页的应用 flow 按应用分组且只读，可复制到根级；升级/卸载按引用计数保留仍被依赖的载荷与实例。
 

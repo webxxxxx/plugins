@@ -499,6 +499,25 @@ function renderPublishPlatforms(selected) {
   ).join("");
 }
 
+function renderPublishEntryPages(pages, selected) {
+  const select = $("publish-entry-page");
+  const options = pages
+    .filter((page) => typeof page?.name === "string" && page.name !== "")
+    .map(
+      (page) =>
+        `<option value="${escapeHtml(page.name)}">${escapeHtml(
+          page.title || page.name,
+        )}（${escapeHtml(page.name)}）</option>`,
+    );
+  select.innerHTML = options.length > 0 ? options.join("") : `<option value="">（还没有页面）</option>`;
+  select.disabled = options.length === 0;
+  if (typeof selected === "string" && pages.some((page) => page.name === selected)) {
+    select.value = selected;
+  } else if (pages[0]?.name) {
+    select.value = pages[0].name;
+  }
+}
+
 function readPublishMeta() {
   const platforms = [...document.querySelectorAll("#publish-platforms input[type=checkbox]:checked")].map(
     (el) => el.value,
@@ -509,6 +528,7 @@ function readPublishMeta() {
     version: $("publish-version").value.trim(),
     desc: $("publish-desc").value.trim(),
     icon: publishIcon,
+    entryPage: $("publish-entry-page")?.value ?? "",
     platforms,
   };
 }
@@ -551,6 +571,9 @@ function renderPublishPlan(plan) {
     lines.push(`发布目标：${targetLabel(publish.target)}`);
     lines.push(`已有版本：${publish.existingVersion ?? "（首次发布）"}`);
     lines.push(`下一版本：${publish.nextVersion ?? "—"}${publish.autoBumped ? "（自动 patch+1）" : ""}`);
+  }
+  if (typeof plan.app?.entryPage === "string" && plan.app.entryPage !== "") {
+    lines.push(`入口页面：${plan.app.entryPage}`);
   }
   if (Array.isArray(plan.platforms) && plan.platforms.length > 0) {
     lines.push(`目标平台（交集）：${plan.platforms.join(", ")}`);
@@ -688,7 +711,10 @@ async function refreshPublishPlan() {
 async function openPublishDialog(file) {
   publishFileId = file.id;
   try {
-    const info = await invoke("get_app_meta", { id: file.id });
+    const [info, doc] = await Promise.all([
+      invoke("get_app_meta", { id: file.id }),
+      loadDoc(file.id).catch(() => ({ pages: [] })),
+    ]);
     const app = info.app ?? {};
     publishIcon = typeof app.icon === "string" ? app.icon : "";
     $("publish-id").value = app.id ?? "";
@@ -696,11 +722,13 @@ async function openPublishDialog(file) {
     $("publish-version").value = app.version ?? "";
     $("publish-desc").value = app.desc ?? "";
     $("publish-icon-name").textContent = publishIcon ? `当前图标：${publishIcon}` : "未设置";
+    renderPublishEntryPages(
+      Array.isArray(doc.pages) ? doc.pages : [],
+      typeof app.entryPage === "string" ? app.entryPage : "",
+    );
     renderPublishPlatforms(Array.isArray(app.platforms) ? app.platforms : []);
     const thin = document.querySelector('input[name="publish-mode"][value="thin"]');
     if (thin !== null) thin.checked = true;
-    $("publish-outdir").value = "";
-    $("publish-build").checked = false;
     $("publish-target-kind").value = "local";
     $("publish-target-path").value = "";
     $("publish-target-repo").value = "";
@@ -734,20 +762,15 @@ async function savePublishMeta() {
   }
 }
 
-/** 仅导出工程（#68 的导出能力保留；发布走下面的 publish_app 闭环）。 */
+/** 仅导出工程 zip（发布走下面的 publish_app 闭环）。 */
 async function runExport() {
   if (publishFileId === null) return;
   const meta = readPublishMeta();
   const mode = document.querySelector('input[name="publish-mode"]:checked')?.value ?? "thin";
-  const outDir = $("publish-outdir").value.trim();
-  const buildAfterExport = $("publish-build").checked;
   const button = $("publish-export");
   button.disabled = true;
   const host = $("publish-plan");
   try {
-    if (buildAfterExport && outDir === "") {
-      throw new Error("调用 plugin-tools build 需要填写导出目录");
-    }
     host.className = "publish-plan";
     host.textContent = "正在保存元数据并检查…";
     await invoke("save_app_meta", { id: publishFileId, app: meta });
@@ -778,19 +801,12 @@ async function runExport() {
       packages,
       ...fields,
     };
-    if (outDir !== "") args.outDir = outDir;
-    if (buildAfterExport) args.build = true;
     const result = await ui.invokeResult("publish_project", args, { timeoutMs: 600000 });
     if (result.isError) throw new Error(result.text || "导出失败");
     const blobId = result.structuredContent && result.structuredContent.$blob;
     if (typeof blobId === "string" && blobId !== "") {
       await ui.downloadBlob(blobId, { filename: `${meta.id}-${mode}.zip` });
       toast(`已导出 ${meta.id}-${mode}.zip`);
-    } else {
-      const info = JSON.parse(result.text || "{}");
-      toast(
-        info.build ? `已导出到 ${info.path ?? outDir} 并完成 plugin-tools build` : `已导出到 ${info.path ?? outDir}`,
-      );
     }
     host.textContent = `已导出：${meta.id}（${mode === "fat" ? "完整包" : "精简包"}）`;
   } catch (error) {
@@ -869,7 +885,7 @@ $("publish-cancel").addEventListener("click", () => closeDialog($("publish-dialo
 $("publish-save").addEventListener("click", () => void savePublishMeta());
 $("publish-export").addEventListener("click", () => void runExport());
 $("publish-run").addEventListener("click", () => void runPublish());
-for (const id of ["publish-id", "publish-name", "publish-version", "publish-desc"]) {
+for (const id of ["publish-id", "publish-name", "publish-version", "publish-desc", "publish-entry-page"]) {
   $(id).addEventListener("change", () => void refreshPublishPlan());
 }
 $("publish-platforms").addEventListener("change", () => void refreshPublishPlan());
