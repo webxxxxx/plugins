@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -450,7 +451,7 @@ fn remote_catalog_versions(
                 .map_err(|error| format!("create {}: {error}", parent.display()))?;
         }
         let _ = fs::remove_dir_all(&cache);
-        let mut command = Command::new("git");
+        let mut command = git_command();
         command.args([
             "clone",
             "--depth",
@@ -478,7 +479,7 @@ fn remote_catalog_versions(
 }
 
 fn fetch_branch(repo: &Path, branch: &str) -> Result<(), String> {
-    let mut command = Command::new("git");
+    let mut command = git_command();
     command.arg("-C").arg(repo).args([
         "fetch",
         "--depth",
@@ -1208,7 +1209,7 @@ fn publish_remote(
     let work = work_parent.join(format!("{}-{stamp}", slug(repo)));
     let _ = fs::remove_dir_all(&work);
     let guard = RemoveOnDrop(work.clone());
-    let mut command = Command::new("git");
+    let mut command = git_command();
     command.args([
         "clone",
         "--depth",
@@ -1551,8 +1552,78 @@ fn repo_name(repo: &str) -> &str {
     repo.split('/').next_back().unwrap_or(repo)
 }
 
+/// 宿主服务进程的 PATH 未必包含用户安装的 Git（尤其是 Windows 的
+/// `D:\soft\Git\bin`）。先吃环境变量覆盖，再试 PATH，最后找常见安装目录，
+/// 避免发布计划在 `git clone` 这一步因 “program not found” 整体失败。
+fn git_command() -> Command {
+    Command::new(git_program())
+}
+
+fn git_program() -> String {
+    static RESOLVED: OnceLock<String> = OnceLock::new();
+    RESOLVED
+        .get_or_init(|| {
+            if let Ok(raw) = std::env::var("SVCD_GIT_BIN") {
+                let raw = raw.trim();
+                if !raw.is_empty() {
+                    return raw.to_string();
+                }
+            }
+            if Command::new("git")
+                .arg("--version")
+                .output()
+                .map(|output| output.status.success())
+                .unwrap_or(false)
+            {
+                return "git".to_string();
+            }
+            if cfg!(windows) {
+                if let Ok(output) = Command::new("where.exe").arg("git").output() {
+                    if output.status.success() {
+                        let text = String::from_utf8_lossy(&output.stdout);
+                        if let Some(found) = text
+                            .lines()
+                            .map(str::trim)
+                            .find(|line| !line.is_empty() && Path::new(line).is_file())
+                        {
+                            return found.to_string();
+                        }
+                    }
+                }
+                let mut candidates = Vec::new();
+                for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+                    if let Ok(base) = std::env::var(key) {
+                        candidates.push(format!("{base}\\Git\\cmd\\git.exe"));
+                        candidates.push(format!("{base}\\Git\\bin\\git.exe"));
+                    }
+                }
+                if let Ok(base) = std::env::var("LOCALAPPDATA") {
+                    candidates.push(format!("{base}\\Programs\\Git\\cmd\\git.exe"));
+                }
+                for drive in ["C", "D", "E", "F"] {
+                    for tail in [
+                        "Git\\cmd\\git.exe",
+                        "Git\\bin\\git.exe",
+                        "soft\\Git\\cmd\\git.exe",
+                        "soft\\Git\\bin\\git.exe",
+                        "soft\\Git\\mingw64\\bin\\git.exe",
+                    ] {
+                        candidates.push(format!("{drive}:\\{tail}"));
+                    }
+                }
+                for candidate in candidates {
+                    if Path::new(&candidate).is_file() {
+                        return candidate;
+                    }
+                }
+            }
+            "git".to_string()
+        })
+        .clone()
+}
+
 fn git_output(cwd: Option<&Path>, args: &[&str]) -> Result<(bool, String, String), String> {
-    let mut command = Command::new("git");
+    let mut command = git_command();
     if let Some(cwd) = cwd {
         command.arg("-C").arg(cwd);
     }
@@ -1609,7 +1680,7 @@ fn commit_worktree(work: &Path, message: &str) -> Result<(), String> {
         .ok()
         .map(|(_, stdout, _)| stdout.trim().to_string())
         .filter(|value| !value.is_empty());
-    let mut command = Command::new("git");
+    let mut command = git_command();
     command.arg("-C").arg(work);
     if name.is_none() {
         command.args(["-c", "user.name=webxui-publisher"]);
@@ -2335,7 +2406,7 @@ fn main() {
         fs::create_dir_all(&work).unwrap();
         run_git(
             {
-                let mut command = Command::new("git");
+                let mut command = git_command();
                 command.arg("-C").arg(&work).args(["init"]);
                 command
             },

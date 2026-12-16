@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "store",
-  "generated_at": "2026-12-17T02:40:00Z",
+  "generated_at": "2026-12-17T02:45:00Z",
   "releases": [
+    {
+      "version": "0.3.3",
+      "released": "2026-12-17T02:45:00Z",
+      "notes": "远程发布目标解析自动寻找可用的 git（环境变量 SVCD_GIT_BIN、PATH、常见安装目录），不再因服务进程 PATH 缺少 Git 报 program not found。"
+    },
     {
       "version": "0.3.2",
       "released": "2026-12-17T02:40:00Z",

@@ -72,6 +72,7 @@
   不能位于 stage/包目录或本地 catalog 目录内，不写入日志、catalog 或错误响应。
 - `signing_key_id`: 可选，传给宿主 `plugin bundle --key-id`。
 - `host_plugin_bin`: 可选覆盖；留空自动从宿主安装目录、`SVCD_PLUGIN_DIR`、宿主配置的 `install_dir` 查找 `plugin` 别名，回退 `SVCD_PLUGIN_BIN` 与 PATH。
+- `SVCD_GIT_BIN`: 可选环境变量覆盖发布用的 git 可执行文件；未设置时先查 PATH，再查 Windows 常见 Git 安装目录。
 - `gitee_token`: 非官方 Gitee 发布创建 fork/PR 的 API token；也可用 `GITEE_TOKEN` 环境变量。
 
 版本规则：读取目标已有应用版本；默认自动 `patch+1`（如 `0.1.0 → 0.1.1`），显式更高版本
