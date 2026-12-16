@@ -305,7 +305,8 @@ Rust 模板（其余语言结构等价，入口文件不同）：
 plugins/my-plugin/
 ├── .plugin.json             项目身份：name / language / platforms
 ├── build.json               构建配方
-├── Cargo.toml               Rust 依赖（path 指向 ../../sdk/rust）
+├── Cargo.toml               Rust 依赖（path 指向随工程复制的 sdk/rust）
+├── sdk/rust/                模板创建时从模板仓库复制的 SDK（可独立构建）
 ├── README.md                模板说明
 ├── src/main.rs              你的代码
 └── package/                 唯一打包根
@@ -429,7 +430,10 @@ Shell / PowerShell / script 模板：
 
 `build.json` 没有语言分支：驱动只执行你写的命令。加语言不需要改工具，只要在 `templates/<lang>/` 放模板并写一份 `build.json`。
 
-Rust 模板的 `Cargo.toml` 用 path 依赖 `../../sdk/rust`，前提是项目在仓库的 `plugins/<name>`。用 `--dir` 生成到别处时要改这条 path，或把 `svcd-plugin` 换成 git/已发布版本依赖。
+Rust 模板创建时会把模板仓库的 `sdk/rust/` 复制到工程内，并把 `Cargo.toml` 的依赖改写成
+`path = "sdk/rust"`，所以用 `--dir` 生成到仓库外也能直接构建；仓库里手写的插件仍用
+`../../sdk/rust` 直接指向仓库 SDK。模板目录本身（`templates/rust/`）仍写 `../../sdk/rust`，
+由生成步骤改写。
 
 ### 3.3 `package/manifest.json`：包清单
 
@@ -2442,8 +2446,9 @@ python tools/tag.py all patch              # v*
 | [`plugins/ddns`](plugins/ddns) | TOML 配置、v2 schema、`configCheck`、协议 1、headerless |
 | [`plugins/hysteria`](plugins/hysteria) | shell + 外部 Go 内核、`lifecycle.stop/status`、独立 `configCheck` 二进制 |
 | [`plugins/meow`](plugins/meow) | 最复杂的真实插件：web UI、capability hook、完整 lifecycle、平台覆盖、证书/规则/自愈 |
-| [`plugins/store`](plugins/store)（kind=core） / [`plugins/store-ui`](plugins/store-ui) | 宿主托管的目录/下载后端 + `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
-| [`plugins/webxui`](plugins/webxui) | 内嵌 Svelte 编译器 + QuickJS 的 WebxUI 编辑器：无 Node 的 A2UI 渲染、组件 zip 导入、页面保存、独立预览与 AOT 导出 |
+| [`plugins/store`](plugins/store)（kind=core） / [`plugins/store-ui`](plugins/store-ui) | 宿主托管的目录/下载与发布后端（联网/本地目录、私有签名、GitHub/Gitee 提交/PR）+ `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
+| [`plugins/template`](plugins/template)（kind=core） | tool 模式的模板工具链：内置模板/SDK、全部模板创建、经宿主 `plugin bundle` 的未签名构建与校验 |
+| [`plugins/webxui`](plugins/webxui) | 内嵌 Svelte 编译器 + QuickJS 的 WebXUI 编辑器：无 Node 的 A2UI 渲染、组件 zip 导入、页面保存、独立预览、AOT 导出与接入 template/store 的发布闭环 |
 | [`plugins/sshd`](plugins/sshd) / [`plugins/sshfs`](plugins/sshfs) | shell 常驻服务、`exec`、`lifecycle.stop/status`、`configCheck` |
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
 | [`plugins/webbind`](plugins/webbind) | 单设备 `compat.devices` 的挂载型插件 |

@@ -9,10 +9,12 @@
 mod catalog;
 mod download;
 mod net;
+mod publish;
 mod release;
 mod settings;
 
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -121,7 +123,7 @@ fn valid_plugin_id(id: &str) -> bool {
         && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && id
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
 }
 
 /// One place a catalog can come from. Every hop answers with `index.json`, so
@@ -319,6 +321,8 @@ impl Plugin for Store {
         "download",
         "download_status",
         "download_cancel",
+        "publish_plan",
+        "publish",
     ];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
@@ -330,6 +334,14 @@ impl Plugin for Store {
             "download" => self.download(arguments),
             "download_status" => self.download_status(),
             "download_cancel" => self.download_cancel(),
+            "publish_plan" => match publish::plan(&self.settings, &self.data_dir, arguments) {
+                Ok(value) => ToolOutcome::text(value.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "publish" => match publish::publish(&self.settings, &self.data_dir, arguments) {
+                Ok(value) => ToolOutcome::text(value.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -352,6 +364,11 @@ impl Store {
     /// page call `plugin`. `core` names the host-managed core package catalog
     /// (ADR-0050 in `plugin-manager`), which this store does not serve yet.
     fn search(&self, arguments: &Value) -> ToolOutcome {
+        if self.settings.mode == settings::Mode::Local
+            && matches!(resource_kind(arguments), Ok("release"))
+        {
+            return ToolOutcome::error("store 处于本地目录模式：不支持 release 发布流查询，也不会访问远程源");
+        }
         match resource_kind(arguments) {
             Ok("plugin") => self.search_plugins(arguments),
             Ok("release") => self.search_release(arguments),
@@ -372,6 +389,11 @@ impl Store {
     }
 
     fn search_entries(&self, arguments: &Value, kind: catalog::Kind) -> ToolOutcome {
+        if self.settings.mode == settings::Mode::Local {
+            if let Err(error) = refresh_once(&self.state, &self.data_dir, &self.settings) {
+                return ToolOutcome::error(format!("读取本地 catalog 失败：{error}"));
+            }
+        }
         let page = arguments
             .get("page")
             .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
@@ -425,7 +447,7 @@ impl Store {
             Ok(cache) => cache,
             Err(error) => return ToolOutcome::error(error),
         };
-        let sync_note = if cache {
+        let sync_note = if cache || self.settings.mode == settings::Mode::Local {
             None
         } else {
             self.sync_before_search(SEARCH_SYNC_WAIT)
@@ -575,6 +597,30 @@ impl Store {
             .get("device")
             .and_then(Value::as_str)
             .unwrap_or("");
+        if self.settings.mode == settings::Mode::Local {
+            if !valid_plugin_id(name) {
+                return ToolOutcome::error(format!("插件 id 不合法：{name}"));
+            }
+            let root = match self.settings.local_catalog_root(&self.data_dir) {
+                Ok(root) => root,
+                Err(error) => return ToolOutcome::error(error),
+            };
+            match local_detail(&root, name) {
+                Ok((path, markdown)) => {
+                    return ToolOutcome::text(
+                        json!({
+                            "url": path.to_string_lossy(),
+                            "markdown": markdown,
+                            "cached": false,
+                            "truncated": false,
+                            "local": true,
+                        })
+                        .to_string(),
+                    )
+                }
+                Err(error) => return ToolOutcome::error(error),
+            }
+        }
         let entry = {
             let state = match self.state.lock() {
                 Ok(state) => state,
@@ -666,6 +712,13 @@ impl Store {
             .and_then(Value::as_u64)
             .unwrap_or(20)
             .clamp(1, 50) as usize;
+        if self.settings.mode == settings::Mode::Local {
+            let root = match self.settings.local_catalog_root(&self.data_dir) {
+                Ok(root) => root,
+                Err(error) => return ToolOutcome::error(error),
+            };
+            return local_changelog(&root, name, core, kind, limit);
+        }
         // `_core` cannot collide with a plugin id: a valid id starts with a
         // lowercase letter or a digit.
         let cache_key = if core { "_core" } else { name };
@@ -752,6 +805,11 @@ impl Store {
     /// Download one catalog package straight into host temp for the host
     /// install job. The store never hands bytes to the browser.
     fn start_download(&self, arguments: &Value) -> ToolOutcome {
+        if self.settings.mode == settings::Mode::Local {
+            if let Err(error) = refresh_once(&self.state, &self.data_dir, &self.settings) {
+                return ToolOutcome::error(format!("读取本地 catalog 失败：{error}"));
+            }
+        }
         let (name, version, platform) = match (
             required(arguments, "name"),
             required(arguments, "version"),
@@ -824,12 +882,20 @@ impl Store {
         }
         emit_job(&job);
 
+        let local_root = if self.settings.mode == settings::Mode::Local {
+            match self.settings.local_catalog_root(&self.data_dir) {
+                Ok(root) => Some(root),
+                Err(error) => return ToolOutcome::error(error),
+            }
+        } else {
+            None
+        };
         let state = Arc::clone(&self.state);
         let cancel = self.cancel.clone();
         let thread_job = job.clone();
         if let Err(error) = thread::Builder::new()
             .name(format!("download-{}", entry.name))
-            .spawn(move || run_install(state, incoming, entry, thread_job, cancel))
+            .spawn(move || run_install(state, incoming, entry, thread_job, cancel, local_root))
         {
             let mut guard = match self.state.lock() {
                 Ok(guard) => guard,
@@ -889,6 +955,20 @@ impl Store {
     }
 
     fn refresh(&self) -> ToolOutcome {
+        if self.settings.mode == settings::Mode::Local {
+            return match refresh_once(&self.state, &self.data_dir, &self.settings) {
+                Ok(count) => ToolOutcome::text(
+                    json!({
+                        "ok": true,
+                        "started": false,
+                        "mode": "local",
+                        "entries": count,
+                    })
+                    .to_string(),
+                ),
+                Err(error) => ToolOutcome::error(format!("刷新本地目录失败：{error}")),
+            };
+        }
         let (entries, already) = {
             let mut state = match self.state.lock() {
                 Ok(state) => state,
@@ -972,6 +1052,9 @@ impl Store {
     }
 
     fn download_release(&self, arguments: &Value) -> ToolOutcome {
+        if self.settings.mode == settings::Mode::Local {
+            return ToolOutcome::error("store 处于本地目录模式：不支持 release 资产下载，也不会访问远程源");
+        }
         if let Err(error) = release_name(arguments) {
             return ToolOutcome::error(error);
         }
@@ -1398,6 +1481,7 @@ fn run_install(
     entry: catalog::Entry,
     mut job: Job,
     cancel: Cancel,
+    local_root: Option<PathBuf>,
 ) {
     let package = download_dir.join(package_file(&entry));
     let mut last_emit = Instant::now() - Duration::from_secs(1);
@@ -1427,13 +1511,24 @@ fn run_install(
         // finished file takes the shared cache name.
         let transfer = download_path(&download_dir, &entry, job_id);
         let cancelled = || cancel.is_cancelled() || !job_is_current(&state, job_id);
-        if let Err(error) = net::download(
-            &entry.url,
-            &transfer,
-            entry.size_bytes,
-            &mut progress,
-            &cancelled,
-        ) {
+        let copied = match local_root {
+            Some(root) => copy_local_package(
+                &root,
+                &entry.url,
+                &transfer,
+                entry.size_bytes,
+                &mut progress,
+                &cancelled,
+            ),
+            None => net::download(
+                &entry.url,
+                &transfer,
+                entry.size_bytes,
+                &mut progress,
+                &cancelled,
+            ),
+        };
+        if let Err(error) = copied {
             discard_transfer(&download_dir, &entry, job_id);
             if !job_is_current(&state, job_id) {
                 // The page deleted this job while the download was running.
@@ -1526,6 +1621,31 @@ fn source_matches_settings(settings: &settings::Settings, url: &str) -> bool {
 }
 
 fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
+    if settings.mode == settings::Mode::Local {
+        return match load_local_fetched(settings, data_dir) {
+            Ok(fetched) => State {
+                entries: fetched.entries,
+                source: "local".into(),
+                source_url: None,
+                fetched_at: Some(now_secs()),
+                last_error: None,
+                refreshing: false,
+                job: None,
+            },
+            Err(error) => {
+                log_warn!("启动时读取本地 catalog 失败: {error}");
+                State {
+                    entries: Vec::new(),
+                    source: "local".into(),
+                    source_url: None,
+                    fetched_at: None,
+                    last_error: Some(error),
+                    refreshing: false,
+                    job: None,
+                }
+            }
+        };
+    }
     // A cached http list is fine while the chain starts at an http bucket, and
     // stale the moment the bucket moves to https.
     let require_https = settings.qiniu_base.starts_with("https://");
@@ -1675,7 +1795,8 @@ fn do_refresh(
         Ok(guard) => guard.entries.clone(),
         Err(_) => return Err("状态锁不可用".into()),
     };
-    let fetched = fetch_catalog(&current, settings);
+    let local = settings.mode == settings::Mode::Local;
+    let fetched = fetch_catalog(&current, settings, data_dir);
 
     let mut guard = state.lock().map_err(|_| "状态锁不可用".to_string())?;
     guard.refreshing = false;
@@ -1683,24 +1804,29 @@ fn do_refresh(
         Ok(fetched) => {
             let Fetched { entries, text, url } = fetched;
             // The list may have been replaced while this fetch was in flight.
-            if catalog::is_older(&entries, &guard.entries) {
+            if !local && catalog::is_older(&entries, &guard.entries) {
                 let error = format!("{url} 返回的列表比当前这份旧，已忽略");
                 guard.last_error = Some(error.clone());
                 drop(guard);
                 log_warn!("{error}");
                 return Err(error);
             }
-            if let Err(error) = write_cache(data_dir, &text, &url) {
-                log_warn!("写入 catalog 缓存失败: {error}");
+            if !local {
+                if let Err(error) = write_cache(data_dir, &text, &url) {
+                    log_warn!("写入 catalog 缓存失败: {error}");
+                }
             }
             let count = entries.len();
             guard.entries = entries;
-            guard.source = "network".into();
-            guard.source_url = Some(url.clone());
+            guard.source = if local { "local".into() } else { "network".into() };
+            guard.source_url = if local { None } else { Some(url.clone()) };
             guard.fetched_at = Some(now_secs());
             guard.last_error = None;
             drop(guard);
-            log_info!("插件列表已刷新: {count} 个包（{url}）");
+            log_info!(
+                "{}: {count} 个包（{url}）",
+                if local { "本地 catalog 已读取" } else { "插件列表已刷新" }
+            );
             svcd_plugin::emit("store/catalog", json!({ "entries": count }));
             Ok(count)
         }
@@ -1729,8 +1855,158 @@ struct Fetched {
 fn fetch_catalog(
     current: &[catalog::Entry],
     settings: &settings::Settings,
+    data_dir: &Path,
 ) -> Result<Fetched, String> {
+    let _ = current;
+    if settings.mode == settings::Mode::Local {
+        return load_local_fetched(settings, data_dir);
+    }
     fetch_from(current, &catalog_sources(settings))
+}
+
+fn load_local_fetched(
+    settings: &settings::Settings,
+    data_dir: &Path,
+) -> Result<Fetched, String> {
+    let file = settings.local_catalog_file(data_dir)?;
+    let root = file
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| format!("{} 没有父目录", file.display()))?;
+    let text = fs::read_to_string(&file)
+        .map_err(|error| format!("读取本地 catalog {} 失败：{error}", file.display()))?;
+    let entries = catalog::parse_json_local(&text, &root)
+        .map_err(|error| format!("解析本地 catalog {} 失败：{error}", file.display()))?;
+    Ok(Fetched {
+        entries,
+        text,
+        url: root.to_string_lossy().to_string(),
+    })
+}
+
+fn local_detail(root: &Path, name: &str) -> Result<(PathBuf, String), String> {
+    let candidates = [
+        root.join("details").join(format!("{name}.md")),
+        root.join("plugins").join(name).join("README.md"),
+    ];
+    for path in candidates {
+        if path.is_file() {
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+            return Ok((path, text));
+        }
+    }
+    Err(format!(
+        "本地目录里没有 {name} 的详情文件（details/{name}.md 或 plugins/{name}/README.md）"
+    ))
+}
+
+fn local_changelog(
+    root: &Path,
+    name: &str,
+    core: bool,
+    kind: &str,
+    limit: usize,
+) -> ToolOutcome {
+    let candidates = if core {
+        vec![
+            root.join("changelog").join("svcd.json"),
+            root.join("plugins").join("svcd").join("changelog.json"),
+        ]
+    } else {
+        vec![
+            root.join("changelog").join(format!("{name}.json")),
+            root.join("plugins").join(name).join("changelog.json"),
+        ]
+    };
+    let path = candidates.iter().find(|path| path.is_file());
+    let Some(path) = path else {
+        return ToolOutcome::text(
+            json!({
+                "kind": kind,
+                "name": name,
+                "url": "",
+                "missing": true,
+                "releases": [],
+            })
+            .to_string(),
+        );
+    };
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => return ToolOutcome::error(format!("读取 {} 失败：{error}", path.display())),
+    };
+    let document: Value = match serde_json::from_str(&text) {
+        Ok(document) => document,
+        Err(error) => {
+            return ToolOutcome::error(format!("更新日志 {} 不是合法 JSON：{error}", path.display()))
+        }
+    };
+    ToolOutcome::text(
+        json!({
+            "kind": kind,
+            "name": name,
+            "url": path.to_string_lossy(),
+            "cached": false,
+            "local": true,
+            "releases": changelog_releases(&document, limit),
+        })
+        .to_string(),
+    )
+}
+
+fn copy_local_package(
+    root: &Path,
+    relative: &str,
+    transfer: &Path,
+    size_hint: u64,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<u64, String> {
+    let root = fs::canonicalize(root)
+        .map_err(|error| format!("本地 catalog 根目录不可用（{}）：{error}", root.display()))?;
+    let source = root.join(relative);
+    let canonical = fs::canonicalize(&source)
+        .map_err(|error| format!("本地包不存在（{}）：{error}", source.display()))?;
+    if !canonical.starts_with(&root) {
+        return Err(format!("本地包路径越界：{relative}"));
+    }
+    if !canonical.is_file() {
+        return Err(format!("本地包不是文件：{}", canonical.display()));
+    }
+    let total = fs::metadata(&canonical)
+        .map(|meta| meta.len())
+        .unwrap_or(size_hint);
+    if let Some(parent) = transfer.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    let mut input = fs::File::open(&canonical)
+        .map_err(|error| format!("打开 {} 失败：{error}", canonical.display()))?;
+    let mut output = fs::File::create(transfer)
+        .map_err(|error| format!("创建 {} 失败：{error}", transfer.display()))?;
+    let mut buffer = [0u8; 64 * 1024];
+    let mut copied = 0u64;
+    loop {
+        if cancelled() {
+            return Err("安装已取消".into());
+        }
+        let read = input
+            .read(&mut buffer)
+            .map_err(|error| format!("读取 {} 失败：{error}", canonical.display()))?;
+        if read == 0 {
+            break;
+        }
+        output
+            .write_all(&buffer[..read])
+            .map_err(|error| format!("写入 {} 失败：{error}", transfer.display()))?;
+        copied += read as u64;
+        progress(copied, Some(total));
+    }
+    output
+        .flush()
+        .map_err(|error| format!("写入 {} 失败：{error}", transfer.display()))?;
+    progress(copied, Some(total));
+    Ok(copied)
 }
 
 /// Ask the sources in order; the first one that parses and is not older wins.
@@ -1866,12 +2142,16 @@ fn main() -> Exit {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("store-temp"));
     let cancel = context.cancel();
-    spawn_refresher(
-        Arc::clone(&state),
-        data_dir.clone(),
-        cancel.clone(),
-        settings.clone(),
-    );
+    // Local mode is refreshed synchronously before reads; a background thread
+    // would only race those reads and has no remote source to poll.
+    if settings.mode == settings::Mode::Online {
+        spawn_refresher(
+            Arc::clone(&state),
+            data_dir.clone(),
+            cancel.clone(),
+            settings.clone(),
+        );
+    }
 
     svcd_plugin::serve(
         context,
@@ -1915,7 +2195,8 @@ fn check_config() -> Exit {
         );
         std::process::exit(1);
     };
-    match settings::Settings::check(&target) {
+    let data_dir = plugin_data_dir(exe.as_deref(), plugin_dir.as_deref(), OWN_ID);
+    match settings::Settings::check(&target, &data_dir) {
         Ok(summary) => println!("{}: {summary}", target.display()),
         Err(error) => {
             eprintln!("store: {error}");
@@ -2130,7 +2411,8 @@ mod tests {
         assert!(valid_plugin_id("store"));
         assert!(valid_plugin_id("meow"));
         assert!(valid_plugin_id("ddns2"));
-        for bad in ["", "../etc", "Plugin", "a_b", "a/b", "a.b", "-lead"] {
+        assert!(valid_plugin_id("a_b"));
+        for bad in ["", "../etc", "Plugin", "a/b", "a.b", "-lead"] {
             assert!(!valid_plugin_id(bad), "{bad} must be rejected");
         }
     }
@@ -3724,6 +4006,157 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         server.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_mode_serves_search_detail_changelog_and_download_without_remote() {
+        let root = std::env::temp_dir().join(format!(
+            "store-local-flow-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let catalog = root.join("catalog");
+        let data = root.join("data");
+        fs::create_dir_all(catalog.join("packages")).unwrap();
+        fs::create_dir_all(data.clone()).unwrap();
+        let package_bytes = b"local-spk-bytes";
+        fs::write(
+            catalog.join("packages/demo-1.0.0-x86_64-pc-windows-msvc.spk"),
+            package_bytes,
+        )
+        .unwrap();
+        fs::write(
+            catalog.join("index.json"),
+            serde_json::json!({
+                "schema": 1,
+                "packages": [{
+                    "plugin": "demo",
+                    "version": "1.0.0",
+                    "platform": "x86_64-pc-windows-msvc",
+                    "size": package_bytes.len(),
+                    "url": "packages/demo-1.0.0-x86_64-pc-windows-msvc.spk",
+                    "id": "demo",
+                    "name": "Demo",
+                    "desc": "local fixture",
+                    "kind": "plugin"
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(catalog.join("details")).unwrap();
+        fs::write(catalog.join("details/demo.md"), "# Demo local\n").unwrap();
+        fs::create_dir_all(catalog.join("changelog")).unwrap();
+        fs::write(
+            catalog.join("changelog/demo.json"),
+            r#"{"schema":1,"id":"demo","releases":[{"version":"1.0.0","notes":"local"}]}"#,
+        )
+        .unwrap();
+
+        let mut settings = settings::Settings::default();
+        settings.mode = settings::Mode::Local;
+        settings.catalog_path = Some(catalog.to_string_lossy().to_string());
+        // Any accidental remote access would immediately fail.
+        settings.qiniu_base = "http://127.0.0.1:1".into();
+        let store = store_with_settings(&data, job("ready"), settings);
+
+        match store.search(&json!({
+            "kind": "plugin",
+            "platform": "x86_64-pc-windows-msvc"
+        })) {
+            ToolOutcome::Text(text) => {
+                let body: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(body["total"], 1);
+                assert_eq!(body["source"], "local");
+                assert_eq!(body["items"][0]["name"], "demo");
+                assert_eq!(
+                    body["items"][0]["variants"][0]["url"],
+                    "packages/demo-1.0.0-x86_64-pc-windows-msvc.spk"
+                );
+            }
+            _ => panic!("local search failed"),
+        }
+
+        match store.detail(&json!({
+            "name": "demo",
+            "version": "1.0.0",
+            "platform": "x86_64-pc-windows-msvc"
+        })) {
+            ToolOutcome::Text(text) => {
+                let body: Value = serde_json::from_str(&text).unwrap();
+                assert!(body["markdown"].as_str().unwrap().contains("Demo local"));
+                assert_eq!(body["local"], true);
+            }
+            _ => panic!("local detail failed"),
+        }
+
+        match store.changelog(&json!({"kind": "plugin", "name": "demo"})) {
+            ToolOutcome::Text(text) => {
+                let body: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(body["releases"][0]["version"], "1.0.0");
+                assert_eq!(body["local"], true);
+            }
+            _ => panic!("local changelog failed"),
+        }
+
+        // A release lookup is explicitly local too, not a silent remote call.
+        assert!(matches!(
+            store.search(&json!({"kind": "release"})),
+            ToolOutcome::Error(_)
+        ));
+
+        let started = match store.start_download(&json!({
+            "kind": "plugin",
+            "name": "demo",
+            "version": "1.0.0",
+            "platform": "x86_64-pc-windows-msvc"
+        })) {
+            ToolOutcome::Text(text) => serde_json::from_str::<Value>(&text).unwrap(),
+            _ => panic!("local download start failed"),
+        };
+        let job_id = started["job"]["id"].as_u64().unwrap();
+        let finished = wait_for(&store, job_id, |job| job.phase == "ready" || job.done);
+        assert_eq!(finished.phase, "ready", "{}", finished.message);
+        let path = finished.path.expect("download path");
+        assert_eq!(fs::read(&path).unwrap(), package_bytes);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn local_catalog_rejects_traversal_and_missing_files_with_explicit_errors() {
+        let root = std::env::temp_dir().join(format!(
+            "store-local-bad-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let catalog = root.join("catalog");
+        let data = root.join("data");
+        fs::create_dir_all(&catalog).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(
+            catalog.join("index.json"),
+            r#"{"schema":1,"packages":[{"plugin":"demo","version":"1.0.0","platform":"x86_64-pc-windows-msvc","url":"../escape.spk"}]}"#,
+        )
+        .unwrap();
+        let mut settings = settings::Settings::default();
+        settings.mode = settings::Mode::Local;
+        settings.catalog_path = Some(catalog.to_string_lossy().to_string());
+        let store = store_with_settings(&data, job("done"), settings);
+        assert!(matches!(
+            store.search(&json!({"kind": "plugin", "platform": "x86_64-pc-windows-msvc"})),
+            ToolOutcome::Error(message) if message.contains("相对") || message.contains("..")
+        ));
+
+        // A missing catalog file is reported by refresh/search, not a panic.
+        let mut missing = store.settings.clone();
+        missing.catalog_path = Some(root.join("missing").to_string_lossy().to_string());
+        let store2 = store_with_settings(&data, job("done"), missing);
+        assert!(matches!(
+            store2.search(&json!({"kind": "plugin"})),
+            ToolOutcome::Error(message) if message.contains("catalog")
+        ));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

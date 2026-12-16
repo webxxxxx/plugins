@@ -1,0 +1,103 @@
+{
+  "schema": 2,
+  "title": "模板工具链",
+  "format": "json",
+  "fields": [
+    {
+      "key": "template_repo",
+      "label": "模板仓库地址",
+      "type": "string",
+      "placeholder": "留空使用内置模板；或本地目录 / Git 地址",
+      "description": "本地目录或 Git URL（GitHub / Gitee / git@）。留空使用组件包内置的模板与 SDK；配置本地目录时必须是含 templates/ 与 sdk/ 的仓库根。"
+    },
+    {
+      "key": "template_ref",
+      "label": "模板分支/标签",
+      "type": "string",
+      "placeholder": "例如 main 或 v1.0.0",
+      "description": "仅 Git 仓库生效；留空用远端默认分支。每次 clone/fetch 都按这个 ref 拉取。"
+    },
+    {
+      "key": "template_cache_dir",
+      "label": "模板缓存目录",
+      "type": "string",
+      "placeholder": "留空使用组件数据目录下的 template-cache",
+      "description": "Git 模板仓库的本地缓存目录；相对路径从组件数据目录（<plugin>/data）解析。"
+    },
+    {
+      "key": "cache_refresh_minutes",
+      "label": "缓存刷新间隔（分钟）",
+      "type": "integer",
+      "min": 0,
+      "max": 1440,
+      "default": 60,
+      "description": "Git 模板缓存超过这个时间后重新 fetch；0 表示每次调用都 fetch。"
+    },
+    {
+      "key": "projects_root",
+      "label": "默认项目根目录",
+      "type": "string",
+      "placeholder": "例如 D:\\apps\\projects",
+      "description": "create 未显式给 dir 时，在它下面创建 <name> 工程；留空用当前目录。相对路径从组件数据目录解析。"
+    },
+    {
+      "key": "default_language",
+      "label": "默认语言/模板",
+      "type": "enum",
+      "options": [
+        "rust",
+        "c",
+        "shell",
+        "powershell",
+        "script",
+        "app"
+      ],
+      "default": "rust",
+      "description": "create 未显式给 language 时采用的模板。"
+    },
+    {
+      "key": "default_platforms",
+      "label": "默认目标平台",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "create 未显式给 platforms 时采用的三元组列表；留空则用本机三元组。"
+    },
+    {
+      "key": "default_ui",
+      "label": "默认 UI",
+      "type": "enum",
+      "options": [
+        "headerless",
+        "web",
+        "gui"
+      ],
+      "default": "headerless",
+      "description": "create 未显式给 ui 时采用的页面形态。"
+    },
+    {
+      "key": "allow_overwrite",
+      "label": "允许覆盖已有工程",
+      "type": "bool",
+      "default": false,
+      "description": "create 未显式给 force 时，是否允许覆盖同名工程目录。"
+    },
+    {
+      "key": "host_plugin_bin",
+      "label": "宿主打包命令",
+      "type": "string",
+      "placeholder": "plugin / 绝对路径；留空走 PATH 或 SVCD_PLUGIN_BIN",
+      "description": "必须是宿主 CLI 的 plugin 入口（名称或绝对路径）；build/verify 用它调用 plugin bundle --unsigned 与 plugin verify。"
+    },
+    {
+      "key": "build_timeout_seconds",
+      "label": "构建超时（秒）",
+      "type": "integer",
+      "min": 1,
+      "max": 300,
+      "default": 300,
+      "description": "单次构建/打包/校验命令的超时；宿主 hook 上限为 300 秒。"
+    }
+  ]
+}

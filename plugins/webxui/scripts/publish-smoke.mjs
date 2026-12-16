@@ -148,6 +148,16 @@ try {
   const platformCount = await evaluate(
     "document.querySelectorAll('#publish-platforms input[type=checkbox]').length",
   );
+  const targetKinds = await evaluate(
+    "[...document.querySelectorAll('#publish-target-kind option')].map((el) => el.value).join(',')",
+  );
+  const targetFields = await evaluate(`({
+    kind: document.getElementById('publish-target-kind')?.value,
+    localHidden: document.getElementById('publish-target-local')?.hidden,
+    remoteHidden: document.getElementById('publish-target-remote')?.hidden,
+    official: document.getElementById('publish-target-official')?.checked,
+    run: document.getElementById('publish-run')?.textContent?.trim(),
+  })`);
 
   await evaluate(`(() => {
     const set = (id, value) => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); };
@@ -188,6 +198,12 @@ try {
       dialogOpen === true &&
       defaultThin === "thin" &&
       platformCount === 7 &&
+      targetKinds === "local,github,gitee" &&
+      targetFields.kind === "local" &&
+      targetFields.localHidden === false &&
+      targetFields.remoteHidden === true &&
+      targetFields.official === true &&
+      targetFields.run === "发布" &&
       saved !== null &&
       saved.id === "smoke-app" &&
       saved.name === "冒烟应用" &&
@@ -196,7 +212,7 @@ try {
       saved.mode === "thin" &&
       typeof planText === "string" &&
       planText.length > 0,
-    { treeReady, created, hasPublish, dialogOpen, defaultThin, platformCount, saved, planText: planText?.slice(0, 120) },
+    { treeReady, created, hasPublish, dialogOpen, defaultThin, platformCount, targetKinds, targetFields, saved, planText: planText?.slice(0, 120) },
   );
 
   // 清理测试项目。

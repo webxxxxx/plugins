@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, ToolOutcome};
@@ -80,6 +81,7 @@ const CAPABILITIES: &[&str] = &[
     "save_app_meta",
     "publish_plan",
     "publish_project",
+    "publish_app",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -280,6 +282,10 @@ impl Plugin for Webui {
             },
             "publish_project" => match self.publish_project(arguments) {
                 Ok(output) => output,
+                Err(error) => ToolOutcome::error(error),
+            },
+            "publish_app" => match self.publish_app(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
             other => ToolOutcome::error(format!("unknown tool: {other}")),
@@ -773,7 +779,8 @@ impl Webui {
         Ok(json!({ "app": app, "file": saved }))
     }
 
-    /// 发布前检查：页面动作 -> 依赖闭包、平台交集、缺项列表。
+    /// 发布前检查：页面动作 -> 依赖闭包、平台交集、缺项列表。带 target 时
+    /// 再向 store 解析目标、已有版本与下一版本，供发布对话框展示。
     fn publish_plan(&self, arguments: &Value) -> Result<Value, String> {
         let id = arguments
             .get("id")
@@ -786,7 +793,249 @@ impl Webui {
             .or_else(|| file.get("app").cloned())
             .unwrap_or_else(|| json!({}));
         let descriptors = self.descriptors_argument(arguments.get("descriptors"))?;
-        Ok(publish::plan(&file, &raw, &descriptors))
+        let mut planned = publish::plan(&file, &raw, &descriptors);
+        if let Some(target) = arguments.get("target") {
+            if planned.get("ok").and_then(Value::as_bool) == Some(true) {
+                let app = planned.get("app").cloned().unwrap_or_else(|| json!({}));
+                match self.store_publish_plan(&app, target) {
+                    Ok(publish_plan) => {
+                        planned["publish"] = publish_plan;
+                    }
+                    Err(error) => {
+                        planned["ok"] = json!(false);
+                        if let Some(errors) = planned.get_mut("errors").and_then(Value::as_array_mut) {
+                            errors.push(json!(format!("发布目标检查失败：{error}")));
+                        } else {
+                            planned["errors"] = json!([format!("发布目标检查失败：{error}")]);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(planned)
+    }
+
+    fn store_publish_plan(&self, app: &Value, target: &Value) -> Result<Value, String> {
+        let app_id = app
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "应用缺少 id".to_string())?;
+        let version = app
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "应用缺少版本".to_string())?;
+        let mut args = json!({"appId": app_id, "version": version});
+        if !target.is_null() {
+            args["target"] = target.clone();
+        }
+        peer_json(
+            self.peer
+                .call_with_timeout("store", "publish_plan", args, Duration::from_secs(60))
+                .map_err(store_error)?,
+        )
+    }
+
+    /// 发布闭环：store 解析下一版本 -> 更新应用元数据 -> 导出工程 ->
+    /// template core 构建未签名包（本地发布逐平台 stage）-> store 发布/签名。
+    fn publish_app(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "publish_app 需要 id".to_string())?;
+        let file = files::get(&self.paths, id)?;
+        let raw = arguments
+            .get("app")
+            .cloned()
+            .or_else(|| file.get("app").cloned())
+            .unwrap_or_else(|| json!({}));
+        let (old_app, errors) = publish::normalize_meta(&file, &raw);
+        if !errors.is_empty() {
+            return Err(format!("应用元数据不完整：{}", errors.join("；")));
+        }
+        let previous_app = file
+            .get("app")
+            .cloned()
+            .unwrap_or_else(|| old_app.clone());
+        let target = arguments
+            .get("target")
+            .cloned()
+            .ok_or_else(|| "publish_app 需要 target（本地目录 / GitHub / Gitee）".to_string())?;
+        let planned = self.store_publish_plan(&old_app, &target)?;
+        let next_version = planned
+            .get("nextVersion")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "store 发布计划没有返回 nextVersion".to_string())?
+            .to_string();
+        let target_plan = planned.get("target").cloned().unwrap_or(target.clone());
+        let target_kind = target_plan
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("local")
+            .to_string();
+        let mut app = old_app.clone();
+        app["version"] = json!(next_version);
+
+        let temp = temp_dir()?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0);
+        let export_root = temp.join(format!("publish-{id}-{stamp}"));
+        std::fs::create_dir_all(&export_root)
+            .map_err(|error| format!("创建 {} 失败：{error}", export_root.display()))?;
+        let result = (|| -> Result<Value, String> {
+            let mut export_args = arguments.clone();
+            export_args["app"] = app.clone();
+            if let Some(object) = export_args.as_object_mut() {
+                object.remove("build");
+            }
+            export_args["outDir"] = json!(export_root.to_string_lossy());
+            let output = self.publish_project(&export_args)?;
+            let text = match output {
+                ToolOutcome::Text(text) => text,
+                ToolOutcome::Blob { .. } => {
+                    return Err("导出应用工程意外返回了 blob".to_string())
+                }
+                ToolOutcome::Error(error) => return Err(error),
+            };
+            let exported: Value = serde_json::from_str(&text)
+                .map_err(|error| format!("导出结果不是 JSON：{error}"))?;
+            let project_dir = exported
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "导出应用工程没有返回目录".to_string())?;
+            let platforms: Vec<String> = exported
+                .get("platforms")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if platforms.is_empty() {
+                return Err("没有可发布的平台".to_string());
+            }
+            let mode = arguments
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("thin");
+            let fat = mode == "fat";
+
+            let mut build_args = json!({
+                "dir": project_dir,
+                "verify": true,
+                "fat": fat,
+            });
+            let local = target_kind == "local";
+            let mut artifacts = Vec::new();
+            if local {
+                for platform in &platforms {
+                    let stage = export_root.join(format!("stage-{platform}"));
+                    let mut args = build_args.clone();
+                    args["platform"] = json!(platform);
+                    args["stage"] = json!(stage.to_string_lossy());
+                    let built = peer_json(
+                        self.peer
+                            .call_with_timeout("template", "build", args, Duration::from_secs(300))
+                            .map_err(template_error)?,
+                    )?;
+                    let packages = built
+                        .get("packages")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| "template build 没有返回 packages".to_string())?;
+                    let package = packages
+                        .iter()
+                        .find(|package| package.get("platform").and_then(Value::as_str) == Some(platform.as_str()))
+                        .or_else(|| packages.first())
+                        .ok_or_else(|| format!("template build 没有为 {platform} 产出包"))?;
+                    let stage = package
+                        .get("stage")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("template build 没有返回 {platform} 的 stage"))?
+                        .to_string();
+                    artifacts.push(json!({
+                        "platform": platform,
+                        "stage": stage,
+                        "fat": fat,
+                    }));
+                }
+            } else {
+                // Remote commits source only; build one package to catch a
+                // broken project before handing it to CI.
+                let host = publish_platform_host().unwrap_or_else(|| platforms[0].clone());
+                let platform = if platforms.iter().any(|value| value == &host) {
+                    host
+                } else {
+                    platforms[0].clone()
+                };
+                build_args["platform"] = json!(platform);
+                let built = peer_json(
+                    self.peer
+                        .call_with_timeout("template", "build", build_args, Duration::from_secs(300))
+                        .map_err(template_error)?,
+                )?;
+                if built
+                    .get("packages")
+                    .and_then(Value::as_array)
+                    .map(|packages| packages.is_empty())
+                    .unwrap_or(true)
+                {
+                    return Err("template build 没有产出任何包".to_string());
+                }
+            }
+
+            let mut publish_args = json!({
+                "appId": app.get("id"),
+                "version": next_version,
+                "projectDir": project_dir,
+                "target": target,
+            });
+            if local {
+                publish_args["artifacts"] = Value::Array(artifacts);
+            }
+            if let Some(readme) = arguments.get("readme") {
+                publish_args["readme"] = readme.clone();
+            }
+            if let Some(notes) = arguments.get("notes") {
+                publish_args["notes"] = notes.clone();
+            }
+            // Persist the next version before handing the package to store, so
+            // the exported manifest and saved metadata agree. A failed publish
+            // restores the previous metadata instead of leaving a half state.
+            files::save_app(&self.paths, id, &app)?;
+            let published_raw = match self.peer.call_with_timeout(
+                "store",
+                "publish",
+                publish_args,
+                Duration::from_secs(600),
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = files::save_app(&self.paths, id, &previous_app);
+                    return Err(store_error(error));
+                }
+            };
+            let published = match peer_json(published_raw) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = files::save_app(&self.paths, id, &previous_app);
+                    return Err(error);
+                }
+            };
+            Ok(json!({
+                "ok": true,
+                "appId": app.get("id"),
+                "version": next_version,
+                "target": published.get("target").cloned().unwrap_or(target_plan),
+                "result": published,
+                "plan": planned,
+            }))
+        })();
+        let _ = std::fs::remove_dir_all(&export_root);
+        result
     }
 
     /// 描述符由工作台页面从宿主 `/api/v1/editor/descriptors` 取回后传入；
@@ -830,28 +1079,40 @@ impl Webui {
         if let Some(device) = device {
             args["device"] = json!(device);
         }
-        let started = self
-            .peer
-            .call("store", "download", args)
-            .map_err(|error| error.to_string())?;
+        let started = peer_json(
+            self.peer
+                .call("store", "download", args)
+                .map_err(store_error)?,
+        )?;
         let mut job = started.get("job").cloned().unwrap_or(Value::Null);
         for _ in 0..1500 {
-            if job.get("done").and_then(Value::as_bool) == Some(true) {
+            let phase = job.get("phase").and_then(Value::as_str).unwrap_or("");
+            let done = job.get("done").and_then(Value::as_bool) == Some(true);
+            // The store hands a finished package to the host as phase=ready;
+            // a peer call has no host install consumer, so `done` stays false
+            // until the caller reads the path. Waiting for `done` here used to
+            // burn the whole five-minute loop on every dependency download.
+            if done || phase == "ready" || phase == "error" {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
-            let status = self
-                .peer
-                .call("store", "download_status", json!({}))
-                .map_err(|error| error.to_string())?;
+            let status = peer_json(
+                self.peer
+                    .call("store", "download_status", json!({}))
+                    .map_err(store_error)?,
+            )?;
             if let Some(next) = status.get("job").cloned() {
                 job = next;
             }
         }
-        if job.get("done").and_then(Value::as_bool) != Some(true) {
+        let phase = job.get("phase").and_then(Value::as_str).unwrap_or("");
+        let done = job.get("done").and_then(Value::as_bool) == Some(true);
+        if !done && phase != "ready" && phase != "error" {
             return Err("商城下载超时".to_string());
         }
-        if job.get("ok").and_then(Value::as_bool) != Some(true) {
+        if phase == "error"
+            || (phase != "ready" && job.get("ok").and_then(Value::as_bool) != Some(true))
+        {
             return Err(job
                 .get("message")
                 .and_then(Value::as_str)
@@ -1690,6 +1951,81 @@ fn openai_error(error: CallError) -> String {
             "本宿主不支持插件调 core（svcd.call 桥不可用），先升级 svcd".to_string()
         }
         other => format!("系统组件 openai 调用失败：{other}"),
+    }
+}
+
+fn store_error(error: CallError) -> String {
+    match error {
+        CallError::Unauthorized => {
+            "系统组件 store 未安装或未启用：去 设置 → 系统组件 安装 store".to_string()
+        }
+        CallError::Unavailable => {
+            "本宿主不支持插件调 core（svcd.call 桥不可用），先升级 svcd".to_string()
+        }
+        CallError::NotCapability => {
+            "当前 store 系统组件没有发布能力：升级 store 到支持发布的版本".to_string()
+        }
+        other => format!("系统组件 store 调用失败：{other}"),
+    }
+}
+
+fn template_error(error: CallError) -> String {
+    match error {
+        CallError::Unauthorized => {
+            "系统组件 template 未安装或未启用：去 设置 → 系统组件 安装 template".to_string()
+        }
+        CallError::Unavailable => {
+            "本宿主不支持插件调 core（svcd.call 桥不可用），先升级 svcd".to_string()
+        }
+        CallError::NotCapability => {
+            "当前 template 系统组件不支持模板构建能力：升级 template".to_string()
+        }
+        other => format!("系统组件 template 调用失败：{other}"),
+    }
+}
+
+/// `svcd.call` results arrive as MCP content parts for tool-mode components and
+/// as direct values from service components. Normalize both so a JSON result
+/// is an object/array either way.
+fn peer_json(value: Value) -> Result<Value, String> {
+    let parse_text = |text: &str| -> Value {
+        serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()))
+    };
+    match value {
+        Value::String(text) => Ok(parse_text(&text)),
+        Value::Object(map) => {
+            if let Some(structured) = map.get("structuredContent").cloned() {
+                if !structured.is_null() {
+                    return Ok(structured);
+                }
+            }
+            if let Some(content) = map.get("content").and_then(Value::as_array) {
+                let text = content
+                    .iter()
+                    .filter_map(|item| item.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("");
+                if !text.is_empty() {
+                    return Ok(parse_text(&text));
+                }
+            }
+            if map.get("isError").and_then(Value::as_bool) == Some(true) {
+                return Err("系统组件返回错误".to_string());
+            }
+            Ok(Value::Object(map))
+        }
+        other => Ok(other),
+    }
+}
+
+fn publish_platform_host() -> Option<String> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc".into()),
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl".into()),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl".into()),
+        ("macos", "aarch64") => Some("aarch64-apple-darwin".into()),
+        ("macos", "x86_64") => Some("x86_64-apple-darwin".into()),
+        _ => None,
     }
 }
 
@@ -3101,5 +3437,20 @@ mod tests {
                 page.url
             );
         }
+    }
+
+    #[test]
+    fn peer_results_are_unwrapped_from_content_or_strings() {
+        let content = json!({
+            "content": [{"type": "text", "text": "{\"ok\":true,\"nextVersion\":\"0.1.2\"}"}]
+        });
+        let value = peer_json(content).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["nextVersion"], "0.1.2");
+        let direct = peer_json(json!({"ok": true})).unwrap();
+        assert_eq!(direct["ok"], true);
+        let string = peer_json(json!("{\"job\":{\"phase\":\"ready\"}}")).unwrap();
+        assert_eq!(string["job"]["phase"], "ready");
+        assert!(peer_json(json!({"isError": true})).is_err());
     }
 }

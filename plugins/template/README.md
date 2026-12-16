@@ -1,0 +1,88 @@
+# template — 模板工具链（core）
+
+宿主托管的 **core 系统组件**（`kind: core`，`modes: ["tool"]`）：把 `tools/cli` 的
+模板创建与构建能力做成非交互、机器可读的 core 能力，给 WebXUI 发布流程和未来的 AI
+调用使用。
+
+它不常驻、没有 service：宿主每次调用起一个进程，stdin 传 JSON 参数，stdout 返回
+JSON 结果。组件包自带 `templates/` 与 `sdk/`（构建时从仓库根复制进
+`package/payload/template-repo/`），因此已安装的机器不需要 plugins 仓库 checkout、
+`PLUGIN_TOOLS_REPO` 或本机 `plugin-tools` CLI 就能创建全部模板工程。
+
+## 能力
+
+| 能力 | 作用 |
+|---|---|
+| `templates` | 列出模板仓库里的模板：语言、支持平台、UI 选项、是否复合应用与参数说明 |
+| `create` | 按模板创建工程（`rust` / `c` / `shell` / `powershell` / `script` / `app`），支持名称、输出目录、语言、平台、UI、描述、覆盖、刷新模板缓存 |
+| `build` | 运行工程 `build.json` 并调用宿主 `plugin bundle --unsigned`，产出未签名 `.spk` / stage；支持 `platform` / `platforms` / `device` / `fat` / `stage` / `out` / `verify` |
+| `units` | 列出工程会产出的平台、设备变体与产物名（与 `build` 同一套解析） |
+| `verify` | 调用宿主 `plugin verify --json` 校验一个已构建的 `.spk` |
+
+边界：`build` 不接收签名私钥、不做发布、不访问 Git；清单/打包/签名/复合包逻辑仍由
+`plugin-tools` 与宿主 `plugin bundle` 实现。创建工程时 Rust 模板会把 SDK 复制到工程
+内的 `sdk/rust/` 并把 `Cargo.toml` 指向它，因此工程不在 plugins 仓库里也能独立构建。
+
+## 配置
+
+`package/config/config.json`（配置页可表单编辑；保存时宿主先运行 `--check-config`）：
+
+| 字段 | 说明 | 默认 |
+|---|---|---|
+| `template_repo` | 模板仓库：本地路径或 Git URL；留空使用组件包内置模板与 SDK | 空 |
+| `template_ref` | Git 分支/标签（仅 Git 仓库）；留空用远端默认分支 | 空 |
+| `template_cache_dir` | Git 缓存目录；相对路径从组件数据目录解析 | 空（`data/template-cache`） |
+| `cache_refresh_minutes` | 缓存超过该时间重新 fetch；0 = 每次 fetch；上限 1440 | 60 |
+| `projects_root` | 默认项目根目录；`create` 未给 `dir` 时使用 | 空（当前目录） |
+| `default_language` | 默认模板：`rust` / `c` / `shell` / `powershell` / `script` / `app` | `rust` |
+| `default_platforms` | 默认平台三元组列表；留空用本机三元组 | `[]` |
+| `default_ui` | 默认 UI：`headerless` / `web` / `gui` | `headerless` |
+| `allow_overwrite` | 是否允许覆盖同名工程 | `false` |
+| `host_plugin_bin` | 宿主 CLI 的 `plugin` 入口（名称或路径）；留空用 `SVCD_PLUGIN_BIN` 或 PATH | 空 |
+| `build_timeout_seconds` | 单次构建/打包/校验超时；宿主 hook 上限 300 | 300 |
+
+`--check-config` 校验未知键、类型、枚举与数值范围、本地模板仓库的 `templates/ + sdk/`
+布局、缓存/项目目录形态、显式 `host_plugin_bin` 路径；内置模板仓库缺失也会报错。
+运行时每次能力调用都重新读配置，保存后下一次调用立即生效。
+
+本地模板仓库的相对路径解析：`template_repo`、`template_cache_dir`、`projects_root`
+相对路径都从组件数据目录（`<plugin>/data`）解析；`create` 显式传入的 `dir` 相对路径从
+进程当前目录解析。
+
+## 调用示例
+
+```json
+{}
+```
+
+（`templates` 不需要参数；`refresh: true` 强制更新 Git 缓存。）
+
+```json
+{
+  "name": "my-app",
+  "language": "app",
+  "platforms": ["x86_64-pc-windows-msvc"],
+  "ui": "web"
+}
+```
+
+```json
+{
+  "dir": "D:/apps/projects/my-app",
+  "platform": "x86_64-pc-windows-msvc",
+  "stage": "D:/apps/stage",
+  "verify": true
+}
+```
+
+`build` 的返回里 `stage` 是宿主 `plugin bundle` 消费的 package 目录
+（`<stage>/package`），`spk` 是未签名 `.spk`；本地私有发布把 `stage` 交给 store 的
+`publish` 重新用私有密钥签名，官方/PR 发布由 CI 签名。
+
+## 开发
+
+```sh
+cargo test
+cargo build --manifest-path tools/cli/Cargo.toml
+SVCD_PLUGIN_BIN=/path/to/plugin plugin-tools build --dir plugins/template --platform x86_64-pc-windows-msvc
+```

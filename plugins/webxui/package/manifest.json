@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.1.39",
+  "version": "0.2.0",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -856,13 +856,17 @@
     },
     {
       "name": "publish_plan",
-      "desc": "发布前检查：从页面动作与宿主描述符算依赖闭包、平台交集、缺项与可选完整/精简包",
+      "desc": "发布前检查：从页面动作与宿主描述符算依赖闭包、平台交集、缺项与可选完整/精简包；带 target 时向 store 解析发布目标、已有版本和下一版本",
       "inputSchema": {
         "type": "object",
         "properties": {
           "id": { "type": "string", "minLength": 1 },
           "app": { "type": "object" },
-          "descriptors": { "type": "object", "description": "可选覆盖：直接用传入的拖入描述符" }
+          "descriptors": { "type": "object", "description": "可选覆盖：直接用传入的拖入描述符" },
+          "target": {
+            "type": "object",
+            "description": "{kind:'local'|'github'|'gitee', path?, repo?, branch?, official?}"
+          }
         },
         "required": ["id"],
         "additionalProperties": false
@@ -888,6 +892,41 @@
           }
         },
         "required": ["id"],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "publish_app",
+      "desc": "发布应用闭环：store 解析目标与下一版本 -> 更新应用元数据 -> template core 构建未签名包 -> store 本地签名/更新 catalog 或远程提交/PR；返回版本、目标与结果",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "mode": { "type": "string", "enum": ["thin", "fat"], "default": "thin" },
+          "target": {
+            "type": "object",
+            "description": "{kind:'local'|'github'|'gitee', path?, repo?, branch?, official?}",
+            "properties": {
+              "kind": { "type": "string", "enum": ["local", "github", "gitee"] },
+              "path": { "type": "string" },
+              "repo": { "type": "string" },
+              "branch": { "type": "string" },
+              "official": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          },
+          "app": { "type": "object" },
+          "descriptors": { "type": "object" },
+          "flowDefinitions": { "type": "object" },
+          "packages": {
+            "type": "array",
+            "description": "本机导出的依赖包：{id, version, platform, field}，field 指向顶层 blob 参数 pkgN",
+            "items": { "type": "object" }
+          },
+          "readme": { "type": "string", "description": "本地发布详情页内容；缺省用工程 README 或 manifest 描述" },
+          "notes": { "type": "string", "description": "本地发布版本说明" }
+        },
+        "required": ["id", "target"],
         "additionalProperties": true
       }
     }

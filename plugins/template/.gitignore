@@ -1,0 +1,5 @@
+/target
+/out
+/dist
+/package/payload/bin/*
+/package/payload/template-repo

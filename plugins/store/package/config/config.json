@@ -1,8 +1,19 @@
 {
+  "mode": "online",
+  "catalog_path": "",
   "qiniu_base": "http://spk.webx.xin",
   "gitee_base": "https://gitee.com/webxxxxx/plugins",
   "github_base": "https://github.com/webxxxxx/plugins",
   "github_raw_base": "https://raw.githubusercontent.com/webxxxxx/plugins/main",
   "github_token": "",
-  "release_cache_minutes": 15
+  "gitee_token": "",
+  "release_cache_minutes": 15,
+  "publish_target": "local",
+  "publish_local_dir": "",
+  "publish_github_repo": "",
+  "publish_gitee_repo": "",
+  "publish_branch": "main",
+  "signing_key_path": "",
+  "signing_key_id": "",
+  "host_plugin_bin": ""
 }

@@ -300,6 +300,17 @@ fn parse_category(row: &Value) -> Option<String> {
 }
 
 pub fn parse_json(text: &str) -> Result<Vec<Entry>, String> {
+    parse_with(text, None)
+}
+
+/// Parse a local catalog. Unlike the remote form, download addresses are
+/// relative paths under `root`; absolute URLs are refused so local mode can
+/// never fall back to a network request.
+pub fn parse_json_local(text: &str, _root: &std::path::Path) -> Result<Vec<Entry>, String> {
+    parse_with(text, Some(true))
+}
+
+fn parse_with(text: &str, local: Option<bool>) -> Result<Vec<Entry>, String> {
     let document: Value =
         serde_json::from_str(text).map_err(|error| format!("index.json 不是合法 JSON: {error}"))?;
     let schema = document.get("schema").and_then(Value::as_u64);
@@ -334,7 +345,11 @@ pub fn parse_json(text: &str) -> Result<Vec<Entry>, String> {
         let version = field("version")?;
         let platform = field("platform")?;
         let url = field("url")?;
-        if !is_download_url(&url) {
+        if local.is_some() {
+            if let Err(error) = validate_local_url(&url) {
+                return Err(format!("index.json 第 {line} 行: {error}"));
+            }
+        } else if !is_download_url(&url) {
             return Err(format!(
                 "index.json 第 {line} 行的下载地址不是 http(s) .spk: {url}"
             ));
@@ -401,6 +416,32 @@ fn canonicalize(entries: Vec<Entry>) -> Vec<Entry> {
 fn is_download_url(url: &str) -> bool {
     let plain = url.split('?').next().unwrap_or(url);
     (url.starts_with("https://") || url.starts_with("http://")) && plain.ends_with(".spk")
+}
+
+/// A local catalog's package address: a root-relative `.spk` path with no
+/// scheme, absolute prefix, backslash or parent segment. The caller later
+/// canonicalizes it against the catalog root as a second guard.
+fn validate_local_url(url: &str) -> Result<(), String> {
+    if url.contains("://")
+        || url.starts_with('/')
+        || url.starts_with('\\')
+        || url.contains('\\')
+        || url.contains('?')
+        || url.contains('#')
+        || url.chars().any(char::is_control)
+    {
+        return Err(format!("本地包地址必须是 catalog 根下的相对 .spk 路径: {url}"));
+    }
+    if !url.ends_with(".spk") {
+        return Err(format!("本地包地址必须以 .spk 结尾: {url}"));
+    }
+    if url
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(format!("本地包地址不能含空段、. 或 ..: {url}"));
+    }
+    Ok(())
 }
 
 /// Reject plaintext package addresses when the list itself arrived over https.

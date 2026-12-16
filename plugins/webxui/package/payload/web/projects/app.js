@@ -513,10 +513,45 @@ function readPublishMeta() {
   };
 }
 
+function readPublishTarget() {
+  const kind = $("publish-target-kind").value;
+  const target = { kind };
+  if (kind === "local") {
+    const path = $("publish-target-path").value.trim();
+    if (path !== "") target.path = path;
+  } else {
+    const repo = $("publish-target-repo").value.trim();
+    const branch = $("publish-target-branch").value.trim();
+    if (repo !== "") target.repo = repo;
+    if (branch !== "") target.branch = branch;
+    target.official = $("publish-target-official").checked;
+  }
+  return target;
+}
+
+function syncPublishTargetFields() {
+  const kind = $("publish-target-kind").value;
+  $("publish-target-local").hidden = kind !== "local";
+  $("publish-target-remote").hidden = kind === "local";
+}
+
+function targetLabel(target) {
+  if (!target) return "未选择";
+  if (target.kind === "local") return `本地 ${target.path ?? "(store 配置)"}`;
+  const official = target.official === false ? "（Fork + PR）" : "（官方直接提交）";
+  return `${target.kind === "github" ? "GitHub" : "Gitee"} ${target.repo ?? "(store 配置)"}@${target.branch ?? "main"}${official}`;
+}
+
 function renderPublishPlan(plan) {
   const host = $("publish-plan");
   host.classList.toggle("error", !plan.ok);
   const lines = [plan.ok ? "检查通过" : "检查未通过"];
+  if (plan.publish) {
+    const publish = plan.publish;
+    lines.push(`发布目标：${targetLabel(publish.target)}`);
+    lines.push(`已有版本：${publish.existingVersion ?? "（首次发布）"}`);
+    lines.push(`下一版本：${publish.nextVersion ?? "—"}${publish.autoBumped ? "（自动 patch+1）" : ""}`);
+  }
   if (Array.isArray(plan.platforms) && plan.platforms.length > 0) {
     lines.push(`目标平台（交集）：${plan.platforms.join(", ")}`);
   } else if (Array.isArray(plan.targetPlatforms) && plan.targetPlatforms.length > 0) {
@@ -637,7 +672,11 @@ async function refreshPublishPlan() {
       id: publishFileId,
       app: meta,
       descriptors,
+      target: readPublishTarget(),
     });
+    if (typeof plan.publish?.nextVersion === "string" && plan.publish.nextVersion !== "") {
+      $("publish-version").value = plan.publish.nextVersion;
+    }
     renderPublishPlan(plan);
   } catch (error) {
     const host = $("publish-plan");
@@ -662,6 +701,12 @@ async function openPublishDialog(file) {
     if (thin !== null) thin.checked = true;
     $("publish-outdir").value = "";
     $("publish-build").checked = false;
+    $("publish-target-kind").value = "local";
+    $("publish-target-path").value = "";
+    $("publish-target-repo").value = "";
+    $("publish-target-branch").value = "main";
+    $("publish-target-official").checked = true;
+    syncPublishTargetFields();
     $("publish-plan").className = "publish-plan";
     $("publish-plan").textContent = "检查中…";
     openDialog($("publish-dialog"));
@@ -689,13 +734,14 @@ async function savePublishMeta() {
   }
 }
 
-async function runPublish() {
+/** 仅导出工程（#68 的导出能力保留；发布走下面的 publish_app 闭环）。 */
+async function runExport() {
   if (publishFileId === null) return;
   const meta = readPublishMeta();
   const mode = document.querySelector('input[name="publish-mode"]:checked')?.value ?? "thin";
   const outDir = $("publish-outdir").value.trim();
   const buildAfterExport = $("publish-build").checked;
-  const button = $("publish-run");
+  const button = $("publish-export");
   button.disabled = true;
   const host = $("publish-plan");
   try {
@@ -717,7 +763,6 @@ async function runPublish() {
       toast("发布前检查未通过，先处理缺项");
       return;
     }
-    host.className = "publish-plan";
     host.textContent = "正在读取 flow 定义与依赖组件…";
     const flowDefinitions = {};
     for (const flow of plan.flows ?? []) {
@@ -747,7 +792,70 @@ async function runPublish() {
         info.build ? `已导出到 ${info.path ?? outDir} 并完成 plugin-tools build` : `已导出到 ${info.path ?? outDir}`,
       );
     }
-    host.textContent = `已完成：${meta.id}（${mode === "fat" ? "完整包" : "精简包"}）`;
+    host.textContent = `已导出：${meta.id}（${mode === "fat" ? "完整包" : "精简包"}）`;
+  } catch (error) {
+    host.classList.add("error");
+    host.textContent = error instanceof Error ? error.message : String(error);
+    fail(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function runPublish() {
+  if (publishFileId === null) return;
+  const meta = readPublishMeta();
+  const mode = document.querySelector('input[name="publish-mode"]:checked')?.value ?? "thin";
+  const target = readPublishTarget();
+  const button = $("publish-run");
+  button.disabled = true;
+  const host = $("publish-plan");
+  try {
+    host.className = "publish-plan";
+    host.textContent = "正在检查发布目标与版本…";
+    const descriptors = await fetchDescriptors();
+    const plan = await invoke("publish_plan", {
+      id: publishFileId,
+      app: meta,
+      descriptors,
+      target,
+    });
+    renderPublishPlan(plan);
+    if (!plan.ok || !plan.publish?.ok) {
+      toast("发布前检查未通过，先处理缺项");
+      return;
+    }
+    host.textContent = "正在读取 flow 定义与依赖组件…";
+    const flowDefinitions = {};
+    for (const flow of plan.flows ?? []) {
+      flowDefinitions[flow.id] = await fetchFlowDefinition(flow.id);
+    }
+    const { packages, fields } = await collectInstalledPackages(plan.requirements);
+    host.textContent = `正在构建并发布 ${meta.id}@${plan.publish.nextVersion}（${targetLabel(plan.publish.target)}）…`;
+    const args = {
+      id: publishFileId,
+      mode,
+      app: meta,
+      target,
+      descriptors,
+      flowDefinitions,
+      packages,
+      ...fields,
+    };
+    const result = await ui.invokeResult("publish_app", args, { timeoutMs: 900000 });
+    if (result.isError) throw new Error(result.text || "发布失败");
+    const info = JSON.parse(result.text || "{}");
+    const published = info.result ?? {};
+    const where =
+      published.mode === "pr"
+        ? published.url || `${published.fork}:${published.branch}`
+        : published.mode === "direct"
+          ? `${published.url || published.target?.repo}@${published.branch}（${String(published.commit ?? "").slice(0, 8)}）`
+          : info.target?.path || target.path || "(store 配置)";
+    $("publish-version").value = info.version ?? meta.version;
+    host.textContent = `已发布 ${info.appId}@${info.version} → ${where}`;
+    toast(`已发布 ${info.appId}@${info.version}`);
+    await refresh();
   } catch (error) {
     host.classList.add("error");
     host.textContent = error instanceof Error ? error.message : String(error);
@@ -759,11 +867,24 @@ async function runPublish() {
 
 $("publish-cancel").addEventListener("click", () => closeDialog($("publish-dialog")));
 $("publish-save").addEventListener("click", () => void savePublishMeta());
+$("publish-export").addEventListener("click", () => void runExport());
 $("publish-run").addEventListener("click", () => void runPublish());
 for (const id of ["publish-id", "publish-name", "publish-version", "publish-desc"]) {
   $(id).addEventListener("change", () => void refreshPublishPlan());
 }
 $("publish-platforms").addEventListener("change", () => void refreshPublishPlan());
+$("publish-target-kind").addEventListener("change", () => {
+  syncPublishTargetFields();
+  void refreshPublishPlan();
+});
+for (const id of [
+  "publish-target-path",
+  "publish-target-repo",
+  "publish-target-branch",
+  "publish-target-official",
+]) {
+  $(id).addEventListener("change", () => void refreshPublishPlan());
+}
 $("publish-icon").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   if (file === undefined || publishFileId === null) return;

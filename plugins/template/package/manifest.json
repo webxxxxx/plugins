@@ -1,0 +1,231 @@
+{
+  "schema": 1,
+  "id": "template",
+  "name": "模板工具链",
+  "version": "0.1.0",
+  "desc": "系统组件：模板仓库与 SDK 的离线创建/构建服务。按模板生成 rust/c/shell/powershell/script/app 工程，并调用宿主 plugin bundle 产出未签名包；不签名、不发布、不访问 Git",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/template",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/template/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.2.6",
+  "protocol": 1,
+  "modes": [
+    "tool"
+  ],
+  "exec": {
+    "path": "payload/bin/template",
+    "ready": "exec"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/template",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "templates",
+      "desc": "列出模板仓库里的全部模板：语言、支持平台、UI 选项、构建能力与参数说明；返回机器可读 JSON",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "default": false,
+            "description": "忽略缓存间隔，重新 clone/fetch 配置的 Git 模板仓库"
+          }
+        },
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/template",
+        "args": [
+          "templates"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "create",
+      "desc": "按模板创建工程（全部 6 种模板），支持名称、输出目录、语言、平台、UI、描述与是否覆盖；非交互，返回工程路径与元数据",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "dir": {
+            "type": "string",
+            "description": "工程父目录（绝对路径；留空用配置 projects_root，再留空用当前目录）"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "rust",
+              "c",
+              "shell",
+              "powershell",
+              "script",
+              "app"
+            ]
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "目标平台三元组；留空用配置 default_platforms，再留空用本机三元组"
+          },
+          "ui": {
+            "type": "string",
+            "enum": [
+              "headerless",
+              "web",
+              "gui"
+            ]
+          },
+          "desc": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "force": {
+            "type": "boolean",
+            "description": "覆盖已存在的工程目录；留空用配置 allow_overwrite"
+          },
+          "refresh": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/template",
+        "args": [
+          "create"
+        ],
+        "timeout": 180
+      }
+    },
+    {
+      "name": "build",
+      "desc": "运行工程 build.json 并调用宿主 plugin bundle --unsigned 产出未签名 .spk/stage；支持平台、设备变体、fat、stage、out；不接收签名私钥",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "工程目录（含 package/manifest.json）"
+          },
+          "platform": {
+            "type": "string",
+            "description": "只构建这一个平台三元组"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "只构建这些平台；与 platform 二选一"
+          },
+          "device": {
+            "type": "string",
+            "description": "只构建该设备变体（.plugin.json variants[]）"
+          },
+          "fat": {
+            "type": "boolean",
+            "description": "复合应用工程内嵌依赖组件载荷"
+          },
+          "stage": {
+            "type": "string",
+            "description": "把本平台 stage 固定写到 <dir>/package（只构建一个包时）"
+          },
+          "out": {
+            "type": "string",
+            "description": "产物 .spk 路径（只构建一个包时）"
+          },
+          "verify": {
+            "type": "boolean",
+            "default": true,
+            "description": "构建后调用宿主 plugin verify 校验未签名包"
+          }
+        },
+        "required": [
+          "dir"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/template",
+        "args": [
+          "build"
+        ],
+        "timeout": 300
+      }
+    },
+    {
+      "name": "units",
+      "desc": "列出工程会产出的平台/设备变体/产物名（与 build 使用同一套解析）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dir"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/template",
+        "args": [
+          "units"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "verify",
+      "desc": "校验构建产物（调用宿主 plugin verify --json），返回校验结果",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/template",
+        "args": [
+          "verify"
+        ],
+        "timeout": 120
+      }
+    }
+  ]
+}

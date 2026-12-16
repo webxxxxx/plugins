@@ -49,7 +49,7 @@ plugin-tools template my-plugin \
 - 平台只认 7 个三元组：`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`、`armv7-unknown-linux-musleabihf`、`x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-apple-darwin`、`x86_64-apple-darwin`。
 - 语言可用范围：全 unix → `rust/c/shell/powershell`；全 Windows → `rust/c/powershell`；跨家族 → `rust/c/script`。
 - `--conf <file>` 可把参数写进 JSON；命令行优先。`--force` 覆盖已存在目录。
-- 生成目录必须在仓库的 `plugins/<id>`，Rust 模板的 `Cargo.toml` 用 `../../sdk/rust`。
+- 生成目录推荐在仓库的 `plugins/<id>`；Rust 模板创建时会把 `sdk/rust/` 复制进工程并把 `Cargo.toml` 指向 `sdk/rust`，因此生成到仓库外也能独立构建（仓库里手写的插件仍用 `../../sdk/rust`）。
 
 生成后先验收：
 

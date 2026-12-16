@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "store",
   "name": "插件商店后端",
-  "version": "0.2.3",
-  "desc": "宿主托管的商店后端：检索插件/core 目录、详情、更新日志与下载",
+  "version": "0.3.0",
+  "desc": "宿主托管的商店后端：联网或本地目录模式检索插件/core、详情、更新日志、下载，以及本地/GitHub/Gitee 发布与私有签名",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -31,7 +31,7 @@
   "capabilities": [
     {
       "name": "search",
-      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存）；kind=core 是宿主托管的 core 包目录；cache=false 时先同步远程目录再回答",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存；本地模式不支持）；kind=core 是宿主托管的 core 包目录；online 模式 cache=false 先同步远程目录，local 模式只读 catalog_path",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -153,7 +153,7 @@
     },
     {
       "name": "refresh",
-      "desc": "立即从远程刷新插件目录并写入本地缓存",
+      "desc": "立即刷新插件目录：联网模式从远程拉取并写缓存，本地模式重新读取 catalog_path",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -219,6 +219,142 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "publish_plan",
+      "desc": "解析发布目标与下一版本：目标支持本地目录、GitHub、Gitee（官方/非官方与目标仓库）；读取目标已有版本，默认自动 patch+1，手动版本必须更高；返回目标、已有版本、下一版本与可用目标列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "应用当前版本；等于目标版本时自动 patch+1，高于目标时采用它"
+          },
+          "nextVersion": {
+            "type": "string",
+            "description": "显式要求的更高版本；等于或低于目标已有版本会被拒绝"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "github",
+                  "gitee"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "official": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "publish",
+      "desc": "发布应用：本地私有发布用配置的签名私钥调用宿主 plugin bundle --key 签名并更新本地 catalog（不覆盖已有版本）；官方远程直接提交工程源码，非官方自动 fork 并创建 PR；复用宿主打包/签名/校验，不手写 CI 产物",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "必须高于目标已有版本，并与应用工程 manifest 一致"
+          },
+          "projectDir": {
+            "type": "string",
+            "description": "导出的应用工程目录（含 package/manifest.json）"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "github",
+                  "gitee"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "official": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "artifacts": {
+            "type": "array",
+            "description": "本地私有发布要签名的 stage 包：{platform,device?,stage,fat?}",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                },
+                "stage": {
+                  "type": "string"
+                },
+                "fat": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "platform",
+                "stage"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "readme": {
+            "type": "string",
+            "description": "本地发布 details/<id>.md 的内容；缺省用工程 README 或 manifest 描述"
+          },
+          "notes": {
+            "type": "string",
+            "description": "本地发布 changelog 的版本说明"
+          }
+        },
+        "required": [
+          "appId",
+          "version",
+          "projectDir"
+        ],
         "additionalProperties": false
       }
     }

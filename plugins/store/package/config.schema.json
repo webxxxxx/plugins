@@ -4,6 +4,30 @@
   "format": "json",
   "fields": [
     {
+      "key": "mode",
+      "label": "目录模式",
+      "type": "enum",
+      "options": [
+        {
+          "value": "online",
+          "label": "联网（七牛 → Gitee → GitHub）"
+        },
+        {
+          "value": "local",
+          "label": "本地目录（不访问远程）"
+        }
+      ],
+      "default": "online",
+      "description": "online 沿用 Qiniu → Gitee → GitHub 的远程目录链；local 只读本地目录，不会回落任何远程源。"
+    },
+    {
+      "key": "catalog_path",
+      "label": "本地 catalog 位置",
+      "type": "string",
+      "placeholder": "例如 D:\\catalogs\\local 或 ...\\index.json",
+      "description": "local 模式必填。指向目录（其中含 index.json）或直接指向 index.json；相对路径从组件数据目录解析。"
+    },
+    {
       "key": "qiniu_base",
       "label": "七牛镜像地址",
       "type": "string",
@@ -39,6 +63,13 @@
       "description": "只用于商店自己的安装请求；留空则用环境变量或 data/github-token。"
     },
     {
+      "key": "gitee_token",
+      "label": "Gitee Token",
+      "type": "string",
+      "secret": true,
+      "description": "仅非官方 Gitee 发布用于 fork 与创建 PR；也读取 GITEE_TOKEN 环境变量。不会写入日志或目录。"
+    },
+    {
       "key": "release_cache_minutes",
       "label": "Release 缓存（分钟）",
       "type": "integer",
@@ -46,6 +77,67 @@
       "max": 1440,
       "default": 15,
       "description": "0 表示每次都带 ETag 重新校验；上限 1440。"
+    },
+    {
+      "key": "publish_target",
+      "label": "默认发布目标",
+      "type": "enum",
+      "options": [
+        "local",
+        "github",
+        "gitee"
+      ],
+      "default": "local",
+      "description": "发布对话框未显式指定目标时使用。"
+    },
+    {
+      "key": "publish_local_dir",
+      "label": "本地发布目录",
+      "type": "string",
+      "placeholder": "本地 catalog 根目录（index.json、packages/、details/、changelog/）",
+      "description": "本地发布写入的位置；相对路径从组件数据目录解析。签名密钥不能放在这个目录里。"
+    },
+    {
+      "key": "publish_github_repo",
+      "label": "默认 GitHub 仓库",
+      "type": "string",
+      "placeholder": "owner/repo；留空用 github_base 推出的官方仓",
+      "description": "官方/非官方发布的目标或上游仓库，必须是 owner/repo。"
+    },
+    {
+      "key": "publish_gitee_repo",
+      "label": "默认 Gitee 仓库",
+      "type": "string",
+      "placeholder": "owner/repo；留空用 gitee_base 推出的官方仓",
+      "description": "Gitee 发布的目标或上游仓库，必须是 owner/repo。"
+    },
+    {
+      "key": "publish_branch",
+      "label": "发布分支/PR 基分支",
+      "type": "string",
+      "default": "main",
+      "description": "官方远程直接提交到该分支；非官方发布把提交推到 fork 的 publish/<app>-v<version> 分支并以此分支为 PR base。"
+    },
+    {
+      "key": "signing_key_path",
+      "label": "私有发布签名私钥路径",
+      "type": "string",
+      "placeholder": "例如 D:\\keys\\private-signing.pem",
+      "description": "只保存私钥文件路径，不保存 PEM 内容；只用于本地/私有发布，官方仓和 PR 交给 CI 签名。必须位于包目录和 catalog 目录之外，且不会写入日志或目录。"
+    },
+    {
+      "key": "signing_key_id",
+      "label": "签名 Key ID",
+      "type": "string",
+      "placeholder": "可选；传给 plugin bundle --key-id",
+      "description": "留空由宿主从私钥文件推导。"
+    },
+    {
+      "key": "host_plugin_bin",
+      "label": "宿主打包命令",
+      "type": "string",
+      "placeholder": "plugin / 绝对路径；留空走 SVCD_PLUGIN_BIN 或 PATH",
+      "description": "私有发布签名和校验调用宿主 CLI 的 plugin 入口（plugin bundle --key / plugin verify）；不会复制 tar/签名实现。"
     }
   ]
 }

@@ -433,7 +433,8 @@ dialog::backdrop { background: rgb(15 23 42 / 32%); }
 }
 
 .publish-platforms,
-.publish-mode {
+.publish-mode,
+.publish-target {
   border: 1px solid var(--line, #d9dee7);
   border-radius: 6px;
   padding: 8px 10px;
@@ -459,6 +460,10 @@ dialog::backdrop { background: rgb(15 23 42 / 32%); }
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+}
+
+.publish-target [hidden] {
+  display: none;
 }
 
 .publish-plan {

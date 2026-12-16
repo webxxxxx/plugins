@@ -1,0 +1,13 @@
+{
+  "template_repo": "",
+  "template_ref": "",
+  "template_cache_dir": "",
+  "cache_refresh_minutes": 60,
+  "projects_root": "",
+  "default_language": "rust",
+  "default_platforms": [],
+  "default_ui": "headerless",
+  "allow_overwrite": false,
+  "host_plugin_bin": "",
+  "build_timeout_seconds": 300
+}

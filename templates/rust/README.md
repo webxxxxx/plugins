@@ -28,8 +28,9 @@ src/main.rs               ← 你的代码
 源码必须留在 `package/` 之外。`plugin bundle` 会无差别递归整个目录，放进去的
 `src/`、`Cargo.toml`、`target/` 都会被打进 `.spk`。
 
-`Cargo.toml` 用 path 依赖本仓库的 `sdk/rust`；如果把插件拆成独立仓库，
-需要把 `svcd-plugin` 改成 git 或已发布版本的依赖。
+创建工程时（`plugin-tools template` 或 core 组件 `template.create`）会把模板仓库的
+`sdk/rust/` 复制到工程内的 `sdk/rust/`，并把 `Cargo.toml` 改成 `path = "sdk/rust"`，
+所以工程在仓库外也能独立构建；模板源目录本身仍写 `../../sdk/rust`，由生成步骤改写。
 
 ## 协议 3：一条管道上的调用、推送与 raw
 

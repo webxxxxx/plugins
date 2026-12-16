@@ -106,12 +106,39 @@
           <input id="publish-outdir" maxlength="400" placeholder="例如 D:\\apps\\export" />
           <label class="publish-build"><input type="checkbox" id="publish-build" /> 导出到目录后顺手调用 <code>plugin-tools build</code>（需本机 PATH 有 plugin-tools）</label>
         </div>
+        <fieldset class="publish-target">
+          <legend>发布目标</legend>
+          <div class="field">
+            <label for="publish-target-kind">目标</label>
+            <select id="publish-target-kind">
+              <option value="local">本地发布目录 / catalog</option>
+              <option value="github">GitHub 仓库</option>
+              <option value="gitee">Gitee 仓库</option>
+            </select>
+          </div>
+          <div class="field" id="publish-target-local">
+            <label for="publish-target-path">本地发布目录（可选，留空用 store 配置）</label>
+            <input id="publish-target-path" maxlength="400" placeholder="例如 D:\\catalogs\\local" />
+          </div>
+          <div id="publish-target-remote" hidden>
+            <div class="field">
+              <label for="publish-target-repo">目标仓库 owner/repo（可选，留空用 store 配置）</label>
+              <input id="publish-target-repo" maxlength="200" placeholder="webxxxxx/plugins" />
+            </div>
+            <div class="field">
+              <label for="publish-target-branch">分支（默认 main）</label>
+              <input id="publish-target-branch" maxlength="128" placeholder="main" />
+            </div>
+            <label class="publish-build"><input type="checkbox" id="publish-target-official" checked /> 官方仓库直接提交（取消勾选则 fork + PR）</label>
+          </div>
+        </fieldset>
         <div class="publish-plan" id="publish-plan" aria-live="polite"></div>
       </div>
       <div class="dialog-actions">
         <button class="btn" type="button" id="publish-cancel">取消</button>
         <button class="btn" type="button" id="publish-save">保存元数据</button>
-        <button class="btn primary" type="button" id="publish-run">导出</button>
+        <button class="btn" type="button" id="publish-export">导出</button>
+        <button class="btn primary" type="button" id="publish-run">发布</button>
       </div>
     </form>
   </dialog>

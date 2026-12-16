@@ -17,8 +17,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Directories that never travel from a template into a project.
 const SKIP_DIRS: &[&str] = &[
@@ -128,6 +128,14 @@ impl Repo {
 /// in a checkout whose path happens to contain a colon.
 pub fn is_git_spec(spec: &str) -> bool {
     spec.starts_with("git@") || spec.contains("://") || spec.ends_with(".git")
+}
+
+/// Validate a template repository root (`templates/` + `sdk/`).
+///
+/// The template core component uses this when it opens a configured local or
+/// cached repository; the CLI uses it while opening `Repo`.
+pub fn check_layout(root: &Path) -> Result<(), String> {
+    check_repo_layout(root)
 }
 
 fn check_repo_layout(root: &Path) -> Result<(), String> {
@@ -483,6 +491,35 @@ pub fn build_from_recipe(
     platform: &str,
     device: Option<&str>,
 ) -> Result<Option<String>, String> {
+    build_from_recipe_impl(root, manifest, id, recipe, platform, device, None, false)
+}
+
+/// Like [`build_from_recipe`], with an optional deadline for the recipe
+/// command. The template core threads its configured build timeout here so a
+/// stuck compiler does not occupy a core worker forever.
+pub fn build_from_recipe_with_timeout(
+    root: &Path,
+    manifest: &Manifest,
+    id: &str,
+    recipe: Option<&Recipe>,
+    platform: &str,
+    device: Option<&str>,
+    timeout: Option<Duration>,
+) -> Result<Option<String>, String> {
+    build_from_recipe_impl(root, manifest, id, recipe, platform, device, timeout, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_from_recipe_impl(
+    root: &Path,
+    manifest: &Manifest,
+    id: &str,
+    recipe: Option<&Recipe>,
+    platform: &str,
+    device: Option<&str>,
+    timeout: Option<Duration>,
+    quiet: bool,
+) -> Result<Option<String>, String> {
     let Some(spec) = recipe.and_then(|recipe| recipe.build.as_ref()) else {
         return Ok(None);
     };
@@ -530,10 +567,12 @@ pub fn build_from_recipe(
             );
         }
     }
-    println!("$ {program} {}", args.join(" "));
-    let status = command
-        .status()
-        .map_err(|error| format!("{program}: {error}"))?;
+    if quiet {
+        eprintln!("$ {program} {}", args.join(" "));
+    } else {
+        println!("$ {program} {}", args.join(" "));
+    }
+    let status = run_status(command, timeout, &program, quiet)?;
     if !status.success() {
         return Err(format!("{program} exited {}", status.code().unwrap_or(-1)));
     }
@@ -1239,13 +1278,32 @@ pub fn pack(
     exec: Option<&str>,
     fat: bool,
 ) -> Result<PathBuf, String> {
+    pack_with(root, package_dir, package, key, out, exec, fat, None, None, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pack_with(
+    root: &Path,
+    package_dir: &Path,
+    package: &Package,
+    key: Option<&Path>,
+    out: Option<&Path>,
+    exec: Option<&str>,
+    fat: bool,
+    host_bin: Option<&str>,
+    timeout: Option<Duration>,
+    quiet: bool,
+) -> Result<PathBuf, String> {
     let spk = spk_path(root, package, out);
     if let Some(parent) = spk.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("create {}: {}", parent.display(), error))?;
     }
 
-    let bin = std::env::var("SVCD_PLUGIN_BIN").unwrap_or_else(|_| "plugin".to_string());
+    let bin = host_bin
+        .map(str::to_string)
+        .or_else(|| std::env::var("SVCD_PLUGIN_BIN").ok())
+        .unwrap_or_else(|| "plugin".to_string());
     let mut args: Vec<String> = vec![
         "bundle".into(),
         package_dir.display().to_string(),
@@ -1275,15 +1333,471 @@ pub fn pack(
         None => args.push("--unsigned".into()),
     }
 
-    println!("$ {bin} {}", args.join(" "));
-    let status = Command::new(&bin)
-        .args(&args)
-        .status()
-        .map_err(|error| format!("{bin}: {error}"))?;
+    if quiet {
+        eprintln!("$ {bin} {}", args.join(" "));
+    } else {
+        println!("$ {bin} {}", args.join(" "));
+    }
+    let mut command = Command::new(&bin);
+    command.args(&args);
+    let status = run_status(command, timeout, &bin, quiet)?;
     if !status.success() {
         return Err(format!("{bin} exited {}", status.code().unwrap_or(-1)));
     }
     Ok(spk)
+}
+
+/// Wait for a child, optionally killing it once `timeout` passes.
+fn run_status(
+    mut command: Command,
+    timeout: Option<Duration>,
+    label: &str,
+    quiet: bool,
+) -> Result<ExitStatus, String> {
+    if quiet {
+        command.stdout(Stdio::null());
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("{label}: {error}"))?;
+    let Some(timeout) = timeout else {
+        return child
+            .wait()
+            .map_err(|error| format!("{label}: {error}"));
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "{label} exceeded build timeout ({}s)",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(format!("{label}: {error}")),
+        }
+    }
+}
+
+/// `ui.type` in the package manifest: `web` / `gui` serve `payload/web/`,
+/// `headerless` declares no page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ui {
+    /// No page. The manifest still says `{"type": "headerless"}`, with no entry.
+    Headerless,
+    /// A page for the browser.
+    Web,
+    /// The same files for the desktop WebView.
+    Gui,
+}
+
+impl Ui {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text {
+            "headerless" => Ok(Ui::Headerless),
+            "web" => Ok(Ui::Web),
+            "gui" => Ok(Ui::Gui),
+            other => Err(format!(
+                "--ui expects headerless, web or gui, got \"{other}\""
+            )),
+        }
+    }
+
+    pub fn kind(self) -> &'static str {
+        match self {
+            Ui::Headerless => "headerless",
+            Ui::Web => "web",
+            Ui::Gui => "gui",
+        }
+    }
+
+    /// The manifest object: an entry only where there is a page to open.
+    pub fn manifest(self) -> serde_json::Value {
+        match self {
+            Ui::Headerless => serde_json::json!({ "type": self.kind() }),
+            Ui::Web | Ui::Gui => {
+                serde_json::json!({ "type": self.kind(), "entry": "index.html" })
+            }
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Ui {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ui::parse(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Put the page the caller asked for in place and write the matching `ui`.
+pub fn apply_ui(project: &Path, ui: Ui) -> Result<(), String> {
+    let web = project.join("package").join("payload").join("web");
+    if ui == Ui::Headerless {
+        if web.is_dir() {
+            fs::remove_dir_all(&web)
+                .map_err(|error| format!("remove {}: {}", web.display(), error))?;
+        }
+    } else if !web.is_dir() {
+        return Err("this template has no web ui to include".into());
+    }
+    edit_manifest(project, |manifest| manifest["ui"] = ui.manifest())
+}
+
+const POWERSHELL_ARGS: [&str; 4] = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"];
+const PWSH_ARGS: [&str; 2] = ["-NoProfile", "-File"];
+
+/// Where the entry lives, given the language and the platform set.
+pub fn apply_entry(
+    project: &Path,
+    name: &str,
+    language: &str,
+    platforms: &[String],
+) -> Result<(), String> {
+    let families = families(platforms);
+    let mixed = families.len() > 1;
+    match language {
+        "powershell" if !mixed => {
+            let windows = families.first() == Some(&"windows");
+            set_interpreter(project, windows)
+        }
+        "script" => {
+            strip_entry(project)?;
+            for family in families {
+                let windows = family == "windows";
+                let script = format!("payload/bin/{name}.{}", if windows { "ps1" } else { "sh" });
+                write_overlay(
+                    project,
+                    family,
+                    &entry_manifest(
+                        if windows { "powershell" } else { "sh" },
+                        if windows { &POWERSHELL_ARGS } else { &[] },
+                        &script,
+                    ),
+                )?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn entry_manifest(name: &str, args: &[&str], exec: &str) -> serde_json::Value {
+    let mut interpreter = serde_json::json!({ "name": name });
+    if !args.is_empty() {
+        interpreter["args"] = serde_json::json!(args);
+    }
+    serde_json::json!({
+        "interpreter": interpreter,
+        "exec": { "path": exec, "ready": "notify" }
+    })
+}
+
+fn edit_manifest(project: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> Result<(), String> {
+    let manifest_path = project.join("package").join("manifest.json");
+    let bytes = fs::read(&manifest_path)
+        .map_err(|error| format!("read {}: {}", manifest_path.display(), error))?;
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|error| format!("parse manifest: {error}"))?;
+    edit(&mut manifest);
+    write_json(&manifest_path, &manifest)
+}
+
+fn strip_entry(project: &Path) -> Result<(), String> {
+    edit_manifest(project, |manifest| {
+        if let Some(object) = manifest.as_object_mut() {
+            object.remove("exec");
+            object.remove("interpreter");
+            object.remove("lifecycle");
+        }
+    })
+}
+
+fn set_interpreter(project: &Path, windows: bool) -> Result<(), String> {
+    edit_manifest(project, |manifest| {
+        manifest["interpreter"] = if windows {
+            serde_json::json!({ "name": "powershell", "args": POWERSHELL_ARGS })
+        } else {
+            serde_json::json!({ "name": "pwsh", "args": PWSH_ARGS })
+        };
+    })
+}
+
+fn write_overlay(project: &Path, platform: &str, manifest: &serde_json::Value) -> Result<(), String> {
+    let dir = project.join("platforms");
+    fs::create_dir_all(&dir).map_err(|error| format!("create {}: {}", dir.display(), error))?;
+    write_json(&dir.join(format!("{platform}.json")), manifest)
+}
+
+/// Create one project from a template repository.
+///
+/// This is the shared implementation behind `plugin-tools template` and the
+/// template core's `create` capability: both resolve a project into a
+/// target directory with the same UI/entry/SDK handling.
+#[allow(clippy::too_many_arguments)]
+pub fn scaffold(
+    repo: &Repo,
+    name: &str,
+    language: &str,
+    platforms: &[String],
+    ui: Ui,
+    desc: &str,
+    dir: &Path,
+    force: bool,
+) -> Result<PathBuf, String> {
+    if !valid_name(name) {
+        return Err(format!(
+            "\"{name}\" is not a valid plugin name: [a-z0-9][a-z0-9_-]{{0,63}}, no dots"
+        ));
+    }
+    if !LANGUAGES.contains(&language) {
+        return Err(format!(
+            "unknown language \"{language}\" (one of: {})",
+            LANGUAGES.join(", ")
+        ));
+    }
+    let available = languages_for(platforms);
+    if !available.iter().any(|id| *id == language) {
+        return Err(format!(
+            "language \"{language}\" cannot target {} (this platform set allows: {})",
+            platforms.join(", "),
+            available.join(", ")
+        ));
+    }
+    let source = repo.template(language);
+    if !source.is_dir() {
+        return Err(format!(
+            "no template for --lang {language} in {}",
+            repo.template_dir().display()
+        ));
+    }
+    let project = dir.join(name);
+    if project.exists() && !force {
+        return Err(format!(
+            "{} already exists (use --force to overwrite)",
+            project.display()
+        ));
+    }
+    if project.exists() {
+        fs::remove_dir_all(&project)
+            .map_err(|error| format!("clear {}: {}", project.display(), error))?;
+    }
+    instantiate(&source, &project, name, &pascal(name), desc)?;
+    vendor_sdk(repo, &project, language)?;
+    apply_ui(&project, ui)?;
+    apply_entry(&project, name, language, platforms)?;
+    write_project(
+        &project,
+        &Project {
+            name: name.to_string(),
+            language: language.to_string(),
+            platforms: platforms.to_vec(),
+            variants: Vec::new(),
+            ci: None,
+            bundle: None,
+        },
+    )?;
+    Ok(project)
+}
+
+/// One package produced by the shared build pipeline.
+#[derive(Debug, Clone)]
+pub struct BuiltPackage {
+    pub id: String,
+    pub version: String,
+    pub platform: String,
+    pub device: Option<String>,
+    pub spk: PathBuf,
+    /// The staged `package/` directory when the build needed one or the caller
+    /// asked for `--stage`; this is what signs a private-local package.
+    pub stage: Option<PathBuf>,
+    pub fat: bool,
+    pub signed: bool,
+}
+
+/// Build options shared by the CLI and the template core. Signing is never
+/// exposed here: the template service only produces unsigned packages.
+pub struct BuildRequest<'a> {
+    pub root: &'a Path,
+    pub platform: Option<&'a str>,
+    pub device: Option<&'a str>,
+    pub stage: Option<&'a Path>,
+    pub out: Option<&'a Path>,
+    pub fat: Option<bool>,
+    pub verify: bool,
+    pub host_bin: Option<&'a str>,
+    pub timeout: Option<Duration>,
+}
+
+/// Run a project's recipe and bundle each resolved unit through the host's
+/// `plugin bundle --unsigned`. No signing key is accepted.
+pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, String> {
+    let root = request.root;
+    let base = read_base(root)?;
+    let meta = parse_meta(&base)?;
+    let id = plugin_id_of(root, meta.id.as_deref())?;
+    let recipe = read_recipe(root)?;
+    let project = read_project(root)?;
+    let composite = composite_project(root);
+    let fat = match request.fat {
+        Some(value) => value,
+        None => project.fat_bundle()?,
+    };
+    if fat && !composite {
+        return Err(
+            "fat bundle applies only to a composite app project (package/flows or platforms/<triple>/components/*.spk)"
+                .into(),
+        );
+    }
+    let units = resolve_units(root, request.platform, request.device)?;
+    let units: Vec<_> =
+        if request.platform.is_some() && request.device.is_none() {
+            units.into_iter().filter(|unit| unit.device.is_none()).collect()
+        } else {
+            units
+        };
+    if (request.stage.is_some() || request.out.is_some()) && units.len() > 1 {
+        return Err(
+            "--stage/--out hold one package: pass --platform (and --device for a variant) to pick one unit"
+                .into(),
+        );
+    }
+    check_overlay_names(root)?;
+    check_variant_dirs(root)?;
+
+    let has_scripts = !platform_scripts(root)?.is_empty() || !platform_libs(root)?.is_empty();
+    let host_bin = request.host_bin;
+    let mut packages = Vec::new();
+    for unit in &units {
+        let platform = unit.platform.as_str();
+        let merged = match (merged_manifest(root, &base, platform)?, unit.device.as_deref()) {
+            (Some(merged), Some(device)) => Some(with_device_compat(merged, device)),
+            (None, Some(device)) => Some(with_device_compat(base.clone(), device)),
+            (merged, None) => merged,
+        };
+        let view = merged.as_ref().unwrap_or(&base);
+        let manifest = parse_manifest(view, &format!("manifest for {platform}"))?;
+        if !composite && manifest.exec.is_none() {
+            return Err(format!(
+                "manifest for {platform}: no exec.path — put the entry in platforms/<family>.json (unix / windows), in platforms/<triple>.json, or write it in package/manifest.json"
+            ));
+        }
+        assert_icons(root, &manifest)?;
+        let exec = build_from_recipe_with_timeout(
+            root,
+            &manifest,
+            &id,
+            recipe.as_ref(),
+            platform,
+            unit.device.as_deref(),
+            request.timeout,
+        )?;
+        let exec = if base.get("exec") == view.get("exec") {
+            exec
+        } else {
+            None
+        };
+        let temp;
+        let unit_overlay = variant_overlay(root, unit.device.as_deref()).is_some();
+        let platform_components = root
+            .join("platforms")
+            .join(platform)
+            .join("components")
+            .is_dir();
+        let needs_stage = merged.is_some()
+            || request.stage.is_some()
+            || has_scripts
+            || unit_overlay
+            || platform_components
+            || exec.is_some();
+        let package_dir = if needs_stage {
+            let stage = match request.stage {
+                Some(dir) => dir.to_path_buf(),
+                None => {
+                    temp = TempStage::new()?;
+                    temp.path().to_path_buf()
+                }
+            };
+            let staged = stage_package(
+                root,
+                &stage,
+                merged.as_ref(),
+                platform,
+                exec.as_deref(),
+                unit.device.as_deref(),
+            )?;
+            staged
+        } else {
+            root.join("package")
+        };
+        assert_payload(&package_dir)?;
+        let package = Package {
+            id: &id,
+            version: &manifest.version,
+            platform,
+            device: manifest.device(),
+        };
+        let spk = pack_with(
+            root,
+            &package_dir,
+            &package,
+            None,
+            if units.len() == 1 { request.out } else { None },
+            exec.as_deref(),
+            fat,
+            host_bin,
+            request.timeout,
+            true,
+        )?;
+        if composite {
+            if let Some(dir) = request.stage {
+                let marker = if fat { "fat\n" } else { "thin\n" };
+                fs::write(dir.join("bundle"), marker)
+                    .map_err(|error| format!("write {}: {}", dir.join("bundle").display(), error))?;
+            }
+        }
+        if request.verify {
+            let bin = match host_bin {
+                Some(value) => value.to_string(),
+                None => std::env::var("SVCD_PLUGIN_BIN").unwrap_or_else(|_| "plugin".into()),
+            };
+            verify_spk(&bin, &spk, request.timeout)?;
+        }
+        let stage = if needs_stage {
+            Some(package_dir.clone())
+        } else {
+            None
+        };
+        packages.push(BuiltPackage {
+            id: id.clone(),
+            version: manifest.version.clone(),
+            platform: platform.to_string(),
+            device: unit.device.clone(),
+            spk,
+            stage,
+            fat,
+            signed: false,
+        });
+    }
+    Ok(packages)
+}
+
+fn verify_spk(bin: &str, spk: &Path, timeout: Option<Duration>) -> Result<(), String> {
+    let mut command = Command::new(bin);
+    command.args(["verify", spk.to_string_lossy().as_ref(), "--json"]);
+    let status = run_status(command, timeout, bin, true)?;
+    if !status.success() {
+        return Err(format!(
+            "{} verify exited {}",
+            bin,
+            status.code().unwrap_or(-1)
+        ));
+    }
+    Ok(())
 }
 
 /// Host triple for the machine this runs on.
@@ -1446,10 +1960,46 @@ pub fn vendor_sdk(repo: &Repo, project: &Path, language: &str) -> Result<(), Str
             )
             .map_err(|error| format!("vendor c sdk: {error}"))?;
         }
+        "rust" => {
+            // A project created outside the plugin repository cannot resolve
+            // `../../sdk/rust`. Vendor the SDK beside it and point Cargo there,
+            // so a core-created backend builds without a checkout.
+            let target = project.join("sdk").join("rust");
+            copy_sdk_tree(&repo.root.join("sdk").join("rust"), &target)?;
+            let cargo = project.join("Cargo.toml");
+            if cargo.is_file() {
+                let text = fs::read_to_string(&cargo)
+                    .map_err(|error| format!("read {}: {}", cargo.display(), error))?;
+                let rewritten = text.replace("../../sdk/rust", "sdk/rust");
+                fs::write(&cargo, rewritten)
+                    .map_err(|error| format!("write {}: {}", cargo.display(), error))?;
+            }
+        }
         _ => {}
     }
     fs::create_dir_all(package.join("payload").join("bin"))
         .map_err(|error| format!("create payload/bin: {error}"))?;
+    Ok(())
+}
+
+/// Copy one SDK tree into a created project, skipping build output.
+fn copy_sdk_tree(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|error| format!("create {}: {}", to.display(), error))?;
+    let entries = fs::read_dir(from).map_err(|error| format!("read {}: {}", from.display(), error))?;
+    for entry in entries.flatten() {
+        let source = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if source.is_dir() && matches!(name.as_str(), "target" | ".git") {
+            continue;
+        }
+        let target = to.join(&name);
+        if source.is_dir() {
+            copy_sdk_tree(&source, &target)?;
+        } else {
+            fs::copy(&source, &target)
+                .map_err(|error| format!("copy {}: {}", source.display(), error))?;
+        }
+    }
     Ok(())
 }
 
@@ -1493,6 +2043,12 @@ pub fn sync(repo: &Repo) -> Result<usize, String> {
             let platform_lib = entry.path().join("platforms").join("lib");
             if platform_lib.is_dir() {
                 refresh_sdk(&repo.root, &platform_lib);
+            }
+            // A Rust project created or moved inside the repository vendors its
+            // own `sdk/rust`; keeping it in sync prevents a silently stale SDK.
+            let rust_sdk = entry.path().join("sdk").join("rust");
+            if rust_sdk.is_dir() {
+                copy_sdk_tree(&repo.root.join("sdk").join("rust"), &rust_sdk)?;
             }
             count += 1;
         }

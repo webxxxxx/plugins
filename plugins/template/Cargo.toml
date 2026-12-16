@@ -1,0 +1,22 @@
+[package]
+name = "template"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+plugin-tools = { path = "../../tools/cli" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+svcd-plugin = { path = "../../sdk/rust" }
+
+[[bin]]
+name = "template"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
