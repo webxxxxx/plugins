@@ -73,6 +73,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 属性面板顶部可直接改组件 ID（Enter/失焦保存，Esc 取消）；会同步子节点/槽位/模板、callComponent/openOverlay 目标与响应式覆盖，根组件 `root` 固定不可改；
 - 空的 Row/Column 在编辑态保留 72×72 最小投放面积，不用先调大尺寸；
 - 组件列表/自定义组件可以直接拖到结构树：容器行「放进去」，普通行「插到它后面」；
+- 调色板还有「插件能力」「流程」两组只读拖入描述符（来自宿主 `GET /api/v1/editor/descriptors`）：拖到画布或点该项的「插入」会按描述符的表单 schema 生成入口表单、按约定地址生成 `capability.invoke` / `flow.start` 等宿主动作；flow 描述符还会生成 `FlowRun` 运行面板。编辑器「预览」里能力调用走 `POST /api/v1/call`，flow 入口/提交/暂停/继续/取消走 `/api/v1/runs/...` 与 SSE 事件流，和发布后的应用 UI 共用同一实现；
 - 「导入组件」：组件列表标题右侧的图标按钮（有 tooltip），选 `.zip` 写进数据目录，刷新后进列表；
 - 浏览器只缓存「上次打开的文件/页面」；页面、版本、自定义组件、导入组件都在插件数据目录；
 - 自定义组件（多选后「存为组件」）持久化在 `$SVCD_DATA_DIR/snippets/<id>.json`，
@@ -102,6 +103,15 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 导出（`publish_project`）：先保存元数据并重跑检查，再取依赖组件 `.spk`（工作台经宿主 `/api/v1/export/<id>/spk` 导出本机已安装且 id/version/platform 匹配的版本并作为 blob 传入；缺失或版本不匹配的平台由插件后端通过 `store.download` 按精确版本下载到宿主临时目录），缺任一项都会中止并列出；flow 定义从宿主 `/api/v1/flows/<id>/definition` 读取后固定 `bindings`。产物是符合 plugins 仓布局的工程目录：`.plugin.json`（`language: "app"`、`bundle: "thin"|"fat"`）、`build.json`（`{"build": null}`）、`package/manifest.json` 骨架（无外层 `exec`）、`package/flows/*.json`、`package/payload/web/`（AOT 静态产物与图标）、`platforms/<triple>/components/*.spk` 与 `platforms/<triple>.json` 引用锁。`publish_project` 仍保留“写绝对目录 / 返回 zip blob”的导出能力（含可选的旧 `plugin-tools build` 开关）：对话框的「导出」按钮继续调用它，「发布」按钮走下面的新闭环。
 - 发布闭环（`publish_app`）：store 解析目标与下一版本（默认 patch+1，允许手动更高版本）→ 导出应用工程（带新版本）→ 模板工具链 core `template.build` 构建未签名包（本地发布逐平台产出 stage，远程只构建一个平台做校验）→ `store.publish`：本地私有发布由 store 签名并更新 catalog/详情/日志，官方远程提交工程源码，非官方 fork + PR → 成功后保存项目元数据版本；任一步失败都会清理临时导出目录且不提前写入新版本。不依赖开发机的 `plugin-tools` CLI，也不把打包/签名逻辑复制到 webxui。
 - 打包逻辑不在本插件：模板创建/构建由 core 组件 `template`（`plugin-tools` 打包）负责，最终 `plugin bundle` 和签名由宿主 CLI 负责；完整包用 `--fat` 或工程 `.plugin.json` 的 `bundle: "fat"`。工程里的 `platforms/<triple>/components/*.spk` 是宿主 bundle 的输入；完整/精简的差别只在最终 `.spk`：精简包只带引用锁，完整包把依赖载荷解到 `payload/components/<dep>/`。
+- 导出/发布时会把页面快照里的动作与 `FlowRun` 的 `flow` 引用改写成应用命名空间：打包插件的能力地址变为 `<app>.<dep>.<cap>`，`flow.start` 地址与 flow 内部 id 变为 `<app>.<flow>`，flow 定义的 `uses`/`bindings` provider 固定到应用服务 `<app>`（core/builtin 地址保持不变）。编辑器里仍填宿主当前的 `<plugin>.<cap>` / `<flow>`，预览使用宿主地址；发布产物不依赖宿主里另装同名插件。
+
+### 从项目到应用 UI
+
+1. 在项目工作台新建项目和页面，进编辑器；把「插件能力」「流程」描述符拖进画布，表单、动作与 `FlowRun` 会自动生成；
+2. 在「预览」里填写入口表单、起 flow、处理 human/wait signal 表单，确认进度/结果/非法提交/暂停继续取消都与宿主一致；
+3. 回项目工作台点项目行「发布」，填应用 id/名称/版本/平台，发布计划通过后选择精简包或完整包发布到本地 catalog 或远程目标；同一应用再次发布会自动 patch+1 并保留旧版本包；
+4. 在 svcd 控制台「上传安装」或由宿主安装该 `.spk`：精简包会按引用锁经 store 下载缺失组件，完整包内嵌载荷可离线安装；失败时列出缺项且不留半装状态；
+5. 安装后主列表只多一个应用服务条目，打开应用 UI 即可运行；展开手风琴查看依赖子插件、打开子插件界面、按应用编辑配置 tabs；编排页的应用 flow 按应用分组且只读，可复制到根级；升级/卸载按引用计数保留仍被依赖的载荷与实例。
 
 **预览服务**由插件在 Rust 里启动（std TCP，无框架）：
 
@@ -291,6 +301,8 @@ package/payload/bin/webxui --selftest
 cargo fmt --check
 cargo test
 ```
+
+跨仓端到端验收（真实宿主 + 浏览器 + fixture 插件/flow/store + 精简/完整包、共享依赖、配置 tabs、子插件 UI、升级/卸载与失败路径）在 webxui 仓运行 `pnpm accept:e2e`（`scripts/e2e-acceptance.mjs`）。
 
 ## 布局
 

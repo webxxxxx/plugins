@@ -883,7 +883,20 @@ fn sign_stage(
         return Err(format!("宿主签名没有产出文件：{}", out.display()));
     }
     let public_key = public_key_pem(key)?;
-    verify_signed(&bin, out, key, &public_key)
+    verify_signed(&bin, out, key, &public_key, data_dir)
+}
+
+/// Temporary files for verification belong in the host's temp root
+/// (`SVCD_TEMP_DIR`, normally `<data>/temp`), not the OS temp directory: a
+/// host-managed service may not have a writable `%TEMP%` (Windows service
+/// accounts and sandboxes) and the host already owns cleanup/retention there.
+fn verify_temp_dir(data_dir: &Path) -> PathBuf {
+    if let Some(value) = std::env::var_os("SVCD_TEMP_DIR") {
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    data_dir.join("temp")
 }
 
 /// Derive the Ed25519 public key PEM from the configured PKCS#8 private key
@@ -953,8 +966,17 @@ fn pem_body<'a>(text: &'a str, label: &str) -> Option<&'a str> {
     Some(text[start..stop].trim())
 }
 
-fn verify_signed(bin: &str, out: &Path, key: &Path, public_key: &str) -> Result<(), String> {
-    let pubkey_path = std::env::temp_dir().join(format!(
+fn verify_signed(
+    bin: &str,
+    out: &Path,
+    key: &Path,
+    public_key: &str,
+    data_dir: &Path,
+) -> Result<(), String> {
+    let temp_dir = verify_temp_dir(data_dir);
+    fs::create_dir_all(&temp_dir)
+        .map_err(|error| format!("创建临时目录失败（{}）：{error}", temp_dir.display()))?;
+    let pubkey_path = temp_dir.join(format!(
         "store-verify-{}-{}.pub",
         std::process::id(),
         now_millis()

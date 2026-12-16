@@ -860,6 +860,233 @@ pub fn fix_flow_bindings(definition: &Value, bindings: &Value) -> Result<Value, 
     Ok(Value::Object(object))
 }
 
+/// The namespace arguments a publish passes to AOT export:
+/// `{ "app": "<app-id>", "plugins": ["dep"], "flows": ["flow"] }`.
+pub fn parse_namespace(value: &Value) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "namespace 必须是对象".to_string())?;
+    let app = object
+        .get("app")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|app| !app.is_empty())
+        .ok_or_else(|| "namespace.app 必须是非空字符串".to_string())?
+        .to_string();
+    let list = |key: &str| -> Result<Vec<String>, String> {
+        match object.get(key) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| format!("namespace.{key} 只能包含字符串"))
+                })
+                .collect(),
+            Some(_) => Err(format!("namespace.{key} 必须是字符串数组")),
+        }
+    };
+    Ok((app, list("plugins")?, list("flows")?))
+}
+
+fn is_app_prefixed(app: &str, id: &str) -> bool {
+    id.strip_prefix(app).is_some_and(|rest| rest.starts_with('.'))
+}
+
+fn prefixed(app: &str, id: &str) -> String {
+    if is_app_prefixed(app, id) {
+        id.to_string()
+    } else {
+        format!("{app}.{id}")
+    }
+}
+
+/// Namespace a capability address: a capability provided by a plugin packed as
+/// a component is called as `<app>.<dep>.<cap>` after install; a core /
+/// management / builtin capability stays on its host address.
+fn namespace_capability_address(
+    app: &str,
+    plugins: &BTreeSet<String>,
+    address: &str,
+) -> Option<String> {
+    let plugin = address.split_once('.').map(|(plugin, _)| plugin)?;
+    if plugins.contains(plugin) && !is_app_prefixed(app, address) {
+        Some(format!("{app}.{address}"))
+    } else {
+        None
+    }
+}
+
+fn namespace_call_args(
+    name: &str,
+    args: &mut serde_json::Map<String, Value>,
+    app: &str,
+    plugins: &BTreeSet<String>,
+    flows: &BTreeSet<String>,
+) {
+    match name {
+        "capability.invoke" => {
+            if let Some(Value::String(address)) = args.get_mut("address") {
+                if let Some(next) = namespace_capability_address(app, plugins, address) {
+                    *address = next;
+                }
+            }
+        }
+        "flow.start" => {
+            let mut bundled = false;
+            if let Some(Value::String(address)) = args.get_mut("address") {
+                if flows.contains(address.as_str()) {
+                    *address = prefixed(app, address);
+                    bundled = true;
+                } else if is_app_prefixed(app, address) {
+                    bundled = true;
+                }
+            }
+            // Installed app flows carry fixed bindings; the host rejects a
+            // non-empty client bindings object. Drop the editor-time default.
+            if bundled {
+                args.remove("bindings");
+            }
+        }
+        "runActions" => {
+            if let Some(Value::Array(steps)) = args.get_mut("steps") {
+                for step in steps {
+                    let Some(step_map) = step.as_object_mut() else {
+                        continue;
+                    };
+                    for (step_name, step_args) in step_map.iter_mut() {
+                        if let Some(step_args_map) = step_args.as_object_mut() {
+                            namespace_call_args(step_name, step_args_map, app, plugins, flows);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn namespace_snapshot_value(
+    value: &mut Value,
+    app: &str,
+    plugins: &BTreeSet<String>,
+    flows: &BTreeSet<String>,
+) {
+    match value {
+        Value::Object(map) => {
+            if let Some(function_call) = map.get_mut("functionCall") {
+                if let Some(call) = function_call.as_object_mut() {
+                    let name = call
+                        .get("call")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if let Some(args) = call.get_mut("args").and_then(Value::as_object_mut) {
+                        namespace_call_args(&name, args, app, plugins, flows);
+                    }
+                }
+            }
+            // A generated flow region carries the flow id in its FlowRun prop;
+            // the flow panel matches flow.start events by that id.
+            if map.get("component").and_then(Value::as_str) == Some("FlowRun") {
+                if let Some(Value::String(flow)) = map.get_mut("flow") {
+                    if flows.contains(flow.as_str()) {
+                        *flow = prefixed(app, flow);
+                    }
+                }
+            }
+            for child in map.values_mut() {
+                namespace_snapshot_value(child, app, plugins, flows);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                namespace_snapshot_value(item, app, plugins, flows);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rewrite one page snapshot for a published app: component-provided capability
+/// addresses become `<app>.<dep>.<cap>`, bundled flow ids become
+/// `<app>.<flow>` (both in `flow.start` actions and `FlowRun` props), and the
+/// editor-time default bindings on `flow.start` are removed because installed
+/// app flows use their fixed bindings.
+pub fn namespace_snapshot(
+    snapshot: &mut Value,
+    app: &str,
+    plugin_ids: &[String],
+    flow_ids: &[String],
+) -> Result<(), String> {
+    if app.trim().is_empty() {
+        return Err("应用命名空间不能为空".to_string());
+    }
+    let plugins: BTreeSet<String> = plugin_ids.iter().cloned().collect();
+    let flows: BTreeSet<String> = flow_ids.iter().cloned().collect();
+    namespace_snapshot_value(snapshot, app, &plugins, &flows);
+    Ok(())
+}
+
+fn namespace_subflows(value: &mut Value, app: &str, flows: &BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("kind").and_then(Value::as_str) == Some("subflow") {
+                if let Some(Value::String(flow)) = map.get_mut("flow") {
+                    if flows.contains(flow.as_str()) {
+                        *flow = prefixed(app, flow);
+                    }
+                }
+            }
+            for child in map.values_mut() {
+                namespace_subflows(child, app, flows);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                namespace_subflows(item, app, flows);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rewrite a flow definition for a published app: fixed binding providers that
+/// name a packed component become the app service id (`<app>`), and subflow
+/// references to other bundled flows gain the same `<app>.` prefix the host
+/// bundler gives their flow ids.
+pub fn namespace_flow(
+    definition: &mut Value,
+    app: &str,
+    plugin_ids: &[String],
+    flow_ids: &[String],
+) -> Result<(), String> {
+    if app.trim().is_empty() {
+        return Err("应用命名空间不能为空".to_string());
+    }
+    let plugins: BTreeSet<String> = plugin_ids.iter().cloned().collect();
+    let flows: BTreeSet<String> = flow_ids.iter().cloned().collect();
+    let object = definition
+        .as_object_mut()
+        .ok_or_else(|| "flow 定义必须是 JSON 对象".to_string())?;
+    if let Some(bindings) = object.get_mut("bindings").and_then(Value::as_object_mut) {
+        for binding in bindings.values_mut() {
+            if let Some(entry) = binding.as_object_mut() {
+                let remap = entry
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .is_some_and(|provider| plugins.contains(provider));
+                if remap {
+                    entry.insert("provider".into(), Value::String(app.to_string()));
+                }
+            }
+        }
+    }
+    namespace_subflows(definition, app, &flows);
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedPackage {
     pub id: String,
@@ -1598,5 +1825,139 @@ mod tests {
         tar.resize(1024, 0);
         assert_eq!(tar_entry(&tar, "hello.txt").unwrap(), b"hello");
         assert!(tar_entry(&tar, "missing").is_none());
+    }
+
+    #[test]
+    fn namespace_rewrites_published_app_actions_and_flow_run() {
+        let plugins = vec!["plug-a".to_string()];
+        let flows = vec!["greet".to_string(), "child".to_string()];
+        let mut snapshot = json!({
+            "dataModel": { "form": { "reason": "x" } },
+            "components": [
+                {
+                    "id": "cap",
+                    "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "capability.invoke",
+                        "args": { "address": "plug-a.echo", "input": { "path": "/form" } }
+                    }}
+                },
+                {
+                    "id": "core",
+                    "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "capability.invoke",
+                        "args": { "address": "openai.chat" }
+                    }}
+                },
+                {
+                    "id": "go",
+                    "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "flow.start",
+                        "args": {
+                            "address": "greet",
+                            "version": "1.0.0",
+                            "bindings": { "plug-a.echo@1": { "provider": "plug-a" } },
+                            "input": { "path": "/form" }
+                        }
+                    }}
+                },
+                {
+                    "id": "multi",
+                    "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "runActions",
+                        "args": { "steps": [
+                            { "capability.invoke": { "address": "plug-a.echo" } },
+                            { "flow.start": { "address": "child", "bindings": { "x@1": { "provider": "plug-a" } } } }
+                        ]}
+                    }}
+                },
+                { "id": "run", "component": "FlowRun", "flow": "greet", "version": "1.0.0" }
+            ]
+        });
+        namespace_snapshot(&mut snapshot, "myapp", &plugins, &flows).expect("namespace");
+        let components = snapshot["components"].as_array().unwrap();
+        assert_eq!(
+            components[0]["action"]["functionCall"]["args"]["address"],
+            "myapp.plug-a.echo"
+        );
+        assert_eq!(
+            components[1]["action"]["functionCall"]["args"]["address"],
+            "openai.chat",
+            "core capabilities are provided by the host and keep their address"
+        );
+        let flow_args = &components[2]["action"]["functionCall"]["args"];
+        assert_eq!(flow_args["address"], "myapp.greet");
+        assert!(flow_args.get("bindings").is_none(), "app flows use fixed bindings");
+        let steps = components[3]["action"]["functionCall"]["args"]["steps"]
+            .as_array()
+            .unwrap();
+        assert_eq!(steps[0]["capability.invoke"]["address"], "myapp.plug-a.echo");
+        assert_eq!(steps[1]["flow.start"]["address"], "myapp.child");
+        assert!(steps[1]["flow.start"].get("bindings").is_none());
+        assert_eq!(components[4]["flow"], "myapp.greet");
+
+        // Running the rewrite a second time must not double-prefix.
+        namespace_snapshot(&mut snapshot, "myapp", &plugins, &flows).expect("idempotent");
+        assert_eq!(
+            snapshot["components"][0]["action"]["functionCall"]["args"]["address"],
+            "myapp.plug-a.echo"
+        );
+        assert_eq!(snapshot["components"][4]["flow"], "myapp.greet");
+    }
+
+    #[test]
+    fn namespace_flow_remaps_packed_providers_and_subflow_references() {
+        let plugins = vec!["plug-a".to_string()];
+        let flows = vec!["greet".to_string(), "child".to_string()];
+        let mut definition = json!({
+            "ir": "flow/2.0",
+            "id": "greet",
+            "version": "1.0.0",
+            "bindings": {
+                "plug-a.echo@1": { "provider": "plug-a" },
+                "openai.chat@1": { "provider": "openai" },
+                "svcd.version@0": { "provider": "svcd" }
+            },
+            "graph": {
+                "nodes": [
+                    { "id": "call", "kind": "task", "uses": "plug-a.echo@1" },
+                    { "id": "sub", "kind": "subflow", "flow": "child" },
+                    { "id": "region", "kind": "region", "body": {
+                        "nodes": [{ "id": "nested", "kind": "subflow", "flow": "greet" }],
+                        "edges": []
+                    }}
+                ],
+                "edges": []
+            }
+        });
+        namespace_flow(&mut definition, "myapp", &plugins, &flows).expect("namespace flow");
+        assert_eq!(
+            definition["bindings"]["plug-a.echo@1"]["provider"],
+            "myapp"
+        );
+        assert_eq!(definition["bindings"]["openai.chat@1"]["provider"], "openai");
+        assert_eq!(definition["bindings"]["svcd.version@0"]["provider"], "svcd");
+        assert_eq!(definition["graph"]["nodes"][1]["flow"], "myapp.child");
+        assert_eq!(
+            definition["graph"]["nodes"][2]["body"]["nodes"][0]["flow"],
+            "myapp.greet"
+        );
+        namespace_flow(&mut definition, "myapp", &plugins, &flows).expect("idempotent");
+        assert_eq!(definition["graph"]["nodes"][1]["flow"], "myapp.child");
+    }
+
+    #[test]
+    fn namespace_arguments_validate_their_shape() {
+        let (app, plugins, flows) =
+            parse_namespace(&json!({"app": "myapp", "plugins": ["plug-a"], "flows": ["greet"]}))
+                .unwrap();
+        assert_eq!(app, "myapp");
+        assert_eq!(plugins, vec!["plug-a".to_string()]);
+        assert_eq!(flows, vec!["greet".to_string()]);
+        assert!(parse_namespace(&json!({})).is_err());
+        assert!(parse_namespace(&json!({"app": "myapp", "plugins": "plug-a"})).is_err());
     }
 }

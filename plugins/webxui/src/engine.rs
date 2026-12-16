@@ -1673,7 +1673,7 @@ mod tests {
 
     #[test]
     fn export_helpers_only_include_referenced_namespaces() {
-        assert_eq!(helper_parts().len(), 25, "25 个 helpers 命名空间都要有分包");
+        assert_eq!(helper_parts().len(), 28, "28 个 helpers 命名空间都要有分包");
         let files = vec![(
             "assets/p-test-anchor.js".to_string(),
             "r(\"wx/helpers/layout\"); r(\"wx/helpers/style\");".to_string(),

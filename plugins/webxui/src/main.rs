@@ -1211,6 +1211,26 @@ impl Webui {
         }
 
         let mut flows: Vec<(String, Value)> = Vec::new();
+        let flow_ids: Vec<String> = planned
+            .get("flows")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row.get("id").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let plugin_ids: Vec<String> = planned
+            .get("dependencies")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row.get("id").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(rows) = planned.get("flows").and_then(Value::as_array) {
             for row in rows {
                 let flow_id = row
@@ -1220,7 +1240,8 @@ impl Webui {
                     .to_string();
                 let definition = self.flow_definition(&flow_id, arguments)?;
                 let bindings = row.get("bindings").cloned().unwrap_or_else(|| json!({}));
-                let fixed = publish::fix_flow_bindings(&definition, &bindings)?;
+                let mut fixed = publish::fix_flow_bindings(&definition, &bindings)?;
+                publish::namespace_flow(&mut fixed, &app_id, &plugin_ids, &flow_ids)?;
                 flows.push((flow_id, fixed));
             }
         }
@@ -1286,7 +1307,12 @@ impl Webui {
             ));
         }
 
-        let export = self.export_site(&json!({ "file": id }))?;
+        let namespace = json!({
+            "app": app_id,
+            "plugins": plugin_ids,
+            "flows": flow_ids,
+        });
+        let export = self.export_site(&json!({ "file": id, "namespace": namespace }))?;
         let export_id = export
             .get("id")
             .and_then(Value::as_str)
@@ -1433,6 +1459,10 @@ impl Webui {
             Some(value) => return Err(format!("不支持的 navigation：{value}")),
         };
         let mut tokens = tokens_json(arguments.get("tokens"))?;
+        let namespace = match arguments.get("namespace") {
+            Some(value) if !value.is_null() => Some(publish::parse_namespace(value)?),
+            _ => None,
+        };
         let mut targets: Vec<(String, String, String, String, Option<String>)> = Vec::new();
         // 资源来源：当前文件读 live assets/；版本导出读版本冻结的 assets/。
         let mut asset_owner: Option<String> = None;
@@ -1493,6 +1523,9 @@ impl Webui {
                     let responsive = page.get("responsive").map(Value::to_string);
                     let mut rewritten = snapshot.clone();
                     rewrite_page_links(&mut rewritten, &link_files);
+                    if let Some((app, plugins, flows)) = &namespace {
+                        publish::namespace_snapshot(&mut rewritten, app, plugins, flows)?;
+                    }
                     targets.push((name, route, title, rewritten.to_string(), responsive));
                 }
             }
@@ -1514,6 +1547,13 @@ impl Webui {
                 .get("title")
                 .and_then(Value::as_str)
                 .unwrap_or(name);
+            let mut snapshot = snapshot;
+            if let Some((app, plugins, flows)) = &namespace {
+                let mut value: Value = serde_json::from_str(&snapshot)
+                    .map_err(|error| format!("export_site snapshot 不是合法 JSON：{error}"))?;
+                publish::namespace_snapshot(&mut value, app, plugins, flows)?;
+                snapshot = value.to_string();
+            }
             targets.push((
                 name.to_string(),
                 route.to_string(),
@@ -1994,6 +2034,25 @@ fn peer_json(value: Value) -> Result<Value, String> {
     match value {
         Value::String(text) => Ok(parse_text(&text)),
         Value::Object(map) => {
+            // A slot/tool capability reports failure inside the MCP envelope
+            // (`content` + `isError: true`) rather than as a JSON-RPC error.
+            // Check the flag before reading `content`, or the error text would
+            // be parsed as a successful result.
+            if map.get("isError").and_then(Value::as_bool) == Some(true) {
+                let detail = map
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .map(|content| {
+                        content
+                            .iter()
+                            .filter_map(|item| item.get("text").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| "系统组件返回错误".to_string());
+                return Err(detail);
+            }
             if let Some(structured) = map.get("structuredContent").cloned() {
                 if !structured.is_null() {
                     return Ok(structured);
@@ -2008,9 +2067,6 @@ fn peer_json(value: Value) -> Result<Value, String> {
                 if !text.is_empty() {
                     return Ok(parse_text(&text));
                 }
-            }
-            if map.get("isError").and_then(Value::as_bool) == Some(true) {
-                return Err("系统组件返回错误".to_string());
             }
             Ok(Value::Object(map))
         }
@@ -3452,5 +3508,11 @@ mod tests {
         let string = peer_json(json!("{\"job\":{\"phase\":\"ready\"}}")).unwrap();
         assert_eq!(string["job"]["phase"], "ready");
         assert!(peer_json(json!({"isError": true})).is_err());
+        let failed = peer_json(json!({
+            "content": [{"type": "text", "text": "签名密钥不可用"}],
+            "isError": true
+        }))
+        .expect_err("an MCP error envelope must not parse its text as a result");
+        assert!(failed.contains("签名密钥不可用"), "{failed}");
     }
 }
