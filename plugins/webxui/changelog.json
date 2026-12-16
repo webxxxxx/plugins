@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T01:45:00Z",
+  "generated_at": "2026-12-17T01:55:00Z",
   "releases": [
+    {
+      "version": "0.2.5",
+      "released": "2026-12-17T01:55:00Z",
+      "notes": "FlowResult 的 runId 绑定到尚未写入的 data 字段（例如自动预留的 /flow/address/<id>/runId: null）时按空 runId 处理，不再抛 TypeError；能力名带点的结果路径 /capability/address/<能力名> 可正常绑定。"
+    },
     {
       "version": "0.2.4",
       "released": "2026-12-17T01:45:00Z",

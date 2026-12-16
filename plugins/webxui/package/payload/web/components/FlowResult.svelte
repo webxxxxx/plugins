@@ -31,7 +31,7 @@
     ...rest
   }: {
     /** 要展示的 run id；通常来自 flow.start 结果 `{ path: "/flow/address/<flow>/runId" }`。 */
-    readonly runId?: string;
+    readonly runId?: string | null;
     readonly style?: unknown;
     readonly a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
@@ -40,7 +40,7 @@
   let selectedNode = $state<RunNodeProgress | null>(null);
 
   $effect(() => {
-    run.setRunId(runId);
+    run.setRunId(typeof runId === "string" ? runId : "");
   });
 
   $effect(() => {
