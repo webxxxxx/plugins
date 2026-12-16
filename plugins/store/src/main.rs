@@ -12,6 +12,7 @@ mod net;
 mod publish;
 mod release;
 mod settings;
+mod sync;
 
 use std::fs;
 use std::io::{Read, Write};
@@ -323,6 +324,7 @@ impl Plugin for Store {
         "download_cancel",
         "publish_plan",
         "publish",
+        "sync",
     ];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
@@ -344,6 +346,28 @@ impl Plugin for Store {
                 Ok(value) => ToolOutcome::text(value.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
+            "sync" => {
+                let host_data = self.host_data_dir();
+                let outcome = sync::sync_packages(
+                    &self.settings,
+                    &host_data,
+                    &self.temp_dir,
+                    arguments,
+                    &|| self.cancel.is_cancelled(),
+                );
+                if outcome.is_ok() && self.settings.mode == settings::Mode::Local {
+                    let _ = refresh_once(
+                        &self.state,
+                        &self.data_dir,
+                        &host_data,
+                        &self.settings,
+                    );
+                }
+                match outcome {
+                    Ok(value) => ToolOutcome::text(value.to_string()),
+                    Err(error) => ToolOutcome::error(error),
+                }
+            }
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -395,7 +419,23 @@ impl Store {
     }
 
     fn search_entries(&self, arguments: &Value, kind: catalog::Kind) -> ToolOutcome {
-        if self.settings.mode == settings::Mode::Local {
+        let remote = match arguments.get("remote") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return ToolOutcome::error("remote 必须是布尔"),
+        };
+        // 同步模式显式读取远程目录；不改变本地模式的状态或缓存。
+        let remote_fetched = if remote {
+            match fetch_from(&[], &catalog_sources(&self.settings)) {
+                Ok(fetched) => Some(fetched),
+                Err(error) => {
+                    return ToolOutcome::error(format!("读取远程目录失败：{error}"));
+                }
+            }
+        } else {
+            None
+        };
+        if !remote && self.settings.mode == settings::Mode::Local {
             if let Err(error) = refresh_once(
                 &self.state,
                 &self.data_dir,
@@ -458,7 +498,7 @@ impl Store {
             Ok(cache) => cache,
             Err(error) => return ToolOutcome::error(error),
         };
-        let sync_note = if cache || self.settings.mode == settings::Mode::Local {
+        let sync_note = if remote || cache || self.settings.mode == settings::Mode::Local {
             None
         } else {
             self.sync_before_search(SEARCH_SYNC_WAIT)
@@ -468,8 +508,16 @@ impl Store {
             Ok(state) => state,
             Err(_) => return ToolOutcome::error("状态锁不可用"),
         };
+        let entries = match &remote_fetched {
+            Some(fetched) => fetched.entries.as_slice(),
+            None => state.entries.as_slice(),
+        };
+        let source_url = match &remote_fetched {
+            Some(fetched) => Some(fetched.url.as_str()),
+            None => state.source_url.as_deref(),
+        };
         let page = catalog::select(
-            &state.entries,
+            entries,
             kind,
             target,
             device,
@@ -478,7 +526,7 @@ impl Store {
             category,
             page,
         );
-        let categories: Vec<Value> = catalog::categories(&state.entries)
+        let categories: Vec<Value> = catalog::categories(entries)
             .into_iter()
             .map(|(name, count)| json!({"name": name, "count": count}))
             .collect();
@@ -502,7 +550,7 @@ impl Store {
                             entry_json(
                                 entry,
                                 &self.download_dir,
-                                state.source_url.as_deref(),
+                                source_url,
                                 &self.settings,
                             )
                         })
@@ -510,17 +558,23 @@ impl Store {
                 })
             })
             .collect();
-        let stale = state
-            .fetched_at
-            .map(|fetched| now_secs().saturating_sub(fetched) > REFRESH_AFTER.as_secs())
-            .unwrap_or(true);
+        let fetched_at = match &remote_fetched {
+            Some(_) => Some(now_secs()),
+            None => state.fetched_at,
+        };
+        let stale = if remote {
+            false
+        } else {
+            fetched_at
+                .map(|fetched| now_secs().saturating_sub(fetched) > REFRESH_AFTER.as_secs())
+                .unwrap_or(true)
+        };
         let body = json!({
             "kind": kind.as_str(),
             "items": items,
             "total": page.total,
             "page": page.page,
             "pages": page.pages,
-            "kind": kind.as_str(),
             "page_size": PAGE_SIZE,
             "target": target,
             "self": self.own_id,
@@ -528,9 +582,9 @@ impl Store {
             "scope": scope,
             "category": category,
             "categories": categories,
-            "source": state.source.clone(),
-            "source_url": state.source_url.clone(),
-            "fetched_at": state.fetched_at,
+            "source": if remote { "remote" } else { state.source.as_str() },
+            "source_url": source_url,
+            "fetched_at": fetched_at,
             "stale": stale,
             "refreshing": state.refreshing,
             "error": sync_note.or_else(|| state.last_error.clone()),

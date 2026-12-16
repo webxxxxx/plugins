@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "store",
   "name": "插件商店后端",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "desc": "宿主托管的商店后端：联网或本地目录模式检索插件/core、详情、更新日志、下载，以及本地/GitHub/Gitee 发布与私有签名",
   "category": "tools",
   "author": {
@@ -31,7 +31,7 @@
   "capabilities": [
     {
       "name": "search",
-      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存；本地模式不支持）；kind=core 是宿主托管的 core 包目录；online 模式 cache=false 先同步远程目录，local 模式只读 catalog_path",
+      "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存；本地模式不支持）；kind=core 是宿主托管的 core 包目录；online 模式 cache=false 先同步远程目录，local 模式只读 catalog_path；remote=true 时显式读取远程目录（供同步页多选）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -89,6 +89,11 @@
             "type": "boolean",
             "default": true,
             "description": "false 时先同步远程目录再回答（kind=plugin/core）；默认 true 直接读缓存"
+          },
+          "remote": {
+            "type": "boolean",
+            "default": false,
+            "description": "true 时读取远程目录而不是本地目录（同步模式用）"
           }
         },
         "required": [
@@ -354,6 +359,46 @@
           "appId",
           "version",
           "projectDir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "sync",
+      "desc": "把远程目录选中的插件包同步到本地 catalog 目录：下载 packages/<id>-<version>-<platform>.spk、更新 index.json，并尽力补齐 details/ 与 changelog/；只接受包身份，不接收远程 URL",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "version",
+                "platform"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "items"
         ],
         "additionalProperties": false
       }

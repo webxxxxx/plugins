@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "store",
-  "generated_at": "2026-12-13T12:42:02Z",
+  "generated_at": "2026-12-17T02:40:00Z",
   "releases": [
+    {
+      "version": "0.3.2",
+      "released": "2026-12-17T02:40:00Z",
+      "notes": "本地 catalog 新增 sync 能力，配合商店页把远程目录选中的插件包同步到本地目录（packages/、index.json、details/、changelog/）；search 支持 remote=true 显式读取远程目录供同步多选。"
+    },
     {
       "version": "0.2.3",
       "released": "2026-12-07T14:00:57Z",

@@ -6,7 +6,7 @@
 
 | 能力 | 作用 |
 |---|---|
-| `search` | `kind=plugin` 分页/搜索插件目录（可按 category 筛选）；`kind=release` + `name=svcd` 取发布清单（仅联网模式）；`kind=core` 取宿主托管的 core 包目录 |
+| `search` | `kind=plugin` 分页/搜索插件目录（可按 category 筛选）；`kind=release` + `name=svcd` 取发布清单（仅联网模式）；`kind=core` 取宿主托管的 core 包目录；`remote=true` 显式读远程目录（同步页多选用） |
 | `detail` | 抓取插件 `detailUrl` 的 Markdown 并缓存；本地模式读本地详情文件 |
 | `changelog` | 按插件 id / `kind=core` 读更新日志；联网模式在 GitHub/Gitee/Qiniu 间回落，本地模式读本地文件 |
 | `refresh` | 立即刷新目录：联网模式拉远程并写缓存，本地模式重新读取本地 catalog |
@@ -14,6 +14,7 @@
 | `download_status` / `download_cancel` | 查询/取消插件包下载 job |
 | `publish_plan` | 解析发布目标（本地 / GitHub / Gitee、官方/非官方、仓库/分支）与已有/下一版本；默认 patch+1，支持手动更高版本，拒绝显式降级 |
 | `publish` | 本地私有发布：调用宿主 `plugin bundle --key` 签名 stage、写本地包与 catalog、详情、changelog；远程发布：官方直接提交工程源码，非官方 fork + PR；不覆盖同版本 |
+| `sync` | 把远程目录选中的插件包（按包身份）同步到本地 catalog 目录：下载 `packages/<id>-<version>-<platform>.spk`、更新 `index.json`，并尽力补齐 `details/` 与 `changelog/`；只接受包身份，不接受远程 URL |
 
 ## 目录模式（online / local）
 

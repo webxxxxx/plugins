@@ -26,6 +26,9 @@ const CAPABILITIES: &[&str] = &[
     "download",
     "download_status",
     "download_cancel",
+    "publish_plan",
+    "publish",
+    "sync",
 ];
 
 struct StoreUi {

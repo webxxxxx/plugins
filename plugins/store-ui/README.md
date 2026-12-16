@@ -1,6 +1,8 @@
 # store-ui — 插件商店界面
 
-`kind=plugin` 的界面包：原有的商店页面（`payload/web/`）加一个很薄的宿主侧代理。页面仍然调用自己的 `/rpc`（`search` / `detail` / `changelog` / `refresh` / `download` / `download_status` / `download_cancel`），代理用 `svcd.call` 把这些能力原样转给宿主托管的 [`store`](../store) core 包。
+`kind=plugin` 的界面包：原有的商店页面（`payload/web/`）加一个很薄的宿主侧代理。页面仍然调用自己的 `/rpc`（`search` / `detail` / `changelog` / `refresh` / `download` / `download_status` / `download_cancel` / `sync` 等），代理用 `svcd.call` 把这些能力原样转给宿主托管的 [`store`](../store) core 包。
+
+工具栏刷新按钮后的「更多」菜单带「同步」入口：进入同步模式后列表切到远程目录并显示多选框，列表右上「开始同步」把选中的包下载并写入本地 catalog 目录（`packages/`、`index.json`、`details/`、`changelog/`）。
 
 ## 为什么是代理
 

@@ -138,6 +138,19 @@
   .refresh-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 10px; color: var(--muted); }
   .refresh-icon:hover:not(:disabled) { color: var(--accent); }
   .refresh-icon svg { display: block; width: 17px; height: 17px; }
+  .more-wrap { position: relative; flex: 0 0 auto; }
+  .menu {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 45;
+    display: flex; flex-direction: column; gap: 2px; min-width: 136px; padding: 6px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+    box-shadow: var(--shadow);
+  }
+  .menu button { width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; text-align: left; white-space: nowrap; }
+  .menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); }
+  .list-top { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .list-top .sync-info { color: var(--muted); font-size: 12px; }
+  .sync-check { flex: 0 0 auto; width: 16px; height: 16px; margin: 0 2px 0 0; accent-color: var(--accent); cursor: pointer; }
+  tbody tr.sync-selected { background: color-mix(in srgb, var(--accent) 6%, transparent); }
   /* 分类是服务端筛选：词表固定、图标内联，横向平铺一行；窄屏可横向滚动。
      选中态用实心主色，和搜索/安装状态两个控件拉开层级。 */
   .category-bar {
@@ -537,11 +550,23 @@
     <button id="refresh" class="refresh-icon" type="button" title="刷新列表" aria-label="刷新列表">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
     </button>
+    <div class="more-wrap">
+      <button id="more" class="refresh-icon" type="button" title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+      </button>
+      <div id="moremenu" class="menu hidden" role="menu" aria-labelledby="more">
+        <button id="sync-toggle" type="button" role="menuitem">同步</button>
+      </div>
+    </div>
   </div>
 
   <nav id="category-bar" class="category-bar" role="tablist" aria-label="按分类筛选" hidden></nav>
 
   <section class="panel" aria-label="插件列表">
+    <div id="list-top" class="list-top hidden">
+      <span id="sync-info" class="sync-info"></span>
+      <button id="sync-start" class="primary small" type="button" hidden>开始同步</button>
+    </div>
     <div class="table-wrap">
       <table>
         <thead>
@@ -652,6 +677,12 @@
   const filterBar = $('installed-filter');
   const categoryBar = $('category-bar');
   const refreshButton = $('refresh');
+  const moreButton = $('more');
+  const moreMenu = $('moremenu');
+  const syncToggle = $('sync-toggle');
+  const listTop = $('list-top');
+  const syncInfo = $('sync-info');
+  const syncStart = $('sync-start');
   const prevButton = $('prev');
   const nextButton = $('next');
   const pageInfo = $('pageinfo');
@@ -714,7 +745,7 @@
     return true;
   }
 
-  const SOURCE = { network: '在线', cache: '本地缓存', snapshot: '内置快照' };
+  const SOURCE = { network: '在线', cache: '本地缓存', snapshot: '内置快照', local: '本地目录', remote: '远程目录' };
   // Filled from GET /api/v1/compat, the same facts the management page and
   // installer use. The backend falls back to its compile-time target if the
   // request is unavailable.
@@ -728,7 +759,9 @@
     error: '失败',
   };
 
-  const state = { page: 1, query: '', filter: 'all', category: '', data: null, job: null, installed: new Map(), loading: false, pending: false, selfId: null };
+  const state = { page: 1, query: '', filter: 'all', category: '', data: null, job: null, installed: new Map(), loading: false, pending: false, selfId: null, syncMode: false, syncing: false };
+  // 同步模式下按行记录选择；翻页/筛选后仍保留，开始同步时一次提交包身份。
+  const syncSelected = new Map();
   // The variant (device id, '' for the portable build) the operator picked for
   // a row, per plugin. The installed variant wins over this once the host
   // reports one; this only remembers a deliberate switch.
@@ -835,7 +868,8 @@
   }
 
   async function call(name, args, timeoutMs) {
-    const raw = await ui.invoke(name, args || {}, { timeoutMs: timeoutMs || 30000 });
+    const fallback = state.syncMode && name === 'search' ? 60000 : 30000;
+    const raw = await ui.invoke(name, args || {}, { timeoutMs: timeoutMs || fallback });
     if (!raw) return {};
     try {
       return JSON.parse(raw);
@@ -888,6 +922,7 @@
       platform: HOST.platform || undefined,
       device: HOST.device || undefined,
       category: state.category || undefined,
+      ...(state.syncMode ? { remote: true } : {}),
     };
   }
 
@@ -963,11 +998,13 @@
    * filtered rows here. The catalog is a local list, not a network request.
    */
   async function fullCatalog() {
-    const first = await call('search', listArgs(1));
+    const first = await call('search', listArgs(1), state.syncMode ? 60000 : 30000);
     const pages = Number(first.pages) || 1;
     if (pages <= 1) return first;
     const rest = await Promise.all(
-      Array.from({ length: pages - 1 }, (_, index) => call('search', listArgs(index + 2))),
+      Array.from({ length: pages - 1 }, (_, index) =>
+        call('search', listArgs(index + 2), state.syncMode ? 60000 : 30000),
+      ),
     );
     return Object.assign({}, first, {
       items: [first, ...rest].flatMap((page) => page.items || []),
@@ -1045,6 +1082,47 @@
         load({ quiet: true });
       }
     }
+  }
+
+  function syncRowKey(row) {
+    return [row.name, row.version, row.platform].join('\u0000');
+  }
+
+  function syncRowItems(row) {
+    return variantsOf(row).map((entry) => ({
+      name: row.name,
+      version: row.version,
+      platform: row.platform,
+      device: entry.device || '',
+    }));
+  }
+
+  function toggleSyncRow(row, checked) {
+    const key = syncRowKey(row);
+    if (checked) syncSelected.set(key, { items: syncRowItems(row) });
+    else syncSelected.delete(key);
+    render();
+  }
+
+  function updateSyncControls() {
+    const active = Boolean(state.syncMode);
+    listTop.classList.toggle('hidden', !active);
+    syncToggle.textContent = active ? '退出同步' : '同步';
+    syncStart.hidden = !active;
+    if (!active) return;
+    const count = syncSelected.size;
+    syncStart.disabled = state.syncing || count === 0;
+    syncStart.textContent = state.syncing ? '同步中…' : '开始同步';
+    syncInfo.textContent = state.syncing
+      ? '正在下载并写入本地目录…'
+      : count > 0
+        ? '已选 ' + count + ' 个包'
+        : '勾选要同步到本地的远程包';
+  }
+
+  function closeMoreMenu() {
+    moreMenu.classList.add('hidden');
+    moreButton.setAttribute('aria-expanded', 'false');
   }
 
   /**
@@ -1151,6 +1229,7 @@
     nextButton.disabled = data.pages === 0 || data.page >= data.pages;
     // The detail header mirrors the row's action state (self-confirm, job).
     syncDetailAction();
+    updateSyncControls();
   }
 
   // One row is one install slot: a plugin at one version on one platform, plus
@@ -1594,6 +1673,8 @@
     const installedDevice = isInstalled ? installedDevices.get(row.name) || '' : null;
     const remembered = variantChoice.has(row.name) ? variantChoice.get(row.name) : null;
     const entry = pickVariant(row, [installedDevice, remembered, HOST.device, '']);
+    const rowSelected = state.syncMode && syncSelected.has(syncRowKey(row));
+    tr.classList.toggle('sync-selected', rowSelected);
 
     const nameCell = document.createElement('td');
     const head = document.createElement('div');
@@ -1613,10 +1694,23 @@
     summary.classList.toggle('hidden', !entry.summary);
     textWrap.append(titleLine, summary);
     head.appendChild(textWrap);
+    if (state.syncMode) {
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.className = 'sync-check';
+      check.checked = rowSelected;
+      check.setAttribute('aria-label', '选择 ' + (entry.display_name || row.name));
+      check.onclick = (event) => event.stopPropagation();
+      check.onchange = () => toggleSyncRow(row, check.checked);
+      head.prepend(check);
+    }
     nameCell.appendChild(head);
     nameCell.style.cursor = 'pointer';
-    nameCell.title = '查看插件详情';
+    nameCell.title = state.syncMode ? '勾选或取消这个包' : '查看插件详情';
     nameCell.onclick = () => openDetail(row, entry);
+    if (state.syncMode) {
+      nameCell.onclick = () => toggleSyncRow(row, !syncSelected.has(syncRowKey(row)));
+    }
     const isSelf = Boolean(state.selfId) && row.name === state.selfId;
     if (isSelf) {
       const badge = document.createElement('span');
@@ -1689,36 +1783,38 @@
 
     const actionCell = document.createElement('td');
     actionCell.className = 'cell-action';
-    const detailButton = document.createElement('button');
-    detailButton.className = 'small detail-action';
-    detailButton.textContent = '详情';
-    detailButton.title = '查看作者、发布者和详细说明';
-    detailButton.onclick = () => openDetail(row, entry);
-    actionCell.appendChild(detailButton);
-    const button = document.createElement('button');
-    const confirming = isSelf && Boolean(selfConfirm) && selfConfirm.version === entry.version &&
-      Date.now() < selfConfirm.until;
-    button.className = 'action-button ' + (confirming ? 'confirm small' : upToDate ? 'small' : 'primary small');
-    const active = state.job && !state.job.done && state.job.name === entry.name &&
-      state.job.version === entry.version && state.job.platform === entry.platform &&
-      (state.job.device || '') === (entry.device || '');
-    button.textContent = confirming ? '确认升级' : active ? '处理中…' : upToDate ? '已安装' : canUpgrade ? '升级' : (entry.cached ? '安装' : '下载安装');
-    button.disabled = upToDate || Boolean(state.job && !state.job.done);
-    const variantLabel = entry.device ? entry.device + ' 专用包' : '通用包';
-    if (upToDate) {
-      button.title = installedVersion && installedVersion !== entry.version
-        ? '已安装版本 ' + installedVersion + '，不低于目录版本'
-        : '已安装该版本';
-    } else if (canUpgrade) {
-      button.title = (isSelf ? '升级会重启插件商店，页面随后自动刷新：' : '') +
-        '从 ' + installedVersion + ' 升级到 ' + entry.version + '（' + variantLabel + '）';
-    } else if (isSelf) {
-      button.title = '安装插件商店会重启它，页面随后自动刷新';
-    } else {
-      button.title = '安装 ' + entry.version + '（' + variantLabel + '）';
+    if (!state.syncMode) {
+      const detailButton = document.createElement('button');
+      detailButton.className = 'small detail-action';
+      detailButton.textContent = '详情';
+      detailButton.title = '查看作者、发布者和详细说明';
+      detailButton.onclick = () => openDetail(row, entry);
+      actionCell.appendChild(detailButton);
+      const button = document.createElement('button');
+      const confirming = isSelf && Boolean(selfConfirm) && selfConfirm.version === entry.version &&
+        Date.now() < selfConfirm.until;
+      button.className = 'action-button ' + (confirming ? 'confirm small' : upToDate ? 'small' : 'primary small');
+      const active = state.job && !state.job.done && state.job.name === entry.name &&
+        state.job.version === entry.version && state.job.platform === entry.platform &&
+        (state.job.device || '') === (entry.device || '');
+      button.textContent = confirming ? '确认升级' : active ? '处理中…' : upToDate ? '已安装' : canUpgrade ? '升级' : (entry.cached ? '安装' : '下载安装');
+      button.disabled = upToDate || Boolean(state.job && !state.job.done);
+      const variantLabel = entry.device ? entry.device + ' 专用包' : '通用包';
+      if (upToDate) {
+        button.title = installedVersion && installedVersion !== entry.version
+          ? '已安装版本 ' + installedVersion + '，不低于目录版本'
+          : '已安装该版本';
+      } else if (canUpgrade) {
+        button.title = (isSelf ? '升级会重启插件商店，页面随后自动刷新：' : '') +
+          '从 ' + installedVersion + ' 升级到 ' + entry.version + '（' + variantLabel + '）';
+      } else if (isSelf) {
+        button.title = '安装插件商店会重启它，页面随后自动刷新';
+      } else {
+        button.title = '安装 ' + entry.version + '（' + variantLabel + '）';
+      }
+      button.onclick = () => startInstall(entry);
+      actionCell.appendChild(button);
     }
-    button.onclick = () => startInstall(entry);
-    actionCell.appendChild(button);
 
     tr.append(nameCell, versionCell, platformCell, sizeCell, actionCell);
     return tr;
@@ -2266,7 +2362,13 @@
       // answers, so this call ends with the newest listing and its entry count
       // (or with the reason the fetch could not run) — one call, one answer
       // (#59).
-      const fresh = await call('search', { kind: 'plugin', page: 1, scope: 'device', cache: false }, 30000);
+      const fresh = await call('search', {
+        kind: 'plugin',
+        page: 1,
+        scope: 'device',
+        cache: false,
+        ...(state.syncMode ? { remote: true } : {}),
+      }, state.syncMode ? 60000 : 30000);
       await load({ quiet: true, refreshInstalled: true });
       if (fresh.error) {
         showNotice('刷新失败：' + fresh.error + '（仍在使用本地缓存）', 'bad');
@@ -2369,6 +2471,62 @@
   // 两个折叠开关的点击绑定放在最底下：tests/notice.mjs 和 tests/variants.mjs 会把
   // 页面中间某一段源码整段抠出来跑，段里不能有立刻执行的 DOM 引用；脚本执行到这儿
   // 时 DOM 引用都已就绪，用户还没可能点。
+  moreButton.onclick = (event) => {
+    event.stopPropagation();
+    const opening = moreMenu.classList.contains('hidden');
+    moreMenu.classList.toggle('hidden', !opening);
+    moreButton.setAttribute('aria-expanded', String(opening));
+  };
+  document.addEventListener('click', (event) => {
+    if (moreMenu.classList.contains('hidden')) return;
+    if (event.target instanceof Element && event.target.closest('.more-wrap')) return;
+    closeMoreMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !moreMenu.classList.contains('hidden')) closeMoreMenu();
+  });
+
+  syncToggle.onclick = async () => {
+    closeMoreMenu();
+    state.syncMode = !state.syncMode;
+    state.syncing = false;
+    syncSelected.clear();
+    state.page = 1;
+    clearNotice();
+    if (state.syncMode) showNotice('已进入同步模式：选择要同步到本地的远程包', 'warn');
+    updateSyncControls();
+    await load({ quiet: false, refreshInstalled: true });
+  };
+
+  syncStart.onclick = async () => {
+    if (state.syncing || syncSelected.size === 0) return;
+    const items = [...syncSelected.values()].flatMap((entry) => entry.items);
+    state.syncing = true;
+    clearNotice();
+    showNotice('正在同步选中的包到本地目录…', 'warn');
+    updateSyncControls();
+    try {
+      const result = await call('sync', { items }, 30 * 60 * 1000);
+      const count = Array.isArray(result.synced) ? result.synced.length : items.length;
+      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+      state.syncing = false;
+      state.syncMode = false;
+      syncSelected.clear();
+      state.page = 1;
+      updateSyncControls();
+      await load({ quiet: true, refreshInstalled: true });
+      if (warnings.length > 0) {
+        showNotice('已同步 ' + count + ' 个包到本地目录（' + warnings.length + ' 条元数据警告）', 'warn');
+      } else {
+        showNotice('已同步 ' + count + ' 个包到本地目录', 'ok');
+      }
+    } catch (error) {
+      state.syncing = false;
+      updateSyncControls();
+      showNotice('同步失败：' + (error.message || error), 'bad');
+    }
+  };
+
   detailMoreToggle.addEventListener('click', () => {
     if (detailMore.hidden) return;
     setDetailMoreOpen(detailMore.dataset.open !== 'true');
