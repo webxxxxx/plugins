@@ -196,7 +196,7 @@ pub fn list(paths: &Paths, id: &str) -> Result<Value, String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let refs = references(&pages, id);
+    let refs = references_for_file(&pages, file.get("app"), id);
     let dir = assets_dir(paths, id);
     let mut assets = Vec::new();
     if let Ok(entries) = fs::read_dir(&dir) {
@@ -332,7 +332,7 @@ pub fn delete(paths: &Paths, id: &str, stored: &str) -> Result<Value, String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let refs = references(&pages, id);
+    let refs = references_for_file(&pages, file.get("app"), id);
     let count = refs.get(stored).copied().unwrap_or(0);
     if count > 0 {
         return Err(format!("资源仍被 {count} 处引用，先在页面里移除"));
@@ -421,6 +421,31 @@ pub fn restore(resources: &Path, paths: &Paths, id: &str) -> Result<usize, Strin
 }
 
 /// Assets referenced by pages, with per-stored occurrence counts.
+fn app_icon_stored(app: Option<&Value>) -> Option<String> {
+    let raw = app?.get("icon")?.as_str()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let stored = raw.rsplit("/assets/").next().unwrap_or(raw).trim_matches('/');
+    if stored.is_empty() || safe_name(stored).is_none() {
+        return None;
+    }
+    Some(stored.to_string())
+}
+
+/// 页面引用 + 应用图标引用（app.icon），避免把正在用的图标当未使用资源删掉。
+fn references_for_file(
+    pages: &[Value],
+    app: Option<&Value>,
+    id: &str,
+) -> BTreeMap<String, usize> {
+    let mut refs = references(pages, id);
+    if let Some(stored) = app_icon_stored(app) {
+        *refs.entry(stored).or_insert(0) += 1;
+    }
+    refs
+}
+
 pub fn references(pages: &[Value], id: &str) -> BTreeMap<String, usize> {
     let prefix = format!("/f/{id}/assets/");
     let mut found = HashMap::new();
@@ -609,6 +634,32 @@ mod tests {
 
         let listed = list(&paths, "demo").expect("list");
         assert_eq!(listed["assets"][0]["referenced"], 1);
+        let error = delete(&paths, "demo", &stored).expect_err("must refuse");
+        assert!(error.contains("仍被 1 处引用"), "{error}");
+    }
+
+    #[test]
+    fn app_icon_counts_as_referenced_and_cannot_be_deleted() {
+        let paths = paths();
+        std::fs::create_dir_all(&paths.data).expect("data");
+        let source = paths.data.join("source.png");
+        std::fs::write(&source, b"png-bytes").expect("source");
+        files::save(&paths, "demo", None, &[page("")], None, None).expect("save");
+        let uploaded = upload(
+            &paths,
+            "demo",
+            &blob(&source, 9),
+            Some("Icon.PNG"),
+            Some("image/png"),
+        )
+        .expect("upload");
+        let stored = uploaded["stored"].as_str().unwrap().to_string();
+        files::save_app(&paths, "demo", &json!({ "id": "demoapp", "icon": stored }))
+            .expect("app icon");
+        let listed = list(&paths, "demo").expect("list");
+        let row = listed["assets"].as_array().unwrap().iter().find(|row| row["stored"] == stored).expect("asset");
+        assert_eq!(row["referenced"], 1);
+        assert_eq!(row["unused"], false);
         let error = delete(&paths, "demo", &stored).expect_err("must refuse");
         assert!(error.contains("仍被 1 处引用"), "{error}");
     }

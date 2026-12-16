@@ -1341,9 +1341,14 @@ impl Webui {
                 return Err(format!("图标资源名不合法：{icon_name}"));
             }
             let path = crate::assets::assets_dir(&self.paths, &id).join(stored);
-            let bytes = std::fs::read(&path)
-                .map_err(|error| format!("读取图标 {}: {error}", path.display()))?;
-            Some((stored.to_string(), bytes))
+            match std::fs::read(&path) {
+                Ok(bytes) => Some((stored.to_string(), bytes)),
+                // 旧资产被清理后 app.icon 可能还指向已删除文件；发布时按无图标处理。
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(format!("读取图标 {}: {error}", path.display()));
+                }
+            }
         };
 
         let entries = publish::render_project(
