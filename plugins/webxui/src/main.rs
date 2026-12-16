@@ -1260,34 +1260,34 @@ impl Webui {
                 let platform = row.get("platform").and_then(Value::as_str).unwrap_or("");
                 let mut resolved: Option<publish::ResolvedPackage> = None;
                 let mut failure: Option<String> = None;
-                if let Some(entry) = provided.iter().find(|entry| {
-                    entry.get("id").and_then(Value::as_str) == Some(dep_id)
-                        && entry.get("version").and_then(Value::as_str) == Some(dep_version)
-                        && entry.get("platform").and_then(Value::as_str) == Some(platform)
-                }) {
-                    let field = entry
-                        .get("field")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| "packages[].field 缺失".to_string())?;
-                    match svcd_plugin::blob::blob_argument(arguments, field) {
-                        Ok(Some(blob)) => match std::fs::read(&blob.path) {
-                            Ok(bytes) => match inspect_package(&bytes, dep_id, dep_version, platform) {
-                                Ok(package) => resolved = Some(package),
-                                Err(error) => {
-                                    failure = Some(format!("传入的包不匹配：{error}"));
-                                }
-                            },
-                            Err(error) => failure = Some(format!("读取传入的包失败：{error}")),
-                        },
-                        Ok(None) => {
-                            failure = Some(format!("缺少传入的包 blob \"{field}\""));
-                        }
-                        Err(error) => failure = Some(error),
-                    }
-                }
-                if resolved.is_none() && failure.is_none() {
+                let local = provided_package(
+                    arguments,
+                    &provided,
+                    dep_id,
+                    dep_version,
+                    platform,
+                );
+                if mode == "thin" {
+                    // 精简包安装时会从商店下载组件并按 sha256 校验；锁必须取商店
+                    // 实际提供的归档，不能拿本机重新构建的包（同 version 也可能
+                    // 哈希不同）。商店不可用或组件未上架时再退回本机包。
                     match self.resolve_package(dep_id, dep_version, platform) {
                         Ok(package) => resolved = Some(package),
+                        Err(store_error) => match local {
+                            Ok(Some(package)) => resolved = Some(package),
+                            Ok(None) => failure = Some(store_error),
+                            Err(error) => {
+                                failure = Some(format!("{store_error}；{error}"));
+                            }
+                        },
+                    }
+                } else {
+                    match local {
+                        Ok(Some(package)) => resolved = Some(package),
+                        Ok(None) => match self.resolve_package(dep_id, dep_version, platform) {
+                            Ok(package) => resolved = Some(package),
+                            Err(error) => failure = Some(error),
+                        },
                         Err(error) => failure = Some(error),
                     }
                 }
@@ -2177,6 +2177,33 @@ fn run_plugin_tools_build(project: &Path) -> Result<Value, String> {
 }
 
 /// 校验一个下载/导出的 .spk 正是依赖闭包要求的身份。
+fn provided_package(
+    arguments: &Value,
+    provided: &[Value],
+    id: &str,
+    version: &str,
+    platform: &str,
+) -> Result<Option<publish::ResolvedPackage>, String> {
+    let Some(entry) = provided.iter().find(|entry| {
+        entry.get("id").and_then(Value::as_str) == Some(id)
+            && entry.get("version").and_then(Value::as_str) == Some(version)
+            && entry.get("platform").and_then(Value::as_str) == Some(platform)
+    }) else {
+        return Ok(None);
+    };
+    let field = entry
+        .get("field")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "packages[].field 缺失".to_string())?;
+    let blob = svcd_plugin::blob::blob_argument(arguments, field)?
+        .ok_or_else(|| format!("缺少传入的包 blob \"{field}\""))?;
+    let bytes = std::fs::read(&blob.path)
+        .map_err(|error| format!("读取传入的包失败：{error}"))?;
+    inspect_package(&bytes, id, version, platform)
+        .map(Some)
+        .map_err(|error| format!("传入的包不匹配：{error}"))
+}
+
 fn inspect_package(
     bytes: &[u8],
     id: &str,

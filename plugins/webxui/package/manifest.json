@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.2.11",
+  "version": "0.2.13",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -835,9 +835,14 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "minLength": 1 }
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": false
       }
     },
@@ -847,10 +852,19 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "app": { "type": "object", "description": "{id,name,version,desc,icon,platforms}" }
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "app": {
+            "type": "object",
+            "description": "{id,name,version,desc,icon,platforms}"
+          }
         },
-        "required": ["id", "app"],
+        "required": [
+          "id",
+          "app"
+        ],
         "additionalProperties": false
       }
     },
@@ -860,15 +874,25 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "app": { "type": "object" },
-          "descriptors": { "type": "object", "description": "可选覆盖：直接用传入的拖入描述符" },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "app": {
+            "type": "object"
+          },
+          "descriptors": {
+            "type": "object",
+            "description": "可选覆盖：直接用传入的拖入描述符"
+          },
           "target": {
             "type": "object",
             "description": "{kind:'local'|'github'|'gitee', path?, repo?, branch?, official?}"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": false
       }
     },
@@ -878,20 +902,46 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "mode": { "type": "string", "enum": ["thin", "fat"], "default": "thin" },
-          "outDir": { "type": "string", "description": "绝对目录路径；不传则返回 zip blob" },
-          "build": { "type": "boolean", "description": "写到 outDir 后调用本机 plugin-tools build（需 PATH 有 plugin-tools）" },
-          "app": { "type": "object" },
-          "descriptors": { "type": "object" },
-          "flowDefinitions": { "type": "object" },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "thin",
+              "fat"
+            ],
+            "default": "thin"
+          },
+          "outDir": {
+            "type": "string",
+            "description": "绝对目录路径；不传则返回 zip blob"
+          },
+          "build": {
+            "type": "boolean",
+            "description": "写到 outDir 后调用本机 plugin-tools build（需 PATH 有 plugin-tools）"
+          },
+          "app": {
+            "type": "object"
+          },
+          "descriptors": {
+            "type": "object"
+          },
+          "flowDefinitions": {
+            "type": "object"
+          },
           "packages": {
             "type": "array",
             "description": "本机导出的依赖包：{id, version, platform, field}，field 指向顶层 blob 参数 pkgN",
-            "items": { "type": "object" }
+            "items": {
+              "type": "object"
+            }
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": true
       }
     },
@@ -901,32 +951,74 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "mode": { "type": "string", "enum": ["thin", "fat"], "default": "thin" },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "thin",
+              "fat"
+            ],
+            "default": "thin"
+          },
           "target": {
             "type": "object",
             "description": "{kind:'local'|'github'|'gitee', path?, repo?, branch?, official?}",
             "properties": {
-              "kind": { "type": "string", "enum": ["local", "github", "gitee"] },
-              "path": { "type": "string" },
-              "repo": { "type": "string" },
-              "branch": { "type": "string" },
-              "official": { "type": "boolean" }
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "github",
+                  "gitee"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "official": {
+                "type": "boolean"
+              }
             },
             "additionalProperties": false
           },
-          "app": { "type": "object" },
-          "descriptors": { "type": "object" },
-          "flowDefinitions": { "type": "object" },
+          "app": {
+            "type": "object"
+          },
+          "descriptors": {
+            "type": "object"
+          },
+          "flowDefinitions": {
+            "type": "object"
+          },
           "packages": {
             "type": "array",
             "description": "本机导出的依赖包：{id, version, platform, field}，field 指向顶层 blob 参数 pkgN",
-            "items": { "type": "object" }
+            "items": {
+              "type": "object"
+            }
           },
-          "readme": { "type": "string", "description": "本地发布详情页内容；缺省用工程 README 或 manifest 描述" },
-          "notes": { "type": "string", "description": "本地发布版本说明" }
+          "readme": {
+            "type": "string",
+            "description": "本地发布详情页内容；缺省用工程 README 或 manifest 描述"
+          },
+          "notes": {
+            "type": "string",
+            "description": "本地发布版本说明"
+          }
         },
-        "required": ["id", "target"],
+        "required": [
+          "id",
+          "target"
+        ],
         "additionalProperties": true
       }
     }
