@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T00:55:00Z",
+  "generated_at": "2026-12-17T01:30:00Z",
   "releases": [
+    {
+      "version": "0.2.3",
+      "released": "2026-12-17T01:30:00Z",
+      "notes": "修复 plugin.action 校验/默认点击：选目标后不再丢失页面动作，省略 action 按 click；能力调用 input 字段名为 path/call 的字面量（如 file.list 的 path: \".\"）以 $literalJson 包装并在动作桥解包，避免被当作 PathRef 导致编辑器空白；FlowResult 未执行/待重试/运行中/跳过/取消节点禁用点击，不再弹出 no such node 错误。动作新增/取消 capability.invoke 时自动创建/清理 data 里的 /capability/address/<能力地址> 字段（同地址多引用保留、撤销/重做同步）；调色板页签固定不随列表滚动。"
+    },
     {
       "version": "0.2.2",
       "released": "2026-12-17T00:55:00Z",

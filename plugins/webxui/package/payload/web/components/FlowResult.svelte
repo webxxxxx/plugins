@@ -122,7 +122,9 @@
   <FlowRunProgress
     state={run.state}
     onNodeClick={(node) => {
-      selectedNode = node;
+      if (node.state === "succeeded" || node.state === "failed" || node.output !== null) {
+        selectedNode = node;
+      }
     }}
   />
 

@@ -41,6 +41,11 @@
   function nodeTitle(node: RunNodeProgress): string {
     return node.desc.trim() === "" ? node.id : node.desc;
   }
+
+  /** 未执行/待重试/运行中/跳过/取消的节点没有输出，不打开输出弹框。 */
+  function hasOutput(node: RunNodeProgress): boolean {
+    return node.state === "succeeded" || node.state === "failed" || node.output !== null;
+  }
 </script>
 
 {#if state.nodes.length > 0}
@@ -57,8 +62,15 @@
             data-node-kind={node.kind}
             data-node-state={node.state}
             data-current={node.id === state.currentNode ? "true" : undefined}
-            title={`${nodeTitle(node)}：点击查看节点输出`}
-            onclick={() => onNodeClick?.(node)}
+            disabled={!hasOutput(node)}
+            title={
+              hasOutput(node)
+                ? `${nodeTitle(node)}：点击查看节点输出`
+                : `${nodeTitle(node)}：尚未产生输出`
+            }
+            onclick={() => {
+              if (hasOutput(node)) onNodeClick?.(node);
+            }}
           >
             <span class="wx-flow-node-head">
               <strong class="wx-flow-node-id">{nodeTitle(node)}</strong>
@@ -138,8 +150,13 @@
     cursor: pointer;
   }
 
-  .wx-flow-node:hover {
+  .wx-flow-node:hover:not(:disabled) {
     border-color: var(--wx-color-primary);
+  }
+
+  .wx-flow-node:disabled {
+    cursor: default;
+    opacity: 0.72;
   }
 
   .wx-flow-node.is-current {
