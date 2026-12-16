@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { untrack } from "svelte";
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { createFlowRunController } from "../runtime/flow-run-controller.svelte";
+  import { createFlowResultController } from "../runtime/flow-result-controller.svelte";
+  import type { RunNodeProgress } from "../runtime/run-types";
   import type { JsonValue } from "../shared/json";
+  import FlowNodeOutputDialog from "./FlowNodeOutputDialog.svelte";
   import FlowRunForm from "./FlowRunForm.svelte";
   import FlowRunProgress from "./FlowRunProgress.svelte";
   import FlowRunToolbar from "./FlowRunToolbar.svelte";
@@ -10,8 +12,7 @@
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
   let {
-    flow = "",
-    version = null,
+    runId = "",
     style,
     width,
     height,
@@ -29,21 +30,36 @@
     a11y,
     ...rest
   }: {
-    /** 要匹配的 flow id（与生成表单里 flow.start 的 address 一致）。 */
-    readonly flow?: string;
-    /** 仅用于展示/恢复提示；运行状态以 run 快照为准。 */
-    readonly version?: string | null;
+    /** 要展示的 run id；通常来自 flow.start 结果 `{ path: "/flow/address/<flow>/runId" }`。 */
+    readonly runId?: string;
     readonly style?: unknown;
     readonly a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
 
-  // 面板按 flow 实例创建一次；后续运行态以 run 快照为准，不随宿主 prop 重建。
-  const run = untrack(() => createFlowRunController({ flow, version }));
+  const run = untrack(() => createFlowResultController());
+  let selectedNode = $state<RunNodeProgress | null>(null);
 
-  onMount(() => {
-    run.start();
+  $effect(() => {
+    run.setRunId(runId);
+  });
+
+  $effect(() => {
     return () => run.stop();
   });
+
+  const NODE_STATE_LABELS: Readonly<Record<string, string>> = {
+    idle: "未执行",
+    pending: "待重试",
+    started: "运行中",
+    succeeded: "成功",
+    failed: "失败",
+    skipped: "跳过",
+    cancelled: "已取消",
+  };
+
+  function nodeStatusLabel(state: string): string {
+    return NODE_STATE_LABELS[state] ?? state;
+  }
 
   const inlineStyle = $derived(
     joinDeclarations(
@@ -53,7 +69,7 @@
     ),
   );
   const a11yAttributes = $derived(accessibilityAttributes(a11y));
-  const title = $derived(run.state.title || flow || "流程运行");
+  const title = $derived(run.state.title || run.state.flow || "工作流结果");
   const active = $derived(
     run.state.runId !== null &&
       run.state.status !== "succeeded" &&
@@ -83,8 +99,8 @@
 
 <section
   {...rest}
-  class="wx-flow-run"
-  data-flow-run
+  class="wx-flow-result"
+  data-flow-result
   data-run-status={run.state.status}
   data-pause-reason={run.state.pauseReason ?? ""}
   data-run-id={run.state.runId ?? ""}
@@ -103,7 +119,12 @@
     onControl={(kind) => void run.control(kind)}
   />
 
-  <FlowRunProgress state={run.state} />
+  <FlowRunProgress
+    state={run.state}
+    onNodeClick={(node) => {
+      selectedNode = node;
+    }}
+  />
 
   {#if run.state.form !== null}
     {#key formKey}
@@ -120,12 +141,24 @@
   {/if}
 
   {#if run.state.status === "succeeded" && run.state.outputPreview === null}
-    <p class="wx-flow-empty" data-run-empty-output>流程已完成（无输出）。</p>
+    <p class="wx-flow-empty" data-run-empty-output>工作流已完成（无输出）。</p>
+  {/if}
+
+  {#if selectedNode !== null}
+    <FlowNodeOutputDialog
+      node={selectedNode}
+      statusLabel={nodeStatusLabel(selectedNode.state)}
+      loadOutput={(nodeId) => run.loadNodeOutput(nodeId)}
+      loadSchema={(nodeId) => run.loadNodeSchema(nodeId)}
+      onClose={() => {
+        selectedNode = null;
+      }}
+    />
   {/if}
 </section>
 
 <style>
-  .wx-flow-run {
+  .wx-flow-result {
     display: flex;
     flex-direction: column;
     gap: var(--wx-space-3);

@@ -37,7 +37,7 @@
 </header>
 
 {#if state.status === "idle"}
-  <p class="wx-flow-idle">在入口表单填写并启动流程后，这里会显示节点进度与当前表单。</p>
+  <p class="wx-flow-idle">在入口表单填写并启动工作流后，这里会显示节点进度与当前表单。</p>
 {/if}
 
 {#if showReconnect}
@@ -48,7 +48,7 @@
 
 {#if state.child !== null}
   <p class="wx-flow-child" data-child-run={state.child.runId} data-child-status={state.child.status}>
-    子流程：<code>{state.child.runId}</code> · {childLabel}
+    子工作流：<code>{state.child.runId}</code> · {childLabel}
     {#if state.child.waitId !== null}（wait_id：<code>{state.child.waitId}</code>）{/if}
   </p>
 {/if}

@@ -17,7 +17,7 @@
 
   let { form, errors, now, pending, onSubmit, onApprove, onSignal }: Props = $props();
 
-  // FlowRun 按表单 key 重挂本组件；初始值只取一次，lock/错误变化不重置输入。
+  // FlowResult 按表单 key 重挂本组件；初始值只取一次，lock/错误变化不重置输入。
   const formValues = untrack(() => createFlowRunFormController(form));
   const instanceId = $props.id();
   const payloadId = `wx-flow-payload-${instanceId}`;

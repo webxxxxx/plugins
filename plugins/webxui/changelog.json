@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-14T07:42:00Z",
+  "generated_at": "2026-12-17T00:55:00Z",
   "releases": [
+    {
+      "version": "0.2.2",
+      "released": "2026-12-17T00:55:00Z",
+      "notes": "编辑器调色板改为组件列表/插件/工作流：插件一项两行（id/名称）只列有 UI 插件，拖入生成 PluginView 并由 plugin.action 通过同源 DOM 操作插件页面；工作流两项显示 id 与名称。FlowRun 改名 FlowResult（按 runId 绑定，节点 desc/顺序/状态同运行详情页，点击节点弹框按输出 schema 预览 Markdown/媒体/文件下载）。动作编辑器新增能力调用（完整能力目录含 builtin/plugin/svcd 管理工具/工作流、参数 schema 表单与数据绑定、runActions 步骤）；capability.invoke/flow.start 返回值按约定写回 data。"
+    },
     {
       "version": "0.1.10",
       "released": "2026-12-14T07:42:00Z",

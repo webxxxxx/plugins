@@ -1,13 +1,19 @@
 <script lang="ts">
   import type { RunNodeProgress, RunUiState } from "../runtime/run-types";
 
-  let { state }: { readonly state: RunUiState } = $props();
+  let {
+    state,
+    onNodeClick,
+  }: {
+    readonly state: RunUiState;
+    readonly onNodeClick?: (node: RunNodeProgress) => void;
+  } = $props();
 
   const KIND_LABELS: Readonly<Record<string, string>> = {
     task: "任务",
     value: "值",
     region: "区域",
-    subflow: "子流程",
+    subflow: "子工作流",
     recursion: "递归",
     human: "人工",
     wait: "等待",
@@ -15,11 +21,12 @@
   };
 
   const STATE_LABELS: Readonly<Record<string, string>> = {
-    pending: "待执行",
+    idle: "未执行",
+    pending: "待重试",
     started: "运行中",
-    succeeded: "已完成",
+    succeeded: "成功",
     failed: "失败",
-    skipped: "已跳过",
+    skipped: "跳过",
     cancelled: "已取消",
   };
 
@@ -31,8 +38,8 @@
     return STATE_LABELS[status] ?? status;
   }
 
-  function isAutoNode(node: RunNodeProgress): boolean {
-    return node.kind !== "human" && node.kind !== "wait";
+  function nodeTitle(node: RunNodeProgress): string {
+    return node.desc.trim() === "" ? node.id : node.desc;
   }
 </script>
 
@@ -41,30 +48,30 @@
     <h4 class="wx-flow-section-title">节点进度</h4>
     <ol class="wx-flow-nodes" data-run-nodes>
       {#each state.nodes as node (node.id)}
-        <li
-          class="wx-flow-node"
-          class:is-current={node.id === state.currentNode}
-          data-node-id={node.id}
-          data-node-kind={node.kind}
-          data-node-state={node.state}
-          data-current={node.id === state.currentNode ? "true" : undefined}
-        >
-          <span class="wx-flow-node-head">
-            <strong class="wx-flow-node-id">{node.id}</strong>
-            <span class="wx-flow-node-kind">{kindLabel(node.kind)}</span>
-            <span class="wx-flow-node-state" data-node-state-label>{stateLabel(node.state)}</span>
-            {#if node.id === state.currentNode}
-              <span class="wx-flow-current" aria-label="当前节点">当前</span>
+        <li>
+          <button
+            type="button"
+            class="wx-flow-node"
+            class:is-current={node.id === state.currentNode}
+            data-node-id={node.id}
+            data-node-kind={node.kind}
+            data-node-state={node.state}
+            data-current={node.id === state.currentNode ? "true" : undefined}
+            title={`${nodeTitle(node)}：点击查看节点输出`}
+            onclick={() => onNodeClick?.(node)}
+          >
+            <span class="wx-flow-node-head">
+              <strong class="wx-flow-node-id">{nodeTitle(node)}</strong>
+              <span class="wx-flow-node-kind">{kindLabel(node.kind)}</span>
+              <span class="wx-flow-node-state" data-node-state-label>{stateLabel(node.state)}</span>
+              {#if node.id === state.currentNode}
+                <span class="wx-flow-current" aria-label="当前节点">当前</span>
+              {/if}
+            </span>
+            {#if node.error !== null && node.error !== ""}
+              <span class="wx-flow-node-error" data-node-error>{node.error}</span>
             {/if}
-          </span>
-          {#if node.outputPreview !== null && node.outputPreview !== ""}
-            <code class="wx-flow-node-output" data-node-output>{node.outputPreview}</code>
-          {:else if isAutoNode(node) && node.state === "succeeded"}
-            <span class="wx-flow-node-empty">无输出</span>
-          {/if}
-          {#if node.error !== null && node.error !== ""}
-            <span class="wx-flow-node-error" data-node-error>{node.error}</span>
-          {/if}
+          </button>
         </li>
       {/each}
     </ol>
@@ -119,11 +126,20 @@
     display: flex;
     flex-direction: column;
     gap: var(--wx-space-1);
+    width: 100%;
     padding: var(--wx-space-2);
     border: 1px solid var(--wx-color-border);
     border-radius: var(--wx-radius-1);
     background: var(--wx-color-surface);
+    color: inherit;
+    font: inherit;
     font-size: var(--wx-font-size-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .wx-flow-node:hover {
+    border-color: var(--wx-color-primary);
   }
 
   .wx-flow-node.is-current {
@@ -158,18 +174,6 @@
     border-radius: var(--wx-radius-full);
     background: var(--wx-color-primary);
     color: var(--wx-color-primary-contrast);
-    font-size: var(--wx-font-size-xs);
-  }
-
-  .wx-flow-node-output {
-    overflow-wrap: anywhere;
-    color: var(--wx-color-muted);
-    font-size: var(--wx-font-size-xs);
-    white-space: pre-wrap;
-  }
-
-  .wx-flow-node-empty {
-    color: var(--wx-color-muted);
     font-size: var(--wx-font-size-xs);
   }
 
