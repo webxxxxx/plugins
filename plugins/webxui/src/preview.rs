@@ -42,6 +42,9 @@ struct Ctx {
     /// AOT 导出产物位于宿主临时目录，由宿主按 svcd.conf 的临时文件策略回收。
     exports_dir: PathBuf,
     aot_cache: Mutex<HashMap<String, (u64, Vec<u8>)>>,
+    /// 宿主页面通过 `?host=` 带来的宿主地址；预览页的 /api/v1 与
+    /// /plugin-ui 请求经它反代，保证 PluginView iframe 仍是同源可操作 DOM。
+    host_origin: Mutex<Option<String>>,
 }
 
 pub fn start(
@@ -86,6 +89,7 @@ pub fn start(
         base: base.clone(),
         exports_dir,
         aot_cache: Mutex::new(HashMap::new()),
+        host_origin: Mutex::new(None),
     });
     thread::Builder::new()
         .name("webxui-preview".into())
@@ -109,27 +113,99 @@ fn accept_loop(listener: TcpListener, ctx: Arc<Ctx>) {
 }
 
 fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut buffer = Vec::new();
-    let mut chunk = [0u8; 2048];
-    while buffer.len() < 64 * 1024 {
+    let mut chunk = [0u8; 4096];
+    let mut header_end = None;
+    while buffer.len() < 128 * 1024 {
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => {
                 buffer.extend_from_slice(&chunk[..read]);
-                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                if let Some(index) = buffer
+                    .windows(4)
+                    .position(|window| window == b"\r\n\r\n")
+                {
+                    header_end = Some(index + 4);
                     break;
                 }
             }
             Err(_) => return,
         }
     }
-    let text = String::from_utf8_lossy(&buffer);
+    let Some(header_end) = header_end else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
     let mut lines = text.lines();
     let request = lines.next().unwrap_or("");
     let mut parts = request.split_whitespace();
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
+    let headers: Vec<(String, String)> = lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            Some((name.trim().to_string(), value.trim().to_string()))
+        })
+        .collect();
+    let header_value = |key: &str| -> Option<&str> {
+        headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, value)| value.as_str())
+    };
+    let content_length = header_value("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let needs_body = method != "GET" && method != "HEAD";
+    let total = header_end.saturating_add(content_length);
+    if needs_body && content_length > 0 {
+        if total > 64 * 1024 * 1024 {
+            let _ = write_response(&mut stream, failure(413, "request body too large"), false, false);
+            return;
+        }
+        while buffer.len() < total {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+                Err(_) => return,
+            }
+        }
+        if buffer.len() < total {
+            return;
+        }
+    }
+    let body: &[u8] = if needs_body && content_length > 0 {
+        &buffer[header_end..total]
+    } else {
+        &[]
+    };
+    let (raw_path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = decode_percent(raw_path);
+    let referer = header_value("referer").map(str::to_string);
+    let gzip_ok = header_value("accept-encoding")
+        .is_some_and(|value| value.to_ascii_lowercase().contains("gzip"));
+    if method == "GET" && path.starts_with("/p/") {
+        remember_host_origin(&ctx, query);
+    }
+    let proxy_path = path.starts_with("/api/v1/") || path.starts_with("/plugin-ui/");
+    if proxy_path {
+        if !target.starts_with('/') {
+            let _ = write_response(&mut stream, failure(400, "invalid request target"), false, false);
+            return;
+        }
+        let origin = ctx
+            .host_origin
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
+        if proxy_request(&mut stream, &origin, method, target, &headers, body).is_err() {
+            let _ = write_response(&mut stream, failure(502, "宿主接口不可达"), false, false);
+        }
+        return;
+    }
     if method != "GET" && method != "HEAD" {
         let _ = write_response(
             &mut stream,
@@ -143,19 +219,6 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
         );
         return;
     }
-    let (raw_path, query) = target.split_once('?').unwrap_or((target, ""));
-    let path = decode_percent(raw_path);
-    let referer = text.lines().find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.eq_ignore_ascii_case("referer")
-            .then(|| value.trim().to_string())
-    });
-    let gzip_ok = text.lines().any(|line| {
-        line.split_once(':').is_some_and(|(name, value)| {
-            name.eq_ignore_ascii_case("accept-encoding")
-                && value.to_ascii_lowercase().contains("gzip")
-        })
-    });
     let response = route(&ctx, &path, query, referer.as_deref());
     // AOT 导出 zip 下载完成就删掉临时包；同一份导出目录仍可给 /aot 预览用，
     // 预览文件由宿主临时目录策略定时回收。
@@ -178,6 +241,91 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
     if let Some(file) = remove_export {
         let _ = fs::remove_file(file);
     }
+}
+
+/// 从 `<a>?host=http%3A%2F%2F127.0.0.1%3A8787` 记住宿主地址；只接受本地回环，
+/// 避免预览服务变成任意目标的开放代理。
+fn remember_host_origin(ctx: &Ctx, query: &str) {
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key != "host" {
+            continue;
+        }
+        if let Some(origin) = valid_host_origin(&decode_percent(value)) {
+            if let Ok(mut guard) = ctx.host_origin.lock() {
+                *guard = Some(origin);
+            }
+        }
+    }
+}
+
+fn valid_host_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let rest = trimmed.strip_prefix("http://")?;
+    let authority = rest.split('/').next()?;
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('?')
+        || authority.contains('#')
+    {
+        return None;
+    }
+    let host = authority
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(authority);
+    let local = host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "[::1]";
+    local.then(|| format!("http://{authority}"))
+}
+
+/// 把预览页的同源 `/api/v1` 与 `/plugin-ui` 请求转发给宿主，并流式回写响应
+/// （SSE 事件流也能直通）。
+fn proxy_request(
+    stream: &mut TcpStream,
+    origin: &str,
+    method: &str,
+    target: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> std::io::Result<()> {
+    let authority = origin
+        .strip_prefix("http://")
+        .unwrap_or(origin)
+        .trim_end_matches('/');
+    let addr = if authority.contains(':') {
+        authority.to_string()
+    } else {
+        format!("{authority}:80")
+    };
+    let mut host = TcpStream::connect(addr)?;
+    let has_body = !body.is_empty() || (method != "GET" && method != "HEAD");
+    let mut request = format!("{method} {target} HTTP/1.1\r\n");
+    for (name, value) in headers {
+        let lower = name.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "host" | "origin" | "referer" | "connection" | "content-length"
+        ) {
+            continue;
+        }
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str(&format!("Host: {authority}\r\n"));
+    request.push_str(&format!("Origin: {origin}\r\n"));
+    if has_body {
+        request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    request.push_str("Connection: close\r\n\r\n");
+    host.write_all(request.as_bytes())?;
+    if !body.is_empty() {
+        host.write_all(body)?;
+    }
+    host.flush()?;
+    let mut reader = host.try_clone()?;
+    std::io::copy(&mut reader, stream)?;
+    stream.flush()
 }
 
 struct Response {
@@ -652,9 +800,12 @@ fn write_response(
     let reason = match response.status {
         200 => "OK",
         302 => "Found",
+        400 => "Bad Request",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Payload Too Large",
         500 => "Internal Server Error",
+        502 => "Bad Gateway",
         _ => "OK",
     };
     let disposition = response

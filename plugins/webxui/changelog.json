@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T02:06:00Z",
+  "generated_at": "2026-12-17T02:12:00Z",
   "releases": [
+    {
+      "version": "0.2.9",
+      "released": "2026-12-17T02:12:00Z",
+      "notes": "项目首页预览页通过宿主地址反代 /api/v1 与 /plugin-ui，PluginView 以同源 iframe 加载插件 UI，不再报 HTTP 405；工作台成功提示改为绿色 toast。"
+    },
     {
       "version": "0.2.8",
       "released": "2026-12-17T02:06:00Z",

@@ -11,6 +11,7 @@
   --primary: #2563eb;
   --primary-weak: #eff4ff;
   --danger: #b42318;
+  --ok: #11805c;
   --danger-weak: #fef3f2;
   --radius: 10px;
   --shadow: 0 1px 2px rgb(15 23 42 / 5%), 0 12px 32px rgb(15 23 42 / 8%);
@@ -689,6 +690,10 @@ dialog::backdrop { background: rgb(15 23 42 / 32%); }
   font-size: 13px;
   line-height: 1.45;
   box-shadow: 0 8px 24px rgb(15 23 42 / 24%);
+}
+
+.toast.toast-success {
+  background: var(--ok, #11805c);
 }
 
 /* 显式 display 的容器会压过 UA 的 [hidden]，这里统一兜底。 */

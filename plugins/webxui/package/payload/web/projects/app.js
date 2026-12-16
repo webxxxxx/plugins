@@ -96,11 +96,11 @@ function fmtTime(seconds) {
   )}:${pad(date.getMinutes())}`;
 }
 
-function toast(text) {
+function toast(text, tone = "error") {
   const host = $("toasts");
   if (host === null) return;
   const node = document.createElement("p");
-  node.className = "toast";
+  node.className = tone === "success" ? "toast toast-success" : "toast";
   node.dataset.workbenchToast = "";
   node.setAttribute("role", "alert");
   node.textContent = text;
@@ -333,6 +333,9 @@ async function renderPreview(file, page, seq) {
     const info = await invoke("preview_url", { name: page.name });
     const url = new URL(info.url);
     url.searchParams.set("file", file.id);
+    // 预览页跑在独立端口：把宿主地址带过去，预览服务据此反代 /api/v1 与
+    // /plugin-ui，PluginView 才能以同源 iframe 加载并接受 DOM 操作。
+    url.searchParams.set("host", location.origin);
     preview = url.toString();
   } catch (error) {
     if (seq !== stageSeq) return;
@@ -763,7 +766,7 @@ async function savePublishMeta() {
     $("publish-icon-name").textContent = publishIcon ? `当前图标：${publishIcon}` : "未设置";
     await refresh();
     await refreshPublishPlan();
-    toast("已保存应用元数据");
+    toast("已保存应用元数据", "success");
   } catch (error) {
     const host = $("publish-plan");
     host.classList.add("error");
@@ -824,7 +827,7 @@ async function runPublish() {
           : info.target?.path || target.path || "(store 配置)";
     $("publish-version").value = info.version ?? meta.version;
     host.textContent = `已发布 ${info.appId}@${info.version} → ${where}`;
-    toast(`已发布 ${info.appId}@${info.version}`);
+    toast(`已发布 ${info.appId}@${info.version}`, "success");
     await refresh();
   } catch (error) {
     host.classList.add("error");
@@ -869,7 +872,7 @@ $("publish-icon").addEventListener("change", async (event) => {
     const stored = asset.asset?.stored ?? asset.stored ?? "";
     publishIcon = stored;
     $("publish-icon-name").textContent = publishIcon ? `当前图标：${publishIcon}` : "未设置";
-    toast("图标已上传，保存元数据后生效");
+    toast("图标已上传，保存元数据后生效", "success");
   } catch (error) {
     fail(error);
   }
@@ -1008,7 +1011,7 @@ async function renamePage(file, pageName) {
     });
     state.docs.delete(file.id);
     await refresh();
-    toast(`已重命名页面 ${name}`);
+    toast(`已重命名页面 ${name}`, "success");
     remember();
   } catch (error) {
     toast(`重命名页面失败：${error instanceof Error ? error.message : String(error)}`);
@@ -1041,7 +1044,7 @@ async function exportProject(file) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`已导出 ${file.name}.wxui`);
+  toast(`已导出 ${file.name}.wxui`, "success");
 }
 
 async function renameProject(file) {
@@ -1212,7 +1215,7 @@ async function importProject(event) {
         state.docs.delete(existing.id);
         await loadFiles();
         await selectProject(existing.id);
-        toast(`已覆盖 ${existing.name}`);
+        toast(`已覆盖 ${existing.name}`, "success");
         return;
       }
       // 「导入副本」继续走 import_file：服务端会给新 id 加后缀。
