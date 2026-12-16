@@ -4,9 +4,9 @@
   "generated_at": "2026-12-16T00:00:00Z",
   "releases": [
     {
-      "version": "0.1.0",
+      "version": "0.1.1",
       "released": "2026-12-16T00:00:00Z",
-      "notes": "首个版本：模板仓库/SDK 内置，templates/create/build/units/verify 非交互能力与配置页"
+      "notes": "自动发现宿主 plugin 别名；本地目录默认到 svcd data 目录（projects/template-cache）"
     }
   ]
 }

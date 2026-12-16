@@ -334,11 +334,13 @@ impl Plugin for Store {
             "download" => self.download(arguments),
             "download_status" => self.download_status(),
             "download_cancel" => self.download_cancel(),
-            "publish_plan" => match publish::plan(&self.settings, &self.data_dir, arguments) {
-                Ok(value) => ToolOutcome::text(value.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "publish" => match publish::publish(&self.settings, &self.data_dir, arguments) {
+            "publish_plan" => {
+                match publish::plan(&self.settings, &self.host_data_dir(), arguments) {
+                    Ok(value) => ToolOutcome::text(value.to_string()),
+                    Err(error) => ToolOutcome::error(error),
+                }
+            }
+            "publish" => match publish::publish(&self.settings, &self.host_data_dir(), arguments) {
                 Ok(value) => ToolOutcome::text(value.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -358,6 +360,10 @@ impl Plugin for Store {
 }
 
 impl Store {
+    fn host_data_dir(&self) -> PathBuf {
+        svcd_data_dir(&self.data_dir)
+    }
+
     /// Search resources. `kind` picks the source: `plugin` is the generated
     /// catalog, `release` is a project's release listing (`name=svcd` today).
     /// The host calls `release` for self-upgrade; the console and the store
@@ -390,7 +396,12 @@ impl Store {
 
     fn search_entries(&self, arguments: &Value, kind: catalog::Kind) -> ToolOutcome {
         if self.settings.mode == settings::Mode::Local {
-            if let Err(error) = refresh_once(&self.state, &self.data_dir, &self.settings) {
+            if let Err(error) = refresh_once(
+                &self.state,
+                &self.data_dir,
+                &self.host_data_dir(),
+                &self.settings,
+            ) {
                 return ToolOutcome::error(format!("读取本地 catalog 失败：{error}"));
             }
         }
@@ -549,6 +560,7 @@ impl Store {
         if started {
             let state = Arc::clone(&self.state);
             let data_dir = self.data_dir.clone();
+            let host_data_dir = self.host_data_dir();
             let settings = self.settings.clone();
             // The fetch outlives a caller that gives up waiting, so it runs in
             // its own thread like the manual refresh; the state flag is the
@@ -556,7 +568,7 @@ impl Store {
             if let Err(error) = thread::Builder::new()
                 .name("search-sync".into())
                 .spawn(move || {
-                    if let Err(error) = do_refresh(&state, &data_dir, &settings) {
+                    if let Err(error) = do_refresh(&state, &data_dir, &host_data_dir, &settings) {
                         log_warn!("搜索触发的刷新失败: {error}");
                     }
                 })
@@ -601,7 +613,7 @@ impl Store {
             if !valid_plugin_id(name) {
                 return ToolOutcome::error(format!("插件 id 不合法：{name}"));
             }
-            let root = match self.settings.local_catalog_root(&self.data_dir) {
+            let root = match self.settings.local_catalog_root(&self.host_data_dir()) {
                 Ok(root) => root,
                 Err(error) => return ToolOutcome::error(error),
             };
@@ -713,7 +725,7 @@ impl Store {
             .unwrap_or(20)
             .clamp(1, 50) as usize;
         if self.settings.mode == settings::Mode::Local {
-            let root = match self.settings.local_catalog_root(&self.data_dir) {
+            let root = match self.settings.local_catalog_root(&self.host_data_dir()) {
                 Ok(root) => root,
                 Err(error) => return ToolOutcome::error(error),
             };
@@ -806,7 +818,12 @@ impl Store {
     /// install job. The store never hands bytes to the browser.
     fn start_download(&self, arguments: &Value) -> ToolOutcome {
         if self.settings.mode == settings::Mode::Local {
-            if let Err(error) = refresh_once(&self.state, &self.data_dir, &self.settings) {
+            if let Err(error) = refresh_once(
+                &self.state,
+                &self.data_dir,
+                &self.host_data_dir(),
+                &self.settings,
+            ) {
                 return ToolOutcome::error(format!("读取本地 catalog 失败：{error}"));
             }
         }
@@ -883,7 +900,7 @@ impl Store {
         emit_job(&job);
 
         let local_root = if self.settings.mode == settings::Mode::Local {
-            match self.settings.local_catalog_root(&self.data_dir) {
+            match self.settings.local_catalog_root(&self.host_data_dir()) {
                 Ok(root) => Some(root),
                 Err(error) => return ToolOutcome::error(error),
             }
@@ -956,7 +973,12 @@ impl Store {
 
     fn refresh(&self) -> ToolOutcome {
         if self.settings.mode == settings::Mode::Local {
-            return match refresh_once(&self.state, &self.data_dir, &self.settings) {
+            return match refresh_once(
+                &self.state,
+                &self.data_dir,
+                &self.host_data_dir(),
+                &self.settings,
+            ) {
                 Ok(count) => ToolOutcome::text(
                     json!({
                         "ok": true,
@@ -991,11 +1013,12 @@ impl Store {
 
         let state = Arc::clone(&self.state);
         let data_dir = self.data_dir.clone();
+        let host_data_dir = self.host_data_dir();
         let settings = self.settings.clone();
         if let Err(error) = thread::Builder::new()
             .name("manual-refresh".into())
             .spawn(move || {
-                if let Err(error) = do_refresh(&state, &data_dir, &settings) {
+                if let Err(error) = do_refresh(&state, &data_dir, &host_data_dir, &settings) {
                     log_warn!("手动刷新插件列表失败: {error}");
                 }
             })
@@ -1228,6 +1251,34 @@ fn plugin_data_dir(exe: Option<&Path>, plugin_dir: Option<&Path>, id: &str) -> P
         }
     }
     std::env::temp_dir().join(id)
+}
+
+/// Svcd's data root (the directory containing `plugins/`, `cores/`, `temp/`).
+///
+/// A core service gets `SVCD_PLUGIN_DIR=<data>/cores/<id>` but not
+/// `SVCD_DATA_DIR` on the service path, so derive the root from the plugin
+/// layout; hook/config-check runs export `SVCD_DATA_DIR` directly.
+fn svcd_data_dir(plugin_data_dir: &Path) -> PathBuf {
+    if let Some(value) = std::env::var_os("SVCD_DATA_DIR") {
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    if plugin_data_dir.file_name().and_then(|name| name.to_str()) == Some("data") {
+        if let Some(plugin_dir) = plugin_data_dir.parent() {
+            if let Some(container) = plugin_dir.parent() {
+                if matches!(
+                    container.file_name().and_then(|name| name.to_str()),
+                    Some("cores" | "plugins")
+                ) {
+                    if let Some(root) = container.parent() {
+                        return root.to_path_buf();
+                    }
+                }
+            }
+        }
+    }
+    plugin_data_dir.to_path_buf()
 }
 
 /// The plugin directory, when it is known at all — settings live in its
@@ -1621,8 +1672,16 @@ fn source_matches_settings(settings: &settings::Settings, url: &str) -> bool {
 }
 
 fn initial_state(data_dir: &Path, settings: &settings::Settings) -> State {
+    initial_state_with_host_data(data_dir, data_dir, settings)
+}
+
+fn initial_state_with_host_data(
+    data_dir: &Path,
+    host_data_dir: &Path,
+    settings: &settings::Settings,
+) -> State {
     if settings.mode == settings::Mode::Local {
-        return match load_local_fetched(settings, data_dir) {
+        return match load_local_fetched(settings, host_data_dir) {
             Ok(fetched) => State {
                 entries: fetched.entries,
                 source: "local".into(),
@@ -1718,6 +1777,7 @@ fn cached_state(data_dir: &Path, require_https: bool) -> Option<State> {
 fn spawn_refresher(
     state: Arc<Mutex<State>>,
     data_dir: PathBuf,
+    host_data_dir: PathBuf,
     cancel: Cancel,
     settings: settings::Settings,
 ) {
@@ -1735,7 +1795,7 @@ fn spawn_refresher(
                     .unwrap_or(true)
             };
             if needs {
-                if let Err(error) = refresh_once(&state, &data_dir, &settings) {
+                if let Err(error) = refresh_once(&state, &data_dir, &host_data_dir, &settings) {
                     log_warn!("刷新插件列表失败: {error}");
                 }
             }
@@ -1773,6 +1833,7 @@ fn cache_requested(arguments: &Value) -> Result<bool, String> {
 fn refresh_once(
     state: &Arc<Mutex<State>>,
     data_dir: &Path,
+    host_data_dir: &Path,
     settings: &settings::Settings,
 ) -> Result<usize, String> {
     {
@@ -1782,13 +1843,14 @@ fn refresh_once(
         }
         guard.refreshing = true;
     }
-    do_refresh(state, data_dir, settings)
+    do_refresh(state, data_dir, host_data_dir, settings)
 }
 
 /// Fetch and apply a refresh. The caller already owns the refreshing flag.
 fn do_refresh(
     state: &Arc<Mutex<State>>,
     data_dir: &Path,
+    host_data_dir: &Path,
     settings: &settings::Settings,
 ) -> Result<usize, String> {
     let current = match state.lock() {
@@ -1796,7 +1858,7 @@ fn do_refresh(
         Err(_) => return Err("状态锁不可用".into()),
     };
     let local = settings.mode == settings::Mode::Local;
-    let fetched = fetch_catalog(&current, settings, data_dir);
+    let fetched = fetch_catalog(&current, settings, host_data_dir);
 
     let mut guard = state.lock().map_err(|_| "状态锁不可用".to_string())?;
     guard.refreshing = false;
@@ -1855,11 +1917,11 @@ struct Fetched {
 fn fetch_catalog(
     current: &[catalog::Entry],
     settings: &settings::Settings,
-    data_dir: &Path,
+    host_data_dir: &Path,
 ) -> Result<Fetched, String> {
     let _ = current;
     if settings.mode == settings::Mode::Local {
-        return load_local_fetched(settings, data_dir);
+        return load_local_fetched(settings, host_data_dir);
     }
     fetch_from(current, &catalog_sources(settings))
 }
@@ -2129,8 +2191,13 @@ fn main() -> Exit {
     let config = context.config_path().map(PathBuf::from).or_else(|| {
         plugin_root(exe.as_deref(), plugin_dir.as_deref(), OWN_ID).map(|root| root.join("config"))
     });
+    let host_data_dir = svcd_data_dir(&data_dir);
     let settings = settings::Settings::load(config.as_deref(), &data_dir);
-    let state = Arc::new(Mutex::new(initial_state(&data_dir, &settings)));
+    let state = Arc::new(Mutex::new(initial_state_with_host_data(
+        &data_dir,
+        &host_data_dir,
+        &settings,
+    )));
     log_info!(
         "store 启动: target={TARGET}, 内置/缓存 {} 个包, data={}, downloads={}",
         state.lock().map(|guard| guard.entries.len()).unwrap_or(0),
@@ -2148,6 +2215,7 @@ fn main() -> Exit {
         spawn_refresher(
             Arc::clone(&state),
             data_dir.clone(),
+            host_data_dir,
             cancel.clone(),
             settings.clone(),
         );
@@ -2196,7 +2264,8 @@ fn check_config() -> Exit {
         std::process::exit(1);
     };
     let data_dir = plugin_data_dir(exe.as_deref(), plugin_dir.as_deref(), OWN_ID);
-    match settings::Settings::check(&target, &data_dir) {
+    let host_data_dir = svcd_data_dir(&data_dir);
+    match settings::Settings::check(&target, &host_data_dir) {
         Ok(summary) => println!("{}: {summary}", target.display()),
         Err(error) => {
             eprintln!("store: {error}");

@@ -8,7 +8,7 @@
       "label": "模板仓库地址",
       "type": "string",
       "placeholder": "留空使用内置模板；或本地目录 / Git 地址",
-      "description": "本地目录或 Git URL（GitHub / Gitee / git@）。留空使用组件包内置的模板与 SDK；配置本地目录时必须是含 templates/ 与 sdk/ 的仓库根。"
+      "description": "本地目录或 Git URL（GitHub / Gitee / git@）。留空使用组件包内置的模板与 SDK；配置本地目录时必须是含 templates/ 与 sdk/ 的仓库根。相对路径从 svcd data 目录解析。"
     },
     {
       "key": "template_ref",
@@ -21,8 +21,8 @@
       "key": "template_cache_dir",
       "label": "模板缓存目录",
       "type": "string",
-      "placeholder": "留空使用组件数据目录下的 template-cache",
-      "description": "Git 模板仓库的本地缓存目录；相对路径从组件数据目录（<plugin>/data）解析。"
+      "placeholder": "留空使用 <svcd data>/template-cache",
+      "description": "Git 模板仓库的本地缓存目录；留空默认到 svcd data 目录下的 template-cache，相对路径从 svcd data 目录解析。"
     },
     {
       "key": "cache_refresh_minutes",
@@ -37,8 +37,8 @@
       "key": "projects_root",
       "label": "默认项目根目录",
       "type": "string",
-      "placeholder": "例如 D:\\apps\\projects",
-      "description": "create 未显式给 dir 时，在它下面创建 <name> 工程；留空用当前目录。相对路径从组件数据目录解析。"
+      "placeholder": "留空使用 <svcd data>/projects",
+      "description": "create 未显式给 dir 时，在它下面创建 <name> 工程；留空默认到 svcd data 目录下的 projects，相对路径从 svcd data 目录解析。"
     },
     {
       "key": "default_language",
@@ -87,8 +87,8 @@
       "key": "host_plugin_bin",
       "label": "宿主打包命令",
       "type": "string",
-      "placeholder": "plugin / 绝对路径；留空走 PATH 或 SVCD_PLUGIN_BIN",
-      "description": "必须是宿主 CLI 的 plugin 入口（名称或绝对路径）；build/verify 用它调用 plugin bundle --unsigned 与 plugin verify。"
+      "placeholder": "留空自动查找宿主 plugin 别名；可填绝对路径覆盖",
+      "description": "可选覆盖。留空时自动从宿主安装目录 / SVCD_PLUGIN_DIR / 宿主配置的 install_dir 查找 plugin 别名，再回退 PATH 或 SVCD_PLUGIN_BIN；build/verify 用它调用 plugin bundle --unsigned 与 plugin verify。"
     },
     {
       "key": "build_timeout_seconds",

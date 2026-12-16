@@ -293,7 +293,7 @@ fn resolve_target(
         Kind::Local => {
             let raw = field(&["path", "dir"])
                 .or_else(|| settings.publish_local_dir.clone())
-                .ok_or_else(|| "本地发布目标未配置：请在配置里填 publish_local_dir，或给 target.path".to_string())?;
+                .unwrap_or_else(|| "catalog".into());
             let local_dir = resolve_data_path(data_dir, &raw);
             if local_dir.exists() && !local_dir.is_dir() {
                 return Err(format!("本地发布目录不是目录：{}", local_dir.display()));
@@ -1002,28 +1002,145 @@ fn sanitized_output(output: &std::process::Output, key: &Path) -> String {
 }
 
 fn host_bin(settings: &Settings, data_dir: &Path) -> String {
-    settings
+    if let Some(value) = settings
         .host_plugin_bin
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| {
-            let resolved = if value.contains(['/', '\\']) && Path::new(value).is_relative() {
-                settings::resolve_path(data_dir, value)
-                    .to_string_lossy()
-                    .to_string()
-            } else {
-                value.to_string()
+    {
+        let resolved = if value.contains(['/', '\\']) && Path::new(value).is_relative() {
+            settings::resolve_path(data_dir, value)
+                .to_string_lossy()
+                .to_string()
+        } else {
+            value.to_string()
+        };
+        return plugin_alias(resolved);
+    }
+    if let Some(value) = std::env::var("SVCD_PLUGIN_BIN")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        return plugin_alias(value);
+    }
+    discovered_host_bin(data_dir)
+}
+
+/// Find the host's `plugin` alias without requiring `host_plugin_bin` to be
+/// configured: the hook/plugin exe lives under the host install tree, so walk
+/// its ancestors (and the host config's `install_dir`) for the alias. Falls
+/// back to PATH by returning the alias name.
+fn discovered_host_bin(data_dir: &Path) -> String {
+    let alias = if cfg!(windows) { "plugin.exe" } else { "plugin" };
+    if let Some(value) = std::env::var("SVCD_HOST_BIN")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        return plugin_alias(value);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for key in [
+        "SVCD_INSTALL_DIR",
+        "SVCD_DATA_DIR",
+        "SVCD_TEMP_DIR",
+        "SVCD_PLUGIN_DIR",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            if !value.is_empty() {
+                roots.push(PathBuf::from(value));
+            }
+        }
+    }
+    roots.push(data_dir.to_path_buf());
+    if let Ok(exe) = std::env::current_exe() {
+        roots.push(exe);
+    }
+    for root in &roots {
+        if let Some(found) = alias_in_ancestors(root, alias) {
+            return found;
+        }
+    }
+    let mut configs: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("SVCD_CONFIG_DIR") {
+        if !dir.is_empty() {
+            configs.push(PathBuf::from(dir).join("svcd.conf"));
+        }
+    }
+    for root in &roots {
+        let mut current = if root.is_file() {
+            root.parent().map(Path::to_path_buf)
+        } else {
+            Some(root.clone())
+        };
+        while let Some(dir) = current {
+            for candidate in [dir.join("config").join("svcd.conf"), dir.join("svcd.conf")] {
+                if candidate.is_file() && !configs.contains(&candidate) {
+                    configs.push(candidate);
+                }
+            }
+            current = dir.parent().map(Path::to_path_buf);
+        }
+    }
+    for config in configs {
+        let Ok(text) = fs::read_to_string(&config) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
             };
-            plugin_alias(resolved)
-        })
-        .or_else(|| {
-            std::env::var("SVCD_PLUGIN_BIN")
-                .ok()
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-        })
-        .unwrap_or_else(|| "plugin".into())
+            if key.trim() != "install_dir" {
+                continue;
+            }
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            let path = PathBuf::from(value);
+            let dir = if path.is_absolute() {
+                path
+            } else {
+                config
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(path)
+            };
+            let candidate = dir.join(alias);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+        if let Some(found) = config
+            .parent()
+            .and_then(|dir| alias_in_ancestors(dir, alias))
+        {
+            return found;
+        }
+    }
+    alias.to_string()
+}
+
+fn alias_in_ancestors(path: &Path, alias: &str) -> Option<String> {
+    let mut current = if path.is_file() {
+        path.parent()?.to_path_buf()
+    } else {
+        path.to_path_buf()
+    };
+    loop {
+        let candidate = current.join(alias);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
 }
 
 /// The host multicall binary dispatches on argv[0]; pointing config at
@@ -1810,6 +1927,16 @@ mod tests {
         assert_eq!(target.kind, Kind::Local);
         assert_eq!(target.local_dir.unwrap(), data.join("local-catalog"));
 
+        // An unset publish_local_dir defaults to `<svcd data>/catalog`.
+        let fresh = Settings::default();
+        let target = resolve_target(
+            &fresh,
+            &data,
+            Some(&json!({"kind":"local"})),
+        )
+        .unwrap();
+        assert_eq!(target.local_dir.unwrap(), data.join("catalog"));
+
         let target = resolve_target(
             &settings,
             &data,
@@ -2110,6 +2237,21 @@ fn main() {
         .unwrap_err();
         assert!(error.contains("manifest 版本"), "{error}");
         assert!(!root.join("catalog/index.json").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn host_plugin_bin_is_discovered_from_the_install_tree() {
+        let root = std::env::temp_dir().join(format!(
+            "store-host-discovery-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let alias = root.join(if cfg!(windows) { "plugin.exe" } else { "plugin" });
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(&alias, "fixture").unwrap();
+        let found = discovered_host_bin(&root.join("data"));
+        assert_eq!(PathBuf::from(found), alias);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -101,17 +101,21 @@ impl Config {
             format!("local:{}", root.display())
         };
 
-        if !config.template_cache_dir.trim().is_empty() {
-            let cache = resolve_against(data_dir, config.template_cache_dir.trim());
-            if cache.exists() && !cache.is_dir() {
-                return Err(format!("template_cache_dir 不是目录: {}", cache.display()));
-            }
+        let cache_dir = if config.template_cache_dir.trim().is_empty() {
+            data_dir.join("template-cache")
+        } else {
+            resolve_against(data_dir, config.template_cache_dir.trim())
+        };
+        if cache_dir.exists() && !cache_dir.is_dir() {
+            return Err(format!("template_cache_dir 不是目录: {}", cache_dir.display()));
         }
-        if !config.projects_root.trim().is_empty() {
-            let root = resolve_against(data_dir, config.projects_root.trim());
-            if root.exists() && !root.is_dir() {
-                return Err(format!("projects_root 不是目录: {}", root.display()));
-            }
+        let projects_dir = if config.projects_root.trim().is_empty() {
+            data_dir.join("projects")
+        } else {
+            resolve_against(data_dir, config.projects_root.trim())
+        };
+        if projects_dir.exists() && !projects_dir.is_dir() {
+            return Err(format!("projects_root 不是目录: {}", projects_dir.display()));
         }
         if !config.host_plugin_bin.trim().is_empty() {
             let raw = config.host_plugin_bin.trim();
@@ -132,12 +136,12 @@ impl Config {
             source,
             if config.template_ref.is_empty() { "default" } else { config.template_ref.as_str() },
             config.cache_refresh_minutes,
-            if config.projects_root.is_empty() { "(cwd)" } else { config.projects_root.as_str() },
+            if config.projects_root.is_empty() { "(data/projects)" } else { config.projects_root.as_str() },
             config.default_language,
             platforms,
             config.default_ui,
             config.allow_overwrite,
-            if config.host_plugin_bin.is_empty() { "PATH" } else { config.host_plugin_bin.as_str() },
+            if config.host_plugin_bin.is_empty() { "auto" } else { config.host_plugin_bin.as_str() },
             config.build_timeout_seconds,
         ))
     }

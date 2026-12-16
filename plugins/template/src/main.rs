@@ -257,7 +257,7 @@ impl Template {
             None if !self.config.projects_root.is_empty() => {
                 resolve_against(&self.data_dir, self.config.projects_root.trim())
             }
-            None => std::env::current_dir().map_err(|error| error.to_string())?,
+            None => self.data_dir.join("projects"),
         };
         fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
         let desc = opt_str(arguments, "desc")?
@@ -448,11 +448,14 @@ impl Template {
             };
             return plugin_alias(resolved);
         }
-        std::env::var("SVCD_PLUGIN_BIN")
+        if let Some(value) = std::env::var("SVCD_PLUGIN_BIN")
             .ok()
-            .map(|value| plugin_alias(value.trim().to_string()))
+            .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "plugin".to_string())
+        {
+            return plugin_alias(value);
+        }
+        discovered_host_bin(&self.data_dir)
     }
 
     fn verify_result(&self, arguments: &Value) -> Result<Value, String> {
@@ -512,6 +515,122 @@ fn plugin_alias(raw: String) -> String {
     }
 }
 
+/// Locate the host's `plugin` alias from the install tree without requiring
+/// `host_plugin_bin`: the running binary lives under the host install/data
+/// tree, so ancestors and the host config's `install_dir` usually hold it.
+/// Falls back to the alias name on PATH.
+fn discovered_host_bin(data_dir: &Path) -> String {
+    let alias = if cfg!(windows) { "plugin.exe" } else { "plugin" };
+    if let Some(value) = std::env::var("SVCD_HOST_BIN")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        return plugin_alias(value);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for key in [
+        "SVCD_INSTALL_DIR",
+        "SVCD_DATA_DIR",
+        "SVCD_TEMP_DIR",
+        "SVCD_PLUGIN_DIR",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            if !value.is_empty() {
+                roots.push(PathBuf::from(value));
+            }
+        }
+    }
+    roots.push(data_dir.to_path_buf());
+    if let Ok(exe) = std::env::current_exe() {
+        roots.push(exe);
+    }
+    for root in &roots {
+        if let Some(found) = alias_in_ancestors(root, alias) {
+            return found;
+        }
+    }
+    let mut configs: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("SVCD_CONFIG_DIR") {
+        if !dir.is_empty() {
+            configs.push(PathBuf::from(dir).join("svcd.conf"));
+        }
+    }
+    for root in &roots {
+        let mut current = if root.is_file() {
+            root.parent().map(Path::to_path_buf)
+        } else {
+            Some(root.clone())
+        };
+        while let Some(dir) = current {
+            for candidate in [dir.join("config").join("svcd.conf"), dir.join("svcd.conf")] {
+                if candidate.is_file() && !configs.contains(&candidate) {
+                    configs.push(candidate);
+                }
+            }
+            current = dir.parent().map(Path::to_path_buf);
+        }
+    }
+    for config in configs {
+        let Ok(text) = fs::read_to_string(&config) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            if key.trim() != "install_dir" {
+                continue;
+            }
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            let path = PathBuf::from(value);
+            let dir = if path.is_absolute() {
+                path
+            } else {
+                config
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(path)
+            };
+            let candidate = dir.join(alias);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+        if let Some(found) = config
+            .parent()
+            .and_then(|dir| alias_in_ancestors(dir, alias))
+        {
+            return found;
+        }
+    }
+    alias.to_string()
+}
+
+fn alias_in_ancestors(path: &Path, alias: &str) -> Option<String> {
+    let mut current = if path.is_file() {
+        path.parent()?.to_path_buf()
+    } else {
+        path.to_path_buf()
+    };
+    loop {
+        let candidate = current.join(alias);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+
 fn bundled_repo_root() -> PathBuf {
     if let Ok(value) = std::env::var("TEMPLATE_CORE_REPO") {
         if !value.trim().is_empty() {
@@ -522,6 +641,28 @@ fn bundled_repo_root() -> PathBuf {
         .ok()
         .and_then(|exe| exe.parent()?.parent().map(|payload| payload.join("template-repo")))
         .unwrap_or_else(|| PathBuf::from("template-repo"))
+}
+
+/// Svcd's data root: env `SVCD_DATA_DIR` for hooks/config-check, otherwise
+/// derive it from `<data>/cores/<id>`; a hand-built binary falls back to the
+/// plugin data directory.
+fn svcd_data_dir(plugin_dir: &Path) -> PathBuf {
+    if let Some(value) = std::env::var_os("SVCD_DATA_DIR") {
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    if let Some(container) = plugin_dir.parent() {
+        if matches!(
+            container.file_name().and_then(|name| name.to_str()),
+            Some("cores" | "plugins")
+        ) {
+            if let Some(root) = container.parent() {
+                return root.to_path_buf();
+            }
+        }
+    }
+    plugin_dir.join("data")
 }
 
 fn installed_plugin_root(exe: &Path) -> Option<PathBuf> {
@@ -706,7 +847,7 @@ fn run_quiet(mut command: Command, label: &str) -> Result<(), String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let plugin_dir = plugin_dir();
-    let data_dir = plugin_dir.join("data");
+    let data_dir = svcd_data_dir(&plugin_dir);
     if args.iter().any(|arg| arg == "--check-config") {
         let path = match config_path() {
             Some(path) => path,
@@ -793,6 +934,24 @@ mod tests {
         assert!(required_str(&json!({}), "dir").unwrap_err().contains("dir"));
         assert!(opt_str(&json!({"ui": ""}), "ui").is_err());
         assert!(opt_bool(&json!({"force": "yes"}), "force").is_err());
+    }
+
+    #[test]
+    fn host_plugin_bin_is_discovered_from_the_install_tree() {
+        let root = std::env::temp_dir().join(format!(
+            "template-host-discovery-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let alias = root.join(if cfg!(windows) { "plugin.exe" } else { "plugin" });
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(&alias, "fixture").unwrap();
+        let found = discovered_host_bin(&root.join("data"));
+        assert_eq!(PathBuf::from(found), alias);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

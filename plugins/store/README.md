@@ -28,9 +28,10 @@
 
 - `mode`: `online`（默认）沿用原有的 `Qiniu → Gitee → GitHub` 目录链和本地缓存；`local` 只读
   `catalog_path`，不会访问七牛/Gitee/GitHub，也不会回落远程源。
-- `catalog_path`: 本地模式必填。可指向目录（其中包含 `index.json`）或直接指向
-  `index.json`；相对路径从组件数据目录解析。`index.json` 必须能被解析，其中的包地址
-  必须是 catalog 根下的相对 `.spk` 路径（不接受 `http(s)://`、绝对路径、`..` 或反斜杠）。
+- `catalog_path`: 可指向目录（其中包含 `index.json`）或直接指向 `index.json`；
+  留空默认到 `<svcd data>/catalog`（首次本地发布会创建），相对路径从 svcd data 目录解析。
+  `index.json` 必须能被解析，其中的包地址必须是 catalog 根下的相对 `.spk` 路径
+  （不接受 `http(s)://`、绝对路径、`..` 或反斜杠）。
 - 本地模式的 `search` / `detail` / `changelog` / `refresh` / `download` /
   `download_status` / `download_cancel` 全程不发出远程请求；`release` 查询/下载会返回
   明确错误。
@@ -60,7 +61,7 @@
 ```
 
 - `publish_target`: 默认目标（`local` / `github` / `gitee`）。
-- `publish_local_dir`: 本地发布 catalog 根目录；相对路径从数据目录解析。
+- `publish_local_dir`: 本地发布 catalog 根目录；留空默认到 `<svcd data>/catalog`，相对路径从 svcd data 目录解析。
 - `publish_github_repo` / `publish_gitee_repo`: 默认/目标仓库 `owner/repo`；留空分别从
   `github_base` / `gitee_base` 推出官方仓库。`official=true` 直接向目标仓库提交；
   `official=false` 对目标仓库（可以是官方仓）fork 后向它提交 PR。
@@ -69,7 +70,7 @@
 - `signing_key_path`: 私有本地发布用的 Ed25519 私钥文件路径（只保存路径，不保存 PEM 内容）；
   不能位于 stage/包目录或本地 catalog 目录内，不写入日志、catalog 或错误响应。
 - `signing_key_id`: 可选，传给宿主 `plugin bundle --key-id`。
-- `host_plugin_bin`: 宿主 CLI 的 `plugin` 入口；留空用 `SVCD_PLUGIN_BIN` 或 PATH。
+- `host_plugin_bin`: 可选覆盖；留空自动从宿主安装目录、`SVCD_PLUGIN_DIR`、宿主配置的 `install_dir` 查找 `plugin` 别名，回退 `SVCD_PLUGIN_BIN` 与 PATH。
 - `gitee_token`: 非官方 Gitee 发布创建 fork/PR 的 API token；也可用 `GITEE_TOKEN` 环境变量。
 
 版本规则：读取目标已有应用版本；默认自动 `patch+1`（如 `0.1.0 → 0.1.1`），显式更高版本

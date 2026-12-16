@@ -126,8 +126,8 @@ pub struct Settings {
     /// Online chain or one local catalog directory.
     pub mode: Mode,
     /// Local catalog root: a directory containing `index.json`, or the
-    /// `index.json` file itself. Relative paths resolve from the plugin data
-    /// directory. Required in local mode.
+    /// `index.json` file itself. Relative paths resolve from the svcd data
+    /// directory; absent in local mode defaults to `<svcd data>/catalog`.
     pub catalog_path: Option<String>,
     /// Base URL of the bucket that holds `index.json` and the package bytes,
     /// without a trailing slash. Packages are read from here first.
@@ -383,14 +383,26 @@ impl Settings {
         };
         match mode {
             Mode::Local => {
-                let Some(raw) = catalog_path.as_deref() else {
-                    return Err("mode=local 时必须填 catalog_path（目录含 index.json 或直接指向 index.json）".into());
+                let file = match catalog_path.as_deref() {
+                    Some(raw) => Some(resolve_catalog_file(data_dir, raw)?),
+                    // No explicit path: the default `<svcd data>/catalog` may
+                    // not exist before the first local publish. If it exists,
+                    // validate its content like an explicit path.
+                    None => {
+                        let default_dir = data_dir.join("catalog");
+                        if default_dir.exists() {
+                            Some(resolve_catalog_file(data_dir, "catalog")?)
+                        } else {
+                            None
+                        }
+                    }
                 };
-                let file = resolve_catalog_file(data_dir, raw)?;
-                let text = fs::read_to_string(&file)
-                    .map_err(|error| format!("读取 {} 失败：{error}", file.display()))?;
-                crate::catalog::parse_json_local(&text, file.parent().unwrap_or(data_dir))
-                    .map_err(|error| format!("catalog_path 内容不合法：{error}"))?;
+                if let Some(file) = file {
+                    let text = fs::read_to_string(&file)
+                        .map_err(|error| format!("读取 {} 失败：{error}", file.display()))?;
+                    crate::catalog::parse_json_local(&text, file.parent().unwrap_or(data_dir))
+                        .map_err(|error| format!("catalog_path 内容不合法：{error}"))?;
+                }
             }
             Mode::Online => {}
         }
@@ -555,18 +567,19 @@ impl Settings {
             }
         }
 
+        let catalog_display = if mode == Mode::Local {
+            let raw = catalog_path.as_deref().unwrap_or("catalog");
+            resolve_catalog_file(data_dir, raw)
+                .unwrap_or_else(|_| data_dir.join("catalog").join("index.json"))
+                .display()
+                .to_string()
+        } else {
+            "(remote)".into()
+        };
         Ok(format!(
             "mode={} catalog={} publish={} branch={} key={} gitee_token={} cache={}min qiniu={} gitee={} github={} raw={} token={}",
             mode.as_str(),
-            if mode == Mode::Local {
-                catalog_path
-                    .as_deref()
-                    .and_then(|raw| resolve_catalog_file(data_dir, raw).ok())
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "(unchecked)".into())
-            } else {
-                "(remote)".into()
-            },
+            catalog_display,
             publish_target.as_str(),
             publish_branch,
             if signing_key.is_some() { "set" } else { "none" },
@@ -584,14 +597,14 @@ impl Settings {
     }
 
     /// The configured local catalog file, validated. Relative paths resolve
-    /// from the plugin data directory.
+    /// from the svcd data directory; an absent path defaults to `data/catalog`.
     pub fn local_catalog_file(&self, data_dir: &Path) -> Result<PathBuf, String> {
         let raw = self
             .catalog_path
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .ok_or_else(|| "store 处于 local 模式但没有配置 catalog_path".to_string())?;
+            .unwrap_or("catalog");
         resolve_catalog_file(data_dir, raw)
     }
 
@@ -1150,8 +1163,10 @@ mod tests {
         check(serde_json::json!({"mode":"local","catalog_path":index.to_string_lossy()}))
             .expect("direct index.json path");
 
-        let error = check(serde_json::json!({"mode":"local"})).unwrap_err();
-        assert!(error.contains("catalog_path"), "{error}");
+        // An absent catalog_path defaults to `<data>/catalog`; the existing
+        // default catalog above is validated.
+        let summary = check(serde_json::json!({"mode":"local"})).expect("default catalog path");
+        assert!(summary.contains("mode=local"), "{summary}");
         let error = check(serde_json::json!({"mode":"local","catalog_path":dir.join("missing").to_string_lossy()}))
             .unwrap_err();
         assert!(error.contains("不存在") || error.contains("index.json"), "{error}");
