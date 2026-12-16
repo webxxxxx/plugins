@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T01:58:00Z",
+  "generated_at": "2026-12-17T02:02:00Z",
   "releases": [
+    {
+      "version": "0.2.7",
+      "released": "2026-12-17T02:02:00Z",
+      "notes": "发布检查把 capability.invoke 的 flow:<id> 地址按 flow 引用解析（含 runActions 步骤），不再报“没有注册能力 flow:op”；打包时 flow:<id> 能力地址与 /flow/address/<id> 绑定路径按应用命名空间重写，并移除打包 flow 的客户端 bindings。"
+    },
     {
       "version": "0.2.6",
       "released": "2026-12-17T01:58:00Z",

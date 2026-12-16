@@ -221,7 +221,10 @@ fn record_call(call: &Value, refs: &mut Vec<ActionRef>, seen: &mut BTreeSet<Stri
                 .and_then(Value::as_str)
                 .filter(|address| !address.is_empty())
             {
-                push(RefKind::Capability, address.to_string(), None);
+                match address.strip_prefix("flow:").map(str::trim).filter(|id| !id.is_empty()) {
+                    Some(flow_id) => push(RefKind::Flow, flow_id.to_string(), None),
+                    None => push(RefKind::Capability, address.to_string(), None),
+                }
             }
         }
         "flow.start" => {
@@ -256,7 +259,14 @@ fn record_call(call: &Value, refs: &mut Vec<ActionRef>, seen: &mut BTreeSet<Stri
                             .filter(|address| !address.is_empty());
                         match (step_name.as_str(), address) {
                             ("capability.invoke", Some(address)) => {
-                                push(RefKind::Capability, address.to_string(), None);
+                                match address
+                                    .strip_prefix("flow:")
+                                    .map(str::trim)
+                                    .filter(|id| !id.is_empty())
+                                {
+                                    Some(flow_id) => push(RefKind::Flow, flow_id.to_string(), None),
+                                    None => push(RefKind::Capability, address.to_string(), None),
+                                }
                             }
                             ("flow.start", Some(address)) => {
                                 let version = step_args
@@ -959,10 +969,30 @@ fn namespace_call_args(
 ) {
     match name {
         "capability.invoke" => {
+            let mut bundled = false;
             if let Some(Value::String(address)) = args.get_mut("address") {
-                if let Some(next) = namespace_capability_address(app, plugins, address) {
+                if let Some(flow_id) = address
+                    .strip_prefix("flow:")
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                {
+                    let is_bundled_flow =
+                        flows.contains(&flow_id) || is_app_prefixed(app, &flow_id);
+                    let next = if flows.contains(&flow_id) {
+                        prefixed(app, &flow_id)
+                    } else {
+                        flow_id
+                    };
+                    *address = format!("flow:{next}");
+                    bundled = is_bundled_flow;
+                } else if let Some(next) = namespace_capability_address(app, plugins, address) {
                     *address = next;
                 }
+            }
+            // 打包后的应用 flow 使用固定 bindings；宿主拒绝客户端再传 bindings。
+            if bundled {
+                args.remove("bindings");
             }
         }
         "flow.start" => {
@@ -1058,7 +1088,43 @@ pub fn namespace_snapshot(
     let plugins: BTreeSet<String> = plugin_ids.iter().cloned().collect();
     let flows: BTreeSet<String> = flow_ids.iter().cloned().collect();
     namespace_snapshot_value(snapshot, app, &plugins, &flows);
+    namespace_flow_path(snapshot, app, &flows);
     Ok(())
+}
+
+/// 页面里绑定/引用 `/flow/address/<flowId>...` 的路径跟随打包后的 flow id 加
+/// `<app>.` 前缀（FlowResult 的 runId、setData/capability 结果绑定等）。
+fn namespace_flow_path(value: &mut Value, app: &str, flows: &BTreeSet<String>) {
+    match value {
+        Value::String(path) => {
+            let Some(rest) = path.strip_prefix("/flow/address/") else {
+                return;
+            };
+            let (id, tail) = match rest.split_once('/') {
+                Some((id, tail)) => (id, Some(tail)),
+                None => (rest, None),
+            };
+            if !flows.contains(id) {
+                return;
+            }
+            let next = prefixed(app, id);
+            *path = match tail {
+                Some(tail) => format!("/flow/address/{next}/{tail}"),
+                None => format!("/flow/address/{next}"),
+            };
+        }
+        Value::Object(map) => {
+            for child in map.values_mut() {
+                namespace_flow_path(child, app, flows);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                namespace_flow_path(child, app, flows);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn namespace_subflows(value: &mut Value, app: &str, flows: &BTreeSet<String>) {
@@ -1649,8 +1715,16 @@ mod tests {
                     "call": "runActions",
                     "args": { "steps": [
                         { "capability.invoke": { "address": "plug-a.echo" } },
+                        { "capability.invoke": { "address": "flow:greet" } },
                         { "flow.start": { "address": "greet" } }
                     ]}
+                }},
+            }, {
+                "id": "flowcap",
+                "component": "Button",
+                "action": { "functionCall": {
+                    "call": "capability.invoke",
+                    "args": { "address": "flow:child" }
                 }},
             }]
         }));
@@ -1661,6 +1735,12 @@ mod tests {
         assert!(refs
             .iter()
             .any(|r| r.kind == RefKind::Flow && r.address == "greet"));
+        assert!(refs
+            .iter()
+            .any(|r| r.kind == RefKind::Flow && r.address == "child"));
+        assert!(!refs
+            .iter()
+            .any(|r| r.kind == RefKind::Capability && r.address.starts_with("flow:")));
         assert_eq!(
             refs.iter()
                 .filter(|r| r.kind == RefKind::Capability)
@@ -1677,8 +1757,8 @@ mod tests {
                 "id": "btn",
                 "component": "Button",
                 "action": { "functionCall": {
-                    "call": "flow.start",
-                    "args": { "address": "greet" }
+                    "call": "capability.invoke",
+                    "args": { "address": "flow:greet" }
                 }},
             }]
         }));
@@ -1971,7 +2051,34 @@ mod tests {
                         ]}
                     }}
                 },
-                { "id": "run", "component": "FlowRun", "flow": "greet", "version": "1.0.0" }
+                { "id": "run", "component": "FlowRun", "flow": "greet", "version": "1.0.0" },
+                {
+                    "id": "flowcap",
+                    "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "capability.invoke",
+                        "args": {
+                            "address": "flow:greet",
+                            "bindings": { "x@1": { "provider": "plug-a" } },
+                            "input": { "path": "/form" }
+                        }
+                    }}
+                },
+                {
+                    "id": "flowresult",
+                    "component": "FlowResult",
+                    "runId": { "path": "/flow/address/greet/runId" }
+                },
+                {
+                    "id": "flowmulti",
+                    "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "runActions",
+                        "args": { "steps": [
+                            { "capability.invoke": { "address": "flow:child", "bindings": { "x@1": { "provider": "plug-a" } } } }
+                        ]}
+                    }}
+                }
             ]
         });
         namespace_snapshot(&mut snapshot, "myapp", &plugins, &flows).expect("namespace");
@@ -1995,6 +2102,15 @@ mod tests {
         assert_eq!(steps[1]["flow.start"]["address"], "myapp.child");
         assert!(steps[1]["flow.start"].get("bindings").is_none());
         assert_eq!(components[4]["flow"], "myapp.greet");
+        let flow_cap = &components[5]["action"]["functionCall"]["args"];
+        assert_eq!(flow_cap["address"], "flow:myapp.greet");
+        assert!(flow_cap.get("bindings").is_none(), "bundled flow bindings are fixed");
+        assert_eq!(components[6]["runId"]["path"], "/flow/address/myapp.greet/runId");
+        let flow_steps = components[7]["action"]["functionCall"]["args"]["steps"]
+            .as_array()
+            .unwrap();
+        assert_eq!(flow_steps[0]["capability.invoke"]["address"], "flow:myapp.child");
+        assert!(flow_steps[0]["capability.invoke"].get("bindings").is_none());
 
         // Running the rewrite a second time must not double-prefix.
         namespace_snapshot(&mut snapshot, "myapp", &plugins, &flows).expect("idempotent");
@@ -2003,6 +2119,14 @@ mod tests {
             "myapp.plug-a.echo"
         );
         assert_eq!(snapshot["components"][4]["flow"], "myapp.greet");
+        assert_eq!(
+            snapshot["components"][5]["action"]["functionCall"]["args"]["address"],
+            "flow:myapp.greet"
+        );
+        assert_eq!(
+            snapshot["components"][6]["runId"]["path"],
+            "/flow/address/myapp.greet/runId"
+        );
     }
 
     #[test]
