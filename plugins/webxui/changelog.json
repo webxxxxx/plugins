@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:16:00Z",
+  "generated_at": "2026-12-17T03:12:00Z",
   "releases": [
+    {
+      "version": "0.2.14",
+      "released": "2026-12-17T03:12:00Z",
+      "notes": "插件/工作流调色板右侧 + 改为与组件列表一致的手柄图标；修复名为 index 的非入口页 AOT 预览落到入口页的问题。"
+    },
     {
       "version": "0.2.13",
       "released": "2026-12-17T03:16:00Z",
