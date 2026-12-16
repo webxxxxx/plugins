@@ -40,7 +40,19 @@ const ICONS = {
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 7.8 8.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M11.5 9.6v3.4a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
   download:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  publish:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 12.4 6 11 7.4 8.9 5.3v4.2H7.1V5.3L5 7.4 3.6 6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 11.5v2h10v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
 };
+
+const PUBLISH_PLATFORMS = [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "armv7-unknown-linux-musleabihf",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+];
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) =>
@@ -194,6 +206,9 @@ function projectRow(file) {
         <button class="icon-btn" type="button" data-action="new-page" title="新建页面" aria-label="在 ${escapeHtml(
           file.name,
         )} 里新建页面">${ICONS.plus}</button>
+        <button class="icon-btn" type="button" data-action="publish" title="发布应用工程" aria-label="发布 ${escapeHtml(
+          file.name,
+        )}">${ICONS.publish}</button>
         <button class="icon-btn" type="button" data-action="export" title="导出 .wxui" aria-label="导出 ${escapeHtml(
           file.name,
         )}">${ICONS.download}</button>
@@ -469,6 +484,306 @@ function importDialog(name) {
   });
 }
 
+// ---------- 发布 ----------
+
+let publishFileId = null;
+let publishIcon = "";
+
+function renderPublishPlatforms(selected) {
+  const chosen = new Set(selected ?? []);
+  $("publish-platforms").innerHTML = PUBLISH_PLATFORMS.map(
+    (platform) =>
+      `<label><input type="checkbox" value="${escapeHtml(platform)}" ${
+        chosen.has(platform) ? "checked" : ""
+      } /> ${escapeHtml(platform)}</label>`,
+  ).join("");
+}
+
+function readPublishMeta() {
+  const platforms = [...document.querySelectorAll("#publish-platforms input[type=checkbox]:checked")].map(
+    (el) => el.value,
+  );
+  return {
+    id: $("publish-id").value.trim(),
+    name: $("publish-name").value.trim(),
+    version: $("publish-version").value.trim(),
+    desc: $("publish-desc").value.trim(),
+    icon: publishIcon,
+    platforms,
+  };
+}
+
+function renderPublishPlan(plan) {
+  const host = $("publish-plan");
+  host.classList.toggle("error", !plan.ok);
+  const lines = [plan.ok ? "检查通过" : "检查未通过"];
+  if (Array.isArray(plan.platforms) && plan.platforms.length > 0) {
+    lines.push(`目标平台（交集）：${plan.platforms.join(", ")}`);
+  } else if (Array.isArray(plan.targetPlatforms) && plan.targetPlatforms.length > 0) {
+    lines.push(`目标平台：${plan.targetPlatforms.join(", ")}`);
+  }
+  if (Array.isArray(plan.dependencies) && plan.dependencies.length > 0) {
+    lines.push("依赖组件：");
+    for (const dep of plan.dependencies) {
+      lines.push(
+        `  - ${dep.id}@${dep.version} [${(dep.platforms ?? []).join(", ") || "未知平台"}]`,
+      );
+    }
+  }
+  if (Array.isArray(plan.flows) && plan.flows.length > 0) {
+    lines.push("随包 flow：");
+    for (const flow of plan.flows) {
+      lines.push(`  - ${flow.id}@${flow.version}`);
+    }
+  }
+  if (Array.isArray(plan.hostDependencies) && plan.hostDependencies.length > 0) {
+    lines.push(`宿主提供（不打包）：${plan.hostDependencies.join("、")}`);
+  }
+  if (Array.isArray(plan.errors) && plan.errors.length > 0) {
+    lines.push("缺项 / 错误：");
+    for (const error of plan.errors) lines.push(`  - ${error}`);
+  }
+  host.textContent = lines.join("\n");
+}
+
+async function fetchDescriptors() {
+  const descriptors = await ui.hostRequest("editor/descriptors");
+  // 能力描述符不带插件 manifest 的 dependencies；把可达插件的 manifest 取回附上，
+  // 计划才能把「被调用插件 → manifest dependencies」也闭包进去。
+  const plugins = {};
+  const queue = [];
+  for (const capability of descriptors?.capabilities ?? []) {
+    if (typeof capability?.plugin === "string") queue.push(capability.plugin);
+  }
+  for (const flow of descriptors?.flows ?? []) {
+    for (const dependency of flow?.dependencies ?? []) {
+      if (dependency?.serviceKind !== "plugin") continue;
+      const id = dependency?.service ?? dependency?.id;
+      if (typeof id === "string") queue.push(id);
+    }
+  }
+  const seen = new Set();
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    try {
+      const manifest = await ui.hostRequest(`plugins/${encodeURIComponent(id)}/manifest`);
+      if (manifest === null || typeof manifest !== "object") continue;
+      plugins[id] = manifest;
+      for (const dependency of manifest.dependencies ?? []) {
+        if (typeof dependency === "string") queue.push(dependency);
+      }
+    } catch {
+      // 未安装的插件留给计划列为缺项，或由 flow 描述符的 dependency 补出版本。
+    }
+  }
+  return { ...descriptors, plugins };
+}
+
+async function fetchFlowDefinition(id) {
+  const response = await ui.hostRequest(`flows/${encodeURIComponent(id)}/definition`);
+  const definition = response?.definition;
+  if (definition === null || typeof definition !== "object") {
+    throw new Error(`flow ${id} 没有定义`);
+  }
+  return definition;
+}
+
+/** 本机已安装版本经宿主 export 取 `.spk` 并传成 blob；取不到时留给后台走商城。 */
+async function collectInstalledPackages(requirements) {
+  const packages = [];
+  const fields = {};
+  let index = 0;
+  for (const req of requirements ?? []) {
+    try {
+      const manifest = await ui.hostRequest(`plugins/${encodeURIComponent(req.id)}/manifest`);
+      if (
+        manifest?.id !== req.id ||
+        manifest?.version !== req.version ||
+        manifest?.platform !== req.platform
+      ) {
+        continue;
+      }
+      const response = await fetch(`/api/v1/export/${encodeURIComponent(req.id)}/spk`, {
+        credentials: "same-origin",
+        headers: { "x-svcd-csrf": "1" },
+      });
+      if (!response.ok) continue;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const uploaded = await ui.uploadBlob(
+        new File([bytes], `${req.id}-${req.version}-${req.platform}.spk`, {
+          type: "application/octet-stream",
+        }),
+      );
+      if (typeof uploaded?.id !== "string") continue;
+      const field = `pkg${index}`;
+      index += 1;
+      fields[field] = ui.blobArg(uploaded.id);
+      packages.push({ id: req.id, version: req.version, platform: req.platform, field });
+    } catch {
+      // 这个平台本机没有匹配版本；后台再按精确版本问商城。
+    }
+  }
+  return { packages, fields };
+}
+
+async function refreshPublishPlan() {
+  if (publishFileId === null) return;
+  const meta = readPublishMeta();
+  try {
+    const descriptors = await fetchDescriptors();
+    const plan = await invoke("publish_plan", {
+      id: publishFileId,
+      app: meta,
+      descriptors,
+    });
+    renderPublishPlan(plan);
+  } catch (error) {
+    const host = $("publish-plan");
+    host.classList.add("error");
+    host.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function openPublishDialog(file) {
+  publishFileId = file.id;
+  try {
+    const info = await invoke("get_app_meta", { id: file.id });
+    const app = info.app ?? {};
+    publishIcon = typeof app.icon === "string" ? app.icon : "";
+    $("publish-id").value = app.id ?? "";
+    $("publish-name").value = app.name ?? "";
+    $("publish-version").value = app.version ?? "";
+    $("publish-desc").value = app.desc ?? "";
+    $("publish-icon-name").textContent = publishIcon ? `当前图标：${publishIcon}` : "未设置";
+    renderPublishPlatforms(Array.isArray(app.platforms) ? app.platforms : []);
+    const thin = document.querySelector('input[name="publish-mode"][value="thin"]');
+    if (thin !== null) thin.checked = true;
+    $("publish-outdir").value = "";
+    $("publish-build").checked = false;
+    $("publish-plan").className = "publish-plan";
+    $("publish-plan").textContent = "检查中…";
+    openDialog($("publish-dialog"));
+    await refreshPublishPlan();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function savePublishMeta() {
+  if (publishFileId === null) return;
+  const meta = readPublishMeta();
+  try {
+    const saved = await invoke("save_app_meta", { id: publishFileId, app: meta });
+    publishIcon = saved.app?.icon ?? publishIcon;
+    $("publish-icon-name").textContent = publishIcon ? `当前图标：${publishIcon}` : "未设置";
+    await refresh();
+    await refreshPublishPlan();
+    toast("已保存应用元数据");
+  } catch (error) {
+    const host = $("publish-plan");
+    host.classList.add("error");
+    host.textContent = error instanceof Error ? error.message : String(error);
+    fail(error);
+  }
+}
+
+async function runPublish() {
+  if (publishFileId === null) return;
+  const meta = readPublishMeta();
+  const mode = document.querySelector('input[name="publish-mode"]:checked')?.value ?? "thin";
+  const outDir = $("publish-outdir").value.trim();
+  const buildAfterExport = $("publish-build").checked;
+  const button = $("publish-run");
+  button.disabled = true;
+  const host = $("publish-plan");
+  try {
+    if (buildAfterExport && outDir === "") {
+      throw new Error("调用 plugin-tools build 需要填写导出目录");
+    }
+    host.className = "publish-plan";
+    host.textContent = "正在保存元数据并检查…";
+    await invoke("save_app_meta", { id: publishFileId, app: meta });
+    await refresh();
+    const descriptors = await fetchDescriptors();
+    const plan = await invoke("publish_plan", {
+      id: publishFileId,
+      app: meta,
+      descriptors,
+    });
+    renderPublishPlan(plan);
+    if (!plan.ok) {
+      toast("发布前检查未通过，先处理缺项");
+      return;
+    }
+    host.className = "publish-plan";
+    host.textContent = "正在读取 flow 定义与依赖组件…";
+    const flowDefinitions = {};
+    for (const flow of plan.flows ?? []) {
+      flowDefinitions[flow.id] = await fetchFlowDefinition(flow.id);
+    }
+    const { packages, fields } = await collectInstalledPackages(plan.requirements);
+    host.textContent = "正在导出应用工程（依赖组件从本机导出或商城下载）…";
+    const args = {
+      id: publishFileId,
+      mode,
+      descriptors,
+      flowDefinitions,
+      packages,
+      ...fields,
+    };
+    if (outDir !== "") args.outDir = outDir;
+    if (buildAfterExport) args.build = true;
+    const result = await ui.invokeResult("publish_project", args, { timeoutMs: 600000 });
+    if (result.isError) throw new Error(result.text || "导出失败");
+    const blobId = result.structuredContent && result.structuredContent.$blob;
+    if (typeof blobId === "string" && blobId !== "") {
+      await ui.downloadBlob(blobId, { filename: `${meta.id}-${mode}.zip` });
+      toast(`已导出 ${meta.id}-${mode}.zip`);
+    } else {
+      const info = JSON.parse(result.text || "{}");
+      toast(
+        info.build ? `已导出到 ${info.path ?? outDir} 并完成 plugin-tools build` : `已导出到 ${info.path ?? outDir}`,
+      );
+    }
+    host.textContent = `已完成：${meta.id}（${mode === "fat" ? "完整包" : "精简包"}）`;
+  } catch (error) {
+    host.classList.add("error");
+    host.textContent = error instanceof Error ? error.message : String(error);
+    fail(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("publish-cancel").addEventListener("click", () => closeDialog($("publish-dialog")));
+$("publish-save").addEventListener("click", () => void savePublishMeta());
+$("publish-run").addEventListener("click", () => void runPublish());
+for (const id of ["publish-id", "publish-name", "publish-version", "publish-desc"]) {
+  $(id).addEventListener("change", () => void refreshPublishPlan());
+}
+$("publish-platforms").addEventListener("change", () => void refreshPublishPlan());
+$("publish-icon").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  if (file === undefined || publishFileId === null) return;
+  try {
+    const uploaded = await ui.uploadBlob(file);
+    const asset = await invoke("upload_asset", {
+      fileId: publishFileId,
+      blob: ui.blobArg(uploaded.id),
+      name: file.name,
+      mime: file.type || undefined,
+    });
+    const stored = asset.asset?.stored ?? asset.stored ?? "";
+    publishIcon = stored;
+    $("publish-icon-name").textContent = publishIcon ? `当前图标：${publishIcon}` : "未设置";
+    toast("图标已上传，保存元数据后生效");
+  } catch (error) {
+    fail(error);
+  }
+});
+
 // ---------- 操作 ----------
 
 async function refresh() {
@@ -622,6 +937,8 @@ async function exportProject(file) {
     updatedAt: file.updatedAt,
     pages: doc.pages,
   };
+  if (doc.tokens !== undefined) body.tokens = doc.tokens;
+  if (doc.app !== undefined) body.app = doc.app;
   const blob = new Blob([`${JSON.stringify(body, null, 2)}\n`], {
     type: "application/json",
   });
@@ -842,6 +1159,7 @@ $("tree").addEventListener("click", async (event) => {
       return;
     }
     if (name === "new-page") return void newPage(fileId);
+    if (name === "publish") return void openPublishDialog(file);
     if (name === "export") return void exportProject(file);
     if (name === "rename") return void renameProject(file);
     if (name === "rename-page") return void renamePage(file, row.dataset.page);

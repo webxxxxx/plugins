@@ -67,6 +67,55 @@
     </form>
   </dialog>
 
+  <dialog id="publish-dialog" aria-labelledby="publish-title">
+    <form method="dialog">
+      <div class="dialog-head"><h2 id="publish-title">发布应用</h2></div>
+      <div class="dialog-body publish-body">
+        <div class="field">
+          <label for="publish-id">应用 id</label>
+          <input id="publish-id" maxlength="64" placeholder="小写字母/数字/_-，例如 my-app" />
+        </div>
+        <div class="field">
+          <label for="publish-name">名称</label>
+          <input id="publish-name" maxlength="120" />
+        </div>
+        <div class="field">
+          <label for="publish-version">版本</label>
+          <input id="publish-version" maxlength="64" placeholder="0.1.0" />
+        </div>
+        <div class="field">
+          <label for="publish-desc">描述</label>
+          <input id="publish-desc" maxlength="200" />
+        </div>
+        <div class="field">
+          <label for="publish-icon">图标（png / svg / ico / icns）</label>
+          <input id="publish-icon" type="file" accept=".png,.svg,.ico,.icns,image/png,image/svg+xml" />
+          <span class="hint" id="publish-icon-name"></span>
+        </div>
+        <fieldset class="publish-platforms">
+          <legend>目标平台（不选时默认本机平台）</legend>
+          <div id="publish-platforms"></div>
+        </fieldset>
+        <fieldset class="publish-mode">
+          <legend>包形态</legend>
+          <label><input type="radio" name="publish-mode" value="thin" checked /> 精简包（默认，只带引用锁）</label>
+          <label><input type="radio" name="publish-mode" value="fat" /> 完整包（内嵌依赖组件载荷）</label>
+        </fieldset>
+        <div class="field">
+          <label for="publish-outdir">导出目录（可选，绝对路径；留空则下载 zip）</label>
+          <input id="publish-outdir" maxlength="400" placeholder="例如 D:\\apps\\export" />
+          <label class="publish-build"><input type="checkbox" id="publish-build" /> 导出到目录后顺手调用 <code>plugin-tools build</code>（需本机 PATH 有 plugin-tools）</label>
+        </div>
+        <div class="publish-plan" id="publish-plan" aria-live="polite"></div>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="publish-cancel">取消</button>
+        <button class="btn" type="button" id="publish-save">保存元数据</button>
+        <button class="btn primary" type="button" id="publish-run">导出</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog">
       <div class="dialog-head"><h2 id="confirm-title">删除</h2></div>

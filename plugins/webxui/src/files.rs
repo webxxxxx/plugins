@@ -162,6 +162,10 @@ pub fn save_with_tokens(
         // 老的 save 调用没有 tokens 参数：保留文件里已有的变量，不能静默丢掉。
         file["tokens"] = tokens.clone();
     }
+    // 应用元数据是项目的一部分，编辑器自动保存页面时不能把它抹掉。
+    if let Some(app) = existing.as_ref().and_then(|file| file.get("app")) {
+        file["app"] = app.clone();
+    }
     write_current(paths, id, &file)?;
     let mut result = summary(paths, &file);
     if let Some(label) = checkpoint {
@@ -169,6 +173,22 @@ pub fn save_with_tokens(
         result["version"] = version;
     }
     Ok(result)
+}
+
+/// Save only the app metadata block. Page revision and updatedAt stay
+/// untouched, so an editor with the project open is not forced into a conflict.
+pub fn save_app(paths: &Paths, id: &str, app: &Value) -> Result<Value, String> {
+    validate_id(id)?;
+    if !app.is_object() {
+        return Err("app 必须是对象".to_string());
+    }
+    let mut file = get(paths, id)?;
+    if file.get("synthetic").and_then(Value::as_bool) == Some(true) {
+        return Err("兼容视图不能保存应用元数据".to_string());
+    }
+    file["app"] = app.clone();
+    write_current(paths, id, &file)?;
+    Ok(summary(paths, &file))
 }
 
 /// Create an empty file. Fails when the id is taken.
@@ -185,8 +205,8 @@ pub fn create(
         return Err(format!("文件 {id} 已存在"));
     }
     match page {
-        Some(page) => create_from_pages(paths, id, name, std::slice::from_ref(page), None),
-        None => create_from_pages(paths, id, name, &[], None),
+        Some(page) => create_from_pages(paths, id, name, std::slice::from_ref(page), None, None),
+        None => create_from_pages(paths, id, name, &[], None, None),
     }
 }
 
@@ -212,6 +232,7 @@ pub fn duplicate(paths: &Paths, from: &str, to: &str, name: Option<&str>) -> Res
         name.or(Some(fallback.as_str())),
         &pages,
         source.get("tokens"),
+        source.get("app"),
     )
 }
 
@@ -248,7 +269,14 @@ pub fn import_document(
         .filter(|id| validate_id(id).is_ok())
         .unwrap_or_else(|| slugify(name));
     let id = unique_id(paths, &base);
-    let result = create_from_pages(paths, &id, Some(name), pages, document.get("tokens"))?;
+    let result = create_from_pages(
+        paths,
+        &id,
+        Some(name),
+        pages,
+        document.get("tokens"),
+        document.get("app"),
+    )?;
     Ok(result)
 }
 
@@ -303,6 +331,7 @@ pub fn import_archive(
             Some(name),
             rewritten.as_array().map(Vec::as_slice).unwrap_or(&[]),
             document.get("tokens"),
+            document.get("app"),
         )?;
         Ok(())
     })() {
@@ -359,6 +388,7 @@ fn create_from_pages(
     name: Option<&str>,
     pages: &[Value],
     tokens: Option<&Value>,
+    app: Option<&Value>,
 ) -> Result<Value, String> {
     if current_path(paths, id).is_file() {
         return Err(format!("文件 {id} 已存在"));
@@ -378,6 +408,9 @@ fn create_from_pages(
     });
     if let Some(tokens) = tokens {
         file["tokens"] = tokens.clone();
+    }
+    if let Some(app) = app {
+        file["app"] = app.clone();
     }
     write_current(paths, id, &file)?;
     Ok(summary(paths, &file))
@@ -916,6 +949,7 @@ fn summary(paths: &Paths, file: &Value) -> Value {
         "pages": pages,
         "versions": version_count(paths, id),
         "synthetic": file.get("synthetic").cloned().unwrap_or(Value::Bool(false)),
+        "app": file.get("app").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -1046,6 +1080,30 @@ mod tests {
             "title": text,
             "snapshot": { "surfaceId": name, "dataModel": { "title": text }, "components": [] }
         })
+    }
+
+    #[test]
+    fn app_metadata_survives_saves_and_is_imported_with_the_document() {
+        let paths = paths();
+        save(&paths, "demo", None, &[], None, None).expect("save");
+        let saved = save_app(&paths, "demo", &json!({"id": "demoapp", "version": "1.2.3"})).expect("save app");
+        assert_eq!(saved["app"]["id"], "demoapp");
+        let revision = saved["revision"].as_u64().unwrap();
+        let after = save(&paths, "demo", None, &[], None, Some(revision)).expect("page save");
+        assert_eq!(after["app"]["version"], "1.2.3", "page save must keep app");
+        let imported = import_document(
+            &paths,
+            &json!({
+                "format": FILE_FORMAT,
+                "id": "source",
+                "name": "来源",
+                "pages": [],
+                "app": {"id": "imported"}
+            }),
+            None,
+        )
+        .expect("import");
+        assert_eq!(imported["app"]["id"], "imported");
     }
 
     #[test]

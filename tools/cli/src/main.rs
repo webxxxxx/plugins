@@ -1,10 +1,10 @@
 //! CLI entry for `plugin-tools`. See `lib.rs` for the four verbs.
 
 use plugin_tools::{
-    build_from_recipe, check_overlay_names, check_variant_dirs, devkey, host_triple, instantiate, languages_for,
-    merged_manifest, overlays, pack, parse_manifest, parse_meta, pascal, plugin_id_of, read_base,
-    read_recipe, stage_package, sync, valid_name, vendor_sdk, write_json, write_project, Package,
-    Project, Repo, TempStage, FAMILIES, PLATFORMS,
+    build_from_recipe, check_overlay_names, check_variant_dirs, composite_project, devkey, host_triple,
+    instantiate, languages_for, merged_manifest, overlays, pack, parse_manifest, parse_meta, pascal,
+    plugin_id_of, read_base, read_project, read_recipe, stage_package, sync, valid_name, vendor_sdk,
+    write_json, write_project, Package, Project, Repo, TempStage, FAMILIES, PLATFORMS,
 };
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ fn usage() {
 
   template <name>   从 templates/<lang> 创建项目（先选平台，再选语言）
       --platforms <ids>   逗号分隔的目标三元组（非交互时必填）
-      --lang <id>         可选项由平台决定：rust | c | shell | powershell | script
+      --lang <id>         可选项由平台决定：rust | c | shell | powershell | script | app（复合应用）
       --dir <path>        生成到哪（相对当前目录，默认 plugins）
       --template-repo <p> 模板仓库：本地目录或 git 地址（默认从 cwd 向上找）
       --refresh           重新 clone 模板仓库（默认复用缓存）
@@ -96,6 +96,8 @@ fn usage() {
       --key <pem>         用这把钥签名；不给则产出未签名包
       --out <file>        产物路径（仅在只打一个包时生效）
       --stage <dir>       把包写到 <dir>/package 并从那里打包（发布流水线打 tar 用）
+      --fat               复合包：把依赖组件载荷打进包（默认精简包；
+                          .plugin.json 的 bundle=fat 也打开，命令行优先）
       --no-verify         跳过 plugin verify
 
   不给 --platform 时按插件声明的 platforms 打；.plugin.json 没写 platforms 就打全部 7 个。
@@ -159,6 +161,7 @@ const KNOWN_FLAGS: &[&str] = &[
     "--key",
     "--out",
     "--stage",
+    "--fat",
     "--no-verify",
     "--json",
     "--help",
@@ -506,6 +509,7 @@ fn template(args: &[String]) -> Result<(), String> {
             platforms: platforms.clone(),
             variants: Vec::new(),
             ci: None,
+            bundle: None,
         },
     )?;
 
@@ -872,6 +876,17 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
     let meta = parse_meta(&base)?;
     let id = plugin_id_of(&root, meta.id.as_deref())?;
     let recipe = read_recipe(&root)?;
+    let project = read_project(&root)?;
+    let composite = composite_project(&root);
+    // The project file carries the publish dialog's full/slim choice; --fat
+    // overrides it for a local build.
+    let fat = has(args, "--fat") || project.fat_bundle()?;
+    if fat && !composite {
+        return Err(
+            "--fat / bundle=fat applies only to a composite app project (package/flows or platforms/<triple>/components/*.spk / components)"
+                .into(),
+        );
+    }
     // One unit per package: every declared platform, plus each variant that
     // names it (a device-restricted build of the same triple).
     let units = plugin_tools::resolve_units(
@@ -939,6 +954,11 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
         };
         let view = merged.as_ref().unwrap_or(&base);
         let manifest = parse_manifest(view, &format!("manifest for {platform}"))?;
+        if !composite && manifest.exec.is_none() {
+            return Err(format!(
+                "manifest for {platform}: no exec.path — put the entry in platforms/<family>.json (unix / windows), in platforms/<triple>.json, or write it in package/manifest.json"
+            ));
+        }
         plugin_tools::assert_icons(&root, &manifest)?;
         // The recipe decides how to reach a platform; `{platform}` is available to
         // it, so `cargo build --target {platform}` is a one-line change.
@@ -966,6 +986,14 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
         // A unit that brings its own payload overlay has to be staged even when
         // nothing else moves: `package/` alone is the wrong tree for it.
         let unit_overlay = plugin_tools::variant_overlay(&root, unit.device.as_deref()).is_some();
+        // A composite app keeps each platform's component .spk inputs under
+        // platforms/<triple>/components/, so the stage has to place them under
+        // package/components/ for the host bundler.
+        let platform_components = root
+            .join("platforms")
+            .join(platform)
+            .join("components")
+            .is_dir();
         // A renamed artifact (`demo` staged as `demo.exe`) also needs the stage:
         // the host only rewrites `exec.path` from `--exec`, so any other entry
         // naming that binary (`configCheck.path`) would still point at a file
@@ -974,6 +1002,7 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
             || stage_root.is_some()
             || has_scripts
             || unit_overlay
+            || platform_components
             || exec.is_some()
         {
             let stage = match &stage_root {
@@ -1012,7 +1041,17 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
             key.as_deref(),
             if units.len() == 1 { out.as_deref() } else { None },
             exec.as_deref(),
+            fat,
         )?;
+        // The release sign job re-bundles the staged tree without plugin-tools;
+        // the marker is how a composite app tells it to keep --fat.
+        if composite {
+            if let Some(dir) = &stage_root {
+                let marker = if fat { "fat\n" } else { "thin\n" };
+                std::fs::write(dir.join("bundle"), marker)
+                    .map_err(|error| format!("write {}: {}", dir.join("bundle").display(), error))?;
+            }
+        }
         if !has(args, "--no-verify") {
             let bin = std::env::var("SVCD_PLUGIN_BIN").unwrap_or_else(|_| "plugin".to_string());
             let _ = std::process::Command::new(&bin)

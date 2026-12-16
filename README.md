@@ -76,7 +76,7 @@ icons/...              可选：包图标
 | `sdk/shell` | POSIX sh 协议壳 `svcd-plugin.sh` |
 | `sdk/powershell` | PowerShell 协议壳 `SvcdPlugin.ps1` |
 | `sdk/web` | 浏览器 ESM toolkit `plugin-ui.mjs`：invoke / SSE / WS / 上传下载 / 宿主请求 |
-| `templates/{rust,c,shell,powershell,script}` | 五种语言的模板；`plugin-tools template` 从这些目录生成项目 |
+| `templates/{rust,c,shell,powershell,script,app}` | 五种语言模板加复合应用工程模板（`app`）；`plugin-tools template` 从这些目录生成项目 |
 | `samples/hello-*` | 四份等价的手写参考实现（Rust / C / Shell / PowerShell），同一组五能力 |
 | `plugins/<id>` | 真实插件；每个插件的 `package/` 是唯一打包根 |
 | `flows/` | 跨插件的 `flow/2.0` 工作流（目前有 `poster-from-brief`：openai + mcp + photocraft 出海报） |
@@ -87,7 +87,7 @@ icons/...              可选：包图标
 | `tools/check-shell.py` / `check-vendor.py` | 仓库守卫：脚本换行/可执行位、vendor 里不许提交二进制 |
 | `skills/svcd-plugin/SKILL.md` | 给 AI/开发者的快速执行手册：决策表、脚手架、验收命令、失败速查 |
 
-模板是唯一真源。`samples/hello-*` 是手写参考实现，不要为了迁就样例去改模板；由模板生成的项目也不要在模板目录里手改。
+模板是唯一真源。`samples/hello-*` 是手写参考实现，不要为了迁就样例去改模板；由模板生成的项目也不要在模板目录里手改。复合应用工程（`--lang app`）是静态 UI + flow 定义 + 依赖 `.spk` 的工程，见 §9.2 的构建过程说明和 ADR-0008。
 
 ---
 
@@ -215,7 +215,7 @@ svcd status
 plugin-tools template my-plugin
 ```
 
-它会先列出 7 个目标三元组让你选（可多选），再按平台集合给出可选语言。选择结果会写进 `.plugin.json`，后续 `build` 默认按这个集合构建。
+它会先列出 7 个目标三元组让你选（可多选），再按平台集合给出可选语言（`rust` / `c` / `shell` / `powershell` / `script` / `app`，其中 `app` 是复合应用工程）。选择结果会写进 `.plugin.json`，后续 `build` 默认按这个集合构建。
 
 ### 2.2 非交互式（脚本/AI 推荐）
 
@@ -2056,6 +2056,8 @@ plugins/my-plugin/dist/my-plugin-0.1.0-<platform>.spk
 4. 把 `artifact` 复制到 `package/payload/bin/`；
 5. 调宿主 `plugin bundle`，产物写 `dist/`，未签名；
 6. 调 `plugin verify`（结果只打印，不阻断）。
+
+复合应用工程（`WebXUI` 导出的应用、`--lang app` 模板）走同一条构建：`package/manifest.json` 不写外层 `exec`，`package/flows/*.json` 是自带 flow 定义，依赖组件 `.spk` 按平台放在 `platforms/<triple>/components/`，`platforms/<triple>.json` 写该平台的引用锁（`components[]` 的 id/version/platform/device/sha256）。`plugin-tools build` 会把对应平台的组件复制进暂存包的 `package/components/`，再交给宿主 `plugin bundle` 聚合能力、flow 与配置 tabs；默认打**精简包**，`--fat` 或 `.plugin.json` 的 `"bundle": "fat"` 打**完整包**（`--stage` 时在 stage 根写 `bundle` 标记，供 CI 签名 job 保留同一形态）。完整/精简的差别只在最终 `.spk`：精简包只带引用锁，完整包把依赖载荷解到 `payload/components/<dep>/`。应用工程的 `build.json` 可以写 `{"build": null}`。
 
 交叉编译不要自己拼工具链。先装目标三元组的工具链：
 

@@ -119,6 +119,37 @@ fn a_script_project_gets_one_script_per_family() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// 复合应用模板：没有 exec/构建步骤，manifest 带 components，payload/web 与
+/// flows 目录就位；`.plugin.json` 默认精简包。
+#[test]
+fn an_app_project_scaffolds_the_composite_layout() {
+    let dir = scratch("app");
+    let (output, project) = template(
+        &dir,
+        "demoapp",
+        &[
+            "--platforms",
+            LINUX,
+            "--lang",
+            "app",
+            "--desc",
+            "composite scaffold",
+            "--ui",
+            "web",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let manifest = json(&project.join("package/manifest.json"));
+    assert!(manifest.get("exec").is_none(), "{manifest}");
+    assert!(manifest["components"].is_array(), "{manifest}");
+    assert_eq!(manifest["id"], "demoapp");
+    assert!(project.join("package/payload/web/index.html").is_file());
+    let meta = json(&project.join(".plugin.json"));
+    assert_eq!(meta["language"], "app");
+    assert_eq!(meta["platforms"][0], LINUX);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A single family keeps the entry in the shared manifest: there is nothing to
 /// differ, and `pack` stays a plain copy of `package/`.
 #[test]

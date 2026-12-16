@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "__NAME__",
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "desc": "__DESC__",
+  "components": [],
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  }
+}

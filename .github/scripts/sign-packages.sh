@@ -94,6 +94,8 @@ while IFS= read -r -d '' -u 3 archive; do
     id=$(jq -r '.id // empty' "$manifest")
     version=$(jq -r '.version // empty' "$manifest")
     exec_path=$(jq -r '.exec.path // empty' "$manifest")
+    # A composite app package has no outer exec: its components carry their own.
+    composite=$(jq -r 'if (.components | type) == "array" and (.components | length) > 0 then "yes" else "no" end' "$manifest")
     # A device-restricted package appends its first `compat.devices` id to the
     # file name; the signed manifest stays authoritative for the whole list.
     device=$(jq -r '.compat.devices[0] // empty' "$manifest")
@@ -106,7 +108,9 @@ while IFS= read -r -d '' -u 3 archive; do
         echo "::error::the archive must ship package/ next to a one-line platform file"
         exit 1
     fi
-    if [ ! -f "$tmp/package/$exec_path" ]; then
+    if [ "$composite" = "yes" ]; then
+        exec_path=""
+    elif [ ! -f "$tmp/package/$exec_path" ]; then
         if [ -f "$tmp/package/$exec_path.exe" ]; then
             exec_path="$exec_path.exe"
         else
@@ -114,13 +118,21 @@ while IFS= read -r -d '' -u 3 archive; do
             exit 1
         fi
     fi
+    # plugin-tools writes the full/slim choice next to the platform marker;
+    # older artifacts have no marker and stay on the host default (slim).
+    bundle_args=()
+    if [ -f "$tmp/bundle" ] && [ "$(head -n 1 "$tmp/bundle" | tr -d ' \t\r')" = "fat" ]; then
+        bundle_args=(--fat)
+    fi
     suffix=""
     if [ -n "$device" ]; then suffix="-$device"; fi
     out="$dist/${id}-${version}-${platform}${suffix}.spk"
     kind_args=()
     if is_core "$id"; then kind_args=(--kind core); fi
-    "$plugin" bundle "$tmp/package" --platform "$platform" --id "$id" --exec "$exec_path" \
-        --key "$key" --key-id "$keyid" "${kind_args[@]}" -o "$out"
+    exec_args=()
+    if [ -n "$exec_path" ]; then exec_args=(--exec "$exec_path"); fi
+    "$plugin" bundle "$tmp/package" --platform "$platform" --id "$id" "${exec_args[@]}" \
+        --key "$key" --key-id "$keyid" "${kind_args[@]}" "${bundle_args[@]}" -o "$out"
     "$plugin" verify "$out" --pubkey "$pub"
     # The field is what the host routes on: a package in CORE_LIST that did not
     # get the declaration would install as a plugin, and an ordinary plugin in

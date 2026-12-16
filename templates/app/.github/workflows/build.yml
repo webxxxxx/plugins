@@ -1,0 +1,81 @@
+name: build
+
+# 复合应用工程模板：把依赖组件放到 platforms/<triple>/components/ 后，这个
+# workflow 会用与本仓相同的 plugin-tools build 打完整/精简包并上传产物。
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platforms:
+    runs-on: ubuntu-24.04
+    outputs:
+      list: ${{ steps.read.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        name: Read the declared platforms
+        run: |
+          set -euo pipefail
+          list=$(jq -c '.ci.platforms // .platforms // []' .plugin.json 2>/dev/null || echo '[]')
+          if [ -z "$list" ] || [ "$list" = "[]" ]; then
+            list='["x86_64-unknown-linux-musl","aarch64-unknown-linux-musl","armv7-unknown-linux-musleabihf","x86_64-unknown-linux-gnu","x86_64-pc-windows-msvc","aarch64-apple-darwin","x86_64-apple-darwin"]'
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build / ${{ matrix.platform }}
+    needs: platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.platforms.outputs.list) }}
+    runs-on: ${{ contains(matrix.platform, 'windows') && 'windows-2025' || contains(matrix.platform, 'darwin') && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - id: components
+        name: Check dependency component inputs
+        shell: bash
+        run: |
+          if find package platforms -name '*.spk' -print -quit 2>/dev/null | grep -q .; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::no dependency .spk yet; add platforms/<triple>/components/*.spk to build this app"
+          fi
+      - name: Install plugin-tools
+        if: steps.components.outputs.present == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/webxxxxx/plugins "$RUNNER_TEMP/plugins"
+          cargo install --locked --path "$RUNNER_TEMP/plugins/tools/cli"
+      - name: Install the host plugin CLI
+        if: steps.components.outputs.present == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/webxxxxx/plugin-manager --bin svcd
+          mkdir -p "$HOME/.local/bin"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "$(command -v svcd.exe || command -v svcd)" "$HOME/.local/bin/plugin.exe"
+          else
+            cp "$(command -v svcd)" "$HOME/.local/bin/plugin"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build and verify
+        if: steps.components.outputs.present == 'true'
+        run: plugin-tools build --platform ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v7
+        if: steps.components.outputs.present == 'true'
+        with:
+          name: spk-${{ matrix.platform }}
+          path: dist/*.spk
+          if-no-files-found: error
+          retention-days: 7

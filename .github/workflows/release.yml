@@ -379,7 +379,11 @@ jobs:
           # download-artifact 决定（pattern 只命中一个时它直接摊到根目录），
           # 平台号不能靠目录名传下去。
           printf '%s\n' "${{ matrix.platform }}" > "${{ matrix.dir }}/dist/stage/platform"
-          tar -C "${{ matrix.dir }}/dist/stage" -czf pkg.tgz package platform
+          # bundle (composite apps only) carries the full/slim choice written by
+          # plugin-tools; the sign job re-bundles the staged tree and must keep --fat.
+          files=(package platform)
+          if [ -f "${{ matrix.dir }}/dist/stage/bundle" ]; then files+=(bundle); fi
+          tar -C "${{ matrix.dir }}/dist/stage" -czf pkg.tgz "${files[@]}"
       - uses: actions/upload-artifact@v7
         with:
           name: pkg-${{ matrix.plugin }}-${{ matrix.key }}

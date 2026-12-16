@@ -828,6 +828,68 @@
         },
         "additionalProperties": false
       }
+    },
+    {
+      "name": "get_app_meta",
+      "desc": "读取项目的应用元数据（id、名称、版本、描述、图标、目标平台）；缺省值由项目本身补齐",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "save_app_meta",
+      "desc": "保存项目的应用元数据（id、名称、版本、描述、图标资源名、目标平台）；只改 app 字段，不动页面与 revision",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "app": { "type": "object", "description": "{id,name,version,desc,icon,platforms}" }
+        },
+        "required": ["id", "app"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "publish_plan",
+      "desc": "发布前检查：从页面动作与宿主描述符算依赖闭包、平台交集、缺项与可选完整/精简包",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "app": { "type": "object" },
+          "descriptors": { "type": "object", "description": "可选覆盖：直接用传入的拖入描述符" }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "publish_project",
+      "desc": "导出应用工程：完整/精简包（可选，默认精简），依赖 .spk 优先从本机已安装版本导出、缺平台走商城；可写目录或返回 zip blob",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "mode": { "type": "string", "enum": ["thin", "fat"], "default": "thin" },
+          "outDir": { "type": "string", "description": "绝对目录路径；不传则返回 zip blob" },
+          "build": { "type": "boolean", "description": "写到 outDir 后调用本机 plugin-tools build（需 PATH 有 plugin-tools）" },
+          "app": { "type": "object" },
+          "descriptors": { "type": "object" },
+          "flowDefinitions": { "type": "object" },
+          "packages": {
+            "type": "array",
+            "description": "本机导出的依赖包：{id, version, platform, field}，field 指向顶层 blob 参数 pkgN",
+            "items": { "type": "object" }
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      }
     }
   ]
 }

@@ -469,7 +469,7 @@ fn a_platform_overlay_is_merged_into_a_staged_copy() {
     // The authored manifest is untouched, so the next platform still starts
     // from `sh`.
     assert_eq!(
-        plugin_tools::read_manifest(&root).unwrap().exec.path,
+        plugin_tools::read_manifest(&root).unwrap().exec.unwrap().path,
         "payload/bin/demo"
     );
     let _ = std::fs::remove_dir_all(root);
@@ -963,6 +963,205 @@ fn the_platform_flag_may_be_written_with_equals() {
         "{:?}",
         bundles[0]
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A composite app project: no outer exec, flows and per-platform component
+/// inputs under platforms/<triple>/, and a full/slim choice in .plugin.json.
+fn composite_project(tag: &str, bundle: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("plugin-tools-composite-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("package/payload/web")).unwrap();
+    std::fs::create_dir_all(root.join("package/flows")).unwrap();
+    std::fs::create_dir_all(root.join("platforms/x86_64-unknown-linux-gnu/components")).unwrap();
+    std::fs::write(
+        root.join("package/manifest.json"),
+        r#"{"schema":1,"id":"demoapp","name":"Demo App","version":"1.0.0","desc":"fixture","components":[{"id":"dep-a"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("package/flows/greet.json"), "{}").unwrap();
+    std::fs::write(root.join("package/payload/web/index.html"), "<h1>app</h1>").unwrap();
+    std::fs::write(
+        root.join("platforms/x86_64-unknown-linux-gnu/components/dep-a.spk"),
+        b"component-spk",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("platforms/x86_64-unknown-linux-gnu.json"),
+        r#"{"components":[{"id":"dep-a","version":"1.0.0","platform":"x86_64-unknown-linux-gnu"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".plugin.json"),
+        format!(
+            r#"{{"name":"demoapp","language":"app","platforms":["x86_64-unknown-linux-gnu"],"bundle":"{bundle}"}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(root.join("build.json"), r#"{"build": null}"#).unwrap();
+    root
+}
+
+#[test]
+fn a_composite_project_stages_component_inputs_and_bundles_slim_by_default() {
+    let root = composite_project("thin", "thin");
+    let stage = root.join("dist/stage");
+    let (output, calls) = run(
+        &root,
+        &[
+            "build",
+            "--platform",
+            "x86_64-unknown-linux-gnu",
+            "--stage",
+            stage.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let bundle = calls.iter().find(|argv| argv[0] == "bundle").expect("bundle");
+    assert!(!bundle.contains(&"--fat".to_string()), "{bundle:?}");
+    assert!(!bundle.contains(&"--exec".to_string()), "{bundle:?}");
+    assert_eq!(
+        std::fs::read(stage.join("package/components/dep-a.spk")).unwrap(),
+        b"component-spk"
+    );
+    let merged: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(stage.join("package/manifest.json")).unwrap()).unwrap();
+    assert_eq!(merged["components"][0]["id"], "dep-a");
+    assert_eq!(std::fs::read_to_string(stage.join("bundle")).unwrap().trim(), "thin");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_composite_project_can_ask_for_the_full_bundle_and_fat_overrides_it() {
+    let root = composite_project("fat", "fat");
+    let (output, calls) = run(&root, &["build", "--platform", "x86_64-unknown-linux-gnu"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let bundle = calls.iter().find(|argv| argv[0] == "bundle").expect("bundle");
+    assert!(bundle.contains(&"--fat".to_string()), "{bundle:?}");
+    let _ = std::fs::remove_dir_all(root);
+
+    let root = composite_project("cli-fat", "thin");
+    let (output, calls) = run(
+        &root,
+        &["build", "--platform", "x86_64-unknown-linux-gnu", "--fat"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let bundle = calls.iter().find(|argv| argv[0] == "bundle").expect("bundle");
+    assert!(bundle.contains(&"--fat".to_string()), "{bundle:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+fn run_with_host(root: &Path, args: &[&str], host: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_plugin-tools"))
+        .args(args)
+        .arg("--dir")
+        .arg(root)
+        .env("SVCD_PLUGIN_BIN", host)
+        .output()
+        .unwrap()
+}
+
+/// 真宿主回归：用 fixture 组件 `.spk` 跑完整构建，薄/厚包都能 `plugin verify`。
+///
+/// 需要设置 `SVCD_PLUGIN_BIN` 指向支持复合包的宿主（plugin-manager ≥ #954）；
+/// CI 的 Rust 测试没有宿主二进制，因此未设置时跳过。
+#[test]
+fn composite_fixture_builds_thin_and_fat_packages_for_the_real_host() {
+    let Some(host) = std::env::var_os("SVCD_PLUGIN_BIN").map(PathBuf::from) else {
+        return;
+    };
+    if !host.is_file() {
+        return;
+    }
+    let Some(platform) = plugin_tools::host_triple().ok() else {
+        return;
+    };
+    let root = composite_project("real-host", "thin");
+    let component_src = root.join("component-src");
+    std::fs::create_dir_all(component_src.join("payload/bin")).unwrap();
+    std::fs::write(
+        component_src.join("manifest.json"),
+        r#"{"schema":1,"id":"dep-a","name":"Dep A","version":"1.0.0","desc":"fixture dep","exec":{"path":"payload/bin/dep-a.sh","ready":"notify"},"interpreter":{"name":"sh"},"capabilities":[{"name":"echo","desc":"echo","inputSchema":{"type":"object"}}]}"#,
+    )
+    .unwrap();
+    std::fs::write(component_src.join("payload/bin/dep-a.sh"), "#!/bin/sh\n").unwrap();
+    let component = root.join("dep-a.spk");
+    let status = Command::new(&host)
+        .args(["bundle"])
+        .arg(&component_src)
+        .args(["--unsigned", "--platform", platform, "--id", "dep-a", "--version", "1.0.0", "-o"])
+        .arg(&component)
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "host bundle failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    // The fixture project's platform list must match the host triple.
+    std::fs::write(
+        root.join(".plugin.json"),
+        format!(
+            r#"{{"name":"demoapp","language":"app","platforms":["{platform}"],"bundle":"thin"}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(root.join("platforms")).unwrap();
+    std::fs::create_dir_all(root.join("platforms").join(platform).join("components")).unwrap();
+    std::fs::copy(&component, root.join("platforms").join(platform).join("components/dep-a.spk")).unwrap();
+    std::fs::write(
+        root.join("platforms").join(format!("{platform}.json")),
+        format!(
+            r#"{{"components":[{{"id":"dep-a","version":"1.0.0","platform":"{platform}"}}]}}"#
+        ),
+    )
+    .unwrap();
+    // A flow the host bundle accepts: fixed bindings, one task node.
+    std::fs::write(
+        root.join("package/manifest.json"),
+        format!(
+            r#"{{"schema":1,"id":"demoapp","name":"Demo App","version":"1.0.0","desc":"fixture app","ui":{{"type":"web","entry":"index.html"}}}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("package/flows/greet.json"),
+        r#"{"ir":"flow/2.0","id":"greet","version":"1.0.0","meta":{"title":"Greeting","desc":"fixture app flow"},"contract":{"input":{"type":"object"},"output":{"type":"object"}},"interface":{},"bindings":{"dep-a.echo@1":{"provider":"demoapp"}},"graph":{"nodes":[{"id":"call","kind":"task","uses":"dep-a.echo@1","in":{}}],"edges":[]}}"#,
+    )
+    .unwrap();
+
+    for mode in ["thin", "fat"] {
+        std::fs::write(
+            root.join(".plugin.json"),
+            format!(
+                r#"{{"name":"demoapp","language":"app","platforms":["{platform}"],"bundle":"{mode}"}}"#
+            ),
+        )
+        .unwrap();
+        let stage = root.join("dist").join(format!("stage-{mode}"));
+        let output = run_with_host(
+            &root,
+            &["build", "--platform", platform, "--stage", stage.to_str().unwrap()],
+            &host,
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        let spk = root
+            .join("dist")
+            .join(format!("demoapp-1.0.0-{platform}.spk"));
+        assert!(spk.is_file(), "expected {}", spk.display());
+        let verify = Command::new(&host)
+            .args(["verify"])
+            .arg(&spk)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&verify.stdout);
+        let value: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
+        assert_eq!(value["ok"], true, "{text}");
+        assert_eq!(std::fs::read_to_string(stage.join("bundle")).unwrap().trim(), mode);
+        let expected_files = if mode == "fat" { 3 } else { 1 };
+        assert_eq!(value["files"], expected_files, "{mode}: {text}");
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 

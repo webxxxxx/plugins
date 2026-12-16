@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, ToolOutcome};
@@ -25,6 +25,7 @@ mod export_zip;
 mod files;
 mod pages;
 mod preview;
+mod publish;
 mod refine_config;
 mod refine_sessions;
 mod snippets;
@@ -75,6 +76,10 @@ const CAPABILITIES: &[&str] = &[
     "list_refine_sessions",
     "delete_refine_session",
     "cleanup_refine_sessions",
+    "get_app_meta",
+    "save_app_meta",
+    "publish_plan",
+    "publish_project",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -259,6 +264,22 @@ impl Plugin for Webui {
             },
             "cleanup_refine_sessions" => match self.cleanup_refine_sessions(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "get_app_meta" => match self.get_app_meta(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "save_app_meta" => match self.save_app_meta(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "publish_plan" => match self.publish_plan(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "publish_project" => match self.publish_project(arguments) {
+                Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
             other => ToolOutcome::error(format!("unknown tool: {other}")),
@@ -720,6 +741,370 @@ impl Webui {
         let document = document.ok_or_else(|| "归档缺 document.json".to_string())?;
         let hint = arguments.get("id").and_then(Value::as_str);
         files::import_archive(&self.paths, &document, hint, &imported_assets)
+    }
+
+    // ---------- 应用元数据与发布 ----------
+
+    /// 应用元数据：项目里已保存的值（未保存的地方用项目 id/name 补齐缺省）。
+    fn get_app_meta(&self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_app_meta 需要 id".to_string())?;
+        let file = files::get(&self.paths, id)?;
+        let raw = file.get("app").cloned().unwrap_or_else(|| json!({}));
+        let (app, _errors) = publish::normalize_meta(&file, &raw);
+        Ok(json!({ "app": app, "id": file.get("id"), "name": file.get("name") }))
+    }
+
+    /// 保存应用元数据；只动 current.json 的 app 字段，页面与 revision 不动。
+    fn save_app_meta(&self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_app_meta 需要 id".to_string())?;
+        let file = files::get(&self.paths, id)?;
+        let raw = arguments.get("app").cloned().unwrap_or_else(|| json!({}));
+        let (app, errors) = publish::normalize_meta(&file, &raw);
+        if !errors.is_empty() {
+            return Err(errors.join("；"));
+        }
+        let saved = files::save_app(&self.paths, id, &app)?;
+        Ok(json!({ "app": app, "file": saved }))
+    }
+
+    /// 发布前检查：页面动作 -> 依赖闭包、平台交集、缺项列表。
+    fn publish_plan(&self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "publish_plan 需要 id".to_string())?;
+        let file = files::get(&self.paths, id)?;
+        let raw = arguments
+            .get("app")
+            .cloned()
+            .or_else(|| file.get("app").cloned())
+            .unwrap_or_else(|| json!({}));
+        let descriptors = self.descriptors_argument(arguments.get("descriptors"))?;
+        Ok(publish::plan(&file, &raw, &descriptors))
+    }
+
+    /// 描述符由工作台页面从宿主 `/api/v1/editor/descriptors` 取回后传入；
+    /// 插件的 `svcd.call` 桥只到 core 组件，服务面 `svcd.*` 不在其中。
+    fn descriptors_argument(&self, value: Option<&Value>) -> Result<Value, String> {
+        value
+            .filter(|value| value.is_object())
+            .cloned()
+            .ok_or_else(|| {
+                "需要宿主描述符 descriptors（由工作台从 /api/v1/editor/descriptors 取回后传入）"
+                    .to_string()
+            })
+    }
+
+    fn flow_definition(&self, id: &str, arguments: &Value) -> Result<Value, String> {
+        if let Some(definition) = arguments
+            .get("flowDefinitions")
+            .and_then(|value| value.get(id))
+            .filter(|value| value.is_object())
+        {
+            return Ok(definition.clone());
+        }
+        Err(format!("缺少 flowDefinitions.{id}（由工作台从宿主读取后传入）"))
+    }
+
+    /// 商城精确版本下载：启动 store.download job，轮询到结束后读宿主临时目录里的包。
+    /// 本机已安装版本由工作台页面经宿主 `/api/v1/export/<id>/spk` 取回后以 blob 传入。
+    fn download_store_spk(
+        &self,
+        id: &str,
+        version: &str,
+        platform: &str,
+        device: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        let mut args = json!({
+            "kind": "plugin",
+            "name": id,
+            "version": version,
+            "platform": platform,
+        });
+        if let Some(device) = device {
+            args["device"] = json!(device);
+        }
+        let started = self
+            .peer
+            .call("store", "download", args)
+            .map_err(|error| error.to_string())?;
+        let mut job = started.get("job").cloned().unwrap_or(Value::Null);
+        for _ in 0..1500 {
+            if job.get("done").and_then(Value::as_bool) == Some(true) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let status = self
+                .peer
+                .call("store", "download_status", json!({}))
+                .map_err(|error| error.to_string())?;
+            if let Some(next) = status.get("job").cloned() {
+                job = next;
+            }
+        }
+        if job.get("done").and_then(Value::as_bool) != Some(true) {
+            return Err("商城下载超时".to_string());
+        }
+        if job.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err(job
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("商城下载失败")
+                .to_string());
+        }
+        let path = job
+            .get("path")
+            .or_else(|| started.get("path"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "商城下载没有返回路径".to_string())?;
+        let path = PathBuf::from(path);
+        let temp = temp_dir()?;
+        let temp = std::fs::canonicalize(&temp)
+            .map_err(|error| format!("{}: {error}", temp.display()))?;
+        let resolved = std::fs::canonicalize(&path)
+            .map_err(|error| format!("读取下载包 {}: {error}", path.display()))?;
+        if !resolved.starts_with(&temp) {
+            return Err("商城下载的路径不在宿主临时目录里".to_string());
+        }
+        std::fs::read(&resolved).map_err(|error| format!("读取下载包: {error}"))
+    }
+
+    fn resolve_package(
+        &self,
+        id: &str,
+        version: &str,
+        platform: &str,
+    ) -> Result<publish::ResolvedPackage, String> {
+        let bytes = self.download_store_spk(id, version, platform, None)?;
+        inspect_package(&bytes, id, version, platform)
+            .map_err(|error| format!("商城下载的包不匹配：{error}"))
+    }
+
+    /// 发布导出：检查 -> 取 flow 定义 -> 取依赖 .spk -> 渲染 AOT -> 写工程/zip。
+    fn publish_project(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "publish_project 需要 id".to_string())?
+            .to_string();
+        let mode = arguments
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("thin");
+        if mode != "thin" && mode != "fat" {
+            return Err(format!("不支持的包形态：{mode}（只能 thin 或 fat）"));
+        }
+        let file = files::get(&self.paths, &id)?;
+        let raw = arguments
+            .get("app")
+            .cloned()
+            .or_else(|| file.get("app").cloned())
+            .unwrap_or_else(|| json!({}));
+        let descriptors = self.descriptors_argument(arguments.get("descriptors"))?;
+        let planned = publish::plan(&file, &raw, &descriptors);
+        if planned.get("ok").and_then(Value::as_bool) != Some(true) {
+            let errors = planned
+                .get("errors")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            return Err(format!(
+                "发布前检查未通过：\n{}",
+                if errors.is_empty() {
+                    "未知错误".to_string()
+                } else {
+                    errors.join("\n")
+                }
+            ));
+        }
+        let app = planned.get("app").cloned().unwrap_or(Value::Null);
+        let app_id = app
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "应用缺少 id".to_string())?
+            .to_string();
+        let platforms: Vec<String> = planned
+            .get("platforms")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if platforms.is_empty() {
+            return Err("没有共同平台：依赖闭包的平台交集为空".to_string());
+        }
+
+        let mut flows: Vec<(String, Value)> = Vec::new();
+        if let Some(rows) = planned.get("flows").and_then(Value::as_array) {
+            for row in rows {
+                let flow_id = row
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "计划里的 flow 缺少 id".to_string())?
+                    .to_string();
+                let definition = self.flow_definition(&flow_id, arguments)?;
+                let bindings = row.get("bindings").cloned().unwrap_or_else(|| json!({}));
+                let fixed = publish::fix_flow_bindings(&definition, &bindings)?;
+                flows.push((flow_id, fixed));
+            }
+        }
+
+        let mut packages: Vec<publish::ResolvedPackage> = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
+        let provided = arguments
+            .get("packages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(rows) = planned.get("requirements").and_then(Value::as_array) {
+            for row in rows {
+                let dep_id = row.get("id").and_then(Value::as_str).unwrap_or("");
+                let dep_version = row.get("version").and_then(Value::as_str).unwrap_or("");
+                let platform = row.get("platform").and_then(Value::as_str).unwrap_or("");
+                let mut resolved: Option<publish::ResolvedPackage> = None;
+                let mut failure: Option<String> = None;
+                if let Some(entry) = provided.iter().find(|entry| {
+                    entry.get("id").and_then(Value::as_str) == Some(dep_id)
+                        && entry.get("version").and_then(Value::as_str) == Some(dep_version)
+                        && entry.get("platform").and_then(Value::as_str) == Some(platform)
+                }) {
+                    let field = entry
+                        .get("field")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "packages[].field 缺失".to_string())?;
+                    match svcd_plugin::blob::blob_argument(arguments, field) {
+                        Ok(Some(blob)) => match std::fs::read(&blob.path) {
+                            Ok(bytes) => match inspect_package(&bytes, dep_id, dep_version, platform) {
+                                Ok(package) => resolved = Some(package),
+                                Err(error) => {
+                                    failure = Some(format!("传入的包不匹配：{error}"));
+                                }
+                            },
+                            Err(error) => failure = Some(format!("读取传入的包失败：{error}")),
+                        },
+                        Ok(None) => {
+                            failure = Some(format!("缺少传入的包 blob \"{field}\""));
+                        }
+                        Err(error) => failure = Some(error),
+                    }
+                }
+                if resolved.is_none() && failure.is_none() {
+                    match self.resolve_package(dep_id, dep_version, platform) {
+                        Ok(package) => resolved = Some(package),
+                        Err(error) => failure = Some(error),
+                    }
+                }
+                match (resolved, failure) {
+                    (Some(package), _) => packages.push(package),
+                    (None, Some(error)) => {
+                        missing.push(format!("{dep_id}@{dep_version} ({platform})：{error}"));
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
+        if !missing.is_empty() {
+            return Err(format!(
+                "缺少依赖组件，发布已中止：\n{}",
+                missing.join("\n")
+            ));
+        }
+
+        let export = self.export_site(&json!({ "file": id }))?;
+        let export_id = export
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "AOT 导出没有返回 id".to_string())?;
+        let payload = read_tree(&self.exports_dir.join(export_id))?;
+
+        let icon_name = app.get("icon").and_then(Value::as_str).unwrap_or("");
+        let icon: Option<(String, Vec<u8>)> = if icon_name.is_empty() {
+            None
+        } else {
+            let stored = icon_name
+                .rsplit("/assets/")
+                .next()
+                .unwrap_or(icon_name)
+                .trim_matches('/');
+            if !crate::assets::valid_stored(stored) {
+                return Err(format!("图标资源名不合法：{icon_name}"));
+            }
+            let path = crate::assets::assets_dir(&self.paths, &id).join(stored);
+            let bytes = std::fs::read(&path)
+                .map_err(|error| format!("读取图标 {}: {error}", path.display()))?;
+            Some((stored.to_string(), bytes))
+        };
+
+        let entries = publish::render_project(
+            &app,
+            mode,
+            &platforms,
+            &flows,
+            &packages,
+            &payload,
+            icon.as_ref()
+                .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+        )?;
+
+        if let Some(out) = arguments.get("outDir").and_then(Value::as_str) {
+            let out_path = PathBuf::from(out);
+            if !out_path.is_absolute() {
+                return Err("outDir 必须是绝对路径".to_string());
+            }
+            std::fs::create_dir_all(&out_path)
+                .map_err(|error| format!("创建 {}: {error}", out_path.display()))?;
+            let target = publish::write_project_dir(&out_path, &app_id, &entries)?;
+            let dep_ids: Vec<String> = packages
+                .iter()
+                .map(|package| {
+                    format!(
+                        "{}@{} ({})",
+                        package.id, package.version, package.platform
+                    )
+                })
+                .collect();
+            let mut result = json!({
+                "ok": true,
+                "appId": app_id,
+                "mode": mode,
+                "path": target.to_string_lossy(),
+                "platforms": platforms,
+                "flows": flows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+                "packages": dep_ids,
+                "files": entries.len(),
+            });
+            if arguments.get("build").and_then(Value::as_bool) == Some(true) {
+                result["build"] = run_plugin_tools_build(&target)?;
+            }
+            return Ok(ToolOutcome::text(result.to_string()));
+        }
+
+        let temp = temp_dir()?;
+        let zip = publish::zip_project(&app_id, &entries)?;
+        let mut writer = svcd_plugin::blob::BlobWriter::create_in(
+            &temp,
+            &format!("{app_id}-{mode}.zip"),
+            "application/zip",
+        )?;
+        writer
+            .write_all(&zip)
+            .map_err(|error| format!("写发布 zip 失败: {error}"))?;
+        Ok(writer.finish())
     }
 
     fn save_snippet(&mut self, arguments: &Value) -> Result<Value, String> {
@@ -1326,6 +1711,110 @@ fn tokens_json(value: Option<&Value>) -> Result<Option<String>, String> {
         Some(value @ Value::Object(_)) => Ok(Some(value.to_string())),
         Some(_) => Err("tokens 必须是对象或 JSON 字符串".to_string()),
     }
+}
+
+fn temp_dir() -> Result<PathBuf, String> {
+    std::env::var_os("SVCD_TEMP_DIR")
+        .map(PathBuf::from)
+        .ok_or_else(|| "没有 SVCD_TEMP_DIR：发布导出只能在宿主里运行".to_string())
+}
+
+/// 可选「一键构建」：调用本机 plugin-tools 的同一构建命令（打包逻辑仍在
+/// plugin-tools + 宿主 plugin bundle，不在 webxui 复制）。输出捕获后放进
+/// 结果，绝不写 stdout（那是插件协议通道）。
+fn run_plugin_tools_build(project: &Path) -> Result<Value, String> {
+    let bin = std::env::var("SVCD_PLUGIN_TOOLS_BIN").unwrap_or_else(|_| "plugin-tools".to_string());
+    let output = std::process::Command::new(&bin)
+        .arg("build")
+        .arg("--dir")
+        .arg(project)
+        .current_dir(project)
+        .output()
+        .map_err(|error| {
+            format!(
+                "找不到或无法运行 {bin}: {error}（把 plugin-tools 放进 PATH 或设置 SVCD_PLUGIN_TOOLS_BIN）"
+            )
+        })?;
+    let clip = |bytes: &[u8]| -> String {
+        let text = String::from_utf8_lossy(bytes).to_string();
+        text.chars().take(4000).collect()
+    };
+    let stdout = clip(&output.stdout);
+    let stderr = clip(&output.stderr);
+    if !output.status.success() {
+        return Err(format!(
+            "plugin-tools build 失败（退出 {}）：\n{}{}",
+            output.status.code().unwrap_or(-1),
+            stdout,
+            stderr
+        ));
+    }
+    Ok(json!({ "bin": bin, "stdout": stdout, "stderr": stderr }))
+}
+
+/// 校验一个下载/导出的 .spk 正是依赖闭包要求的身份。
+fn inspect_package(
+    bytes: &[u8],
+    id: &str,
+    version: &str,
+    platform: &str,
+) -> Result<publish::ResolvedPackage, String> {
+    let manifest = publish::manifest_from_spk(bytes)?;
+    let got_id = manifest.get("id").and_then(Value::as_str).unwrap_or("");
+    let got_version = manifest.get("version").and_then(Value::as_str).unwrap_or("");
+    let got_platform = manifest.get("platform").and_then(Value::as_str).unwrap_or("");
+    if got_id != id || got_version != version || got_platform != platform {
+        return Err(format!(
+            "需要 {id}@{version} ({platform})，拿到 {got_id}@{got_version} ({got_platform})"
+        ));
+    }
+    let device = manifest
+        .get("compat")
+        .and_then(|compat| compat.get("devices"))
+        .and_then(Value::as_array)
+        .and_then(|devices| devices.first())
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Ok(publish::ResolvedPackage {
+        id: got_id.to_string(),
+        version: got_version.to_string(),
+        platform: got_platform.to_string(),
+        device,
+        sha256: publish::sha256_hex(bytes),
+        bytes: bytes.to_vec(),
+    })
+}
+
+/// 递归读导出目录，返回相对路径（/ 分隔）。
+fn read_tree(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|error| format!("读取 {}: {error}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out)?;
+            } else if path.is_file() {
+                let relative = path
+                    .strip_prefix(root)
+                    .map_err(|error| error.to_string())?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let bytes = std::fs::read(&path)
+                    .map_err(|error| format!("读取 {}: {error}", path.display()))?;
+                out.push((relative, bytes));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    if !dir.is_dir() {
+        return Err(format!("导出目录不存在：{}", dir.display()));
+    }
+    walk(dir, dir, &mut out)?;
+    out.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(out)
 }
 
 /// 把 snapshot 里所有 `href` 从页面名改写成 AOT 产物文件名。
@@ -2436,6 +2925,150 @@ mod tests {
         rewrite_page_links(&mut snapshot, &links);
         assert_eq!(snapshot["components"][0]["href"], "aaabb.html");
         assert_eq!(snapshot["components"][1]["href"], "https://example.com");
+    }
+
+
+    fn test_tar_entry(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut header = vec![0u8; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        let size = format!("{:011o}\0", data.len());
+        header[124..136].copy_from_slice(size.as_bytes());
+        header[156] = b'0';
+        header[257..262].copy_from_slice(b"ustar");
+        let mut out = header;
+        out.extend_from_slice(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+        out.extend_from_slice(&[0u8; 1024]);
+        out
+    }
+
+    #[test]
+    fn publish_project_writes_a_buildable_project_from_blobs_and_descriptors() {
+        let root = std::env::temp_dir().join(format!(
+            "webxui-publish-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let data = root.join("data");
+        let base = components::resolve_paths_for_selftest().expect("web root");
+        let paths = Paths {
+            web: base.web,
+            data: data.clone(),
+        };
+        let platform = "x86_64-unknown-linux-musl".to_string();
+        let snapshot = json!({
+            "surfaceId": "home",
+            "components": [
+                { "id": "root", "component": "Column", "children": ["btn"] },
+                { "id": "btn", "component": "Button", "label": "Run", "action": {
+                    "functionCall": {
+                        "call": "capability.invoke",
+                        "args": { "address": "plug-a.echo" }
+                    }
+                }}
+            ]
+        });
+        let page = json!({ "name": "home", "title": "首页", "snapshot": snapshot });
+        files::save(&paths, "demo", None, &[page], None, None).expect("save project");
+        let meta = publish::normalize_meta(
+            &files::get(&paths, "demo").unwrap(),
+            &json!({
+                "id": "demoapp",
+                "name": "Demo App",
+                "version": "1.0.0",
+                "desc": "publish fixture",
+                "platforms": [platform],
+            }),
+        )
+        .0;
+        files::save_app(&paths, "demo", &meta).expect("save meta");
+        let descriptors = json!({
+            "version": 1,
+            "platform": platform,
+            "capabilities": [{
+                "kind": "capability",
+                "plugin": "plug-a",
+                "name": "echo",
+                "version": "2.0.0",
+                "address": "plug-a.echo",
+                "platforms": [platform],
+            }],
+            "flows": [],
+        });
+        let manifest = json!({
+            "schema": 1,
+            "id": "plug-a",
+            "name": "Plug A",
+            "version": "2.0.0",
+            "platform": platform,
+            "desc": "component",
+        });
+        let spk = {
+            let manifest = serde_json::to_vec(&manifest).unwrap();
+            test_tar_entry("manifest.json", &manifest)
+        };
+        let blob = root.join("plug-a.spk");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&blob, &spk).unwrap();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let context = Context::from_env();
+        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
+        let mut webui = Webui {
+            engine,
+            paths: paths.clone(),
+            preview: None,
+            export_engine: None,
+            export_version: None,
+            exports_dir,
+            export_cache_dir,
+            peer: context.peer(),
+            config_path: None,
+        };
+        for mode in ["thin", "fat"] {
+            let out = root.join(format!("out-{mode}"));
+            let outcome = webui
+                .publish_project(&json!({
+                    "id": "demo",
+                    "mode": mode,
+                    "outDir": out.to_string_lossy(),
+                    "descriptors": descriptors,
+                    "packages": [{
+                        "id": "plug-a",
+                        "version": "2.0.0",
+                        "platform": platform,
+                        "field": "pkg0"
+                    }],
+                    "pkg0": { "path": blob.to_string_lossy(), "size": spk.len() }
+                }))
+                .expect("publish");
+            let ToolOutcome::Text(text) = outcome else {
+                panic!("expected text outcome");
+            };
+            let summary: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(summary["ok"], true, "{text}");
+            let project = out.join("demoapp");
+            assert!(project.join(".plugin.json").is_file());
+            assert!(project.join("package/manifest.json").is_file());
+            assert!(project.join("package/payload/web/index.html").is_file());
+            assert!(project
+                .join("platforms")
+                .join(&platform)
+                .join("components/plug-a.spk")
+                .is_file());
+            let plugin_meta: Value =
+                serde_json::from_slice(&std::fs::read(project.join(".plugin.json")).unwrap()).unwrap();
+            assert_eq!(plugin_meta["bundle"], mode);
+            let lock: Value = serde_json::from_slice(
+                &std::fs::read(project.join("platforms").join(format!("{platform}.json"))).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(lock["components"][0]["id"], "plug-a");
+            assert_eq!(lock["components"][0]["sha256"], publish::sha256_hex(&spk));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -253,7 +253,8 @@ jobs:
           scaffold shell x86_64-unknown-linux-musl
           scaffold powershell x86_64-pc-windows-msvc
           scaffold script x86_64-unknown-linux-musl,x86_64-pc-windows-msvc
-          for language in rust c shell powershell script; do
+          scaffold app x86_64-unknown-linux-musl
+          for language in rust c shell powershell script app; do
             test -f ".scaffold/smoke-$language/package/manifest.json"
             test -f ".scaffold/smoke-$language/build.json"
             test -f ".scaffold/smoke-$language/.plugin.json"

@@ -25,7 +25,7 @@ const SKIP_DIRS: &[&str] = &[
     "target", "dist", "out", "node_modules", ".git", ".idea", ".vscode",
 ];
 
-pub const LANGUAGES: &[&str] = &["rust", "c", "shell", "powershell", "script"];
+pub const LANGUAGES: &[&str] = &["rust", "c", "shell", "powershell", "script", "app"];
 
 // 目标三元组取自 plugin-manager 的 docs/core-selection-spec.md §7。
 pub const PLATFORMS: &[&str] = &[
@@ -169,7 +169,9 @@ fn repo_cache(spec: &str) -> PathBuf {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
     pub version: String,
-    pub exec: Exec,
+    /// Single-plugin packages entry; a composite app bundle has no outer exec.
+    #[serde(default)]
+    pub exec: Option<Exec>,
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]
@@ -314,13 +316,44 @@ pub fn check_overlay_names(root: &Path) -> Result<(), String> {
 }
 
 /// Parse a manifest view into the fields the toolchain builds with.
+///
+/// A composite app manifest has no outer `exec`; the single-plugin entry check
+/// lives in the build driver, where the project layout is known.
 pub fn parse_manifest(value: &Value, label: &str) -> Result<Manifest, String> {
-    if value.get("exec").and_then(|exec| exec.get("path")).is_none() {
-        return Err(format!(
-            "{label}: no exec.path — put the entry in platforms/<family>.json (unix / windows), in platforms/<triple>.json, or write it in package/manifest.json"
-        ));
-    }
     serde_json::from_value(value.clone()).map_err(|error| format!("{label}: {error}"))
+}
+
+/// Whether this project is a composite app bundle: its package brings component
+/// `.spk` inputs and/or flows, which is exactly what the host's `plugin bundle`
+/// reads for `components` / `flows` / `configTabs`.
+pub fn composite_project(root: &Path) -> bool {
+    if let Ok(project) = read_project(root) {
+        if project.language == "app" {
+            return true;
+        }
+    }
+    let package = root.join("package");
+    if package.join("components").is_dir() || package.join("flows").is_dir() {
+        return true;
+    }
+    if let Ok(meta) = read_base(root) {
+        if meta.get("components").is_some()
+            || meta.get("flows").is_some()
+            || meta.get("configTabs").is_some()
+        {
+            return true;
+        }
+    }
+    let platforms = root.join("platforms");
+    let Ok(entries) = fs::read_dir(platforms) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        if entry.path().join("components").is_dir() {
+            return true;
+        }
+    }
+    false
 }
 
 /// The plugin's identity: manifest `id`, else the project directory name.
@@ -515,8 +548,11 @@ pub fn build_from_recipe(
         .and_then(|name| name.to_str())
         .unwrap_or_default()
         .to_string();
-    let exec_base = Path::new(&manifest.exec.path)
-        .file_name()
+    let exec_base = manifest
+        .exec
+        .as_ref()
+        .map(|exec| exec.path.as_str())
+        .and_then(|path| Path::new(path).file_name())
         .and_then(|name| name.to_str())
         .ok_or_else(|| "manifest.exec.path is missing".to_string())?
         .to_string();
@@ -665,6 +701,8 @@ pub fn languages_for(platforms: &[String]) -> Vec<&'static str> {
     } else {
         available.push("script");
     }
+    // 复合应用工程没有语言构建步骤：它编排 AOT 静态产物、flow 定义和依赖 .spk。
+    available.push("app");
     available
 }
 
@@ -827,6 +865,50 @@ fn materialize_scripts(
     Ok(copied)
 }
 
+/// Stage the component `.spk` inputs of one platform into `package/components/`.
+///
+/// A composite app stores each platform's dependency packages under
+/// `platforms/<triple>/components/` (outside `package/`, like every other
+/// per-platform input). The host bundler only reads `components/*.spk` at the
+/// bundle root, so the staged copy gets this platform's set and nothing else.
+fn materialize_components(
+    root: &Path,
+    package_dir: &Path,
+    platform: &str,
+) -> Result<(), String> {
+    let source = root.join("platforms").join(platform).join("components");
+    if !source.is_dir() {
+        return Ok(());
+    }
+    let target = package_dir.join("components");
+    if target.exists() {
+        fs::remove_dir_all(&target)
+            .map_err(|error| format!("clear {}: {}", target.display(), error))?;
+    }
+    fs::create_dir_all(&target)
+        .map_err(|error| format!("create {}: {}", target.display(), error))?;
+    for entry in fs::read_dir(&source)
+        .map_err(|error| format!("read {}: {}", source.display(), error))?
+    {
+        let entry = entry.map_err(|error| format!("read {}: {}", source.display(), error))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.ends_with(".spk") {
+            return Err(format!(
+                "platforms/{platform}/components/{name}: expected a .spk component package"
+            ));
+        }
+        let copy = target.join(name.as_ref());
+        fs::copy(&path, &copy)
+            .map_err(|error| format!("copy {}: {}", path.display(), error))?;
+    }
+    Ok(())
+}
+
 /// Point one staged action at the built binary when it named the authored one.
 fn rewrite_entry_path(entry: &mut Value, declared: &str, exec: &str) {
     if entry.get("path").and_then(Value::as_str) == Some(declared) {
@@ -982,6 +1064,7 @@ pub fn stage_package(
         }
     }
     let copied = materialize_scripts(root, &target, platform)?;
+    materialize_components(root, &target, platform)?;
     let mut view = match manifest {
         Some(merged) => merged.clone(),
         // Nothing was merged, so the manifest already in `package/` is the one this
@@ -1154,6 +1237,7 @@ pub fn pack(
     key: Option<&Path>,
     out: Option<&Path>,
     exec: Option<&str>,
+    fat: bool,
 ) -> Result<PathBuf, String> {
     let spk = spk_path(root, package, out);
     if let Some(parent) = spk.parent() {
@@ -1178,6 +1262,10 @@ pub fn pack(
     if let Some(exec) = exec {
         args.push("--exec".into());
         args.push(exec.into());
+    }
+    // 复合包的完整包开关：宿主只认 --fat，默认精简。
+    if fat {
+        args.push("--fat".into());
     }
     match key {
         Some(key) => {
@@ -1446,6 +1534,11 @@ pub struct Project {
     /// matrix — reads it from here, so the three cannot disagree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ci: Option<Ci>,
+    /// How a composite app project bundles: `thin` (default) or `fat`.
+    /// The webxui publish dialog writes this choice into the exported project;
+    /// a local `plugin-tools build --fat` overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
 }
 
 /// The release half of `.plugin.json`: which platforms a release builds.
@@ -1479,6 +1572,18 @@ pub struct BuildUnit {
 }
 
 impl Project {
+    /// Whether a composite app project asks for a full (`fat`) bundle.
+    /// Unknown values are a typo the build must not paper over.
+    pub fn fat_bundle(&self) -> Result<bool, String> {
+        match self.bundle.as_deref() {
+            None | Some("") | Some("thin") => Ok(false),
+            Some("fat") => Ok(true),
+            Some(other) => Err(format!(
+                ".plugin.json: bundle must be \"fat\" or \"thin\", got \"{other}\""
+            )),
+        }
+    }
+
     /// The triples this project builds for: `ci.platforms` when the release set
     /// is narrower than `platforms`, else `platforms`.
     pub fn declared_platforms(&self) -> &[String] {
@@ -1504,6 +1609,7 @@ pub fn read_project(project: &Path) -> Result<Project, String> {    let path = p
             platforms: Vec::new(),
             variants: Vec::new(),
             ci: None,
+            bundle: None,
         });
     }
     let bytes = fs::read(&path).map_err(|error| format!("read {}: {}", path.display(), error))?;
@@ -1954,7 +2060,7 @@ mod tests {
 
     #[test]
     fn the_menus_list_values_only() {
-        assert_eq!(LANGUAGES, ["rust", "c", "shell", "powershell", "script"]);
+        assert_eq!(LANGUAGES, ["rust", "c", "shell", "powershell", "script", "app"]);
         assert_eq!(PLATFORMS.len(), 7);
         assert!(PLATFORMS.contains(&"x86_64-pc-windows-msvc"));
         assert!(PLATFORMS.contains(&"x86_64-unknown-linux-musl"));
@@ -1971,17 +2077,20 @@ mod tests {
         ];
         assert_eq!(
             languages_for(&all_unix),
-            ["rust", "c", "shell", "powershell"]
+            ["rust", "c", "shell", "powershell", "app"]
         );
 
         let all_windows = vec![unix("x86_64-pc-windows-msvc")];
-        assert_eq!(languages_for(&all_windows), ["rust", "c", "powershell"]);
+        assert_eq!(
+            languages_for(&all_windows),
+            ["rust", "c", "powershell", "app"]
+        );
 
         let mixed = vec![
             unix("x86_64-unknown-linux-musl"),
             unix("x86_64-pc-windows-msvc"),
         ];
-        assert_eq!(languages_for(&mixed), ["rust", "c", "script"]);
+        assert_eq!(languages_for(&mixed), ["rust", "c", "script", "app"]);
     }
 
     #[test]
