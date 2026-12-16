@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T01:30:00Z",
+  "generated_at": "2026-12-17T01:45:00Z",
   "releases": [
+    {
+      "version": "0.2.4",
+      "released": "2026-12-17T01:45:00Z",
+      "notes": "capability.invoke 调用工作流能力 flow:<id> 时结果写到 /flow/address/<id>（与 flow.start 一致，runId 在 /flow/address/<id>/runId），不再写进 /capability/address/flow:<id>；编辑器为工作流能力自动预留 /flow/address/<id> 的 { runId: null } 字段（含 runActions 步骤），打开已有文档时补齐缺失结果字段并清掉旧的错误路径。旧文档里未编码的非法 path 字面量在 runtime/AOT 也按字面量处理。"
+    },
     {
       "version": "0.2.3",
       "released": "2026-12-17T01:30:00Z",
