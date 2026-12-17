@@ -784,6 +784,50 @@ function pluginViewPlugins(doc) {
 
 async function fetchDescriptors(extraPlugins = []) {
   const descriptors = await ui.hostRequest("editor/descriptors");
+  // 发布检查要区分「宿主提供，不打包」的能力：描述符只列插件能力，
+  // 内置 file/script/url、core 服务与 svcd 管理工具从目标目录补成宿主能力行。
+  try {
+    const targets = await ui.hostRequest("flows/targets");
+    const capabilities = Array.isArray(descriptors?.capabilities)
+      ? descriptors.capabilities
+      : (descriptors.capabilities = []);
+    const known = new Set(
+      capabilities
+        .map((row) => row?.address)
+        .filter((address) => typeof address === "string" && address !== ""),
+    );
+    for (const target of targets?.targets ?? []) {
+      if (target?.kind === "plugin") continue;
+      const service = typeof target?.service === "string" ? target.service : "";
+      const capability = typeof target?.capability === "string" ? target.capability : "";
+      if (service === "" || capability === "") continue;
+      const address = `${service}.${capability}`;
+      if (known.has(address)) continue;
+      known.add(address);
+      const serviceKind =
+        service === "svcd"
+          ? "management"
+          : service === "svc"
+            ? "core"
+            : service === "file" || service === "script" || service === "url"
+              ? "builtin"
+              : "core";
+      capabilities.push({
+        kind: "capability",
+        hostProvided: true,
+        serviceKind,
+        service,
+        plugin: service,
+        pluginName: service,
+        name: capability,
+        address,
+        version: typeof target?.version === "string" ? target.version : "",
+        platforms: [],
+      });
+    }
+  } catch {
+    // 宿主不支持目标目录时保持原描述符；计划会把缺失能力照旧列为缺项。
+  }
   // 能力描述符不带插件 manifest 的 dependencies；把可达插件的 manifest 取回附上，
   // 计划才能把「被调用插件 → manifest dependencies」也闭包进去。
   const plugins = {};

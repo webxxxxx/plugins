@@ -565,6 +565,22 @@ pub fn plan(file: &Value, raw_meta: &Value, descriptors: &Value) -> Value {
                 );
                 continue;
             };
+            let service_kind = descriptor
+                .get("serviceKind")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let host_provided = descriptor.get("hostProvided").and_then(Value::as_bool) == Some(true)
+                || matches!(service_kind, "core" | "builtin" | "management");
+            if host_provided {
+                let service = descriptor
+                    .get("service")
+                    .and_then(Value::as_str)
+                    .or_else(|| descriptor.get("plugin").and_then(Value::as_str))
+                    .unwrap_or_else(|| address.split('.').next().unwrap_or(""));
+                let label = if service_kind.is_empty() { "core" } else { service_kind };
+                host_deps.insert(format!("{service} ({label})"));
+                continue;
+            }
             let plugin = descriptor
                 .get("plugin")
                 .and_then(Value::as_str)
@@ -1903,6 +1919,39 @@ mod tests {
         assert_eq!(flows, ["child", "greet"]);
         assert_eq!(planned["requirements"].as_array().unwrap().len(), 1);
         assert_eq!(planned["hostDependencies"], json!(["openai (core)"]));
+    }
+
+    #[test]
+    fn plan_keeps_host_builtin_capability_out_of_plugin_dependencies() {
+        let file = page(json!({
+            "components": [{
+                "id": "btn",
+                "component": "Button",
+                "action": { "functionCall": {
+                    "call": "capability.invoke",
+                    "args": { "address": "file.write" }
+                }},
+            }]
+        }));
+        let mut descriptors = descriptors();
+        descriptors["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "kind": "capability",
+                "hostProvided": true,
+                "serviceKind": "builtin",
+                "service": "file",
+                "plugin": "file",
+                "name": "write",
+                "address": "file.write",
+                "version": "0.2.7",
+                "platforms": [],
+            }));
+        let planned = plan(&file, &metadata(), &descriptors);
+        assert_eq!(planned["ok"], true, "{}", planned["errors"]);
+        assert_eq!(planned["dependencies"], json!([]));
+        assert_eq!(planned["hostDependencies"], json!(["file (builtin)"]));
     }
 
     #[test]
