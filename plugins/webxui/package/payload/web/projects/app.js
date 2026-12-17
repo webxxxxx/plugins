@@ -318,9 +318,7 @@ function renderTree() {
       const pages = expanded && doc !== undefined ? (doc.pages ?? []).map((page) => pageRow(file, page)).join("") : "";
       const tables =
         expanded && doc !== undefined && Array.isArray(doc.tables) && doc.tables.length > 0
-          ? `<li class="tree-section-label" role="presentation">数据表</li>${doc.tables
-              .map((table) => tableRow(file, table))
-              .join("")}`
+          ? doc.tables.map((table) => tableRow(file, table)).join("")
           : "";
       const children = `${pages}${tables}`;
       return `<li class="tree-group" role="none">${projectRow(file)}${
