@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:02:00Z",
+  "generated_at": "2026-12-17T03:02:07Z",
   "releases": [
+    {
+      "version": "0.2.21",
+      "released": "2026-12-17T03:02:07Z",
+      "notes": "编辑器双击 Button 时真正进入 label 行内编辑：设计态的按钮空槽占位符不再挡住根节点上的 label 文本。"
+    },
     {
       "version": "0.2.20",
       "released": "2026-12-17T03:02:00Z",
