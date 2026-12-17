@@ -1580,8 +1580,13 @@ pub fn inject_app_init(
     let migrations_json = json_text(&Value::Array(compact))?;
     let database_json = json_text(&Value::String(database.to_string()))?;
     let address_json = json_text(&Value::String(format!("{app_id}.turso.migrate")))?;
+    let cache_key = format!(
+        "wx-app-init:{app_id}:{}",
+        sha256_hex(migrations_json.as_bytes())
+    );
+    let cache_key_json = json_text(&Value::String(cache_key))?;
     let script = format!(
-        "(function(){{\n  var migrations = {migrations_json};\n  var database = {database_json};\n  var address = {address_json};\n  globalThis.__wxAppInit = fetch(\"/api/v1/call\", {{\n    method: \"POST\",\n    credentials: \"same-origin\",\n    headers: {{ \"Content-Type\": \"application/json\", \"X-Svcd-Csrf\": \"1\" }},\n    body: JSON.stringify({{ name: address, arguments: {{ database: database, migrations: migrations }} }})\n  }}).then(function (response) {{\n    return response.text().then(function (text) {{\n      if (!response.ok) throw new Error(text || (\"HTTP \" + response.status));\n      return text;\n    }});\n  }}).catch(function (error) {{\n    console.error(\"[webxui] 初始化应用数据表失败\", error);\n  }});\n}})();\n"
+        "(function(){{\n  var migrations = {migrations_json};\n  var database = {database_json};\n  var address = {address_json};\n  var cacheKey = {cache_key_json};\n  try {{\n    if (window.localStorage.getItem(cacheKey) === \"ok\") {{\n      globalThis.__wxAppInit = Promise.resolve();\n      return;\n    }}\n  }} catch (error) {{}}\n  globalThis.__wxAppInit = fetch(\"/api/v1/call\", {{\n    method: \"POST\",\n    credentials: \"same-origin\",\n    headers: {{ \"Content-Type\": \"application/json\", \"X-Svcd-Csrf\": \"1\" }},\n    body: JSON.stringify({{ name: address, arguments: {{ database: database, migrations: migrations }} }})\n  }}).then(function (response) {{\n    return response.text().then(function (text) {{\n      if (!response.ok) throw new Error(text || (\"HTTP \" + response.status));\n      try {{ window.localStorage.setItem(cacheKey, \"ok\"); }} catch (error) {{}}\n      return text;\n    }});\n  }}).catch(function (error) {{\n    console.error(\"[webxui] 初始化应用数据表失败\", error);\n  }});\n}})();\n"
     );
     let mut injected = 0usize;
     for (path, data) in payload.iter_mut() {
@@ -2512,6 +2517,9 @@ mod tests {
         assert!(script.contains("\"demoapp.turso.migrate\""));
         assert!(script.contains("\"webxui/demo.db\""));
         assert!(script.contains("\"create_flow\""));
+        assert!(script.contains("localStorage.getItem(cacheKey)"));
+        assert!(script.contains("localStorage.setItem(cacheKey"));
+        assert!(script.contains("wx-app-init:demoapp:"));
         assert!(!script.contains("tableId"));
     }
 
