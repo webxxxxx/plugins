@@ -1406,7 +1406,12 @@ impl Webui {
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| "AOT 导出没有返回 id".to_string())?;
-        let payload = read_tree(&self.exports_dir.join(export_id))?;
+        let mut payload = read_tree(&self.exports_dir.join(export_id))?;
+        let project_migrations = crate::tables::project_migrations(&file);
+        if !project_migrations.is_empty() && plugin_ids.iter().any(|dep| dep == "turso") {
+            let database = crate::tables::database_for(&id);
+            publish::inject_app_init(&mut payload, &app_id, &database, &project_migrations)?;
+        }
 
         let icon_name = app.get("icon").and_then(Value::as_str).unwrap_or("");
         let icon: Option<(String, Vec<u8>)> = if icon_name.is_empty() {

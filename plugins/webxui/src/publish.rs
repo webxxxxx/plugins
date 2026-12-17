@@ -1494,6 +1494,66 @@ pub fn render_project(
     Ok(entries)
 }
 
+/// 给 AOT 产物注入应用启动脚本：在岛水合前把项目的表迁移（建表历史）应用到
+/// 发布后组件实例自己的数据库，避免新装的数据库缺表报 TABLE_NOT_FOUND。
+/// 迁移记录里的额外字段（tableId/createdAt 等）不传给 turso，保持迁移校验稳定。
+pub fn inject_app_init(
+    payload: &mut Vec<(String, Vec<u8>)>,
+    app_id: &str,
+    database: &str,
+    migrations: &[Value],
+) -> Result<(), String> {
+    let compact: Vec<Value> = migrations
+        .iter()
+        .filter_map(|migration| {
+            let version = migration.get("version")?.as_u64()?;
+            let name = migration.get("name")?.as_str()?;
+            let sql = migration.get("sql")?.as_str()?;
+            Some(json!({ "version": version, "name": name, "sql": sql }))
+        })
+        .collect();
+    if compact.is_empty() {
+        return Ok(());
+    }
+    let json_text = |value: &Value| -> Result<String, String> {
+        serde_json::to_string(value)
+            .map(|text| text.replace("</", "<\\/"))
+            .map_err(|error| format!("生成应用初始化脚本失败：{error}"))
+    };
+    let migrations_json = json_text(&Value::Array(compact))?;
+    let database_json = json_text(&Value::String(database.to_string()))?;
+    let address_json = json_text(&Value::String(format!("{app_id}.turso.migrate")))?;
+    let script = format!(
+        "(function(){{\n  var migrations = {migrations_json};\n  var database = {database_json};\n  var address = {address_json};\n  globalThis.__wxAppInit = fetch(\"/api/v1/call\", {{\n    method: \"POST\",\n    credentials: \"same-origin\",\n    headers: {{ \"Content-Type\": \"application/json\", \"X-Svcd-Csrf\": \"1\" }},\n    body: JSON.stringify({{ name: address, arguments: {{ database: database, migrations: migrations }} }})\n  }}).then(function (response) {{\n    return response.text().then(function (text) {{\n      if (!response.ok) throw new Error(text || (\"HTTP \" + response.status));\n      return text;\n    }});\n  }}).catch(function (error) {{\n    console.error(\"[webxui] 初始化应用数据表失败\", error);\n  }});\n}})();\n"
+    );
+    let mut injected = 0usize;
+    for (path, data) in payload.iter_mut() {
+        if !path.ends_with(".html") {
+            continue;
+        }
+        let Ok(html) = std::str::from_utf8(data) else {
+            continue;
+        };
+        if html.contains("wx-app-init.js") {
+            continue;
+        }
+        let Some(index) = html.rfind("</head>") else {
+            continue;
+        };
+        let mut next = String::with_capacity(html.len() + 96);
+        next.push_str(&html[..index]);
+        next.push_str("  <script defer src=\"./assets/wx-app-init.js\"></script>\n");
+        next.push_str(&html[index..]);
+        *data = next.into_bytes();
+        injected += 1;
+    }
+    if injected == 0 {
+        return Err("AOT 产物没有可注入应用初始化脚本的 HTML 页面".into());
+    }
+    payload.push(("assets/wx-app-init.js".into(), script.into_bytes()));
+    Ok(())
+}
+
 /// 把工程文件包成 ZIP；每个条目前面带 <app-id>/，解压就是一个插件目录。
 pub fn zip_project(app_id: &str, entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     if !is_valid_plugin_id(app_id) {
@@ -2351,6 +2411,51 @@ mod tests {
             snapshot["components"][6]["runId"]["path"],
             "/flow/address/myapp.greet/runId"
         );
+    }
+
+    #[test]
+    fn app_init_script_embeds_migrations_and_runs_before_islands() {
+        let mut payload = vec![
+            (
+                "index.html".to_string(),
+                b"<html><head></head><body><script defer src=\"./assets/wx-loader.js\"></script></body></html>"
+                    .to_vec(),
+            ),
+            ("assets/wx-loader.js".to_string(), b"loader".to_vec()),
+        ];
+        let migrations = vec![json!({
+            "version": 1,
+            "name": "create_flow",
+            "sql": "CREATE TABLE \"flow\" (\"id\" TEXT PRIMARY KEY);",
+            "tableId": "tbl_1",
+            "tableKey": "flow",
+            "createdAt": 123,
+        })];
+        inject_app_init(&mut payload, "demoapp", "webxui/demo.db", &migrations).unwrap();
+        let html = String::from_utf8(
+            payload
+                .iter()
+                .find(|(path, _)| path == "index.html")
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap();
+        assert!(html.contains("<script defer src=\"./assets/wx-app-init.js\"></script>"));
+        assert!(html.find("wx-app-init.js").unwrap() < html.find("</head>").unwrap());
+        let script = String::from_utf8(
+            payload
+                .iter()
+                .find(|(path, _)| path == "assets/wx-app-init.js")
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap();
+        assert!(script.contains("\"demoapp.turso.migrate\""));
+        assert!(script.contains("\"webxui/demo.db\""));
+        assert!(script.contains("\"create_flow\""));
+        assert!(!script.contains("tableId"));
     }
 
     #[test]

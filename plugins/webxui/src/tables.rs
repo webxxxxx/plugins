@@ -518,6 +518,38 @@ fn create_table_sql(table: &Value) -> String {
     statements.join("\n")
 }
 
+/// 项目文档里记录的迁移历史；老项目没有历史时按当前表定义生成建表迁移。
+/// 发布产物用它给应用自己的数据库建表，保证表结构与开发项目一致。
+pub fn project_migrations(file: &Value) -> Vec<Value> {
+    let existing: Vec<Value> = file
+        .get("migrations")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !existing.is_empty() {
+        return existing;
+    }
+    let tables = file.get("tables").cloned().unwrap_or_else(|| json!([]));
+    let Ok(tables) = normalize_tables(&tables) else {
+        return Vec::new();
+    };
+    tables
+        .iter()
+        .enumerate()
+        .filter_map(|(index, table)| {
+            let key = table.get("key").and_then(Value::as_str)?;
+            Some(json!({
+                "version": index as u64 + 1,
+                "name": format!("create_{key}"),
+                "sql": create_table_sql(table),
+                "tableId": table.get("tableId").cloned().unwrap_or(Value::Null),
+                "tableKey": key,
+                "createdAt": now_secs(),
+            }))
+        })
+        .collect()
+}
+
 fn strip_schema_version(table: &Value) -> Value {
     let mut clone = table.clone();
     if let Some(object) = clone.as_object_mut() {
