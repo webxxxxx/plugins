@@ -241,12 +241,6 @@
   <section {...rest} class="wx-crud" data-wx-crud={table?.key ?? ""} aria-label={heading}>
     <header class="wx-crud-head">
       <strong>{heading}</strong>
-      {#if !readOnly}
-        <span class="wx-crud-actions">
-          <button type="button" class="wx-crud-btn" onclick={() => void load()} disabled={loading}>刷新</button>
-          <button type="button" class="wx-crud-btn is-primary" onclick={openCreate} disabled={table === null}>新增</button>
-        </span>
-      {/if}
     </header>
 
     {#if error !== null}
@@ -288,11 +282,28 @@
               {/if}
             </label>
           {/each}
-          <span class="wx-crud-filter-actions">
-            <button type="submit" class="wx-crud-btn">查询</button>
-            {#if hasFilters}<button type="button" class="wx-crud-btn" onclick={clearFilters}>清除筛选</button>{/if}
-          </span>
         </form>
+      {/if}
+
+      {#if filterFields.length > 0 || !readOnly}
+        <div class="wx-crud-toolbar">
+          <span class="wx-crud-filter-actions">
+            {#if filterFields.length > 0}
+              <button type="button" class="wx-crud-btn" onclick={() => applyFilters()}>查询</button>
+              {#if hasFilters}<button type="button" class="wx-crud-btn" onclick={clearFilters}>清除筛选</button>{/if}
+            {/if}
+          </span>
+          {#if !readOnly}
+            <span class="wx-crud-actions">
+              <button type="button" class="wx-crud-icon-btn" title="刷新" aria-label="刷新" onclick={() => void load()} disabled={loading}>
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>
+              </button>
+              <button type="button" class="wx-crud-icon-btn is-primary" title="新增" aria-label="新增" onclick={openCreate} disabled={table === null}>
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+              </button>
+            </span>
+          {/if}
+        </div>
       {/if}
 
       <div class="wx-crud-table-wrap">
@@ -456,4 +467,12 @@
 <style> .wx-crud { --crud-border: var(--wx-color-border, #e5e7eb); --crud-text: var(--wx-color-text, #111827); --crud-muted: var(--wx-color-muted, #6b7280); --crud-surface: var(--wx-color-surface, #ffffff); --crud-primary: var(--wx-color-primary, #2563eb); --crud-danger: var(--wx-color-danger-text, #b42318); display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--crud-border); border-radius: var(--wx-radius-3, 12px); background: var(--crud-surface); color: var(--crud-text); font-size: var(--wx-font-size-sm, 13px); } .wx-crud-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; } .wx-crud-head strong { font-size: 15px; } .wx-crud-meta, .wx-crud-muted { color: var(--crud-muted); font-size: 12px; } .wx-crud-actions, .wx-crud-filter-actions { display: flex; gap: 6px; align-items: center; } .wx-crud-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--crud-border); border-radius: 999px; font-size: 12px; } .wx-crud-chip em { color: var(--crud-muted); font-style: normal; } .wx-crud-design-fields { display: flex; flex-wrap: wrap; gap: 6px; } .wx-crud-btn { border: 1px solid var(--crud-border); background: var(--crud-surface); color: var(--crud-text); border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; } .wx-crud-btn:disabled { opacity: 0.5; cursor: default; } .wx-crud-btn.is-primary { background: var(--crud-primary); border-color: var(--crud-primary); color: #fff; } .wx-crud-btn.is-danger { background: var(--crud-danger); border-color: var(--crud-danger); color: #fff; } .wx-crud-link { border: 0; background: none; color: var(--crud-primary); cursor: pointer; padding: 0 4px; font-size: 12px; } .wx-crud-link.is-danger { color: var(--crud-danger); } .wx-crud-alert { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--crud-danger) 10%, transparent); color: var(--crud-danger); } .wx-crud-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; } .wx-crud-filter { display: flex; flex-direction: column; gap: 3px; font-size: 12px; min-width: 120px; } .wx-crud-table-wrap { overflow-x: auto; } .wx-crud-table { width: 100%; border-collapse: collapse; } .wx-crud-table th, .wx-crud-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--crud-border); vertical-align: top; } .wx-crud-table th { font-weight: 600; white-space: nowrap; } .wx-crud-sort { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 0; } .wx-crud-col-actions, .wx-crud-row-actions { white-space: nowrap; } .wx-crud-table tr.is-selected { background: color-mix(in srgb, var(--crud-primary) 8%, transparent); } .wx-crud-empty-cell { text-align: center !important; padding: 22px 8px !important; color: var(--crud-muted); } .wx-crud-empty-cell span { margin-right: 8px; } .wx-crud-empty { padding: 20px; text-align: center; color: var(--crud-muted); } .wx-crud-skeleton td span { display: block; height: 12px; border-radius: 6px; background: var(--wx-color-surface-2, #eef0f3); } .wx-crud-pager { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; } .wx-crud-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--wx-color-surface-2, #f3f4f6); font-size: 12px; } .wx-crud-badge[data-true="true"] { color: var(--wx-color-success-text, #11805c); } .wx-crud-modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; background: rgb(15 23 42 / 42%); overflow: auto; } .wx-crud-dialog { width: min(680px, 100%); max-height: 86vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 14px; background: var(--crud-surface); color: var(--crud-text); box-shadow: 0 18px 48px rgb(15 23 42 / 22%); } .wx-crud-confirm { width: min(380px, 100%); } .wx-crud-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; margin: 12px 0; } .wx-crud-field { grid-column: span var(--crud-span-c); display: flex; flex-direction: column; gap: 4px; min-width: 0; } .wx-crud-field label { font-weight: 600; font-size: 12px; } .wx-crud-field input, .wx-crud-field select, .wx-crud-field textarea, .wx-crud-filter input, .wx-crud-filter select { width: 100%; box-sizing: border-box; border: 1px solid var(--crud-border); border-radius: 7px; padding: 6px 8px; font: inherit; background: var(--crud-surface); color: var(--crud-text); } .wx-crud-field input[type="checkbox"] { width: auto; } .wx-crud-readonly { padding: 6px 8px; border-radius: 7px; background: var(--wx-color-surface-2, #f3f4f6); color: var(--crud-muted); overflow-wrap: anywhere; } .wx-crud-error { color: var(--crud-danger); font-size: 12px; } .wx-crud-file-preview { display: flex; flex-direction: column; gap: 4px; font-size: 12px; } .wx-crud-file-preview img { max-width: 160px; max-height: 100px; object-fit: contain; border-radius: 6px; } .wx-crud-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; } .is-hidden-c { display: none; } 
   @media (min-width: 640px) {   .wx-crud-field { grid-column: span var(--crud-span-m); }   .is-hidden-c { display: flex; }   .is-hidden-m { display: none; } } 
   @media (min-width: 1024px) {   .wx-crud-field { grid-column: span var(--crud-span-w); }   .is-hidden-m { display: flex; }   .is-hidden-w { display: none; } }
+
+.wx-crud-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.wx-crud-toolbar .wx-crud-actions { margin-left: auto; }
+.wx-crud-icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--crud-border); border-radius: 8px; background: var(--crud-surface); color: var(--crud-text); cursor: pointer; }
+.wx-crud-icon-btn.is-primary { border-color: var(--crud-primary); background: var(--crud-primary); color: #fff; }
+.wx-crud-icon-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.wx-crud-modal { align-items: center; justify-content: center; padding: 16px; }
+.wx-crud-dialog { margin: auto; }
 </style>
