@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:36:00Z",
+  "generated_at": "2026-12-17T06:21:50Z",
   "releases": [
+    {
+      "version": "0.2.26",
+      "released": "2026-12-17T06:21:50Z",
+      "notes": "新增 GoBack 返回上一页组件：默认 mode=restore 恢复离开前的页面状态，mode=reload 回到上一页并全新重新加载（丢弃 dataModel/滚动快照并整页刷新）；AOT 多页/SPA、独立预览与编辑器画布预览均支持。"
+    },
     {
       "version": "0.2.25",
       "released": "2026-12-17T03:36:00Z",
