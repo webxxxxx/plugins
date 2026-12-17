@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:30:00Z",
+  "generated_at": "2026-12-17T03:36:00Z",
   "releases": [
+    {
+      "version": "0.2.25",
+      "released": "2026-12-17T03:36:00Z",
+      "notes": "dataModel 支持 { \"$wxRef\": \"/path\" } 数据引用：普通字符串保持字面量，引用读取时实时跟随目标字段变化；编辑器预览、独立预览、AOT（含 vanilla）都会解析，组件绑定与 query 传参自动使用引用后的值。"
+    },
     {
       "version": "0.2.24",
       "released": "2026-12-17T03:30:00Z",
