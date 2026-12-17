@@ -907,3 +907,6 @@ dialog.copy-dialog .field select { width: 100%; }
 .designer-preview-dialog h3 { margin: 0; font-size: 18px; }
 .designer-preview-dialog p { margin: 0; }
 .designer-preview-dialog .section-actions { justify-content: flex-start; }
+
+/* 表头的新建/复制图标与行内删除图标右对齐到同一竖列（行内 padding 8 + border 1）。 */
+.overview-section .section-head { padding-right: 9px; }
