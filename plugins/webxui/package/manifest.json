@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.30",
+  "version": "0.3.31",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -256,44 +256,6 @@
             "description": "站内导航模式：hard（默认）= MPA 整页跳转；soft-document = SPA 软导航，每页仍是完整 HTML，站内链接无刷新切换，file:// 自动退回 MPA"
           }
         },
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "export_xlsx",
-      "desc": "把页面表格行导出为简单 xlsx（第一行表头，单元格按数据类型写入，对象/数组按 JSON 文本），结果以 $blob 返回供浏览器下载；rows 必填（对象数组），columns 可选（字段名字符串或 {key,title}），不传 columns 时用第一行字段",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "rows": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "要导出的行对象数组；页面里可绑定 /capability/address/turso.select/rows"
-          },
-          "columns": {
-            "type": "array",
-            "items": {
-              "type": [
-                "string",
-                "object"
-              ]
-            },
-            "description": "列定义：字段名字符串或 {key,title}；省略时取第一行字段"
-          },
-          "sheet": {
-            "type": "string",
-            "description": "工作表名，默认 Sheet1"
-          },
-          "filename": {
-            "type": "string",
-            "description": "下载文件名（默认 export.xlsx；自动补 .xlsx）"
-          }
-        },
-        "required": [
-          "rows"
-        ],
         "additionalProperties": false
       }
     },

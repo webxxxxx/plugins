@@ -247,6 +247,46 @@ fn bad_arguments_return_is_error_text_not_a_panic() {
 }
 
 #[test]
+fn simple_mode_exports_rows_and_columns() {
+    let dir = temp_dir("simple");
+    let output = dir.join("simple.xlsx");
+    let (code, response, stderr) = run_excel(&json!({
+        "type": "simple",
+        "rows": [
+            {"flow": "a", "name": "A", "qty": 2},
+            {"flow": "b", "name": "B"}
+        ],
+        "columns": [{"key": "flow", "title": "流"}, {"key": "name"}, "qty"],
+        "sheet": "流",
+        "output": output.display().to_string()
+    }));
+    assert_eq!(code, 0, "stderr: {stderr}\nresponse: {response}");
+    assert_eq!(response["sheet"], "流");
+    assert_eq!(response["rows"], 3);
+    let mut workbook: Xlsx<_> = calamine::open_workbook(&output).unwrap();
+    let range = workbook.worksheet_range("流").unwrap();
+    let value = |row: u32, col: u32| -> Data {
+        range.get_value((row, col)).cloned().unwrap_or(Data::Empty)
+    };
+    assert_eq!(value(0, 0), Data::String("流".to_string()));
+    assert_eq!(value(0, 1), Data::String("name".to_string()));
+    assert_eq!(value(1, 0), Data::String("a".to_string()));
+    assert_eq!(value(1, 2), Data::Float(2.0));
+    let (bad_code, bad_response, _) = run_excel(&json!({
+        "type": "simple",
+        "rows": [{"flow": "a"}],
+        "template": {"json": {}},
+        "output": output.display().to_string()
+    }));
+    assert_ne!(bad_code, 0);
+    assert!(
+        bad_response.as_str().unwrap_or("").contains("未知的参数：template"),
+        "{bad_response}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn url_sources_for_template_and_data_work() {
     let dir = temp_dir("url");
     let template_path = make_template(&dir);

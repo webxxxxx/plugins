@@ -7,12 +7,13 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| `excel` | 按模板（xlsx 或 JSON）导出 `.xlsx`。模板、数据都可来自 URL / 文件路径 / 内联 JSON；返回 `{path, bytes, sheet, rows, merges, warnings}` |
+| `excel` | 导出 `.xlsx`：`type=template`（默认）按 xlsx/JSON 模板；`type=simple` 用 `rows`+`columns` 直接出表。省略 `output` 返回 `$blob`（服务模式，可给网页下载），否则写文件并返回 `{path, bytes, sheet, rows, merges, warnings}` |
 
 参数（stdin JSON）：
 
 ```json
 {
+  "type": "template",
   "template": { "url": "https://…/tpl.xlsx" },
   "data": { "path": "D:/data/rows.json" },
   "output": "D:/out/report.xlsx",
@@ -23,11 +24,13 @@
 }
 ```
 
-- `template`：URL 字符串 / 文件路径字符串 / `{"url"}` / `{"path"}` / `{"json": {…}}` / 内联 JSON 模板。
+- `type`：`template`（默认）或 `simple`。
+- `template`（template 模式必填）：URL 字符串 / 文件路径字符串 / `{"url"}` / `{"path"}` / `{"json": {…}}` / 内联 JSON 模板。
   文件按内容识别：`PK` 开头按 xlsx 解析，否则按 JSON 模板解析。
-- `data`：URL 字符串 / 文件路径字符串 / `{"url"|"path"|"json"}` / 内联 `{header, rows, footer}`，也可以直接给 `rows` 数组。
-- `output`：输出 `.xlsx` 的路径（字符串或 `{"path": "…"}`）；建议绝对路径。
-- `sheet`：xlsx 模板用哪张表；默认找第一张带 `{{#body}}` / `{{/body}}` 的表。
+- `data`（template 模式必填）：URL 字符串 / 文件路径字符串 / `{"url"|"path"|"json"}` / 内联 `{header, rows, footer}`，也可以直接给 `rows` 数组。
+- `rows`（simple 模式必填）：对象行数组；`columns` 可选，字段名字符串或 `{key, title}`，省略时取第一行字段。首行自动写表头并加粗。
+- `output`：输出 `.xlsx` 的路径（字符串或 `{"path": "…"}`）；建议绝对路径。**省略或 `null` 时不写文件，返回 `$blob`**（要求插件在 service 模式的宿主临时目录里运行）；此时 `filename` 指定下载文件名（默认 `report.xlsx` / `export.xlsx`，自动补 `.xlsx`）。
+- `sheet`：template 模式默认找第一张带 `{{#body}}` / `{{/body}}` 的表；simple 模式默认 `Sheet1`。
 - `merge`：显示层合并规则，见下。
 
 URL 由插件自己用 `ureq` 下载（默认 60s 超时，最大 128 MiB）。

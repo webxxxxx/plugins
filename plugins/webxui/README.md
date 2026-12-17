@@ -251,7 +251,6 @@ http://127.0.0.1:7788/p/<name>
 | `export_file_archive` / `import_file_archive` | 带资源的 `.wxui` zip 导出/导入；导入重写 `/f/` 项目 id |
 | `export_site` | 整份文件 AOT zip；资源进 `media/` 并改写页面 URL；`navigation: "hard" | "soft-document"` 切换 MPA / SPA 软导航 |
 | `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
-| `export_xlsx` | 页面表格行 `rows` + 可选 `columns` 直接生成简单 xlsx（表头 + 单元格，对象/数组按 JSON 文本），结果以 `$blob` 返回；供页面 `capability.invoke` 顶层 `download` 触发浏览器下载 |
 | `preview_url` | 预览服务地址；给 `name` 时返回 `/p/<name>` |
 | `status` | 引擎状态、组件数、上次耗时 |
 | `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |

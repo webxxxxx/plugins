@@ -22,7 +22,6 @@ use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, T
 mod assets;
 mod components;
 mod engine;
-mod excel;
 mod export_zip;
 mod files;
 mod pages;
@@ -50,7 +49,6 @@ const CAPABILITIES: &[&str] = &[
     "delete_page",
     "export_page",
     "export_site",
-    "export_xlsx",
     "preview_url",
     "list_files",
     "get_file",
@@ -243,10 +241,6 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "export_file_archive" => match self.export_file_archive(arguments) {
-                Ok(output) => output,
-                Err(error) => ToolOutcome::error(error),
-            },
-            "export_xlsx" => match self.export_xlsx(arguments) {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
@@ -771,21 +765,6 @@ impl Webui {
         writer
             .write_all(&zip)
             .map_err(|error| format!("写归档失败: {error}"))?;
-        Ok(writer.finish())
-    }
-
-    /// 页面表格一键导出：rows + columns → xlsx，作为 blob 交回浏览器下载。
-    fn export_xlsx(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
-        let workbook = excel::build(arguments)?;
-        let temp = temp_dir()?;
-        let mut writer = svcd_plugin::blob::BlobWriter::create_in(
-            &temp,
-            &workbook.name,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )?;
-        writer
-            .write_all(&workbook.bytes)
-            .map_err(|error| format!("写 xlsx 失败：{error}"))?;
         Ok(writer.finish())
     }
 

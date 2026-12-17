@@ -2,6 +2,7 @@
 //! 模板 IR、数据绑定、显示层合并、公式求值都在 `svcd-report` 里，后续的 word /
 //! pdf / png 导出复用同一套中间层。
 
+mod simple;
 mod xlsx;
 
 use std::fs;
@@ -12,22 +13,24 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use svcd_plugin::{oneshot, Plugin, ToolOutcome};
+use svcd_plugin::{oneshot, serve, Context, Plugin, ToolOutcome};
 use svcd_report::{parse_json_template, parse_merge_rules, parse_xlsx_template, render, Template};
 
 const EXCEL: &str = "excel";
 const CAPABILITIES: &[&str] = &[EXCEL];
 const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
 
-struct Export;
+struct Export {
+    temp_dir: Option<PathBuf>,
+}
 
 impl Plugin for Export {
     const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
-            EXCEL => match export_excel(arguments) {
-                Ok(summary) => ToolOutcome::text(summary.to_string()),
+            EXCEL => match export_excel(arguments, self.temp_dir.as_deref()) {
+                Ok(outcome) => outcome,
                 Err(error) => ToolOutcome::error(error),
             },
             other => ToolOutcome::error(format!("unknown tool: {other}")),
@@ -35,57 +38,103 @@ impl Plugin for Export {
     }
 }
 
-fn export_excel(arguments: &Value) -> Result<Value, String> {
+fn export_excel(arguments: &Value, temp_dir: Option<&Path>) -> Result<ToolOutcome, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "参数必须是对象".to_string())?;
+    let mode = match object.get("type") {
+        None | Some(Value::Null) => "template",
+        Some(Value::String(mode)) if mode == "template" => "template",
+        Some(Value::String(mode)) if mode == "simple" => "simple",
+        Some(Value::String(other)) => {
+            return Err(format!("type 只支持 template 或 simple：{other}"))
+        }
+        Some(_) => return Err("type 必须是 template 或 simple".to_string()),
+    };
+    let allowed: &[&str] = if mode == "simple" {
+        &["type", "rows", "columns", "output", "sheet", "filename"]
+    } else {
+        &[
+            "type", "template", "data", "output", "sheet", "merge", "filename",
+        ]
+    };
     for key in object.keys() {
-        if !matches!(
-            key.as_str(),
-            "template" | "data" | "output" | "sheet" | "merge"
-        ) {
+        if !allowed.contains(&key.as_str()) {
             return Err(format!("未知的参数：{key}"));
         }
     }
-    let template_value = object.get("template").ok_or_else(|| {
-        "缺 template：模板来源（URL / 文件路径 / {json} / 内联 JSON）".to_string()
-    })?;
-    let data_value = object
-        .get("data")
-        .ok_or_else(|| "缺 data：数据来源（URL / 文件路径 / 内联 JSON）".to_string())?;
     let output = parse_output(object.get("output"))?;
+    let filename = blob_name(
+        object.get("filename"),
+        if mode == "simple" {
+            "export.xlsx"
+        } else {
+            "report.xlsx"
+        },
+    )?;
     let sheet_arg = match object.get("sheet") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) if !name.trim().is_empty() => Some(name.trim()),
         Some(_) => return Err("sheet 必须是非空字符串".to_string()),
     };
-    let merges = match object.get("merge") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(value) => parse_merge_rules(value)?,
+    let rendered = if mode == "simple" {
+        let rows = object
+            .get("rows")
+            .ok_or_else(|| "type=simple 缺 rows：要导出的行数组".to_string())?;
+        simple::sheet(rows, object.get("columns"), sheet_arg)?
+    } else {
+        let template_value = object.get("template").ok_or_else(|| {
+            "缺 template：模板来源（URL / 文件路径 / {json} / 内联 JSON）".to_string()
+        })?;
+        let data_value = object
+            .get("data")
+            .ok_or_else(|| "缺 data：数据来源（URL / 文件路径 / 内联 JSON）".to_string())?;
+        let merges = match object.get("merge") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(value) => parse_merge_rules(value)?,
+        };
+        let template = load_template(template_value, sheet_arg)?;
+        let data = load_data(data_value)?;
+        render(&template, &data, &merges)?
     };
-
-    let template = load_template(template_value, sheet_arg)?;
-    let data = load_data(data_value)?;
-    let rendered = render(&template, &data, &merges)?;
     let bytes = xlsx::render_xlsx(&rendered)?;
 
-    if let Some(parent) = output.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("创建输出目录 {} 失败：{error}", parent.display()))?;
+    if let Some(output) = output {
+        if let Some(parent) = output.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("创建输出目录 {} 失败：{error}", parent.display()))?;
+            }
         }
+        fs::write(&output, &bytes)
+            .map_err(|error| format!("写输出文件 {} 失败：{error}", output.display()))?;
+        return Ok(ToolOutcome::text(
+            json!({
+                "path": output.display().to_string(),
+                "bytes": bytes.len(),
+                "sheet": rendered.name,
+                "rows": rendered.rows.len(),
+                "merges": rendered.merges.len(),
+                "warnings": rendered.warnings,
+            })
+            .to_string(),
+        ));
     }
-    fs::write(&output, &bytes)
-        .map_err(|error| format!("写输出文件 {} 失败：{error}", output.display()))?;
 
-    Ok(json!({
-        "path": output.display().to_string(),
-        "bytes": bytes.len(),
-        "sheet": rendered.name,
-        "rows": rendered.rows.len(),
-        "merges": rendered.merges.len(),
-        "warnings": rendered.warnings,
-    }))
+    let Some(temp) = temp_dir else {
+        return Err(
+            "省略 output 返回 blob 需要在服务模式运行（没有宿主临时目录 SVCD_TEMP_DIR）".to_string(),
+        );
+    };
+    let mut writer = svcd_plugin::blob::BlobWriter::create_in(
+        temp,
+        &filename,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )?;
+    writer
+        .write_all(&bytes)
+        .map_err(|error| format!("写 xlsx 失败：{error}"))?;
+    Ok(writer.finish())
 }
 
 enum Source {
@@ -185,10 +234,13 @@ fn parse_data_source(value: &Value) -> Result<Source, String> {
     }
 }
 
-fn parse_output(value: Option<&Value>) -> Result<PathBuf, String> {
+fn parse_output(value: Option<&Value>) -> Result<Option<PathBuf>, String> {
     let Some(value) = value else {
-        return Err("缺 output：输出 xlsx 的文件路径".to_string());
+        return Ok(None);
     };
+    if value.is_null() {
+        return Ok(None);
+    }
     let path = match value {
         Value::String(text) if !text.trim().is_empty() => text.trim().to_string(),
         Value::Object(object) => object
@@ -200,7 +252,31 @@ fn parse_output(value: Option<&Value>) -> Result<PathBuf, String> {
             .to_string(),
         _ => return Err("output 必须是路径字符串或 {\"path\": \"…\"}".to_string()),
     };
-    Ok(PathBuf::from(path))
+    Ok(Some(PathBuf::from(path)))
+}
+
+fn blob_name(value: Option<&Value>, fallback: &str) -> Result<String, String> {
+    let raw = match value {
+        None | Some(Value::Null) => fallback,
+        Some(Value::String(text)) if !text.trim().is_empty() => text.trim(),
+        Some(Value::String(_)) => return Err("filename 不能为空".to_string()),
+        Some(_) => return Err("filename 必须是字符串".to_string()),
+    };
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let cleaned: String = base
+        .chars()
+        .filter(|ch| !matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\' | '/'))
+        .filter(|ch| !ch.is_control())
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').trim();
+    if cleaned.is_empty() {
+        return Err("filename 清理后为空".to_string());
+    }
+    if cleaned.to_ascii_lowercase().ends_with(".xlsx") {
+        Ok(cleaned.to_string())
+    } else {
+        Ok(format!("{cleaned}.xlsx"))
+    }
 }
 
 fn fetch_url(url: &str) -> Result<Vec<u8>, String> {
@@ -300,27 +376,26 @@ fn parse_json_bytes(bytes: &[u8], origin: &str) -> Result<Value, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(capability) = args.first() else {
-        eprintln!(
-            "export: 工具型插件，用法：export <{}>（参数从 stdin 读 JSON）",
-            CAPABILITIES.join("|")
-        );
-        return ExitCode::from(2);
-    };
-    if !CAPABILITIES.contains(&capability.as_str()) {
-        eprintln!(
-            "export: unknown capability {capability}; expected one of: {}",
-            CAPABILITIES.join(", ")
-        );
-        return ExitCode::from(2);
-    }
-    match oneshot(Export, capability) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            let line = format!("export.{capability}: {error}");
-            println!("{line}");
-            eprintln!("export: {line}");
-            ExitCode::FAILURE
+    let context = Context::from_env();
+    let temp_dir = context.temp_dir().map(PathBuf::from);
+    if let Some(capability) = args.first() {
+        if !CAPABILITIES.contains(&capability.as_str()) {
+            eprintln!(
+                "export: unknown capability {capability}; expected one of: {}",
+                CAPABILITIES.join(", ")
+            );
+            return ExitCode::from(2);
         }
+        return match oneshot(Export { temp_dir }, capability) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let line = format!("export.{capability}: {error}");
+                println!("{line}");
+                eprintln!("export: {line}");
+                ExitCode::FAILURE
+            }
+        };
     }
+    serve(context, Export { temp_dir });
+    ExitCode::SUCCESS
 }
