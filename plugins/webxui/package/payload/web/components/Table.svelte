@@ -1,6 +1,6 @@
 <script lang="ts">
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { safeHref } from "./href";
+  import { hrefWithQuery } from "./href";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
@@ -15,6 +15,8 @@
     readonly toneKey?: string;
     /** link 的 href 取行里哪个字段。 */
     readonly hrefKey?: string;
+    /** link 的查询参数对象取行里哪个字段。 */
+    readonly queryKey?: string;
   }
 
   type CellKind = NonNullable<Column["kind"]>;
@@ -36,6 +38,7 @@
     selectable = false,
     selectedKeys = $bindable([]),
     sticky = false,
+    query,
     actions,
     style,
     width,
@@ -70,6 +73,8 @@
     /** 选中行 key；可绑定。 */
     selectedKeys?: unknown;
     sticky?: boolean;
+    /** 合并到所有 link 单元格 href 的查询参数（对象或查询串，可绑定数据）。 */
+    query?: unknown;
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
     style?: unknown;
     a11y?: unknown;
@@ -90,6 +95,7 @@
       const kind = record["kind"];
       const toneKey = record["toneKey"];
       const hrefKey = record["hrefKey"];
+      const queryKey = record["queryKey"];
       return [
         {
           key,
@@ -102,6 +108,7 @@
             : {}),
           ...(typeof toneKey === "string" && toneKey !== "" ? { toneKey } : {}),
           ...(typeof hrefKey === "string" && hrefKey !== "" ? { hrefKey } : {}),
+          ...(typeof queryKey === "string" && queryKey !== "" ? { queryKey } : {}),
         },
       ];
     });
@@ -198,7 +205,13 @@
   }
 
   function hrefOf(entry: RowEntry, column: Column): string | undefined {
-    return safeHref(column.hrefKey === undefined ? undefined : entry.row[column.hrefKey]);
+    const raw = column.hrefKey === undefined ? undefined : entry.row[column.hrefKey];
+    let href = hrefWithQuery(raw, query);
+    if (href !== undefined && column.queryKey !== undefined) {
+      const rowQuery = entry.row[column.queryKey];
+      if (rowQuery !== undefined) href = hrefWithQuery(href, rowQuery);
+    }
+    return href;
   }
 
   function cellAction(entry: RowEntry, column: Column, index: number): void {

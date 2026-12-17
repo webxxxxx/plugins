@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
-  import { safeHref } from "./href";
+  import { hrefWithQuery } from "./href";
   import { accessibilityAttributes } from "../a2ui/accessibility";
 
   let {
@@ -16,6 +16,7 @@
     size = "md",
     loading = false,
     href,
+    query,
     target = "_self",
     style,
     width,
@@ -48,6 +49,8 @@
     loading?: boolean;
     /** 有 href 时渲染成链接形态；不安全协议会被忽略，退回按钮。 */
     href?: string;
+    /** 跳转参数（对象或查询串，可绑定数据）：自动转成 query string 合并进 href。 */
+    query?: unknown;
     /** 链接打开方式；_blank 自动补 noopener noreferrer。 */
     target?: "_self" | "_blank";
     /** 受控样式子集；见 `src/a2ui/style.ts`。 */
@@ -63,7 +66,7 @@
     ),
   );
 
-  const link = $derived(safeHref(href));
+  const link = $derived(hrefWithQuery(href, query));
   const box = $derived(
     joinDeclarations(
       inlineStyle,

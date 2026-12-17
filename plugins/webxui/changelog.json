@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T02:55:00Z",
+  "generated_at": "2026-12-17T03:02:00Z",
   "releases": [
+    {
+      "version": "0.2.20",
+      "released": "2026-12-17T03:02:00Z",
+      "notes": "跳转类组件新增可绑定数据的 query 属性：Link、Button、Breadcrumb、Table 跳转时自动把绑定对象/查询串转成 URL 查询参数（数组重复键、嵌套对象 JSON、同名覆盖）。"
+    },
     {
       "version": "0.2.19",
       "released": "2026-12-17T02:55:00Z",

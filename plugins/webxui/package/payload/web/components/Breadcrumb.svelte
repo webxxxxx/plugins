@@ -1,6 +1,6 @@
 <script lang="ts">
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { safeHref } from "./href";
+  import { hrefWithQuery } from "./href";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
@@ -14,6 +14,7 @@
   let {
     items = [],
     maxItems = 0,
+    query,
     style,
     width,
     height,
@@ -31,10 +32,12 @@
     a11y,
     ...rest
   }: {
-    /** `{ label, href? }[]`。 */
+    /** `{ label, href?, query? }[]`。 */
     items?: unknown;
     /** 0 不折叠；≥3 时保留首尾、中间用省略号。 */
     maxItems?: number;
+    /** 合并到所有链接 href 的查询参数（对象或查询串，可绑定数据）。 */
+    query?: unknown;
     style?: unknown;
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
@@ -46,8 +49,12 @@
       const record = entry as Record<string, unknown>;
       const label = typeof record.label === "string" ? record.label : "";
       if (label === "") return [];
-      const rawHref = typeof record.href === "string" ? safeHref(record.href) : undefined;
-      return [{ label, ...(rawHref === undefined ? {} : { href: rawHref }) }];
+      let href =
+        typeof record.href === "string" ? hrefWithQuery(record.href, query) : undefined;
+      if (href !== undefined && record.query !== undefined) {
+        href = hrefWithQuery(href, record.query);
+      }
+      return [{ label, ...(href === undefined ? {} : { href }) }];
     });
     return parsed.map((crumb, index) => ({ ...crumb, current: index === parsed.length - 1 }));
   });
