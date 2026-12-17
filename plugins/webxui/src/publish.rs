@@ -556,7 +556,16 @@ pub fn plan(file: &Value, raw_meta: &Value, descriptors: &Value) -> Value {
             if !processed_caps.insert(address.clone()) {
                 continue;
             }
-            let Some(descriptor) = caps.get(&address) else {
+            let lookup_address = if caps.contains_key(&address) {
+                address.clone()
+            } else {
+                address
+                    .split_once('.')
+                    .map(|(_, rest)| rest.to_string())
+                    .filter(|rest| caps.contains_key(rest))
+                    .unwrap_or_else(|| address.clone())
+            };
+            let Some(descriptor) = caps.get(&lookup_address) else {
                 add_missing(
                     &mut missing,
                     "capability",
@@ -1081,9 +1090,21 @@ fn namespace_capability_address(
     plugins: &BTreeSet<String>,
     address: &str,
 ) -> Option<String> {
+    if is_app_prefixed(app, address) {
+        return None;
+    }
     let plugin = address.split_once('.').map(|(plugin, _)| plugin)?;
-    if plugins.contains(plugin) && !is_app_prefixed(app, address) {
-        Some(format!("{app}.{address}"))
+    if plugins.contains(plugin) {
+        return Some(format!("{app}.{address}"));
+    }
+    // 编辑器里从已安装应用选到的能力地址形如 `<旧应用>.<依赖插件>.<能力>`；
+    // 发布时归一到当前应用命名空间 `<app>.<依赖插件>.<能力>`。
+    let mut parts = address.splitn(3, '.');
+    let _installed_app = parts.next()?;
+    let dependency = parts.next()?;
+    let capability = parts.next()?;
+    if !capability.is_empty() && plugins.contains(dependency) {
+        Some(format!("{app}.{dependency}.{capability}"))
     } else {
         None
     }
@@ -2586,6 +2607,65 @@ mod tests {
         assert_eq!(snapshot["dataModel"]["form"]["database"], "webxui/apps/myapp.db");
         namespace_database(&mut snapshot, "webxui/demo.db", &published_database("myapp"));
         assert_eq!(snapshot["components"][0]["database"], "webxui/apps/myapp.db");
+    }
+
+    #[test]
+    fn plan_resolves_capability_prefixed_by_installed_app() {
+        let file = page(json!({
+            "components": [{
+                "id": "btn",
+                "component": "Button",
+                "action": { "functionCall": {
+                    "call": "capability.invoke",
+                    "args": { "address": "oldapp.turso.databases", "input": {} }
+                }},
+            }]
+        }));
+        let descriptors = json!({
+            "version": 1,
+            "platform": "x86_64-unknown-linux-musl",
+            "capabilities": [{
+                "kind": "capability",
+                "plugin": "turso",
+                "name": "databases",
+                "version": "0.5.1",
+                "address": "turso.databases",
+                "platforms": ["x86_64-unknown-linux-musl"],
+            }],
+            "flows": [],
+        });
+        let planned = plan(&file, &metadata(), &descriptors);
+        assert_eq!(planned["ok"], true, "{}", planned["errors"]);
+        let deps: Vec<&str> = planned["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(deps, ["turso"]);
+        assert_eq!(planned["missing"], json!([]));
+    }
+
+    #[test]
+    fn namespace_rewrites_installed_app_capability_prefix() {
+        let plugins = vec!["turso".to_string()];
+        let mut snapshot = json!({
+            "dataModel": { "capability": { "address": { "oldapp.turso.databases": Value::Null } } },
+            "components": [
+                { "id": "text", "component": "Text", "text": { "path": "/capability/address/oldapp.turso.databases" } },
+                {
+                    "id": "btn", "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "capability.invoke",
+                        "args": { "address": "oldapp.turso.databases", "input": {} }
+                    }},
+                },
+            ],
+        });
+        namespace_snapshot(&mut snapshot, "myapp", &plugins, &Vec::new()).expect("namespace");
+        assert_eq!(snapshot["components"][1]["action"]["functionCall"]["args"]["address"], "myapp.turso.databases");
+        assert_eq!(snapshot["components"][0]["text"]["path"], "/capability/address/myapp.turso.databases");
+        assert_eq!(snapshot["dataModel"]["capability"]["address"]["myapp.turso.databases"], Value::Null);
     }
 
     #[test]
