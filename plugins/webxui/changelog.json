@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:22:00Z",
+  "generated_at": "2026-12-17T03:30:00Z",
   "releases": [
+    {
+      "version": "0.2.24",
+      "released": "2026-12-17T03:30:00Z",
+      "notes": "修复从 write 跳转到 console 后结构树滚动条闪烁：结构树虚拟窗口改用 offsetHeight 计算，避免横向滚动条显隐改变可见行数形成抖动循环。"
+    },
     {
       "version": "0.2.23",
       "released": "2026-12-17T03:22:00Z",
