@@ -363,9 +363,12 @@
     position: relative;
     z-index: 3;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: var(--wx-space-2);
+    box-sizing: border-box;
+    padding-right: 170px;
   }
 
   .wx-modal-editor-title {
@@ -373,6 +376,7 @@
   }
 
   .wx-modal-editor-close {
+    order: -1;
     padding: 2px 8px;
     border: 1px solid var(--wx-color-border);
     border-radius: var(--wx-radius-1);

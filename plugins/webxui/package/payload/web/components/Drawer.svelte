@@ -284,9 +284,12 @@
     position: relative;
     z-index: 3;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--wx-space-3);
+    justify-content: flex-start;
+    gap: var(--wx-space-2);
+    box-sizing: border-box;
+    padding-right: 170px;
   }
 
   .wx-drawer-editor-title {
@@ -295,6 +298,7 @@
   }
 
   .wx-drawer-editor-close {
+    order: -1;
     padding: 4px 10px;
     border: 1px solid var(--wx-color-border);
     border-radius: var(--wx-radius-2);

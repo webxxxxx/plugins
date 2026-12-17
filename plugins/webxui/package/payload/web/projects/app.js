@@ -784,6 +784,53 @@ function pluginViewPlugins(doc) {
 
 async function fetchDescriptors(extraPlugins = []) {
   const descriptors = await ui.hostRequest("editor/descriptors");
+  // 已安装的复合应用在服务表里也以 plugin 出现，并暴露自身命名空间能力；
+  // 发布别的应用时不能把它当作可打包的插件依赖或 flow 的唯一 provider。
+  try {
+    const services = await ui.hostRequest("services");
+    const rows = Array.isArray(services?.services)
+      ? services.services
+      : Array.isArray(services)
+        ? services
+        : [];
+    const appIds = new Set(
+      rows
+        .filter((row) => row !== null && typeof row === "object" && Array.isArray(row.components))
+        .map((row) => row.id)
+        .filter((id) => typeof id === "string" && id !== ""),
+    );
+    if (appIds.size > 0) {
+      if (Array.isArray(descriptors?.capabilities)) {
+        descriptors.capabilities = descriptors.capabilities.filter(
+          (row) => !appIds.has(row?.plugin),
+        );
+      }
+      for (const flow of descriptors?.flows ?? []) {
+        if (Array.isArray(flow?.dependencies)) {
+          flow.dependencies = flow.dependencies.filter(
+            (dependency) => !appIds.has(dependency?.service ?? dependency?.id),
+          );
+        }
+        for (const binding of flow?.bindings ?? []) {
+          if (!Array.isArray(binding?.providers)) continue;
+          const providers = binding.providers.filter((id) => !appIds.has(id));
+          binding.providers = providers;
+          if (
+            providers.length === 1 &&
+            (binding.default === null ||
+              binding.default === undefined ||
+              appIds.has(binding.default?.provider))
+          ) {
+            binding.default = { provider: providers[0] };
+          } else if (binding.default && appIds.has(binding.default?.provider)) {
+            binding.default = null;
+          }
+        }
+      }
+    }
+  } catch {
+    // 服务列表读不到时保持原样；正常插件能力/flow 检查不受影响。
+  }
   // 发布检查要区分「宿主提供，不打包」的能力：描述符只列插件能力，
   // 内置 file/script/url、core 服务与 svcd 管理工具从目标目录补成宿主能力行。
   try {
