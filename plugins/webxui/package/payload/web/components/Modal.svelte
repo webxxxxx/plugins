@@ -134,7 +134,7 @@
 </script>
 
 <div {...rest} bind:this={rootElement} class="wx-modal" style={inlineStyle} {...accessibilityAttributes(a11y)}>
-  {#if trigger}
+  {#if trigger && !(designMode && editorOpen)}
     <div
       class="wx-modal-trigger"
       bind:this={triggerElement}
@@ -153,28 +153,12 @@
   {/if}
 
   {#if designMode && (editorOpen || !hasTrigger)}
-    {#if editorOpen}
-      <button
-        type="button"
-        class="wx-modal-editor-backdrop"
-        data-canvas-overlay
-        data-modal-editor-backdrop
-        aria-label="关闭 Modal 编辑"
-        onclick={(event) => {
-          event.stopPropagation();
-          onCloseEditor?.();
-        }}
-      ></button>
-    {/if}
-    <!-- 编辑态：没有触发器时内联展开；绑定了触发器则只在弹出的编辑页里展开。 -->
+    <!-- 编辑态：没有触发器时内联展开；绑定了触发器则点关联入口后切到只显示 Modal 的画布。 -->
     <div
       class="wx-modal-design"
       class:is-editor={editorOpen}
       data-design-frame="Modal"
       data-modal-editor={editorOpen ? "" : undefined}
-      role={editorOpen ? "dialog" : undefined}
-      aria-modal={editorOpen ? "true" : undefined}
-      aria-label={editorOpen ? (title === "" ? "Modal" : title) : undefined}
     >
       {#if editorOpen}
         <header class="wx-modal-editor-head">
@@ -362,30 +346,14 @@
     border-top: 1px solid var(--wx-color-border);
   }
 
-  /* 关联组件编辑页：在画布正中弹框编辑 Modal 的内容/页脚，可继续拖组件。 */
-  .wx-modal-editor-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    padding: 0;
-    border: 0;
-    background: rgb(15 23 42 / 45%);
-    cursor: pointer;
-  }
-
+  /* 关联组件编辑页：画布只显示 Modal 自身，内容/页脚就地展开。 */
   .wx-modal-design.is-editor {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    z-index: 1;
-    width: min(720px, calc(100vw - 48px));
-    max-height: calc(100vh - 96px);
+    width: 100%;
+    box-sizing: border-box;
     margin: 0;
-    overflow: auto;
-    border: 1px solid var(--wx-color-border);
+    min-height: 160px;
+    border-style: dashed;
     background: var(--wx-color-surface);
-    box-shadow: var(--wx-shadow-popover);
-    transform: translate(-50%, -50%);
   }
 
   .wx-modal-editor-head {
