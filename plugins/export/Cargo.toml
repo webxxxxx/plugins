@@ -1,0 +1,26 @@
+[package]
+name = "export"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+svcd-plugin = { path = "../../sdk/rust" }
+svcd-report = { path = "../../sdk/report" }
+serde_json = "1"
+rust_xlsxwriter = "0.106"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+
+[dev-dependencies]
+calamine = "0.40"
+
+[[bin]]
+name = "export"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

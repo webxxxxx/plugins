@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "id": "export",
+  "name": "导出",
+  "version": "0.1.0",
+  "desc": "通用报表导出插件：先提供 excel 能力——按模板（Excel xlsx 或 JSON）导出 xlsx，支持 header/body/footer 三段带、显示层合并与合并后取值、公式在服务端算好并写入缓存值；模板和数据都可来自 URL、文件路径或内联 JSON。后续在同一插件上增加 word / pdf / png 导出",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/export",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/export/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.2.6",
+  "protocol": 1,
+  "modes": [
+    "tool"
+  ],
+  "exec": {
+    "path": "payload/bin/export",
+    "ready": "exec"
+  },
+  "capabilities": [
+    {
+      "name": "excel",
+      "desc": "按模板导出 Excel（xlsx）。模板可以是 Excel 文件（{{#body}} / {{/body}} 标记行划出三段带，{{字段}} 占位，公式照常写）或 JSON 模板；数据是 {header, rows, footer} 形状的 JSON。合并规则是显示层合并（行不变），按指定列/行合并并决定合并后取值；公式在服务端用内置函数算好，同时把公式和缓存结果写进文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "type": ["string", "object"],
+            "description": "模板来源：URL 字符串、文件路径字符串、{\"url\": \"…\"}、{\"path\": \"…\"}，或 {\"json\": {…}} 内联 JSON 模板。文件按内容识别 xlsx（PK 开头）还是 JSON"
+          },
+          "data": {
+            "type": ["string", "object", "array"],
+            "description": "数据来源：URL 字符串、文件路径字符串、{\"url\"/\"path\"/\"json\"}，或直接内联对象 {header, rows, footer}（也可以直接给 rows 数组）"
+          },
+          "output": {
+            "type": ["string", "object"],
+            "description": "输出 xlsx 的路径：字符串或 {\"path\": \"…\"}；相对路径按进程当前目录解析，建议写绝对路径"
+          },
+          "sheet": {
+            "type": "string",
+            "description": "xlsx 模板用哪张表（默认找第一张带 {{#body}}/{{/body}} 的表）"
+          },
+          "merge": {
+            "type": "array",
+            "description": "显示层合并规则数组。每项：{direction?: \"column\"|\"row\", columns: [字段名或列字母], key?: [字段名或列字母], value?: \"first\"|\"last\"|\"nonempty\"|\"sum\"|\"count\"|\"avg\"|\"min\"|\"max\"|\"join\", separator?: \",\"}",
+            "items": {
+              "type": "object",
+              "properties": {
+                "direction": {
+                  "type": "string",
+                  "enum": ["column", "row"]
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": ["string", "integer"]
+                  }
+                },
+                "key": {
+                  "type": "array",
+                  "items": {
+                    "type": ["string", "integer"]
+                  }
+                },
+                "value": {
+                  "type": "string",
+                  "enum": ["first", "last", "nonempty", "sum", "count", "avg", "min", "max", "join"]
+                },
+                "separator": {
+                  "type": "string"
+                }
+              },
+              "required": ["columns"]
+            }
+          }
+        },
+        "required": ["template", "data", "output"],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/export",
+        "args": [
+          "excel"
+        ],
+        "timeout": 120
+      }
+    }
+  ]
+}
