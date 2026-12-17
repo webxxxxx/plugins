@@ -1209,6 +1209,40 @@ fn namespace_snapshot_value(
     }
 }
 
+/// 发布后的应用使用独立数据库文件名，避免多个应用共享同一组件实例的
+/// `webxui/<project>.db` 而互相看到数据。
+pub fn published_database(app_id: &str) -> String {
+    format!("webxui/apps/{app_id}.db")
+}
+
+/// 把页面快照里的项目数据库路径改写成应用自己的数据库文件。
+pub fn namespace_database(snapshot: &mut Value, source: &str, target: &str) {
+    if source.is_empty() || source == target {
+        return;
+    }
+    fn visit(value: &mut Value, source: &str, target: &str) {
+        match value {
+            Value::String(text) => {
+                if text == source {
+                    *text = target.to_string();
+                }
+            }
+            Value::Object(map) => {
+                for child in map.values_mut() {
+                    visit(child, source, target);
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    visit(child, source, target);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(snapshot, source, target);
+}
+
 /// Rewrite one page snapshot for a published app: component-provided capability
 /// addresses become `<app>.<dep>.<cap>`, bundled flow ids become
 /// `<app>.<flow>` (both in `flow.start` actions and `FlowRun` props), and the
@@ -1582,7 +1616,7 @@ pub fn inject_app_init(
     let address_json = json_text(&Value::String(format!("{app_id}.turso.migrate")))?;
     let cache_key = format!(
         "wx-app-init:{app_id}:{}",
-        sha256_hex(migrations_json.as_bytes())
+        sha256_hex(format!("{database_json}\n{migrations_json}").as_bytes())
     );
     let cache_key_json = json_text(&Value::String(cache_key))?;
     let script = format!(
@@ -2521,6 +2555,37 @@ mod tests {
         assert!(script.contains("localStorage.setItem(cacheKey"));
         assert!(script.contains("wx-app-init:demoapp:"));
         assert!(!script.contains("tableId"));
+    }
+
+    #[test]
+    fn published_database_paths_are_app_scoped() {
+        assert_eq!(published_database("myapp"), "webxui/apps/myapp.db");
+        let mut snapshot = json!({
+            "dataModel": { "form": { "database": "webxui/demo.db" } },
+            "components": [
+                {
+                    "id": "crud", "component": "CrudBlock",
+                    "database": "webxui/demo.db", "capability": "turso"
+                },
+                {
+                    "id": "btn", "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "capability.invoke",
+                        "args": { "address": "turso.save", "input": {
+                            "database": "webxui/demo.db",
+                            "table": "orders",
+                            "values": { "title": "x" }
+                        } }
+                    }}
+                }
+            ]
+        });
+        namespace_database(&mut snapshot, "webxui/demo.db", &published_database("myapp"));
+        assert_eq!(snapshot["components"][0]["database"], "webxui/apps/myapp.db");
+        assert_eq!(snapshot["components"][1]["action"]["functionCall"]["args"]["input"]["database"], "webxui/apps/myapp.db");
+        assert_eq!(snapshot["dataModel"]["form"]["database"], "webxui/apps/myapp.db");
+        namespace_database(&mut snapshot, "webxui/demo.db", &published_database("myapp"));
+        assert_eq!(snapshot["components"][0]["database"], "webxui/apps/myapp.db");
     }
 
     #[test]

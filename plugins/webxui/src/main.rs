@@ -1409,7 +1409,7 @@ impl Webui {
         let mut payload = read_tree(&self.exports_dir.join(export_id))?;
         let project_migrations = crate::tables::project_migrations(&file);
         if !project_migrations.is_empty() && plugin_ids.iter().any(|dep| dep == "turso") {
-            let database = crate::tables::database_for(&id);
+            let database = publish::published_database(&app_id);
             publish::inject_app_init(&mut payload, &app_id, &database, &project_migrations)?;
         }
 
@@ -1647,6 +1647,11 @@ impl Webui {
                     let mut rewritten = snapshot.clone();
                     rewrite_page_links(&mut rewritten, &link_files);
                     if let Some((app, plugins, flows)) = &namespace {
+                        publish::namespace_database(
+                            &mut rewritten,
+                            &crate::tables::database_for(file_id),
+                            &publish::published_database(app),
+                        );
                         publish::namespace_snapshot(&mut rewritten, app, plugins, flows)?;
                     }
                     targets.push((name, route, title, rewritten.to_string(), responsive));
