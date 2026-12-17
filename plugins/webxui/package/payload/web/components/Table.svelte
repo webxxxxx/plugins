@@ -8,6 +8,8 @@
     readonly key: string;
     readonly title: string;
     readonly width?: number;
+    /** 基线隐藏；响应式可再按断点 hidden:true/false 覆盖。 */
+    readonly hidden?: boolean;
     readonly align?: "start" | "center" | "end";
     readonly sortable?: boolean;
     readonly kind?: "text" | "badge" | "link" | "button";
@@ -113,6 +115,7 @@
           key,
           title: typeof title === "string" && title !== "" ? title : key,
           ...(typeof width === "number" && Number.isFinite(width) ? { width } : {}),
+          ...(record["hidden"] === true ? { hidden: true } : {}),
           ...(align === "center" || align === "end" ? { align } : {}),
           ...(record["sortable"] === true ? { sortable: true } : {}),
           ...(typeof kind === "string" && CELL_KINDS.includes(kind as CellKind)
@@ -280,8 +283,10 @@
             <th
               scope="col"
               class="wx-table-head"
+              data-col={column.key}
               data-align={column.align}
               style:width={widthOf(column)}
+              style:display={column.hidden ? "none" : undefined}
               aria-sort={sortKey === column.key ? (sortDirection === "asc" ? "ascending" : "descending") : undefined}
             >
               {#if column.sortable}
@@ -346,7 +351,12 @@
                 </td>
               {/if}
               {#each normalizedColumns as column (column.key)}
-                <td data-align={column.align} data-label={column.title} style:width={widthOf(column)}>
+                <td
+                  data-col={column.key}
+                  data-align={column.align}
+                  data-label={column.title}
+                  style:display={column.hidden ? "none" : undefined}
+                >
                   {#if column.kind === "badge"}
                     <span class="wx-table-badge" data-tone={toneOf(entry, column)}>
                       {textOf(entry, column)}
@@ -386,6 +396,8 @@
 
 <style>
   .wx-table {
+    /* 响应式 hidden:false 恢复单元格显示时使用；窄屏卡片模式下改为 flex。 */
+    --wx-table-cell-display: table-cell;
     min-width: 0;
     overflow: hidden;
     border: 1px solid var(--wx-color-border);
@@ -547,6 +559,7 @@
 
   @media (max-width: 767px) {
     .wx-table {
+      --wx-table-cell-display: flex;
       border: 0;
       overflow: visible;
     }

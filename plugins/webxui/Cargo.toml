@@ -1,6 +1,6 @@
 [package]
 name = "webxui"
-version = "0.3.27"
+version = "0.3.28"
 edition = "2021"
 publish = false
 
@@ -11,6 +11,8 @@ svcd-plugin = { path = "../../sdk/rust" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # 预览/静态服务对文本产物回 gzip：运行时三件套 173 KB → ~50 KB。
 flate2 = "1"
+# 页面内「导出 Excel」直接写简单 xlsx，经 blob 返回浏览器下载。
+rust_xlsxwriter = "0.106"
 
 [[bin]]
 name = "webxui"
