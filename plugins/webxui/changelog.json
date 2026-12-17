@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:10:00Z",
+  "generated_at": "2026-12-17T03:22:00Z",
   "releases": [
+    {
+      "version": "0.2.23",
+      "released": "2026-12-17T03:22:00Z",
+      "notes": "修复 AOT 预览报 URLSearchParams is not defined（SSR QuickJS 不提供该全局，查询参数解析/序列化改为纯 JS）；目标页 Textarea 绑定 /query 对象时显示 JSON 而不再空白。"
+    },
     {
       "version": "0.2.22",
       "released": "2026-12-17T03:10:00Z",

@@ -2,6 +2,7 @@
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
   import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { displayTextValue } from "../shared/text-value";
   import Icon from "./Icon.svelte";
 
   let {
@@ -83,6 +84,7 @@
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
 
+  const shownValue = $derived(displayTextValue(value));
   const hasError = $derived(typeof error === "string" && error.trim() !== "");
   const hint = $derived(hasError ? error : helperText);
   const hasHint = $derived(typeof hint === "string" && hint.trim() !== "");
@@ -143,8 +145,11 @@
       {...inputA11y}
       aria-invalid={hasError ? "true" : undefined}
       aria-describedby={describedBy}
-      bind:value
-      oninput={(event) => actions?.change?.({ value: event.currentTarget.value })}
+      value={shownValue}
+      oninput={(event) => {
+        value = event.currentTarget.value;
+        actions?.change?.({ value: event.currentTarget.value });
+      }}
       onkeydown={(event) => {
         if (event.key !== "Enter" || (!event.ctrlKey && !event.metaKey)) return;
         event.preventDefault();
@@ -178,8 +183,11 @@
         {...inputA11y}
         aria-invalid={hasError ? "true" : undefined}
         aria-describedby={describedBy}
-        bind:value
-        oninput={(event) => actions?.change?.({ value: event.currentTarget.value })}
+        value={shownValue}
+        oninput={(event) => {
+          value = event.currentTarget.value;
+          actions?.change?.({ value: event.currentTarget.value });
+        }}
         onkeydown={(event) => {
           if (event.key !== "Enter") return;
           if (multiline && !event.ctrlKey && !event.metaKey) return;
