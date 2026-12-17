@@ -30,6 +30,7 @@ mod publish;
 mod refine_config;
 mod refine_sessions;
 mod snippets;
+mod tables;
 
 use components::Paths;
 use engine::{page, Engine, PAGES};
@@ -55,6 +56,11 @@ const CAPABILITIES: &[&str] = &[
     "duplicate_file",
     "import_file",
     "save_file",
+    "save_project_meta",
+    "plan_table_change",
+    "save_tables",
+    "plan_copy_table",
+    "list_public_tables",
     "delete_file",
     "save_version",
     "list_versions",
@@ -167,6 +173,26 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "save_file" => match self.save_file(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "save_project_meta" => match self.save_project_meta(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "plan_table_change" => match self.plan_table_change(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "save_tables" => match self.save_tables(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "plan_copy_table" => match self.plan_copy_table(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "list_public_tables" => match self.list_public_tables(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -524,6 +550,60 @@ impl Webui {
             .and_then(Value::as_str)
             .ok_or_else(|| "get_file 需要 id".to_string())?;
         files::get(&self.paths, id)
+    }
+
+    fn save_project_meta(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_project_meta 需要 id".to_string())?;
+        tables::save_project_meta(&self.paths, id, arguments)
+    }
+
+    fn plan_table_change(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "plan_table_change 需要 id".to_string())?;
+        let tables = arguments
+            .get("tables")
+            .ok_or_else(|| "plan_table_change 需要 tables 数组".to_string())?;
+        tables::plan_change(&self.paths, id, tables)
+    }
+
+    fn save_tables(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "save_tables 需要 id".to_string())?;
+        let tables = arguments
+            .get("tables")
+            .ok_or_else(|| "save_tables 需要 tables 数组".to_string())?;
+        let expected = arguments.get("expectedRevision").and_then(Value::as_u64);
+        let confirm = arguments.get("confirmBreaking").and_then(Value::as_bool) == Some(true);
+        tables::save_tables(&self.paths, id, tables, expected, confirm)
+    }
+
+    fn plan_copy_table(&mut self, arguments: &Value) -> Result<Value, String> {
+        let target = arguments
+            .get("targetProjectId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "plan_copy_table 需要 targetProjectId".to_string())?;
+        let source = arguments
+            .get("sourceProjectId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "plan_copy_table 需要 sourceProjectId".to_string())?;
+        let table_id = arguments
+            .get("tableId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "plan_copy_table 需要 tableId".to_string())?;
+        let name = arguments.get("name").and_then(Value::as_str);
+        tables::plan_copy_table(&self.paths, target, source, table_id, name)
+    }
+
+    fn list_public_tables(&mut self, arguments: &Value) -> Result<Value, String> {
+        let exclude = arguments.get("exclude").and_then(Value::as_str);
+        tables::list_public_tables(&self.paths, exclude)
     }
 
     fn save_file(&mut self, arguments: &Value) -> Result<Value, String> {

@@ -6,6 +6,14 @@
  * import_file / delete_file / render），页面本身不缓存任何服务端状态的副本。
  */
 import { pluginUI } from "../plugin-ui.mjs";
+import {
+  applyMigrations,
+  callTurso,
+  databaseFor,
+  newId,
+  saveTablePlan,
+  softDeletedCounts,
+} from "./table-actions.js";
 
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
@@ -21,6 +29,12 @@ const state = {
   selected: null,
   expanded: new Set(),
   busy: false,
+  /** 表设计器草稿：{ tableId, key, name, description, isNew, fields, audit, softDelete } */
+  designer: null,
+  /** 保存前预览：plan + 软删阻断信息 */
+  pendingPlan: null,
+  /** 公共表复制时临时选中的源表 */
+  copyDialog: null,
 };
 
 const ICONS = {
@@ -42,6 +56,10 @@ const ICONS = {
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   publish:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 12.4 6 11 7.4 8.9 5.3v4.2H7.1V5.3L5 7.4 3.6 6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 11.5v2h10v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  table:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 6h11M2.5 9.5h11M6 6v7.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+  copy:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 10.5V3.8A1.3 1.3 0 0 1 4.3 2.5h6.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
 };
 
 const PUBLISH_PLATFORMS = [
@@ -124,10 +142,16 @@ function remember() {
     localStorage.removeItem(STORE_KEY);
     return;
   }
-  const { kind, fileId, page } = state.selected;
+  const { kind, fileId, page, tableId } = state.selected;
   localStorage.setItem(
     STORE_KEY,
-    JSON.stringify({ kind, fileId, page: page ?? null, expanded: [...state.expanded] }),
+    JSON.stringify({
+      kind,
+      fileId,
+      page: page ?? null,
+      tableId: tableId ?? null,
+      expanded: [...state.expanded],
+    }),
   );
 }
 
@@ -138,10 +162,12 @@ function restore() {
     const saved = JSON.parse(raw);
     if (Array.isArray(saved.expanded)) state.expanded = new Set(saved.expanded);
     if (typeof saved.fileId === "string") {
+      const kind = saved.kind === "page" ? "page" : saved.kind === "table" ? "table" : "project";
       state.selected = {
-        kind: saved.kind === "page" ? "page" : "project",
+        kind,
         fileId: saved.fileId,
         ...(typeof saved.page === "string" ? { page: saved.page } : {}),
+        ...(typeof saved.tableId === "string" ? { tableId: saved.tableId } : {}),
       };
     }
   } catch {
@@ -185,6 +211,12 @@ function selectedPage() {
   return doc?.pages.find((page) => page.name === state.selected.page) ?? null;
 }
 
+function selectedTable() {
+  if (state.selected?.kind !== "table") return null;
+  const doc = state.docs.get(state.selected.fileId);
+  return (doc?.tables ?? []).find((table) => table.tableId === state.selected.tableId) ?? null;
+}
+
 // ---------- 项目树 ----------
 
 function projectRow(file) {
@@ -200,12 +232,17 @@ function projectRow(file) {
         expanded ? "收起" : "展开"
       } ${escapeHtml(file.name)}">${ICONS.chevron}</button>
       <span class="row-icon">${ICONS.folder}</span>
-      <span class="row-title" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>
-      <span class="row-meta">${file.pages} 页</span>
+      <span class="row-title" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}${
+        file.visibility === "public" ? '<span class="row-tag">公共</span>' : ""
+      }</span>
+      <span class="row-meta">${file.pages} 页${file.tableCount ? ` · ${file.tableCount} 表` : ""}</span>
       <span class="row-actions">
         <button class="icon-btn" type="button" data-action="new-page" title="新建页面" aria-label="在 ${escapeHtml(
           file.name,
         )} 里新建页面">${ICONS.plus}</button>
+        <button class="icon-btn" type="button" data-action="new-table" title="新建数据表" aria-label="在 ${escapeHtml(
+          file.name,
+        )} 里新建数据表">${ICONS.table}</button>
         <button class="icon-btn" type="button" data-action="publish" title="发布应用工程" aria-label="发布 ${escapeHtml(
           file.name,
         )}">${ICONS.publish}</button>
@@ -251,15 +288,43 @@ function pageRow(file, page) {
     </div>`;
 }
 
+function tableRow(file, table) {
+  const selected =
+    state.selected?.kind === "table" && state.selected.fileId === file.id && state.selected.tableId === table.tableId;
+  return `
+    <div class="row${selected ? " selected" : ""}" role="treeitem" tabindex="0"
+         aria-selected="${selected}"
+         data-kind="table" data-id="${escapeHtml(file.id)}" data-table="${escapeHtml(table.tableId)}">
+      <span class="row-icon">${ICONS.table}</span>
+      <span class="row-title" title="${escapeHtml(table.name)}">${escapeHtml(table.name)}</span>
+      <span class="row-meta">${escapeHtml(table.key)}</span>
+      <span class="row-actions">
+        <button class="icon-btn" type="button" data-action="edit-table" title="编辑表设计" aria-label="编辑数据表 ${escapeHtml(
+          table.name,
+        )}">${ICONS.pencil}</button>
+        <button class="icon-btn danger" type="button" data-action="delete-table" title="删除数据表" aria-label="删除数据表 ${escapeHtml(
+          table.name,
+        )}">${ICONS.trash}</button>
+      </span>
+    </div>`;
+}
+
 function renderTree() {
   const tree = $("tree");
   tree.innerHTML = state.files
     .map((file) => {
       const expanded = state.expanded.has(file.id);
       const doc = state.docs.get(file.id);
-      const pages = expanded && doc !== undefined ? doc.pages.map((page) => pageRow(file, page)).join("") : "";
+      const pages = expanded && doc !== undefined ? (doc.pages ?? []).map((page) => pageRow(file, page)).join("") : "";
+      const tables =
+        expanded && doc !== undefined && Array.isArray(doc.tables) && doc.tables.length > 0
+          ? `<li class="tree-section-label" role="presentation">数据表</li>${doc.tables
+              .map((table) => tableRow(file, table))
+              .join("")}`
+          : "";
+      const children = `${pages}${tables}`;
       return `<li class="tree-group" role="none">${projectRow(file)}${
-        pages === "" ? "" : `<ul class="children" role="group">${pages}</ul>`
+        children === "" ? "" : `<ul class="children" role="group">${children}</ul>`
       }</li>`;
     })
     .join("");
@@ -271,12 +336,15 @@ function renderTree() {
 function renderCrumbs() {
   const file = selectedFile();
   const page = selectedPage();
+  const table = selectedTable();
   if (file === null) {
     $("crumbs").innerHTML = "<span>未选择项目</span>";
     return;
   }
   const trail = [escapeHtml(file.name)];
   if (page !== null) trail.push(`<strong>${escapeHtml(page.title ?? page.name)}</strong>`);
+  if (table !== null) trail.push(`<strong>${escapeHtml(table.name)}</strong>`);
+  if (state.designer?.isNew && state.selected?.kind === "table") trail.push("<strong>新建数据表</strong>");
   $("crumbs").innerHTML = trail.join('<span aria-hidden="true">/</span>');
 }
 
@@ -291,17 +359,72 @@ function showOverview(file) {
   $("preview").hidden = true;
   const panel = $("overview");
   panel.hidden = false;
+  const doc = state.docs.get(file.id);
+  const tables = Array.isArray(doc?.tables) ? doc.tables : [];
+  const pages = Array.isArray(doc?.pages) ? doc.pages : [];
+  const isPublic = file.visibility === "public";
   panel.innerHTML = `
     <h2>${escapeHtml(file.name)}</h2>
-    <p>项目 <code>${escapeHtml(file.id)}</code>${
-      file.pages === 0 ? " · 还没有页面，展开项目后点行尾的 + 新建" : ""
-    }</p>
+    <p>项目 <code>${escapeHtml(file.id)}</code>${isPublic ? ' <span class="badge-public">公共项目</span>' : ""}</p>
     <dl>
       <div><dt>页面</dt><dd>${file.pages}</dd></div>
+      <div><dt>数据表</dt><dd>${tables.length}</dd></div>
       <div><dt>版本</dt><dd>${file.versions ?? 0}</dd></div>
       <div><dt>revision</dt><dd>r${file.revision}</dd></div>
       <div><dt>更新时间</dt><dd>${fmtTime(file.updatedAt)}</dd></div>
     </dl>
+    <section class="overview-section" data-project-settings>
+      <h3>项目设置</h3>
+      <label class="check-row">
+        <input type="checkbox" data-project-public ${isPublic ? "checked" : ""} />
+        <span>公共项目（其他项目可以查看并复制本项目的表；修改不跟随已复制出去的副本）</span>
+      </label>
+    </section>
+    <section class="overview-section" data-tables-section>
+      <div class="section-head">
+        <h3>数据表</h3>
+        <span class="section-actions">
+          <button type="button" class="btn" data-overview-action="new-table">新建数据表</button>
+          <button type="button" class="btn" data-overview-action="copy-public-table">从公共项目复制</button>
+        </span>
+      </div>
+      ${
+        tables.length === 0
+          ? '<p class="empty-note">还没有数据表；点「新建数据表」设计字段，或从公共项目复制。</p>'
+          : `<ul class="overview-list">${tables
+              .map(
+                (table) => `<li class="overview-row" data-overview-table="${escapeHtml(table.tableId)}">
+                  <button type="button" class="overview-main" data-overview-action="edit-table" data-table-id="${escapeHtml(
+                    table.tableId,
+                  )}">
+                    <strong>${escapeHtml(table.name)}</strong>
+                    <code>${escapeHtml(table.key)}</code>
+                    <span>${(table.fields ?? []).length} 字段 · v${table.schemaVersion ?? 1}${
+                      table.softDelete?.enabled === true ? " · 软删除" : ""
+                    }</span>
+                  </button>
+                  <button type="button" class="btn danger" data-overview-action="delete-table" data-table-id="${escapeHtml(
+                    table.tableId,
+                  )}">删除</button>
+                </li>`,
+              )
+              .join("")}</ul>`
+      }
+    </section>
+    <section class="overview-section">
+      <h3>页面</h3>
+      ${
+        pages.length === 0
+          ? '<p class="empty-note">还没有页面；展开左侧项目后点行尾的 + 新建。</p>'
+          : `<ul class="overview-list">${pages
+              .map(
+                (page) => `<li class="overview-row"><button type="button" class="overview-main" data-overview-action="open-page" data-page="${escapeHtml(
+                  page.name,
+                )}"><strong>${escapeHtml(page.title ?? page.name)}</strong><code>${escapeHtml(page.name)}</code></button></li>`,
+              )
+              .join("")}</ul>`
+      }
+    </section>
   `;
 }
 
@@ -360,11 +483,15 @@ async function renderStage() {
     return;
   }
   const page = selectedPage();
-  if (page === null) {
-    showOverview(file);
+  if (page !== null) {
+    await renderPreview(file, page, seq);
     return;
   }
-  await renderPreview(file, page, seq);
+  if (state.selected?.kind === "table") {
+    renderTableDesigner(file);
+    return;
+  }
+  showOverview(file);
 }
 
 // ---------- 对话框 ----------
@@ -385,8 +512,15 @@ function formDialog({ title, submit = "确定", fields }) {
     $("form-title").textContent = title;
     $("form-submit").textContent = submit;
     $("form-body").innerHTML = fields
-      .map(
-        (field) => `
+      .map((field) =>
+        field.type === "checkbox"
+          ? `<label class="check-row field-checkbox">
+              <input id="field-${field.name}" name="${field.name}" type="checkbox" ${
+                field.value === true ? "checked" : ""
+              } />
+              <span>${escapeHtml(field.label)}</span>
+            </label>`
+          : `
           <div class="field">
             <label for="field-${field.name}">${escapeHtml(field.label)}</label>
             <input id="field-${field.name}" name="${field.name}" value="${escapeHtml(
@@ -413,7 +547,12 @@ function formDialog({ title, submit = "确定", fields }) {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(event.target).entries());
       const values = {};
-      for (const field of fields) values[field.name] = String(data[field.name] ?? "").trim();
+      for (const field of fields) {
+        values[field.name] =
+          field.type === "checkbox"
+            ? Object.prototype.hasOwnProperty.call(data, field.name)
+            : String(data[field.name] ?? "").trim();
+      }
       cleanup();
       closeDialog(dialog);
       resolve(values);
@@ -903,11 +1042,587 @@ $("publish-icon").addEventListener("change", async (event) => {
   }
 });
 
+// ---------- 数据表设计器 ----------
+
+const FIELD_TYPES = [
+  ["text", "单行文本"],
+  ["longText", "长文本"],
+  ["number", "数字"],
+  ["boolean", "布尔"],
+  ["date", "日期"],
+  ["datetime", "日期时间"],
+  ["enum", "枚举"],
+  ["file", "文件 URL / 引用"],
+];
+
+function blankField() {
+  return {
+    fieldId: newId("fld"),
+    key: "",
+    name: "",
+    type: "text",
+    required: false,
+    unique: false,
+    visible: true,
+    editable: true,
+    filterable: true,
+    default: "",
+    options: [],
+    _existing: false,
+  };
+}
+
+function draftFromTable(table, isNew) {
+  const copy = table ? JSON.parse(JSON.stringify(table)) : {};
+  const fields = Array.isArray(copy.fields) ? copy.fields : [];
+  return {
+    tableId: copy.tableId ?? newId("tbl"),
+    key: typeof copy.key === "string" ? copy.key : "",
+    name: typeof copy.name === "string" ? copy.name : "",
+    description: typeof copy.description === "string" ? copy.description : "",
+    schemaVersion: copy.schemaVersion ?? 1,
+    isNew: isNew === true,
+    audit: copy.audit?.enabled !== false,
+    softDelete: copy.softDelete?.enabled === true,
+    fields: fields.map((field) => ({
+      ...field,
+      fieldId: field.fieldId ?? newId("fld"),
+      required: field.required === true,
+      unique: field.unique === true,
+      visible: field.visible !== false,
+      editable: field.editable !== false,
+      filterable: field.filterable !== false,
+      integer: field.integer === true,
+      default: field.default === undefined || field.default === null ? "" : String(field.default),
+      options: Array.isArray(field.options)
+        ? field.options.map((option, index) => ({
+            ...option,
+            value: String(option.value ?? ""),
+            label: option.label ?? option.value ?? "",
+            order: option.order ?? index,
+            disabled: option.disabled === true,
+          }))
+        : [],
+      _existing: true,
+    })),
+  };
+}
+
+function prepareTableDraft(draft) {
+  const fields = draft.fields.map((field, index) => {
+    const out = { ...field };
+    delete out._existing;
+    out.fieldId = out.fieldId || newId("fld");
+    out.key = String(field.key ?? "").trim();
+    out.name = String(field.name ?? "").trim() || out.key;
+    out.type = field.type || "text";
+    out.required = field.required === true;
+    out.unique = field.unique === true;
+    out.visible = field.visible !== false;
+    out.editable = field.editable !== false;
+    out.filterable = field.filterable !== false;
+    if (out.default === "" || out.default === undefined || out.default === null) {
+      delete out.default;
+    } else if (out.type === "number") {
+      out.default = Number(out.default);
+    } else if (out.type === "boolean") {
+      out.default = String(out.default) === "true" || out.default === true || out.default === 1;
+    } else if (out.type === "enum") {
+      out.default = String(out.default);
+    } else {
+      out.default = String(out.default);
+    }
+    for (const key of ["min", "max", "minLength", "maxLength"]) {
+      if (out[key] === "" || out[key] === undefined || out[key] === null) delete out[key];
+      else out[key] = Number(out[key]);
+    }
+    if (out.type === "number") out.integer = field.integer === true;
+    else delete out.integer;
+    if (out.type === "enum") {
+      out.options = (field.options ?? []).map((option, optionIndex) => ({
+        value: String(option.value ?? "").trim(),
+        label: String(option.label ?? "").trim() || String(option.value ?? "").trim(),
+        order: optionIndex,
+        disabled: option.disabled === true,
+      }));
+    } else {
+      delete out.options;
+    }
+    if (out.type !== "file") delete out.fileNote;
+    else if (typeof out.fileNote !== "string") delete out.fileNote;
+    return out;
+  });
+  return {
+    tableId: draft.tableId,
+    key: String(draft.key ?? "").trim(),
+    name: String(draft.name ?? "").trim(),
+    description: String(draft.description ?? ""),
+    schemaVersion: draft.isNew ? 1 : draft.schemaVersion ?? 1,
+    audit: { enabled: draft.audit !== false },
+    softDelete: { enabled: draft.softDelete === true },
+    fields,
+  };
+}
+
+function fieldConfigHtml(field, index) {
+  const type = field.type || "text";
+  if (type === "enum") {
+    const options = (field.options ?? [])
+      .map(
+        (option, optionIndex) => `<div class="option-row" data-option-row data-field-index="${index}" data-option-index="${optionIndex}">
+          <input data-option-prop="value" value="${escapeHtml(option.value ?? "")}" placeholder="value（稳定）" aria-label="选项 value" />
+          <input data-option-prop="label" value="${escapeHtml(option.label ?? "")}" placeholder="显示文字" aria-label="选项 label" />
+          <button type="button" class="btn danger" data-designer-action="remove-option" data-index="${index}" data-option-index="${optionIndex}">移除</button>
+        </div>`,
+      )
+      .join("");
+    return `<div class="field-config-group"><span class="field-config-label">枚举选项</span>${options || '<p class="empty-note">至少需要一个选项</p>'}<button type="button" class="btn" data-designer-action="add-option" data-index="${index}">添加选项</button></div>`;
+  }
+  if (type === "number") {
+    return `<div class="field-config-grid">
+      <label class="check-row"><input type="checkbox" data-field-prop="integer" ${field.integer ? "checked" : ""} /> 整数</label>
+      <label>最小值<input type="number" data-field-prop="min" value="${escapeHtml(field.min ?? "")}" /></label>
+      <label>最大值<input type="number" data-field-prop="max" value="${escapeHtml(field.max ?? "")}" /></label>
+    </div>`;
+  }
+  if (type === "text" || type === "longText") {
+    return `<div class="field-config-grid">
+      <label>最小长度<input type="number" min="0" data-field-prop="minLength" value="${escapeHtml(field.minLength ?? "")}" /></label>
+      <label>最大长度<input type="number" min="0" data-field-prop="maxLength" value="${escapeHtml(field.maxLength ?? "")}" /></label>
+    </div>`;
+  }
+  if (type === "file") {
+    return `<div class="field-config-grid"><label>文件说明 / 限制<input data-field-prop="fileNote" value="${escapeHtml(field.fileNote ?? "")}" placeholder="只保存 URL 或引用，不上传文件字节" /></label></div>`;
+  }
+  return "";
+}
+
+function renderTableDesigner(file) {
+  const draft = state.designer;
+  if (!draft) {
+    showOverview(file);
+    return;
+  }
+  $("stage-empty").hidden = true;
+  $("preview").hidden = true;
+  const panel = $("overview");
+  panel.hidden = false;
+  const plan = state.pendingPlan;
+  const fieldsHtml = draft.fields
+    .map((field, index) => {
+      const type = field.type || "text";
+      const keyDisabled = !draft.isNew && field._existing ? "disabled" : "";
+      const typeOptions = FIELD_TYPES.map(
+        ([value, label]) => `<option value="${value}" ${type === value ? "selected" : ""}>${label}</option>`,
+      ).join("");
+      return `<article class="field-card" data-field-card data-field-index="${index}">
+        <header class="field-card-head">
+          <strong>${escapeHtml(field.name || field.key || `字段 ${index + 1}`)}</strong>
+          <span class="section-actions">
+            <button type="button" class="btn" data-designer-action="field-up" data-index="${index}" ${index === 0 ? "disabled" : ""}>上移</button>
+            <button type="button" class="btn" data-designer-action="field-down" data-index="${index}" ${index === draft.fields.length - 1 ? "disabled" : ""}>下移</button>
+            <button type="button" class="btn danger" data-designer-action="field-remove" data-index="${index}">删除字段</button>
+          </span>
+        </header>
+        <div class="field-grid">
+          <label>显示名<input data-field-prop="name" value="${escapeHtml(field.name ?? "")}" /></label>
+          <label>key<input data-field-prop="key" value="${escapeHtml(field.key ?? "")}" ${keyDisabled} placeholder="例如 status" /></label>
+          <label>类型<select data-field-prop="type">${typeOptions}</select></label>
+          <label>默认值<input data-field-prop="default" value="${escapeHtml(field.default ?? "")}" placeholder="${type === "boolean" ? "true / false，可选" : "可选"}" /></label>
+        </div>
+        <div class="field-flags">
+          <label class="check-row"><input type="checkbox" data-field-prop="required" ${field.required ? "checked" : ""} /> 必填</label>
+          <label class="check-row"><input type="checkbox" data-field-prop="unique" ${field.unique ? "checked" : ""} /> 唯一</label>
+          <label class="check-row"><input type="checkbox" data-field-prop="visible" ${field.visible !== false ? "checked" : ""} /> 列表/表单可见</label>
+          <label class="check-row"><input type="checkbox" data-field-prop="editable" ${field.editable !== false ? "checked" : ""} /> 可编辑</label>
+          <label class="check-row"><input type="checkbox" data-field-prop="filterable" ${field.filterable !== false ? "checked" : ""} /> 可筛选</label>
+        </div>
+        ${fieldConfigHtml(field, index)}
+      </article>`;
+    })
+    .join("");
+
+  const previewHtml = plan
+    ? `<section class="designer-section designer-preview" data-table-preview>
+        <h3>保存前预览</h3>
+        <p>待执行迁移：${
+          (plan.plan.newMigrations ?? []).length === 0
+            ? "无结构变更（仅更新元数据）"
+            : (plan.plan.newMigrations ?? []).map((m) => `v${m.version} ${escapeHtml(m.name)}`).join("、")
+        }</p>
+        ${
+          (plan.blockers ?? []).length > 0
+            ? `<div class="preview-error" role="alert">${plan.blockers
+                .map((message) => `<p>${escapeHtml(message)}</p>`)
+                .join("")}</div>`
+            : ""
+        }
+        ${
+          (plan.plan.breaking ?? []).length > 0
+            ? `<div class="preview-breaking"><strong>破坏性变更（需要确认）</strong><ul>${plan.plan.breaking
+                .map((item) => `<li>${escapeHtml(item.message ?? item.code)}</li>`)
+                .join("")}</ul></div>`
+            : ""
+        }
+        ${
+          (plan.plan.affectedPages ?? []).length > 0
+            ? `<p class="preview-refs">受影响的智能组件：${plan.plan.affectedPages
+                .map((ref) => `${escapeHtml(ref.page)}#${escapeHtml(ref.componentId)}`)
+                .join("、")}</p>`
+            : ""
+        }
+        <pre class="sql-preview">${escapeHtml(plan.plan.sql || "（无结构变更，仅更新元数据）")}</pre>
+        <div class="section-actions">
+          <button type="button" class="btn" data-overview-action="cancel-preview">返回修改</button>
+          <button type="button" class="btn primary" data-overview-action="confirm-save" ${
+            (plan.blockers ?? []).length > 0 ? "disabled" : ""
+          }>${(plan.plan.breaking ?? []).length > 0 ? "确认破坏性变更并保存" : "确认保存"}</button>
+        </div>
+      </section>`
+    : "";
+
+  panel.innerHTML = `<div class="table-designer" data-table-designer>
+    <header class="designer-head">
+      <div>
+        <h2>${draft.isNew ? "新建数据表" : `编辑数据表 · ${escapeHtml(draft.name || draft.key)}`}</h2>
+        <p class="empty-note">${draft.isNew ? "保存时生成 schemaVersion 1 与建表迁移。" : `key：${escapeHtml(draft.key)}（保存后不可变）· 当前 schemaVersion v${draft.schemaVersion ?? 1}`}</p>
+      </div>
+      <span class="section-actions">
+        <button type="button" class="btn" data-overview-action="back-to-overview">返回项目</button>
+        <button type="button" class="btn primary" data-overview-action="preview-save">保存并预览迁移</button>
+      </span>
+    </header>
+    <section class="designer-section">
+      <h3>基础</h3>
+      <div class="field-grid">
+        <label>显示名<input data-table-prop="name" value="${escapeHtml(draft.name ?? "")}" placeholder="例如 订单" /></label>
+        <label>key<input data-table-prop="key" value="${escapeHtml(draft.key ?? "")}" ${draft.isNew ? "" : "disabled"} placeholder="例如 orders" /></label>
+        <label class="wide">说明<input data-table-prop="description" value="${escapeHtml(draft.description ?? "")}" placeholder="可选" /></label>
+      </div>
+    </section>
+    <section class="designer-section">
+      <div class="section-head">
+        <h3>字段（${draft.fields.length}）</h3>
+        <button type="button" class="btn" data-designer-action="add-field">新增字段</button>
+      </div>
+      <div class="field-list">${fieldsHtml || '<p class="empty-note">还没有字段；点「新增字段」开始设计。</p>'}</div>
+    </section>
+    <section class="designer-section">
+      <h3>系统字段</h3>
+      <div class="system-row"><code>id</code><span>TEXT PRIMARY KEY（UUIDv7，由 CRUD 组件调用 generate_id 生成）</span></div>
+      <label class="check-row"><input type="checkbox" data-table-toggle="audit" ${draft.audit ? "checked" : ""} /> 审计字段 created_at / updated_at（默认开启）</label>
+      <label class="check-row"><input type="checkbox" data-table-toggle="soft" ${draft.softDelete ? "checked" : ""} /> 软删除 deleted_at（默认关闭；关闭前需恢复/清理已删行）</label>
+    </section>
+    ${previewHtml}
+  </div>`;
+}
+
+async function newTable(fileId) {
+  const doc = await loadDoc(fileId).catch(() => null);
+  if (doc === null) return;
+  state.expanded.add(fileId);
+  state.selected = { kind: "table", fileId, tableId: "" };
+  state.designer = draftFromTable(null, true);
+  state.pendingPlan = null;
+  renderTree();
+  await renderStage();
+  remember();
+}
+
+async function selectTable(fileId, tableId) {
+  const doc = await loadDoc(fileId).catch(() => null);
+  const table = (doc?.tables ?? []).find((entry) => entry.tableId === tableId);
+  if (table === undefined) {
+    await selectProject(fileId);
+    return;
+  }
+  state.expanded.add(fileId);
+  state.selected = { kind: "table", fileId, tableId };
+  state.designer = draftFromTable(table, false);
+  state.pendingPlan = null;
+  renderTree();
+  await renderStage();
+  remember();
+}
+
+async function previewTableSave() {
+  const file = selectedFile();
+  const draft = state.designer;
+  if (file === null || draft === null) return;
+  setBusy(true);
+  try {
+    const table = prepareTableDraft(draft);
+    const doc = await loadDoc(file.id);
+    const oldTables = Array.isArray(doc.tables) ? doc.tables : [];
+    const tables = draft.isNew
+      ? [...oldTables, table]
+      : oldTables.map((entry) => (entry.tableId === table.tableId ? table : entry));
+    const plan = await invoke("plan_table_change", { id: file.id, tables });
+    const blockers = [];
+    for (const oldTable of oldTables) {
+      const next = tables.find((entry) => entry.tableId === oldTable.tableId);
+      if (next === undefined) continue;
+      if (oldTable.softDelete?.enabled === true && next.softDelete?.enabled !== true) {
+        const count = await softDeletedCounts(ui, databaseFor(file.id), oldTable, next);
+        if (count > 0) {
+          blockers.push(`表「${oldTable.name}」还有 ${count} 条软删记录；请先恢复或清理已删行，再关闭软删除。`);
+        }
+      }
+    }
+    state.pendingPlan = { plan, blockers, tableId: table.tableId };
+    renderTableDesigner(file);
+  } catch (error) {
+    fail(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function confirmTableSave() {
+  const file = selectedFile();
+  const pending = state.pendingPlan;
+  if (file === null || pending === null || pending.blockers.length > 0) return;
+  setBusy(true);
+  try {
+    const { plan, tableId } = pending;
+    await applyMigrations(ui, databaseFor(file.id), plan.migrations);
+    await invoke("save_tables", {
+      id: file.id,
+      tables: plan.tables,
+      expectedRevision: plan.revision,
+      confirmBreaking: (plan.breaking ?? []).length > 0,
+    });
+    state.docs.delete(file.id);
+    state.pendingPlan = null;
+    state.designer = null;
+    await loadFiles();
+    const doc = await loadDoc(file.id);
+    const saved = (doc.tables ?? []).find((entry) => entry.tableId === tableId);
+    if (saved !== undefined) {
+      state.selected = { kind: "table", fileId: file.id, tableId: saved.tableId };
+      state.designer = draftFromTable(saved, false);
+    } else {
+      state.selected = { kind: "project", fileId: file.id };
+    }
+    await loadFiles();
+    renderTree();
+    await renderStage();
+    remember();
+    toast(saved === undefined ? "已保存数据表" : `已保存数据表 ${saved.name}`, "success");
+  } catch (error) {
+    fail(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function deleteTable(fileId, tableId) {
+  const doc = await loadDoc(fileId).catch(() => null);
+  const table = (doc?.tables ?? []).find((entry) => entry.tableId === tableId);
+  if (doc === null || table === undefined) return;
+  const refs = [];
+  for (const page of doc.pages ?? []) {
+    for (const component of page.snapshot?.components ?? []) {
+      if (component?.component === "CrudBlock" && component.tableId === tableId) {
+        refs.push(`${page.name}#${component.id}`);
+      }
+    }
+  }
+  const text = refs.length > 0
+    ? `数据表「${table.name}」被 ${refs.length} 个智能组件引用（${refs.join("、")}）。删除会删除表与全部数据，并破坏这些引用。确定继续？`
+    : `删除数据表「${table.name}」（${table.key}）及其全部数据？此操作不能撤销。`;
+  if (!(await confirmDialog({ title: "删除数据表", text, ok: "删除" }))) return;
+  setBusy(true);
+  try {
+    const tables = (doc.tables ?? []).filter((entry) => entry.tableId !== tableId);
+    const plan = await invoke("plan_table_change", { id: fileId, tables });
+    await applyMigrations(ui, databaseFor(fileId), plan.migrations);
+    await invoke("save_tables", {
+      id: fileId,
+      tables: plan.tables,
+      expectedRevision: plan.revision,
+      confirmBreaking: true,
+    });
+    state.docs.delete(fileId);
+    state.pendingPlan = null;
+    state.designer = null;
+    if (state.selected?.fileId === fileId && state.selected?.kind === "table") {
+      state.selected = { kind: "project", fileId };
+    }
+    await refresh();
+    toast(`已删除数据表 ${table.name}`, "success");
+  } catch (error) {
+    fail(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function setProjectVisibility(file, isPublic) {
+  try {
+    await invoke("save_project_meta", {
+      id: file.id,
+      visibility: isPublic ? "public" : "private",
+    });
+    state.docs.delete(file.id);
+    await loadFiles();
+    await loadDoc(file.id);
+    renderTree();
+    await renderStage();
+    toast(isPublic ? "已设为公共项目：其他项目可以查看并复制本项目的表" : "已设为私有项目", "success");
+  } catch (error) {
+    fail(error);
+    await renderStage();
+  }
+}
+
+function openCopyDialog(file) {
+  void (async () => {
+    let data;
+    try {
+      data = await invoke("list_public_tables", { exclude: file.id });
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    const entries = [];
+    for (const project of data?.projects ?? []) {
+      for (const table of project.tables ?? []) {
+        entries.push({
+          sourceProjectId: project.projectId,
+          projectName: project.projectName,
+          table,
+        });
+      }
+    }
+    if (entries.length === 0) {
+      toast("还没有其他公共项目的数据表可以复制");
+      return;
+    }
+    const dialog = document.createElement("dialog");
+    dialog.className = "copy-dialog";
+    dialog.innerHTML = `<form method="dialog">
+      <div class="dialog-head"><h2>从公共项目复制数据表</h2></div>
+      <div class="dialog-body">
+        <div class="field">
+          <label for="copy-source">选择数据表</label>
+          <select id="copy-source">
+            ${entries
+              .map(
+                (entry, index) =>
+                  `<option value="${index}">${escapeHtml(entry.projectName)} / ${escapeHtml(entry.table.name)}（${escapeHtml(entry.table.key)}）</option>`,
+              )
+              .join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="copy-name">新表名称（可选，冲突时自动加「副本」后缀）</label>
+          <input id="copy-name" maxlength="120" placeholder="${escapeHtml(entries[0].table.name)}" />
+        </div>
+        <label class="check-row"><input type="checkbox" id="copy-data" /> 同时复制数据（默认只复制表结构；保留主键、审计时间与软删状态）</label>
+        <p class="hint" id="copy-hint">读取源表行数…</p>
+        <p class="hint">复制完成后目标表是普通本地表，可读写，与源表互不影响。</p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="copy-cancel">取消</button>
+        <button type="submit" class="btn primary">复制到当前项目</button>
+      </div>
+    </form>`;
+    document.body.append(dialog);
+    const close = () => {
+      dialog.close();
+      dialog.remove();
+    };
+    const sourceSelect = dialog.querySelector("#copy-source");
+    const hint = dialog.querySelector("#copy-hint");
+    async function refreshHint() {
+      const entry = entries[Number(sourceSelect.value)];
+      if (!entry) return;
+      hint.textContent = `读取「${entry.table.name}」行数…`;
+      try {
+        const result = await callTurso(ui, "select", {
+          table: entry.table.key,
+          database: databaseFor(entry.sourceProjectId),
+          columns: ["id"],
+          deleted: "include",
+          limit: 1,
+          count: "exact",
+        });
+        const total = typeof result?.page?.total === "number" ? result.page.total : 0;
+        hint.textContent = `源表约 ${total} 行；勾选「同时复制数据」会复制全部行（含软删行）`;
+      } catch {
+        hint.textContent = "无法读取源表行数（可先确认公共项目的数据库可读）";
+      }
+    }
+    sourceSelect.addEventListener("change", () => void refreshHint());
+    dialog.querySelector("#copy-cancel").addEventListener("click", close);
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      close();
+    });
+    dialog.querySelector("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const entry = entries[Number(sourceSelect.value)];
+      const name = dialog.querySelector("#copy-name").value.trim();
+      const copyData = dialog.querySelector("#copy-data").checked;
+      close();
+      if (entry) void copyPublicTable(file, entry, name, copyData);
+    });
+    openDialog(dialog);
+    void refreshHint();
+  })();
+}
+
+async function copyPublicTable(file, entry, name, copyData) {
+  setBusy(true);
+  try {
+    const args = {
+      targetProjectId: file.id,
+      sourceProjectId: entry.sourceProjectId,
+      tableId: entry.table.tableId,
+    };
+    if (name !== "") args.name = name;
+    const plan = await invoke("plan_copy_table", args);
+    const copy = {
+      copyData: copyData === true,
+      source: plan.source,
+      sourceTable: entry.table,
+      target: plan.target,
+      table: plan.table,
+      copiedRows: 0,
+    };
+    await saveTablePlan({ ui, invoke }, file.id, plan, { copy });
+    state.docs.delete(file.id);
+    await loadFiles();
+    const doc = await loadDoc(file.id);
+    const saved = (doc.tables ?? []).find((table) => table.tableId === plan.table.tableId);
+    state.expanded.add(file.id);
+    if (saved !== undefined) {
+      state.selected = { kind: "table", fileId: file.id, tableId: saved.tableId };
+      state.designer = draftFromTable(saved, false);
+    } else {
+      await selectProject(file.id);
+    }
+    state.pendingPlan = null;
+    renderTree();
+    await renderStage();
+    remember();
+    toast(
+      `已复制数据表 ${plan.table.name}${copyData ? `（含 ${copy.copiedRows} 条数据）` : ""}`,
+      "success",
+    );
+  } catch (error) {
+    fail(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
 // ---------- 操作 ----------
 
 async function refresh() {
   await loadFiles();
-  if (state.selected?.kind === "page") await loadDoc(state.selected.fileId).catch(() => null);
+  if (state.selected !== null) await loadDoc(state.selected.fileId).catch(() => null);
   renderTree();
   await renderStage();
   remember();
@@ -916,6 +1631,8 @@ async function refresh() {
 async function selectProject(id, { expand = true } = {}) {
   if (expand) state.expanded.add(id);
   state.selected = { kind: "project", fileId: id };
+  state.designer = null;
+  state.pendingPlan = null;
   await loadDoc(id).catch(() => null);
   renderTree();
   await renderStage();
@@ -925,6 +1642,8 @@ async function selectProject(id, { expand = true } = {}) {
 async function selectPage(fileId, page) {
   state.expanded.add(fileId);
   state.selected = { kind: "page", fileId, page };
+  state.designer = null;
+  state.pendingPlan = null;
   await loadDoc(fileId).catch(() => null);
   renderTree();
   await renderStage();
@@ -942,7 +1661,15 @@ async function newProject() {
   const values = await formDialog({
     title: "新建项目",
     submit: "创建",
-    fields: [{ name: "name", label: "项目名称", value: "", placeholder: "例如 官网首页" }],
+    fields: [
+      { name: "name", label: "项目名称", value: "", placeholder: "例如 官网首页" },
+      {
+        name: "public",
+        label: "公共项目（其他项目可以查看并复制本项目的表；修改不跟随已复制出去的副本）",
+        type: "checkbox",
+        value: false,
+      },
+    ],
   });
   if (values === null || values.name === "") return;
   setBusy(true);
@@ -952,6 +1679,9 @@ async function newProject() {
       id: uniqueId(slug(values.name), taken),
       name: values.name,
     });
+    if (values.public === true) {
+      await invoke("save_project_meta", { id: created.id, visibility: "public" });
+    }
     await loadFiles();
     await selectProject(created.id);
   } catch (error) {
@@ -1058,6 +1788,9 @@ async function exportProject(file) {
   };
   if (doc.tokens !== undefined) body.tokens = doc.tokens;
   if (doc.app !== undefined) body.app = doc.app;
+  if (doc.visibility !== undefined) body.visibility = doc.visibility;
+  if (doc.tables !== undefined) body.tables = doc.tables;
+  if (doc.migrations !== undefined) body.migrations = doc.migrations;
   const blob = new Blob([`${JSON.stringify(body, null, 2)}\n`], {
     type: "application/json",
   });
@@ -1278,6 +2011,9 @@ $("tree").addEventListener("click", async (event) => {
       return;
     }
     if (name === "new-page") return void newPage(fileId);
+    if (name === "new-table") return void newTable(fileId);
+    if (name === "edit-table") return void selectTable(fileId, row.dataset.table);
+    if (name === "delete-table") return void deleteTable(fileId, row.dataset.table);
     if (name === "publish") return void openPublishDialog(file);
     if (name === "export") return void exportProject(file);
     if (name === "rename") return void renameProject(file);
@@ -1288,13 +2024,125 @@ $("tree").addEventListener("click", async (event) => {
     return;
   }
   if (row.dataset.kind === "page") await selectPage(fileId, row.dataset.page);
+  else if (row.dataset.kind === "table") await selectTable(fileId, row.dataset.table);
   else await selectProject(fileId);
 });
 
 $("tree").addEventListener("dblclick", (event) => {
   const row = event.target.closest(".row");
-  if (row !== null) openEditor(row.dataset.id, row.dataset.page);
+  if (row !== null && row.dataset.kind !== "table") openEditor(row.dataset.id, row.dataset.page);
 });
+
+// ---------- 主窗口事件（总览 / 数据表设计器） ----------
+
+$("overview").addEventListener("click", (event) => {
+  const target = event.target.closest("[data-overview-action], [data-designer-action]");
+  if (target === null || state.busy) return;
+  const file = selectedFile();
+  if (file === null) return;
+  const overviewAction = target.dataset.overviewAction;
+  if (overviewAction !== undefined) {
+    if (overviewAction === "new-table") void newTable(file.id);
+    else if (overviewAction === "copy-public-table") openCopyDialog(file);
+    else if (overviewAction === "edit-table") void selectTable(file.id, target.dataset.tableId);
+    else if (overviewAction === "delete-table") void deleteTable(file.id, target.dataset.tableId);
+    else if (overviewAction === "open-page") void selectPage(file.id, target.dataset.page);
+    else if (overviewAction === "back-to-overview") void selectProject(file.id);
+    else if (overviewAction === "preview-save") void previewTableSave();
+    else if (overviewAction === "cancel-preview") {
+      state.pendingPlan = null;
+      renderTableDesigner(file);
+    } else if (overviewAction === "confirm-save") void confirmTableSave();
+    return;
+  }
+  const action = target.dataset.designerAction;
+  const draft = state.designer;
+  if (action === undefined || draft === null) return;
+  const index = Number(target.dataset.index);
+  const optionIndex = Number(target.dataset.optionIndex);
+  if (action === "add-field") draft.fields.push(blankField());
+  else if (action === "field-up" && index > 0) {
+    [draft.fields[index - 1], draft.fields[index]] = [draft.fields[index], draft.fields[index - 1]];
+  } else if (action === "field-down" && index < draft.fields.length - 1) {
+    [draft.fields[index + 1], draft.fields[index]] = [draft.fields[index], draft.fields[index + 1]];
+  } else if (action === "field-remove") draft.fields.splice(index, 1);
+  else if (action === "add-option") {
+    const field = draft.fields[index];
+    if (field !== undefined) {
+      field.options = field.options ?? [];
+      const next = field.options.length + 1;
+      field.options.push({ value: `option${next}`, label: `选项${next}`, order: field.options.length, disabled: false });
+    }
+  } else if (action === "remove-option") {
+    draft.fields[index]?.options?.splice(optionIndex, 1);
+  }
+  state.pendingPlan = null;
+  renderTableDesigner(file);
+});
+
+function draftFromEvent(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  const toggle = target.matches("select, input[type='checkbox'], input[type='radio']");
+  if (toggle) {
+    if (event.type !== "change") return;
+  } else if (event.type !== "input") return;
+  const draft = state.designer;
+  const file = selectedFile();
+  if (file === null) return;
+  if (target.matches("[data-project-public]")) {
+    void setProjectVisibility(file, target.checked);
+    return;
+  }
+  if (draft === null) return;
+  let changed = false;
+  const tableProp = target.dataset.tableProp;
+  if (tableProp !== undefined) {
+    if (tableProp === "key" && !draft.isNew) return;
+    draft[tableProp] = target.value;
+    changed = true;
+  } else if (target.dataset.tableToggle !== undefined) {
+    if (target.dataset.tableToggle === "audit") draft.audit = target.checked;
+    else if (target.dataset.tableToggle === "soft") draft.softDelete = target.checked;
+    changed = true;
+  } else if (target.dataset.fieldProp !== undefined) {
+    const card = target.closest("[data-field-index]");
+    const index = Number(card?.dataset.fieldIndex);
+    const field = draft.fields[index];
+    if (field === undefined) return;
+    const prop = target.dataset.fieldProp;
+    if (prop === "type") {
+      field.type = target.value;
+      if (field.type === "enum" && (!Array.isArray(field.options) || field.options.length === 0)) {
+        field.options = [{ value: "option1", label: "选项1", order: 0, disabled: false }];
+      }
+      if (field.type !== "number") field.integer = false;
+      if (field.type === "file" && field.filterable === true) field.filterable = false;
+    } else if (target instanceof HTMLInputElement && target.type === "checkbox") {
+      field[prop] = target.checked;
+    } else {
+      field[prop] = target.value;
+    }
+    changed = true;
+  } else if (target.dataset.optionProp !== undefined) {
+    const row = target.closest("[data-option-row]");
+    const index = Number(row?.dataset.fieldIndex);
+    const optionIndex = Number(row?.dataset.optionIndex);
+    const option = draft.fields[index]?.options?.[optionIndex];
+    if (option === undefined) return;
+    option[target.dataset.optionProp] = target.value;
+    changed = true;
+  }
+  if (changed) {
+    state.pendingPlan = null;
+    const preview = document.querySelector("[data-table-preview]");
+    if (preview !== null) preview.remove();
+    if (target.dataset.fieldProp === "type") renderTableDesigner(file);
+  }
+}
+
+$("overview").addEventListener("input", draftFromEvent);
+$("overview").addEventListener("change", draftFromEvent);
 
 $("tree").addEventListener("keydown", (event) => {
   const row = event.target.closest(".row");
@@ -1320,13 +2168,41 @@ async function boot() {
   try {
     await loadFiles();
     if (state.selected !== null && state.files.some((file) => file.id === state.selected.fileId)) {
-      await loadDoc(state.selected.fileId).catch(() => null);
+      const doc = await loadDoc(state.selected.fileId).catch(() => null);
+      if (state.selected.kind === "table") {
+        const table = (doc?.tables ?? []).find((entry) => entry.tableId === state.selected.tableId);
+        if (table !== undefined) state.designer = draftFromTable(table, false);
+        else state.selected = { kind: "project", fileId: state.selected.fileId };
+      }
     } else {
       state.selected = state.files[0] === undefined ? null : { kind: "project", fileId: state.files[0].id };
       if (state.selected !== null) {
         state.expanded.add(state.selected.fileId);
         await loadDoc(state.selected.fileId).catch(() => null);
       }
+    }
+    const params = new URLSearchParams(location.search);
+    const requestedFile = params.get("file");
+    const requestedTable = params.get("table");
+    if (requestedFile !== null && state.files.some((file) => file.id === requestedFile)) {
+      if (params.get("newTable") === "1") {
+        await newTable(requestedFile);
+        return;
+      }
+      state.expanded.add(requestedFile);
+      const doc = await loadDoc(requestedFile).catch(() => null);
+      if (requestedTable !== null && (doc?.tables ?? []).some((table) => table.tableId === requestedTable)) {
+        state.selected = { kind: "table", fileId: requestedFile, tableId: requestedTable };
+        const table = doc.tables.find((entry) => entry.tableId === requestedTable);
+        state.designer = draftFromTable(table, false);
+      } else {
+        state.selected = { kind: "project", fileId: requestedFile };
+        state.designer = null;
+      }
+      renderTree();
+      await renderStage();
+      remember();
+      return;
     }
     renderTree();
     await renderStage();

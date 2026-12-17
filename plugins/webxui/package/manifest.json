@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.2.27",
+  "version": "0.3.0",
   "minSvcd": "0.1.92",
-  "desc": "WebxUI 页面、编辑器、独立预览与无 Node 的 A2UI 渲染；组件可导入",
+  "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -1020,6 +1020,128 @@
           "target"
         ],
         "additionalProperties": true
+      }
+    },
+    {
+      "name": "save_project_meta",
+      "desc": "保存项目元数据：重命名项目或切换 visibility（private/public）；不改页面内容，会自增 revision",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "public"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plan_table_change",
+      "desc": "计算数据表变更计划（不落盘）：校验 tables、生成待执行 SQL 迁移与版本、破坏性变更与页面引用",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "tables"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "save_tables",
+      "desc": "保存项目数据表定义与迁移记录（page/tokens/app 保留）；同步页面里 CrudBlock 的 schema 快照；破坏性变更需要 confirmBreaking=true；数据库迁移由调用方用 turso.migrate 应用",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "confirmBreaking": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "id",
+          "tables"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plan_copy_table",
+      "desc": "规划从公共项目复制一张表到当前项目：生成新 tableId/fieldId/key/名称、建表迁移与完整迁移列表；不落盘，由调用方应用迁移后再 save_tables",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targetProjectId": {
+            "type": "string"
+          },
+          "sourceProjectId": {
+            "type": "string"
+          },
+          "tableId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "targetProjectId",
+          "sourceProjectId",
+          "tableId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_public_tables",
+      "desc": "列出公共项目及其数据表定义，供工作台/编辑器展示与复制；可传 exclude 排除当前项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exclude": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       }
     }
   ]

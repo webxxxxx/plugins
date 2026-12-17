@@ -93,6 +93,14 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 「AOT 导出」：下载**交互站点** zip（HTML + 岛 chunk + CSS + 运行时，`file://` 直接打开）；菜单可选 **导出 MPA**（默认整页跳转）或 **导出 SPA**（`soft-document` 软导航：每页仍是完整 HTML，HTTP 下站内链接无刷新切换，`file://` 自动退回 MPA）；「AOT 预览」在插件编辑器内嵌 iframe 里看同一份产物（仍可点「新标签打开」）；页面有响应式覆盖时，sidecar 的 `@media` CSS 与 `data-wx-r` 标记会一起进产物（编辑器把当前 profile 作为 `export_site.responsive` 传入，插件只透传）；导出/AOT 产物写到宿主临时目录（`svcd.conf` 的临时根，由宿主按 `temp_retention_secs` 定时回收），下载 zip 在响应完成后立即删除；
 - 顶栏最右侧「返回」回项目工作台；所有动作按钮统一有边框。
 
+## 数据表、公共项目与 CrudBlock
+
+- 项目 `current.json` 顶层保存 `visibility`（`private` / `public`）、`tables` 与不可变 `migrations`；页面自动保存不会覆盖这些字段。
+- 项目工作台总览展示「页面」「数据表」两个列表与「公共项目」开关；新建项目表单也能直接勾选公共项目。数据表主窗口设计器支持字段（text / longText / number / boolean / date / datetime / enum / file）、必填/唯一/默认值、`visible`/`editable`/`filterable`、审计与软删开关；保存前预览待执行迁移 SQL、破坏性变更与受影响的 CrudBlock 引用，确认后才应用 `turso.migrate` 并写回项目文档。
+- 公共项目的表在编辑器左侧「数据表」页签里列出，可复制到当前项目（`copyData` 默认关闭；勾选后连全部行一起复制，保留主键、审计时间与软删状态）；复制失败会清理本次新建的表与迁移记录。复制生成新的 `tableId`/`fieldId`/key/名称，互不影响。
+- 拖入当前项目数据表会插入一个 `CrudBlock` 智能组件，属性里带表 schema 快照与数据库标识；表设计器保存时同步更新所有引用该表的组件 schema 快照。编辑器的 CrudBlock 面板可切换 auto/custom 结构化布局（12 列栅格、断点占列/隐藏、表格列宽）、调整字段顺序，或显式「展开为普通组件」（二次确认，展开后不再跟随表结构）。
+- CRUD 运行时调用 `turso.select/save/update/delete/generate_id`，支持服务端分页、筛选、排序、新增、编辑、删除确认、加载/空/错误态与字段开关；文件字段只接受 URL/相对路径引用。发布时 `CrudBlock` 的 `capability` 会改写为 `<app>.<plugin>`，并自动把对应插件能力加入依赖闭包；表 schema 快照随页面进入应用产物。
+
 ## 发布应用工程
 
 项目工作台里每个项目行有「发布」按钮，打开发布对话框：

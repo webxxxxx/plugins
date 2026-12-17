@@ -166,6 +166,12 @@ pub fn save_with_tokens(
     if let Some(app) = existing.as_ref().and_then(|file| file.get("app")) {
         file["app"] = app.clone();
     }
+    // 数据表、迁移历史与项目可见性同样属于项目文档，页面自动保存不能丢。
+    for key in ["tables", "migrations", "visibility"] {
+        if let Some(value) = existing.as_ref().and_then(|file| file.get(key)) {
+            file[key] = value.clone();
+        }
+    }
     write_current(paths, id, &file)?;
     let mut result = summary(paths, &file);
     if let Some(label) = checkpoint {
@@ -205,8 +211,10 @@ pub fn create(
         return Err(format!("文件 {id} 已存在"));
     }
     match page {
-        Some(page) => create_from_pages(paths, id, name, std::slice::from_ref(page), None, None),
-        None => create_from_pages(paths, id, name, &[], None, None),
+        Some(page) => {
+            create_from_pages(paths, id, name, std::slice::from_ref(page), None, None, None)
+        }
+        None => create_from_pages(paths, id, name, &[], None, None, None),
     }
 }
 
@@ -233,6 +241,7 @@ pub fn duplicate(paths: &Paths, from: &str, to: &str, name: Option<&str>) -> Res
         &pages,
         source.get("tokens"),
         source.get("app"),
+        Some(&source),
     )
 }
 
@@ -276,6 +285,7 @@ pub fn import_document(
         pages,
         document.get("tokens"),
         document.get("app"),
+        Some(document),
     )?;
     Ok(result)
 }
@@ -332,6 +342,7 @@ pub fn import_archive(
             rewritten.as_array().map(Vec::as_slice).unwrap_or(&[]),
             document.get("tokens"),
             document.get("app"),
+            Some(document),
         )?;
         Ok(())
     })() {
@@ -389,6 +400,7 @@ fn create_from_pages(
     pages: &[Value],
     tokens: Option<&Value>,
     app: Option<&Value>,
+    extras: Option<&Value>,
 ) -> Result<Value, String> {
     if current_path(paths, id).is_file() {
         return Err(format!("文件 {id} 已存在"));
@@ -405,12 +417,33 @@ fn create_from_pages(
         "revision": 1,
         "updatedAt": now_secs(),
         "pages": pages,
+        "visibility": "private",
     });
     if let Some(tokens) = tokens {
         file["tokens"] = tokens.clone();
     }
     if let Some(app) = app {
         file["app"] = app.clone();
+    }
+    if let Some(extras) = extras {
+        if let Some(visibility) = extras.get("visibility").and_then(Value::as_str) {
+            file["visibility"] = json!(crate::tables::validate_visibility(visibility)?);
+        }
+        if let Some(tables) = extras.get("tables").filter(|value| !value.is_null()) {
+            let normalized = crate::tables::normalize_tables(tables)?;
+            file["tables"] = Value::Array(normalized);
+        }
+        if let Some(migrations) = extras.get("migrations").filter(|value| !value.is_null()) {
+            let list = migrations
+                .as_array()
+                .ok_or_else(|| "migrations 必须是数组".to_string())?;
+            for migration in list {
+                if !migration.is_object() {
+                    return Err("migrations 的元素必须是对象".to_string());
+                }
+            }
+            file["migrations"] = migrations.clone();
+        }
     }
     write_current(paths, id, &file)?;
     Ok(summary(paths, &file))
@@ -836,7 +869,7 @@ fn restore_page_version(
     }))
 }
 
-fn write_current(paths: &Paths, id: &str, file: &Value) -> Result<(), String> {
+pub(crate) fn write_current(paths: &Paths, id: &str, file: &Value) -> Result<(), String> {
     let body = serde_json::to_vec_pretty(file).map_err(|error| format!("serialize: {error}"))?;
     if body.len() > MAX_FILE_BYTES {
         return Err(format!(
@@ -935,9 +968,13 @@ fn validate_pages(pages: &[Value]) -> Result<Value, String> {
     Ok(Value::Array(clean))
 }
 
-fn summary(paths: &Paths, file: &Value) -> Value {
+pub(crate) fn summary(paths: &Paths, file: &Value) -> Value {
     let pages = file
         .get("pages")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let tables = file
+        .get("tables")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     let id = file.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -950,6 +987,8 @@ fn summary(paths: &Paths, file: &Value) -> Value {
         "versions": version_count(paths, id),
         "synthetic": file.get("synthetic").cloned().unwrap_or(Value::Bool(false)),
         "app": file.get("app").cloned().unwrap_or(Value::Null),
+        "visibility": file.get("visibility").cloned().unwrap_or(json!("private")),
+        "tableCount": tables,
     })
 }
 

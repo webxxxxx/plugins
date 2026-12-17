@@ -291,6 +291,26 @@ fn collect_calls(value: &Value, refs: &mut Vec<ActionRef>, seen: &mut BTreeSet<S
             if let Some(call) = map.get("functionCall") {
                 record_call(call, refs, seen);
             }
+            // CrudBlock 在运行时调用 turso 业务能力；这些是真实依赖，必须进闭包。
+            if map.get("component").and_then(Value::as_str) == Some("CrudBlock") {
+                let capability = map
+                    .get("capability")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("turso");
+                for action in ["select", "save", "update", "delete", "generate_id"] {
+                    let address = format!("{capability}.{action}");
+                    let key = format!("Capability|{address}|");
+                    if seen.insert(key) {
+                        refs.push(ActionRef {
+                            kind: RefKind::Capability,
+                            address,
+                            version: None,
+                        });
+                    }
+                }
+            }
             for child in map.values() {
                 collect_calls(child, refs, seen);
             }
@@ -1148,6 +1168,15 @@ fn namespace_snapshot_value(
                 if let Some(Value::String(flow)) = map.get_mut("flow") {
                     if flows.contains(flow.as_str()) {
                         *flow = prefixed(app, flow);
+                    }
+                }
+            }
+            // CrudBlock's capability prefix becomes <app>.<plugin> in an
+            // installed app (its table schema snapshot is already embedded).
+            if map.get("component").and_then(Value::as_str) == Some("CrudBlock") {
+                if let Some(Value::String(capability)) = map.get_mut("capability") {
+                    if plugins.contains(capability.as_str()) && !is_app_prefixed(app, capability) {
+                        *capability = prefixed(app, capability);
                     }
                 }
             }
@@ -2273,6 +2302,44 @@ mod tests {
             snapshot["components"][6]["runId"]["path"],
             "/flow/address/myapp.greet/runId"
         );
+    }
+
+    #[test]
+    fn namespace_rewrites_crudblock_capability_and_collects_turso_dependency() {
+        let plugins = vec!["turso".to_string()];
+        let table = json!({
+            "tableId": "tbl_1", "key": "orders", "name": "订单",
+            "fields": [{ "key": "title", "name": "标题", "type": "text" }]
+        });
+        let mut snapshot = json!({
+            "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+            "components": [
+                {
+                    "id": "crud", "component": "CrudBlock", "tableId": "tbl_1",
+                    "capability": "turso", "database": "webxui/demo.db", "schema": table
+                }
+            ]
+        });
+        let file = json!({
+            "pages": [{ "name": "home", "snapshot": snapshot.clone() }]
+        });
+        let refs = collect_refs(&file);
+        for action in ["select", "save", "update", "delete", "generate_id"] {
+            let address = format!("turso.{action}");
+            assert!(
+                refs.iter()
+                    .any(|entry| entry.kind == RefKind::Capability && entry.address == address),
+                "missing {address}"
+            );
+        }
+        namespace_snapshot(&mut snapshot, "myapp", &plugins, &Vec::new()).expect("namespace");
+        assert_eq!(snapshot["components"][0]["capability"], "myapp.turso");
+        assert_eq!(
+            snapshot["components"][0]["schema"]["key"], "orders",
+            "embedded table schema snapshot stays intact"
+        );
+        namespace_snapshot(&mut snapshot, "myapp", &plugins, &Vec::new()).expect("idempotent");
+        assert_eq!(snapshot["components"][0]["capability"], "myapp.turso");
     }
 
     #[test]
