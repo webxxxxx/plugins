@@ -17,6 +17,8 @@
     readonly hrefKey?: string;
     /** link 的查询参数对象取行里哪个字段。 */
     readonly queryKey?: string;
+    /** 显示值映射（例如枚举 value → label）。 */
+    readonly labels?: Readonly<Record<string, string>>;
   }
 
   type CellKind = NonNullable<Column["kind"]>;
@@ -37,9 +39,11 @@
     loading = false,
     selectable = false,
     selectedKeys = $bindable([]),
+    selectedRow = $bindable<unknown>(undefined),
     sticky = false,
     query,
     actions,
+    designMode = false,
     style,
     width,
     height,
@@ -72,13 +76,21 @@
     selectable?: boolean;
     /** 选中行 key；可绑定。 */
     selectedKeys?: unknown;
+    /** 最近选中行的对象；可绑定。 */
+    selectedRow?: unknown;
     sticky?: boolean;
     /** 合并到所有 link 单元格 href 的查询参数（对象或查询串，可绑定数据）。 */
     query?: unknown;
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
+    designMode?: boolean;
     style?: unknown;
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
+
+  function isLabelMap(value: unknown): value is Record<string, string> {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    return Object.values(value).every((item) => typeof item === "string");
+  }
 
   const normalizedColumns = $derived.by((): Column[] => {
     if (!Array.isArray(columns)) return [];
@@ -109,6 +121,7 @@
           ...(typeof toneKey === "string" && toneKey !== "" ? { toneKey } : {}),
           ...(typeof hrefKey === "string" && hrefKey !== "" ? { hrefKey } : {}),
           ...(typeof queryKey === "string" && queryKey !== "" ? { queryKey } : {}),
+          ...(isLabelMap(record["labels"]) ? { labels: record["labels"] } : {}),
         },
       ];
     });
@@ -162,6 +175,13 @@
     return selectedKeys.map((key) => String(key));
   });
 
+  let mountFired = false;
+  $effect(() => {
+    if (designMode || mountFired) return;
+    mountFired = true;
+    actions?.mount?.({});
+  });
+
   function sortBy(column: Column): void {
     if (column.sortable !== true) return;
     if (sortKey !== column.key) {
@@ -173,10 +193,21 @@
     actions?.sortChange?.({ key: column.key, direction: sortDirection });
   }
 
+  function setSelectedRow(keys: readonly string[]): void {
+    if (keys.length === 0) {
+      selectedRow = undefined;
+      return;
+    }
+    const key = keys[keys.length - 1];
+    const entry = rowEntries.find((item) => item.key === key);
+    selectedRow = entry?.row;
+  }
+
   function toggleRow(key: string): void {
     const exists = selected.includes(key);
     const next = exists ? selected.filter((item) => item !== key) : [...selected, key];
     selectedKeys = next;
+    setSelectedRow(next);
     actions?.selectionChange?.({ keys: next });
   }
 
@@ -187,6 +218,7 @@
   function toggleAll(): void {
     const keys = allSelected ? [] : sortedRows.map((entry) => entry.key);
     selectedKeys = keys;
+    setSelectedRow(keys);
     actions?.selectionChange?.({ keys });
   }
 
@@ -196,7 +228,9 @@
 
   function textOf(entry: RowEntry, column: Column): string {
     const value = entry.row[column.key];
-    return value === undefined || value === null ? "" : String(value);
+    if (value === undefined || value === null) return "";
+    const raw = String(value);
+    return column.labels?.[raw] ?? raw;
   }
 
   function toneOf(entry: RowEntry, column: Column): string {
