@@ -443,7 +443,7 @@
       <div class="wx-crud-modal" role="dialog" aria-modal="true" aria-label="删除确认">
         <div class="wx-crud-dialog wx-crud-confirm">
           <strong>删除记录</strong>
-          <p>{softDelete ? "将软删除这条记录（写入 deleted_at），之后可恢复。" : "将永久删除这条记录，不能恢复。"}确定继续？</p>
+          <p>确认要删除吗</p>
           <footer class="wx-crud-dialog-actions">
             <button type="button" class="wx-crud-btn" disabled={deleting} onclick={() => (deleteTarget = null)}>取消</button>
             <button type="button" class="wx-crud-btn is-danger" disabled={deleting} onclick={() => void executeDelete()}>{deleting ? "删除中…" : "删除"}</button>

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "turso",
   "name": "Turso",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息、网页查看器，以及面向业务表的 select/save/update/delete/transaction/generate_id/migrate 能力；Turso CLI 随包分发，数据保存在插件 data 目录",
   "category": "tools",
   "author": {
@@ -357,7 +357,7 @@
     },
     {
       "name": "select",
-      "desc": "业务查询：按表名/列白名单做 where 过滤、orderBy 排序、limit/offset 分页与可选 exact count；含 deleted_at 的表默认过滤已删行",
+      "desc": "业务查询：按表名/列白名单做 where 过滤、orderBy 排序、limit/offset/page 分页与可选 exact count；含 deleted_at 的表默认过滤已删行",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -379,7 +379,7 @@
           },
           "where": {
             "type": "array",
-            "description": "AND 连接的条件数组；操作符 eq/neq/gt/gte/lt/lte/in/like/isNull",
+            "description": "AND 连接的条件数组；操作符 eq/neq/gt/gte/lt/lte/in/like/contains/isNull",
             "items": {
               "type": "object",
               "properties": {
@@ -397,6 +397,7 @@
                     "lte",
                     "in",
                     "like",
+                    "contains",
                     "isNull"
                   ]
                 },
@@ -464,6 +465,16 @@
             ],
             "default": "exclude",
             "description": "仅对含 deleted_at 的表生效：默认排除已删行"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "页码（1-based）；未给 offset 时按 (page-1)*limit 计算偏移"
+          },
+          "skipEmptyWhere": {
+            "type": "boolean",
+            "default": false,
+            "description": "为 true 时跳过 value 为空/缺失的 where 条件（isNull 除外），便于筛选表单留空"
           }
         },
         "required": [

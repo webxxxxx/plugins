@@ -212,7 +212,11 @@ fn parse_columns(
     }
 }
 
-fn parse_where(value: Option<&Value>, table: &TableMeta) -> Result<Vec<String>, String> {
+fn parse_where(
+    value: Option<&Value>,
+    table: &TableMeta,
+    skip_empty: bool,
+) -> Result<Vec<String>, String> {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
@@ -234,6 +238,17 @@ fn parse_where(value: Option<&Value>, table: &TableMeta) -> Result<Vec<String>, 
         let quoted = quote_identifier(&column);
         let op = object.get("op").and_then(Value::as_str).unwrap_or("eq");
         let value = object.get("value").unwrap_or(&Value::Null);
+        if skip_empty && op != "isNull" {
+            let empty = op.is_empty()
+                || match value {
+                    Value::Null => true,
+                    Value::String(text) => text.trim().is_empty(),
+                    _ => false,
+                };
+            if empty {
+                continue;
+            }
+        }
         let clause = match op {
             "eq" if value.is_null() => format!("{quoted} IS NULL"),
             "eq" => format!("{quoted} = {}", scalar_literal(value)?),
@@ -277,6 +292,13 @@ fn parse_where(value: Option<&Value>, table: &TableMeta) -> Result<Vec<String>, 
                     return Err(invalid("like needs a string value"));
                 }
                 format!("{quoted} LIKE {}", scalar_literal(value)?)
+            }
+            "contains" => {
+                let Some(text) = value.as_str() else {
+                    return Err(invalid("contains needs a string value"));
+                };
+                let pattern = Value::String(format!("%{text}%"));
+                format!("{quoted} LIKE {}", scalar_literal(&pattern)?)
             }
             "isNull" => format!("{quoted} IS NULL"),
             other => return Err(invalid(format!("unsupported operator {other}"))),
@@ -618,7 +640,8 @@ impl Turso {
             cancel,
         )?;
         let columns = parse_columns(object.get("columns"), &table, true)?;
-        let mut clauses = parse_where(object.get("where"), &table)?;
+        let skip_empty_where = object.get("skipEmptyWhere").and_then(Value::as_bool).unwrap_or(false);
+        let mut clauses = parse_where(object.get("where"), &table, skip_empty_where)?;
         let (soft_clause, deleted_scope) = deleted_filter(object, &table)?;
         if !soft_clause.is_empty() {
             clauses.push(soft_clause);
@@ -638,7 +661,16 @@ impl Turso {
                 .ok_or_else(|| invalid(format!("limit must be 1..={MAX_LIMIT}")))?,
         };
         let offset = match object.get("offset") {
-            None | Some(Value::Null) => 0,
+            None | Some(Value::Null) => match object.get("page") {
+                None | Some(Value::Null) => 0,
+                Some(value) => {
+                    let page = value
+                        .as_u64()
+                        .filter(|page| *page >= 1)
+                        .ok_or_else(|| invalid("page must be a positive integer"))?;
+                    (page - 1).saturating_mul(limit)
+                }
+            },
             Some(value) => value
                 .as_u64()
                 .ok_or_else(|| invalid("offset must be a non-negative integer"))?,
@@ -2252,6 +2284,7 @@ mod tests {
                 {"column": "id", "op": "in", "value": ["a", "b"]}
             ])),
             &table,
+            false,
         )
         .expect("where");
         assert_eq!(
@@ -2263,7 +2296,8 @@ mod tests {
         );
         assert!(parse_where(
             Some(&json!([{"column": "note; DROP", "op": "eq", "value": 1}])),
-            &table
+            &table,
+            false
         )
         .is_err());
     }

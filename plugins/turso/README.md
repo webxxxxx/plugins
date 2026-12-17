@@ -208,7 +208,8 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 ```
 
 - `where` 是 AND 连接的条件数组，支持 `eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`in`、
-  `like`、`isNull`；每张表最多 50 个条件，`in` 最多 100 个值。
+  `like`（SQL LIKE 模式）、`contains`（子串包含，自动加 `%`）、`isNull`；每张表最多 50 个条件，`in` 最多 100 个值。
+- `page` 可替代 `offset`（1-based，按 `(page-1)*limit` 计算偏移）；`skipEmptyWhere: true` 会跳过空值/缺失值的条件（`isNull` 除外），方便筛选表单留空时直接查询。
 - 排序会自动追加主键作为 tie-breaker；没有 `orderBy` 时按主键升序。
 - `limit` 默认 50、最大 200；返回 `hasMore`（用 `limit + 1` 判断），`count: "exact"`
   时才计算 `total`。
