@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "turso",
-  "generated_at": "2026-12-13T12:42:02Z",
+  "generated_at": "2026-12-17T07:00:00Z",
   "releases": [
+    {
+      "version": "0.5.0",
+      "released": "2026-12-17T06:59:00Z",
+      "notes": "- feat(turso): 业务能力 select/save/update/delete/transaction/generate_id\n- feat(turso): delete 支持 keys 批量原子删除\n- feat(turso): migrate/migrate_status 与按库 schema 缓存（含审计字段与 deleted_at 软删）"
+    },
     {
       "version": "0.4.1",
       "released": "2026-12-13T12:41:37Z",

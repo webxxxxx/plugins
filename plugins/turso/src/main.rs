@@ -8,7 +8,10 @@
 // other), and tool mode (`modes: ["service", "tool"]`) runs the same
 // capability body once and exits.
 
+mod business;
 mod config;
+mod schema;
+mod uuid7;
 
 use config::Config;
 use serde_json::{json, Value};
@@ -42,16 +45,35 @@ const INSERT_ROW: &str = "insert_row";
 const DELETE_ROW: &str = "delete_row";
 /// A SELECT that the viewer can draw as a grid instead of pretty text.
 const QUERY: &str = "query";
+/// Structured business capabilities (see docs / issue spec).
+const SELECT: &str = "select";
+const SAVE: &str = "save";
+const UPDATE: &str = "update";
+const DELETE: &str = "delete";
+const TRANSACTION: &str = "transaction";
+const GENERATE_ID: &str = "generate_id";
+const MIGRATE: &str = "migrate";
+const MIGRATE_STATUS: &str = "migrate_status";
+
+pub(crate) struct RunOutput {
+    pub(crate) success: bool,
+    pub(crate) code: i32,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
 
 struct Turso {
-    config: Config,
-    data_dir: PathBuf,
-    engine: PathBuf,
+    pub(crate) config: Config,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) engine: PathBuf,
     /// One lock per database file. Turso takes an exclusive file lock for the
     /// life of a `tursodb` process, so two calls against the same file would
     /// fail with "File is locked by another process"; calls against different
     /// files must still overlap. Serialising per path gives both.
-    locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    pub(crate) locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    /// Schema snapshots keyed by database path (shared across workers in
+    /// service mode; one-shot processes fall back to the file cache).
+    pub(crate) schema_cache: Mutex<HashMap<PathBuf, schema::DbSchema>>,
 }
 
 impl Turso {
@@ -84,13 +106,14 @@ impl Turso {
             data_dir,
             engine,
             locks: Mutex::new(HashMap::new()),
+            schema_cache: Mutex::new(HashMap::new()),
         })
     }
 
     /// Resolve the database file. A relative path (the default `main.db`) lands
     /// under `<plugin>/data`, not next to the executable, so reinstalling or
     /// upgrading a version never strands user data in an old version directory.
-    fn database(&self, override_path: Option<&str>) -> PathBuf {
+    pub(crate) fn database(&self, override_path: Option<&str>) -> PathBuf {
         let raw = override_path.map(str::trim).filter(|text| !text.is_empty());
         let path = match raw {
             Some(text) => PathBuf::from(text),
@@ -121,6 +144,9 @@ impl Turso {
     }
 
     fn dispatch(&self, name: &str, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
+        if let Some(outcome) = business::dispatch(self, name, arguments, cancel) {
+            return outcome;
+        }
         match name {
             SQL => self.call_sql(arguments, cancel),
             TABLES => self.call_tables(arguments, cancel),
@@ -137,7 +163,7 @@ impl Turso {
     }
 
     /// The column names of one table or view, in `SELECT *` order.
-    fn table_columns(
+    pub(crate) fn table_columns(
         &self,
         db: &Path,
         table: &str,
@@ -158,15 +184,15 @@ impl Turso {
     }
 
     /// Run one SQL statement (or a `;`-separated batch) through `tursodb` and
-    /// return its output. The child is killed when it outlives `timeout`, so a
-    /// runaway query cannot pin a worker slot forever.
-    fn run(
+    /// return its raw process result. The child is killed when it outlives
+    /// `timeout`, so a runaway query cannot pin a worker slot forever.
+    pub(crate) fn execute(
         &self,
         db: &Path,
         sql: &str,
         format: Option<&str>,
         cancel: Option<&CallCancel>,
-    ) -> Result<String, String> {
+    ) -> Result<RunOutput, String> {
         let sql = sql.trim();
         if sql.is_empty() {
             return Err("SQL must not be empty".to_string());
@@ -223,18 +249,31 @@ impl Turso {
             wait_with_timeout(&mut child, Duration::from_secs(self.config.timeout), cancel)?;
         let output = out_reader.join().unwrap_or_default();
         let errors = err_reader.join().unwrap_or_default();
-        if !status.success() {
-            let detail = if errors.trim().is_empty() {
-                output.trim()
+        Ok(RunOutput {
+            success: status.success(),
+            code: status.code().unwrap_or(-1),
+            stdout: output.trim_end().to_string(),
+            stderr: errors.trim().to_string(),
+        })
+    }
+
+    pub(crate) fn run(
+        &self,
+        db: &Path,
+        sql: &str,
+        format: Option<&str>,
+        cancel: Option<&CallCancel>,
+    ) -> Result<String, String> {
+        let output = self.execute(db, sql, format, cancel)?;
+        if !output.success {
+            let detail = if output.stderr.trim().is_empty() {
+                output.stdout.trim()
             } else {
-                errors.trim()
+                output.stderr.trim()
             };
-            return Err(format!(
-                "tursodb exited with {}: {detail}",
-                status.code().unwrap_or(-1)
-            ));
+            return Err(format!("tursodb exited with {}: {detail}", output.code));
         }
-        Ok(output.trim_end().to_string())
+        Ok(output.stdout.trim_end().to_string())
     }
 
     fn call_sql(&self, arguments: &Value, cancel: Option<&CallCancel>) -> ToolOutcome {
@@ -251,7 +290,11 @@ impl Turso {
             }
         };
         let db = self.database(arguments.get("database").and_then(Value::as_str));
-        match self.run(&db, sql, format, cancel) {
+        let result = self.run(&db, sql, format, cancel);
+        if result.is_ok() && sql_may_change_schema(sql) {
+            self.invalidate_schema(&db);
+        }
+        match result {
             Ok(text) => ToolOutcome::text(text),
             Err(error) => ToolOutcome::error(error),
         }
@@ -261,7 +304,7 @@ impl Turso {
         let db = self.database(arguments.get("database").and_then(Value::as_str));
         let sql = "SELECT name FROM sqlite_master \
                    WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
-                   ORDER BY name;";
+                     AND name NOT LIKE '__wx_%' ORDER BY name;";
         match self.run(&db, sql, Some("list"), cancel) {
             Ok(text) if text.trim().is_empty() => ToolOutcome::text("(no tables yet)"),
             Ok(text) => ToolOutcome::text(text),
@@ -800,7 +843,24 @@ impl Turso {
 
 impl ParallelPlugin for Turso {
     const CAPABILITIES: &'static [&'static str] = &[
-        SQL, TABLES, DESCRIBE, INFO, ROWS, DATABASES, UPDATE_ROW, INSERT_ROW, DELETE_ROW, QUERY,
+        SQL,
+        TABLES,
+        DESCRIBE,
+        INFO,
+        ROWS,
+        DATABASES,
+        UPDATE_ROW,
+        INSERT_ROW,
+        DELETE_ROW,
+        QUERY,
+        SELECT,
+        SAVE,
+        UPDATE,
+        DELETE,
+        TRANSACTION,
+        GENERATE_ID,
+        MIGRATE,
+        MIGRATE_STATUS,
     ];
 
     fn call(&self, name: &str, arguments: &Value) -> ToolOutcome {
@@ -942,7 +1002,7 @@ fn key_alias(columns: &[String]) -> String {
 /// SQL literal for one JSON scalar. Values never reach SQL as raw text: a
 /// string becomes a quoted literal with `'` doubled, so quotes, `;` and
 /// comments inside a value cannot end the statement.
-fn sql_literal(value: &Value) -> Result<String, String> {
+pub(crate) fn sql_literal(value: &Value) -> Result<String, String> {
     match value {
         Value::Null => Ok("NULL".to_string()),
         Value::Bool(flag) => Ok(if *flag { "1" } else { "0" }.to_string()),
@@ -965,7 +1025,7 @@ fn sql_literal(value: &Value) -> Result<String, String> {
 /// `"` inside a name is doubled; everything else is literal. Table names go
 /// through [`is_identifier`] first, but column names are whatever the schema
 /// says and can still carry a quote.
-fn quote_identifier(name: &str) -> String {
+pub(crate) fn quote_identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -1339,13 +1399,24 @@ fn pretty_columns(text: &str) -> Vec<String> {
     Vec::new()
 }
 
-fn is_identifier(text: &str) -> bool {
+pub(crate) fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
         _ => return false,
     }
     chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// A conservative check used only to drop the schema cache after the admin
+/// `sql` capability: SELECT/DML cannot change columns, DDL can.
+fn sql_may_change_schema(sql: &str) -> bool {
+    let upper = sql.to_ascii_uppercase();
+    [
+        "CREATE ", "ALTER ", "DROP ", "ATTACH ", "DETACH ", "PRAGMA ", "REINDEX", "VACUUM",
+    ]
+    .iter()
+    .any(|keyword| upper.contains(keyword))
 }
 
 fn check_config() -> ExitCode {
@@ -1453,6 +1524,7 @@ mod tests {
             data_dir: PathBuf::from("/plugin/data"),
             engine: PathBuf::from("/plugin/bin/tursodb"),
             locks: Mutex::new(HashMap::new()),
+            schema_cache: Mutex::new(HashMap::new()),
         };
         let first = turso.database_lock(Path::new("/plugin/data/a.db"));
         let again = turso.database_lock(Path::new("/plugin/data/a.db"));
@@ -1603,6 +1675,7 @@ mod tests {
             data_dir: PathBuf::from("/plugin/data"),
             engine: PathBuf::from("/plugin/bin/tursodb"),
             locks: Mutex::new(HashMap::new()),
+            schema_cache: Mutex::new(HashMap::new()),
         };
         assert_eq!(turso.database(None), PathBuf::from("/plugin/data/main.db"));
         assert_eq!(

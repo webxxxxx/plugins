@@ -5,6 +5,11 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 `describe` / `info` 看结构和库状态，还带一个网页版的数据库查看器（左侧表和
 视图、右侧分页表格、底部 SQL 控制台）。
 
+0.5.0 起还提供面向业务表的 `select` / `save` / `update` / `delete` /
+`transaction` / `generate_id` 能力，以及管理员/部署用的 `migrate` /
+`migrate_status`：表/列白名单校验、分页查询、upsert、软删、审计时间戳、
+批量原子事务和有序 UUIDv7。
+
 - 引擎是 Turso 官方的 `tursodb` CLI，随包分发在 `payload/bin/`，宿主不需要预装
   SQLite、Python 或任何运行时。
 - 数据库文件默认落在插件的 `data/` 目录（`main.db`），**升级/重装版本不会丢**；
@@ -34,6 +39,7 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 | `db` | `main.db` | 数据库文件。相对路径从 `<plugin>/data` 解析，绝对路径原样使用 |
 | `format` | `list` | `tursodb` 的结果排版：`list`（`a|b`）、`pretty`（框线表格）、`line`（每列一行） |
 | `timeout` | `30` | 单条 SQL 的墙钟上限（1..300 秒），超时进程被终止 |
+| `schema_cache_ttl` | `60` | 业务能力的 schema 元数据缓存秒数（0..3600；0 表示每次刷新） |
 
 改配置后重启插件生效；保存前宿主会用 `--check-config` 校验：配置能解析、
 `tursodb` 在包里找得到。
@@ -167,6 +173,170 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
   `editable: false`，只读；
 - `limit` 1..1000（默认 200）。
 
+## 业务能力
+
+`sql` / `query` / `rows` / `insert_row` / `update_row` / `delete_row` 继续作为查看器和管理用途保留。
+下面的能力面向低代码页面，不接受原始 SQL：表名、列名、操作符、排序方向都先校验；
+值按 JSON 标量编码（字符串里的 `'` 加倍），写操作在单个事务里用 `RETURNING` 取回结果。
+所有能力都接受可选的 `database`（语义同上）。
+
+### 审计字段与软删约定
+
+- 表里有 `created_at` 列时，新增会写入当前 UTC 时间；有 `updated_at` 时，新增、更新、
+  软删都会刷新它。格式固定为 `YYYY-MM-DDTHH:MM:SS.SSSZ` 的 TEXT；客户端传入的
+  `created_at` / `updated_at` / `deleted_at` 会被忽略。`created_by` / `updated_by`
+  暂不自动维护。
+- 表里有 `deleted_at` 列就启用软删：`delete` 默认写 `deleted_at` 而不是物理删除；
+  `select` 默认只看未删行；`update` 只更新未删行；`save` 碰到已软删的主键不会复活它。
+  活跃行唯一性请用部分唯一索引：`CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL`。
+- 外键和 `ON DELETE CASCADE` 不会因软删自动触发；需要级联时由调用方在同一
+  `transaction` 里显式处理。
+
+### `select`
+
+```json
+{
+  "table": "orders",
+  "columns": ["id", "status", "total"],
+  "where": [{ "column": "status", "op": "eq", "value": "paid" }],
+  "orderBy": [{ "column": "created_at", "direction": "desc" }],
+  "limit": 50,
+  "offset": 0,
+  "count": "none",
+  "deleted": "exclude"
+}
+```
+
+- `where` 是 AND 连接的条件数组，支持 `eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`in`、
+  `like`、`isNull`；每张表最多 50 个条件，`in` 最多 100 个值。
+- 排序会自动追加主键作为 tie-breaker；没有 `orderBy` 时按主键升序。
+- `limit` 默认 50、最大 200；返回 `hasMore`（用 `limit + 1` 判断），`count: "exact"`
+  时才计算 `total`。
+- 返回行是对象数组：`{ table, columns, rows, page: { limit, offset, hasMore, total, deleted }, orderBy }`；
+  BLOB 列显示成 `[blob N bytes]`。
+- 软删表可用 `deleted: "include" | "only"` 显式包含或只看已删行；非软删表的 `page.deleted` 为 `null`。
+
+### `save`（upsert）
+
+```json
+{
+  "table": "orders",
+  "values": { "id": "019...", "status": "new", "total": 10 },
+  "conflictTarget": ["id"],
+  "returning": ["id", "status", "created_at", "updated_at"]
+}
+```
+
+- `values` 可以是对象或对象数组（最多 100 行，批量时各行列集合一致）；按
+  `conflictTarget` 做 `INSERT ... ON CONFLICT DO UPDATE`，默认冲突目标是主键；指定的
+  冲突列必须是主键或唯一索引。
+- 冲突目标列必须出现在 `values` 里；不提供 `REPLACE`。
+- 返回 `{ table, rows, affected }`；写入后的行由 `RETURNING` 取回。
+- 软删表按主键命中已删行时不会更新或复活，返回 `DELETED: ...`。
+
+### `update`
+
+```json
+{
+  "table": "orders",
+  "key": { "id": "019..." },
+  "changes": { "status": "paid" },
+  "returning": ["id", "status", "updated_at"]
+}
+```
+
+- `key` 必须恰好包含主键列；只更新一行，禁止任意条件批量更新。
+- `changes` 至少一个可写列；影响 0 行返回 `NOT_FOUND: ...`。
+- 返回 `{ table, rows, affected }`。
+
+### `delete`
+
+```json
+{ "table": "orders", "key": { "id": "019..." }, "mode": "soft", "ifExists": false }
+```
+
+或批量（同一事务原子提交，最多 100 个主键）：
+
+```json
+{ "table": "orders", "keys": [{ "id": "019..." }, { "id": "019..." }], "ifExists": false }
+```
+
+- `key` 与 `keys` 二选一；`keys` 中任意一个主键不存在（且 `ifExists` 不是 true）都会整体回滚并报 `NOT_FOUND`。
+- 有 `deleted_at` 的表默认 `soft`，`mode: "hard"` 才物理删除；没有 `deleted_at` 的表传
+  `mode: "soft"` 报 `SOFT_DELETE_NOT_ENABLED`。
+- 软删写 `deleted_at` 与 `updated_at`，只更新未删行；返回 `{ table, mode, affected, rows }`，
+  单条删除另有 `deletedAt`，批量软删的 `deletedAt` 是与 `rows` 对应的数组。
+- `ifExists: true` 时目标不存在也返回成功（`affected: 0`）。
+
+### `transaction`
+
+```json
+{
+  "idempotencyKey": "019...",
+  "operations": [
+    { "action": "save", "table": "orders", "values": { "id": "019...", "status": "new" } },
+    { "action": "save", "table": "order_items", "values": [
+      { "id": "019...", "order_id": "019...", "sku": "A", "qty": 1 }
+    ]},
+    { "action": "delete", "table": "order_items", "keys": [{ "id": "019..." }] }
+  ]
+}
+```
+
+- 允许 `save` / `update` / `delete`（含 `keys` 批量），操作按顺序执行，最多 100 步；
+  不允许 `select`、原始 SQL、DDL、`PRAGMA`、嵌套事务。
+- 一个数据库锁、一个 `tursodb` 进程：`CREATE TEMP` 守卫表 + `PRAGMA foreign_keys=ON` +
+  `BEGIN IMMEDIATE` + 操作 + `COMMIT`。任一步失败或影响 0 行（`ifExists` 除外）都会中止并回滚，
+  只有 `COMMIT` 成功且进程退出码为 0 才返回结果。
+- 成功返回 `{ committed: true, results: [{ index, action, table, affected, rows }] }`；
+  失败返回错误，错误文本是 JSON：`{ committed: false, failedIndex, error: { code, message, retryable } }`。
+- 可选 `idempotencyKey`（最多 200 字符）：插件在事务内把请求和占位响应写入
+  `__wx_idempotency`，成功后更新完整响应；同键同参数重放首次结果，同键不同参数报
+  `IDEMPOTENCY_MISMATCH`；记录 1 天过期。提交结果未知时请复用同一个键和同一批操作重试。
+
+### `generate_id`
+
+```json
+{ "count": 3, "kind": "uuid7" }
+→ { "kind": "uuid7", "ids": ["018...", "018...", "018..."] }
+```
+
+- 生成标准小写 UUIDv7 文本（36 字符），按 RFC 9562 §6.2 使用毫秒时间戳 + 12 位计数器；
+  同一批内严格递增，时钟回拨不会倒退，计数器溢出会推进毫秒时间戳。
+- 不保证连续、不保证跨调用/跨进程同毫秒顺序；唯一性最后由主键/唯一约束兜底。
+- `count` 1..1000（默认 1），`kind` 目前只有 `uuid7`；不落库、无副作用。
+- 主子表：新建时一次 `generate_id({ count: 1 + 子行数 })` 取齐父/子 ID，填好外键后一次
+  `transaction` 提交；重试复用同一批 ID 和同一个幂等键。
+
+### `migrate` / `migrate_status`（管理员/部署）
+
+```json
+{
+  "migrations": [
+    { "version": 1, "name": "init", "sql": "CREATE TABLE ...; CREATE UNIQUE INDEX ...;" },
+    { "version": 2, "name": "add_note", "sql": "ALTER TABLE ... ADD COLUMN note TEXT;" }
+  ]
+}
+```
+
+- 迁移按 `version` 升序应用；版本必须为正整数且不可重复。插件计算 SQL 的 SHA-256 存入
+  `__wx_migrations`（`kind='app'`），每条迁移独立事务；已应用版本重复提交会跳过，但若
+  SQL 内容变了会报 `MIGRATION_CHECKSUM_MISMATCH`，历史里存在的版本在本次列表缺失会报
+  `MIGRATION_HISTORY_MISMATCH`。
+- 返回 `{ applied, skipped, currentVersion }`。`migrate_status` 输入可选 `migrations`，
+  返回 `{ applied, pending, currentVersion, upToDate }`。
+- 业务表不归插件创建；`select/save/update/delete/transaction` 遇到不存在的表只报
+  `TABLE_NOT_FOUND`，不会自动建表。`migrate` 不进入页面动作目录，由编辑器/部署流程调用。
+- 迁移成功后清空对应数据库的 schema 缓存。系统表（`__wx_%`）不出现在 `tables` 和业务能力里。
+
+### schema 缓存
+
+- 业务能力按数据库缓存表、列、主键、唯一索引、`created_at`/`updated_at`/`deleted_at`
+  是否存在，避免每次调用都额外起 `tursodb` 查 schema。
+- 服务模式用进程内缓存；一次性 hook 模式（服务停止时）用 `<plugin>/data/cache/schema-<hash>.json`，
+  仍可跨调用命中。`migrate`、`sql` 的 DDL、schema 错误会清缓存；`schema_cache_ttl` 定时过期兜底。
+- 缓存文件可删除，删除后下次调用会重新加载。
+
 ## 网页查看器
 
 插件声明了 `ui: web`，控制台里打开这个插件的界面就是查看器：
@@ -203,7 +373,7 @@ SQLite 兼容的嵌入式数据库）包成 svcd 插件：用 `sql` 执行语句
 ```bash
 cd plugins/turso
 plugin-tools build --platform x86_64-unknown-linux-gnu --key ~/.svcd-dev/dev.pem
-plugin-tools check dist/turso-0.4.0-x86_64-unknown-linux-gnu.spk
+plugin-tools check dist/turso-0.5.0-x86_64-unknown-linux-gnu.spk
 ```
 
 `build.sh` 从 Turso `v0.8.4` release 下载当前平台的归档到 `out/turso-cache/`，
@@ -220,7 +390,7 @@ plugin-tools check dist/turso-0.4.0-x86_64-unknown-linux-gnu.spk
 ## 安装和打开
 
 ```bash
-plugin install dist/turso-0.4.0-x86_64-unknown-linux-gnu.spk
+plugin install dist/turso-0.5.0-x86_64-unknown-linux-gnu.spk
 plugin start turso
 svc logs turso --lines 100
 ```
@@ -248,7 +418,13 @@ svc logs turso --lines 100
 - **大结果**：单帧 1 MiB。`SELECT` 返回很大的结果集时用 `LIMIT` 分页，或把结果
   写成文件再用其它插件读取；插件目前不产出 `$blob`。
 - **没有权限模型**：数据库文件的权限就是这次调用的权限，插件不区分读写用户；
-  需要只读时把文件权限设成只读，或用 `turso` 之外的只读副本。
+  需要只读时把文件权限设成只读，或用 `turso` 之外的只读副本。`sql` / `migrate`
+  等管理能力不应暴露给普通页面，多租户/字段级授权仍需业务能力插件完成。
+- **软删限制**：按 `deleted_at` 列是否存在自动启用，没有额外的 schema 声明；
+  外键不随软删级联，`restore` 与保留期 purge 不在本版；大幅保留软删数据前请按
+  部分唯一索引和清理策略设计。
+- **schema 缓存**：外部进程直接改表时，一次性 hook 模式最长会滞后 `schema_cache_ttl`；
+  通过插件迁移或 `sql` DDL 修改会立即失效。
 - **不联网**：插件不开端口、不调 Turso 云；`tursodb` 只操作本地文件。
 - 引擎升级要改 `build.sh` 里的 `TURSO_VERSION` 与各平台 SHA-256，并重跑一次
   五个平台的构建验证。

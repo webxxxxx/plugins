@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "turso",
   "name": "Turso",
-  "version": "0.4.1",
-  "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息，自带网页查看器（切换数据库、查询结果直接进表格、就地改/增/删行）；Turso CLI 随包分发，数据保存在插件 data 目录",
+  "version": "0.5.0",
+  "desc": "SQLite 兼容的嵌入式数据库：执行 SQL、查看表结构与库信息、网页查看器，以及面向业务表的 select/save/update/delete/transaction/generate_id/migrate 能力；Turso CLI 随包分发，数据保存在插件 data 目录",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -351,6 +351,579 @@
         "path": "payload/bin/turso",
         "args": [
           "delete_row"
+        ],
+        "timeout": 60
+      }
+    },
+    {
+      "name": "select",
+      "desc": "业务查询：按表名/列白名单做 where 过滤、orderBy 排序、limit/offset 分页与可选 exact count；含 deleted_at 的表默认过滤已删行",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表名（字母、数字、下划线，不能以数字开头）"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "列名列表"
+          },
+          "where": {
+            "type": "array",
+            "description": "AND 连接的条件数组；操作符 eq/neq/gt/gte/lt/lte/in/like/isNull",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "eq",
+                    "neq",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte",
+                    "in",
+                    "like",
+                    "isNull"
+                  ]
+                },
+                "value": {
+                  "description": "比较值；in 需要数组"
+                }
+              },
+              "required": [
+                "column",
+                "op"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "orderBy": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ]
+                }
+              },
+              "required": [
+                "column"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "每页行数，默认 50，最大 200"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "跳过的行数"
+          },
+          "count": {
+            "type": "string",
+            "enum": [
+              "none",
+              "exact"
+            ],
+            "default": "none",
+            "description": "exact 才计算总数"
+          },
+          "deleted": {
+            "type": "string",
+            "enum": [
+              "exclude",
+              "include",
+              "only"
+            ],
+            "default": "exclude",
+            "description": "仅对含 deleted_at 的表生效：默认排除已删行"
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "select"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "save",
+      "desc": "业务 upsert：按主键或显式唯一键插入或更新；自动维护 created_at/updated_at；含 deleted_at 的表不复活已软删行",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表名"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          },
+          "values": {
+            "type": [
+              "object",
+              "array"
+            ],
+            "description": "列名 → JSON 标量；数组表示批量，每行一个对象且列集合一致"
+          },
+          "conflictTarget": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "冲突键列；省略用主键，必须是主键或唯一索引"
+          },
+          "returning": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "RETURNING 返回的列；省略返回全部列"
+          }
+        },
+        "required": [
+          "table",
+          "values"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "save"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "update",
+      "desc": "按主键更新一行并返回更新后的行；含 deleted_at 的表只更新未删除的行；自动维护 updated_at",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表名"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          },
+          "key": {
+            "type": "object",
+            "description": "主键列到值的对象，例如 {\"id\":\"019...\"}",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "changes": {
+            "type": "object",
+            "description": "列名 → JSON 标量；保留列 created_at/updated_at/deleted_at 会被忽略",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "returning": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "RETURNING 返回的列；省略返回全部列"
+          }
+        },
+        "required": [
+          "table",
+          "key",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "update"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "delete",
+      "desc": "按主键删除一行或多行（key 单个 / keys 批量，同一事务原子提交）；含 deleted_at 的表默认软删，显式 mode=hard 才物理删除",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "description": "表名"
+          },
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          },
+          "key": {
+            "type": "object",
+            "description": "主键列到值的对象，例如 {\"id\":\"019...\"}",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "soft",
+              "hard"
+            ],
+            "description": "省略时：有 deleted_at 默认 soft，否则 hard"
+          },
+          "ifExists": {
+            "type": "boolean",
+            "default": false,
+            "description": "为 true 时目标行不存在也返回成功（affected=0）"
+          },
+          "returning": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "RETURNING 返回的列；省略返回全部列"
+          },
+          "keys": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "description": "主键列到值的对象，例如 {\"id\":\"019...\"}",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "description": "批量删除的主键对象数组；与 key 二选一"
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "delete"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "transaction",
+      "desc": "一次调用原子执行多个 save/update/delete 操作；任一步失败整体回滚；支持可选 idempotencyKey",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "可选幂等键；同键同参数重放首次结果"
+          },
+          "operations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "save",
+                    "update",
+                    "delete"
+                  ]
+                },
+                "table": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "values": {
+                  "type": [
+                    "object",
+                    "array"
+                  ],
+                  "description": "列名 → JSON 标量；数组表示批量，每行一个对象且列集合一致"
+                },
+                "key": {
+                  "type": "object",
+                  "description": "主键列到值的对象，例如 {\"id\":\"019...\"}",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "changes": {
+                  "type": "object",
+                  "description": "列名 → JSON 标量；保留列 created_at/updated_at/deleted_at 会被忽略",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "soft",
+                    "hard"
+                  ]
+                },
+                "ifExists": {
+                  "type": "boolean"
+                },
+                "conflictTarget": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "returning": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "RETURNING 返回的列；省略返回全部列"
+                },
+                "keys": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "description": "主键列到值的对象，例如 {\"id\":\"019...\"}",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "description": "批量 delete 的主键对象数组；与 key 二选一"
+                }
+              },
+              "required": [
+                "action",
+                "table"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "transaction"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "generate_id",
+      "desc": "批量生成时间可排序、批内单调的 UUIDv7 文本 ID（标准小写 36 字符）；不保证连续或跨进程同毫秒顺序",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 1,
+            "description": "生成数量"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "uuid7"
+            ],
+            "default": "uuid7",
+            "description": "ID 类型，目前只有 uuid7"
+          }
+        },
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "generate_id"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "name": "migrate",
+      "desc": "管理员/部署能力：按版本升序应用不可变迁移，记录 checksum 并幂等跳过已应用版本；不面向普通页面",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          },
+          "migrations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sql": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "version",
+                "name",
+                "sql"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "migrations"
+        ],
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "migrate"
+        ],
+        "timeout": 120
+      }
+    },
+    {
+      "name": "migrate_status",
+      "desc": "管理员/部署能力：读取已应用迁移，可对比提供的迁移列表返回待执行版本与是否最新",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "临时指定数据库文件；省略用配置里的 db"
+          },
+          "migrations": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sql": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "version",
+                "name",
+                "sql"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "hook": {
+        "path": "payload/bin/turso",
+        "args": [
+          "migrate_status"
         ],
         "timeout": 60
       }

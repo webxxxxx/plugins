@@ -19,6 +19,8 @@ pub struct Config {
     /// Hard limit for one `tursodb` process. A runaway query is killed instead
     /// of pinning a worker slot forever.
     pub timeout: u64,
+    /// Schema cache lifetime in seconds. 0 disables caching.
+    pub schema_cache_ttl: u64,
 }
 
 impl Default for Config {
@@ -27,6 +29,7 @@ impl Default for Config {
             db: PathBuf::from("main.db"),
             format: "list".to_string(),
             timeout: 30,
+            schema_cache_ttl: 60,
         }
     }
 }
@@ -93,15 +96,28 @@ impl Config {
             }
             config.timeout = seconds;
         }
+        if let Some(value) = object.get("schema_cache_ttl") {
+            let seconds = value.as_u64().ok_or_else(|| {
+                format!("{}: schema_cache_ttl must be an integer", path.display())
+            })?;
+            if seconds > 3600 {
+                return Err(format!(
+                    "{}: schema_cache_ttl must be 0..=3600",
+                    path.display()
+                ));
+            }
+            config.schema_cache_ttl = seconds;
+        }
         Ok(config)
     }
 
     pub fn summary(&self) -> String {
         format!(
-            "db={}; format={}; timeout={}s",
+            "db={}; format={}; timeout={}s; schema_cache_ttl={}s",
             self.db.display(),
             self.format,
-            self.timeout
+            self.timeout,
+            self.schema_cache_ttl
         )
     }
 }
@@ -116,18 +132,27 @@ mod tests {
         assert_eq!(config.db, PathBuf::from("main.db"));
         assert_eq!(config.format, "list");
         assert_eq!(config.timeout, 30);
+        assert_eq!(config.schema_cache_ttl, 60);
     }
 
     #[test]
     fn parses_the_documented_keys() {
         let config = Config::parse(
-            r#"{ "db": "notes.db", "format": "pretty", "timeout": 5 }"#,
+            r#"{ "db": "notes.db", "format": "pretty", "timeout": 5, "schema_cache_ttl": 10 }"#,
             Path::new("config.json"),
         )
         .expect("config parses");
         assert_eq!(config.db, PathBuf::from("notes.db"));
         assert_eq!(config.format, "pretty");
         assert_eq!(config.timeout, 5);
+        assert_eq!(config.schema_cache_ttl, 10);
+    }
+
+    #[test]
+    fn rejects_a_schema_cache_ttl_over_an_hour() {
+        let error = Config::parse(r#"{"schema_cache_ttl":3601}"#, Path::new("config.json"))
+            .expect_err("oversized ttl is invalid");
+        assert!(error.contains("schema_cache_ttl"), "{error}");
     }
 
     #[test]

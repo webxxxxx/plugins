@@ -31,6 +31,15 @@
       "max": 300,
       "default": 30,
       "description": "超过这个时间还没返回的 tursodb 进程会被终止。"
+    },
+    {
+      "key": "schema_cache_ttl",
+      "label": "schema 缓存有效期（秒）",
+      "type": "integer",
+      "min": 0,
+      "max": 3600,
+      "default": 60,
+      "description": "业务能力缓存表结构元数据的时间；0 表示每次刷新。迁移或 DDL 会立即清空对应数据库的缓存。"
     }
   ]
 }
