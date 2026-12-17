@@ -1,11 +1,13 @@
 <script lang="ts">
   import { accessibilityAttributes } from "../a2ui/accessibility";
   import { loadPluginUiUrl } from "../runtime/plugin-ui";
+  import { hrefWithQuery } from "./href";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
   let {
     plugin = "",
+    query,
     title = "",
     style,
     width,
@@ -26,6 +28,8 @@
   }: {
     /** 插件 id（拖入插件页签项时自动填入）。 */
     readonly plugin?: string;
+    /** 加载参数（对象或查询串，可绑定数据）：自动转成 query string 合并进插件页面 URL。 */
+    readonly query?: unknown;
     /** iframe 的可访问名称；缺省用“插件 <id>”。 */
     readonly title?: string;
     readonly style?: unknown;
@@ -70,6 +74,9 @@
     ),
   );
   const frameTitle = $derived(title || (plugin.trim() === "" ? "插件页面" : `插件 ${plugin}`));
+  const frameSrc = $derived(
+    url === null ? null : (hrefWithQuery(url, query) ?? url),
+  );
   const a11yAttributes = $derived(accessibilityAttributes(a11y));
 </script>
 
@@ -85,7 +92,7 @@
   {:else if url !== null}
     <iframe
       class="wx-plugin-view-frame"
-      src={url}
+      src={frameSrc ?? url}
       title={frameTitle}
       referrerpolicy="strict-origin-when-cross-origin"
     ></iframe>

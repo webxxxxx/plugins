@@ -1,11 +1,12 @@
 <script lang="ts">
   import { accessibilityAttributes } from "../a2ui/accessibility";
-  import { safeFrameSrc } from "./href";
+  import { hrefWithQuery, safeFrameSrc } from "./href";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
   let {
     src = "about:blank",
+    query,
     title = "嵌入内容",
     height = 360,
     allow,
@@ -27,6 +28,8 @@
   }: {
     /** 要加载的页面 URL（http/https 或同源路径）。 */
     src?: string;
+    /** 加载参数（对象或查询串，可绑定数据）：自动转成 query string 合并进 src。 */
+    query?: unknown;
     /** iframe 的可访问名称。 */
     title?: string;
     /** 高度（DIP）。 */
@@ -39,7 +42,7 @@
 
   const inlineStyle = $derived(styleDeclarationsOf(style));
   // `javascript:` / `data:` 等危险 scheme 不能进 iframe；降级到空文档。
-  const safeSrc = $derived(safeFrameSrc(src) ?? "about:blank");
+  const safeSrc = $derived(safeFrameSrc(hrefWithQuery(src, query)) ?? "about:blank");
 </script>
 
 <iframe

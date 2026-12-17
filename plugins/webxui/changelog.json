@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:02:07Z",
+  "generated_at": "2026-12-17T03:10:00Z",
   "releases": [
+    {
+      "version": "0.2.22",
+      "released": "2026-12-17T03:10:00Z",
+      "notes": "Embed 与 PluginView 新增可绑定数据的 query 属性（自动拼进 iframe/插件页面 URL）；接收页的 query 里同名参数改为数组，单值仍是字符串。"
+    },
     {
       "version": "0.2.21",
       "released": "2026-12-17T03:02:07Z",
