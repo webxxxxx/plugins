@@ -382,13 +382,13 @@ function showOverview(file) {
       <div class="section-head">
         <h3>数据表</h3>
         <span class="section-actions">
-          <button type="button" class="btn" data-overview-action="new-table">新建数据表</button>
-          <button type="button" class="btn" data-overview-action="copy-public-table">从公共项目复制</button>
+          <button type="button" class="icon-btn overview-icon-btn" data-overview-action="new-table" title="新建数据表" aria-label="新建数据表">${ICONS.plus}</button>
+          <button type="button" class="icon-btn overview-icon-btn" data-overview-action="copy-public-table" title="从公共项目复制" aria-label="从公共项目复制数据表">${ICONS.copy}</button>
         </span>
       </div>
       ${
         tables.length === 0
-          ? '<p class="empty-note">还没有数据表；点「新建数据表」设计字段，或从公共项目复制。</p>'
+          ? '<p class="empty-note">还没有数据表；点右上角 + 新建，或从公共项目复制。</p>'
           : `<ul class="overview-list">${tables
               .map(
                 (table) => `<li class="overview-row" data-overview-table="${escapeHtml(table.tableId)}">
@@ -401,24 +401,33 @@ function showOverview(file) {
                       table.softDelete?.enabled === true ? " · 软删除" : ""
                     }</span>
                   </button>
-                  <button type="button" class="btn danger" data-overview-action="delete-table" data-table-id="${escapeHtml(
+                  <button type="button" class="icon-btn overview-icon-btn danger" data-overview-action="delete-table" data-table-id="${escapeHtml(
                     table.tableId,
-                  )}">删除</button>
+                  )}" title="删除数据表" aria-label="删除数据表 ${escapeHtml(table.name)}">${ICONS.trash}</button>
                 </li>`,
               )
               .join("")}</ul>`
       }
     </section>
-    <section class="overview-section">
-      <h3>页面</h3>
+    <section class="overview-section" data-pages-section>
+      <div class="section-head">
+        <h3>页面</h3>
+        <span class="section-actions">
+          <button type="button" class="icon-btn overview-icon-btn" data-overview-action="new-page" title="新建页面" aria-label="新建页面">${ICONS.plus}</button>
+        </span>
+      </div>
       ${
         pages.length === 0
-          ? '<p class="empty-note">还没有页面；展开左侧项目后点行尾的 + 新建。</p>'
+          ? '<p class="empty-note">还没有页面；点右上角 + 新建。</p>'
           : `<ul class="overview-list">${pages
               .map(
                 (page) => `<li class="overview-row"><button type="button" class="overview-main" data-overview-action="open-page" data-page="${escapeHtml(
                   page.name,
-                )}"><strong>${escapeHtml(page.title ?? page.name)}</strong><code>${escapeHtml(page.name)}</code></button></li>`,
+                )}"><strong>${escapeHtml(page.title ?? page.name)}</strong><code>${escapeHtml(page.name)}</code></button>
+                  <button type="button" class="icon-btn overview-icon-btn danger" data-overview-action="delete-page" data-page="${escapeHtml(
+                    page.name,
+                  )}" title="删除页面" aria-label="删除页面 ${escapeHtml(page.title ?? page.name)}">${ICONS.trash}</button>
+                </li>`,
               )
               .join("")}</ul>`
       }
@@ -2044,6 +2053,8 @@ $("overview").addEventListener("click", (event) => {
     else if (overviewAction === "copy-public-table") openCopyDialog(file);
     else if (overviewAction === "edit-table") void selectTable(file.id, target.dataset.tableId);
     else if (overviewAction === "delete-table") void deleteTable(file.id, target.dataset.tableId);
+    else if (overviewAction === "new-page") void newPage(file.id);
+    else if (overviewAction === "delete-page") void deletePage(file.id, target.dataset.page);
     else if (overviewAction === "open-page") void selectPage(file.id, target.dataset.page);
     else if (overviewAction === "back-to-overview") void selectProject(file.id);
     else if (overviewAction === "preview-save") void previewTableSave();
