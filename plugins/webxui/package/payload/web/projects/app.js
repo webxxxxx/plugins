@@ -1250,8 +1250,9 @@ function renderTableDesigner(file) {
     .join("");
 
   const previewHtml = plan
-    ? `<section class="designer-section designer-preview" data-table-preview>
-        <h3>保存前预览</h3>
+    ? `<div class="designer-preview-backdrop" data-designer-preview-backdrop>
+      <section class="designer-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="designer-preview-title" data-table-preview>
+        <h3 id="designer-preview-title">保存前预览</h3>
         <p>待执行迁移：${
           (plan.plan.newMigrations ?? []).length === 0
             ? "无结构变更（仅更新元数据）"
@@ -1285,7 +1286,8 @@ function renderTableDesigner(file) {
             (plan.blockers ?? []).length > 0 ? "disabled" : ""
           }>${(plan.plan.breaking ?? []).length > 0 ? "确认破坏性变更并保存" : "确认保存"}</button>
         </div>
-      </section>`
+      </section>
+    </div>`
     : "";
 
   panel.innerHTML = `<div class="table-designer" data-table-designer>
@@ -1296,7 +1298,7 @@ function renderTableDesigner(file) {
       </div>
       <span class="section-actions">
         <button type="button" class="btn" data-overview-action="back-to-overview">返回项目</button>
-        <button type="button" class="btn primary" data-overview-action="preview-save">保存并预览迁移</button>
+        <button type="button" class="btn primary" data-overview-action="preview-save">保存</button>
       </span>
     </header>
     <section class="designer-section">
@@ -1320,8 +1322,7 @@ function renderTableDesigner(file) {
       <label class="check-row"><input type="checkbox" data-table-toggle="audit" ${draft.audit ? "checked" : ""} /> 审计字段 created_at / updated_at（默认开启）</label>
       <label class="check-row"><input type="checkbox" data-table-toggle="soft" ${draft.softDelete ? "checked" : ""} /> 软删除 deleted_at（默认关闭；关闭前需恢复/清理已删行）</label>
     </section>
-    ${previewHtml}
-  </div>`;
+  </div>${previewHtml}`;
 }
 
 async function newTable(fileId) {
@@ -2043,6 +2044,14 @@ $("tree").addEventListener("dblclick", (event) => {
 // ---------- 主窗口事件（总览 / 数据表设计器） ----------
 
 $("overview").addEventListener("click", (event) => {
+  if (event.target instanceof HTMLElement && event.target.matches("[data-designer-preview-backdrop]")) {
+    const current = selectedFile();
+    if (current !== null) {
+      state.pendingPlan = null;
+      renderTableDesigner(current);
+    }
+    return;
+  }
   const target = event.target.closest("[data-overview-action], [data-designer-action]");
   if (target === null || state.busy) return;
   const file = selectedFile();
