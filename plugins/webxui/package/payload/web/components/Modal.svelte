@@ -178,7 +178,7 @@
     >
       {#if editorOpen}
         <header class="wx-modal-editor-head">
-          <strong class="wx-modal-editor-title">{title === "" ? "Modal" : title}</strong>
+          <strong class="wx-modal-editor-title">编辑 {title === "" ? "Modal" : `Modal · ${title}`}</strong>
           <button
             type="button"
             class="wx-modal-editor-close"
@@ -366,7 +366,7 @@
   .wx-modal-editor-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 59;
+    z-index: 0;
     padding: 0;
     border: 0;
     background: rgb(15 23 42 / 45%);
@@ -377,7 +377,7 @@
     position: fixed;
     top: 50%;
     left: 50%;
-    z-index: 60;
+    z-index: 1;
     width: min(720px, calc(100vw - 48px));
     max-height: calc(100vh - 96px);
     margin: 0;
