@@ -1226,8 +1226,65 @@ pub fn namespace_snapshot(
     let plugins: BTreeSet<String> = plugin_ids.iter().cloned().collect();
     let flows: BTreeSet<String> = flow_ids.iter().cloned().collect();
     namespace_snapshot_value(snapshot, app, &plugins, &flows);
+    namespace_capability_path(snapshot, app, &plugins);
     namespace_flow_path(snapshot, app, &flows);
+    namespace_capability_model_keys(snapshot, app, &plugins);
     Ok(())
+}
+
+/// 页面里绑定/引用 `/capability/address/<plugin>.<cap>...` 的路径跟随打包后的
+/// 能力地址加 `<app>.` 前缀；否则动作结果写到 `<app>.<plugin>.<cap>`，而组件
+/// 仍读旧路径，发布后查询结果和 generate_id 等回填都会是空的。
+fn namespace_capability_path(value: &mut Value, app: &str, plugins: &BTreeSet<String>) {
+    match value {
+        Value::String(path) => {
+            let Some(rest) = path.strip_prefix("/capability/address/") else {
+                return;
+            };
+            let (address, tail) = match rest.split_once('/') {
+                Some((address, tail)) => (address, Some(tail)),
+                None => (rest, None),
+            };
+            let Some(next) = namespace_capability_address(app, plugins, address) else {
+                return;
+            };
+            *path = match tail {
+                Some(tail) => format!("/capability/address/{next}/{tail}"),
+                None => format!("/capability/address/{next}"),
+            };
+        }
+        Value::Object(map) => {
+            for child in map.values_mut() {
+                namespace_capability_path(child, app, plugins);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                namespace_capability_path(child, app, plugins);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 初始 dataModel 里 `capability.address` 的键也改成应用命名空间，避免首帧
+/// 绑定和后续结果写入出现两套地址。
+fn namespace_capability_model_keys(
+    snapshot: &mut Value,
+    app: &str,
+    plugins: &BTreeSet<String>,
+) {
+    let Some(addresses) = snapshot
+        .pointer_mut("/dataModel/capability/address")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let entries: Vec<(String, Value)> = std::mem::take(addresses).into_iter().collect();
+    for (key, value) in entries {
+        let next = namespace_capability_address(app, plugins, &key).unwrap_or(key);
+        addresses.insert(next, value);
+    }
 }
 
 /// 页面里绑定/引用 `/flow/address/<flowId>...` 的路径跟随打包后的 flow id 加
@@ -2494,6 +2551,55 @@ mod tests {
         );
         namespace_snapshot(&mut snapshot, "myapp", &plugins, &Vec::new()).expect("idempotent");
         assert_eq!(snapshot["components"][0]["capability"], "myapp.turso");
+    }
+
+    #[test]
+    fn namespace_rewrites_capability_result_paths_and_data_model_keys() {
+        let plugins = vec!["turso".to_string()];
+        let mut snapshot = json!({
+            "dataModel": {
+                "capability": { "address": { "turso.select": Value::Null, "file.write": Value::Null } }
+            },
+            "components": [
+                {
+                    "id": "table", "component": "Table",
+                    "rows": { "path": "/capability/address/turso.select/rows" },
+                    "mount": { "functionCall": {
+                        "call": "capability.invoke",
+                        "args": { "address": "turso.select", "input": { "table": "flow" } }
+                    }},
+                },
+                {
+                    "id": "id-view", "component": "TextField",
+                    "value": { "path": "/capability/address/turso.generate_id/ids/0" },
+                },
+                {
+                    "id": "save", "component": "Button",
+                    "action": { "functionCall": {
+                        "call": "runActions",
+                        "args": { "steps": [
+                            { "capability.invoke": {
+                                "address": "turso.save",
+                                "input": { "values": { "id": { "path": "/capability/address/turso.generate_id/ids/0" } } },
+                            }},
+                        ]},
+                    }},
+                },
+            ],
+        });
+        namespace_snapshot(&mut snapshot, "myapp", &plugins, &Vec::new()).expect("namespace");
+        assert_eq!(snapshot["components"][0]["rows"]["path"], "/capability/address/myapp.turso.select/rows");
+        assert_eq!(snapshot["components"][0]["mount"]["functionCall"]["args"]["address"], "myapp.turso.select");
+        assert_eq!(snapshot["components"][1]["value"]["path"], "/capability/address/myapp.turso.generate_id/ids/0");
+        assert_eq!(snapshot["components"][2]["action"]["functionCall"]["args"]["steps"][0]["capability.invoke"]["input"]["values"]["id"]["path"], "/capability/address/myapp.turso.generate_id/ids/0");
+        assert_eq!(snapshot["dataModel"]["capability"]["address"]["myapp.turso.select"], Value::Null);
+        assert!(snapshot["dataModel"]["capability"]["address"].get("turso.select").is_none());
+        assert!(snapshot["dataModel"]["capability"]["address"].get("file.write").is_some());
+        namespace_snapshot(&mut snapshot, "myapp", &plugins, &Vec::new()).expect("idempotent");
+        assert_eq!(snapshot["components"][0]["rows"]["path"], "/capability/address/myapp.turso.select/rows");
+        assert_eq!(snapshot["dataModel"]["capability"]["address"]["myapp.turso.select"], Value::Null);
+        assert!(snapshot["dataModel"]["capability"]["address"].get("myapp.turso.select").is_some());
+        assert!(snapshot["dataModel"]["capability"]["address"].get("myapp.myapp.turso.select").is_none());
     }
 
     #[test]
