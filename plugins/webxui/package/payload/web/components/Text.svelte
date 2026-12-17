@@ -2,6 +2,7 @@
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, lineClampDeclarations, styleDeclarationsOf } from "./style";
   import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { displayTextValue } from "../shared/text-value";
 
   let {
     text = "",
@@ -48,14 +49,10 @@
   } & BoxProps & FlexItemProps = $props();
 
   const clamp = $derived(lineClampDeclarations(maxLines));
-  // 契约上 text 是 string（或 { path } 解析后的值）；对象字面量不应显示成 [object Object]。
-  const renderedText = $derived(
-    typeof text === "string"
-      ? text
-      : typeof text === "number" || typeof text === "boolean"
-        ? String(text)
-        : "",
-  );
+  // 契约上 text 是 string（或 { path } 解析后的值）；绑定到对象/数组（例如
+  // capability.invoke 的返回值）时按 JSON 显示，与 TextField/Textarea 一致，
+  // 既不显示 [object Object]，也不静默变成空白。
+  const renderedText = $derived(displayTextValue(text));
 
   // 布局/样式分离：weight 是 flex-grow（布局），style 是外观。
   const inlineStyle = $derived(
