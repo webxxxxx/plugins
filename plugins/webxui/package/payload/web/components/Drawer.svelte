@@ -17,6 +17,9 @@
     trigger,
     content,
     designMode = false,
+    editorOpen = false,
+    onCloseEditor,
+    hasTrigger = false,
     style,
     width,
     height,
@@ -49,6 +52,11 @@
     content?: Snippet;
     /** 编辑器设计态：关闭时也把内容就地展开（不渲染遮罩/抽屉面板）。 */
     designMode?: boolean;
+    /** 编辑器：聚焦编辑画布中的 Drawer。 */
+    editorOpen?: boolean;
+    onCloseEditor?: () => void;
+    /** trigger 槽是否绑定了组件；有触发器时 Drawer 本身不在画布内联显示。 */
+    hasTrigger?: boolean;
     style?: unknown;
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
@@ -142,7 +150,7 @@
 </script>
 
 <div {...rest} bind:this={rootElement} class="wx-drawer" style={inlineStyle} {...accessibilityAttributes(a11y)}>
-  {#if trigger}
+  {#if trigger && !(designMode && editorOpen)}
     <div
       class="wx-drawer-trigger"
       bind:this={triggerElement}
@@ -160,10 +168,32 @@
     </div>
   {/if}
 
-  {#if designMode}
-    <!-- 编辑态：内容就地展开，否则关闭的抽屉在画布上子节点选不中。 -->
-    <div class="wx-drawer-design" data-design-frame="Drawer">
-      {#if title !== ""}
+  {#if designMode && (editorOpen || !hasTrigger)}
+    <!-- 编辑态：没有触发器时内联展开；绑定了触发器则点关联入口后切到只显示 Drawer 的画布。 -->
+    <div
+      class="wx-drawer-design"
+      class:is-editor={editorOpen}
+      data-design-frame="Drawer"
+      data-overlay-editor={editorOpen ? "" : undefined}
+      data-drawer-editor={editorOpen ? "" : undefined}
+    >
+      {#if editorOpen}
+        <header class="wx-drawer-editor-head">
+          <strong class="wx-drawer-editor-title">编辑 {title === "" ? "Drawer" : `Drawer · ${title}`}</strong>
+          <button
+            type="button"
+            class="wx-drawer-editor-close"
+            data-canvas-overlay
+            data-overlay-editor-close
+            data-drawer-editor-close
+            aria-label="关闭编辑页"
+            onclick={(event) => {
+              event.stopPropagation();
+              onCloseEditor?.();
+            }}
+          >关闭</button>
+        </header>
+      {:else if title !== ""}
         <header class="wx-drawer-head">
           <h2 class="wx-drawer-title">{title}</h2>
         </header>
@@ -241,6 +271,35 @@
   /* content 复用真实抽屉面板的 class：编辑态与预览的布局必须一致。 */
   .wx-drawer-design .wx-drawer-head {
     justify-content: flex-start;
+  }
+
+  .wx-drawer-design.is-editor {
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 0;
+  }
+
+  .wx-drawer-editor-head {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wx-space-3);
+  }
+
+  .wx-drawer-editor-title {
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-md);
+  }
+
+  .wx-drawer-editor-close {
+    padding: 4px 10px;
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-2);
+    background: var(--wx-color-surface);
+    color: var(--wx-color-text);
+    cursor: pointer;
   }
 
   .wx-drawer-backdrop {

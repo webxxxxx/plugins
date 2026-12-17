@@ -8,6 +8,7 @@
     title = "",
     description = "",
     closable = false,
+    designMode = false,
     actions,
     style,
     width,
@@ -32,6 +33,8 @@
     description?: string;
     /** 显示关闭按钮；关闭后派发 close 事件。 */
     closable?: boolean;
+    /** 编辑器设计态：空内容时显示占位，预览/发布空内容时不渲染。 */
+    designMode?: boolean;
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
     style?: unknown;
     a11y?: unknown;
@@ -41,7 +44,7 @@
   const inlineStyle = $derived(styleDeclarationsOf(style));
 </script>
 
-{#if !closed}
+{#if !closed && (designMode || title !== "" || description !== "")}
   <section
     {...rest}
     class="wx-alert"
@@ -55,11 +58,15 @@
     {...accessibilityAttributes(a11y)}
   >
     <div class="wx-alert-body">
+      {#if title === "" && description === ""}
+        <p class="wx-alert-placeholder">Alert（空）</p>
+      {:else}
       {#if title !== ""}
         <p class="wx-alert-title">{title}</p>
       {/if}
       {#if description !== ""}
         <p class="wx-alert-description">{description}</p>
+      {/if}
       {/if}
     </div>
     {#if closable}
@@ -108,6 +115,12 @@
   .wx-alert[data-tone="danger"] {
     border-color: var(--wx-color-danger);
     background: var(--wx-color-danger-soft);
+  }
+
+  .wx-alert-placeholder {
+    margin: 0;
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-sm);
   }
 
   .wx-alert-title {

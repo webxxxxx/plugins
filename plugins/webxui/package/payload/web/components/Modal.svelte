@@ -158,6 +158,7 @@
       class="wx-modal-design"
       class:is-editor={editorOpen}
       data-design-frame="Modal"
+      data-overlay-editor={editorOpen ? "" : undefined}
       data-modal-editor={editorOpen ? "" : undefined}
     >
       {#if editorOpen}
@@ -167,6 +168,7 @@
             type="button"
             class="wx-modal-editor-close"
             data-canvas-overlay
+            data-overlay-editor-close
             data-modal-editor-close
             aria-label="关闭编辑页"
             onclick={(event) => {
@@ -357,6 +359,8 @@
   }
 
   .wx-modal-editor-head {
+    position: relative;
+    z-index: 3;
     display: flex;
     align-items: center;
     justify-content: space-between;

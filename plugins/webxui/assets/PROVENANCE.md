@@ -52,15 +52,15 @@
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
 | `assets/server-helpers.js` | `2da4332581c998051aa1f7524906f286b3d604be165873117ba8b5a1d6b1ba41` |
 | `assets/export-plan.js` | `d6c5b215e9caff98e7e2691eee05b0928911bc1f2f637a9a12bd52794e8609dc` |
-| `assets/component-client.json` | `6626e7da1054817cc18b01c69696fa17f71446ad0649b0c85be0eb3ad4b4d44c` |
+| `assets/component-client.json` | `eca32a7435946acf76252afa1eee354742383c59fc1c3f27050753b9c75c9e9b` |
 | `assets/wx-runtime.js` | `dfd05a1e89b5bacebfb922b901e2bbb77ca82e8e86bd9c6bbb0a894c364933e9` |
 | `assets/wx-helpers.js` | `5e5eee4c2348030044e4fe6ef39df2863920ccccd277de8039df2836ad84d3cc` |
 | `assets/wx-helpers-parts.json` | `7f55790fc08a8ebc81ad70d56b0d604d68ac8c5481e248f533d2dd2595ec5977` |
 | `assets/wx-boot.js` | `86e33454ecc88371146df94046f3dbc40b7d8a59a901f6f1b8a2c6711fd79f28` |
 | `assets/wx-loader.js` | `20dc8fe9b48c298dab540e2ab8338361082fa79ee7769a3920e30dba435fac32` |
 | `assets/base.css` | `7502c6798a5c3b1b7eca99b7f69e41376a20872f6becf0c2e85cd4bece889bdb` |
-| `package/payload/web/editor/index.html` | `da08e126d30d8aec71e147f8a75f603ff16e6452655c66b3bda94a445dc878b8` |
-| `package/payload/web/preview/preview.html` | `d0bf25d1434e7d025c12f19f5d1e8f04664efbf256aa09bf31857a9d274f1ce3` |
+| `package/payload/web/editor/index.html` | `004691743017dc5afaed6d73310c557970676853d095feb0583365a44c1e6296` |
+| `package/payload/web/preview/preview.html` | `e0d28502ac2e555fcdf105879835316f63bc8e4798e3ae2c861818e5f9b18336` |
 
 ## 更新资源
 
