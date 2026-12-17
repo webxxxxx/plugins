@@ -48,19 +48,19 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `assets/svelte-compiler.js` | `96d07e09dfa9b1b131f9053997fa36cbc41890b6814b8de08c0242cf98a5a484` |
-| `assets/aot-bundle.js` | `b1e53f97e63ef89c462bf39afcd28f24844603db9085970dbd6a4867937de6c0` |
+| `assets/aot-bundle.js` | `e88194ef5624f6ca96a5b7e48e452c549017fa27f4c92b24098296a106a3696e` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
-| `assets/server-helpers.js` | `484b18c7add7ec2fdf608c6a6d049b0c817ae68e4a1e7a549a1c26dfdc8f5934` |
-| `assets/export-plan.js` | `ea3246697583cf10ee25a9f1bcd260f2423de8ed078cffbe7337898c18d550cf` |
+| `assets/server-helpers.js` | `2e30679803ebb1569c4654fe04165c030d8a77a08dced6c35fca8ac79683d2c2` |
+| `assets/export-plan.js` | `292c82582762caec0311a89f0d96dc12c11ca996e80142a00fd50cf5a9e8fafa` |
 | `assets/component-client.json` | `3fe435a1b20350b8089e9837f06a06a24ecb78b600e544f2f7d181b175ec8128` |
 | `assets/wx-runtime.js` | `0eb9e9cc12be4c0cd4ae96c8ac54f00d7058d747ab475bcfd3deccb41406954e` |
-| `assets/wx-helpers.js` | `fe71131ebc1cf984e99f98f6b9d3f7a71e9afc807062827af8b3216029dc1b58` |
-| `assets/wx-helpers-parts.json` | `46fedc7209b9b8fb44e1ff6117a73e8475095e8f7d454df3905311d9ec806b3c` |
-| `assets/wx-boot.js` | `86e33454ecc88371146df94046f3dbc40b7d8a59a901f6f1b8a2c6711fd79f28` |
+| `assets/wx-helpers.js` | `c038c41d8d55fcf75d8c758888c1857da9bb1b430c569a9bead6cfcd3042aaf6` |
+| `assets/wx-helpers-parts.json` | `7ebb7db8933f2105ece5631255581078e732ac9b56dcbed8e76e42eb72b58440` |
+| `assets/wx-boot.js` | `6def6aea17c5ace7a8dd3f90776c63dfeaef47ba7efc03496edc0fe03302521c` |
 | `assets/wx-loader.js` | `24c8f8018c216d43d3b1f185a5471b1cb251154e557421fcca3f8745482eac52` |
 | `assets/base.css` | `7502c6798a5c3b1b7eca99b7f69e41376a20872f6becf0c2e85cd4bece889bdb` |
-| `package/payload/web/editor/index.html` | `2196cb4a10a014f2cd612e8c7a6603c6f9e1aa72120c37ccc7dfdb884fbda7e5` |
-| `package/payload/web/preview/preview.html` | `9e879759dfb4d6a4d70ab092e3f9e8502cc086b1ee6337f6de77f8e4a512cfdf` |
+| `package/payload/web/editor/index.html` | `5186361364dbc06d1bda30fc4eb77c27694d8a70c5640e3ef9a217d9e01fd83b` |
+| `package/payload/web/preview/preview.html` | `9f8c573df25de99783adc114d5646b98d549b5214beba4275ccc01720a1a97c6` |
 
 ## 更新资源
 
