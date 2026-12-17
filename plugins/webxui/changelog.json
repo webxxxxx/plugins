@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-17T03:52:00Z",
+  "generated_at": "2026-12-17T02:55:00Z",
   "releases": [
+    {
+      "version": "0.2.19",
+      "released": "2026-12-17T02:55:00Z",
+      "notes": "页面间跳转支持查询串传参：编辑器画布预览、独立预览和 AOT（含软导航）都会把参数写入目标页 dataModel.query，可用 /query/<key> 绑定读取。"
+    },
     {
       "version": "0.2.18",
       "released": "2026-12-17T03:52:00Z",
