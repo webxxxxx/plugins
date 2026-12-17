@@ -59,8 +59,8 @@
 | `assets/wx-boot.js` | `86e33454ecc88371146df94046f3dbc40b7d8a59a901f6f1b8a2c6711fd79f28` |
 | `assets/wx-loader.js` | `24c8f8018c216d43d3b1f185a5471b1cb251154e557421fcca3f8745482eac52` |
 | `assets/base.css` | `7502c6798a5c3b1b7eca99b7f69e41376a20872f6becf0c2e85cd4bece889bdb` |
-| `package/payload/web/editor/index.html` | `9fba4b28ff90ac5dae1a58aa978ffdd97ac0c37d182391c8213fa9f560798a36` |
-| `package/payload/web/preview/preview.html` | `0d722c6e695d21bcd18e4ece8327e6cc23c83c6169afe91553a69db166b6a69f` |
+| `package/payload/web/editor/index.html` | `2196cb4a10a014f2cd612e8c7a6603c6f9e1aa72120c37ccc7dfdb884fbda7e5` |
+| `package/payload/web/preview/preview.html` | `9e879759dfb4d6a4d70ab092e3f9e8502cc086b1ee6337f6de77f8e4a512cfdf` |
 
 ## 更新资源
 
