@@ -82,6 +82,7 @@
         const target = panelElement === undefined ? null : focusableWithin(panelElement)[0];
         (target ?? panelElement)?.focus?.();
       }
+      if (!designMode) actions?.opened?.({ open: true });
     } else if (!open && wasOpen) {
       wasOpen = false;
       (previousFocus ?? wrapperElement)?.focus?.();

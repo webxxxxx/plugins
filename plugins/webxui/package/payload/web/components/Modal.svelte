@@ -85,6 +85,7 @@
     if (open) {
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       closeButton?.focus();
+      if (!designMode) actions?.opened?.({ open: true });
       return;
     }
     const target = triggerElement ?? previousFocus;

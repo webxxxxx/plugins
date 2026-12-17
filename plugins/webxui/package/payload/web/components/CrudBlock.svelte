@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { createActionBridge } from "../runtime/action-bridge";
+  import { showActionErrorToast } from "../runtime/toast";
   import {
     buildWhere, capabilityAddress, defaultFormValues, errorMessageOf, fieldDisplayText,
     fieldLabel, fieldOperators, fieldType, filterableFields, formPayload, isImageUrl,
@@ -191,6 +192,7 @@
       editing = null;
       await load();
     } catch (cause) {
+      showActionErrorToast(cause, editing.mode === "edit" ? "更新失败" : "保存失败");
       if (editing !== null) {
         editing.saving = false;
         editing.error = errorMessageOf(cause);
@@ -211,6 +213,7 @@
       if (selectedId === id) selectedId = null;
       await load();
     } catch (cause) {
+      showActionErrorToast(cause, "删除失败");
       error = errorMessageOf(cause);
       deleteTarget = null;
     } finally {
