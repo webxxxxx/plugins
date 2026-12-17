@@ -154,17 +154,17 @@
   </div>
   {#if designMode}
     <div class="wx-tabs-design-panels">
-      {#each items as _, index (index)}
-        <div class="wx-tabs-panel" data-tab-panel={index}>
+      {#if items.length > 0}
+        <div class="wx-tabs-panel" data-tab-panel={active}>
           {#if panel}
-            {@render panel(index)}
-          {:else if panels?.[index] !== undefined}
-            {@render panels[index]()}
-          {:else if index === active}
+            {@render panel(active)}
+          {:else if panels?.[active] !== undefined}
+            {@render panels[active]()}
+          {:else}
             {@render children?.()}
           {/if}
         </div>
-      {/each}
+      {/if}
       <div class="wx-tabs-add" data-tabs-add={items.length}>拖组件到这里新增一页</div>
     </div>
   {:else if allPanels && panels !== undefined}
