@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "webxui"
-version = "0.3.29"
+version = "0.3.30"
 dependencies = [
  "flate2",
  "rquickjs",
