@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "template",
   "name": "模板工具链",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "desc": "系统组件：模板仓库与 SDK 的离线创建/构建服务。按模板生成 rust/c/shell/powershell/script/app 工程，并调用宿主 plugin bundle 产出未签名包；不签名、不发布、不访问 Git",
   "category": "tools",
   "author": {
