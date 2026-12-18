@@ -91,6 +91,36 @@ globalThis.__wx_edit_call = function (method, payload) {
       return JSON.stringify(WXEditCore.trimSnapshotForRefine(req.snapshot, req.selectedIds || [], catalog));
     case "expressSignatures":
       return JSON.stringify(WXEditCore.expressSignatures(catalog));
+    case "refineSystemPrompt":
+      return JSON.stringify(
+        (req.format === "ops" ? WXEditCore.opsSystemPrompt : WXEditCore.expressSystemPrompt)(
+          catalog,
+          req.capabilities || []
+        )
+      );
+    case "refineUserText":
+      return JSON.stringify(
+        WXEditCore.refineUserText(
+          Object.assign({}, req.input, { catalog: catalog }),
+          req.format || "express"
+        )
+      );
+    case "prepareRefineResponse": {
+      var prepared = WXEditCore.prepareRefineResponse(
+        Object.assign({}, req.input, { catalog: catalog }),
+        req.format || "express",
+        req.text || ""
+      );
+      return JSON.stringify(prepared);
+    }
+    case "modelContent":
+      return JSON.stringify(WXEditCore.messageContent(req.response));
+    case "refineCorrection":
+      return JSON.stringify(WXEditCore.refineCorrection(req.format || "express"));
+    case "refineRepair":
+      return JSON.stringify(
+        WXEditCore.refineRepair(req.format || "express", req.reason || "")
+      );
     default:
       throw new Error("unknown edit-core method: " + method);
   }

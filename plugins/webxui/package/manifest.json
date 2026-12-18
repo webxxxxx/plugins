@@ -1371,6 +1371,84 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "page_propose",
+      "desc": "让宿主模型对项目/草稿的一页生成候选修改提案（Express 或 ops 经同一套编译与强校验）；不修改草稿，返回 proposals 与 diff 前数据",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "editId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "scopeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "selectedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "express",
+              "ops"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "round": {
+            "type": "integer"
+          },
+          "steer": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "previous": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "timeout_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "instruction"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

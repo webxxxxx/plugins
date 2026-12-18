@@ -95,6 +95,7 @@ const CAPABILITIES: &[&str] = &[
     "page_outline",
     "page_context",
     "page_apply",
+    "page_propose",
     "draft_open",
     "draft_apply",
     "draft_undo",
@@ -348,6 +349,10 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
+            "page_propose" => match self.page_propose(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             "draft_open" => match self.edit.open(&self.paths, arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
@@ -445,6 +450,16 @@ impl Webui {
             .unwrap_or(refine_sessions::RETENTION_DAYS);
         let removed = refine_sessions::cleanup(&self.paths, days)?;
         Ok(json!({ "removed": removed, "retentionDays": days.max(1) }))
+    }
+
+    fn page_propose(&mut self, arguments: &Value) -> Result<Value, String> {
+        let mut args = arguments.clone();
+        if args.get("format").is_none() {
+            if let Ok(config) = refine_config::RefineConfig::load(self.config_path.as_deref()) {
+                args["format"] = json!(config.format);
+            }
+        }
+        self.edit.propose(&self.paths, &self.engine, &self.peer, &args)
     }
 
     fn refine(&self, arguments: &Value) -> Result<Value, String> {
@@ -2165,7 +2180,7 @@ fn main() -> Exit {
 }
 
 /// 宿主 openai 系统组件缺失/未配置时说清楚怎么修，而不是把底层错误原样丢给用户。
-fn openai_error(error: CallError) -> String {
+pub(crate) fn openai_error(error: CallError) -> String {
     match error {
         CallError::Unauthorized => {
             "系统组件 openai 未安装或未配置：去 设置 → 系统组件 安装/配置".to_string()

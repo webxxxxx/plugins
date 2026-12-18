@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use svcd_plugin::Peer;
 
 use crate::components::Paths;
 use crate::engine::Engine;
@@ -402,6 +403,180 @@ impl EditService {
         }))
     }
 
+    fn edit_text(engine: &Engine, method: &str, payload: Value) -> Result<String, String> {
+        let value = engine.edit_call(method, &payload)?;
+        value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("edit-core {method} 没有返回文本"))
+    }
+
+    fn clean_error(error: &str) -> String {
+        // edit_call 会带上 "edit-core <method>: Error: " 前缀，修复提示只需要原因。
+        error
+            .rsplit(": Error: ")
+            .next()
+            .unwrap_or(error)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// 让宿主模型对草稿/文件的一页生成候选提案；不修改草稿或文件。
+    pub fn propose(
+        &mut self,
+        paths: &Paths,
+        engine: &Engine,
+        peer: &Peer,
+        arguments: &Value,
+    ) -> Result<Value, String> {
+        let project = require_str(arguments, "id", "page_propose")?.to_string();
+        let (document, draft_revision, edit_id) =
+            if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
+                let draft = self
+                    .drafts
+                    .get(edit_id)
+                    .filter(|draft| draft.project == project)
+                    .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?;
+                (
+                    draft.document.clone(),
+                    Some(draft.base_revision),
+                    Some(edit_id.to_string()),
+                )
+            } else {
+                (files::get(paths, &project)?, None, None)
+            };
+        let name = page_name(&document, arguments)?;
+        let page = find_page(&document, &name)
+            .ok_or_else(|| format!("页面不存在：{name}"))?;
+        let snapshot = page
+            .get("snapshot")
+            .cloned()
+            .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
+        let instruction = require_str(arguments, "instruction", "page_propose")?.to_string();
+        let format = arguments
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("express")
+            .to_string();
+        let mut scope_ids = arguments
+            .get("scopeIds")
+            .or_else(|| arguments.get("selectedIds"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if scope_ids.is_empty() {
+            scope_ids.push(json!("root"));
+        }
+        let capabilities = arguments
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut input = json!({
+            "instruction": instruction,
+            "snapshot": snapshot,
+            "selectedIds": scope_ids,
+        });
+        for key in ["round", "steer", "previous", "attachments"] {
+            if let Some(value) = arguments.get(key) {
+                input[key] = value.clone();
+            }
+        }
+        let system = Self::edit_text(
+            engine,
+            "refineSystemPrompt",
+            json!({ "format": format, "capabilities": capabilities }),
+        )?;
+        let user = Self::edit_text(
+            engine,
+            "refineUserText",
+            json!({ "format": format, "input": input }),
+        )?;
+        let temperature = arguments
+            .get("temperature")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.2);
+        let timeout_ms = arguments
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(180_000);
+        let mut messages = vec![
+            json!({ "role": "system", "content": system }),
+            json!({ "role": "user", "content": user }),
+        ];
+        let correction = Self::edit_text(
+            engine,
+            "refineCorrection",
+            json!({ "format": format }),
+        )?;
+        let mut last_error = "refine 没有返回结果".to_string();
+        for attempt in 0..3 {
+            let response = peer
+                .call(
+                    "openai",
+                    "chat",
+                    json!({
+                        "messages": messages,
+                        "temperature": temperature,
+                        "timeout_ms": timeout_ms,
+                    }),
+                )
+                .map_err(crate::openai_error)?;
+            let content = match Self::edit_text(
+                engine,
+                "modelContent",
+                json!({ "response": response }),
+            ) {
+                Ok(content) => content,
+                Err(error) => {
+                    last_error = Self::clean_error(&error);
+                    if attempt < 2 {
+                        messages.push(json!({ "role": "assistant", "content": "（无效回复）" }));
+                        messages.push(json!({ "role": "user", "content": correction }));
+                        continue;
+                    }
+                    break;
+                }
+            };
+            match engine.edit_call(
+                "prepareRefineResponse",
+                &json!({
+                    "format": format,
+                    "input": input,
+                    "text": content,
+                }),
+            ) {
+                Ok(processed) => {
+                    return Ok(json!({
+                        "id": project,
+                        "editId": edit_id,
+                        "page": name,
+                        "format": format,
+                        "revision": revision_of(&document),
+                        "baseRevision": draft_revision.unwrap_or_else(|| revision_of(&document)),
+                        "proposals": processed.get("proposals").cloned().unwrap_or(json!([])),
+                        "components": processed.get("components").cloned().unwrap_or(json!([])),
+                    }));
+                }
+                Err(error) => {
+                    let reason = Self::clean_error(&error);
+                    last_error = reason.clone();
+                    if attempt < 2 {
+                        let repair = Self::edit_text(
+                            engine,
+                            "refineRepair",
+                            json!({ "format": format, "reason": reason }),
+                        )?;
+                        messages.push(json!({ "role": "assistant", "content": content }));
+                        messages.push(json!({ "role": "user", "content": repair }));
+                    }
+                }
+            }
+        }
+        Err(last_error)
+    }
+
     /// 新建项目：没有默认页面，页面由 `page_add` 显式创建。
     pub fn project_create(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
         let id = require_str(arguments, "id", "project_create")?;
@@ -572,6 +747,84 @@ mod tests {
         assert!(!error.is_empty());
         let after = files::get(&paths, "demo").expect("file");
         assert_eq!(after["revision"], 2, "failed patch must not bump revision");
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+}
+
+#[cfg(test)]
+mod propose_tests {
+    use super::*;
+    use crate::components::{resolve_paths_for_selftest, Paths};
+
+    fn temp_paths() -> Paths {
+        let base = resolve_paths_for_selftest().expect("web root");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        Paths {
+            web: base.web,
+            data: std::env::temp_dir().join(format!("webxui-propose-{}-{stamp}", std::process::id())),
+        }
+    }
+
+    #[test]
+    fn edit_core_prepares_express_prompt_and_validates_response() {
+        let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let snapshot = json!({
+            "surfaceId": "home",
+            "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+            "dataModel": {},
+            "components": [
+                { "id": "root", "component": "Column", "children": ["title"] },
+                { "id": "title", "component": "Text", "text": "旧标题" }
+            ]
+        });
+        let system = engine
+            .edit_call(
+                "refineSystemPrompt",
+                &json!({ "format": "express", "capabilities": [] }),
+            )
+            .expect("system prompt")
+            .as_str()
+            .expect("text")
+            .to_string();
+        assert!(system.contains("A2UI Express"));
+        let input = json!({
+            "instruction": "把标题改短",
+            "snapshot": snapshot,
+            "selectedIds": ["root"]
+        });
+        let user = engine
+            .edit_call(
+                "refineUserText",
+                &json!({ "format": "express", "input": input }),
+            )
+            .expect("user text")
+            .as_str()
+            .expect("text")
+            .to_string();
+        assert!(user.contains("Instruction: 把标题改短"));
+        let processed = engine
+            .edit_call(
+                "prepareRefineResponse",
+                &json!({
+                    "format": "express",
+                    "input": input,
+                    "text": "<a2ui>\nsurface(\"home\", update=true)\ntitle = Text(text=\"新标题\", id=\"title\")\n</a2ui>"
+                }),
+            )
+            .expect("prepared");
+        assert_eq!(processed["proposals"].as_array().map(Vec::len), Some(1));
+        assert_eq!(processed["components"].as_array().map(Vec::len), Some(0));
+        let content = engine
+            .edit_call(
+                "modelContent",
+                &json!({ "response": { "choices": [{ "message": { "content": "OK" } }] } }),
+            )
+            .expect("content");
+        assert_eq!(content.as_str(), Some("OK"));
         let _ = std::fs::remove_dir_all(&paths.data);
     }
 }
