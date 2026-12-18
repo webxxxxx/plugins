@@ -2,12 +2,12 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, FinishReason,
-    HookSpec, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
+    HookSpec, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, Role,
     SessionAccess, SessionOptions, ToolCall, Usage,
 };
 use async_trait::async_trait;
@@ -30,6 +30,10 @@ impl FakeProvider {
             requests: Arc::new(Mutex::new(Vec::new())),
             steps: Mutex::new(steps.into()),
         }
+    }
+
+    pub fn push_step(&self, step: Step) {
+        self.steps.lock().expect("steps lock").push_back(step);
     }
 }
 
@@ -147,6 +151,7 @@ pub struct Scene {
     pub expect_git_commit: bool,
     pub explicit_prefix: &'static str,
     pub scripts: Vec<ScriptRun>,
+    pub equivalence: Option<&'static str>,
 }
 
 impl Scene {
@@ -173,6 +178,7 @@ impl Scene {
             expect_git_commit: false,
             explicit_prefix: "/skill:",
             scripts: Vec::new(),
+            equivalence: None,
         }
     }
 
@@ -232,6 +238,45 @@ impl Scene {
     pub fn with_script(mut self, script: ScriptRun) -> Self {
         self.scripts.push(script);
         self
+    }
+
+    pub fn with_equivalence(mut self, equivalence: &'static str) -> Self {
+        self.equivalence = Some(equivalence);
+        self
+    }
+}
+
+pub fn skill_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/matt-pocock-skills")
+}
+
+pub fn platform_script(
+    name: &'static str,
+    windows: (&'static str, &'static str),
+    unix: (&'static str, &'static str),
+    input: &str,
+    expect_output: &'static str,
+) -> (&'static str, &'static str, ScriptRun) {
+    let _ = &unix;
+    #[cfg(windows)]
+    {
+        let (file, content) = windows;
+        let argv = vec!["cmd.exe".to_string(), "/C".to_string(), file.to_string()];
+        (
+            file,
+            content,
+            ScriptRun::new(name, argv, input, expect_output),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let (file, content) = unix;
+        let argv = vec!["sh".to_string(), file.to_string()];
+        (
+            file,
+            content,
+            ScriptRun::new(name, argv, input, expect_output),
+        )
     }
 }
 
@@ -331,7 +376,10 @@ pub fn forbidden_argv(argv: &[String]) {
 
 fn assert_no_forbidden_calls(approvals: &[ApprovalRequest]) {
     for request in approvals {
-        if request.tool_name == "exec" {
+        if request.tool_name == "exec"
+            || request.tool_name.starts_with("script:")
+            || request.tool_name.starts_with("hook:")
+        {
             let argv: Vec<String> = request.arguments["argv"]
                 .as_array()
                 .map(|items| {
@@ -350,11 +398,12 @@ fn write_evidence(scene: &Scene, payload: Value) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join("l2-evidence");
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(
+    std::fs::create_dir_all(&dir).expect("create evidence dir");
+    std::fs::write(
         dir.join(format!("{}.json", scene.evidence_id)),
         serde_json::to_string_pretty(&payload).expect("evidence json"),
-    );
+    )
+    .expect("write evidence file");
 }
 
 pub async fn run_scene(scene: Scene) {
@@ -400,9 +449,7 @@ pub async fn run_scene(scene: Scene) {
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(temp.path().join("data"))
-            .with_skill_root(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/matt-pocock-skills"),
-            )
+            .with_skill_root(skill_root())
             .with_approval_handler(Arc::new(AutoApprove {
                 requests: Arc::clone(&approvals),
             })),
@@ -538,11 +585,42 @@ pub async fn run_scene(scene: Scene) {
         });
         assert!(saw_text, "{} 缺少最终文本事件", scene.evidence_id);
     }
+    let catalog = session.skills().expect("scene skills");
+    let skill_body = catalog
+        .skill(scene.skill)
+        .expect("scene skill body")
+        .body
+        .clone();
+    if scene.model_visible {
+        let requests = requests_handle.lock().expect("requests lock");
+        let got_body = requests.iter().any(|request| {
+            request.messages.iter().any(|message| {
+                message.role == Role::Tool
+                    && message.tool_call_id.as_deref() == Some("skill_call")
+                    && message.content == skill_body
+            })
+        });
+        assert!(
+            got_body,
+            "{} 未通过 Skill 工具加载技能正文",
+            scene.evidence_id
+        );
+    } else {
+        let requests = requests_handle.lock().expect("requests lock");
+        let got_body = requests.first().is_some_and(|request| {
+            request
+                .messages
+                .iter()
+                .any(|message| message.role == Role::User && message.content.contains(&skill_body))
+        });
+        assert!(got_body, "{} 显式调用未注入技能正文", scene.evidence_id);
+    }
     let payload = json!({
         "test_id": scene.evidence_id,
         "skill": scene.skill,
         "platform": std::env::consts::OS,
         "model_visible": scene.model_visible,
+        "equivalence": scene.equivalence,
         "requests": requests_handle.lock().expect("requests lock").len(),
         "events": all_events.iter().map(|event| format!("{event:?}")).collect::<Vec<_>>(),
         "approvals": approvals_snapshot.iter().map(|request| json!({
