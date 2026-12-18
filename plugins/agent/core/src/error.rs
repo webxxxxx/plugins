@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 use crate::ids::SessionId;
+use crate::skills::SkillError;
 use crate::store::SessionStoreError;
 
 /// 模型提供方或模型响应相关错误。
@@ -74,4 +75,7 @@ pub enum CoreError {
     /// hook/script 执行失败。
     #[error("hook/script 执行失败：{0}")]
     HookFailed(String),
+    /// 技能加载或调用错误。
+    #[error(transparent)]
+    Skill(#[from] SkillError),
 }
