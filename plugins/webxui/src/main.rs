@@ -1376,12 +1376,6 @@ impl Webui {
                 .to_string(),
             ));
         };
-        // 桌面 WebView2 接口接入前默认走 Obscura 回退；都没有时跳过。
-        if crate::preview::choose_preview_provider(false, true).is_none() {
-            return Ok(ToolOutcome::text(
-                json!({ "available": false, "skipped": true, "provider": "none" }).to_string(),
-            ));
-        }
         let id = arguments
             .get("id")
             .and_then(Value::as_str)
@@ -1435,13 +1429,32 @@ impl Webui {
         std::fs::write(dir.join("index.html"), html.as_bytes())
             .map_err(|error| format!("写预览页失败：{error}"))?;
         let url = format!("{}/aot/{}/", preview.base, export_id);
+        let mut desktop_error: Option<String> = None;
+        let desktop_available = temp.join("svcd-desktop-capture.json").is_file();
+        if crate::preview::choose_preview_provider(desktop_available, true) == Some("webview2") {
+            match try_desktop_preview_image(temp, &url, width, height) {
+                Ok(Some(bytes)) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    preview_cache_store(cache_key, &bytes);
+                    return write_png_blob(temp, &page_name, &bytes);
+                }
+                Ok(None) => {}
+                Err(error) => desktop_error = Some(error),
+            }
+        }
         let unavailable = |reason: String| -> ToolOutcome {
             let _ = std::fs::remove_dir_all(&dir);
+            let reason = match &desktop_error {
+                Some(desktop) => {
+                    format!("桌面 WebView2 截图不可用：{desktop}；Obscura 截图不可用：{reason}")
+                }
+                None => reason,
+            };
             ToolOutcome::text(
                 json!({
                     "available": false,
                     "skipped": true,
-                    "provider": "obscura",
+                    "provider": "none",
                     "reason": reason
                 })
                 .to_string(),
@@ -2832,6 +2845,84 @@ fn inspect_package(
 }
 
 /// 递归读导出目录，返回相对路径（/ 分隔）。
+/// 通过桌面壳的本地实例监听器请求隐藏 WebView2 截图（#958）。
+/// 桌面壳未运行（没有发现文件）返回 Ok(None)，由调用方回退 Obscura。
+fn try_desktop_preview_image(
+    temp: &std::path::Path,
+    url: &str,
+    width: u64,
+    height: u64,
+) -> Result<Option<Vec<u8>>, String> {
+    use std::io::{BufRead, Write};
+
+    let discovery_path = temp.join("svcd-desktop-capture.json");
+    let Ok(text) = std::fs::read_to_string(&discovery_path) else {
+        return Ok(None);
+    };
+    let discovery: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("解析桌面截图发现文件失败：{error}"))?;
+    let port = discovery
+        .get("port")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "桌面截图发现文件缺少 port".to_string())?;
+    let token = discovery
+        .get("token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "桌面截图发现文件缺少 token".to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or_default();
+    let out_path = temp.join(format!("webxui-desktop-{stamp}.png"));
+    let request = json!({
+        "token": token,
+        "cmd": "capture",
+        "url": url,
+        "width": width,
+        "height": height,
+        "out": out_path.to_string_lossy()
+    })
+    .to_string();
+    let address: std::net::SocketAddr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|error| format!("桌面截图端口无效：{error}"))?;
+    let mut stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1))
+        .map_err(|error| format!("连接桌面截图服务失败：{error}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(25)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    stream
+        .write_all(request.as_bytes())
+        .and_then(|_| stream.write_all(b"\n"))
+        .map_err(|error| format!("发送桌面截图请求失败：{error}"))?;
+    let mut reader = std::io::BufReader::new(stream);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|error| format!("读取桌面截图回复失败：{error}"))?;
+    let reply: Value = serde_json::from_str(line.trim())
+        .map_err(|error| format!("解析桌面截图回复失败：{error}"))?;
+    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+        let reason = reply
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("桌面截图失败");
+        return Err(reason.to_string());
+    }
+    let file = reply
+        .get("result")
+        .and_then(|value| value.get("path"))
+        .and_then(Value::as_str)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| out_path.clone());
+    let bytes = std::fs::read(&file)
+        .map_err(|error| format!("读取桌面截图失败：{error}"))?;
+    let _ = std::fs::remove_file(&file);
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("桌面截图结果不是 PNG".to_string());
+    }
+    Ok(Some(bytes))
+}
+
 const PREVIEW_CACHE_TTL: Duration = Duration::from_secs(600);
 const PREVIEW_CACHE_MAX: usize = 16;
 static PREVIEW_CACHE: std::sync::Mutex<Vec<(u64, std::time::Instant, Vec<u8>)>> =
@@ -4612,6 +4703,61 @@ mod tests {
             preview_cache_lookup(key).as_deref(),
             Some(&b"png-bytes"[..])
         );
+    }
+
+    #[test]
+    fn desktop_preview_client_uses_discovery_and_reads_png() {
+        use std::io::{BufRead, Write};
+        let root = std::env::temp_dir().join(format!(
+            "webxui-desktop-client-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&root).expect("temp dir");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let port = listener.local_addr().expect("addr").port();
+        let out_for_server = root.join("shot.png");
+        let expected = b"\x89PNG\r\n\x1a\nfake".to_vec();
+        let png = expected.clone();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("request");
+            let request: Value = serde_json::from_str(line.trim()).expect("request json");
+            assert_eq!(request["cmd"], "capture");
+            assert_eq!(request["url"], "http://127.0.0.1:8787/x/");
+            assert_eq!(request["width"], 1280);
+            assert_eq!(request["height"], 800);
+            std::fs::write(&out_for_server, &png).expect("png");
+            let reply = json!({
+                "ok": true,
+                "result": { "path": out_for_server.to_string_lossy() }
+            });
+            let mut stream = stream;
+            stream
+                .write_all(reply.to_string().as_bytes())
+                .and_then(|_| stream.write_all(b"\n"))
+                .expect("reply");
+        });
+        std::fs::write(
+            root.join("svcd-desktop-capture.json"),
+            json!({ "port": port, "token": "token" }).to_string(),
+        )
+        .expect("discovery");
+        let bytes = try_desktop_preview_image(&root, "http://127.0.0.1:8787/x/", 1280, 800)
+            .expect("desktop call")
+            .expect("png");
+        server.join().expect("server");
+        assert_eq!(bytes, expected);
+        std::fs::remove_file(root.join("svcd-desktop-capture.json")).expect("remove discovery");
+        assert!(try_desktop_preview_image(&root, "http://127.0.0.1:8787/x/", 1280, 800)
+            .expect("no desktop")
+            .is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
 }
