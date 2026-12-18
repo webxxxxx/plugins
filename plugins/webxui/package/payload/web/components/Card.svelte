@@ -51,7 +51,7 @@
   );
 </script>
 
-<section {...rest} class="wx-card" {...accessibilityAttributes(a11y)} data-variant={variant} style={joinDeclarations(
+<section {...rest} class="wx-card" class:is-clickable={actions?.click !== undefined} {...accessibilityAttributes(a11y)} data-variant={variant} style={joinDeclarations(
     inlineStyle,
     boxStyleOf({ width, height, minWidth, minHeight, maxWidth, maxHeight }),
     flexItemStyleOf({ grow, shrink, basis, alignSelf, order, widthPercent, heightPercent }),

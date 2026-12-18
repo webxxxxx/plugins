@@ -162,7 +162,32 @@
     font-weight: var(--wx-font-weight-medium);
     cursor: pointer;
     text-decoration: none;
-    transition: background var(--wx-motion-fast) var(--wx-motion-ease);
+    transition:
+      background-color var(--wx-motion-fast) var(--wx-motion-ease),
+      border-color var(--wx-motion-fast) var(--wx-motion-ease),
+      color var(--wx-motion-fast) var(--wx-motion-ease),
+      box-shadow var(--wx-motion-fast) var(--wx-motion-ease),
+      filter var(--wx-motion-fast) var(--wx-motion-ease),
+      scale var(--wx-motion-fast) var(--wx-motion-ease),
+      transform var(--wx-motion-fast) var(--wx-motion-ease);
+  }
+
+  .wx-button-default:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--wx-color-primary) 35%, var(--wx-color-border));
+    background: var(--wx-color-surface-2);
+  }
+
+  .wx-button-borderless:hover:not(:disabled) {
+    background: var(--wx-color-surface-2);
+  }
+
+  .wx-button:focus-visible {
+    outline: 2px solid var(--wx-color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .wx-button:not(:disabled):active {
+    transform: translateY(1px);
   }
 
   .wx-button-primary {

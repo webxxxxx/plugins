@@ -82,6 +82,7 @@
   {...accessibilityAttributes(a11y)}
   bind:this={container}
   class="wx-list"
+  data-clickable={actions?.itemClick !== undefined}
   data-direction={direction}
   data-separator={separator}
   data-responsive={responsive}
