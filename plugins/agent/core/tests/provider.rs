@@ -927,12 +927,14 @@ async fn core_runs_a_turn_through_openai_provider() {
     let server = FakeServer::start(vec![FakeResponse::sse(chunks)]);
     let config = base_config(server.base_url());
     let provider = OpenAiProvider::new(config).expect("provider");
-    let core = Core::new(CoreConfig::new(Arc::new(provider)));
+    let temp = tempfile::tempdir().expect("tempdir");
+    let core = Core::new(CoreConfig::new(Arc::new(provider)).with_data_dir(temp.path()));
     let session = core
         .open_session(SessionOptions::new(
             std::env::current_dir().expect("current directory"),
             SessionAccess::ReadOnly,
         ))
+        .await
         .expect("open session");
     let run = session.run("hi").await.expect("run turn");
     let events: Vec<AgentEvent> = run.collect().await;

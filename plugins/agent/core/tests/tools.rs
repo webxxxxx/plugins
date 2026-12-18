@@ -320,12 +320,15 @@ async fn core_executes_approved_tool_and_feeds_result_back() {
     });
     let approvals = Arc::new(Mutex::new(Vec::new()));
     let core = Core::new(
-        CoreConfig::new(provider).with_approval_handler(Arc::new(AutoApprove {
-            requests: Arc::clone(&approvals),
-        })),
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
     );
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")
@@ -389,9 +392,14 @@ async fn denied_approval_stops_without_executing() {
         tool_calls: vec![write_call()],
         final_text: "不会到达".to_string(),
     });
-    let core = Core::new(CoreConfig::new(provider).with_approval_handler(Arc::new(DenyAll)));
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(DenyAll)),
+    );
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")
@@ -421,9 +429,10 @@ async fn missing_approval_handler_stops_tool_execution() {
         tool_calls: vec![write_call()],
         final_text: "不会到达".to_string(),
     });
-    let core = Core::new(CoreConfig::new(provider));
+    let core = Core::new(CoreConfig::new(provider).with_data_dir(temp.path().join("data")));
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")
@@ -454,12 +463,15 @@ async fn read_only_session_rejects_write_tool_without_approval() {
     });
     let approvals = Arc::new(Mutex::new(Vec::new()));
     let core = Core::new(
-        CoreConfig::new(provider).with_approval_handler(Arc::new(AutoApprove {
-            requests: Arc::clone(&approvals),
-        })),
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
     );
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")
