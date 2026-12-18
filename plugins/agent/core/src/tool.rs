@@ -1,4 +1,12 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
 use serde_json::Value;
+use thiserror::Error;
+
+use crate::cancel::CancelToken;
 
 /// 提供给模型的工具定义。
 #[derive(Debug, Clone, PartialEq)]
@@ -48,5 +56,120 @@ impl ToolCall {
             name: name.into(),
             arguments: arguments.into(),
         }
+    }
+}
+
+/// 工具执行上下文。
+#[derive(Debug, Clone)]
+pub struct ToolContext {
+    pub workspace: PathBuf,
+    pub cancel: CancelToken,
+}
+
+/// 工具执行结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutput {
+    pub content: String,
+    pub is_error: bool,
+}
+
+impl ToolOutput {
+    /// 创建成功结果。
+    pub fn success(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            is_error: false,
+        }
+    }
+
+    /// 创建错误结果（作为工具结果回填给模型）。
+    pub fn error(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            is_error: true,
+        }
+    }
+}
+
+/// 工具执行错误。
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ToolError {
+    /// 工具参数不合法。
+    #[error("工具参数不合法：{0}")]
+    InvalidArguments(String),
+    /// 普通执行失败。
+    #[error("工具执行失败：{0}")]
+    Failed(String),
+    /// 路径越出工作区。
+    #[error("路径位于工作区之外：{0}")]
+    OutsideWorkspace(String),
+    /// 工具执行被取消。
+    #[error("工具执行被取消")]
+    Cancelled,
+    /// 工具执行超时。
+    #[error("工具执行超时")]
+    TimedOut,
+}
+
+/// 工具抽象。
+#[async_trait]
+pub trait Tool: Send + Sync {
+    /// 提供给模型的工具定义。
+    fn spec(&self) -> ToolSpec;
+
+    /// 该工具是否会写工作区；默认不写。
+    fn requires_write(&self) -> bool {
+        false
+    }
+
+    /// 执行工具。
+    async fn execute(
+        &self,
+        context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError>;
+}
+
+/// 工具注册表。
+#[derive(Clone, Default)]
+pub struct ToolRegistry {
+    tools: BTreeMap<String, Arc<dyn Tool>>,
+}
+
+impl ToolRegistry {
+    /// 创建空注册表。
+    pub fn new() -> Self {
+        Self {
+            tools: BTreeMap::new(),
+        }
+    }
+
+    /// 创建包含默认编程工具的注册表。
+    pub fn builtin() -> Self {
+        let mut registry = Self::new();
+        for tool in crate::tools::builtin_tools() {
+            registry.register(tool);
+        }
+        registry
+    }
+
+    /// 注册工具；同名工具会被替换并返回旧实现。
+    pub fn register(&mut self, tool: Arc<dyn Tool>) -> Option<Arc<dyn Tool>> {
+        self.tools.insert(tool.spec().name, tool)
+    }
+
+    /// 按名称取得工具。
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.tools.get(name).cloned()
+    }
+
+    /// 返回全部工具定义，按名称排序。
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        self.tools.values().map(|tool| tool.spec()).collect()
+    }
+
+    /// 是否没有任何工具。
+    pub fn is_empty(&self) -> bool {
+        self.tools.is_empty()
     }
 }

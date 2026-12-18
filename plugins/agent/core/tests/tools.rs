@@ -1,0 +1,486 @@
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use agent_core::{
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
+    CoreError, EditFileTool, ExecTool, FinishReason, GlobTool, GrepTool, Message, ModelError,
+    ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Role, SessionAccess,
+    SessionOptions, Tool, ToolCall, ToolContext, ToolError, ToolRegistry, ToolSpec, Usage,
+    WriteFileTool,
+};
+use async_trait::async_trait;
+use futures::{stream, StreamExt};
+use serde_json::json;
+
+fn test_context(workspace: &Path) -> ToolContext {
+    ToolContext {
+        workspace: workspace.to_path_buf(),
+        cancel: CancelToken::new(),
+    }
+}
+
+#[tokio::test]
+async fn builtin_file_tools_operate_inside_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+
+    let written = WriteFileTool
+        .execute(
+            &context,
+            json!({"path": "nested/a.txt", "content": "hello\nworld\nhello"}),
+        )
+        .await
+        .expect("write");
+    assert!(written.content.contains("已写入"));
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("nested/a.txt")).expect("read file"),
+        "hello\nworld\nhello"
+    );
+
+    let read = ReadFileTool
+        .execute(&context, json!({"path": "nested/a.txt"}))
+        .await
+        .expect("read");
+    assert_eq!(read.content, "hello\nworld\nhello");
+
+    let edited = EditFileTool
+        .execute(
+            &context,
+            json!({"path": "nested/a.txt", "old": "hello", "new": "hi", "replace_all": true}),
+        )
+        .await
+        .expect("edit");
+    assert!(edited.content.contains("已替换 2 处"));
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("nested/a.txt")).expect("read file"),
+        "hi\nworld\nhi"
+    );
+
+    let grepped = GrepTool
+        .execute(&context, json!({"pattern": "wor.d"}))
+        .await
+        .expect("grep");
+    assert!(grepped.content.contains("nested/a.txt:2:world"));
+
+    let globbed = GlobTool
+        .execute(&context, json!({"pattern": "**/*.txt"}))
+        .await
+        .expect("glob");
+    assert!(globbed.content.contains("nested/a.txt"));
+
+    let escaped = ReadFileTool
+        .execute(&context, json!({"path": "../outside.txt"}))
+        .await
+        .expect_err("path escape must fail");
+    assert!(matches!(escaped, ToolError::OutsideWorkspace(_)));
+
+    let absolute = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": temp.path().join("nested/a.txt").to_string_lossy()}),
+        )
+        .await
+        .expect_err("absolute path must fail");
+    assert!(matches!(absolute, ToolError::OutsideWorkspace(_)));
+}
+
+#[test]
+fn builtin_registry_exposes_expected_tools() {
+    let names: Vec<String> = ToolRegistry::builtin()
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "edit_file".to_string(),
+            "exec".to_string(),
+            "glob".to_string(),
+            "grep".to_string(),
+            "read_file".to_string(),
+            "write_file".to_string(),
+        ]
+    );
+}
+
+#[cfg(windows)]
+fn echo_argv(text: &str) -> Vec<String> {
+    vec![
+        "cmd.exe".to_string(),
+        "/C".to_string(),
+        format!("echo {text}"),
+    ]
+}
+
+#[cfg(unix)]
+fn echo_argv(text: &str) -> Vec<String> {
+    vec!["sh".to_string(), "-c".to_string(), format!("echo {text}")]
+}
+
+#[cfg(windows)]
+fn exit_argv(code: i32) -> Vec<String> {
+    vec![
+        "cmd.exe".to_string(),
+        "/C".to_string(),
+        format!("exit {code}"),
+    ]
+}
+
+#[cfg(unix)]
+fn exit_argv(code: i32) -> Vec<String> {
+    vec!["sh".to_string(), "-c".to_string(), format!("exit {code}")]
+}
+
+#[cfg(windows)]
+fn sleep_argv() -> Vec<String> {
+    vec![
+        "ping".to_string(),
+        "-n".to_string(),
+        "6".to_string(),
+        "127.0.0.1".to_string(),
+    ]
+}
+
+#[cfg(unix)]
+fn sleep_argv() -> Vec<String> {
+    vec!["sleep".to_string(), "5".to_string()]
+}
+
+#[cfg(windows)]
+fn noisy_argv() -> Vec<String> {
+    vec![
+        "cmd.exe".to_string(),
+        "/C".to_string(),
+        "for /L %i in (1,1,100) do @echo line%i".to_string(),
+    ]
+}
+
+#[cfg(unix)]
+fn noisy_argv() -> Vec<String> {
+    vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        "i=0; while [ $i -lt 100 ]; do echo line$i; i=$((i+1)); done".to_string(),
+    ]
+}
+
+#[tokio::test]
+async fn exec_runs_argv_directly_and_reports_output() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+    let tool = ExecTool::new();
+
+    let output = tool
+        .execute(&context, json!({"argv": echo_argv("hello")}))
+        .await
+        .expect("exec");
+    assert!(output.content.contains("hello"));
+    assert!(output.content.contains("[exit code: 0]"));
+    assert!(!output.is_error);
+
+    let output = tool
+        .execute(&context, json!({"argv": exit_argv(3)}))
+        .await
+        .expect("exec");
+    assert!(output.content.contains("[exit code: 3]"));
+    assert!(output.is_error);
+}
+
+#[tokio::test]
+async fn exec_enforces_output_limit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+    let tool = ExecTool::new().with_output_limit(16);
+    let output = tool
+        .execute(&context, json!({"argv": noisy_argv()}))
+        .await
+        .expect("exec");
+    assert!(output.content.contains("[输出已截断]"));
+    assert!(output.content.matches("line").count() < 100);
+    assert!(!output.is_error);
+}
+
+#[tokio::test]
+async fn exec_reports_timeout() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+    let tool = ExecTool::new().with_timeout(Duration::from_millis(150));
+    let start = Instant::now();
+    let result = tool.execute(&context, json!({"argv": sleep_argv()})).await;
+    assert!(matches!(result, Err(ToolError::TimedOut)));
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn exec_cancel_aborts_running_command() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let cancel = CancelToken::new();
+    let context = ToolContext {
+        workspace: temp.path().to_path_buf(),
+        cancel: cancel.clone(),
+    };
+    let tool = ExecTool::new();
+    let argv = sleep_argv();
+    let task = tokio::spawn(async move { tool.execute(&context, json!({"argv": argv})).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancel.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .expect("join")
+        .expect("task");
+    assert!(matches!(result, Err(ToolError::Cancelled)));
+}
+
+struct AutoApprove {
+    requests: Arc<Mutex<Vec<ApprovalRequest>>>,
+}
+
+#[async_trait]
+impl ApprovalHandler for AutoApprove {
+    async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
+        self.requests.lock().expect("approvals lock").push(request);
+        ApprovalDecision::Approve
+    }
+}
+
+struct DenyAll;
+
+#[async_trait]
+impl ApprovalHandler for DenyAll {
+    async fn decide(&self, _request: ApprovalRequest) -> ApprovalDecision {
+        ApprovalDecision::Deny
+    }
+}
+
+struct ToolCallingProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    tool_calls: Vec<ToolCall>,
+    final_text: String,
+}
+
+#[async_trait]
+impl ModelProvider for ToolCallingProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let index = {
+            let mut requests = self.requests.lock().expect("requests lock");
+            let index = requests.len();
+            requests.push(request);
+            index
+        };
+        let events = if index == 0 {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(self.tool_calls.clone()),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        } else {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::TextDelta(self.final_text.clone()),
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant(self.final_text.clone()),
+                    usage: Some(Usage::new(2, 2)),
+                },
+            ]
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+fn write_call() -> ToolCall {
+    ToolCall::new(
+        "call_1",
+        "write_file",
+        r#"{"path":"hello.txt","content":"hi"}"#,
+    )
+}
+
+fn exec_call() -> ToolCall {
+    ToolCall::new(
+        "call_2",
+        "exec",
+        json!({"argv": echo_argv("ok")}).to_string(),
+    )
+}
+
+#[tokio::test]
+async fn core_executes_approved_tool_and_feeds_result_back() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolCallingProvider {
+        requests: Arc::clone(&requests),
+        tool_calls: vec![write_call(), exec_call()],
+        final_text: "完成".to_string(),
+    });
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(provider).with_approval_handler(Arc::new(AutoApprove {
+            requests: Arc::clone(&approvals),
+        })),
+    );
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("写文件")
+        .await
+        .expect("run turn")
+        .collect()
+        .await;
+
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("hello.txt")).expect("read file"),
+        "hi"
+    );
+    let approvals = approvals.lock().expect("approvals lock");
+    assert_eq!(approvals.len(), 2);
+    assert_eq!(approvals[0].tool_name, "write_file");
+    assert_eq!(approvals[0].arguments["path"], json!("hello.txt"));
+    assert!(approvals[0].requires_write);
+    assert_eq!(approvals[1].tool_name, "exec");
+    assert!(approvals[1].requires_write);
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2);
+    let tool_names: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool: &ToolSpec| tool.name.as_str())
+        .collect();
+    assert!(tool_names.contains(&"write_file"));
+    assert!(requests[1].messages.iter().any(|message| {
+        message.role == Role::Tool
+            && message.tool_call_id.as_deref() == Some("call_1")
+            && message.content.contains("已写入")
+    }));
+    assert!(requests[1].messages.iter().any(|message| {
+        message.role == Role::Tool
+            && message.tool_call_id.as_deref() == Some("call_2")
+            && message.content.contains("ok")
+            && message.content.contains("[exit code: 0]")
+    }));
+    let final_done = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Model(ModelEvent::Done { message, .. }) => Some(message),
+            _ => None,
+        })
+        .next_back()
+        .expect("final Done");
+    assert_eq!(final_done.content, "完成");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnFinished { usage: Some(usage), .. } if *usage == Usage::new(3, 3)
+    )));
+    session.close();
+}
+
+#[tokio::test]
+async fn denied_approval_stops_without_executing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolCallingProvider {
+        requests: Arc::clone(&requests),
+        tool_calls: vec![write_call()],
+        final_text: "不会到达".to_string(),
+    });
+    let core = Core::new(CoreConfig::new(provider).with_approval_handler(Arc::new(DenyAll)));
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("写文件")
+        .await
+        .expect("run turn")
+        .collect()
+        .await;
+
+    assert!(!temp.path().join("hello.txt").exists());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::ApprovalDenied { tool_name, tool_call_id },
+            ..
+        } if tool_name == "write_file" && tool_call_id == "call_1"
+    )));
+    assert_eq!(requests.lock().expect("requests lock").len(), 1);
+    session.close();
+}
+
+#[tokio::test]
+async fn missing_approval_handler_stops_tool_execution() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolCallingProvider {
+        requests,
+        tool_calls: vec![write_call()],
+        final_text: "不会到达".to_string(),
+    });
+    let core = Core::new(CoreConfig::new(provider));
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("写文件")
+        .await
+        .expect("run turn")
+        .collect()
+        .await;
+
+    assert!(!temp.path().join("hello.txt").exists());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::ApprovalHandlerMissing,
+            ..
+        }
+    )));
+    session.close();
+}
+
+#[tokio::test]
+async fn read_only_session_rejects_write_tool_without_approval() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolCallingProvider {
+        requests: Arc::clone(&requests),
+        tool_calls: vec![write_call()],
+        final_text: "完成".to_string(),
+    });
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(provider).with_approval_handler(Arc::new(AutoApprove {
+            requests: Arc::clone(&approvals),
+        })),
+    );
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("写文件")
+        .await
+        .expect("run turn")
+        .collect()
+        .await;
+
+    assert!(!temp.path().join("hello.txt").exists());
+    assert!(approvals.lock().expect("approvals lock").is_empty());
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].messages.iter().any(|message| {
+        message.role == Role::Tool && message.content.contains("只读会话不允许执行写工具")
+    }));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::ApprovalDenied { .. } | CoreError::ApprovalHandlerMissing,
+            ..
+        }
+    )));
+    session.close();
+}

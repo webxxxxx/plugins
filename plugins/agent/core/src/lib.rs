@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod approval;
 mod cancel;
 mod core;
 mod error;
@@ -14,7 +15,9 @@ mod message;
 mod provider;
 mod session;
 mod tool;
+mod tools;
 
+pub use approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 pub use cancel::CancelToken;
 pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
 pub use error::{CoreError, ModelError};
@@ -25,4 +28,8 @@ pub use provider::{
     ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
 };
 pub use session::{Run, Session};
-pub use tool::{ToolCall, ToolChoice, ToolSpec};
+pub use tool::{
+    Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSpec,
+};
+pub use tools::exec::ExecTool;
+pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};

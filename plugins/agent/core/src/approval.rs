@@ -1,0 +1,31 @@
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use crate::ids::SessionId;
+
+/// 一次工具调用的审批请求。
+#[derive(Debug, Clone)]
+pub struct ApprovalRequest {
+    pub session_id: SessionId,
+    pub workspace: PathBuf,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub arguments: Value,
+    pub requires_write: bool,
+}
+
+/// 审批决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalDecision {
+    Approve,
+    Deny,
+}
+
+/// 工具调用审批接口。
+#[async_trait]
+pub trait ApprovalHandler: Send + Sync {
+    /// 决定是否允许执行该工具调用。
+    async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision;
+}

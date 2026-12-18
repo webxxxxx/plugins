@@ -1,0 +1,377 @@
+use std::path::Path;
+
+use async_trait::async_trait;
+use glob::Pattern;
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use walkdir::{DirEntry, WalkDir};
+
+use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+
+use super::path::resolve_workspace_path;
+
+const MAX_GREP_MATCHES: usize = 200;
+const MAX_GLOB_RESULTS: usize = 1000;
+
+fn parse_arguments<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ToolError> {
+    serde_json::from_value(arguments)
+        .map_err(|error| ToolError::InvalidArguments(error.to_string()))
+}
+
+fn skip_directory(entry: &DirEntry) -> bool {
+    if entry.depth() == 0 {
+        return true;
+    }
+    if !entry.file_type().is_dir() {
+        return true;
+    }
+    let name = entry.file_name().to_string_lossy();
+    !matches!(name.as_ref(), ".git" | "target" | "node_modules")
+}
+
+fn workspace_root(context: &ToolContext) -> Result<std::path::PathBuf, ToolError> {
+    std::fs::canonicalize(&context.workspace)
+        .map_err(|error| ToolError::Failed(format!("workspace 不可用：{error}")))
+}
+
+fn relative_display(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// 读取工作区内的 UTF-8 文件。
+pub struct ReadFileTool;
+
+#[derive(Deserialize)]
+struct ReadArgs {
+    path: String,
+}
+
+#[async_trait]
+impl Tool for ReadFileTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "read_file",
+            "读取工作区内的 UTF-8 文本文件；path 必须是工作区相对路径。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"}
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    async fn execute(
+        &self,
+        context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let args: ReadArgs = parse_arguments(arguments)?;
+        let path = resolve_workspace_path(&context.workspace, &args.path, false)?;
+        let content = tokio::fs::read_to_string(&path)
+            .await
+            .map_err(|error| ToolError::Failed(format!("读取 {} 失败：{error}", args.path)))?;
+        Ok(ToolOutput::success(content))
+    }
+}
+
+/// 写入工作区内的文件；需要写权限。
+pub struct WriteFileTool;
+
+#[derive(Deserialize)]
+struct WriteArgs {
+    path: String,
+    content: String,
+}
+
+#[async_trait]
+impl Tool for WriteFileTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "write_file",
+            "写入工作区内的 UTF-8 文件；会创建缺失的父目录。path 必须是工作区相对路径。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"}
+                },
+                "required": ["path", "content"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn requires_write(&self) -> bool {
+        true
+    }
+
+    async fn execute(
+        &self,
+        context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let args: WriteArgs = parse_arguments(arguments)?;
+        let path = resolve_workspace_path(&context.workspace, &args.path, false)?;
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| ToolError::Failed(format!("创建目录失败：{error}")))?;
+        }
+        tokio::fs::write(&path, args.content.as_bytes())
+            .await
+            .map_err(|error| ToolError::Failed(format!("写入 {} 失败：{error}", args.path)))?;
+        Ok(ToolOutput::success(format!(
+            "已写入 {} 字节：{}",
+            args.content.len(),
+            args.path
+        )))
+    }
+}
+
+/// 对工作区文件做精确文本替换；需要写权限。
+pub struct EditFileTool;
+
+#[derive(Deserialize)]
+struct EditArgs {
+    path: String,
+    old: String,
+    new: String,
+    #[serde(default)]
+    replace_all: bool,
+}
+
+#[async_trait]
+impl Tool for EditFileTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "edit_file",
+            "把工作区文件中的一段精确文本替换为另一段文本；默认只替换第一处，replace_all=true 时全部替换。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old": {"type": "string"},
+                    "new": {"type": "string"},
+                    "replace_all": {"type": "boolean"}
+                },
+                "required": ["path", "old", "new"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn requires_write(&self) -> bool {
+        true
+    }
+
+    async fn execute(
+        &self,
+        context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let args: EditArgs = parse_arguments(arguments)?;
+        if args.old.is_empty() {
+            return Err(ToolError::InvalidArguments("old 不能为空".to_string()));
+        }
+        let path = resolve_workspace_path(&context.workspace, &args.path, false)?;
+        let content = tokio::fs::read_to_string(&path)
+            .await
+            .map_err(|error| ToolError::Failed(format!("读取 {} 失败：{error}", args.path)))?;
+        let occurrences = content.matches(&args.old).count();
+        if occurrences == 0 {
+            return Err(ToolError::Failed(format!(
+                "未找到要替换的文本：{}",
+                args.path
+            )));
+        }
+        let (updated, replaced) = if args.replace_all {
+            (content.replace(&args.old, &args.new), occurrences)
+        } else {
+            (content.replacen(&args.old, &args.new, 1), 1)
+        };
+        tokio::fs::write(&path, updated.as_bytes())
+            .await
+            .map_err(|error| ToolError::Failed(format!("写入 {} 失败：{error}", args.path)))?;
+        Ok(ToolOutput::success(format!(
+            "已替换 {replaced} 处：{}",
+            args.path
+        )))
+    }
+}
+
+/// 用正则搜索工作区文本文件。
+pub struct GrepTool;
+
+#[derive(Deserialize)]
+struct GrepArgs {
+    pattern: String,
+    path: Option<String>,
+}
+
+#[async_trait]
+impl Tool for GrepTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "grep",
+            "用正则搜索工作区内的 UTF-8 文本文件，返回相对路径:行号:内容；path 可选，默认搜索整个工作区。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string"}
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    async fn execute(
+        &self,
+        context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let args: GrepArgs = parse_arguments(arguments)?;
+        let pattern = Regex::new(&args.pattern)
+            .map_err(|error| ToolError::InvalidArguments(format!("pattern 无效：{error}")))?;
+        let root = resolve_workspace_path(
+            &context.workspace,
+            args.path.as_deref().unwrap_or("."),
+            true,
+        )?;
+        if !root.exists() {
+            return Err(ToolError::Failed(format!(
+                "搜索路径不存在：{}",
+                args.path.as_deref().unwrap_or(".")
+            )));
+        }
+        let workspace_root = workspace_root(context)?;
+        let mut matches = Vec::new();
+        let mut truncated = false;
+        'search: for entry in WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(skip_directory)
+        {
+            let entry = entry.map_err(|error| ToolError::Failed(format!("遍历失败：{error}")))?;
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            for (index, line) in text.lines().enumerate() {
+                if !pattern.is_match(line) {
+                    continue;
+                }
+                if matches.len() >= MAX_GREP_MATCHES {
+                    truncated = true;
+                    break 'search;
+                }
+                matches.push(format!(
+                    "{}:{}:{}",
+                    relative_display(&workspace_root, entry.path()),
+                    index + 1,
+                    line
+                ));
+            }
+        }
+        let mut output = if matches.is_empty() {
+            "没有匹配".to_string()
+        } else {
+            matches.join("\n")
+        };
+        if truncated {
+            output.push_str(&format!("\n[仅返回前 {MAX_GREP_MATCHES} 条匹配]"));
+        }
+        Ok(ToolOutput::success(output))
+    }
+}
+
+/// 用 glob 查找工作区文件。
+pub struct GlobTool;
+
+#[derive(Deserialize)]
+struct GlobArgs {
+    pattern: String,
+    path: Option<String>,
+}
+
+#[async_trait]
+impl Tool for GlobTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "glob",
+            "按 glob 模式查找工作区文件，返回相对路径；path 可选，默认搜索整个工作区。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string"}
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    async fn execute(
+        &self,
+        context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let args: GlobArgs = parse_arguments(arguments)?;
+        let pattern = Pattern::new(&args.pattern)
+            .map_err(|error| ToolError::InvalidArguments(format!("pattern 无效：{error}")))?;
+        let root = resolve_workspace_path(
+            &context.workspace,
+            args.path.as_deref().unwrap_or("."),
+            true,
+        )?;
+        if !root.exists() {
+            return Err(ToolError::Failed(format!(
+                "搜索路径不存在：{}",
+                args.path.as_deref().unwrap_or(".")
+            )));
+        }
+        let workspace_root = workspace_root(context)?;
+        let mut results = Vec::new();
+        let mut truncated = false;
+        for entry in WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(skip_directory)
+        {
+            let entry = entry.map_err(|error| ToolError::Failed(format!("遍历失败：{error}")))?;
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let relative = relative_display(&workspace_root, entry.path());
+            if !pattern.matches(&relative) {
+                continue;
+            }
+            if results.len() >= MAX_GLOB_RESULTS {
+                truncated = true;
+                break;
+            }
+            results.push(relative);
+        }
+        results.sort();
+        let mut output = if results.is_empty() {
+            "没有匹配".to_string()
+        } else {
+            results.join("\n")
+        };
+        if truncated {
+            output.push_str(&format!("\n[仅返回前 {MAX_GLOB_RESULTS} 个结果]"));
+        }
+        Ok(ToolOutput::success(output))
+    }
+}
