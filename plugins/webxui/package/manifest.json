@@ -1537,6 +1537,34 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "page_preview_image",
+      "desc": "渲染当前页面（文件或草稿）并返回 PNG 预览图；优先桌面 WebView2，回退 Obscura 插件截图，都没有则返回 skipped 状态，不阻塞编辑",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "editId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

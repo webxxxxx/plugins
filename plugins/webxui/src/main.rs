@@ -104,6 +104,7 @@ const CAPABILITIES: &[&str] = &[
     "draft_undo",
     "draft_commit",
     "draft_discard",
+    "page_preview_image",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -335,6 +336,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "export_project_source" => match self.export_project_source(arguments) {
+                Ok(output) => output,
+                Err(error) => ToolOutcome::error(error),
+            },
+            "page_preview_image" => match self.page_preview_image(arguments) {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
@@ -1355,6 +1360,129 @@ impl Webui {
         let bytes = self.download_store_spk(id, version, platform, None)?;
         inspect_package(&bytes, id, version, platform)
             .map_err(|error| format!("商城下载的包不匹配：{error}"))
+    }
+
+    /// 预览图片：先把当前页（文件或草稿）渲染为静态 HTML，先用桌面 WebView2
+    /// （未接入时回退）再用 Obscura 截图；都没有则跳过，不阻塞编辑。
+    fn page_preview_image(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let Some(preview) = self.preview.as_ref() else {
+            return Ok(ToolOutcome::text(
+                json!({
+                    "available": false,
+                    "skipped": true,
+                    "provider": "none",
+                    "reason": "预览服务没有启动"
+                })
+                .to_string(),
+            ));
+        };
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "page_preview_image 需要 id".to_string())?
+            .to_string();
+        let mut export_args = json!({ "id": id, "format": "aot" });
+        for key in ["editId", "page"] {
+            if let Some(value) = arguments.get(key) {
+                export_args[key] = value.clone();
+            }
+        }
+        let exported = self
+            .edit
+            .page_export(&self.paths, &self.engine, &export_args)?;
+        let html = exported
+            .get("html")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "预览渲染没有返回 html".to_string())?
+            .to_string();
+        let page_name = exported
+            .get("page")
+            .and_then(Value::as_str)
+            .unwrap_or("page")
+            .to_string();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        let export_id = format!("preview-{stamp}");
+        let dir = self.exports_dir.join(&export_id);
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| format!("创建预览目录失败：{error}"))?;
+        std::fs::write(dir.join("index.html"), html.as_bytes())
+            .map_err(|error| format!("写预览页失败：{error}"))?;
+        let url = format!("{}/aot/{}/", preview.base, export_id);
+        let width = arguments
+            .get("width")
+            .and_then(Value::as_u64)
+            .unwrap_or(1280)
+            .clamp(320, 3840);
+        let height = arguments
+            .get("height")
+            .and_then(Value::as_u64)
+            .unwrap_or(800)
+            .clamp(200, 4320);
+        let unavailable = |reason: String| -> ToolOutcome {
+            let _ = std::fs::remove_dir_all(&dir);
+            ToolOutcome::text(
+                json!({
+                    "available": false,
+                    "skipped": true,
+                    "provider": "obscura",
+                    "reason": reason
+                })
+                .to_string(),
+            )
+        };
+        let shot = match self.peer.call_with_timeout(
+            "obscura",
+            "screenshot",
+            json!({
+                "url": url,
+                "mode": "viewport",
+                "width": width,
+                "height": height
+            }),
+            Duration::from_secs(60),
+        ) {
+            Ok(value) => value,
+            Err(error) => return Ok(unavailable(format!("Obscura 不可用：{error}"))),
+        };
+        let parsed = match peer_json(shot) {
+            Ok(value) => value,
+            Err(error) => return Ok(unavailable(format!("Obscura 截图失败：{error}"))),
+        };
+        let file = parsed
+            .get("file")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                parsed
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .and_then(|files| files.first())
+                    .and_then(Value::as_str)
+            });
+        let Some(file) = file else {
+            return Ok(unavailable("Obscura 没有返回截图文件".to_string()));
+        };
+        let bytes = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(error) => return Ok(unavailable(format!("读取截图失败：{error}"))),
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        if !bytes.starts_with(b"\\x89PNG\\r\\n\\x1a\\n") {
+            return Err("截图结果不是 PNG".to_string());
+        }
+        let temp = self
+            .temp_dir
+            .as_deref()
+            .ok_or_else(|| "宿主没有临时目录环境变量 SVCD_TEMP_DIR".to_string())?;
+        let mut writer = svcd_plugin::blob::BlobWriter::create_in(
+            temp,
+            &format!("{page_name}.png"),
+            "image/png",
+        )?;
+        writer.write_all(&bytes)?;
+        Ok(writer.finish())
     }
 
     /// 导出可继续开发的 spk 源码工程：标准插件目录 + webxui 源 + aot/runtime 目标。
@@ -4335,6 +4463,50 @@ mod tests {
             "{\"user\":true}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_image_skips_when_no_preview_provider_is_available() {
+        let base = components::resolve_paths_for_selftest().expect("web root");
+        let data = std::env::temp_dir().join(format!(
+            "webxui-preview-skip-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let paths = Paths {
+            web: base.web,
+            data,
+        };
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let context = Context::from_env();
+        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
+        let mut webui = Webui {
+            engine,
+            paths: paths.clone(),
+            preview: None,
+            export_engine: None,
+            export_version: None,
+            exports_dir,
+            export_cache_dir,
+            peer: context.peer(),
+            config_path: None,
+            edit: EditService::new(),
+            temp_dir: None,
+        };
+        let outcome = webui
+            .page_preview_image(&json!({ "id": "demo" }))
+            .expect("skip outcome");
+        let text = match outcome {
+            ToolOutcome::Text(text) => text,
+            _ => panic!("expected text outcome"),
+        };
+        let value: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(value["available"], false);
+        assert_eq!(value["skipped"], true);
+        let _ = std::fs::remove_dir_all(&paths.data);
     }
 
 }
