@@ -1,13 +1,11 @@
-#![allow(dead_code)]
-
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, FinishReason,
-    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess,
-    SessionOptions, ToolCall, Usage,
+    HookSpec, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
+    SessionAccess, SessionOptions, ToolCall, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -97,20 +95,31 @@ impl Action {
         Self::Tool("read_file", json!({"path": path}))
     }
 
-    pub fn grep(pattern: &str) -> Self {
-        Self::Tool("grep", json!({"pattern": pattern}))
-    }
-
-    pub fn glob(pattern: &str) -> Self {
-        Self::Tool("glob", json!({"pattern": pattern}))
-    }
-
     pub fn exec(argv: Vec<String>) -> Self {
         Self::Tool("exec", json!({"argv": argv}))
     }
+}
 
-    pub fn skill(name: &str) -> Self {
-        Self::Tool("Skill", json!({"name": name}))
+pub struct ScriptRun {
+    pub name: &'static str,
+    pub argv: Vec<String>,
+    pub input: String,
+    pub expect_output: &'static str,
+}
+
+impl ScriptRun {
+    pub fn new(
+        name: &'static str,
+        argv: Vec<String>,
+        input: &str,
+        expect_output: &'static str,
+    ) -> Self {
+        Self {
+            name,
+            argv,
+            input: input.to_string(),
+            expect_output,
+        }
     }
 }
 
@@ -129,6 +138,8 @@ pub struct Scene {
     pub expect_approvals: Vec<&'static str>,
     pub git_init: bool,
     pub expect_git_commit: bool,
+    pub explicit_prefix: &'static str,
+    pub scripts: Vec<ScriptRun>,
 }
 
 impl Scene {
@@ -153,6 +164,8 @@ impl Scene {
             expect_approvals: Vec::new(),
             git_init: false,
             expect_git_commit: false,
+            explicit_prefix: "/skill:",
+            scripts: Vec::new(),
         }
     }
 
@@ -201,6 +214,16 @@ impl Scene {
 
     pub fn expect_git_commit(mut self) -> Self {
         self.expect_git_commit = true;
+        self
+    }
+
+    pub fn plain_explicit(mut self) -> Self {
+        self.explicit_prefix = "/";
+        self
+    }
+
+    pub fn with_script(mut self, script: ScriptRun) -> Self {
+        self.scripts.push(script);
         self
     }
 }
@@ -316,23 +339,11 @@ fn assert_no_forbidden_calls(approvals: &[ApprovalRequest]) {
     }
 }
 
-fn write_evidence(scene: &Scene, approvals: &[ApprovalRequest], requests: usize, events: usize) {
+fn write_evidence(scene: &Scene, payload: Value) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join("l2-evidence");
     let _ = std::fs::create_dir_all(&dir);
-    let payload = json!({
-        "test_id": scene.evidence_id,
-        "skill": scene.skill,
-        "platform": std::env::consts::OS,
-        "model_visible": scene.model_visible,
-        "requests": requests,
-        "events": events,
-        "approvals": approvals.iter().map(|request| request.tool_name.clone()).collect::<Vec<_>>(),
-        "operator_inputs": [scene.prompt.clone(), scene.follow_up.clone()],
-        "expected_files": scene.expect_files.iter().map(|(path, _)| *path).collect::<Vec<_>>(),
-        "git_commit_expected": scene.expect_git_commit,
-    });
     let _ = std::fs::write(
         dir.join(format!("{}.json", scene.evidence_id)),
         serde_json::to_string_pretty(&payload).expect("evidence json"),
@@ -398,22 +409,7 @@ pub async fn run_scene(scene: Scene) {
     let first_prompt = if scene.model_visible {
         scene.prompt.clone()
     } else {
-        let outcome = session
-            .execute_command(&format!("/skill:{} {}", scene.skill, scene.prompt))
-            .await
-            .expect("execute explicit skill")
-            .expect("explicit command outcome");
-        let invocation = match outcome {
-            agent_core::CommandOutcome::Skill(invocation) => invocation,
-            other => panic!("unexpected command outcome: {other:?}"),
-        };
-        let catalog = session.skills().expect("skills");
-        let body = catalog
-            .skill(&invocation.skill_name)
-            .expect("explicit skill body")
-            .body
-            .clone();
-        format!("{body}\n\n模拟操作员输入：{}", scene.prompt)
+        format!("{}{} {}", scene.explicit_prefix, scene.skill, scene.prompt)
     };
     let first_events: Vec<AgentEvent> = session
         .run(first_prompt)
@@ -432,6 +428,25 @@ pub async fn run_scene(scene: Scene) {
         all_events.extend(events);
     }
 
+    let mut script_results = Vec::new();
+    for script in &scene.scripts {
+        let spec = HookSpec::new(script.name, script.argv.clone()).with_input(script.input.clone());
+        let result = session.run_script(spec).await.expect("run scene script");
+        assert!(!result.is_error, "{} 脚本执行失败", scene.evidence_id);
+        assert!(
+            result.output.contains(script.expect_output),
+            "{} 脚本输出缺少 {}",
+            scene.evidence_id,
+            script.expect_output
+        );
+        script_results.push(json!({
+            "name": script.name,
+            "is_error": result.is_error,
+            "exit_code": result.exit_code,
+            "output": result.output,
+            "events": format!("{:?}", result.events),
+        }));
+    }
     assert!(
         !all_events
             .iter()
@@ -464,11 +479,15 @@ pub async fn run_scene(scene: Scene) {
             path
         );
     }
+    let final_head = if scene.git_init {
+        Some(run_git(&workspace, &["rev-parse", "HEAD"]))
+    } else {
+        None
+    };
     if scene.expect_git_commit {
-        let head = run_git(&workspace, &["rev-parse", "HEAD"]);
         assert_ne!(
-            Some(head),
-            initial_head,
+            final_head.as_deref(),
+            initial_head.as_deref(),
             "{} 没有产生新的本地 git commit",
             scene.evidence_id
         );
@@ -512,11 +531,41 @@ pub async fn run_scene(scene: Scene) {
         });
         assert!(saw_text, "{} 缺少最终文本事件", scene.evidence_id);
     }
-    write_evidence(
-        &scene,
-        &approvals_snapshot,
-        requests_handle.lock().expect("requests lock").len(),
-        all_events.len(),
-    );
+    let payload = json!({
+        "test_id": scene.evidence_id,
+        "skill": scene.skill,
+        "platform": std::env::consts::OS,
+        "model_visible": scene.model_visible,
+        "requests": requests_handle.lock().expect("requests lock").len(),
+        "events": all_events.iter().map(|event| format!("{event:?}")).collect::<Vec<_>>(),
+        "approvals": approvals_snapshot.iter().map(|request| json!({
+            "tool_name": request.tool_name.clone(),
+            "tool_call_id": request.tool_call_id.clone(),
+            "arguments": request.arguments.clone(),
+            "requires_write": request.requires_write,
+        })).collect::<Vec<_>>(),
+        "fixtures": scene.fixture.iter().map(|(path, content)| json!({
+            "path": path,
+            "content": content,
+        })).collect::<Vec<_>>(),
+        "files": scene.expect_files.iter().map(|(path, expected)| {
+            let actual = std::fs::read_to_string(workspace.join(path)).unwrap_or_default();
+            json!({
+                "path": path,
+                "expected_contains": expected,
+                "actual": actual,
+            })
+        }).collect::<Vec<_>>(),
+        "operator_inputs": [scene.prompt.clone(), scene.follow_up.clone()],
+        "expected_approvals": scene.expect_approvals,
+        "scripts": script_results,
+        "git": {
+            "initial_head": initial_head,
+            "final_head": final_head,
+            "commit_expected": scene.expect_git_commit,
+        },
+        "transcript": transcript,
+    });
+    write_evidence(&scene, payload);
     session.close();
 }

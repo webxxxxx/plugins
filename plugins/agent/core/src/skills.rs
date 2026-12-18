@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -314,22 +314,25 @@ fn split_frontmatter(content: &str) -> Result<(String, String), SkillError> {
 
 pub(crate) struct SkillCatalogSource {
     source: Arc<dyn SkillSource>,
-    cache: OnceLock<Result<Arc<SkillCatalog>, SkillError>>,
+    cache: Mutex<Option<Arc<SkillCatalog>>>,
 }
 
 impl SkillCatalogSource {
     pub(crate) fn new(source: Arc<dyn SkillSource>) -> Self {
         Self {
             source,
-            cache: OnceLock::new(),
+            cache: Mutex::new(None),
         }
     }
 
     pub(crate) fn catalog(&self) -> Result<Arc<SkillCatalog>, SkillError> {
-        match self.cache.get_or_init(|| self.source.load().map(Arc::new)) {
-            Ok(catalog) => Ok(Arc::clone(catalog)),
-            Err(error) => Err(error.clone()),
+        let mut cache = self.cache.lock().expect("skill cache lock poisoned");
+        if let Some(catalog) = cache.as_ref() {
+            return Ok(Arc::clone(catalog));
         }
+        let catalog = Arc::new(self.source.load()?);
+        *cache = Some(Arc::clone(&catalog));
+        Ok(catalog)
     }
 }
 
@@ -353,14 +356,17 @@ impl Tool for SkillTool {
     fn spec(&self) -> ToolSpec {
         let mut description =
             String::from("按名称加载一个模型可调用技能的完整正文。可加载的技能：\n");
-        if let Ok(catalog) = self.skills.catalog() {
-            for skill in catalog.model_visible() {
-                description.push_str(&format!("- {}: {}", skill.name, skill.description));
-                if let Some(hint) = skill.argument_hint {
-                    description.push_str(&format!("（参数提示：{hint}）"));
+        match self.skills.catalog() {
+            Ok(catalog) => {
+                for skill in catalog.model_visible() {
+                    description.push_str(&format!("- {}: {}", skill.name, skill.description));
+                    if let Some(hint) = skill.argument_hint {
+                        description.push_str(&format!("（参数提示：{hint}）"));
+                    }
+                    description.push('\n');
                 }
-                description.push('\n');
             }
+            Err(error) => description.push_str(&format!("（技能加载失败：{error}）\n")),
         }
         ToolSpec::new(
             "Skill",

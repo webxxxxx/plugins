@@ -1,7 +1,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use support::{check_argv, run_scene, Action, Scene};
+use support::{check_argv, run_scene, Action, Scene, ScriptRun};
 
 #[tokio::test]
 async fn l2_a_codebase_design() {
@@ -27,22 +27,48 @@ async fn l2_a_codebase_design() {
 
 #[tokio::test]
 async fn l2_a_diagnosing_bugs() {
-    let mut scene = Scene::visible(
-        "l2_a_diagnosing_bugs",
-        "diagnosing-bugs",
-        "operator reports seeded bug",
-        "bug fixed",
+    // 上游 scripts/hitl-loop.template.sh 的本地等价：读取模拟操作员 stdin。
+    #[cfg(windows)]
+    let (script_path, script_content, argv) = (
+        "hitl.cmd",
+        "@echo off\r\nset /p errored=\r\nset /p msg=\r\necho ERRORED=%errored%\r\necho ERROR_MSG=%msg%\r\n",
+        vec![
+            "cmd.exe".to_string(),
+            "/C".to_string(),
+            "hitl.cmd".to_string(),
+        ],
+    );
+    #[cfg(not(windows))]
+    let (script_path, script_content, argv) = (
+        "hitl.sh",
+        "#!/bin/sh\nread -r errored\nread -r msg\necho \"ERRORED=$errored\"\necho \"ERROR_MSG=$msg\"\n",
+        vec!["sh".to_string(), "hitl.sh".to_string()],
+    );
+    run_scene(
+        Scene::visible(
+            "l2_a_diagnosing_bugs",
+            "diagnosing-bugs",
+            "operator reports seeded bug",
+            "bug fixed",
+        )
+        .fixture("bug.txt", "status: broken\n")
+        .fixture(script_path, script_content)
+        .action(Action::read("bug.txt"))
+        .action(Action::edit("bug.txt", "broken", "fixed"))
+        .action(Action::exec(check_argv("bug.txt", "fixed")))
+        .with_script(ScriptRun::new(
+            "hitl-loop",
+            argv,
+            "y\nexport failed\n",
+            "ERRORED=y",
+        ))
+        .expect_file("bug.txt", "fixed")
+        .expect_approval("Skill")
+        .expect_approval("edit_file")
+        .expect_approval("exec")
+        .expect_approval("script:hitl-loop"),
     )
-    .fixture("bug.txt", "status: broken\n")
-    .action(Action::read("bug.txt"))
-    .action(Action::edit("bug.txt", "broken", "fixed"))
-    .action(Action::exec(check_argv("bug.txt", "fixed")))
-    .expect_file("bug.txt", "fixed")
-    .expect_approval("Skill")
-    .expect_approval("edit_file")
-    .expect_approval("exec");
-    scene = scene.expect_approval("read_file");
-    run_scene(scene).await;
+    .await;
 }
 
 #[tokio::test]
@@ -346,6 +372,7 @@ async fn l2_a_writing_shape() {
 
 #[tokio::test]
 async fn l2_a_handoff() {
+    // OS temp 在本地等价为 workspace 内受管 temp 目录。
     run_scene(
         Scene::hidden(
             "l2_a_handoff",
@@ -353,13 +380,15 @@ async fn l2_a_handoff() {
             "next session continue L2",
             "handoff written",
         )
+        .fixture(".tmp/README.md", "managed temp\n")
         .fixture("notes.md", "# Notes\ncurrent state\n")
         .action(Action::write(
-            "handoff.md",
+            ".tmp/handoff.md",
             "# Handoff\nnext: continue L2\n",
         ))
-        .expect_file("handoff.md", "next: continue L2")
-        .expect_approval("write_file"),
+        .expect_file(".tmp/handoff.md", "next: continue L2")
+        .expect_approval("write_file")
+        .plain_explicit(),
     )
     .await;
 }
@@ -404,7 +433,8 @@ async fn l2_a_wait_what() {
         )
         .fixture("GLOSSARY.md", "# Glossary\nWidget: a local component\n")
         .action(Action::read("GLOSSARY.md"))
-        .expect_approval("read_file"),
+        .expect_approval("read_file")
+        .plain_explicit(),
     )
     .await;
 }
