@@ -6,6 +6,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 协议 1、`ready: notify`、无自带 HTTP 服务
 - 能力：组件导入 / 组件列表 / 画布编辑 / 文件与版本 / 导入导出 / AOT 导出 / 独立预览
 - 运行期不需要 Node：Svelte 编译器、`compileSurface`、服务端运行时都跑在插件内的 QuickJS
+- AI 调用能力创建/修改页面时按 [WebXUI skill](../../skills/webxui/SKILL.md) 执行；完整能力参数见 [REFERENCE.md](../../skills/webxui/REFERENCE.md)
 
 ## 配置（AI refine 自动模式）
 
