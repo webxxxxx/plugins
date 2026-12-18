@@ -90,6 +90,7 @@ const CAPABILITIES: &[&str] = &[
     "publish_plan",
     "publish_project",
     "publish_app",
+    "export_project_source",
     "project_create",
     "page_add",
     "table_add",
@@ -331,6 +332,10 @@ impl Plugin for Webui {
             },
             "publish_app" => match self.publish_app(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "export_project_source" => match self.export_project_source(arguments) {
+                Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
             "project_create" => match self.edit.project_create(&self.paths, arguments) {
@@ -1350,6 +1355,227 @@ impl Webui {
         let bytes = self.download_store_spk(id, version, platform, None)?;
         inspect_package(&bytes, id, version, platform)
             .map_err(|error| format!("商城下载的包不匹配：{error}"))
+    }
+
+    /// 导出可继续开发的 spk 源码工程：标准插件目录 + webxui 源 + aot/runtime 目标。
+    fn export_project_source(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "export_project_source 需要 id".to_string())?
+            .to_string();
+        let file = files::get(&self.paths, &id)?;
+        let raw = arguments
+            .get("app")
+            .cloned()
+            .or_else(|| file.get("app").cloned())
+            .unwrap_or_else(|| json!({}));
+        let (app, errors) = publish::normalize_meta(&file, &raw);
+        if !errors.is_empty() {
+            return Err(format!("应用元数据不完整：{}", errors.join("；")));
+        }
+        let app_id = app
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "应用缺少 id".to_string())?
+            .to_string();
+        let name = app
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(&app_id)
+            .to_string();
+        let version = app
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("0.1.0")
+            .to_string();
+        let desc = app.get("desc").and_then(Value::as_str).unwrap_or("").to_string();
+        let entry_page = app
+            .get("entryPage")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let host = publish_platform_host();
+        let platforms: Vec<String> = match host {
+            Some(host) => vec![host],
+            None => publish::PLATFORMS.iter().map(|value| value.to_string()).collect(),
+        };
+        let pretty = |value: &Value| -> Vec<u8> {
+            let mut text = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
+            text.push('\n');
+            text.into_bytes()
+        };
+
+        // AOT 目标：复用现有站点导出。
+        let mut export_args = json!({ "file": id });
+        if !entry_page.is_empty() {
+            export_args["entryPage"] = json!(entry_page);
+        }
+        let export = self.export_site(&export_args)?;
+        let export_id = export
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "AOT 导出没有返回 id".to_string())?
+            .to_string();
+        let aot_files = read_tree(&self.exports_dir.join(&export_id))?;
+        // runtime 目标：当前版本导出入口页的 A2UI runtime 站点（内置组件）。
+        if entry_page.is_empty() {
+            return Err("项目没有入口页面；先 page_add 并在 app.entryPage 指定入口".to_string());
+        }
+        let runtime_files = self.edit.page_export_runtime_entries(
+            &self.paths,
+            &self.engine,
+            &json!({ "id": id, "page": entry_page }),
+        )?;
+
+        let cargo = format!(
+            "[package]\nname = \"{app_id}\"\nversion = \"{version}\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsvcd-plugin = {{ path = \"../../sdk/rust\" }}\nserde_json = \"1\"\n\n[[bin]]\nname = \"{app_id}\"\npath = \"src/main.rs\"\n"
+        );
+        let main_rs = r#"//! WebXUI 导出的应用插件：在前端页面之外补上你的后台能力。
+//!
+//! 改 `call()` 与 `package/manifest.json` 的 capabilities，然后运行：
+//!   ./build.sh aot
+//!   ./build.sh runtime
+
+use serde_json::{json, Value};
+use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
+
+struct App;
+
+impl Plugin for App {
+    const CAPABILITIES: &'static [&'static str] = &["ping"];
+
+    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        match name {
+            "ping" => {
+                let message = arguments
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("pong");
+                ToolOutcome::text(json!({ "ok": true, "message": message }).to_string())
+            }
+            other => ToolOutcome::error(format!("unknown tool: {other}")),
+        }
+    }
+}
+
+fn main() -> Exit {
+    let context = Context::from_env();
+    serve(context, App)
+}
+"#;
+        let build_sh = r#"#!/bin/sh
+# 用法：./build.sh [aot|runtime]
+# 生成 package/payload/web 后调用 plugin-tools build 打包标准 spk。
+set -eu
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+TARGET=${1:-aot}
+case "$TARGET" in
+  aot|runtime) ;;
+  *) echo "用法: ./build.sh [aot|runtime]" >&2; exit 2 ;;
+esac
+rm -rf "$DIR/package/payload/web"
+mkdir -p "$DIR/package/payload/web"
+cp -R "$DIR/webxui/targets/$TARGET/." "$DIR/package/payload/web/"
+exec plugin-tools build --dir "$DIR"
+"#;
+        let readme = format!(
+            "# {name}\n\nWebXUI 导出的可开发 spk 插件工程，无 Node 构建依赖。\n\n- `webxui/project.json`：项目源（页面、表、元数据）\n- `webxui/assets/`：项目资源\n- `webxui/targets/aot/`：预生成 AOT 站点\n- `webxui/targets/runtime/`：预生成入口页 A2UI runtime 站点\n- `src/main.rs`、`package/manifest.json`：你的后台能力代码与声明（二次导出不会覆盖）\n\n在 `plugins/plugins/<id>/` 下构建：\n\n```sh\n./build.sh aot      # 使用 AOT 前端产物并打包 spk\n./build.sh runtime  # 使用 A2UI runtime 前端产物并打包 spk\n```\n\n需要本机 `plugin-tools` 与 Rust 工具链；`svcd-plugin` 依赖按 plugins 仓布局 `../../sdk/rust`。\n"
+        );
+        let manifest = json!({
+            "schema": 1,
+            "id": app_id,
+            "name": name,
+            "version": version,
+            "desc": desc,
+            "protocol": 1,
+            "exec": { "path": format!("payload/bin/{app_id}"), "ready": "notify" },
+            "ui": { "type": "web", "entry": "index.html" },
+            "capabilities": [{
+                "name": "ping",
+                "desc": "示例能力：回显 message，用于验证插件协议",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "message": { "type": "string" } },
+                    "additionalProperties": false
+                }
+            }]
+        });
+
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        entries.push((
+            ".plugin.json".into(),
+            pretty(&json!({
+                "name": app_id,
+                "language": "rust",
+                "platforms": platforms,
+                "variants": []
+            })),
+        ));
+        entries.push((
+            "build.json".into(),
+            pretty(&json!({
+                "build": {
+                    "command": ["cargo", "build", "--release", "--target", "{platform}"],
+                    "artifact": "target/{platform}/release/{name}"
+                }
+            })),
+        ));
+        entries.push(("Cargo.toml".into(), cargo.into_bytes()));
+        entries.push(("src/main.rs".into(), main_rs.as_bytes().to_vec()));
+        entries.push(("build.sh".into(), build_sh.as_bytes().to_vec()));
+        entries.push(("README.md".into(), readme.into_bytes()));
+        entries.push((".gitignore".into(), b"target/\ndist/\npackage/payload/web/\n".to_vec()));
+        entries.push(("package/manifest.json".into(), pretty(&manifest)));
+        entries.push((
+            "webxui/project.json".into(),
+            pretty(&file),
+        ));
+        let assets_dir = crate::assets::assets_dir(&self.paths, &id);
+        if assets_dir.is_dir() {
+            for (path, bytes) in read_tree(&assets_dir)? {
+                entries.push((format!("webxui/assets/{path}"), bytes));
+            }
+        }
+        for (path, bytes) in aot_files {
+            entries.push((format!("webxui/targets/aot/{path}"), bytes));
+        }
+        for (path, bytes) in runtime_files {
+            entries.push((format!("webxui/targets/runtime/{path}"), bytes));
+        }
+
+        if let Some(out) = arguments.get("outDir").and_then(Value::as_str) {
+            let out_path = PathBuf::from(out);
+            if !out_path.is_absolute() {
+                return Err("outDir 必须是绝对路径".to_string());
+            }
+            std::fs::create_dir_all(&out_path)
+                .map_err(|error| format!("创建 {}: {error}", out_path.display()))?;
+            let target = publish::write_project_dir(&out_path, &app_id, &entries)?;
+            return Ok(ToolOutcome::text(
+                json!({
+                    "ok": true,
+                    "appId": app_id,
+                    "path": target.to_string_lossy(),
+                    "targets": ["aot", "runtime"],
+                    "entryPage": entry_page,
+                    "files": entries.len(),
+                    "note": "在 plugins 仓的 plugins/<id>/ 下运行 build.sh [aot|runtime] 构建 spk"
+                })
+                .to_string(),
+            ));
+        }
+        let zip = publish::zip_project(&app_id, &entries)?;
+        let temp = temp_dir()?;
+        let mut writer = svcd_plugin::blob::BlobWriter::create_in(
+            &temp,
+            &format!("{app_id}-source.zip"),
+            "application/zip",
+        )?;
+        writer
+            .write_all(&zip)
+            .map_err(|error| format!("写源码工程 zip 失败: {error}"))?;
+        Ok(writer.finish())
     }
 
     /// 发布导出：检查 -> 取 flow 定义 -> 取依赖 .spk -> 渲染 AOT -> 写工程/zip。
@@ -3926,4 +4152,100 @@ mod tests {
         .expect_err("an MCP error envelope must not parse its text as a result");
         assert!(failed.contains("签名密钥不可用"), "{failed}");
     }
+    #[test]
+    fn export_project_source_writes_buildable_scaffold_with_both_targets() {
+        let base = components::resolve_paths_for_selftest().expect("web root");
+        let data = std::env::temp_dir().join(format!(
+            "webxui-source-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let paths = Paths {
+            web: base.web,
+            data: data.clone(),
+        };
+        let page = json!({
+            "name": "home",
+            "title": "首页",
+            "snapshot": {
+                "surfaceId": "home",
+                "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+                "dataModel": {},
+                "components": [
+                    { "id": "root", "component": "Column", "children": ["title"] },
+                    { "id": "title", "component": "Text", "text": "你好" }
+                ]
+            }
+        });
+        files::save(&paths, "demo", None, &[page], None, None).expect("save");
+        files::save_app(
+            &paths,
+            "demo",
+            &json!({
+                "id": "demoapp",
+                "name": "演示应用",
+                "version": "0.1.0",
+                "entryPage": "home"
+            }),
+        )
+        .expect("app");
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let context = Context::from_env();
+        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
+        let mut webui = Webui {
+            engine,
+            paths: paths.clone(),
+            preview: None,
+            export_engine: None,
+            export_version: None,
+            exports_dir,
+            export_cache_dir,
+            peer: context.peer(),
+            config_path: None,
+            edit: EditService::new(),
+            temp_dir: None,
+        };
+        let out = data.join("out");
+        let outcome = webui
+            .export_project_source(&json!({
+                "id": "demo",
+                "outDir": out.to_string_lossy()
+            }))
+            .expect("source export");
+        let text = match outcome {
+            ToolOutcome::Text(text) => text,
+            _ => panic!("expected text outcome"),
+        };
+        let result: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["appId"], "demoapp");
+        let root = out.join("demoapp");
+        for path in [
+            ".plugin.json",
+            "build.json",
+            "Cargo.toml",
+            "src/main.rs",
+            "build.sh",
+            "package/manifest.json",
+            "webxui/project.json",
+            "webxui/targets/aot/index.html",
+            "webxui/targets/runtime/p/home/index.html",
+        ] {
+            assert!(root.join(path).is_file(), "missing {path}");
+        }
+        let build_sh = std::fs::read_to_string(root.join("build.sh")).expect("build.sh");
+        assert!(build_sh.contains("aot|runtime"));
+        assert!(build_sh.contains("plugin-tools build"));
+        let manifest: Value = serde_json::from_slice(
+            &std::fs::read(root.join("package/manifest.json")).expect("manifest"),
+        )
+        .expect("manifest json");
+        assert_eq!(manifest["id"], "demoapp");
+        assert_eq!(manifest["exec"]["path"], "payload/bin/demoapp");
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
 }

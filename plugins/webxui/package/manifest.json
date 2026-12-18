@@ -1514,6 +1514,29 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "export_project_source",
+      "desc": "导出可继续开发的 spk 源码工程（标准插件目录 + webxui 项目源 + AOT/runtime 目标 + build.sh 双目标构建）；可写目录或返回 zip blob",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "app": {
+            "type": "object"
+          },
+          "outDir": {
+            "type": "string",
+            "description": "绝对路径输出目录；省略返回 zip blob"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

@@ -701,14 +701,13 @@ impl EditService {
         Ok(())
     }
 
-    /// 导出 A2UI runtime 站点 ZIP：内嵌 snapshot 与预览构建产物，页面内 fetch
-    /// 由一层小 shim 回答 /api/page 与 /api/components，不依赖插件服务。
-    pub fn page_export_runtime_zip(
+    /// 导出 A2UI runtime 站点文件集合（供 zip 与源码工程复用）。
+    pub fn page_export_runtime_entries(
         &self,
         paths: &Paths,
         engine: &Engine,
         arguments: &Value,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
         let project = require_str(arguments, "id", "page_export")?;
         let document = if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
             self.drafts
@@ -808,6 +807,18 @@ impl EditService {
             }
         }
         entries.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(entries)
+    }
+
+    /// 导出 A2UI runtime 站点 ZIP：内嵌 snapshot 与预览构建产物，页面内 fetch
+    /// 由一层小 shim 回答 /api/page 与 /api/components，不依赖插件服务。
+    pub fn page_export_runtime_zip(
+        &self,
+        paths: &Paths,
+        engine: &Engine,
+        arguments: &Value,
+    ) -> Result<Vec<u8>, String> {
+        let entries = self.page_export_runtime_entries(paths, engine, arguments)?;
         crate::export_zip::build_zip(&entries)
     }
 
