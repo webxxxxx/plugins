@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use agent_core::{
     AgentEvent, CancelToken, Core, CoreConfig, FinishReason, Message, ModelError, ModelEvent,
     ModelProvider, ModelRequest, OpenAiProvider, OpenAiProviderConfig, SessionAccess,
-    SessionOptions, ToolCall, ToolSpec, Usage,
+    SessionOptions, ToolCall, ToolChoice, ToolSpec, Usage,
 };
 use futures::StreamExt;
 use serde_json::{json, Value};
@@ -53,6 +53,7 @@ impl FakeChunk {
 enum FakeBody {
     Sse(Vec<FakeChunk>),
     Text(String),
+    SlowText { body: String, delay: Duration },
     Silent(Duration),
 }
 
@@ -73,6 +74,16 @@ impl FakeResponse {
         Self {
             status,
             body: FakeBody::Text(body.to_string()),
+        }
+    }
+
+    fn slow_json(status: u16, body: &str, delay: Duration) -> Self {
+        Self {
+            status,
+            body: FakeBody::SlowText {
+                body: body.to_string(),
+                delay,
+            },
         }
     }
 
@@ -105,7 +116,8 @@ impl FakeServer {
 
         let handle = thread::spawn(move || {
             let mut pending: VecDeque<FakeResponse> = responses.into();
-            while !stop_for_thread.load(Ordering::Relaxed) {
+            let mut workers: Vec<JoinHandle<()>> = Vec::new();
+            while !stop_for_thread.load(Ordering::Relaxed) && !pending.is_empty() {
                 let stream = match listener.accept() {
                     Ok((stream, _)) => stream,
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -117,19 +129,21 @@ impl FakeServer {
                 let Some(response) = pending.pop_front() else {
                     break;
                 };
-                let mut stream = stream;
-                let _ = stream.set_nonblocking(false);
-                let Ok(request) = read_request(&mut stream) else {
-                    continue;
-                };
-                requests_for_thread
-                    .lock()
-                    .expect("requests lock")
-                    .push(request);
-                write_response(&mut stream, response);
-                if pending.is_empty() {
-                    break;
-                }
+                let requests_for_worker = Arc::clone(&requests_for_thread);
+                workers.push(thread::spawn(move || {
+                    let mut stream = stream;
+                    let _ = stream.set_nonblocking(false);
+                    if let Ok(request) = read_request(&mut stream) {
+                        requests_for_worker
+                            .lock()
+                            .expect("requests lock")
+                            .push(request);
+                    }
+                    write_response(&mut stream, response);
+                }));
+            }
+            for worker in workers {
+                let _ = worker.join();
             }
         });
 
@@ -204,6 +218,21 @@ fn write_response(stream: &mut TcpStream, response: FakeResponse) {
                 body.len()
             );
             let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+            let _ = stream.flush();
+        }
+        FakeBody::SlowText { body, delay } => {
+            let head = format!(
+                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response.status,
+                reason_phrase(response.status),
+                body.len()
+            );
+            if stream.write_all(head.as_bytes()).is_err() {
+                return;
+            }
+            let _ = stream.flush();
+            thread::sleep(delay);
             let _ = stream.write_all(body.as_bytes());
             let _ = stream.flush();
         }
@@ -425,7 +454,12 @@ async fn assembles_tool_call_fragments_and_sends_tool_definitions() {
         "读取文件",
         json!({"type": "object"}),
     )];
-    let events = collect_events(&provider, vec![Message::user("read it")], tools).await;
+    let request = ModelRequest::new(vec![Message::user("read it")], CancelToken::new())
+        .with_tools(tools)
+        .with_model("override-model")
+        .with_tool_choice(ToolChoice::Function("read_file".to_string()));
+    let stream = provider.stream(request).await.expect("provider stream");
+    let events: Vec<ModelEvent> = stream.collect().await;
 
     let started: Vec<(usize, String, String)> = events
         .iter()
@@ -513,11 +547,14 @@ async fn assembles_tool_call_fragments_and_sends_tool_definitions() {
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     let body = requests[0].body_json();
+    assert_eq!(body["model"], json!("override-model"));
     assert_eq!(body["tools"][0]["function"]["name"], json!("read_file"));
     assert_eq!(
         body["tools"][0]["function"]["parameters"]["type"],
         json!("object")
     );
+    assert_eq!(body["tool_choice"]["type"], json!("function"));
+    assert_eq!(body["tool_choice"]["function"]["name"], json!("read_file"));
 }
 
 #[tokio::test]
@@ -558,6 +595,51 @@ async fn coalesces_deltas_when_configured() {
 }
 
 #[tokio::test]
+async fn flushes_pending_deltas_after_coalesce_window() {
+    let chunks = vec![
+        FakeChunk::now(sse_json(json!({
+            "choices": [{"delta": {"content": "a"}}]
+        }))),
+        FakeChunk::delayed(
+            sse_json(json!({
+                "choices": [{"delta": {"content": "b"}, "finish_reason": "stop"}]
+            })),
+            Duration::from_millis(400),
+        ),
+        FakeChunk::now(sse_data("[DONE]")),
+    ];
+    let server = FakeServer::start(vec![FakeResponse::sse(chunks)]);
+    let mut config = base_config(server.base_url());
+    config.coalesce_deltas = true;
+    config.coalesce_max_chars = 1000;
+    config.coalesce_window = Some(Duration::from_millis(40));
+    let provider = OpenAiProvider::new(config).expect("provider");
+    let start = Instant::now();
+    let mut stream = provider
+        .stream(ModelRequest::new(
+            vec![Message::user("hi")],
+            CancelToken::new(),
+        ))
+        .await
+        .expect("provider stream");
+    let mut first_delta_at = None;
+    let mut deltas = Vec::new();
+    while let Some(event) = stream.next().await {
+        if let ModelEvent::TextDelta(text) = event {
+            if first_delta_at.is_none() {
+                first_delta_at = Some(start.elapsed());
+            }
+            deltas.push(text);
+        }
+    }
+    assert_eq!(deltas, vec!["a".to_string(), "b".to_string()]);
+    assert!(
+        first_delta_at.expect("first delta") < Duration::from_millis(250),
+        "窗口到期应先冲刷第一个 delta"
+    );
+}
+
+#[tokio::test]
 async fn retries_transient_http_status_and_then_succeeds() {
     let chunks = vec![
         FakeChunk::now(sse_json(json!({
@@ -582,6 +664,32 @@ async fn retries_transient_http_status_and_then_succeeds() {
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].path, "/v1/chat/completions");
     assert_eq!(requests[1].path, "/v1/chat/completions");
+}
+
+#[tokio::test]
+async fn retries_request_timeout_and_then_succeeds() {
+    let chunks = vec![
+        FakeChunk::now(sse_json(json!({
+            "choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]
+        }))),
+        FakeChunk::now(sse_data("[DONE]")),
+    ];
+    let server = FakeServer::start(vec![
+        FakeResponse::silent(Duration::from_millis(400)),
+        FakeResponse::sse(chunks),
+    ]);
+    let mut config = base_config(server.base_url());
+    config.timeout = Duration::from_millis(100);
+    config.max_retries = 1;
+    config.retry_delay = Duration::from_millis(1);
+    config.coalesce_deltas = false;
+    let provider = OpenAiProvider::new(config).expect("provider");
+    let events = collect_events(&provider, vec![Message::user("hi")], Vec::new()).await;
+
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, ModelEvent::Done { .. })));
+    assert_eq!(server.requests().len(), 2);
 }
 
 #[tokio::test]
@@ -686,6 +794,37 @@ async fn cancel_stops_streaming_promptly() {
 }
 
 #[tokio::test]
+async fn cancel_interrupts_error_body_read() {
+    let server = FakeServer::start(vec![FakeResponse::slow_json(
+        500,
+        r#"{"error":"slow"}"#,
+        Duration::from_millis(500),
+    )]);
+    let mut config = base_config(server.base_url());
+    config.timeout = Duration::from_secs(5);
+    config.max_retries = 0;
+    let provider = OpenAiProvider::new(config).expect("provider");
+    let cancel = CancelToken::new();
+    let canceller = {
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            cancel.cancel();
+        })
+    };
+    let start = Instant::now();
+    let result = provider
+        .stream(ModelRequest::new(vec![Message::user("hi")], cancel))
+        .await;
+    assert!(matches!(result, Err(ModelError::Cancelled)));
+    assert!(
+        start.elapsed() < Duration::from_millis(400),
+        "取消应中断错误响应体读取"
+    );
+    canceller.await.expect("canceller task");
+}
+
+#[tokio::test]
 async fn reports_request_timeout() {
     let server = FakeServer::start(vec![FakeResponse::silent(Duration::from_millis(500))]);
     let mut config = base_config(server.base_url());
@@ -700,6 +839,37 @@ async fn reports_request_timeout() {
         ))
         .await;
     assert!(matches!(result, Err(ModelError::Transport(_))));
+}
+
+#[tokio::test]
+async fn reports_stream_read_timeout() {
+    let chunks = vec![
+        FakeChunk::now(sse_json(json!({
+            "choices": [{"delta": {"content": "one"}}]
+        }))),
+        FakeChunk::delayed(
+            sse_json(json!({
+                "choices": [{"delta": {"content": "two"}, "finish_reason": "stop"}]
+            })),
+            Duration::from_millis(300),
+        ),
+        FakeChunk::now(sse_data("[DONE]")),
+    ];
+    let server = FakeServer::start(vec![FakeResponse::sse(chunks)]);
+    let mut config = base_config(server.base_url());
+    config.timeout = Duration::from_millis(100);
+    config.max_retries = 0;
+    config.coalesce_deltas = false;
+    let provider = OpenAiProvider::new(config).expect("provider");
+    let events = collect_events(&provider, vec![Message::user("hi")], Vec::new()).await;
+
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ModelEvent::Error(ModelError::Transport(message)) if message.contains("超时")
+    )));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, ModelEvent::Done { .. })));
 }
 
 #[tokio::test]
@@ -719,8 +889,8 @@ async fn slow_consumer_drains_bounded_stream_without_loss() {
     config.stream_buffer = 2;
     config.coalesce_deltas = false;
     let provider = OpenAiProvider::new(config).expect("provider");
-    let stream = provider
-        .stream(ModelRequest::new(
+    let (stream, metrics) = provider
+        .stream_with_metrics(ModelRequest::new(
             vec![Message::user("hi")],
             CancelToken::new(),
         ))
@@ -737,6 +907,9 @@ async fn slow_consumer_drains_bounded_stream_without_loss() {
     assert!(events
         .iter()
         .any(|event| matches!(event, ModelEvent::Done { .. })));
+    assert_eq!(metrics.queue_capacity(), 2);
+    assert!(metrics.max_queue_depth() <= metrics.queue_capacity());
+    assert!(metrics.max_queue_depth() > 0);
 }
 
 #[tokio::test]
@@ -795,13 +968,17 @@ fn benchmark_chunks(token_count: usize, delay: Duration) -> Vec<FakeChunk> {
     chunks
 }
 
-async fn run_direct_baseline(base_url: &str) -> (Duration, Duration, usize) {
-    let body = json!({
+fn benchmark_request_body() -> Value {
+    json!({
         "model": "test-model",
         "messages": [{"role": "user", "content": "hi"}],
         "stream": true,
         "stream_options": {"include_usage": true}
-    });
+    })
+}
+
+async fn run_direct_baseline(base_url: &str) -> (Duration, Duration, usize) {
+    let body = benchmark_request_body();
     let client = reqwest::Client::new();
     let start = Instant::now();
     let response = client
@@ -847,11 +1024,19 @@ async fn run_direct_baseline(base_url: &str) -> (Duration, Duration, usize) {
     (first_delta.unwrap_or(total), total, deltas)
 }
 
-async fn measure_provider(config: OpenAiProviderConfig) -> (Duration, Duration, usize) {
+struct ProviderMeasurement {
+    ttft: Duration,
+    total: Duration,
+    deltas: usize,
+    queue_capacity: usize,
+    max_queue_depth: usize,
+}
+
+async fn measure_provider(config: OpenAiProviderConfig) -> ProviderMeasurement {
     let provider = OpenAiProvider::new(config).expect("provider");
     let start = Instant::now();
-    let mut stream = provider
-        .stream(ModelRequest::new(
+    let (mut stream, metrics) = provider
+        .stream_with_metrics(ModelRequest::new(
             vec![Message::user("hi")],
             CancelToken::new(),
         ))
@@ -868,52 +1053,39 @@ async fn measure_provider(config: OpenAiProviderConfig) -> (Duration, Duration, 
         }
     }
     let total = start.elapsed();
-    (first_delta.unwrap_or(total), total, deltas)
+    ProviderMeasurement {
+        ttft: first_delta.unwrap_or(total),
+        total,
+        deltas,
+        queue_capacity: metrics.queue_capacity(),
+        max_queue_depth: metrics.max_queue_depth(),
+    }
 }
 
-fn process_usage(system: &System, pid: Pid) -> (f32, u64) {
-    system
-        .process(pid)
-        .map(|process| (process.cpu_usage(), process.memory()))
-        .unwrap_or((0.0, 0))
+async fn measure_direct_baseline_cancel(base_url: &str) -> Duration {
+    let client = reqwest::Client::new();
+    let response = client
+        .post(format!("{base_url}/chat/completions"))
+        .json(&benchmark_request_body())
+        .send()
+        .await
+        .expect("baseline cancel request");
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.expect("baseline cancel chunk");
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        if buffer.contains("\"content\"") {
+            break;
+        }
+    }
+    let start = Instant::now();
+    drop(stream);
+    start.elapsed()
 }
 
-#[tokio::test]
-#[ignore = "性能基准：手动运行 cargo test --test provider -- --ignored --nocapture"]
-async fn provider_perf_baseline() {
-    const TOKENS: usize = 128;
-    let delay = Duration::from_millis(2);
-    let pid = Pid::from_u32(std::process::id());
-    let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-
-    let baseline_server =
-        FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(TOKENS, delay))]);
-    let (baseline_ttft, baseline_total, baseline_deltas) =
-        run_direct_baseline(baseline_server.base_url()).await;
-    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-    let (baseline_cpu, baseline_rss) = process_usage(&system, pid);
-    drop(baseline_server);
-
-    let provider_server =
-        FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(TOKENS, delay))]);
-    let mut config = base_config(provider_server.base_url());
-    config.stream_buffer = 8;
-    config.coalesce_deltas = false;
-    let queue_capacity = config.stream_buffer;
-    let (provider_ttft, provider_total, provider_deltas) = measure_provider(config).await;
-    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-    let (provider_cpu, provider_rss) = process_usage(&system, pid);
-    drop(provider_server);
-
-    assert_eq!(baseline_deltas, TOKENS);
-    assert_eq!(provider_deltas, TOKENS);
-
-    let cancel_server = FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(
-        32,
-        Duration::from_millis(10),
-    ))]);
-    let provider = OpenAiProvider::new(base_config(cancel_server.base_url())).expect("provider");
+async fn measure_provider_cancel(base_url: &str) -> Duration {
+    let provider = OpenAiProvider::new(base_config(base_url)).expect("provider");
     let cancel = CancelToken::new();
     let mut stream = provider
         .stream(ModelRequest::new(vec![Message::user("hi")], cancel.clone()))
@@ -924,24 +1096,142 @@ async fn provider_perf_baseline() {
             break;
         }
     }
-    let cancel_start = Instant::now();
+    let start = Instant::now();
     cancel.cancel();
     while stream.next().await.is_some() {}
-    let cancel_latency = cancel_start.elapsed();
+    start.elapsed()
+}
 
+fn process_cpu(system: &System, pid: Pid) -> f32 {
+    system
+        .process(pid)
+        .map(|process| process.cpu_usage())
+        .unwrap_or(0.0)
+}
+
+fn process_rss(system: &System, pid: Pid) -> u64 {
+    system
+        .process(pid)
+        .map(|process| process.memory())
+        .unwrap_or(0)
+}
+
+#[tokio::test]
+async fn provider_perf_baseline() {
+    const TOKENS: usize = 128;
+    let delay = Duration::from_millis(2);
+    let pid = Pid::from_u32(std::process::id());
+    let mut system = System::new();
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+
+    let baseline_rss_before = process_rss(&system, pid);
+    let baseline_server =
+        FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(TOKENS, delay))]);
+    let (baseline_ttft, baseline_total, baseline_deltas) =
+        run_direct_baseline(baseline_server.base_url()).await;
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    let baseline_cpu = process_cpu(&system, pid);
+    let baseline_rss_after = process_rss(&system, pid);
+    drop(baseline_server);
+
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    let provider_rss_before = process_rss(&system, pid);
+    let provider_server =
+        FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(TOKENS, delay))]);
+    let mut config = base_config(provider_server.base_url());
+    config.stream_buffer = 8;
+    config.coalesce_deltas = false;
+    let provider = measure_provider(config).await;
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    let provider_cpu = process_cpu(&system, pid);
+    let provider_rss_after = process_rss(&system, pid);
+    drop(provider_server);
+
+    assert_eq!(baseline_deltas, TOKENS);
+    assert_eq!(provider.deltas, TOKENS);
+    assert_eq!(provider.queue_capacity, 8);
+    assert!(provider.max_queue_depth <= provider.queue_capacity);
+
+    let baseline_cancel_server = FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(
+        32,
+        Duration::from_millis(10),
+    ))]);
+    let baseline_cancel = measure_direct_baseline_cancel(baseline_cancel_server.base_url()).await;
+    drop(baseline_cancel_server);
+
+    let provider_cancel_server = FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(
+        32,
+        Duration::from_millis(10),
+    ))]);
+    let provider_cancel = measure_provider_cancel(provider_cancel_server.base_url()).await;
+    drop(provider_cancel_server);
+
+    let queue_server = FakeServer::start(vec![FakeResponse::sse(benchmark_chunks(TOKENS, delay))]);
+    let mut queue_config = base_config(queue_server.base_url());
+    queue_config.stream_buffer = 8;
+    queue_config.coalesce_deltas = false;
+    let queue_provider = OpenAiProvider::new(queue_config).expect("provider");
+    let (queue_stream, queue_metrics) = queue_provider
+        .stream_with_metrics(ModelRequest::new(
+            vec![Message::user("hi")],
+            CancelToken::new(),
+        ))
+        .await
+        .expect("provider stream");
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let queue_events: Vec<ModelEvent> = queue_stream.collect().await;
+    assert!(queue_events
+        .iter()
+        .any(|event| matches!(event, ModelEvent::Done { .. })));
+    assert_eq!(queue_metrics.queue_capacity(), 8);
+    assert!(queue_metrics.max_queue_depth() <= queue_metrics.queue_capacity());
+    assert!(queue_metrics.max_queue_depth() > 0);
+    drop(queue_server);
+
+    // 阈值由本次直接 HTTP/SSE 基线实测值决定，给本地调度留出宽裕余量，
+    // 不把某个固定百分比写成跨机器 SLA。
+    let ttft_limit = baseline_ttft + Duration::from_millis(500);
+    let total_limit = baseline_total + Duration::from_secs(1);
+    let cancel_limit = baseline_cancel + Duration::from_millis(500);
+    assert!(
+        provider.ttft <= ttft_limit,
+        "provider ttft {:?} 超过基线派生阈值 {:?}",
+        provider.ttft,
+        ttft_limit
+    );
+    assert!(
+        provider.total <= total_limit,
+        "provider total {:?} 超过基线派生阈值 {:?}",
+        provider.total,
+        total_limit
+    );
+    assert!(
+        provider_cancel <= cancel_limit,
+        "provider cancel {:?} 超过基线派生阈值 {:?}",
+        provider_cancel,
+        cancel_limit
+    );
+
+    let baseline_rss_delta = baseline_rss_after.saturating_sub(baseline_rss_before);
+    let provider_rss_delta = provider_rss_after.saturating_sub(provider_rss_before);
     eprintln!(
-        "provider_perf baseline: ttft={:?} total={:?} cpu={:.1}% rss={}B deltas={} | provider: ttft={:?} total={:?} cpu={:.1}% rss={}B deltas={} queue_capacity={} cancel_latency={:?}",
+        "provider_perf baseline: ttft={:?} total={:?} cpu={:.1}% rss={}B (delta={}B) deltas={} cancel={:?} | provider: ttft={:?} total={:?} cpu={:.1}% rss={}B (delta={}B) deltas={} queue_capacity={} max_observed_queue_depth={} slow_consumer_max_queue_depth={} cancel={:?}",
         baseline_ttft,
         baseline_total,
         baseline_cpu,
-        baseline_rss,
+        baseline_rss_after,
+        baseline_rss_delta,
         baseline_deltas,
-        provider_ttft,
-        provider_total,
+        baseline_cancel,
+        provider.ttft,
+        provider.total,
         provider_cpu,
-        provider_rss,
-        provider_deltas,
-        queue_capacity,
-        cancel_latency
+        provider_rss_after,
+        provider_rss_delta,
+        provider.deltas,
+        provider.queue_capacity,
+        provider.max_queue_depth,
+        queue_metrics.max_queue_depth(),
+        provider_cancel
     );
 }

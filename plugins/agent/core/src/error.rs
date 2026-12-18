@@ -23,4 +23,7 @@ pub enum CoreError {
     /// 模型提供方错误。
     #[error(transparent)]
     Model(#[from] ModelError),
+    /// 会话已经关闭。
+    #[error("会话已关闭")]
+    SessionClosed,
 }

@@ -7,17 +7,19 @@ use crate::cancel::CancelToken;
 use crate::error::ModelError;
 use crate::event::ModelEvent;
 use crate::message::Message;
-use crate::tool::ToolSpec;
+use crate::tool::{ToolChoice, ToolSpec};
 
 mod openai;
 
-pub use openai::{OpenAiProvider, OpenAiProviderConfig};
+pub use openai::{OpenAiProvider, OpenAiProviderConfig, StreamMetrics};
 
 /// 模型请求。
 #[derive(Debug, Clone)]
 pub struct ModelRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
+    pub tool_choice: Option<ToolChoice>,
+    pub model: Option<String>,
     pub cancel: CancelToken,
 }
 
@@ -27,6 +29,8 @@ impl ModelRequest {
         Self {
             messages,
             tools: Vec::new(),
+            tool_choice: None,
+            model: None,
             cancel,
         }
     }
@@ -34,6 +38,18 @@ impl ModelRequest {
     /// 附加可调用工具定义。
     pub fn with_tools(mut self, tools: Vec<ToolSpec>) -> Self {
         self.tools = tools;
+        self
+    }
+
+    /// 覆盖 provider 的默认模型。
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
+    }
+
+    /// 指定工具选择策略。
+    pub fn with_tool_choice(mut self, tool_choice: ToolChoice) -> Self {
+        self.tool_choice = Some(tool_choice);
         self
     }
 }

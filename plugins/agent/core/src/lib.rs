@@ -22,7 +22,7 @@ pub use event::{AgentEvent, ModelEvent};
 pub use ids::{SessionId, TurnId};
 pub use message::{FinishReason, Message, Role, Usage};
 pub use provider::{
-    ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig,
+    ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
 };
 pub use session::{Run, Session};
-pub use tool::{ToolCall, ToolSpec};
+pub use tool::{ToolCall, ToolChoice, ToolSpec};

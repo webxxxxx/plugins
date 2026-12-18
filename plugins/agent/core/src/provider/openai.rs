@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -17,7 +18,7 @@ use crate::error::ModelError;
 use crate::event::ModelEvent;
 use crate::message::{FinishReason, Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest, ModelStream};
-use crate::tool::{ToolCall, ToolSpec};
+use crate::tool::{ToolCall, ToolChoice, ToolSpec};
 
 mod sse;
 
@@ -29,6 +30,44 @@ const DEFAULT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const DEFAULT_STREAM_BUFFER: usize = 64;
 const DEFAULT_COALESCE_MAX_CHARS: usize = 256;
 const MAX_ERROR_BODY_CHARS: usize = 2048;
+
+/// 一次模型流的事件队列观测值，供基准与测试使用。
+#[derive(Clone)]
+pub struct StreamMetrics {
+    inner: Arc<StreamMetricsInner>,
+}
+
+struct StreamMetricsInner {
+    capacity: usize,
+    max_queue_depth: AtomicUsize,
+}
+
+impl StreamMetrics {
+    fn new(capacity: usize) -> Self {
+        Self {
+            inner: Arc::new(StreamMetricsInner {
+                capacity,
+                max_queue_depth: AtomicUsize::new(0),
+            }),
+        }
+    }
+
+    /// 队列容量。
+    pub fn queue_capacity(&self) -> usize {
+        self.inner.capacity
+    }
+
+    /// 观测到的最大排队事件数。
+    pub fn max_queue_depth(&self) -> usize {
+        self.inner.max_queue_depth.load(Ordering::Relaxed)
+    }
+
+    fn observe(&self, depth: usize) {
+        self.inner
+            .max_queue_depth
+            .fetch_max(depth, Ordering::Relaxed);
+    }
+}
 
 /// OpenAI-compatible Chat Completions provider 的配置。
 #[derive(Clone)]
@@ -45,6 +84,7 @@ pub struct OpenAiProviderConfig {
     pub stream_buffer: usize,
     pub coalesce_deltas: bool,
     pub coalesce_max_chars: usize,
+    pub coalesce_window: Option<Duration>,
 }
 
 impl OpenAiProviderConfig {
@@ -67,6 +107,7 @@ impl OpenAiProviderConfig {
             stream_buffer: DEFAULT_STREAM_BUFFER,
             coalesce_deltas: false,
             coalesce_max_chars: DEFAULT_COALESCE_MAX_CHARS,
+            coalesce_window: None,
         }
     }
 }
@@ -115,11 +156,12 @@ impl OpenAiProvider {
             headers,
         })
     }
-}
 
-#[async_trait]
-impl ModelProvider for OpenAiProvider {
-    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+    /// 启动一次模型调用，并返回事件队列观测值。
+    pub async fn stream_with_metrics(
+        &self,
+        request: ModelRequest,
+    ) -> Result<(ModelStream, StreamMetrics), ModelError> {
         let body = build_request_body(&self.config.default_model, &request);
         let cancel = request.cancel;
         let mut retries_used = 0_u32;
@@ -145,17 +187,22 @@ impl ModelProvider for OpenAiProvider {
 
             match send_result {
                 Ok(Ok(response)) if response.status().is_success() => {
+                    let metrics = StreamMetrics::new(self.config.stream_buffer);
                     let (tx, rx) = mpsc::channel(self.config.stream_buffer);
                     let config = Arc::clone(&self.config);
                     let task_cancel = cancel.clone();
+                    let task_metrics = metrics.clone();
                     tokio::spawn(async move {
-                        pump_sse(response, tx, config, task_cancel).await;
+                        pump_sse(response, tx, config, task_cancel, task_metrics).await;
                     });
-                    return Ok(Box::pin(EventReceiverStream { rx }));
+                    return Ok((Box::pin(EventReceiverStream { rx }), metrics));
                 }
                 Ok(Ok(response)) => {
                     let status = response.status();
-                    let body = read_error_body(response, self.config.timeout).await;
+                    let body = match read_error_body(response, self.config.timeout, &cancel).await {
+                        Ok(body) => body,
+                        Err(error) => return Err(error),
+                    };
                     let detail = format!("HTTP {}: {body}", status.as_u16());
                     if is_transient_status(status) && retries_used < self.config.max_retries {
                         retries_used += 1;
@@ -181,6 +228,15 @@ impl ModelProvider for OpenAiProvider {
                 }
             }
         }
+    }
+}
+
+#[async_trait]
+impl ModelProvider for OpenAiProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.stream_with_metrics(request)
+            .await
+            .map(|(stream, _)| stream)
     }
 }
 
@@ -226,7 +282,8 @@ fn build_headers(config: &OpenAiProviderConfig) -> Result<HeaderMap, ModelError>
     Ok(headers)
 }
 
-fn build_request_body(model: &str, request: &ModelRequest) -> Value {
+fn build_request_body(default_model: &str, request: &ModelRequest) -> Value {
+    let model = request.model.as_deref().unwrap_or(default_model);
     let mut body = Map::new();
     body.insert("model".to_string(), Value::String(model.to_string()));
     body.insert(
@@ -243,6 +300,9 @@ fn build_request_body(model: &str, request: &ModelRequest) -> Value {
             "tools".to_string(),
             Value::Array(request.tools.iter().map(tool_to_value).collect()),
         );
+    }
+    if let Some(tool_choice) = &request.tool_choice {
+        body.insert("tool_choice".to_string(), tool_choice_to_value(tool_choice));
     }
     Value::Object(body)
 }
@@ -312,10 +372,30 @@ fn tool_to_value(tool: &ToolSpec) -> Value {
     })
 }
 
-async fn read_error_body(response: Response, timeout: Duration) -> String {
-    match tokio::time::timeout(timeout, response.text()).await {
-        Ok(Ok(text)) => truncate_chars(&text, MAX_ERROR_BODY_CHARS),
-        _ => String::new(),
+fn tool_choice_to_value(tool_choice: &ToolChoice) -> Value {
+    match tool_choice {
+        ToolChoice::Auto => Value::String("auto".to_string()),
+        ToolChoice::None => Value::String("none".to_string()),
+        ToolChoice::Required => Value::String("required".to_string()),
+        ToolChoice::Function(name) => serde_json::json!({
+            "type": "function",
+            "function": { "name": name },
+        }),
+    }
+}
+
+async fn read_error_body(
+    response: Response,
+    timeout: Duration,
+    cancel: &CancelToken,
+) -> Result<String, ModelError> {
+    let result = tokio::select! {
+        _ = cancel.cancelled() => return Err(ModelError::Cancelled),
+        result = tokio::time::timeout(timeout, response.text()) => result,
+    };
+    match result {
+        Ok(Ok(text)) => Ok(truncate_chars(&text, MAX_ERROR_BODY_CHARS)),
+        _ => Ok(String::new()),
     }
 }
 
@@ -346,17 +426,26 @@ async fn wait_retry(cancel: &CancelToken, delay: Duration) -> bool {
     }
 }
 
-async fn send_event(
-    tx: &mpsc::Sender<ModelEvent>,
-    event: ModelEvent,
-    cancel: &CancelToken,
-) -> bool {
-    if cancel.is_cancelled() {
-        return false;
-    }
-    tokio::select! {
-        _ = cancel.cancelled() => false,
-        result = tx.send(event) => result.is_ok(),
+struct EventSink {
+    tx: mpsc::Sender<ModelEvent>,
+    cancel: CancelToken,
+    metrics: StreamMetrics,
+}
+
+impl EventSink {
+    async fn send(&self, event: ModelEvent) -> bool {
+        if self.cancel.is_cancelled() {
+            return false;
+        }
+        let result = tokio::select! {
+            _ = self.cancel.cancelled() => false,
+            result = self.tx.send(event) => result.is_ok(),
+        };
+        if result {
+            let depth = self.tx.max_capacity().saturating_sub(self.tx.capacity());
+            self.metrics.observe(depth);
+        }
+        result
     }
 }
 
@@ -408,6 +497,10 @@ impl EventCoalescer {
         }
     }
 
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     fn finish(&mut self) -> Vec<ModelEvent> {
         self.pending_chars = 0;
         std::mem::take(&mut self.pending)
@@ -425,12 +518,11 @@ impl EventCoalescer {
 async fn emit_events(
     events: Vec<ModelEvent>,
     coalescer: &mut EventCoalescer,
-    tx: &mpsc::Sender<ModelEvent>,
-    cancel: &CancelToken,
+    sink: &EventSink,
 ) -> bool {
     for event in events {
         for ready in coalescer.push(event) {
-            if !send_event(tx, ready, cancel).await {
+            if !sink.send(ready).await {
                 return false;
             }
         }
@@ -441,33 +533,32 @@ async fn emit_events(
 async fn emit_processed(
     processed: ProcessedEvents,
     coalescer: &mut EventCoalescer,
-    tx: &mpsc::Sender<ModelEvent>,
-    cancel: &CancelToken,
+    sink: &EventSink,
 ) -> bool {
-    if !emit_events(processed.events, coalescer, tx, cancel).await {
+    if !emit_events(processed.events, coalescer, sink).await {
         return false;
     }
     if let Some(error) = processed.error {
-        flush_pending(coalescer, tx, cancel).await;
-        let _ = send_event(tx, ModelEvent::Error(error), cancel).await;
+        fail_stream(coalescer, sink, error).await;
         return false;
     }
     if processed.finished {
-        flush_pending(coalescer, tx, cancel).await;
+        flush_pending(coalescer, sink).await;
     }
     true
 }
 
-async fn flush_pending(
-    coalescer: &mut EventCoalescer,
-    tx: &mpsc::Sender<ModelEvent>,
-    cancel: &CancelToken,
-) {
+async fn flush_pending(coalescer: &mut EventCoalescer, sink: &EventSink) {
     for event in coalescer.finish() {
-        if !send_event(tx, event, cancel).await {
+        if !sink.send(event).await {
             return;
         }
     }
+}
+
+async fn fail_stream(coalescer: &mut EventCoalescer, sink: &EventSink, error: ModelError) {
+    flush_pending(coalescer, sink).await;
+    let _ = sink.send(ModelEvent::Error(error)).await;
 }
 
 async fn pump_sse(
@@ -475,8 +566,14 @@ async fn pump_sse(
     tx: mpsc::Sender<ModelEvent>,
     config: Arc<OpenAiProviderConfig>,
     cancel: CancelToken,
+    metrics: StreamMetrics,
 ) {
-    if !send_event(&tx, ModelEvent::Started, &cancel).await {
+    let sink = EventSink {
+        tx,
+        cancel,
+        metrics,
+    };
+    if !sink.send(ModelEvent::Started).await {
         return;
     }
 
@@ -484,10 +581,23 @@ async fn pump_sse(
     let mut state = ResponseState::default();
     let mut coalescer = EventCoalescer::new(config.coalesce_deltas, config.coalesce_max_chars);
     let mut bytes_stream = response.bytes_stream();
+    let mut flush_deadline: Option<std::time::Instant> = None;
 
     loop {
         let next = tokio::select! {
-            _ = cancel.cancelled() => return,
+            _ = sink.cancel.cancelled() => return,
+            _ = async {
+                match flush_deadline {
+                    Some(deadline) => {
+                        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                flush_pending(&mut coalescer, &sink).await;
+                flush_deadline = None;
+                continue;
+            }
             timed = tokio::time::timeout(config.timeout, bytes_stream.next()) => timed,
         };
 
@@ -497,19 +607,19 @@ async fn pump_sse(
                 parser.feed(&chunk, &mut data_events);
                 let processed = process_data_events(&mut state, data_events);
                 let finished = processed.finished;
-                if !emit_processed(processed, &mut coalescer, &tx, &cancel).await {
+                if !emit_processed(processed, &mut coalescer, &sink).await {
                     return;
                 }
                 if finished {
                     return;
                 }
+                update_flush_deadline(&coalescer, config.coalesce_window, &mut flush_deadline);
             }
             Ok(Some(Err(error))) => {
-                flush_pending(&mut coalescer, &tx, &cancel).await;
-                let _ = send_event(
-                    &tx,
-                    ModelEvent::Error(ModelError::Transport(format!("读取模型流失败：{error}"))),
-                    &cancel,
+                fail_stream(
+                    &mut coalescer,
+                    &sink,
+                    ModelError::Transport(format!("读取模型流失败：{error}")),
                 )
                 .await;
                 return;
@@ -519,50 +629,61 @@ async fn pump_sse(
                 parser.finish(&mut data_events);
                 let processed = process_data_events(&mut state, data_events);
                 let finished = processed.finished;
-                if !emit_processed(processed, &mut coalescer, &tx, &cancel).await {
+                if !emit_processed(processed, &mut coalescer, &sink).await {
                     return;
                 }
                 if finished {
                     return;
                 }
                 if !state.saw_chunk {
-                    flush_pending(&mut coalescer, &tx, &cancel).await;
-                    let _ = send_event(
-                        &tx,
-                        ModelEvent::Error(ModelError::Protocol(
-                            "模型流在 done 之前结束".to_string(),
-                        )),
-                        &cancel,
+                    fail_stream(
+                        &mut coalescer,
+                        &sink,
+                        ModelError::Protocol("模型流在 done 之前结束".to_string()),
                     )
                     .await;
                     return;
                 }
                 match state.finish() {
                     Ok(outcome) => {
-                        if !emit_events(outcome.events, &mut coalescer, &tx, &cancel).await {
+                        if !emit_events(outcome.events, &mut coalescer, &sink).await {
                             return;
                         }
                     }
                     Err(error) => {
-                        flush_pending(&mut coalescer, &tx, &cancel).await;
-                        let _ = send_event(&tx, ModelEvent::Error(error), &cancel).await;
+                        fail_stream(&mut coalescer, &sink, error).await;
                         return;
                     }
                 }
-                flush_pending(&mut coalescer, &tx, &cancel).await;
+                flush_pending(&mut coalescer, &sink).await;
                 return;
             }
             Err(_elapsed) => {
-                flush_pending(&mut coalescer, &tx, &cancel).await;
-                let _ = send_event(
-                    &tx,
-                    ModelEvent::Error(ModelError::Transport("读取模型流超时".to_string())),
-                    &cancel,
+                fail_stream(
+                    &mut coalescer,
+                    &sink,
+                    ModelError::Transport("读取模型流超时".to_string()),
                 )
                 .await;
                 return;
             }
         }
+    }
+}
+
+fn update_flush_deadline(
+    coalescer: &EventCoalescer,
+    window: Option<Duration>,
+    deadline: &mut Option<std::time::Instant>,
+) {
+    if coalescer.has_pending() {
+        if deadline.is_none() {
+            if let Some(window) = window {
+                *deadline = Some(std::time::Instant::now() + window);
+            }
+        }
+    } else {
+        *deadline = None;
     }
 }
 
@@ -598,6 +719,16 @@ fn process_data_events(state: &mut ResponseState, data_events: Vec<String>) -> P
         finished,
         error,
     }
+}
+
+fn extract_provider_error(data: &str) -> Option<ModelError> {
+    let value: Value = serde_json::from_str(data).ok()?;
+    let error = value.get("error")?;
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("模型返回错误事件");
+    Some(ModelError::Provider(message.to_string()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -710,14 +841,8 @@ impl ResponseState {
         let chunk: WireChunk = match serde_json::from_str(data) {
             Ok(chunk) => chunk,
             Err(parse_error) => {
-                if let Ok(value) = serde_json::from_str::<Value>(data) {
-                    if let Some(error) = value.get("error") {
-                        let message = error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("模型返回错误事件");
-                        return Err(ModelError::Provider(message.to_string()));
-                    }
+                if let Some(error) = extract_provider_error(data) {
+                    return Err(error);
                 }
                 return Err(ModelError::Protocol(format!(
                     "无法解析模型流事件：{parse_error}"
@@ -725,14 +850,8 @@ impl ResponseState {
             }
         };
         if chunk.choices.is_none() && chunk.usage.is_none() {
-            if let Ok(value) = serde_json::from_str::<Value>(data) {
-                if let Some(error) = value.get("error") {
-                    let message = error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("模型返回错误事件");
-                    return Err(ModelError::Provider(message.to_string()));
-                }
+            if let Some(error) = extract_provider_error(data) {
+                return Err(error);
             }
         }
 
@@ -804,45 +923,20 @@ impl ResponseState {
             }
         }
 
-        if !state.started && !state.id.is_empty() && !state.name.is_empty() {
-            state.started = true;
-            events.push(ModelEvent::ToolCallStarted {
-                index,
-                id: state.id.clone(),
-                name: state.name.clone(),
-            });
-        }
-        if state.started && state.arguments.len() > state.emitted_arguments {
-            let delta = state.arguments[state.emitted_arguments..].to_string();
-            state.emitted_arguments = state.arguments.len();
-            events.push(ModelEvent::ToolCallDelta { index, delta });
-        }
+        begin_tool_call(index, state, events);
+        emit_tool_arguments(index, state, events);
     }
 
     fn finish(&mut self) -> Result<HandleOutcome, ModelError> {
         let mut events = Vec::new();
         for (index, state) in self.tool_calls.iter_mut() {
-            if !state.started {
-                if state.id.is_empty() || state.name.is_empty() {
-                    return Err(ModelError::Protocol(format!(
-                        "tool call {index} 缺少 id 或 name"
-                    )));
-                }
-                state.started = true;
-                events.push(ModelEvent::ToolCallStarted {
-                    index: *index,
-                    id: state.id.clone(),
-                    name: state.name.clone(),
-                });
+            if !state.started && (state.id.is_empty() || state.name.is_empty()) {
+                return Err(ModelError::Protocol(format!(
+                    "tool call {index} 缺少 id 或 name"
+                )));
             }
-            if state.arguments.len() > state.emitted_arguments {
-                let delta = state.arguments[state.emitted_arguments..].to_string();
-                state.emitted_arguments = state.arguments.len();
-                events.push(ModelEvent::ToolCallDelta {
-                    index: *index,
-                    delta,
-                });
-            }
+            begin_tool_call(*index, state, &mut events);
+            emit_tool_arguments(*index, state, &mut events);
             events.push(ModelEvent::ToolCallFinished {
                 index: *index,
                 id: state.id.clone(),
@@ -880,6 +974,25 @@ impl ResponseState {
             events,
             finished: true,
         })
+    }
+}
+
+fn begin_tool_call(index: usize, state: &mut ToolCallState, events: &mut Vec<ModelEvent>) {
+    if !state.started && !state.id.is_empty() && !state.name.is_empty() {
+        state.started = true;
+        events.push(ModelEvent::ToolCallStarted {
+            index,
+            id: state.id.clone(),
+            name: state.name.clone(),
+        });
+    }
+}
+
+fn emit_tool_arguments(index: usize, state: &mut ToolCallState, events: &mut Vec<ModelEvent>) {
+    if state.started && state.arguments.len() > state.emitted_arguments {
+        let delta = state.arguments[state.emitted_arguments..].to_string();
+        state.emitted_arguments = state.arguments.len();
+        events.push(ModelEvent::ToolCallDelta { index, delta });
     }
 }
 

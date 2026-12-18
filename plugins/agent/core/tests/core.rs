@@ -189,3 +189,61 @@ async fn provider_setup_error_becomes_an_error_event() {
 
     session.close();
 }
+
+#[tokio::test]
+async fn closing_session_prevents_new_turns() {
+    let core = Core::new(CoreConfig::new(Arc::new(FailingProvider)));
+    let workspace = std::env::current_dir().expect("current directory");
+    let session = core
+        .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .expect("open session");
+    session.close();
+    assert!(session.is_closed());
+
+    let error = match session.run("again").await {
+        Ok(_) => panic!("closed session should reject a new turn"),
+        Err(error) => error,
+    };
+    assert_eq!(error, CoreError::SessionClosed);
+}
+
+struct BurstProvider;
+
+#[async_trait]
+impl ModelProvider for BurstProvider {
+    async fn stream(&self, _request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let mut events = Vec::with_capacity(302);
+        events.push(ModelEvent::Started);
+        for _ in 0..300 {
+            events.push(ModelEvent::TextDelta("x".to_string()));
+        }
+        events.push(ModelEvent::Done {
+            finish_reason: FinishReason::Stop,
+            message: Message::assistant("done"),
+            usage: None,
+        });
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+#[tokio::test]
+async fn full_event_channel_applies_backpressure_without_loss() {
+    let core = Core::new(CoreConfig::new(Arc::new(BurstProvider)));
+    let workspace = std::env::current_dir().expect("current directory");
+    let session = core
+        .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .expect("open session");
+    let run = session.run("burst").await.expect("run turn");
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let events: Vec<AgentEvent> = run.collect().await;
+    let text_count = events
+        .iter()
+        .filter(|event| matches!(event, AgentEvent::Model(ModelEvent::TextDelta(_))))
+        .count();
+    assert_eq!(text_count, 300);
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::TurnFinished { .. })));
+    session.close();
+}

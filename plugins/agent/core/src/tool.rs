@@ -19,6 +19,15 @@ impl ToolSpec {
     }
 }
 
+/// 请求中的工具选择策略。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolChoice {
+    Auto,
+    None,
+    Required,
+    Function(String),
+}
+
 /// 模型产出的一次工具调用。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
