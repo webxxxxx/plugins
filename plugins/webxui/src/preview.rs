@@ -961,3 +961,8 @@ mod tests {
         );
     }
 }
+
+/// 给其它模块拼静态 HTML 时复用同一套转义。
+pub(crate) fn escape_for_html(text: &str) -> String {
+    escape(text)
+}

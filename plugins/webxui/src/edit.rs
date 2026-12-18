@@ -727,6 +727,7 @@ impl EditService {
             .get("snapshot")
             .cloned()
             .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
+        let title = page.get("title").and_then(Value::as_str).unwrap_or(&name).to_string();
         let imported: Vec<String> = engine
             .list()
             .map(|list| {
@@ -749,10 +750,12 @@ impl EditService {
         let preview_dir = paths.web.join("preview");
         let html = std::fs::read_to_string(preview_dir.join("preview.html"))
             .map_err(|error| format!("读取 preview.html 失败：{error}"))?;
+        // 预览页把页面名取自 /p/<name>；把页面放到 p/<name>/index.html 并用
+        // 相对路径引用根 assets，静态站点从根目录访问时无需修改预览构建。
         let mut html = html
-            .replace("src=\"/assets/", "src=\"./assets/")
-            .replace("href=\"/assets/", "href=\"./assets/")
-            .replace("href=\"/webxui.svg\"", "href=\"./webxui.svg\"");
+            .replace("src=\"/assets/", "src=\"../../assets/")
+            .replace("href=\"/assets/", "href=\"../../assets/")
+            .replace("href=\"/webxui.svg\"", "href=\"../../webxui.svg\"");
         let page_json = json!({
             "title": page.get("title").cloned().unwrap_or(json!(name)),
             "snapshot": snapshot,
@@ -780,10 +783,29 @@ impl EditService {
         } else {
             html.push_str(&shim);
         }
-        let mut entries: Vec<(String, Vec<u8>)> = vec![("index.html".to_string(), html.into_bytes())];
+        let mut entries: Vec<(String, Vec<u8>)> = vec![
+            (
+                "index.html".to_string(),
+                format!(
+                    "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><meta http-equiv=\"refresh\" content=\"0; url=./p/{name}/\"/><title>{title} · WebxUI</title></head><body><a href=\"./p/{name}/\">打开页面 {name}</a></body></html>",
+                    name = crate::preview::escape_for_html(&name),
+                    title = crate::preview::escape_for_html(&title),
+                )
+                .into_bytes(),
+            ),
+            (format!("p/{name}/index.html"), html.into_bytes()),
+        ];
         let assets_root = paths.web.join("editor").join("assets");
         if assets_root.is_dir() {
             Self::runtime_asset_entries(&assets_root, "assets", &mut entries)?;
+        }
+        for extra in ["icons-index.json", "icons-sprite.svg"] {
+            let file = paths.web.join("editor").join(extra);
+            if file.is_file() {
+                let bytes = std::fs::read(&file)
+                    .map_err(|error| format!("读取运行时图标资源 {extra} 失败：{error}"))?;
+                entries.push((extra.to_string(), bytes));
+            }
         }
         entries.sort_by(|left, right| left.0.cmp(&right.0));
         crate::export_zip::build_zip(&entries)
@@ -1324,13 +1346,20 @@ mod runtime_export_tests {
             .page_export_runtime_zip(&paths, &engine, &json!({ "id": "demo", "page": "home" }))
             .expect("runtime zip");
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("zip");
-        let mut index = String::new();
+        let mut root = String::new();
         archive
             .by_name("index.html")
-            .expect("index")
+            .expect("root index")
+            .read_to_string(&mut root)
+            .expect("root text");
+        assert!(root.contains("./p/home/"));
+        let mut index = String::new();
+        archive
+            .by_name("p/home/index.html")
+            .expect("page index")
             .read_to_string(&mut index)
-            .expect("index text");
-        assert!(index.contains("./assets/"));
+            .expect("page text");
+        assert!(index.contains("../../assets/"));
         assert!(index.contains("__WX_EXPORT_PAGE__"));
         assert!(index.contains("\"title\":\"首页\""));
         assert!(archive.file_names().any(|name| name.starts_with("assets/")));
