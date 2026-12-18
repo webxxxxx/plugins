@@ -839,6 +839,90 @@ impl EditService {
         Ok(entries)
     }
 
+    /// 导出整个项目的多页面 runtime 站点：每页在 p/<name>/，根 index 跳入口页，
+    /// 共用 assets/ 与 rt/ 资源。
+    pub fn project_export_runtime_entries(
+        &self,
+        paths: &Paths,
+        engine: &Engine,
+        arguments: &Value,
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let project = require_str(arguments, "id", "page_export")?.to_string();
+        let edit_id = arguments
+            .get("editId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let document = if let Some(edit_id) = edit_id.as_deref() {
+            self.drafts
+                .get(edit_id)
+                .filter(|draft| draft.project == project)
+                .map(|draft| draft.document.clone())
+                .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?
+        } else {
+            files::get(paths, &project)?
+        };
+        let pages = pages_of(&document);
+        if pages.is_empty() {
+            return Err("项目没有可导出的页面".to_string());
+        }
+        let names: Vec<String> = pages
+            .iter()
+            .filter_map(|page| page.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let requested = arguments
+            .get("entryPage")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                document
+                    .get("app")
+                    .and_then(|app| app.get("entryPage"))
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("");
+        let entry = if requested.is_empty() || !names.iter().any(|name| name == requested) {
+            names.first().cloned().unwrap_or_default()
+        } else {
+            requested.to_string()
+        };
+        let mut merged: std::collections::BTreeMap<String, Vec<u8>> =
+            std::collections::BTreeMap::new();
+        for page in &pages {
+            let name = page.get("name").and_then(Value::as_str).unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            let mut page_args = json!({ "id": project, "page": name });
+            if let Some(edit_id) = edit_id.as_deref() {
+                page_args["editId"] = json!(edit_id);
+            }
+            let entries = self.page_export_runtime_entries(paths, engine, &page_args)?;
+            for (path, bytes) in entries {
+                if path == "index.html" {
+                    continue;
+                }
+                merged.insert(path, bytes);
+            }
+        }
+        let title = pages
+            .iter()
+            .find(|page| page.get("name").and_then(Value::as_str) == Some(entry.as_str()))
+            .and_then(|page| page.get("title").and_then(Value::as_str))
+            .unwrap_or(&entry)
+            .to_string();
+        let root = format!(
+            "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/>\
+<meta http-equiv=\"refresh\" content=\"0; url=./p/{name}/\"/>\
+<title>{title} · WebxUI</title></head><body>\
+<a href=\"./p/{name}/\">打开页面 {name}</a> · <a href=\"./p/{name}/\">{title}</a></body></html>",
+            name = crate::preview::escape_for_html(&entry),
+            title = crate::preview::escape_for_html(&title),
+        );
+        let mut entries: Vec<(String, Vec<u8>)> = merged.into_iter().collect();
+        entries.push(("index.html".to_string(), root.into_bytes()));
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(entries)
+    }
+
     /// 导出 A2UI runtime 站点 ZIP：内嵌 snapshot 与预览构建产物，页面内 fetch
     /// 由一层小 shim 回答 /api/page 与 /api/components，不依赖插件服务。
     pub fn page_export_runtime_zip(
@@ -1371,6 +1455,32 @@ mod runtime_export_tests {
             web: base.web,
             data: std::env::temp_dir().join(format!("webxui-runtime-{}-{stamp}", std::process::id())),
         }
+    }
+
+    #[test]
+    fn project_runtime_export_contains_every_page() {
+        let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "home", "title": "首页" }))
+            .expect("home");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "about", "title": "关于" }))
+            .expect("about");
+        let entries = edit
+            .project_export_runtime_entries(&paths, &engine, &json!({ "id": "demo" }))
+            .expect("runtime project entries");
+        let root = entries
+            .iter()
+            .find(|(path, _)| path == "index.html")
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).to_string())
+            .expect("root");
+        assert!(root.contains("./p/home/"));
+        assert!(entries.iter().any(|(path, _)| path == "p/home/index.html"));
+        assert!(entries.iter().any(|(path, _)| path == "p/about/index.html"));
+        assert!(entries.iter().any(|(path, _)| path.starts_with("assets/")));
+        let _ = std::fs::remove_dir_all(&paths.data);
     }
 
     #[test]

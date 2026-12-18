@@ -1422,10 +1422,10 @@ impl Webui {
         if entry_page.is_empty() {
             return Err("项目没有入口页面；先 page_add 并在 app.entryPage 指定入口".to_string());
         }
-        let runtime_files = self.edit.page_export_runtime_entries(
+        let runtime_files = self.edit.project_export_runtime_entries(
             &self.paths,
             &self.engine,
-            &json!({ "id": id, "page": entry_page }),
+            &json!({ "id": id, "entryPage": entry_page }),
         )?;
 
         let cargo = format!(
