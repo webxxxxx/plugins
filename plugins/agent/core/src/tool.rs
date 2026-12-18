@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -37,7 +38,7 @@ pub enum ToolChoice {
 }
 
 /// 模型产出的一次工具调用。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -79,14 +80,6 @@ impl ToolOutput {
         Self {
             content: content.into(),
             is_error: false,
-        }
-    }
-
-    /// 创建错误结果（作为工具结果回填给模型）。
-    pub fn error(content: impl Into<String>) -> Self {
-        Self {
-            content: content.into(),
-            is_error: true,
         }
     }
 }
@@ -166,10 +159,5 @@ impl ToolRegistry {
     /// 返回全部工具定义，按名称排序。
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.tools.values().map(|tool| tool.spec()).collect()
-    }
-
-    /// 是否没有任何工具。
-    pub fn is_empty(&self) -> bool {
-        self.tools.is_empty()
     }
 }

@@ -41,22 +41,24 @@ async fn text_turn_streams_normalized_events_and_keeps_history() {
     let provider: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider {
         requests: Arc::clone(&requests),
     });
-    let core = Core::new(CoreConfig::new(provider));
+    let temp = tempfile::tempdir().expect("tempdir");
+    let core = Core::new(CoreConfig::new(provider).with_data_dir(temp.path()));
     let workspace = std::env::current_dir().expect("current directory");
     let session = core
         .open_session(SessionOptions::new(
             workspace.clone(),
             SessionAccess::ReadOnly,
         ))
+        .await
         .expect("open session");
 
-    assert_eq!(session.id().get(), 1);
+    assert_ne!(session.id().get(), 0);
     assert_eq!(session.workspace(), workspace.as_path());
     assert_eq!(session.access(), SessionAccess::ReadOnly);
 
     let usage = Usage::new(2, 9);
     let run = session.run("hi").await.expect("run first turn");
-    assert_eq!(run.session_id().get(), 1);
+    assert_eq!(run.session_id(), session.id());
     assert_eq!(run.turn_id().get(), 1);
     let events: Vec<AgentEvent> = run.collect().await;
 
@@ -120,10 +122,12 @@ impl ModelProvider for HangingProvider {
 
 #[tokio::test]
 async fn cancel_emits_cancelled_and_ends_the_turn() {
-    let core = Core::new(CoreConfig::new(Arc::new(HangingProvider)));
+    let temp = tempfile::tempdir().expect("tempdir");
+    let core = Core::new(CoreConfig::new(Arc::new(HangingProvider)).with_data_dir(temp.path()));
     let workspace = std::env::current_dir().expect("current directory");
     let session = core
         .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .await
         .expect("open session");
     let mut run = session.run("stop me").await.expect("run turn");
 
@@ -149,6 +153,13 @@ async fn cancel_emits_cancelled_and_ends_the_turn() {
     assert!(rest
         .iter()
         .any(|event| matches!(event, AgentEvent::Cancelled { .. })));
+    assert!(rest.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::Cancelled,
+            ..
+        }
+    )));
     assert!(!rest
         .iter()
         .any(|event| matches!(event, AgentEvent::TurnFinished { .. })));
@@ -167,10 +178,12 @@ impl ModelProvider for FailingProvider {
 
 #[tokio::test]
 async fn provider_setup_error_becomes_an_error_event() {
-    let core = Core::new(CoreConfig::new(Arc::new(FailingProvider)));
+    let temp = tempfile::tempdir().expect("tempdir");
+    let core = Core::new(CoreConfig::new(Arc::new(FailingProvider)).with_data_dir(temp.path()));
     let workspace = std::env::current_dir().expect("current directory");
     let session = core
         .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .await
         .expect("open session");
     let run = session.run("hi").await.expect("run turn");
     let events: Vec<AgentEvent> = run.collect().await;
@@ -192,10 +205,12 @@ async fn provider_setup_error_becomes_an_error_event() {
 
 #[tokio::test]
 async fn closing_session_prevents_new_turns() {
-    let core = Core::new(CoreConfig::new(Arc::new(FailingProvider)));
+    let temp = tempfile::tempdir().expect("tempdir");
+    let core = Core::new(CoreConfig::new(Arc::new(FailingProvider)).with_data_dir(temp.path()));
     let workspace = std::env::current_dir().expect("current directory");
     let session = core
         .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .await
         .expect("open session");
     session.close();
     assert!(session.is_closed());
@@ -228,10 +243,12 @@ impl ModelProvider for BurstProvider {
 
 #[tokio::test]
 async fn full_event_channel_applies_backpressure_without_loss() {
-    let core = Core::new(CoreConfig::new(Arc::new(BurstProvider)));
+    let temp = tempfile::tempdir().expect("tempdir");
+    let core = Core::new(CoreConfig::new(Arc::new(BurstProvider)).with_data_dir(temp.path()));
     let workspace = std::env::current_dir().expect("current directory");
     let session = core
         .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .await
         .expect("open session");
     let run = session.run("burst").await.expect("run turn");
 

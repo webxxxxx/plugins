@@ -10,12 +10,16 @@ use tokio::sync::{mpsc, Mutex};
 
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
-use crate::core::{SessionAccess, SessionOptions};
+use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
 use crate::event::{AgentEvent, ModelEvent};
 use crate::ids::{SessionId, TurnId};
-use crate::message::{Message, Usage};
+use crate::message::{Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest};
+use crate::redact::Redactor;
+use crate::store::{
+    SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
+};
 use crate::tool::{ToolCall, ToolContext, ToolError, ToolRegistry};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -25,36 +29,58 @@ pub struct Session {
     inner: Arc<SessionInner>,
 }
 
+pub(crate) struct SessionDeps {
+    pub(crate) provider: Arc<dyn ModelProvider>,
+    pub(crate) tools: Arc<ToolRegistry>,
+    pub(crate) approval_handler: Option<Arc<dyn ApprovalHandler>>,
+    pub(crate) store: Arc<dyn SessionStore>,
+    pub(crate) redactor: Redactor,
+    pub(crate) blob_threshold_bytes: usize,
+}
+
 struct SessionInner {
     id: SessionId,
     workspace: PathBuf,
     access: SessionAccess,
-    provider: Arc<dyn ModelProvider>,
-    tools: Arc<ToolRegistry>,
-    approval_handler: Option<Arc<dyn ApprovalHandler>>,
+    deps: Arc<SessionDeps>,
     history: Mutex<Vec<Message>>,
     next_turn: AtomicU64,
     closed: AtomicBool,
 }
 
 impl Session {
-    pub(crate) fn new(
-        id: SessionId,
-        options: SessionOptions,
-        provider: Arc<dyn ModelProvider>,
-        tools: Arc<ToolRegistry>,
-        approval_handler: Option<Arc<dyn ApprovalHandler>>,
+    pub(crate) fn new(meta: SessionMeta, deps: Arc<SessionDeps>) -> Self {
+        Self::from_parts(meta, deps, Vec::new(), 1)
+    }
+
+    pub(crate) fn resume(
+        meta: SessionMeta,
+        messages: Vec<Message>,
+        next_turn: u64,
+        deps: Arc<SessionDeps>,
     ) -> Self {
+        Self::from_parts(meta, deps, messages, next_turn)
+    }
+
+    fn from_parts(
+        meta: SessionMeta,
+        deps: Arc<SessionDeps>,
+        history: Vec<Message>,
+        next_turn: u64,
+    ) -> Self {
+        let SessionMeta {
+            id,
+            workspace,
+            access,
+        } = meta;
         Self {
             inner: Arc::new(SessionInner {
                 id,
-                workspace: options.workspace,
-                access: options.access,
-                provider,
-                tools,
-                approval_handler,
-                history: Mutex::new(Vec::new()),
-                next_turn: AtomicU64::new(1),
+                workspace,
+                access,
+                deps,
+                history: Mutex::new(history),
+                next_turn: AtomicU64::new(next_turn),
                 closed: AtomicBool::new(false),
             }),
         }
@@ -126,6 +152,10 @@ impl SessionInner {
         if tx.send(AgentEvent::TurnStarted { turn_id }).await.is_err() {
             return;
         }
+        if let Err(error) = self.persist_message(turn_id, &user_message).await {
+            send_store_error(&tx, turn_id, error).await;
+            return;
+        }
         {
             let mut history = self.history.lock().await;
             history.push(user_message);
@@ -138,7 +168,7 @@ impl SessionInner {
                 history.clone()
             };
             let mut request = ModelRequest::new(messages, cancel.clone());
-            let specs = self.tools.specs();
+            let specs = self.deps.tools.specs();
             if !specs.is_empty() {
                 request = request.with_tools(specs);
             }
@@ -148,7 +178,7 @@ impl SessionInner {
                     send_cancelled(&tx, turn_id).await;
                     return;
                 }
-                result = self.provider.stream(request) => result,
+                result = self.deps.provider.stream(request) => result,
             };
             let mut stream = match stream {
                 Ok(stream) => stream,
@@ -183,6 +213,10 @@ impl SessionInner {
                     }) => {
                         total_usage = add_usage(total_usage, usage);
                         let tool_calls = message.tool_calls.clone();
+                        if let Err(error) = self.persist_message(turn_id, &message).await {
+                            send_store_error(&tx, turn_id, error).await;
+                            return;
+                        }
                         {
                             let mut history = self.history.lock().await;
                             history.push(message.clone());
@@ -199,6 +233,23 @@ impl SessionInner {
                             return;
                         }
                         if tool_calls.is_empty() {
+                            if let Some(total_usage) = total_usage {
+                                if let Err(error) = self
+                                    .deps
+                                    .store
+                                    .append(
+                                        self.id,
+                                        SessionRecord::Usage {
+                                            turn_id,
+                                            usage: total_usage,
+                                        },
+                                    )
+                                    .await
+                                {
+                                    send_store_error(&tx, turn_id, error).await;
+                                    return;
+                                }
+                            }
                             let _ = tx
                                 .send(AgentEvent::TurnFinished {
                                     turn_id,
@@ -251,25 +302,41 @@ impl SessionInner {
             let arguments: Value = match serde_json::from_str(&call.arguments) {
                 Ok(arguments) => arguments,
                 Err(error) => {
-                    self.append_tool_result(&call.id, format!("工具参数解析失败：{error}"))
-                        .await;
+                    if let Err(error) = self
+                        .record_tool_result(turn_id, &call.id, format!("工具参数解析失败：{error}"))
+                        .await
+                    {
+                        send_store_error(tx, turn_id, error).await;
+                        return ToolLoopControl::Stop;
+                    }
                     continue;
                 }
             };
-            let Some(tool) = self.tools.get(&call.name) else {
-                self.append_tool_result(&call.id, format!("未知工具：{}", call.name))
-                    .await;
+            let Some(tool) = self.deps.tools.get(&call.name) else {
+                if let Err(error) = self
+                    .record_tool_result(turn_id, &call.id, format!("未知工具：{}", call.name))
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
                 continue;
             };
             if tool.requires_write() && self.access == SessionAccess::ReadOnly {
-                self.append_tool_result(
-                    &call.id,
-                    format!("只读会话不允许执行写工具：{}", call.name),
-                )
-                .await;
+                if let Err(error) = self
+                    .record_tool_result(
+                        turn_id,
+                        &call.id,
+                        format!("只读会话不允许执行写工具：{}", call.name),
+                    )
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
                 continue;
             }
-            let Some(handler) = &self.approval_handler else {
+            let Some(handler) = &self.deps.approval_handler else {
                 let _ = tx
                     .send(AgentEvent::Error {
                         turn_id,
@@ -294,6 +361,13 @@ impl SessionInner {
                 }
                 decision = handler.decide(request) => decision,
             };
+            if let Err(error) = self
+                .persist_approval(turn_id, &call, &arguments, decision)
+                .await
+            {
+                send_store_error(tx, turn_id, error).await;
+                return ToolLoopControl::Stop;
+            }
             if decision == ApprovalDecision::Deny {
                 let _ = tx
                     .send(AgentEvent::Error {
@@ -326,14 +400,92 @@ impl SessionInner {
                 }
                 Err(error) => error.to_string(),
             };
-            self.append_tool_result(&call.id, content).await;
+            if let Err(error) = self.record_tool_result(turn_id, &call.id, content).await {
+                send_store_error(tx, turn_id, error).await;
+                return ToolLoopControl::Stop;
+            }
         }
         ToolLoopControl::Continue
     }
 
-    async fn append_tool_result(&self, tool_call_id: &str, content: String) {
-        let mut history = self.history.lock().await;
-        history.push(Message::tool(tool_call_id, content));
+    async fn persist_message(
+        &self,
+        turn_id: TurnId,
+        message: &Message,
+    ) -> Result<(), SessionStoreError> {
+        let redacted_content = self.deps.redactor.redact_text(&message.content);
+        let mut tool_calls = message.tool_calls.clone();
+        for call in &mut tool_calls {
+            call.arguments = self.deps.redactor.redact_text(&call.arguments);
+        }
+        let content = if message.role == Role::Tool
+            && redacted_content.len() > self.deps.blob_threshold_bytes
+        {
+            let bytes = redacted_content.as_bytes();
+            let blob_id = self.deps.store.write_blob(bytes).await?;
+            StoredContent::Blob {
+                blob_id,
+                bytes: bytes.len(),
+            }
+        } else {
+            StoredContent::Text {
+                text: redacted_content,
+            }
+        };
+        let stored = StoredMessage {
+            role: message.role,
+            content,
+            tool_calls,
+            tool_call_id: message.tool_call_id.clone(),
+        };
+        self.deps
+            .store
+            .append(
+                self.id,
+                SessionRecord::Message {
+                    turn_id,
+                    message: stored,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn persist_approval(
+        &self,
+        turn_id: TurnId,
+        call: &ToolCall,
+        arguments: &Value,
+        decision: ApprovalDecision,
+    ) -> Result<(), SessionStoreError> {
+        let mut redacted = arguments.clone();
+        self.deps.redactor.redact_value(&mut redacted);
+        self.deps
+            .store
+            .append(
+                self.id,
+                SessionRecord::Approval {
+                    turn_id,
+                    tool_call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    arguments: redacted,
+                    decision,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn record_tool_result(
+        &self,
+        turn_id: TurnId,
+        tool_call_id: &str,
+        content: String,
+    ) -> Result<(), SessionStoreError> {
+        let message = Message::tool(tool_call_id, content);
+        self.persist_message(turn_id, &message).await?;
+        self.history.lock().await.push(message);
+        Ok(())
     }
 }
 
@@ -351,6 +503,25 @@ fn add_usage(total: Option<Usage>, next: Option<Usage>) -> Option<Usage> {
 
 async fn send_cancelled(tx: &mpsc::Sender<AgentEvent>, turn_id: TurnId) {
     let _ = tx.send(AgentEvent::Cancelled { turn_id }).await;
+    let _ = tx
+        .send(AgentEvent::Error {
+            turn_id,
+            error: CoreError::Cancelled,
+        })
+        .await;
+}
+
+async fn send_store_error(
+    tx: &mpsc::Sender<AgentEvent>,
+    turn_id: TurnId,
+    error: SessionStoreError,
+) {
+    let _ = tx
+        .send(AgentEvent::Error {
+            turn_id,
+            error: CoreError::SessionStore(error),
+        })
+        .await;
 }
 
 /// 一次回合的事件流。

@@ -49,7 +49,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let provider: Arc<dyn ModelProvider> = Arc::new(EchoProvider);
     let core = Core::new(CoreConfig::new(provider));
     let workspace = std::env::current_dir()?;
-    let session = core.open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))?;
+    let session = core
+        .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .await?;
 
     let mut run = session.run(prompt).await?;
     let mut failed = false;

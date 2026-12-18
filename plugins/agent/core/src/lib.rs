@@ -13,7 +13,9 @@ mod event;
 mod ids;
 mod message;
 mod provider;
+mod redact;
 mod session;
+mod store;
 mod tool;
 mod tools;
 
@@ -27,7 +29,12 @@ pub use message::{FinishReason, Message, Role, Usage};
 pub use provider::{
     ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
 };
+pub use redact::Redactor;
 pub use session::{Run, Session};
+pub use store::{
+    BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionRecord, SessionStore,
+    SessionStoreError, StoredContent, StoredMessage,
+};
 pub use tool::{
     Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSpec,
 };

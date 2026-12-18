@@ -69,6 +69,34 @@ async fn builtin_file_tools_operate_inside_workspace() {
         .expect("glob");
     assert!(globbed.content.contains("nested/a.txt"));
 
+    for directory in [".git", "target", "node_modules"] {
+        let hidden = temp.path().join(directory);
+        std::fs::create_dir_all(&hidden).expect("hidden dir");
+        std::fs::write(hidden.join("found.txt"), "needle\n").expect("hidden file");
+    }
+    let grepped_hidden = GrepTool
+        .execute(&context, json!({"pattern": "needle"}))
+        .await
+        .expect("grep hidden");
+    for directory in [".git", "target", "node_modules"] {
+        assert!(
+            grepped_hidden
+                .content
+                .contains(&format!("{directory}/found.txt:1:needle")),
+            "grep 不应硬编码跳过目录 {directory}：{}",
+            grepped_hidden.content
+        );
+    }
+    let globbed_hidden = GlobTool
+        .execute(&context, json!({"pattern": "**/found.txt"}))
+        .await
+        .expect("glob hidden");
+    for directory in [".git", "target", "node_modules"] {
+        assert!(globbed_hidden
+            .content
+            .contains(&format!("{directory}/found.txt")));
+    }
+
     let escaped = ReadFileTool
         .execute(&context, json!({"path": "../outside.txt"}))
         .await
@@ -320,12 +348,15 @@ async fn core_executes_approved_tool_and_feeds_result_back() {
     });
     let approvals = Arc::new(Mutex::new(Vec::new()));
     let core = Core::new(
-        CoreConfig::new(provider).with_approval_handler(Arc::new(AutoApprove {
-            requests: Arc::clone(&approvals),
-        })),
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
     );
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")
@@ -389,9 +420,14 @@ async fn denied_approval_stops_without_executing() {
         tool_calls: vec![write_call()],
         final_text: "不会到达".to_string(),
     });
-    let core = Core::new(CoreConfig::new(provider).with_approval_handler(Arc::new(DenyAll)));
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(DenyAll)),
+    );
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")
@@ -421,9 +457,10 @@ async fn missing_approval_handler_stops_tool_execution() {
         tool_calls: vec![write_call()],
         final_text: "不会到达".to_string(),
     });
-    let core = Core::new(CoreConfig::new(provider));
+    let core = Core::new(CoreConfig::new(provider).with_data_dir(temp.path().join("data")));
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")
@@ -454,12 +491,15 @@ async fn read_only_session_rejects_write_tool_without_approval() {
     });
     let approvals = Arc::new(Mutex::new(Vec::new()));
     let core = Core::new(
-        CoreConfig::new(provider).with_approval_handler(Arc::new(AutoApprove {
-            requests: Arc::clone(&approvals),
-        })),
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
     );
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
         .run("写文件")

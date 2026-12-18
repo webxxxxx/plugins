@@ -1,5 +1,8 @@
 use thiserror::Error;
 
+use crate::ids::SessionId;
+use crate::store::SessionStoreError;
+
 /// 模型提供方或模型响应相关错误。
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ModelError {
@@ -26,6 +29,9 @@ pub enum CoreError {
     /// 会话已经关闭。
     #[error("会话已关闭")]
     SessionClosed,
+    /// 当前操作已取消。
+    #[error("操作已取消")]
+    Cancelled,
     /// 工具调用被审批者拒绝。
     #[error("工具调用被拒绝：{tool_name}（{tool_call_id}）")]
     ApprovalDenied {
@@ -35,4 +41,10 @@ pub enum CoreError {
     /// 没有配置审批处理器，工具调用不能执行。
     #[error("未配置工具审批处理器")]
     ApprovalHandlerMissing,
+    /// 会话存储错误。
+    #[error(transparent)]
+    SessionStore(#[from] SessionStoreError),
+    /// 要恢复的会话不存在。
+    #[error("会话不存在：{0}")]
+    SessionNotFound(SessionId),
 }
