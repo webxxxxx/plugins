@@ -4,6 +4,30 @@
     value: number;
   }
 
+  /**
+   * 兼容 AI/外部数据常见写法：`{ label, value }` 以及 `{ name, data: [number] }`；
+   * 缺 label 或重复 label 不再生成重复 keyed each，避免整页白屏。
+   */
+  function normalizeSeries(input: unknown): SeriesItem[] {
+    if (!Array.isArray(input)) return [];
+    return input.flatMap((item, index) => {
+      if (typeof item !== "object" || item === null) return [];
+      const record = item as Record<string, unknown>;
+      const rawLabel = record["label"] ?? record["name"] ?? record["title"];
+      const label = typeof rawLabel === "string" && rawLabel.trim() !== "" ? rawLabel : "系列 " + (index + 1);
+      let value = 0;
+      if (typeof record["value"] === "number" && Number.isFinite(record["value"])) {
+        value = record["value"];
+      } else if (Array.isArray(record["data"])) {
+        const numbers = record["data"].filter(
+          (entry): entry is number => typeof entry === "number" && Number.isFinite(entry),
+        );
+        value = numbers.length > 0 ? numbers[numbers.length - 1]! : 0;
+      }
+      return [{ label, value }];
+    });
+  }
+
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
   import { accessibilityAttributes } from "../a2ui/accessibility";
@@ -48,7 +72,8 @@
     ),
   );
 
-  const max = $derived(Math.max(1, ...series.map((item) => item.value)));
+  const entries = $derived(normalizeSeries(series));
+  const max = $derived(Math.max(1, ...entries.map((item) => Math.max(0, item.value))));
 </script>
 
 <section
@@ -67,7 +92,7 @@
     <h3 class="wx-chart-title">{title}</h3>
   {/if}
   <div class="wx-chart-bars" role="list">
-    {#each series as item (item.label)}
+    {#each entries as item, index (index)}
       <div class="wx-chart-row" role="listitem">
         <span class="wx-chart-label">{item.label}</span>
         <span class="wx-chart-track">
