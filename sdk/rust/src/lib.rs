@@ -275,13 +275,13 @@ impl Context {
     }
 }
 
-/// A plugin's handle to host-managed core capabilities (#52).
+/// A plugin's handle to host services' capabilities (#52).
 ///
-/// The host's `svcd.call` bridge is the only way a plugin reaches a core
-/// service; this handle sends the request on the plugin's own stdio channel and
-/// waits for the host's reply. It carries the spawn token the host put in
-/// `SVCD_PLUGIN_TOKEN`, so a plugin without a token — or a core service, which
-/// never gets one — cannot call anything.
+/// The host's `svcd.call` bridge is the only way a plugin reaches another
+/// service (core or plugin, but not itself); this handle sends the request on
+/// the plugin's own stdio channel and waits for the host's reply. It carries
+/// the spawn token the host put in `SVCD_PLUGIN_TOKEN`, so a plugin without a
+/// token — or a core service, which never gets one — cannot call anything.
 #[derive(Clone)]
 pub struct Peer {
     inner: Arc<PeerInner>,
@@ -306,11 +306,12 @@ impl Peer {
         }
     }
 
-    /// Call one core capability and wait for its value.
+    /// Call one service capability and wait for its value.
     ///
-    /// `service` is a core service id (for example `store`) and `capability`
-    /// one of its declared names. The call fails fast when the plugin has no
-    /// host token; the host's own call timeout still applies to the reply.
+    /// `service` is a registered service id (for example `store` or another
+    /// plugin) and `capability` one of its declared names. The call fails fast
+    /// when the plugin has no host token; the host's own call timeout still
+    /// applies to the reply.
     pub fn call(
         &self,
         service: &str,

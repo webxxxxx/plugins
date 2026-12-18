@@ -1200,9 +1200,9 @@ per-call deadline。
 | `FileStore` | 插件自己的持久文件（`data_dir/upload`），不是传输通道 |
 | `FileStore::{new, from_context, put, get, list}` | 分块文件存储：单块 ≤512 KiB，整文件 ≤64 MiB；`put`/`get` 的 JSON 形状见 `transfer.rs` |
 
-#### 插件调 core（`svcd.call`）
+#### 插件调其他服务（`svcd.call`）
 
-插件进程可以调宿主托管的 core 能力，不能调别的插件（ADR-0050）。先取 `Peer`，再把它放进插件结构：
+插件进程可以调任意已注册服务的能力（core 或其他插件；不能调自己），见 ADR-0050 的 2026-12-18 修订。先取 `Peer`，再把它放进插件结构：
 
 ```rust
 let context = Context::from_env();
