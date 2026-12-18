@@ -1445,6 +1445,10 @@ pub struct ResolvedPackage {
     pub bytes: Vec<u8>,
 }
 
+pub fn safe_relative_path(path: &str) -> bool {
+    safe_relative(path)
+}
+
 fn safe_relative(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')

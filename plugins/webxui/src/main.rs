@@ -1389,7 +1389,13 @@ impl Webui {
             .and_then(Value::as_str)
             .unwrap_or("0.1.0")
             .to_string();
-        let desc = app.get("desc").and_then(Value::as_str).unwrap_or("").to_string();
+        let desc = app
+            .get("desc")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{name} · WebXUI 导出的应用插件"));
         let entry_page = app
             .get("entryPage")
             .and_then(Value::as_str)
@@ -1551,7 +1557,12 @@ exec plugin-tools build --dir "$DIR"
             }
             std::fs::create_dir_all(&out_path)
                 .map_err(|error| format!("创建 {}: {error}", out_path.display()))?;
+            // 二次导出同步 webxui/ 与生成目标，但保留用户写过的后台代码与声明。
+            let preserved = preserve_source_files(&out_path.join(&app_id))?;
             let target = publish::write_project_dir(&out_path, &app_id, &entries)?;
+            restore_source_files(&target, &preserved)?;
+            let preserved_paths: Vec<String> =
+                preserved.iter().map(|(path, _)| path.clone()).collect();
             return Ok(ToolOutcome::text(
                 json!({
                     "ok": true,
@@ -1560,6 +1571,7 @@ exec plugin-tools build --dir "$DIR"
                     "targets": ["aot", "runtime"],
                     "entryPage": entry_page,
                     "files": entries.len(),
+                    "preserved": preserved_paths,
                     "note": "在 plugins 仓的 plugins/<id>/ 下运行 build.sh [aot|runtime] 构建 spk"
                 })
                 .to_string(),
@@ -2687,6 +2699,47 @@ fn inspect_package(
 }
 
 /// 递归读导出目录，返回相对路径（/ 分隔）。
+/// 二次导出保留用户后台代码：src/ 整棵子树与 Cargo.toml / package/manifest.json。
+fn preserve_source_files(target: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if !target.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for relative in ["Cargo.toml", "package/manifest.json"] {
+        let path = target.join(relative);
+        if path.is_file() {
+            files.push((
+                relative.to_string(),
+                std::fs::read(&path)
+                    .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?,
+            ));
+        }
+    }
+    let src = target.join("src");
+    if src.is_dir() {
+        for (path, bytes) in read_tree(&src)? {
+            files.push((format!("src/{path}"), bytes));
+        }
+    }
+    Ok(files)
+}
+
+fn restore_source_files(target: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    for (relative, bytes) in files {
+        if !publish::safe_relative_path(relative) {
+            return Err(format!("保留文件路径不合法：{relative}"));
+        }
+        let file = target.join(relative);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+        }
+        std::fs::write(&file, bytes)
+            .map_err(|error| format!("写 {} 失败：{error}", file.display()))?;
+    }
+    Ok(())
+}
+
 fn read_tree(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
         let entries = std::fs::read_dir(dir)
@@ -4208,7 +4261,9 @@ mod tests {
             edit: EditService::new(),
             temp_dir: None,
         };
-        let out = data.join("out");
+        let out = std::env::var_os("WEBXUI_SOURCE_EXPORT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data.join("out"));
         let outcome = webui
             .export_project_source(&json!({
                 "id": "demo",
@@ -4246,6 +4301,40 @@ mod tests {
         assert_eq!(manifest["id"], "demoapp");
         assert_eq!(manifest["exec"]["path"], "payload/bin/demoapp");
         let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn preserves_user_backend_files_on_reexport() {
+        let root = std::env::temp_dir().join(format!(
+            "webxui-preserve-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::create_dir_all(root.join("package")).expect("package");
+        std::fs::write(root.join("Cargo.toml"), "user cargo").expect("cargo");
+        std::fs::write(root.join("package/manifest.json"), "{\"user\":true}").expect("manifest");
+        std::fs::write(root.join("src/main.rs"), "fn main() {}").expect("main");
+        let preserved = preserve_source_files(&root).expect("preserve");
+        std::fs::remove_dir_all(&root).expect("clean");
+        std::fs::create_dir_all(&root).expect("recreate");
+        restore_source_files(&root, &preserved).expect("restore");
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/main.rs")).expect("main"),
+            "fn main() {}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("Cargo.toml")).expect("cargo"),
+            "user cargo"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("package/manifest.json")).expect("manifest"),
+            "{\"user\":true}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
 }
