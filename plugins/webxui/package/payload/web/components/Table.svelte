@@ -572,6 +572,7 @@
     .wx-table tbody,
     .wx-table tr,
     .wx-table td {
+      box-sizing: border-box;
       display: block;
       width: 100%;
     }
