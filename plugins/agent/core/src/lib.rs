@@ -1,0 +1,24 @@
+//! 自研编程 agent 核心库。
+//!
+//! 当前实现提供 `Core` / `Session` 公共 API、规范化模型事件流与
+//! [`ModelProvider`] 抽象，是后续 provider、工具、skills 与会话存储的基础。
+
+#![forbid(unsafe_code)]
+
+mod cancel;
+mod core;
+mod error;
+mod event;
+mod ids;
+mod message;
+mod provider;
+mod session;
+
+pub use cancel::CancelToken;
+pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
+pub use error::{CoreError, ModelError};
+pub use event::{AgentEvent, ModelEvent};
+pub use ids::{SessionId, TurnId};
+pub use message::{FinishReason, Message, Role, Usage};
+pub use provider::{ModelProvider, ModelRequest, ModelStream};
+pub use session::{Run, Session};

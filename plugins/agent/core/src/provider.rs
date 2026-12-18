@@ -1,0 +1,37 @@
+use std::pin::Pin;
+
+use async_trait::async_trait;
+use futures::Stream;
+
+use crate::cancel::CancelToken;
+use crate::error::ModelError;
+use crate::event::ModelEvent;
+use crate::message::Message;
+
+/// 模型请求。
+#[derive(Debug, Clone)]
+pub struct ModelRequest {
+    pub messages: Vec<Message>,
+    pub cancel: CancelToken,
+}
+
+impl ModelRequest {
+    /// 创建模型请求。
+    pub fn new(messages: Vec<Message>, cancel: CancelToken) -> Self {
+        Self { messages, cancel }
+    }
+}
+
+/// 规范化模型事件流。
+pub type ModelStream = Pin<Box<dyn Stream<Item = ModelEvent> + Send + 'static>>;
+
+/// 模型提供方抽象。
+///
+/// 实现应当 `Send + Sync`，并观察 [`ModelRequest::cancel`] 以便在取消时释放上游资源。
+/// 成功启动流后，应以 [`ModelEvent::Done`]、[`ModelEvent::Error`] 或拒绝事件终止；
+/// 事件流也可以在 `Done` 之前结束，由核心报告协议错误。
+#[async_trait]
+pub trait ModelProvider: Send + Sync {
+    /// 启动一次模型调用并返回规范化事件流。
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError>;
+}
