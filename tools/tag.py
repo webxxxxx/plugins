@@ -270,7 +270,9 @@ class Target:
 
     @property
     def files(self) -> list[Path]:
-        return [path for component in self.components for path in component.files]
+        return list(
+            dict.fromkeys(path for component in self.components for path in component.files)
+        )
 
     @property
     def crates(self) -> list[Path]:
@@ -278,7 +280,9 @@ class Target:
 
     @property
     def untracked(self) -> list[str]:
-        return [entry for component in self.components for entry in component.untracked]
+        return list(
+            dict.fromkeys(entry for component in self.components for entry in component.untracked)
+        )
 
 
 def component(
@@ -333,6 +337,14 @@ def plugin_component(directory: Path, spec: str) -> Component:
     )
 
 
+def lock_has_package(path: Path, package: str) -> bool:
+    try:
+        lock_version(path, package)
+    except Fail:
+        return False
+    return True
+
+
 def plugin_dirs() -> list[Path]:
     """发布范围 = 带 `.plugin.json` 的插件目录，和 `tools/ci/matrix.py` 一个口径。"""
     return sorted(
@@ -367,6 +379,12 @@ def plan(target: str, spec: str) -> Target:
         # 全量发布要每个插件都升一版：商店按包的版本号认"新构建"，只升 plugin-tools
         # 时插件会拿旧版本号重发一遍，商店和 catalog 都看不出变化。
         plugins = [plugin_component(directory, spec) for directory in plugin_dirs()]
+        # 插件若以 path 依赖引用 plugin-tools，它的 Cargo.lock 里也记着
+        # plugin-tools 的版本；只改插件自己的版本会让 `cargo --locked` 报锁文件过期。
+        for plugin in plugins:
+            lock = ROOT / "plugins" / plugin.name / "Cargo.lock"
+            if lock.is_file() and lock_has_package(lock, "plugin-tools"):
+                plugin.edits.append((lock, "lock", "plugin-tools"))
         return Target(
             name="all",
             tag=f"v{tools.version}",
@@ -400,6 +418,15 @@ def write_edit(path: Path, kind: str, package: str, version: str) -> str:
     if kind == "lock":
         return set_lock_version(path, package, version)
     return set_json_version(path, version)
+
+
+def edit_version(target: Target, item: Component, package: str) -> str:
+    """一条 edit 要写的版本：lock 里的包可能属于另一个组件（如 plugin-tools）。"""
+    if package != "":
+        for component in target.components:
+            if component.name == package:
+                return component.version
+    return item.version
 
 
 # --------------------------------------------------------------------------- #
@@ -552,7 +579,8 @@ def main(argv: list[str]) -> int:
         print(f"  {item.name}：{item.current} -> {item.version}")
         for path, kind, package in item.edits:
             before = read_edit(path, kind, package)
-            print(f"    {path.relative_to(ROOT).as_posix()}：{before} -> {item.version}")
+            version = edit_version(target, item, package)
+            print(f"    {path.relative_to(ROOT).as_posix()}：{before} -> {version}")
     if target.untracked:
         print(f"  （只改不提交，本地生成的文件：{', '.join(target.untracked)}）")
 
@@ -566,7 +594,7 @@ def main(argv: list[str]) -> int:
 
     for item in target.components:
         for path, kind, package in item.edits:
-            write_edit(path, kind, package, item.version)
+            write_edit(path, kind, package, edit_version(target, item, package))
     if not no_verify:
         verify_crates(target.crates)
 

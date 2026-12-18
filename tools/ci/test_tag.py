@@ -100,6 +100,28 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(target.tag, "ddns-v0.1.13")
         self.assertEqual(target.message, "ddns v0.1.13")
 
+    def test_all_updates_plugin_tools_in_plugin_locks(self) -> None:
+        write(self.root / "plugins/template/.plugin.json", "{}\n")
+        write(self.root / "plugins/template/package/manifest.json", manifest("0.1.1"))
+        write(
+            self.root / "plugins/template/Cargo.toml",
+            '[package]\nname = "template"\nversion = "0.1.1"\n',
+        )
+        lock = self.root / "plugins/template/Cargo.lock"
+        write(
+            lock,
+            '[[package]]\nname = "plugin-tools"\nversion = "0.2.10"\n'
+            '\n[[package]]\nname = "template"\nversion = "0.1.1"\n',
+        )
+
+        target = tag.plan("all", "patch")
+        template = next(item for item in target.components if item.name == "template")
+        for path, kind, package in template.edits:
+            version = tag.edit_version(target, template, package)
+            tag.write_edit(path, kind, package, version)
+        self.assertEqual(tag.lock_version(lock, "plugin-tools"), "0.2.11")
+        self.assertEqual(tag.lock_version(lock, "template"), "0.1.2")
+
 
 if __name__ == "__main__":
     unittest.main()
