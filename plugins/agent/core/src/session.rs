@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
@@ -29,6 +29,7 @@ struct SessionInner {
     provider: Arc<dyn ModelProvider>,
     history: Mutex<Vec<Message>>,
     next_turn: AtomicU64,
+    closed: AtomicBool,
 }
 
 impl Session {
@@ -45,6 +46,7 @@ impl Session {
                 provider,
                 history: Mutex::new(Vec::new()),
                 next_turn: AtomicU64::new(1),
+                closed: AtomicBool::new(false),
             }),
         }
     }
@@ -64,8 +66,16 @@ impl Session {
         self.inner.access
     }
 
+    /// 会话是否已经关闭。
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed.load(Ordering::Acquire)
+    }
+
     /// 运行一个用户回合，返回规范化事件流。
     pub async fn run(&self, prompt: impl Into<String>) -> Result<Run, CoreError> {
+        if self.is_closed() {
+            return Err(CoreError::SessionClosed);
+        }
         let turn_id = TurnId::new(self.inner.next_turn.fetch_add(1, Ordering::Relaxed));
         let cancel = CancelToken::new();
         let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
@@ -85,8 +95,10 @@ impl Session {
         })
     }
 
-    /// 关闭会话。
-    pub fn close(self) {}
+    /// 关闭会话；关闭后新回合返回 [`CoreError::SessionClosed`]。
+    pub fn close(&self) {
+        self.inner.closed.store(true, Ordering::Release);
+    }
 }
 
 impl SessionInner {
@@ -110,7 +122,7 @@ impl SessionInner {
 
         let stream = tokio::select! {
             _ = cancel.cancelled() => {
-                let _ = tx.send(AgentEvent::Cancelled { turn_id }).await;
+                send_cancelled(&tx, turn_id).await;
                 return;
             }
             result = self.provider.stream(request) => result,
@@ -118,12 +130,16 @@ impl SessionInner {
         let mut stream = match stream {
             Ok(stream) => stream,
             Err(error) => {
-                let _ = tx
-                    .send(AgentEvent::Error {
-                        turn_id,
-                        error: CoreError::Model(error),
-                    })
-                    .await;
+                if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
+                    send_cancelled(&tx, turn_id).await;
+                } else {
+                    let _ = tx
+                        .send(AgentEvent::Error {
+                            turn_id,
+                            error: CoreError::Model(error),
+                        })
+                        .await;
+                }
                 return;
             }
         };
@@ -131,7 +147,7 @@ impl SessionInner {
         loop {
             let event = tokio::select! {
                 _ = cancel.cancelled() => {
-                    let _ = tx.send(AgentEvent::Cancelled { turn_id }).await;
+                    send_cancelled(&tx, turn_id).await;
                     return;
                 }
                 event = stream.next() => event,
@@ -184,6 +200,10 @@ impl SessionInner {
             }
         }
     }
+}
+
+async fn send_cancelled(tx: &mpsc::Sender<AgentEvent>, turn_id: TurnId) {
+    let _ = tx.send(AgentEvent::Cancelled { turn_id }).await;
 }
 
 /// 一次回合的事件流。

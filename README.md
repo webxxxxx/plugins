@@ -2428,7 +2428,8 @@ python tools/tag.py all patch              # v*
 
 其他约束：
 
-- **依赖保持最小**：Rust 只用 `serde` / `serde_json`；shell 只用 POSIX。SDK 不提供 HTTP 客户端、数据库或调度器。
+- **依赖保持最小**：Rust 插件与 SDK 只用 `serde` / `serde_json`；shell 只用 POSIX。SDK 不提供 HTTP 客户端、数据库或调度器。`plugins/agent/core` 的 `agent-core` 是按 Spec #964 单独批准的核心库例外，使用 tokio / reqwest 等库内依赖，不加入 SDK；插件壳/打包完成后，插件二进制仍遵守该依赖约定。
+- **agent-core 当前是库工程**：`plugins/agent` 本轮只包含 `core/agent-core`，没有 `.plugin.json` / `package/`，不是可安装插件；插件壳与打包随后续工作补齐。
 - **不要手改 vendored 副本**：`package/payload/lib/svcd-plugin.sh`、`payload/web/plugin-ui.mjs`、`src/svcd_plugin.h` 都是 `sdk/` 的副本；改完 `sdk/` 跑 `plugin-tools sync`。
 - **不要提交二进制**：`vendor/` 里放源码，打包时编译；预编译件只能放 `vendor/prebuilt/<triple>/` 或 `variants/<unit>/` 并带 `SHA256SUMS`。
 - **不要把显示名写进 `id`**：目录名、日志名、MCP 工具名、`/plugin-ui/<id>/` 都用 `id`；中文只能放 `name`。

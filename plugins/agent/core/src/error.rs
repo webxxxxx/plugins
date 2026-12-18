@@ -9,6 +9,12 @@ pub enum ModelError {
     /// provider 的响应或事件流不符合协议。
     #[error("模型提供方协议错误：{0}")]
     Protocol(String),
+    /// 连接、读取或超时等传输层错误。
+    #[error("模型提供方传输错误：{0}")]
+    Transport(String),
+    /// 请求在建立响应之前被取消。
+    #[error("模型请求已取消")]
+    Cancelled,
 }
 
 /// `agent-core` 公共 API 返回的错误。
@@ -17,4 +23,7 @@ pub enum CoreError {
     /// 模型提供方错误。
     #[error(transparent)]
     Model(#[from] ModelError),
+    /// 会话已经关闭。
+    #[error("会话已关闭")]
+    SessionClosed,
 }
