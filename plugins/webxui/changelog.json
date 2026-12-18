@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-18T06:35:50Z",
+  "generated_at": "2026-12-18T06:59:46Z",
   "releases": [
+    {
+      "version": "0.3.37",
+      "released": "2026-12-18T06:59:28Z",
+      "notes": "- feat(webxui): 组件交互动效优化 (0.3.36)\n- fix(webxui): 预览环境表格卡片不再超出容器 (0.3.33)\n- chore(webxui): 预览页移除页面列表徽标 (0.3.32)\n- refactor(export): export.excel 支持 type=simple 与返回 blob (export 0.1.1, webxui 0.3.31)\n- fix(webxui): 自适应预览也启用响应式容器查询 (0.3.30)\n- fix(webxui): 编辑器预览画板缩放同步应用响应式覆盖 (0.3.29)\n- feat(webxui): 表格导出 Excel 能力与 $blob 浏览器下载 (0.3.28)\n- fix(webxui): Express 点号标识符解析修复 (0.3.27)\n- feat(webxui): AI refine 同步页面生命周期、能力调用与今日新特性 (0.3.26)\n- fix(webxui): 页面生命周期写入纳入岛规划、Text 按 JSON 显示对象 (0.3.25)\n- fix(webxui): 发布计划归一已安装应用前缀能力，编辑器能力目录过滤应用能力 (0.3.24)\n- fix(webxui): 发布应用数据库按 app id 隔离，避免不同应用共用同一库 (0.3.23)\n- feat(webxui): CrudBlock 字段布局面板与展开确认美化，数据表手柄点亮插入 (0.3.22)\n- feat(webxui): 展开添加弹框 opened 自动生成 ID (0.3.21)\n- perf(webxui): 应用启动迁移按浏览器+迁移指纹只执行一次 (0.3.20)\n- fix(webxui): 发布检查忽略已安装复合应用的提供者/能力，聚焦编辑关闭按钮避开 chrome (0.3.19)\n- feat(webxui): 展开 CRUD 删除确认与写操作失败 toast (0.3.18)\n- feat(webxui): Drawer 聚焦编辑、Toast 画布溢出与空提示预览修复 (0.3.17)\n- fix(webxui): 发布命名空间同步改写能力结果路径与初始 dataModel 键，修复展开表/生成ID不回填 (0.3.16)\n- fix(webxui): 发布应用注入项目表迁移并在水合前执行，修复新装应用 TABLE_NOT_FOUND (0.3.15)\n- fix(webxui): 发布检查识别宿主内置能力（如 file.write）为宿主依赖，不再误报未注册 (0.3.14)\n- feat(webxui): Modal 关联编辑聚焦当前画布、关闭恢复状态与触发器子组件入口 (0.3.13)\n- fix(webxui): Modal 关联编辑页编辑层、结构树编辑入口与能选中自身打开 (0.3.12)\n- feat(webxui): Modal 触发器隐藏本体、关联组件编辑弹框与画布投放限制 (0.3.11)\n- feat(webxui): Tabs 编辑态单页签切换与空页签清理 (0.3.10)\n- fix(webxui): 分页 pageSize 联动、图标工具栏、弹框居中与旧展开页迁移，清理陈旧编辑器产物 (0.3.9)\n- feat(turso,webxui): select 支持 page/contains/skipEmptyWhere；展开组件筛选分页与删除文案 (turso 0.5.1, webxui 0.3.8)\n- feat(webxui): 表格枚举标签/编辑回显/自动加载，去掉预览调试信息 (0.3.7)\n- fix(webxui): 项目总览表头图标与行内删除图标右对齐 (0.3.6)\n- fix(webxui): 表设计器保存改为弹框预览迁移，更新编辑器数据表页签 (0.3.5)\n- fix(webxui): CrudBlock 属性面板布局与展开组件树更新 (0.3.4)\n- feat(webxui): 工作台总览数据表/页面表头改为新建图标，列表行加删除图标 (0.3.2)\n- fix(webxui): 去掉项目树数据表分组标题并更新编辑器产物 (0.3.1)\n- feat(webxui): 数据表设计器/公共表复制/CrudBlock 与项目 tables 迁移 (0.3.0)\n- chore(webxui): 0.2.27 修复 AOT 预览 GoBack 无反应\n- chore(webxui): 0.2.26 新增 GoBack 返回上一页组件\n- chore(webxui): 0.2.25 dataModel 支持 $wxRef 数据引用\n- chore(webxui): 0.2.24 修复结构树滚动条抖动\n- chore(webxui): 0.2.23 修复 AOT 查询参数与文本显示\n- chore(webxui): 0.2.22 Embed/PluginView query 与重名参数数组"
+    },
     {
       "version": "0.1.2",
       "released": "2026-12-13T11:25:12Z",
