@@ -5,9 +5,11 @@
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
   import { trapTabKey } from "./focus";
+  import { bindExternalTrigger } from "./external-trigger";
 
   let {
     title = "",
+    triggerTarget = "",
     open = $bindable(false),
     size = "md",
     actions,
@@ -17,6 +19,8 @@
     designMode = false,
     editorOpen = false,
     onCloseEditor,
+    canMoveToMain = false,
+    onMoveToMain,
     hasTrigger = false,
     style,
     width,
@@ -36,6 +40,8 @@
     ...rest
   }: {
     title?: string;
+    /** 外部触发器组件 id；设置后由该组件点击触发，内联 trigger 槽保留展示但不响应点击。 */
+    triggerTarget?: string;
     /** 受控开关；可绑定到 dataModel。用户关闭会写回 false。 */
     open?: boolean;
     /** 对话框宽度：sm 360 / md 480 / lg 720。 */
@@ -52,6 +58,9 @@
     /** 编辑器：关联组件弹框是否打开（由画布工具栏的“显示关联组件”图标打开）。 */
     editorOpen?: boolean;
     onCloseEditor?: () => void;
+    /** 编辑器：聚焦编辑页的当前选区（含子组件）可以移到主画布。 */
+    canMoveToMain?: boolean;
+    onMoveToMain?: () => void;
     /** 触发器槽是否真的绑定了组件；有触发器时 Modal 本身不在画布内联显示。 */
     hasTrigger?: boolean;
     style?: unknown;
@@ -65,6 +74,9 @@
   /** 打开前的焦点，关闭后还原。 */
   let previousFocus: HTMLElement | null = null;
   let wasOpen = false;
+  const externalTriggerId = $derived(
+    typeof triggerTarget === "string" ? triggerTarget.trim() : "",
+  );
 
   function show(): void {
     if (open) return;
@@ -78,6 +90,12 @@
     actions?.close?.({ open: false });
   }
 
+  // 外部触发器：目标组件保持原位，点击它打开弹框；设计态不响应。
+  $effect(() => {
+    if (externalTriggerId === "" || designMode || typeof document === "undefined") return;
+    return bindExternalTrigger(externalTriggerId, show);
+  });
+
   // 受控 open：无论由 trigger、外部数据还是 Esc 改变，都统一处理焦点。
   $effect(() => {
     if (open === wasOpen) return;
@@ -88,7 +106,8 @@
       if (!designMode) actions?.opened?.({ open: true });
       return;
     }
-    const target = triggerElement ?? previousFocus;
+    const target =
+      externalTriggerId !== "" ? previousFocus : (triggerElement ?? previousFocus);
     target?.focus?.();
     previousFocus = null;
   });
@@ -136,18 +155,23 @@
 
 <div {...rest} bind:this={rootElement} class="wx-modal" style={inlineStyle} {...accessibilityAttributes(a11y)}>
   {#if trigger && !(designMode && editorOpen)}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       class="wx-modal-trigger"
+      class:is-unbound={externalTriggerId !== ""}
       bind:this={triggerElement}
-      role="button"
-      tabindex="0"
+      role={externalTriggerId === "" ? "button" : undefined}
+      tabindex={externalTriggerId === "" ? "0" : undefined}
       data-modal-trigger
-      onclick={show}
-      onkeydown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        show();
-      }}
+      data-overlay-trigger-unbound={externalTriggerId !== "" ? "" : undefined}
+      onclick={externalTriggerId === "" ? show : undefined}
+      onkeydown={externalTriggerId === ""
+        ? (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            show();
+          }
+        : undefined}
     >
       {@render trigger()}
     </div>
@@ -165,6 +189,20 @@
       {#if editorOpen}
         <header class="wx-modal-editor-head">
           <strong class="wx-modal-editor-title">编辑 {title === "" ? "Modal" : `Modal · ${title}`}</strong>
+          <button
+            type="button"
+            class="wx-modal-editor-move"
+            data-canvas-overlay
+            data-overlay-editor-move
+            data-modal-editor-move
+            disabled={!canMoveToMain}
+            title="把选中的组件（包括子组件）移到主画布"
+            aria-label="移到主画布"
+            onclick={(event) => {
+              event.stopPropagation();
+              onMoveToMain?.();
+            }}
+          >移到主画布</button>
           <button
             type="button"
             class="wx-modal-editor-close"
@@ -369,14 +407,17 @@
     gap: var(--wx-space-2);
     box-sizing: border-box;
     padding-right: 170px;
+    /* 标题栏横跨整个弹框宽度；空白区域不能挡住画布选择操作条。 */
+    pointer-events: none;
   }
 
   .wx-modal-editor-title {
     font-size: var(--wx-font-size-sm);
   }
 
-  .wx-modal-editor-close {
-    order: -1;
+  .wx-modal-editor-close,
+  .wx-modal-editor-move {
+    pointer-events: auto;
     padding: 2px 8px;
     border: 1px solid var(--wx-color-border);
     border-radius: var(--wx-radius-1);
@@ -385,5 +426,14 @@
     font: inherit;
     font-size: var(--wx-font-size-xs);
     cursor: pointer;
+  }
+
+  .wx-modal-editor-close {
+    order: -1;
+  }
+
+  .wx-modal-editor-move:disabled {
+    opacity: var(--wx-disabled-opacity);
+    cursor: not-allowed;
   }
 </style>

@@ -3,11 +3,13 @@
   import { COMPONENT_EVENT, registerOverlay } from "./overlay-stack";
   import { accessibilityAttributes } from "../a2ui/accessibility";
   import { trapTabKey } from "./focus";
+  import { bindExternalTrigger } from "./external-trigger";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
   let {
     title = "",
+    triggerTarget = "",
     side = "right",
     size = 320,
     open = $bindable(false),
@@ -19,6 +21,8 @@
     designMode = false,
     editorOpen = false,
     onCloseEditor,
+    canMoveToMain = false,
+    onMoveToMain,
     hasTrigger = false,
     style,
     width,
@@ -38,6 +42,8 @@
     ...rest
   }: {
     title?: string;
+    /** 外部触发器组件 id；设置后由该组件点击触发，内联 trigger 槽保留展示但不响应点击。 */
+    triggerTarget?: string;
     /** 抽屉贴边方向。 */
     side?: "left" | "right" | "top" | "bottom";
     /** 宽度（left/right）或高度（top/bottom），DIP。 */
@@ -55,6 +61,9 @@
     /** 编辑器：聚焦编辑画布中的 Drawer。 */
     editorOpen?: boolean;
     onCloseEditor?: () => void;
+    /** 编辑器：聚焦编辑页的当前选区（含子组件）可以移到主画布。 */
+    canMoveToMain?: boolean;
+    onMoveToMain?: () => void;
     /** trigger 槽是否绑定了组件；有触发器时 Drawer 本身不在画布内联显示。 */
     hasTrigger?: boolean;
     style?: unknown;
@@ -67,6 +76,9 @@
   let panelElement = $state<HTMLDivElement>();
   let previousFocus: HTMLElement | null = null;
   let wasOpen = false;
+  const externalTriggerId = $derived(
+    typeof triggerTarget === "string" ? triggerTarget.trim() : "",
+  );
 
   function show(): void {
     if (open) return;
@@ -79,6 +91,12 @@
     open = false;
     actions?.close?.({ open: false });
   }
+
+  // 外部触发器：目标组件保持原位，点击它打开抽屉；设计态不响应。
+  $effect(() => {
+    if (externalTriggerId === "" || designMode || typeof document === "undefined") return;
+    return bindExternalTrigger(externalTriggerId, show);
+  });
 
   // 焦点只在 effect 里保存/还原一次，show/hide 不重复处理。
   $effect(() => {
@@ -152,18 +170,23 @@
 
 <div {...rest} bind:this={rootElement} class="wx-drawer" style={inlineStyle} {...accessibilityAttributes(a11y)}>
   {#if trigger && !(designMode && editorOpen)}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       class="wx-drawer-trigger"
+      class:is-unbound={externalTriggerId !== ""}
       bind:this={triggerElement}
-      role="button"
-      tabindex="0"
+      role={externalTriggerId === "" ? "button" : undefined}
+      tabindex={externalTriggerId === "" ? "0" : undefined}
       data-drawer-trigger
-      onclick={show}
-      onkeydown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        show();
-      }}
+      data-overlay-trigger-unbound={externalTriggerId !== "" ? "" : undefined}
+      onclick={externalTriggerId === "" ? show : undefined}
+      onkeydown={externalTriggerId === ""
+        ? (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            show();
+          }
+        : undefined}
     >
       {@render trigger()}
     </div>
@@ -181,6 +204,20 @@
       {#if editorOpen}
         <header class="wx-drawer-editor-head">
           <strong class="wx-drawer-editor-title">编辑 {title === "" ? "Drawer" : `Drawer · ${title}`}</strong>
+          <button
+            type="button"
+            class="wx-drawer-editor-move"
+            data-canvas-overlay
+            data-overlay-editor-move
+            data-drawer-editor-move
+            disabled={!canMoveToMain}
+            title="把选中的组件（包括子组件）移到主画布"
+            aria-label="移到主画布"
+            onclick={(event) => {
+              event.stopPropagation();
+              onMoveToMain?.();
+            }}
+          >移到主画布</button>
           <button
             type="button"
             class="wx-drawer-editor-close"
@@ -290,6 +327,8 @@
     gap: var(--wx-space-2);
     box-sizing: border-box;
     padding-right: 170px;
+    /* 标题栏横跨整个抽屉宽度；空白区域不能挡住画布选择操作条。 */
+    pointer-events: none;
   }
 
   .wx-drawer-editor-title {
@@ -297,14 +336,24 @@
     font-size: var(--wx-font-size-md);
   }
 
-  .wx-drawer-editor-close {
-    order: -1;
+  .wx-drawer-editor-close,
+  .wx-drawer-editor-move {
+    pointer-events: auto;
     padding: 4px 10px;
     border: 1px solid var(--wx-color-border);
     border-radius: var(--wx-radius-2);
     background: var(--wx-color-surface);
     color: var(--wx-color-text);
     cursor: pointer;
+  }
+
+  .wx-drawer-editor-close {
+    order: -1;
+  }
+
+  .wx-drawer-editor-move:disabled {
+    opacity: var(--wx-disabled-opacity);
+    cursor: not-allowed;
   }
 
   .wx-drawer-backdrop {
