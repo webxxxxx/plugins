@@ -1,15 +1,15 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::error::CoreError;
-use crate::ids::SessionId;
 use crate::session::SessionInner;
 
 struct RegistryState {
-    sessions: HashMap<SessionId, Weak<SessionInner>>,
-    leases: HashMap<SessionId, PathBuf>,
-    pending: HashSet<SessionId>,
+    sessions: HashMap<u64, Weak<SessionInner>>,
+    leases: HashMap<u64, PathBuf>,
+    pending: HashSet<u64>,
     max_sessions: usize,
     shutdown: bool,
 }
@@ -17,6 +17,7 @@ struct RegistryState {
 /// Core 内部的会话与 workspace writer lease 注册表。
 pub(crate) struct CoreRegistry {
     state: Mutex<RegistryState>,
+    next_registration: AtomicU64,
 }
 
 impl CoreRegistry {
@@ -29,14 +30,11 @@ impl CoreRegistry {
                 max_sessions,
                 shutdown: false,
             }),
+            next_registration: AtomicU64::new(1),
         })
     }
 
-    pub(crate) fn reserve(
-        &self,
-        session_id: SessionId,
-        lease: Option<PathBuf>,
-    ) -> Result<(), CoreError> {
+    pub(crate) fn reserve(&self, lease: Option<PathBuf>) -> Result<u64, CoreError> {
         let mut state = self.state.lock().expect("session registry lock poisoned");
         if state.shutdown {
             return Err(CoreError::SessionClosed);
@@ -54,31 +52,34 @@ impl CoreRegistry {
             {
                 return Err(CoreError::WorkspaceBusy);
             }
-            state.leases.insert(session_id, lease.clone());
         }
-        state.pending.insert(session_id);
-        Ok(())
+        let registration = self.next_registration.fetch_add(1, Ordering::Relaxed);
+        if let Some(lease) = lease {
+            state.leases.insert(registration, lease);
+        }
+        state.pending.insert(registration);
+        Ok(registration)
     }
 
-    pub(crate) fn commit(&self, session_id: SessionId, session: Weak<SessionInner>) {
+    pub(crate) fn commit(&self, registration: u64, session: Weak<SessionInner>) {
         let mut state = self.state.lock().expect("session registry lock poisoned");
-        state.pending.remove(&session_id);
+        state.pending.remove(&registration);
         if state.shutdown {
-            state.leases.remove(&session_id);
+            state.leases.remove(&registration);
             drop(state);
             if let Some(session) = session.upgrade() {
                 session.shutdown();
             }
             return;
         }
-        state.sessions.insert(session_id, session);
+        state.sessions.insert(registration, session);
     }
 
-    pub(crate) fn release(&self, session_id: SessionId) {
+    pub(crate) fn release(&self, registration: u64) {
         let mut state = self.state.lock().expect("session registry lock poisoned");
-        state.sessions.remove(&session_id);
-        state.leases.remove(&session_id);
-        state.pending.remove(&session_id);
+        state.sessions.remove(&registration);
+        state.leases.remove(&registration);
+        state.pending.remove(&registration);
     }
 
     pub(crate) fn shutdown(&self) {
@@ -100,14 +101,14 @@ impl CoreRegistry {
 }
 
 fn prune(state: &mut RegistryState) {
-    let dead: Vec<SessionId> = state
+    let dead: Vec<u64> = state
         .sessions
         .iter()
-        .filter_map(|(session_id, session)| session.upgrade().is_none().then_some(*session_id))
+        .filter_map(|(registration, session)| session.upgrade().is_none().then_some(*registration))
         .collect();
-    for session_id in dead {
-        state.sessions.remove(&session_id);
-        state.leases.remove(&session_id);
+    for registration in dead {
+        state.sessions.remove(&registration);
+        state.leases.remove(&registration);
     }
 }
 

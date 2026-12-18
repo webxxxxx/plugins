@@ -91,6 +91,7 @@ pub enum SessionRecord {
         turn_id: TurnId,
         content: String,
         /// 压缩时保留的最近消息在全文消息序列中的起始下标。
+        #[serde(default)]
         retained_from: usize,
     },
     /// 一次模型用量记录。

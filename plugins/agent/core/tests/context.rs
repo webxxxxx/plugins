@@ -1,12 +1,14 @@
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, ContextPolicy, Core, CoreConfig, FinishReason, JsonlSessionStore, Message,
-    ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, Role, SessionAccess,
-    SessionOptions, SessionRecord, SessionStore, Usage,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextPolicy, Core,
+    CoreConfig, FinishReason, JsonlSessionStore, Message, ModelError, ModelEvent, ModelProvider,
+    ModelRequest, ModelStream, Role, SessionAccess, SessionOptions, SessionRecord, SessionStore,
+    Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
+use serde_json::{json, Value};
 
 const SUMMARY_REQUEST_PREFIX: &str = "[[agent-core:summarize]]";
 
@@ -198,7 +200,10 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
             _ => None,
         })
         .collect();
-    assert_eq!(usage_records, vec![Usage::new(2, 3), Usage::new(12, 8)]);
+    assert_eq!(
+        usage_records,
+        vec![Usage::new(2, 3), Usage::new(10, 5), Usage::new(2, 3)]
+    );
     session.close();
 
     let resume_provider = Arc::new(ContextProvider {
@@ -317,9 +322,141 @@ async fn compaction_honors_keep_recent_token_budget() {
     session.close();
 }
 
+struct AutoApprove;
+
+#[async_trait]
+impl ApprovalHandler for AutoApprove {
+    async fn decide(&self, _request: ApprovalRequest) -> ApprovalDecision {
+        ApprovalDecision::Approve
+    }
+}
+
+struct EchoTool;
+
+#[async_trait]
+impl Tool for EchoTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new("echo", "返回固定工具输出", json!({"type": "object"}))
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::success("tool-output"))
+    }
+}
+
+struct ToolThenSummaryProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+}
+
+fn is_summary_request(request: &ModelRequest) -> bool {
+    request.messages.first().is_some_and(|message| {
+        message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+    })
+}
+
+#[async_trait]
+impl ModelProvider for ToolThenSummaryProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let summary = is_summary_request(&request);
+        let normal_index = {
+            let mut requests = self.requests.lock().expect("requests lock");
+            let index = requests
+                .iter()
+                .filter(|stored| !is_summary_request(stored))
+                .count();
+            requests.push(request);
+            index
+        };
+        if summary {
+            let usage = Usage::new(1, 1);
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("SUM"),
+                    usage: Some(usage),
+                },
+            ])));
+        }
+        let usage = Usage::new(2, 2);
+        if normal_index == 0 {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "call_1", "echo", "{}",
+                    )]),
+                    usage: Some(usage),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("final"),
+                usage: Some(usage),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn compaction_does_not_orphan_tool_results() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ToolThenSummaryProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(20)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy)
+            .with_tool(Arc::new(EchoTool))
+            .with_approval_handler(Arc::new(AutoApprove)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session.run("hi").await.expect("run turn").collect().await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction {
+            summarized_messages: 1,
+            summary,
+            ..
+        } if summary == "SUM"
+    )));
+
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].messages.len(), 2);
+    assert_eq!(requests[1].messages[1], Message::user("hi"));
+    assert_eq!(requests[2].messages.len(), 3);
+    assert_eq!(requests[2].messages[0].role, Role::System);
+    assert!(requests[2].messages[0].content.contains("SUM"));
+    assert_eq!(requests[2].messages[1].role, Role::Assistant);
+    assert_eq!(requests[2].messages[1].tool_calls[0].name, "echo");
+    assert_eq!(requests[2].messages[2].role, Role::Tool);
+    assert_eq!(requests[2].messages[2].content, "tool-output");
+    session.close();
+}
+
 #[test]
 fn context_policy_exposes_configuration() {
-    let policy = ContextPolicy::new(2_000)
+    let policy = ContextPolicy::new(1_000)
+        .with_context_window(2_000)
         .with_compaction_threshold(1_500)
         .with_keep_recent_messages(3)
         .with_keep_recent_tokens(400);

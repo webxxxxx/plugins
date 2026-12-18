@@ -177,21 +177,22 @@ impl Core {
     /// 打开一个新的会话；会先在会话存储中创建会话元数据。
     pub async fn open_session(&self, options: SessionOptions) -> Result<Session, CoreError> {
         let id = generate_session_id();
-        let lease = match options.access {
-            SessionAccess::ReadWrite => Some(canonical_workspace(&options.workspace)?),
-            SessionAccess::ReadOnly => None,
-        };
-        self.inner.deps.registry.reserve(id, lease)?;
+        let lease = lease_for(options.access, &options.workspace)?;
+        let registration = self.inner.deps.registry.reserve(lease)?;
         let meta = SessionMeta {
             id,
             workspace: options.workspace,
             access: options.access,
         };
         if let Err(error) = self.inner.deps.store.create_session(meta.clone()).await {
-            self.inner.deps.registry.release(id);
+            self.inner.deps.registry.release(registration);
             return Err(error.into());
         }
-        Ok(Session::new(meta, Arc::clone(&self.inner.deps)))
+        Ok(Session::new(
+            meta,
+            Arc::clone(&self.inner.deps),
+            registration,
+        ))
     }
 
     /// 从会话存储恢复一个已有会话。
@@ -199,11 +200,8 @@ impl Core {
         let Some(loaded) = self.inner.deps.store.load_session(session_id).await? else {
             return Err(CoreError::SessionNotFound(session_id));
         };
-        let lease = match loaded.meta.access {
-            SessionAccess::ReadWrite => Some(canonical_workspace(&loaded.meta.workspace)?),
-            SessionAccess::ReadOnly => None,
-        };
-        self.inner.deps.registry.reserve(session_id, lease)?;
+        let lease = lease_for(loaded.meta.access, &loaded.meta.workspace)?;
+        let registration = self.inner.deps.registry.reserve(lease)?;
         let next_turn = next_turn_from_records(&loaded.records);
         let restored = restore_context(&loaded.records, loaded.messages.len());
         Ok(Session::resume(
@@ -212,6 +210,7 @@ impl Core {
             next_turn,
             Arc::clone(&self.inner.deps),
             restored,
+            registration,
         ))
     }
 
@@ -221,10 +220,19 @@ impl Core {
     }
 }
 
-fn canonical_workspace(workspace: &std::path::Path) -> Result<PathBuf, CoreError> {
-    std::fs::canonicalize(workspace).map_err(|error| {
-        CoreError::WorkspaceUnavailable(format!("{}: {error}", workspace.display()))
-    })
+fn lease_for(
+    access: SessionAccess,
+    workspace: &std::path::Path,
+) -> Result<Option<PathBuf>, CoreError> {
+    match access {
+        SessionAccess::ReadOnly => Ok(None),
+        SessionAccess::ReadWrite => {
+            let canonical = std::fs::canonicalize(workspace).map_err(|error| {
+                CoreError::WorkspaceUnavailable(format!("{}: {error}", workspace.display()))
+            })?;
+            Ok(Some(canonical))
+        }
+    }
 }
 
 fn generate_session_id() -> SessionId {

@@ -12,7 +12,8 @@ use tokio::sync::{mpsc, Mutex};
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
-    assemble_context, estimate_context_tokens, ContextPolicy, RestoredContext, SUMMARY_INSTRUCTION,
+    assemble_context, estimate_context_tokens, ContextPolicy, ContextState, RestoredContext,
+    SUMMARY_INSTRUCTION,
 };
 use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
@@ -50,13 +51,9 @@ struct SessionRunState {
     active_runs: HashMap<TurnId, CancelToken>,
 }
 
-struct ContextState {
-    summary: Option<String>,
-    retained_from: usize,
-}
-
 pub(crate) struct SessionInner {
     id: SessionId,
+    registration: u64,
     workspace: PathBuf,
     access: SessionAccess,
     deps: Arc<SessionDeps>,
@@ -69,8 +66,15 @@ pub(crate) struct SessionInner {
 }
 
 impl Session {
-    pub(crate) fn new(meta: SessionMeta, deps: Arc<SessionDeps>) -> Self {
-        Self::from_parts(meta, deps, Vec::new(), 1, RestoredContext::default())
+    pub(crate) fn new(meta: SessionMeta, deps: Arc<SessionDeps>, registration: u64) -> Self {
+        Self::from_parts(
+            meta,
+            deps,
+            Vec::new(),
+            1,
+            RestoredContext::default(),
+            registration,
+        )
     }
 
     pub(crate) fn resume(
@@ -79,8 +83,9 @@ impl Session {
         next_turn: u64,
         deps: Arc<SessionDeps>,
         restored: RestoredContext,
+        registration: u64,
     ) -> Self {
-        Self::from_parts(meta, deps, messages, next_turn, restored)
+        Self::from_parts(meta, deps, messages, next_turn, restored, registration)
     }
 
     fn from_parts(
@@ -89,6 +94,7 @@ impl Session {
         history: Vec<Message>,
         next_turn: u64,
         restored: RestoredContext,
+        registration: u64,
     ) -> Self {
         let SessionMeta {
             id,
@@ -97,6 +103,7 @@ impl Session {
         } = meta;
         let inner = Arc::new(SessionInner {
             id,
+            registration,
             workspace,
             access,
             deps: Arc::clone(&deps),
@@ -107,13 +114,10 @@ impl Session {
                 active_runs: HashMap::new(),
             }),
             turn_lock: Mutex::new(()),
-            context: StdMutex::new(ContextState {
-                summary: restored.summary,
-                retained_from: restored.retained_from,
-            }),
+            context: StdMutex::new(restored.context),
             session_usage: StdMutex::new(restored.session_usage),
         });
-        deps.registry.commit(id, Arc::downgrade(&inner));
+        deps.registry.commit(registration, Arc::downgrade(&inner));
         Self { inner }
     }
 
@@ -216,15 +220,11 @@ enum ToolLoopControl {
 
 impl SessionInner {
     fn close(&self) {
-        self.shutdown_local();
-        self.deps.registry.release(self.id);
+        self.shutdown();
+        self.deps.registry.release(self.registration);
     }
 
     pub(crate) fn shutdown(&self) {
-        self.shutdown_local();
-    }
-
-    fn shutdown_local(&self) {
         let tokens: Vec<CancelToken> = {
             let mut state = self.run_state.lock().expect("run state lock poisoned");
             state.closed = true;
@@ -314,7 +314,6 @@ impl SessionInner {
                         finish_reason,
                         usage,
                     }) => {
-                        total_usage = add_usage(total_usage, usage);
                         let tool_calls = message.tool_calls.clone();
                         if let Err(error) = self.persist_message(turn_id, &message).await {
                             send_store_error(&tx, turn_id, error).await;
@@ -335,47 +334,14 @@ impl SessionInner {
                         {
                             return;
                         }
+                        if self
+                            .record_usage(turn_id, usage, &mut total_usage, &tx)
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
                         if tool_calls.is_empty() {
-                            if let Some(turn_usage) = total_usage {
-                                if let Err(error) = self
-                                    .deps
-                                    .store
-                                    .append(
-                                        self.id,
-                                        SessionRecord::Usage {
-                                            turn_id,
-                                            usage: turn_usage,
-                                        },
-                                    )
-                                    .await
-                                {
-                                    send_store_error(&tx, turn_id, error).await;
-                                    return;
-                                }
-                            }
-                            let session_usage = {
-                                let mut cumulative = self
-                                    .session_usage
-                                    .lock()
-                                    .expect("session usage lock poisoned");
-                                if let Some(turn_usage) = total_usage {
-                                    *cumulative = *cumulative + turn_usage;
-                                }
-                                *cumulative
-                            };
-                            if let Some(turn_usage) = total_usage {
-                                if tx
-                                    .send(AgentEvent::Usage {
-                                        turn_id,
-                                        usage: turn_usage,
-                                        session_usage,
-                                    })
-                                    .await
-                                    .is_err()
-                                {
-                                    return;
-                                }
-                            }
                             let _ = tx
                                 .send(AgentEvent::TurnFinished {
                                     turn_id,
@@ -417,6 +383,51 @@ impl SessionInner {
         }
     }
 
+    async fn record_usage(
+        &self,
+        turn_id: TurnId,
+        usage: Option<Usage>,
+        total_usage: &mut Option<Usage>,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> Result<(), ()> {
+        let Some(usage) = usage else {
+            return Ok(());
+        };
+        if let Err(error) = self
+            .deps
+            .store
+            .append(self.id, SessionRecord::Usage { turn_id, usage })
+            .await
+        {
+            send_store_error(tx, turn_id, error).await;
+            return Err(());
+        }
+        *total_usage = Some(match *total_usage {
+            Some(total) => total + usage,
+            None => usage,
+        });
+        let session_usage = {
+            let mut cumulative = self
+                .session_usage
+                .lock()
+                .expect("session usage lock poisoned");
+            *cumulative = *cumulative + usage;
+            *cumulative
+        };
+        if tx
+            .send(AgentEvent::Usage {
+                turn_id,
+                usage: (*total_usage).unwrap_or_default(),
+                session_usage,
+            })
+            .await
+            .is_err()
+        {
+            return Err(());
+        }
+        Ok(())
+    }
+
     async fn model_context(&self) -> Vec<Message> {
         let history = {
             let history = self.history.lock().await;
@@ -450,11 +461,14 @@ impl SessionInner {
         };
         let before = assemble_context(summary.as_deref(), &messages, retained_from);
         let tokens_before = estimate_context_tokens(&before);
-        if tokens_before <= policy.trigger_threshold() {
+        if tokens_before < policy.trigger_threshold() {
             return ToolLoopControl::Continue;
         }
         let active = &messages[retained_from..];
-        let keep_count = policy.keep_count(active);
+        let mut keep_count = policy.keep_count(active);
+        while keep_count < active.len() && active[active.len() - keep_count].role == Role::Tool {
+            keep_count += 1;
+        }
         if keep_count >= active.len() {
             return ToolLoopControl::Continue;
         }
@@ -544,7 +558,13 @@ impl SessionInner {
                 .await;
             return ToolLoopControl::Stop;
         };
-        *total_usage = add_usage(*total_usage, summary_usage);
+        if self
+            .record_usage(turn_id, summary_usage, total_usage, tx)
+            .await
+            .is_err()
+        {
+            return ToolLoopControl::Stop;
+        }
         let summary_text = self.deps.redactor.redact_text(&summary_text);
         if let Err(error) = self
             .deps
@@ -780,18 +800,6 @@ impl SessionInner {
         self.persist_message(turn_id, &message).await?;
         self.history.lock().await.push(message);
         Ok(())
-    }
-}
-
-fn add_usage(total: Option<Usage>, next: Option<Usage>) -> Option<Usage> {
-    match (total, next) {
-        (None, None) => None,
-        (Some(usage), None) | (None, Some(usage)) => Some(usage),
-        (Some(left), Some(right)) => Some(Usage {
-            input_tokens: left.input_tokens.saturating_add(right.input_tokens),
-            output_tokens: left.output_tokens.saturating_add(right.output_tokens),
-            total_tokens: left.total_tokens.saturating_add(right.total_tokens),
-        }),
     }
 }
 

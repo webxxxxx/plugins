@@ -108,9 +108,14 @@ impl ContextPolicy {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct RestoredContext {
+pub(crate) struct ContextState {
     pub summary: Option<String>,
     pub retained_from: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RestoredContext {
+    pub context: ContextState,
     pub session_usage: Usage,
 }
 
@@ -123,8 +128,8 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
                 retained_from,
                 ..
             } => {
-                restored.summary = Some(content.clone());
-                restored.retained_from = (*retained_from).min(message_count);
+                restored.context.summary = Some(content.clone());
+                restored.context.retained_from = (*retained_from).min(message_count);
             }
             SessionRecord::Usage { usage, .. } => {
                 restored.session_usage = restored.session_usage + *usage;
