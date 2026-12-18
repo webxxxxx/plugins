@@ -966,3 +966,27 @@ mod tests {
 pub(crate) fn escape_for_html(text: &str) -> String {
     escape(text)
 }
+
+/// 预览截图 provider 顺序：桌面 WebView2 → Obscura → 跳过（纯选择逻辑，便于测试）。
+pub fn choose_preview_provider(desktop_available: bool, obscura_available: bool) -> Option<&'static str> {
+    if desktop_available {
+        Some("webview2")
+    } else if obscura_available {
+        Some("obscura")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::choose_preview_provider;
+
+    #[test]
+    fn provider_prefers_desktop_then_obscura_then_skip() {
+        assert_eq!(choose_preview_provider(true, true), Some("webview2"));
+        assert_eq!(choose_preview_provider(false, true), Some("obscura"));
+        assert_eq!(choose_preview_provider(true, false), Some("webview2"));
+        assert_eq!(choose_preview_provider(false, false), None);
+    }
+}

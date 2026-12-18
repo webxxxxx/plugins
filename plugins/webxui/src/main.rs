@@ -1376,6 +1376,12 @@ impl Webui {
                 .to_string(),
             ));
         };
+        // 桌面 WebView2 接口接入前默认走 Obscura 回退；都没有时跳过。
+        if crate::preview::choose_preview_provider(false, true).is_none() {
+            return Ok(ToolOutcome::text(
+                json!({ "available": false, "skipped": true, "provider": "none" }).to_string(),
+            ));
+        }
         let id = arguments
             .get("id")
             .and_then(Value::as_str)
