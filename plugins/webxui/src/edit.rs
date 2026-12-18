@@ -727,23 +727,40 @@ impl EditService {
             .cloned()
             .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
         let title = page.get("title").and_then(Value::as_str).unwrap_or(&name).to_string();
-        let imported: Vec<String> = engine
+        let imported_all: Vec<Value> = engine
             .list()
-            .map(|list| {
-                list.imported
-                    .iter()
-                    .filter_map(|item| item.get("name").and_then(Value::as_str).map(str::to_string))
-                    .collect()
-            })
+            .map(|list| list.imported)
             .unwrap_or_default();
+        let mut used_imported: Vec<Value> = Vec::new();
+        let mut module_map = serde_json::Map::new();
         if let Some(components) = snapshot.get("components").and_then(Value::as_array) {
-            if let Some(component) = components.iter().find_map(|item| {
-                let kind = item.get("component").and_then(Value::as_str)?;
-                imported.iter().find(|name| name.as_str() == kind).map(|_| kind)
-            }) {
-                return Err(format!(
-                    "runtime 导出暂不支持引用导入组件 {component} 的页面（先使用 svelte/aot 目标）"
-                ));
+            for item in components {
+                let Some(kind) = item.get("component").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(entry) = imported_all
+                    .iter()
+                    .find(|row| row.get("name").and_then(Value::as_str) == Some(kind))
+                else {
+                    continue;
+                };
+                if used_imported
+                    .iter()
+                    .any(|row| row.get("name").and_then(Value::as_str) == Some(kind))
+                {
+                    continue;
+                }
+                // 模块按 /rt/ 为运行时基准编译；站点从根目录提供服务时可用。
+                let module = engine.module(kind, "/rt/")?;
+                module_map.insert(
+                    kind.to_string(),
+                    json!({
+                        "implementation": module.implementation,
+                        "adapter": module.adapter,
+                        "css": module.css,
+                    }),
+                );
+                used_imported.push(entry.clone());
             }
         }
         let preview_dir = paths.web.join("preview");
@@ -759,6 +776,8 @@ impl EditService {
             "title": page.get("title").cloned().unwrap_or(json!(name)),
             "snapshot": snapshot,
             "responsive": page.get("responsive").cloned().unwrap_or(Value::Null),
+            "imported": used_imported,
+            "modules": module_map,
         });
         let page_literal = serde_json::to_string(&page_json)
             .map_err(|error| format!("序列化页面失败：{error}"))?
@@ -772,7 +791,13 @@ impl EditService {
   window.fetch = function(input, init) {{\n\
     var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');\n\
     if (url.indexOf('/api/page/') === 0) return Promise.resolve(json({{ title: conf.title, snapshot: conf.snapshot, responsive: conf.responsive }}));\n\
-    if (url === '/api/components') return Promise.resolve(json({{ builtin: [], imported: [] }}));\n\
+    if (url === '/api/components') return Promise.resolve(json({{ builtin: [], imported: conf.imported || [] }}));\n\
+    if (url.indexOf('/api/component/') === 0) {{\n\
+      var name = decodeURIComponent(url.slice('/api/component/'.length).split('?')[0]);\n\
+      var module = conf.modules && conf.modules[name];\n\
+      if (!module) return Promise.resolve(new Response('not found', {{ status: 404 }}));\n\
+      return Promise.resolve(json(module));\n\
+    }}\n\
     return real(input, init);\n\
   }};\n\
 }})();\n</script>\n"
@@ -797,6 +822,10 @@ impl EditService {
         let assets_root = paths.web.join("editor").join("assets");
         if assets_root.is_dir() {
             Self::runtime_asset_entries(&assets_root, "assets", &mut entries)?;
+        }
+        let rt_root = paths.web.join("editor").join("rt");
+        if rt_root.is_dir() {
+            Self::runtime_asset_entries(&rt_root, "rt", &mut entries)?;
         }
         for extra in ["icons-index.json", "icons-sprite.svg"] {
             let file = paths.web.join("editor").join(extra);
@@ -1342,6 +1371,51 @@ mod runtime_export_tests {
             web: base.web,
             data: std::env::temp_dir().join(format!("webxui-runtime-{}-{stamp}", std::process::id())),
         }
+    }
+
+    #[test]
+    fn runtime_export_embeds_imported_component_modules() {
+        let paths = temp_paths();
+        let catalog = crate::components::load(&paths).expect("catalog");
+        let builtin = catalog.builtin_names();
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/samples/status-pill.zip"
+        ))
+        .expect("sample zip");
+        let package = crate::components::extract(&bytes, &builtin).expect("extract");
+        crate::components::install(&paths, &package).expect("install");
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        let snapshot = json!({
+            "surfaceId": "home",
+            "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+            "dataModel": {},
+            "components": [
+                { "id": "root", "component": "Column", "children": ["pill"] },
+                { "id": "pill", "component": "StatusPill", "label": "正常", "tone": "ok" }
+            ]
+        });
+        edit.page_add(
+            &paths,
+            &json!({ "id": "demo", "name": "home", "title": "首页", "snapshot": snapshot }),
+        )
+        .expect("page");
+        let entries = edit
+            .page_export_runtime_entries(&paths, &engine, &json!({ "id": "demo", "page": "home" }))
+            .expect("runtime entries");
+        let index = entries
+            .iter()
+            .find(|(path, _)| path == "p/home/index.html")
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).to_string())
+            .expect("page index");
+        assert!(index.contains("StatusPill"));
+        assert!(index.contains("\"modules\""));
+        assert!(entries.iter().any(|(path, _)| path == "rt/svelte.js"));
+        assert!(entries.iter().any(|(path, _)| path == "rt/svelte-a2ui.js"));
+        let _ = std::fs::remove_dir_all(&paths.data);
     }
 
     #[test]
