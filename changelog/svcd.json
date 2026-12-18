@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-18T06:36:01Z",
+  "generated_at": "2026-12-18T06:54:12Z",
   "releases": [
+    {
+      "version": "0.2.9",
+      "released": "2026-12-18T06:53:36Z",
+      "notes": "- chore(dev): dev 档关闭调试信息，规避 Windows MSVC D8050\n- feat(cli): svc 增加 install/uninstall，支持 plugin 与 core 包"
+    },
     {
       "version": "0.2.8",
       "released": "2026-12-18T06:10:07Z",
@@ -97,11 +102,6 @@
       "version": "0.1.89",
       "released": "2026-12-03T05:01:24Z",
       "notes": "- fix(manage): manifest view keeps inputSchema so the console can gate kind=core (#480)\n- merge #480: 检查更新弹框的 svcd 更新日志（manifest 视图保留 inputSchema）"
-    },
-    {
-      "version": "0.1.88",
-      "released": "2026-12-03T04:47:33Z",
-      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugin-manager/compare/v0.1.87...v0.1.88"
     }
   ]
 }
