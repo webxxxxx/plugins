@@ -294,6 +294,59 @@ async fn hook_cancel_is_reported() {
 }
 
 #[tokio::test]
+async fn hook_cwd_is_confined_to_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let subdir = workspace.join("scripts");
+    create_dir(&subdir);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (_core, session) =
+        open_session(temp.path(), &workspace, ApprovalDecision::Approve, requests).await;
+    let argv = marker_script(&subdir, "marker.txt");
+    let result = session
+        .run_hook(HookSpec::new("cwd-hook", argv).with_cwd("scripts"))
+        .await
+        .expect("hook with cwd");
+    assert!(result.output.contains("done"));
+    assert!(subdir.join("marker.txt").exists());
+    assert!(!workspace.join("marker.txt").exists());
+    session.close();
+}
+
+#[tokio::test]
+async fn closing_session_cancels_running_hook() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(Arc::new(UnusedProvider))
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(RecordingApproval {
+                decision: ApprovalDecision::Approve,
+                requests,
+            })),
+    );
+    let session = Arc::new(
+        core.open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+            .await
+            .expect("open session"),
+    );
+    let hook = HookSpec::new("close-cancel", long_argv());
+    let task = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move { session.run_hook(hook).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    session.close();
+    let result = tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .expect("close must cancel hook")
+        .expect("hook task");
+    assert!(matches!(result, Err(CoreError::Cancelled)));
+}
+
+#[tokio::test]
 async fn hook_failure_returns_error_result_with_events() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");

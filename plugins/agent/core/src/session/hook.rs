@@ -119,31 +119,48 @@ impl Session {
     }
 }
 
+struct OperationGuard<'a> {
+    session: &'a SessionInner,
+    operation: u64,
+}
+
+impl Drop for OperationGuard<'_> {
+    fn drop(&mut self) {
+        self.session.unregister_operation(self.operation);
+    }
+}
+
 impl SessionInner {
     pub(super) async fn run_command(
         &self,
         spec: HookSpec,
         kind: &'static str,
     ) -> Result<HookResult, CoreError> {
-        if self
-            .run_state
-            .lock()
-            .expect("run state lock poisoned")
-            .closed
-        {
-            return Err(CoreError::SessionClosed);
-        }
         if self.access != SessionAccess::ReadWrite {
             return Err(CoreError::HookRequiresWrite);
         }
         if spec.argv.is_empty() || spec.argv[0].trim().is_empty() {
             return Err(CoreError::HookFailed("argv 不能为空".to_string()));
         }
+        let operation = self.register_operation(spec.cancel.clone())?;
+        let _guard = OperationGuard {
+            session: self,
+            operation,
+        };
+        self.run_command_inner(spec, kind, operation).await
+    }
+
+    async fn run_command_inner(
+        &self,
+        spec: HookSpec,
+        kind: &'static str,
+        operation: u64,
+    ) -> Result<HookResult, CoreError> {
         let Some(handler) = &self.deps.approval_handler else {
             return Err(CoreError::ApprovalHandlerMissing);
         };
         let tool_name = format!("{kind}:{}", spec.name);
-        let tool_call_id = format!("{kind}:{}", spec.name);
+        let tool_call_id = format!("{kind}:{}-{operation}", spec.name);
         let arguments = json!({
             "kind": kind,
             "name": spec.name.clone(),

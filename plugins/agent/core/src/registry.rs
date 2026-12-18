@@ -95,10 +95,14 @@ impl CoreRegistry {
 
     pub(crate) fn commit(&self, registration: u64, session: Weak<SessionInner>) {
         let mut state = self.state.lock().expect("session registry lock poisoned");
-        let kind = state
-            .pending
-            .remove(&registration)
-            .unwrap_or(SessionKind::TopLevel);
+        let Some(kind) = state.pending.remove(&registration) else {
+            state.leases.remove(&registration);
+            drop(state);
+            if let Some(session) = session.upgrade() {
+                session.shutdown();
+            }
+            return;
+        };
         if state.shutdown {
             state.leases.remove(&registration);
             drop(state);

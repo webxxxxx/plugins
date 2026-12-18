@@ -52,6 +52,8 @@ pub(crate) struct SessionDeps {
 struct SessionRunState {
     closed: bool,
     active_runs: HashMap<TurnId, CancelToken>,
+    next_operation: u64,
+    active_operations: HashMap<u64, CancelToken>,
 }
 
 pub(crate) struct SessionInner {
@@ -115,6 +117,8 @@ impl Session {
             run_state: StdMutex::new(SessionRunState {
                 closed: false,
                 active_runs: HashMap::new(),
+                next_operation: 1,
+                active_operations: HashMap::new(),
             }),
             turn_lock: Mutex::new(()),
             context: StdMutex::new(restored.context),
@@ -246,11 +250,33 @@ impl SessionInner {
         let tokens: Vec<CancelToken> = {
             let mut state = self.run_state.lock().expect("run state lock poisoned");
             state.closed = true;
-            state.active_runs.drain().map(|(_, token)| token).collect()
+            let mut tokens: Vec<CancelToken> =
+                state.active_runs.drain().map(|(_, token)| token).collect();
+            tokens.extend(state.active_operations.drain().map(|(_, token)| token));
+            tokens
         };
         for token in tokens {
             token.cancel();
         }
+    }
+
+    pub(super) fn register_operation(&self, token: CancelToken) -> Result<u64, CoreError> {
+        let mut state = self.run_state.lock().expect("run state lock poisoned");
+        if state.closed {
+            return Err(CoreError::SessionClosed);
+        }
+        let id = state.next_operation;
+        state.next_operation = state.next_operation.wrapping_add(1);
+        state.active_operations.insert(id, token);
+        Ok(id)
+    }
+
+    pub(super) fn unregister_operation(&self, operation: u64) {
+        self.run_state
+            .lock()
+            .expect("run state lock poisoned")
+            .active_operations
+            .remove(&operation);
     }
 
     async fn run_turn(
