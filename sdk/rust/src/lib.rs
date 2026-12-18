@@ -708,9 +708,9 @@ pub fn emit(method: &str, params: Value) {
 /// call. This is the entry point a dual-mode plugin uses when `main` sees a
 /// capability name as its first argument instead of starting [`serve`].
 ///
-/// A [`ToolOutcome::Blob`] is refused here: the hook contract carries text, and
-/// silently printing a `$blobPath` would hand the caller a path the host never
-/// materializes. A capability that returns blobs stays on the service carrier.
+/// A [`ToolOutcome::Blob`] is printed as the host's `$blobPath` object: the
+/// host imports the file into its blob store, so a one-shot call can return a
+/// `$blob` exactly like the service carrier.
 pub fn oneshot<P: Plugin>(mut plugin: P, capability: &str) -> Result<(), String> {
     check_capability(P::CAPABILITIES, capability)?;
     let arguments = read_arguments()?;
@@ -753,10 +753,21 @@ fn finish(outcome: ToolOutcome) -> Result<(), String> {
             Ok(())
         }
         ToolOutcome::Error(text) => Err(text),
-        ToolOutcome::Blob { path, .. } => Err(format!(
-            "blob results are not available in one-shot mode: {}",
-            path.display()
-        )),
+        ToolOutcome::Blob {
+            path,
+            name,
+            mime_type,
+        } => {
+            println!(
+                "{}",
+                json!({
+                    "$blobPath": path.to_string_lossy(),
+                    "name": name,
+                    "mimeType": mime_type,
+                })
+            );
+            Ok(())
+        }
     }
 }
 
