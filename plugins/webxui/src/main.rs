@@ -21,6 +21,7 @@ use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, T
 
 mod assets;
 mod components;
+mod edit;
 mod engine;
 mod export_zip;
 mod files;
@@ -33,6 +34,7 @@ mod snippets;
 mod tables;
 
 use components::Paths;
+use edit::EditService;
 use engine::{page, Engine, PAGES};
 use preview::Preview;
 
@@ -88,6 +90,16 @@ const CAPABILITIES: &[&str] = &[
     "publish_plan",
     "publish_project",
     "publish_app",
+    "project_create",
+    "page_add",
+    "page_outline",
+    "page_context",
+    "page_apply",
+    "draft_open",
+    "draft_apply",
+    "draft_undo",
+    "draft_commit",
+    "draft_discard",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -110,6 +122,8 @@ struct Webui {
     peer: Peer,
     /// 宿主活动配置路径；refine 轮次/超时每次从这里读。
     config_path: Option<PathBuf>,
+    /// 统一编辑服务：草稿 + 语义 Patch。
+    edit: EditService,
 }
 
 impl Plugin for Webui {
@@ -311,6 +325,46 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "publish_app" => match self.publish_app(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "project_create" => match self.edit.project_create(&self.paths, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "page_add" => match self.edit.page_add(&self.paths, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "page_outline" => match self.edit.outline(&self.paths, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "page_context" => match self.edit.context(&self.paths, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "page_apply" => match self.edit.page_apply(&self.paths, &self.engine, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "draft_open" => match self.edit.open(&self.paths, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "draft_apply" => match self.edit.apply(&self.engine, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "draft_undo" => match self.edit.undo(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "draft_commit" => match self.edit.commit(&self.paths, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "draft_discard" => match self.edit.discard(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -2105,6 +2159,7 @@ fn main() -> Exit {
             export_cache_dir,
             peer,
             config_path,
+            edit: EditService::new(),
         },
     )
 }
@@ -3352,6 +3407,7 @@ mod tests {
             export_cache_dir,
             peer: context.peer(),
             config_path: None,
+            edit: EditService::new(),
         };
         let result = webui
             .export_site(&json!({ "file": "demo" }))
@@ -3444,6 +3500,7 @@ mod tests {
             export_cache_dir,
             peer: context.peer(),
             config_path: None,
+            edit: EditService::new(),
         };
         let result = webui
             .export_site(&json!({ "file": "demo", "entryPage": "about" }))
@@ -3695,6 +3752,7 @@ mod tests {
             export_cache_dir,
             peer: context.peer(),
             config_path: None,
+            edit: EditService::new(),
         };
         for mode in ["thin", "fat"] {
             let out = root.join(format!("out-{mode}"));

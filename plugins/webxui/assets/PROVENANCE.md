@@ -11,6 +11,7 @@
 | 本仓库路径 | WebXUI 源路径 | 生成方式 |
 | --- | --- | --- |
 | `assets/svelte-compiler.js` | `node_modules/svelte/compiler/index.js`（`svelte@5.60.2` UMD） | 直接复制 |
+| `assets/edit-core.js` | `src/edit-core/`（webxui 仓库，`pnpm build:edit-core`） | IIFE 全局 `WXEditCore`；供草稿/语义 Patch 与 Express 校验共用 |
 | `assets/aot-bundle.js` | `src/aot/*`、`src/a2ui/*`、`spikes/rquickjs-aot/scripts/aot-entry.ts` | `pnpm tsx spikes/rquickjs-aot/scripts/gen-aot-bundle.mjs`；入口新增 `registerComponents(json)`，供插件注入导入组件的 catalog |
 | `assets/svelte-server.js` | `svelte/server` + `svelte/internal/server` | `gen-server-runtime.mjs` |
 | `assets/server-helpers.js` | `src/components/*.ts`、`src/a2ui/*.ts`、`src/shared/*.ts`、`src/host/*` | `gen-server-helpers.mjs` |
@@ -48,6 +49,7 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `assets/svelte-compiler.js` | `96d07e09dfa9b1b131f9053997fa36cbc41890b6814b8de08c0242cf98a5a484` |
+| `assets/edit-core.js` | `6e4296fa39769247f3048f28d5c4d76b7712cdd8b875ced6fd6cb932819eb9c6` |
 | `assets/aot-bundle.js` | `6d9160ddf02334af4c4f6f9179d19b2f02a5444b8745e3a7905bb14fb2b18c1c` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
 | `assets/server-helpers.js` | `104c834098c435b81b5611f9df3912f6023581def7389179c19869875d05660b` |

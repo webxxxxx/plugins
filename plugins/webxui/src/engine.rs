@@ -33,6 +33,8 @@ pub const COMPILER_JS: &str = include_str!("../assets/svelte-compiler.js");
 const AOT_BUNDLE_JS: &str = include_str!("../assets/aot-bundle.js");
 /// 导出管线（plan + 组装）的 IIFE，由 webxui 的 scripts/build-export-plan.mjs 产出。
 const EXPORT_PLAN_JS: &str = include_str!("../assets/export-plan.js");
+/// 共享编辑内核（webxui 仓库 src/edit-core 打包产物）。
+const EDIT_CORE_JS: &str = include_str!("../assets/edit-core.js");
 /// 浏览器运行时三件套（IIFE），由 webxui 的 scripts/build-export-assets.mjs 产出。
 pub const WX_RUNTIME_JS: &str = include_str!("../assets/wx-runtime.js");
 pub const WX_HELPERS_JS: &str = include_str!("../assets/wx-helpers.js");
@@ -55,6 +57,45 @@ const BASE_CSS: &str = include_str!("../assets/base.css");
 const PAGE_PRELUDE_CSS: &str = "html,body{height:100%}body{margin:0;background:var(--wx-color-bg);color:var(--wx-color-text)}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}wx-island{display:contents}";
 const SERVER_MODULE: &str = "svelte-server";
 const SERVER_SHIM_MODULE: &str = "svelte-server-shim";
+
+/// edit-core 的 JS 分发桥：集中把方法名映射到共享内核函数，Rust 只传 JSON。
+const EDIT_CORE_BRIDGE: &str = r#"
+globalThis.__wx_edit_call = function (method, payload) {
+  var req = JSON.parse(payload);
+  var catalog = WXEditCore.activeCatalog();
+  var scope = req.scopeIds || ["root"];
+  switch (method) {
+    case "applyEditPatch":
+      return JSON.stringify(WXEditCore.applyEditPatch(req.snapshot, req.ops || [], catalog, scope));
+    case "applyRefineProposal":
+      return JSON.stringify(WXEditCore.applyRefineProposal(req.snapshot, req.proposal, req.acceptedItemIds || [], scope, catalog));
+    case "compileExpressRefineItem":
+      return JSON.stringify(WXEditCore.compileExpressRefineItem(req.snapshot, scope, catalog, req.item));
+    case "validateRefineProposals":
+      return JSON.stringify(WXEditCore.validateRefineProposals(req.snapshot, req.proposals || [], scope, catalog));
+    case "parseRefineResponse":
+      return JSON.stringify(WXEditCore.parseRefineResponse(req.text, req.format || "express"));
+    case "decompileExpressSelection":
+      return JSON.stringify(WXEditCore.decompileExpressSelection(req.snapshot, scope, catalog));
+    case "parseResponsiveProfile":
+      return JSON.stringify(WXEditCore.parseResponsiveProfile(req.profile));
+    case "diffSnapshots":
+      return JSON.stringify(WXEditCore.diffSnapshots(req.before, req.after));
+    case "snapshotFingerprint":
+      return JSON.stringify(WXEditCore.snapshotFingerprint(req.snapshot));
+    case "refineFeatureSkill":
+      return JSON.stringify(WXEditCore.refineFeatureSkill(req.format || "express", req.capabilities || []));
+    case "capabilitySummary":
+      return JSON.stringify(WXEditCore.capabilitySummary(req.capabilities || []));
+    case "trimSnapshotForRefine":
+      return JSON.stringify(WXEditCore.trimSnapshotForRefine(req.snapshot, req.selectedIds || [], catalog));
+    case "expressSignatures":
+      return JSON.stringify(WXEditCore.expressSignatures(catalog));
+    default:
+      throw new Error("unknown edit-core method: " + method);
+  }
+};
+"#;
 
 const MODULE_BOOTSTRAP: &str = "\
 globalThis.__WX_MODULES = globalThis.__WX_MODULES || {};\n\
@@ -229,6 +270,12 @@ enum Job {
         tokens: Option<String>,
         navigation: Option<String>,
         reply: Sender<Result<Vec<(String, String)>, String>>,
+    },
+    /// 编辑内核调用：method + JSON 请求，返回 JSON 文本。
+    EditCore {
+        method: String,
+        request: String,
+        reply: Sender<Result<String, String>>,
     },
 }
 
@@ -436,6 +483,18 @@ impl Engine {
         })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
+
+    /// 调共享编辑内核（QuickJS 里的 WXEditCore）；返回已解析的 JSON 值。
+    pub fn edit_call(&self, method: &str, request: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Job::EditCore {
+            method: method.to_string(),
+            request: request.to_string(),
+            reply,
+        })?;
+        let text = rx.recv().map_err(|_| "渲染线程没有应答".to_string())??;
+        serde_json::from_str(&text).map_err(|error| format!("编辑内核返回了非法 JSON：{error}"))
+    }
 }
 
 fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
@@ -590,6 +649,15 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                     .and_then(|worker| worker.validate(&source, &catalog));
                 let _ = reply.send(result);
             }
+            Job::EditCore {
+                method,
+                request,
+                reply,
+            } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.edit_core_call(&method, &request));
+                let _ = reply.send(result);
+            }
         }
     }
 }
@@ -643,6 +711,8 @@ struct Worker {
     pending: Vec<String>,
     /// Export tier: the plan bundle behind `WXExport.planForSnapshot`.
     export: bool,
+    /// 共享编辑内核 WXEditCore 已载入。
+    edit_core: bool,
 }
 
 impl Worker {
@@ -667,6 +737,7 @@ impl Worker {
             server_setup: false,
             pending: Vec::new(),
             export: false,
+            edit_core: false,
         })
     }
 
@@ -884,6 +955,46 @@ impl Worker {
         self.export = true;
         trace("export", started);
         Ok(())
+    }
+
+    /// 装载共享编辑内核与导入组件 catalog，并安装 JS 分发函数。
+    fn ensure_edit_core(&mut self) -> Result<(), String> {
+        if self.edit_core {
+            return Ok(());
+        }
+        let imported = self.catalog.imported_manifest();
+        let Worker { context, .. } = self;
+        context.with(|ctx| -> Result<(), String> {
+            ctx.eval::<(), _>(EDIT_CORE_JS)
+                .map_err(|error| format!("load edit-core bundle: {}", describe(&ctx, error)))?;
+            ctx.globals()
+                .set("__wx_edit_components", imported)
+                .map_err(|error| format!("set edit-core components: {}", describe(&ctx, error)))?;
+            ctx.eval::<(), _>("WXEditCore.registerComponents(__wx_edit_components)")
+                .map_err(|error| {
+                    format!("register edit-core components: {}", describe(&ctx, error))
+                })?;
+            ctx.eval::<(), _>(EDIT_CORE_BRIDGE)
+                .map_err(|error| format!("load edit-core bridge: {}", describe(&ctx, error)))?;
+            Ok(())
+        })?;
+        self.edit_core = true;
+        Ok(())
+    }
+
+    fn edit_core_call(&mut self, method: &str, request: &str) -> Result<String, String> {
+        self.ensure_edit_core()?;
+        let Worker { context, .. } = self;
+        context.with(|ctx| -> Result<String, String> {
+            ctx.globals()
+                .set("__wx_edit_method", method)
+                .map_err(|error| format!("set edit method: {}", describe(&ctx, error)))?;
+            ctx.globals()
+                .set("__wx_edit_payload", request)
+                .map_err(|error| format!("set edit payload: {}", describe(&ctx, error)))?;
+            ctx.eval::<String, _>("__wx_edit_call(__wx_edit_method, __wx_edit_payload)")
+                .map_err(|error| format!("edit-core {method}: {}", describe(&ctx, error)))
+        })
     }
 
     fn render_with(

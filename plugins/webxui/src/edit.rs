@@ -1,0 +1,577 @@
+//! 统一编辑服务：草稿（Draft）+ 语义 Patch。
+//!
+//! 文档的权威状态仍是 `files::*` 落盘的 revision；草稿只在插件内存里，
+//! 从某份 revision 打开，apply 只改草稿，commit 以 baseRevision 做 CAS 落盘。
+//! 所有语义 Patch 都交给共享 edit-core（QuickJS）执行，插件不维护第二套校验。
+
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+
+use crate::components::Paths;
+use crate::engine::Engine;
+use crate::files;
+use crate::pages;
+
+const DRAFT_TTL_SECS: u64 = 30 * 60;
+const MAX_DRAFTS: usize = 32;
+const MAX_DRAFT_HISTORY: usize = 20;
+
+struct Draft {
+    id: String,
+    project: String,
+    base_revision: u64,
+    document: Value,
+    history: Vec<Value>,
+    seq: u64,
+    updated: u64,
+}
+
+pub struct EditService {
+    drafts: HashMap<String, Draft>,
+    next: u64,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn require_str<'a>(arguments: &'a Value, key: &str, where_: &str) -> Result<&'a str, String> {
+    arguments
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("{where_} 需要 {key}"))
+}
+
+fn revision_of(document: &Value) -> u64 {
+    document
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+fn pages_of(document: &Value) -> Vec<Value> {
+    document
+        .get("pages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn page_names(document: &Value) -> Vec<String> {
+    pages_of(document)
+        .iter()
+        .filter_map(|page| page.get("name").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
+}
+
+/// 解析目标页面：显式 name 优先；只有一页时可省略。
+fn page_name(document: &Value, arguments: &Value) -> Result<String, String> {
+    if let Some(name) = arguments.get("page").and_then(Value::as_str) {
+        if !name.is_empty() {
+            return Ok(name.to_string());
+        }
+    }
+    let names = page_names(document);
+    match names.as_slice() {
+        [only] => Ok(only.clone()),
+        [] => Err("项目还没有页面；先调用 page_add".to_string()),
+        _ => Err(format!("需要 page；可用页面：{}", names.join("、"))),
+    }
+}
+
+fn find_page_mut<'a>(document: &'a mut Value, name: &str) -> Option<&'a mut Value> {
+    document
+        .get_mut("pages")
+        .and_then(Value::as_array_mut)
+        .and_then(|pages| {
+            pages
+                .iter_mut()
+                .find(|page| page.get("name").and_then(Value::as_str) == Some(name))
+        })
+}
+
+fn find_page<'a>(document: &'a Value, name: &str) -> Option<&'a Value> {
+    document
+        .get("pages")
+        .and_then(Value::as_array)
+        .and_then(|pages| {
+            pages
+                .iter()
+                .find(|page| page.get("name").and_then(Value::as_str) == Some(name))
+        })
+}
+
+fn outline_page(page: &Value) -> Value {
+    let snapshot = page.get("snapshot").cloned().unwrap_or(Value::Null);
+    let components = snapshot
+        .get("components")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|component| {
+                    Some(json!({
+                        "id": component.get("id")?,
+                        "component": component.get("component")?,
+                    }))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    json!({
+        "name": page.get("name").cloned().unwrap_or(Value::Null),
+        "title": page.get("title").cloned().unwrap_or(Value::Null),
+        "surfaceId": snapshot.get("surfaceId").cloned().unwrap_or(Value::Null),
+        "components": components,
+    })
+}
+
+impl EditService {
+    pub fn new() -> Self {
+        Self {
+            drafts: HashMap::new(),
+            next: 0,
+        }
+    }
+
+    fn cleanup(&mut self) {
+        let cutoff = now_secs().saturating_sub(DRAFT_TTL_SECS);
+        self.drafts.retain(|_, draft| draft.updated >= cutoff);
+        while self.drafts.len() >= MAX_DRAFTS {
+            let Some(oldest) = self
+                .drafts
+                .values()
+                .min_by_key(|draft| draft.updated)
+                .map(|draft| draft.id.clone())
+            else {
+                break;
+            };
+            self.drafts.remove(&oldest);
+        }
+    }
+
+    fn draft_mut(&mut self, arguments: &Value, where_: &str) -> Result<&mut Draft, String> {
+        let id = require_str(arguments, "editId", where_)?;
+        self.drafts
+            .get_mut(id)
+            .ok_or_else(|| format!("草稿不存在或已过期：{id}"))
+    }
+
+    /// 打开草稿：从已保存文件的 revision 复制一份工作文档。
+    pub fn open(&mut self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+        self.cleanup();
+        let project = require_str(arguments, "id", "draft_open")?.to_string();
+        let document = files::get(paths, &project)?;
+        let actual = revision_of(&document);
+        if let Some(expected) = arguments.get("baseRevision").and_then(Value::as_u64) {
+            if expected != actual {
+                return Err(format!(
+                    "REVISION_CONFLICT actual={actual} expected={expected}；重新读取后再编辑"
+                ));
+            }
+        }
+        self.next += 1;
+        let id = format!("edit-{}", self.next);
+        let draft = Draft {
+            id: id.clone(),
+            project: project.clone(),
+            base_revision: actual,
+            document,
+            history: Vec::new(),
+            seq: 0,
+            updated: now_secs(),
+        };
+        let pages = page_names(&draft.document);
+        self.drafts.insert(id.clone(), draft);
+        Ok(json!({
+            "editId": id,
+            "project": project,
+            "baseRevision": actual,
+            "revision": actual,
+            "pages": pages,
+        }))
+    }
+
+    /// 在草稿上应用一组语义 ops；只改草稿，不落盘。
+    pub fn apply(&mut self, engine: &Engine, arguments: &Value) -> Result<Value, String> {
+        let edit_id = require_str(arguments, "editId", "draft_apply")?.to_string();
+        let ops = arguments
+            .get("ops")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "draft_apply 需要 ops 数组".to_string())?
+            .clone();
+        let scope_ids = arguments
+            .get("scopeIds")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_else(|| vec![json!("root")]);
+        let page_arg = arguments.get("page").cloned();
+        let draft = self
+            .drafts
+            .get(&edit_id)
+            .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?;
+        let name = page_name(&draft.document, &json!({ "page": page_arg }))?;
+        let page = find_page(&draft.document, &name)
+            .ok_or_else(|| format!("页面不存在：{name}"))?;
+        let snapshot = page
+            .get("snapshot")
+            .cloned()
+            .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
+        let result = engine.edit_call(
+            "applyEditPatch",
+            &json!({ "snapshot": snapshot, "ops": ops, "scopeIds": scope_ids }),
+        )?;
+        let next_snapshot = result
+            .get("snapshot")
+            .cloned()
+            .ok_or_else(|| "编辑内核没有返回 snapshot".to_string())?;
+        let diff = result.get("diff").cloned().unwrap_or(Value::Null);
+        // 重新借一次：上面的不可变借用已经结束。
+        let draft = self
+            .drafts
+            .get_mut(&edit_id)
+            .expect("draft checked above");
+        let previous = draft.document.clone();
+        let page = find_page_mut(&mut draft.document, &name)
+            .ok_or_else(|| format!("页面不存在：{name}"))?;
+        page["snapshot"] = next_snapshot;
+        draft.history.push(previous);
+        if draft.history.len() > MAX_DRAFT_HISTORY {
+            draft.history.remove(0);
+        }
+        draft.seq += 1;
+        draft.updated = now_secs();
+        Ok(json!({
+            "editId": edit_id,
+            "seq": draft.seq,
+            "page": name,
+            "baseRevision": draft.base_revision,
+            "diff": diff,
+        }))
+    }
+
+    pub fn undo(&mut self, arguments: &Value) -> Result<Value, String> {
+        let draft = self.draft_mut(arguments, "draft_undo")?;
+        let Some(previous) = draft.history.pop() else {
+            return Err("草稿没有可撤销的修改".to_string());
+        };
+        draft.document = previous;
+        draft.seq += 1;
+        draft.updated = now_secs();
+        Ok(json!({
+            "editId": draft.id,
+            "seq": draft.seq,
+            "undone": true,
+        }))
+    }
+
+    pub fn discard(&mut self, arguments: &Value) -> Result<Value, String> {
+        let id = require_str(arguments, "editId", "draft_discard")?.to_string();
+        self.drafts
+            .remove(&id)
+            .ok_or_else(|| format!("草稿不存在或已过期：{id}"))?;
+        Ok(json!({ "editId": id, "discarded": true }))
+    }
+
+    /// 把草稿一次写回文件；当前文件 revision 必须仍等于草稿的 baseRevision。
+    pub fn commit(&mut self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+        let id = require_str(arguments, "editId", "draft_commit")?.to_string();
+        let draft = self
+            .drafts
+            .get(&id)
+            .ok_or_else(|| format!("草稿不存在或已过期：{id}"))?;
+        let current = files::get(paths, &draft.project)?;
+        let actual = revision_of(&current);
+        if actual != draft.base_revision {
+            return Err(format!(
+                "REVISION_CONFLICT actual={actual} expected={}；草稿已过期，请重新打开",
+                draft.base_revision
+            ));
+        }
+        let pages = pages_of(&draft.document);
+        let tokens = draft.document.get("tokens").cloned();
+        let checkpoint = arguments.get("checkpoint").and_then(Value::as_bool) == Some(true);
+        let label = arguments.get("label").and_then(Value::as_str).unwrap_or("");
+        let pages_count = pages.len();
+        let saved = files::save_with_tokens(
+            paths,
+            &draft.project,
+            None,
+            &pages,
+            tokens.as_ref(),
+            checkpoint.then_some(label),
+            Some(draft.base_revision),
+        )?;
+        let project = draft.project.clone();
+        self.drafts.remove(&id);
+        Ok(json!({
+            "editId": id,
+            "project": project,
+            "revision": saved.get("revision").cloned().unwrap_or(Value::Null),
+            "pages": pages_count,
+            "summary": saved,
+        }))
+    }
+
+    /// 一次性 Patch：打开临时草稿 → apply → commit；任何一步失败都丢弃草稿。
+    pub fn page_apply(
+        &mut self,
+        paths: &Paths,
+        engine: &Engine,
+        arguments: &Value,
+    ) -> Result<Value, String> {
+        let project = require_str(arguments, "id", "page_apply")?.to_string();
+        let mut open_args = json!({ "id": project });
+        if let Some(base) = arguments.get("baseRevision") {
+            open_args["baseRevision"] = base.clone();
+        }
+        let opened = self.open(paths, &open_args)?;
+        let edit_id = opened
+            .get("editId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "draft_open 没有返回 editId".to_string())?
+            .to_string();
+        let mut apply_args = arguments.clone();
+        apply_args["editId"] = json!(edit_id);
+        let applied = match self.apply(engine, &apply_args) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = self.discard(&json!({ "editId": edit_id }));
+                return Err(error);
+            }
+        };
+        let committed = match self.commit(paths, &json!({ "editId": edit_id })) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = self.discard(&json!({ "editId": edit_id }));
+                return Err(error);
+            }
+        };
+        Ok(json!({
+            "revision": committed.get("revision").cloned().unwrap_or(Value::Null),
+            "page": applied.get("page").cloned().unwrap_or(Value::Null),
+            "diff": applied.get("diff").cloned().unwrap_or(Value::Null),
+            "summary": committed.get("summary").cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    pub fn outline(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+        let project = require_str(arguments, "id", "page_outline")?.to_string();
+        let document = if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
+            self.drafts
+                .get(edit_id)
+                .filter(|draft| draft.project == project)
+                .map(|draft| draft.document.clone())
+                .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?
+        } else {
+            files::get(paths, &project)?
+        };
+        let pages = pages_of(&document);
+        let outline: Vec<Value> = pages.iter().map(outline_page).collect();
+        Ok(json!({
+            "id": project,
+            "revision": revision_of(&document),
+            "pages": outline,
+        }))
+    }
+
+    pub fn context(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+        let project = require_str(arguments, "id", "page_context")?.to_string();
+        let document = if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
+            self.drafts
+                .get(edit_id)
+                .filter(|draft| draft.project == project)
+                .map(|draft| draft.document.clone())
+                .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?
+        } else {
+            files::get(paths, &project)?
+        };
+        let name = page_name(&document, arguments)?;
+        let page = find_page(&document, &name)
+            .ok_or_else(|| format!("页面不存在：{name}"))?;
+        Ok(json!({
+            "id": project,
+            "revision": revision_of(&document),
+            "page": page,
+        }))
+    }
+
+    /// 新建项目：没有默认页面，页面由 `page_add` 显式创建。
+    pub fn project_create(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+        let id = require_str(arguments, "id", "project_create")?;
+        let name = arguments.get("name").and_then(Value::as_str);
+        files::create(paths, id, name, None)
+    }
+
+    /// 添加一个页面：默认生成只有 root Column 的空画布。
+    pub fn page_add(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+        let project = require_str(arguments, "id", "page_add")?;
+        let name = require_str(arguments, "name", "page_add")?;
+        pages::validate_name(name)?;
+        let title = arguments
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(name);
+        let document = files::get(paths, project)?;
+        let mut pages = pages_of(&document);
+        if pages.iter().any(|page| page.get("name").and_then(Value::as_str) == Some(name)) {
+            return Err(format!("页面已存在：{name}"));
+        }
+        let snapshot = arguments
+            .get("snapshot")
+            .cloned()
+            .unwrap_or_else(|| {
+                json!({
+                    "surfaceId": name,
+                    "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+                    "dataModel": {},
+                    "components": [
+                        { "id": "root", "component": "Column", "children": [] }
+                    ]
+                })
+            });
+        pages.push(json!({
+            "name": name,
+            "title": title,
+            "snapshot": snapshot,
+        }));
+        let base = revision_of(&document);
+        let tokens = document.get("tokens").cloned();
+        let saved = files::save_with_tokens(
+            paths,
+            project,
+            None,
+            &pages,
+            tokens.as_ref(),
+            None,
+            Some(base),
+        )?;
+        Ok(json!({
+            "id": project,
+            "page": name,
+            "title": title,
+            "revision": saved.get("revision").cloned().unwrap_or(Value::Null),
+            "summary": saved,
+        }))
+    }
+}
+
+impl Default for EditService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{resolve_paths_for_selftest, Paths};
+
+    fn temp_paths() -> Paths {
+        let base = resolve_paths_for_selftest().expect("web root");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        Paths {
+            web: base.web,
+            data: std::env::temp_dir().join(format!("webxui-edit-{}-{stamp}", std::process::id())),
+        }
+    }
+
+    #[test]
+    fn draft_applies_ops_and_commits_with_revision_guard() {
+        let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let mut edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo", "name": "演示" }))
+            .expect("project");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "home", "title": "首页" }))
+            .expect("page");
+        let opened = edit
+            .open(&paths, &json!({ "id": "demo" }))
+            .expect("open draft");
+        let edit_id = opened["editId"].as_str().expect("edit id").to_string();
+        let applied = edit
+            .apply(
+                &engine,
+                &json!({
+                    "editId": edit_id,
+                    "page": "home",
+                    "ops": [
+                        { "kind": "addComponent", "parentId": "root", "component": { "id": "title", "component": "Text", "text": "标题" } }
+                    ]
+                }),
+            )
+            .expect("apply");
+        assert!(applied["diff"].as_array().is_some());
+        // 草稿没有改落盘文件
+        let before = files::get(&paths, "demo").expect("get");
+        assert_eq!(before["revision"], 2);
+        let committed = edit
+            .commit(&paths, &json!({ "editId": edit_id }))
+            .expect("commit");
+        assert_eq!(committed["revision"], 3);
+        let after = files::get(&paths, "demo").expect("get after");
+        let root = &after["pages"][0]["snapshot"]["components"];
+        assert!(root.as_array().expect("components").len() >= 2);
+        // 草稿已消费
+        assert!(edit.undo(&json!({ "editId": edit_id })).is_err());
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn stale_draft_commit_is_rejected_and_can_be_discarded() {
+        let paths = temp_paths();
+        let mut edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "home" }))
+            .expect("page");
+        let opened = edit.open(&paths, &json!({ "id": "demo" })).expect("open");
+        let edit_id = opened["editId"].as_str().expect("edit id").to_string();
+        // 外部再写一次，草稿 baseRevision 过期
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "about" }))
+            .expect("second page");
+        let error = edit
+            .commit(&paths, &json!({ "editId": edit_id }))
+            .expect_err("stale draft must conflict");
+        assert!(error.contains("REVISION_CONFLICT"), "{error}");
+        edit.discard(&json!({ "editId": edit_id })).expect("discard");
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn page_apply_is_atomic_when_patch_fails() {
+        let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let mut edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "home" }))
+            .expect("page");
+        let error = edit
+            .page_apply(
+                &paths,
+                &engine,
+                &json!({
+                    "id": "demo",
+                    "page": "home",
+                    "ops": [
+                        { "kind": "setProp", "componentId": "ghost", "prop": "text", "value": "x" }
+                    ]
+                }),
+            )
+            .expect_err("bad patch must fail");
+        assert!(!error.is_empty());
+        let after = files::get(&paths, "demo").expect("file");
+        assert_eq!(after["revision"], 2, "failed patch must not bump revision");
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+}
