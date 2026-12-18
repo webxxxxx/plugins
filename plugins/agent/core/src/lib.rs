@@ -34,6 +34,7 @@ pub use provider::{
     ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
 };
 pub use redact::Redactor;
+pub use session::hook::{HookEvent, HookResult, HookSpec, ScriptResult, ScriptSpec};
 pub use session::{Run, Session};
 pub use store::{
     BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionRecord, SessionStore,

@@ -101,6 +101,18 @@ fn run_git(cwd: &Path, args: &[&str]) {
     );
 }
 
+fn add_worktree(repo: &Path, worktree: &Path) {
+    run_git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            worktree.to_str().expect("worktree path utf-8"),
+        ],
+    );
+}
+
 fn init_repo_with_worktree(root: &Path) -> (PathBuf, PathBuf) {
     let repo = root.join("repo");
     create_dir(&repo);
@@ -115,15 +127,7 @@ fn init_repo_with_worktree(root: &Path) -> (PathBuf, PathBuf) {
     run_git(&repo, &["add", "."]);
     run_git(&repo, &["commit", "-m", "init"]);
     let worktree = root.join("worktree");
-    run_git(
-        &repo,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            worktree.to_str().expect("worktree path utf-8"),
-        ],
-    );
+    add_worktree(&repo, &worktree);
     (repo, worktree)
 }
 
@@ -241,6 +245,93 @@ async fn subagent_concurrency_limit_is_independent_of_top_level_limit() {
     wait_barrier(&release).await;
     let result = first.wait().await.expect("first result");
     assert_eq!(result.output, "done");
+    parent.close();
+}
+
+struct HangingProvider;
+
+#[async_trait]
+impl ModelProvider for HangingProvider {
+    async fn stream(&self, _request: ModelRequest) -> Result<ModelStream, ModelError> {
+        Ok(Box::pin(stream::pending::<ModelEvent>()))
+    }
+}
+
+#[tokio::test]
+async fn subagent_handle_cancel_and_session_id() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let provider = Arc::new(HangingProvider);
+    let core = Core::new(config(provider, &temp.path().join("data")));
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open parent");
+    let handle = parent
+        .spawn_subagent(SubagentSpec::read("hang"))
+        .await
+        .expect("spawn subagent");
+    assert_ne!(handle.session_id(), parent.id());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    handle.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(3), handle.wait())
+        .await
+        .expect("cancel must not hang")
+        .expect("subagent result");
+    assert!(result
+        .events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Cancelled { .. })));
+    assert!(result.events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::Cancelled,
+            ..
+        }
+    )));
+    parent.close();
+}
+
+#[tokio::test]
+async fn write_subagents_run_in_parallel_on_distinct_worktrees() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (repo, first_worktree) = init_repo_with_worktree(temp.path());
+    let second_worktree = temp.path().join("worktree-b");
+    add_worktree(&repo, &second_worktree);
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let provider = Arc::new(BarrierProvider {
+        barrier: Arc::clone(&barrier),
+        reply: "write-parallel".to_string(),
+    });
+    let core = Core::new(
+        config(provider, &temp.path().join("data"))
+            .with_max_sessions(1)
+            .with_max_subagents(2),
+    );
+    let parent = core
+        .open_session(SessionOptions::new(&repo, SessionAccess::ReadOnly))
+        .await
+        .expect("parent");
+    let first = parent
+        .spawn_subagent(SubagentSpec::write("one", &first_worktree))
+        .await
+        .expect("first write subagent");
+    let second = parent
+        .spawn_subagent(SubagentSpec::write("two", &second_worktree))
+        .await
+        .expect("second write subagent");
+    let (first, second) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(first.wait(), second.wait())
+    })
+    .await
+    .expect("两个写子代理应在不同 worktree 上并行");
+    let first = first.expect("first result");
+    let second = second.expect("second result");
+    assert_eq!(first.output, "write-parallel");
+    assert_eq!(second.output, "write-parallel");
+    assert_eq!(first.workspace, first_worktree);
+    assert_eq!(second.workspace, second_worktree);
     parent.close();
 }
 

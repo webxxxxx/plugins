@@ -4,7 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
@@ -13,6 +13,11 @@ use super::path::resolve_workspace_path;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+
+pub(crate) struct ExecOutput {
+    pub output: ToolOutput,
+    pub exit_code: Option<i32>,
+}
 
 /// 以 argv 直接启动命令的 exec 工具；不经过 shell，支持超时、输出上限与取消时终止进程树。
 pub struct ExecTool {
@@ -87,10 +92,25 @@ impl Tool for ExecTool {
     ) -> Result<ToolOutput, ToolError> {
         let args: ExecArgs = serde_json::from_value(arguments)
             .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
-        if args.argv.is_empty() || args.argv[0].trim().is_empty() {
+        Ok(self
+            .run_argv(context, args.argv, args.cwd.as_deref(), None)
+            .await?
+            .output)
+    }
+}
+
+impl ExecTool {
+    pub(crate) async fn run_argv(
+        &self,
+        context: &ToolContext,
+        argv: Vec<String>,
+        cwd: Option<&str>,
+        stdin: Option<String>,
+    ) -> Result<ExecOutput, ToolError> {
+        if argv.is_empty() || argv[0].trim().is_empty() {
             return Err(ToolError::InvalidArguments("argv 不能为空".to_string()));
         }
-        let cwd = match args.cwd.as_deref() {
+        let cwd = match cwd {
             Some(cwd) => {
                 let path = resolve_workspace_path(&context.workspace, cwd, true)?;
                 if !path.is_dir() {
@@ -102,11 +122,15 @@ impl Tool for ExecTool {
                 .map_err(|error| ToolError::Failed(format!("workspace 不可用：{error}")))?,
         };
 
-        let mut command = Command::new(&args.argv[0]);
+        let mut command = Command::new(&argv[0]);
         command
-            .args(&args.argv[1..])
+            .args(&argv[1..])
             .current_dir(&cwd)
-            .stdin(Stdio::null())
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -119,6 +143,13 @@ impl Tool for ExecTool {
         let mut guard = ProcessTreeGuard::new(child.id());
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
+        let mut stdin_writer = match (stdin, child.stdin.take()) {
+            (Some(input), Some(mut pipe)) => Some(tokio::spawn(async move {
+                let _ = pipe.write_all(input.as_bytes()).await;
+                let _ = pipe.shutdown().await;
+            })),
+            _ => None,
+        };
         let cap = self.max_output_bytes;
 
         let execution = async move {
@@ -133,6 +164,9 @@ impl Tool for ExecTool {
         let result = tokio::select! {
             _ = context.cancel.cancelled() => {
                 guard.kill();
+                if let Some(writer) = stdin_writer.take() {
+                    writer.abort();
+                }
                 return Err(ToolError::Cancelled);
             }
             result = tokio::time::timeout(self.timeout, execution) => result,
@@ -142,22 +176,32 @@ impl Tool for ExecTool {
             Ok(result) => result,
             Err(_elapsed) => {
                 guard.kill();
+                if let Some(writer) = stdin_writer.take() {
+                    writer.abort();
+                }
                 return Err(ToolError::TimedOut);
             }
         };
+        if let Some(writer) = stdin_writer.take() {
+            writer.abort();
+        }
         let (stdout, stdout_truncated) =
             stdout.map_err(|error| ToolError::Failed(format!("读取 stdout 失败：{error}")))?;
         let (stderr, stderr_truncated) =
             stderr.map_err(|error| ToolError::Failed(format!("读取 stderr 失败：{error}")))?;
         let status = status.map_err(|error| ToolError::Failed(format!("等待命令失败：{error}")))?;
         guard.disarm();
-        Ok(format_exec_output(
-            stdout,
-            stdout_truncated,
-            stderr,
-            stderr_truncated,
-            status.code(),
-        ))
+        let exit_code = status.code();
+        Ok(ExecOutput {
+            output: format_exec_output(
+                stdout,
+                stdout_truncated,
+                stderr,
+                stderr_truncated,
+                exit_code,
+            ),
+            exit_code,
+        })
     }
 }
 

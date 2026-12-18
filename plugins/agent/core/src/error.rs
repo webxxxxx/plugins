@@ -65,4 +65,13 @@ pub enum CoreError {
     /// 子代理任务未能正常完成。
     #[error("子代理任务失败：{0}")]
     SubagentFailed(String),
+    /// 只读会话不允许执行 hook 或 script。
+    #[error("只读会话不允许执行 hook 或 script")]
+    HookRequiresWrite,
+    /// hook/script 执行超时。
+    #[error("hook/script 执行超时：{0}")]
+    HookTimedOut(String),
+    /// hook/script 执行失败。
+    #[error("hook/script 执行失败：{0}")]
+    HookFailed(String),
 }
