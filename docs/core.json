@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-18T06:59:30Z",
+  "generated_at": "2026-12-18T07:22:40Z",
   "repo": "https://github.com/webxxxxx/plugins",
   "publisher": {
     "vendorId": "webxxxxx",
@@ -586,6 +586,151 @@
       "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/store/README.md",
       "license": "Apache-2.0",
       "icon": "icons/store-89df9c5b.svg",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "template",
+      "version": "0.1.4",
+      "platform": "aarch64-unknown-linux-musl",
+      "device": null,
+      "file": "template-0.1.4-aarch64-unknown-linux-musl.spk",
+      "size": 965632,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/template-v0.1.4/template-0.1.4-aarch64-unknown-linux-musl.spk",
+      "released": "2026-12-18T07:22:38Z",
+      "id": "template",
+      "name": "模板工具链",
+      "desc": "系统组件：模板仓库与 SDK 的离线创建/构建服务。按模板生成 rust/c/shell/powershell/script/app 工程，并调用宿主 plugin bundle 产出未签名包；不签名、不发布、不访问 Git",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/template",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/template/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "template",
+      "version": "0.1.4",
+      "platform": "armv7-unknown-linux-musleabihf",
+      "device": null,
+      "file": "template-0.1.4-armv7-unknown-linux-musleabihf.spk",
+      "size": 939520,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/template-v0.1.4/template-0.1.4-armv7-unknown-linux-musleabihf.spk",
+      "released": "2026-12-18T07:22:38Z",
+      "id": "template",
+      "name": "模板工具链",
+      "desc": "系统组件：模板仓库与 SDK 的离线创建/构建服务。按模板生成 rust/c/shell/powershell/script/app 工程，并调用宿主 plugin bundle 产出未签名包；不签名、不发布、不访问 Git",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/template",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/template/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "template",
+      "version": "0.1.4",
+      "platform": "x86_64-pc-windows-msvc",
+      "device": null,
+      "file": "template-0.1.4-x86_64-pc-windows-msvc.spk",
+      "size": 823296,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/template-v0.1.4/template-0.1.4-x86_64-pc-windows-msvc.spk",
+      "released": "2026-12-18T07:22:38Z",
+      "id": "template",
+      "name": "模板工具链",
+      "desc": "系统组件：模板仓库与 SDK 的离线创建/构建服务。按模板生成 rust/c/shell/powershell/script/app 工程，并调用宿主 plugin bundle 产出未签名包；不签名、不发布、不访问 Git",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/template",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/template/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "template",
+      "version": "0.1.4",
+      "platform": "x86_64-unknown-linux-gnu",
+      "device": null,
+      "file": "template-0.1.4-x86_64-unknown-linux-gnu.spk",
+      "size": 977920,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/template-v0.1.4/template-0.1.4-x86_64-unknown-linux-gnu.spk",
+      "released": "2026-12-18T07:22:38Z",
+      "id": "template",
+      "name": "模板工具链",
+      "desc": "系统组件：模板仓库与 SDK 的离线创建/构建服务。按模板生成 rust/c/shell/powershell/script/app 工程，并调用宿主 plugin bundle 产出未签名包；不签名、不发布、不访问 Git",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/template",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/template/README.md",
+      "license": "Apache-2.0",
+      "kind": "core",
+      "publisher": {
+        "vendorId": "webxxxxx",
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx",
+        "keyId": "signing"
+      }
+    },
+    {
+      "plugin": "template",
+      "version": "0.1.4",
+      "platform": "x86_64-unknown-linux-musl",
+      "device": null,
+      "file": "template-0.1.4-x86_64-unknown-linux-musl.spk",
+      "size": 1068544,
+      "url": "https://github.com/webxxxxx/plugins/releases/download/template-v0.1.4/template-0.1.4-x86_64-unknown-linux-musl.spk",
+      "released": "2026-12-18T07:22:38Z",
+      "id": "template",
+      "name": "模板工具链",
+      "desc": "系统组件：模板仓库与 SDK 的离线创建/构建服务。按模板生成 rust/c/shell/powershell/script/app 工程，并调用宿主 plugin bundle 产出未签名包；不签名、不发布、不访问 Git",
+      "ui": false,
+      "category": "tools",
+      "author": {
+        "name": "webxxxxx",
+        "url": "https://github.com/webxxxxx"
+      },
+      "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/template",
+      "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/template/README.md",
+      "license": "Apache-2.0",
       "kind": "core",
       "publisher": {
         "vendorId": "webxxxxx",

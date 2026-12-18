@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "openai",
-  "generated_at": "2026-12-18T06:59:46Z",
+  "generated_at": "2026-12-18T07:22:57Z",
   "releases": [
     {
       "version": "0.3.2",

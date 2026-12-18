@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "id": "template",
-  "generated_at": "2026-12-16T00:00:00Z",
+  "generated_at": "2026-12-18T07:22:57Z",
   "releases": [
     {
-      "version": "0.1.1",
-      "released": "2026-12-16T00:00:00Z",
-      "notes": "自动发现宿主 plugin 别名；本地目录默认到 svcd data 目录（projects/template-cache）"
+      "version": "0.1.4",
+      "released": "2026-12-18T07:22:38Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/webxui-v0.3.37...template-v0.1.4"
     }
   ]
 }
