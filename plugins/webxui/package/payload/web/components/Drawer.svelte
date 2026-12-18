@@ -169,7 +169,7 @@
 </script>
 
 <div {...rest} bind:this={rootElement} class="wx-drawer" style={inlineStyle} {...accessibilityAttributes(a11y)}>
-  {#if trigger && !(designMode && editorOpen)}
+  {#if trigger && !(designMode && (editorOpen || (externalTriggerId !== "" && !hasTrigger)))}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       class="wx-drawer-trigger"
@@ -192,8 +192,8 @@
     </div>
   {/if}
 
-  {#if designMode && (editorOpen || !hasTrigger)}
-    <!-- 编辑态：没有触发器时内联展开；绑定了触发器则点关联入口后切到只显示 Drawer 的画布。 -->
+  {#if designMode && (editorOpen || (!hasTrigger && externalTriggerId === ""))}
+    <!-- 编辑态：没有内联/外部触发器时内联展开；外部触发器已绑定时完全收起，改从触发器的关联入口进入。 -->
     <div
       class="wx-drawer-design"
       class:is-editor={editorOpen}
