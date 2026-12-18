@@ -26,4 +26,13 @@ pub enum CoreError {
     /// 会话已经关闭。
     #[error("会话已关闭")]
     SessionClosed,
+    /// 工具调用被审批者拒绝。
+    #[error("工具调用被拒绝：{tool_name}（{tool_call_id}）")]
+    ApprovalDenied {
+        tool_name: String,
+        tool_call_id: String,
+    },
+    /// 没有配置审批处理器，工具调用不能执行。
+    #[error("未配置工具审批处理器")]
+    ApprovalHandlerMissing,
 }

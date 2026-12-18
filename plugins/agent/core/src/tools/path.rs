@@ -1,0 +1,63 @@
+use std::path::{Component, Path, PathBuf};
+
+use crate::tool::ToolError;
+
+/// 将调用方给的相对路径解析到工作区内。
+pub(super) fn resolve_workspace_path(
+    workspace: &Path,
+    input: &str,
+    allow_root: bool,
+) -> Result<PathBuf, ToolError> {
+    let root = std::fs::canonicalize(workspace)
+        .map_err(|error| ToolError::Failed(format!("workspace 不可用：{error}")))?;
+    if input.is_empty() {
+        if allow_root {
+            return Ok(root);
+        }
+        return Err(ToolError::InvalidArguments("path 不能为空".to_string()));
+    }
+
+    let candidate = Path::new(input);
+    if candidate.is_absolute() {
+        return Err(ToolError::OutsideWorkspace(input.to_string()));
+    }
+
+    let mut resolved = root.clone();
+    let mut has_normal = false;
+    for component in candidate.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => {
+                resolved.push(part);
+                has_normal = true;
+            }
+            _ => return Err(ToolError::OutsideWorkspace(input.to_string())),
+        }
+    }
+    if !has_normal {
+        if allow_root {
+            return Ok(root);
+        }
+        return Err(ToolError::InvalidArguments(
+            "path 必须是工作区内的文件".to_string(),
+        ));
+    }
+
+    // 检查文件本身或最近的已存在祖先的实际路径，阻止 symlink 逃出工作区。
+    let mut probe = resolved.clone();
+    loop {
+        if probe.exists() {
+            let canonical = std::fs::canonicalize(&probe)
+                .map_err(|error| ToolError::Failed(format!("无法解析路径：{error}")))?;
+            if !canonical.starts_with(&root) {
+                return Err(ToolError::OutsideWorkspace(input.to_string()));
+            }
+            break;
+        }
+        if !probe.pop() {
+            return Err(ToolError::OutsideWorkspace(input.to_string()));
+        }
+    }
+
+    Ok(resolved)
+}
