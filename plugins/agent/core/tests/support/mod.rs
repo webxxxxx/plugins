@@ -1,0 +1,522 @@
+#![allow(dead_code)]
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use agent_core::{
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, FinishReason,
+    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess,
+    SessionOptions, ToolCall, Usage,
+};
+use async_trait::async_trait;
+use futures::{stream, StreamExt};
+use serde_json::{json, Value};
+
+pub enum Step {
+    Tool(Vec<ToolCall>),
+    Text(String),
+}
+
+pub struct FakeProvider {
+    pub requests: Arc<Mutex<Vec<ModelRequest>>>,
+    steps: Mutex<VecDeque<Step>>,
+}
+
+impl FakeProvider {
+    pub fn new(steps: Vec<Step>) -> Self {
+        Self {
+            requests: Arc::new(Mutex::new(Vec::new())),
+            steps: Mutex::new(steps.into()),
+        }
+    }
+}
+
+#[async_trait]
+impl ModelProvider for FakeProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        let step = self
+            .steps
+            .lock()
+            .expect("steps lock")
+            .pop_front()
+            .expect("fake provider step");
+        let events = match step {
+            Step::Tool(calls) => vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(calls),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ],
+            Step::Text(text) => vec![
+                ModelEvent::Started,
+                ModelEvent::TextDelta(text.clone()),
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant(text),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ],
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+pub struct AutoApprove {
+    pub requests: Arc<Mutex<Vec<ApprovalRequest>>>,
+}
+
+#[async_trait]
+impl ApprovalHandler for AutoApprove {
+    async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
+        self.requests
+            .lock()
+            .expect("approval requests lock")
+            .push(request);
+        ApprovalDecision::Approve
+    }
+}
+
+pub enum Action {
+    Tool(&'static str, Value),
+}
+
+impl Action {
+    pub fn write(path: &str, content: &str) -> Self {
+        Self::Tool("write_file", json!({"path": path, "content": content}))
+    }
+
+    pub fn edit(path: &str, old: &str, new: &str) -> Self {
+        Self::Tool("edit_file", json!({"path": path, "old": old, "new": new}))
+    }
+
+    pub fn read(path: &str) -> Self {
+        Self::Tool("read_file", json!({"path": path}))
+    }
+
+    pub fn grep(pattern: &str) -> Self {
+        Self::Tool("grep", json!({"pattern": pattern}))
+    }
+
+    pub fn glob(pattern: &str) -> Self {
+        Self::Tool("glob", json!({"pattern": pattern}))
+    }
+
+    pub fn exec(argv: Vec<String>) -> Self {
+        Self::Tool("exec", json!({"argv": argv}))
+    }
+
+    pub fn skill(name: &str) -> Self {
+        Self::Tool("Skill", json!({"name": name}))
+    }
+}
+
+pub struct Scene {
+    pub evidence_id: &'static str,
+    pub skill: &'static str,
+    pub model_visible: bool,
+    pub prompt: String,
+    pub follow_up: Option<String>,
+    pub fixture: Vec<(&'static str, &'static str)>,
+    pub actions: Vec<Action>,
+    pub follow_up_actions: Vec<Action>,
+    pub final_text: String,
+    pub follow_up_final_text: String,
+    pub expect_files: Vec<(&'static str, &'static str)>,
+    pub expect_approvals: Vec<&'static str>,
+    pub git_init: bool,
+    pub expect_git_commit: bool,
+}
+
+impl Scene {
+    pub fn visible(
+        evidence_id: &'static str,
+        skill: &'static str,
+        prompt: &str,
+        final_text: &str,
+    ) -> Self {
+        Self {
+            evidence_id,
+            skill,
+            model_visible: true,
+            prompt: prompt.to_string(),
+            follow_up: None,
+            fixture: Vec::new(),
+            actions: Vec::new(),
+            follow_up_actions: Vec::new(),
+            final_text: final_text.to_string(),
+            follow_up_final_text: String::new(),
+            expect_files: Vec::new(),
+            expect_approvals: Vec::new(),
+            git_init: false,
+            expect_git_commit: false,
+        }
+    }
+
+    pub fn hidden(
+        evidence_id: &'static str,
+        skill: &'static str,
+        prompt: &str,
+        final_text: &str,
+    ) -> Self {
+        let mut scene = Self::visible(evidence_id, skill, prompt, final_text);
+        scene.model_visible = false;
+        scene
+    }
+
+    pub fn fixture(mut self, path: &'static str, content: &'static str) -> Self {
+        self.fixture.push((path, content));
+        self
+    }
+
+    pub fn action(mut self, action: Action) -> Self {
+        self.actions.push(action);
+        self
+    }
+
+    pub fn follow_up(mut self, prompt: &str, actions: Vec<Action>, final_text: &str) -> Self {
+        self.follow_up = Some(prompt.to_string());
+        self.follow_up_actions = actions;
+        self.follow_up_final_text = final_text.to_string();
+        self
+    }
+
+    pub fn expect_file(mut self, path: &'static str, content: &'static str) -> Self {
+        self.expect_files.push((path, content));
+        self
+    }
+
+    pub fn expect_approval(mut self, tool_name: &'static str) -> Self {
+        self.expect_approvals.push(tool_name);
+        self
+    }
+
+    pub fn with_git(mut self) -> Self {
+        self.git_init = true;
+        self
+    }
+
+    pub fn expect_git_commit(mut self) -> Self {
+        self.expect_git_commit = true;
+        self
+    }
+}
+
+pub fn check_argv(file: &str, token: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec![
+            "findstr".to_string(),
+            format!("/C:{token}"),
+            file.to_string(),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        vec![
+            "grep".to_string(),
+            "-q".to_string(),
+            token.to_string(),
+            file.to_string(),
+        ]
+    }
+}
+
+fn tool_calls(actions: &[Action], prefix: &str) -> Vec<ToolCall> {
+    actions
+        .iter()
+        .enumerate()
+        .map(|(index, action)| match action {
+            Action::Tool(name, arguments) => {
+                ToolCall::new(format!("{prefix}_{index}"), *name, arguments.to_string())
+            }
+        })
+        .collect()
+}
+
+fn run_git(workspace: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(workspace)
+        .output()
+        .expect("git should run");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn init_git(workspace: &Path) {
+    run_git(workspace, &["init", "-q"]);
+    run_git(workspace, &["config", "user.name", "Agent Core Test"]);
+    run_git(
+        workspace,
+        &["config", "user.email", "agent-core@example.invalid"],
+    );
+    run_git(workspace, &["config", "commit.gpgsign", "false"]);
+    if !workspace.join("README.md").exists() {
+        std::fs::write(workspace.join("README.md"), "fixture\n").expect("write git fixture");
+    }
+    run_git(workspace, &["add", "."]);
+    run_git(workspace, &["commit", "-q", "-m", "fixture"]);
+}
+
+pub fn forbidden_argv(argv: &[String]) {
+    const FORBIDDEN: &[&str] = &[
+        "gh", "curl", "wget", "npm", "npx", "pnpm", "yarn", "bun", "claude", "open", "xdg-open",
+        "ssh", "scp",
+    ];
+    let program = Path::new(argv.first().map(String::as_str).unwrap_or(""))
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    assert!(
+        !FORBIDDEN.contains(&program.as_str()),
+        "出现隐式外部命令：{argv:?}"
+    );
+    let joined = argv.join(" ").to_ascii_lowercase();
+    for forbidden in FORBIDDEN {
+        assert!(
+            !joined.split_whitespace().any(|token| token == *forbidden),
+            "出现隐式外部命令：{argv:?}"
+        );
+    }
+    if program == "git" {
+        let subcommand = argv.get(1).map(String::as_str).unwrap_or("");
+        assert!(
+            !matches!(
+                subcommand,
+                "push" | "remote" | "fetch" | "pull" | "clone" | "ls-remote"
+            ),
+            "出现隐式远端 git 操作：{argv:?}"
+        );
+    }
+}
+
+fn assert_no_forbidden_calls(approvals: &[ApprovalRequest]) {
+    for request in approvals {
+        if request.tool_name == "exec" {
+            let argv: Vec<String> = request.arguments["argv"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|value| value.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            forbidden_argv(&argv);
+        }
+    }
+}
+
+fn write_evidence(scene: &Scene, approvals: &[ApprovalRequest], requests: usize, events: usize) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("l2-evidence");
+    let _ = std::fs::create_dir_all(&dir);
+    let payload = json!({
+        "test_id": scene.evidence_id,
+        "skill": scene.skill,
+        "platform": std::env::consts::OS,
+        "model_visible": scene.model_visible,
+        "requests": requests,
+        "events": events,
+        "approvals": approvals.iter().map(|request| request.tool_name.clone()).collect::<Vec<_>>(),
+        "operator_inputs": [scene.prompt.clone(), scene.follow_up.clone()],
+        "expected_files": scene.expect_files.iter().map(|(path, _)| *path).collect::<Vec<_>>(),
+        "git_commit_expected": scene.expect_git_commit,
+    });
+    let _ = std::fs::write(
+        dir.join(format!("{}.json", scene.evidence_id)),
+        serde_json::to_string_pretty(&payload).expect("evidence json"),
+    );
+}
+
+pub async fn run_scene(scene: Scene) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    for (path, content) in &scene.fixture {
+        let full = workspace.join(path);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).expect("fixture dir");
+        }
+        std::fs::write(full, content).expect("fixture file");
+    }
+    let initial_head = if scene.git_init {
+        init_git(&workspace);
+        Some(run_git(&workspace, &["rev-parse", "HEAD"]))
+    } else {
+        None
+    };
+
+    let mut steps = Vec::new();
+    if scene.model_visible {
+        steps.push(Step::Tool(vec![ToolCall::new(
+            "skill_call",
+            "Skill",
+            json!({"name": scene.skill}).to_string(),
+        )]));
+    }
+    if !scene.actions.is_empty() {
+        steps.push(Step::Tool(tool_calls(&scene.actions, "call")));
+    }
+    steps.push(Step::Text(scene.final_text.clone()));
+    if scene.follow_up.is_some() {
+        if !scene.follow_up_actions.is_empty() {
+            steps.push(Step::Tool(tool_calls(&scene.follow_up_actions, "follow")));
+        }
+        steps.push(Step::Text(scene.follow_up_final_text.clone()));
+    }
+    let expected_requests = steps.len();
+    let provider = Arc::new(FakeProvider::new(steps));
+    let requests_handle = Arc::clone(&provider.requests);
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_skill_root(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/matt-pocock-skills"),
+            )
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open scene session");
+    let session_id = session.id();
+
+    let first_prompt = if scene.model_visible {
+        scene.prompt.clone()
+    } else {
+        let outcome = session
+            .execute_command(&format!("/skill:{} {}", scene.skill, scene.prompt))
+            .await
+            .expect("execute explicit skill")
+            .expect("explicit command outcome");
+        let invocation = match outcome {
+            agent_core::CommandOutcome::Skill(invocation) => invocation,
+            other => panic!("unexpected command outcome: {other:?}"),
+        };
+        let catalog = session.skills().expect("skills");
+        let body = catalog
+            .skill(&invocation.skill_name)
+            .expect("explicit skill body")
+            .body
+            .clone();
+        format!("{body}\n\n模拟操作员输入：{}", scene.prompt)
+    };
+    let first_events: Vec<AgentEvent> = session
+        .run(first_prompt)
+        .await
+        .expect("run scene turn")
+        .collect()
+        .await;
+    let mut all_events = first_events;
+    if let Some(follow_up) = &scene.follow_up {
+        let events: Vec<AgentEvent> = session
+            .run(follow_up.clone())
+            .await
+            .expect("run follow-up turn")
+            .collect()
+            .await;
+        all_events.extend(events);
+    }
+
+    assert!(
+        !all_events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { .. })),
+        "{} 场景出现 Error 事件",
+        scene.evidence_id
+    );
+    let approvals_snapshot = approvals.lock().expect("approvals lock").clone();
+    assert_no_forbidden_calls(&approvals_snapshot);
+    let approval_names: Vec<&str> = approvals_snapshot
+        .iter()
+        .map(|request| request.tool_name.as_str())
+        .collect();
+    for expected in &scene.expect_approvals {
+        assert!(
+            approval_names.contains(expected),
+            "{} 缺少审批工具 {}",
+            scene.evidence_id,
+            expected
+        );
+    }
+    for (path, expected) in &scene.expect_files {
+        let full = workspace.join(path);
+        let content = std::fs::read_to_string(&full)
+            .unwrap_or_else(|_| panic!("{} 缺少文件 {}", scene.evidence_id, path));
+        assert!(
+            content.contains(expected),
+            "{} 文件 {} 未包含预期内容",
+            scene.evidence_id,
+            path
+        );
+    }
+    if scene.expect_git_commit {
+        let head = run_git(&workspace, &["rev-parse", "HEAD"]);
+        assert_ne!(
+            Some(head),
+            initial_head,
+            "{} 没有产生新的本地 git commit",
+            scene.evidence_id
+        );
+    }
+    let transcript_path = temp
+        .path()
+        .join("data")
+        .join("sessions")
+        .join(session_id.to_string())
+        .join("transcript.jsonl");
+    let transcript = std::fs::read_to_string(&transcript_path)
+        .unwrap_or_else(|_| panic!("{} 缺少会话日志", scene.evidence_id));
+    assert!(
+        transcript.contains("\"version\""),
+        "{} JSONL 记录缺版本",
+        scene.evidence_id
+    );
+    for prompt in std::iter::once(&scene.prompt).chain(scene.follow_up.iter()) {
+        assert!(
+            transcript.contains(prompt),
+            "{} JSONL 未记录模拟操作员输入 {}",
+            scene.evidence_id,
+            prompt
+        );
+    }
+    assert_eq!(
+        requests_handle.lock().expect("requests lock").len(),
+        expected_requests,
+        "{} 出现额外模型调用",
+        scene.evidence_id
+    );
+    let final_texts = std::iter::once(&scene.final_text).chain(
+        scene
+            .follow_up
+            .as_ref()
+            .map(|_| &scene.follow_up_final_text),
+    );
+    for final_text in final_texts {
+        let saw_text = all_events.iter().any(|event| {
+            matches!(event, AgentEvent::Model(ModelEvent::TextDelta(text)) if text == final_text)
+        });
+        assert!(saw_text, "{} 缺少最终文本事件", scene.evidence_id);
+    }
+    write_evidence(
+        &scene,
+        &approvals_snapshot,
+        requests_handle.lock().expect("requests lock").len(),
+        all_events.len(),
+    );
+    session.close();
+}
