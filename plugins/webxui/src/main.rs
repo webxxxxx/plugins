@@ -1406,6 +1406,24 @@ impl Webui {
             .and_then(Value::as_str)
             .unwrap_or("page")
             .to_string();
+        let width = arguments
+            .get("width")
+            .and_then(Value::as_u64)
+            .unwrap_or(1280)
+            .clamp(320, 3840);
+        let height = arguments
+            .get("height")
+            .and_then(Value::as_u64)
+            .unwrap_or(800)
+            .clamp(200, 4320);
+        let cache_key = preview_cache_key(&html, width, height);
+        let temp = self
+            .temp_dir
+            .as_deref()
+            .ok_or_else(|| "宿主没有临时目录环境变量 SVCD_TEMP_DIR".to_string())?;
+        if let Some(bytes) = preview_cache_lookup(cache_key) {
+            return write_png_blob(temp, &page_name, &bytes);
+        }
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|value| value.as_nanos())
@@ -1417,16 +1435,6 @@ impl Webui {
         std::fs::write(dir.join("index.html"), html.as_bytes())
             .map_err(|error| format!("写预览页失败：{error}"))?;
         let url = format!("{}/aot/{}/", preview.base, export_id);
-        let width = arguments
-            .get("width")
-            .and_then(Value::as_u64)
-            .unwrap_or(1280)
-            .clamp(320, 3840);
-        let height = arguments
-            .get("height")
-            .and_then(Value::as_u64)
-            .unwrap_or(800)
-            .clamp(200, 4320);
         let unavailable = |reason: String| -> ToolOutcome {
             let _ = std::fs::remove_dir_all(&dir);
             ToolOutcome::text(
@@ -1475,20 +1483,11 @@ impl Webui {
             Err(error) => return Ok(unavailable(format!("读取截图失败：{error}"))),
         };
         let _ = std::fs::remove_dir_all(&dir);
-        if !bytes.starts_with(b"\\x89PNG\\r\\n\\x1a\\n") {
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Err("截图结果不是 PNG".to_string());
         }
-        let temp = self
-            .temp_dir
-            .as_deref()
-            .ok_or_else(|| "宿主没有临时目录环境变量 SVCD_TEMP_DIR".to_string())?;
-        let mut writer = svcd_plugin::blob::BlobWriter::create_in(
-            temp,
-            &format!("{page_name}.png"),
-            "image/png",
-        )?;
-        writer.write_all(&bytes)?;
-        Ok(writer.finish())
+        preview_cache_store(cache_key, &bytes);
+        write_png_blob(temp, &page_name, &bytes)
     }
 
     /// 导出可继续开发的 spk 源码工程：标准插件目录 + webxui 源 + aot/runtime 目标。
@@ -2833,6 +2832,52 @@ fn inspect_package(
 }
 
 /// 递归读导出目录，返回相对路径（/ 分隔）。
+const PREVIEW_CACHE_TTL: Duration = Duration::from_secs(600);
+const PREVIEW_CACHE_MAX: usize = 16;
+static PREVIEW_CACHE: std::sync::Mutex<Vec<(u64, std::time::Instant, Vec<u8>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn preview_cache_key(html: &str, width: u64, height: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    html.hash(&mut hasher);
+    width.hash(&mut hasher);
+    height.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn preview_cache_lookup(key: u64) -> Option<Vec<u8>> {
+    let mut cache = PREVIEW_CACHE.lock().ok()?;
+    cache.retain(|(_, at, _)| at.elapsed() < PREVIEW_CACHE_TTL);
+    cache
+        .iter()
+        .find(|(cached, _, _)| *cached == key)
+        .map(|(_, _, bytes)| bytes.clone())
+}
+
+fn preview_cache_store(key: u64, bytes: &[u8]) {
+    let Ok(mut cache) = PREVIEW_CACHE.lock() else {
+        return;
+    };
+    cache.retain(|(cached, at, _)| *cached != key && at.elapsed() < PREVIEW_CACHE_TTL);
+    cache.insert(0, (key, std::time::Instant::now(), bytes.to_vec()));
+    cache.truncate(PREVIEW_CACHE_MAX);
+}
+
+fn write_png_blob(
+    temp: &std::path::Path,
+    page_name: &str,
+    bytes: &[u8],
+) -> Result<ToolOutcome, String> {
+    let mut writer = svcd_plugin::blob::BlobWriter::create_in(
+        temp,
+        &format!("{page_name}.png"),
+        "image/png",
+    )?;
+    writer.write_all(bytes)?;
+    Ok(writer.finish())
+}
+
 /// 二次导出保留用户后台代码：src/ 整棵子树与 Cargo.toml / package/manifest.json。
 fn preserve_source_files(target: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     if !target.is_dir() {
@@ -4549,6 +4594,24 @@ mod tests {
         assert_eq!(value["available"], false);
         assert_eq!(value["skipped"], true);
         let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn preview_cache_keys_by_html_and_dimensions_and_round_trips() {
+        assert_ne!(
+            preview_cache_key("a", 1280, 800),
+            preview_cache_key("b", 1280, 800)
+        );
+        assert_ne!(
+            preview_cache_key("a", 1280, 800),
+            preview_cache_key("a", 1280, 900)
+        );
+        let key = u64::MAX - 42;
+        preview_cache_store(key, b"png-bytes");
+        assert_eq!(
+            preview_cache_lookup(key).as_deref(),
+            Some(&b"png-bytes"[..])
+        );
     }
 
 }
