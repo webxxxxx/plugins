@@ -1,3 +1,6 @@
+// 共享测试支撑模块被多个集成测试二进制分别编译，单个二进制不会用到全部 helper。#974/#975
+#![allow(dead_code)]
+
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -97,6 +100,10 @@ impl Action {
 
     pub fn exec(argv: Vec<String>) -> Self {
         Self::Tool("exec", json!({"argv": argv}))
+    }
+
+    pub fn skill(name: &str) -> Self {
+        Self::Tool("Skill", json!({"name": name}))
     }
 }
 
