@@ -325,7 +325,12 @@ def component(
     )
 
 
-def plugin_component(directory: Path, spec: str, changed: bool = True) -> Component:
+def plugin_component(
+    directory: Path,
+    spec: str,
+    changed: bool = True,
+    sync_tools_lock: bool = False,
+) -> Component:
     manifest = directory / "package" / "manifest.json"
     if not manifest.is_file():
         raise Fail(f"plugins/{directory.name}/package/manifest.json 不存在")
@@ -340,10 +345,11 @@ def plugin_component(directory: Path, spec: str, changed: bool = True) -> Compon
                 (directory / "Cargo.lock", "lock", directory.name),
             ]
         )
-    # 即使插件本身没升版，plugin-tools 升版后它的 Cargo.lock 里的路径依赖版本也要跟上，
-    # 否则 CI 的 `cargo --locked` 会报锁文件过期。
+    # 只有全量发布才会改 plugin-tools 的版本；此时即使插件本身没升版，它的
+    # Cargo.lock 里的 plugin-tools 路径依赖版本也要跟上，否则 CI 的
+    # `cargo --locked` 会报锁文件过期。单插件发布不能碰这个版本。
     lock = directory / "Cargo.lock"
-    if lock.is_file() and lock_has_package(lock, "plugin-tools"):
+    if sync_tools_lock and lock.is_file() and lock_has_package(lock, "plugin-tools"):
         tool_edit = (lock, "lock", "plugin-tools")
         if tool_edit not in edits:
             edits.append(tool_edit)
@@ -433,7 +439,12 @@ def plan(target: str, spec: str) -> Target:
             )
         tools_changed = component_changed("plugin-tools")
         plugins = [
-            plugin_component(directory, spec, component_changed(directory.name))
+            plugin_component(
+                directory,
+                spec,
+                component_changed(directory.name),
+                sync_tools_lock=True,
+            )
             for directory in plugin_dirs()
         ]
         changed_plugins = [plugin for plugin in plugins if plugin.changed]
@@ -489,11 +500,12 @@ def write_edit(path: Path, kind: str, package: str, version: str) -> str:
 
 def edit_version(target: Target, item: Component, package: str) -> str:
     """一条 edit 要写的版本：lock 里的包可能属于另一个组件（如 plugin-tools）。"""
-    if package != "":
-        for component in target.components:
-            if component.name == package:
-                return component.version
-    return item.version
+    if package == "":
+        return item.version
+    for component in target.components:
+        if component.name == package:
+            return component.version
+    raise Fail(f"{item.name} 的 {package} 版本不在本次发布里，不能改它的锁文件")
 
 
 # --------------------------------------------------------------------------- #
