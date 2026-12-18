@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 
 use futures::{Stream, StreamExt};
@@ -17,6 +18,7 @@ use crate::ids::{SessionId, TurnId};
 use crate::message::{Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest};
 use crate::redact::Redactor;
+use crate::registry::CoreRegistry;
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
@@ -36,16 +38,22 @@ pub(crate) struct SessionDeps {
     pub(crate) store: Arc<dyn SessionStore>,
     pub(crate) redactor: Redactor,
     pub(crate) blob_threshold_bytes: usize,
+    pub(crate) registry: Arc<CoreRegistry>,
 }
 
-struct SessionInner {
+struct SessionRunState {
+    closed: bool,
+    active_runs: HashMap<TurnId, CancelToken>,
+}
+
+pub(crate) struct SessionInner {
     id: SessionId,
     workspace: PathBuf,
     access: SessionAccess,
     deps: Arc<SessionDeps>,
     history: Mutex<Vec<Message>>,
     next_turn: AtomicU64,
-    closed: AtomicBool,
+    run_state: StdMutex<SessionRunState>,
 }
 
 impl Session {
@@ -73,17 +81,20 @@ impl Session {
             workspace,
             access,
         } = meta;
-        Self {
-            inner: Arc::new(SessionInner {
-                id,
-                workspace,
-                access,
-                deps,
-                history: Mutex::new(history),
-                next_turn: AtomicU64::new(next_turn),
-                closed: AtomicBool::new(false),
+        let inner = Arc::new(SessionInner {
+            id,
+            workspace,
+            access,
+            deps: Arc::clone(&deps),
+            history: Mutex::new(history),
+            next_turn: AtomicU64::new(next_turn),
+            run_state: StdMutex::new(SessionRunState {
+                closed: false,
+                active_runs: HashMap::new(),
             }),
-        }
+        });
+        deps.registry.commit(id, Arc::downgrade(&inner));
+        Self { inner }
     }
 
     /// 会话标识。
@@ -103,23 +114,45 @@ impl Session {
 
     /// 会话是否已经关闭。
     pub fn is_closed(&self) -> bool {
-        self.inner.closed.load(Ordering::Acquire)
+        self.inner
+            .run_state
+            .lock()
+            .expect("run state lock poisoned")
+            .closed
     }
 
     /// 运行一个用户回合，返回规范化事件流。
     pub async fn run(&self, prompt: impl Into<String>) -> Result<Run, CoreError> {
-        if self.is_closed() {
-            return Err(CoreError::SessionClosed);
-        }
-        let turn_id = TurnId::new(self.inner.next_turn.fetch_add(1, Ordering::Relaxed));
-        let cancel = CancelToken::new();
-        let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
+        let (turn_id, cancel, tx, rx) = {
+            let mut state = self
+                .inner
+                .run_state
+                .lock()
+                .expect("run state lock poisoned");
+            if state.closed {
+                return Err(CoreError::SessionClosed);
+            }
+            let turn_id = TurnId::new(self.inner.next_turn.fetch_add(1, Ordering::Relaxed));
+            let cancel = CancelToken::new();
+            state.active_runs.insert(turn_id, cancel.clone());
+            let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
+            (turn_id, cancel, tx, rx)
+        };
         let inner = Arc::clone(&self.inner);
         let user_message = Message::user(prompt.into());
         let task_cancel = cancel.clone();
 
         tokio::spawn(async move {
-            inner.run_turn(turn_id, user_message, task_cancel, tx).await;
+            inner
+                .clone()
+                .run_turn(turn_id, user_message, task_cancel, tx)
+                .await;
+            inner
+                .run_state
+                .lock()
+                .expect("run state lock poisoned")
+                .active_runs
+                .remove(&turn_id);
         });
 
         Ok(Run {
@@ -130,9 +163,20 @@ impl Session {
         })
     }
 
-    /// 关闭会话；关闭后新回合返回 [`CoreError::SessionClosed`]。
+    /// 关闭会话：取消所有进行中的回合并释放 writer lease。
     pub fn close(&self) {
-        self.inner.closed.store(true, Ordering::Release);
+        self.inner.close();
+    }
+
+    /// 取消会话：等价于 close，同时取消进行中的回合并释放 writer lease。
+    pub fn cancel(&self) {
+        self.inner.close();
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.inner.close();
     }
 }
 
@@ -142,6 +186,26 @@ enum ToolLoopControl {
 }
 
 impl SessionInner {
+    fn close(&self) {
+        self.shutdown_local();
+        self.deps.registry.release(self.id);
+    }
+
+    pub(crate) fn shutdown(&self) {
+        self.shutdown_local();
+    }
+
+    fn shutdown_local(&self) {
+        let tokens: Vec<CancelToken> = {
+            let mut state = self.run_state.lock().expect("run state lock poisoned");
+            state.closed = true;
+            state.active_runs.drain().map(|(_, token)| token).collect()
+        };
+        for token in tokens {
+            token.cancel();
+        }
+    }
+
     async fn run_turn(
         self: Arc<Self>,
         turn_id: TurnId,
@@ -543,7 +607,7 @@ impl Run {
         self.turn_id
     }
 
-    /// 取消回合。
+    /// 取消回合；不会关闭会话或释放 writer lease。
     pub fn cancel(&self) {
         self.cancel.cancel();
     }

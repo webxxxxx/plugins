@@ -47,4 +47,13 @@ pub enum CoreError {
     /// 要恢复的会话不存在。
     #[error("会话不存在：{0}")]
     SessionNotFound(SessionId),
+    /// 目标 workspace 正被另一个写会话占用。
+    #[error("workspace 正被写会话占用")]
+    WorkspaceBusy,
+    /// 顶层会话数量达到上限。
+    #[error("顶层会话数量已达上限")]
+    TooManySessions,
+    /// workspace 无法规范化或不可用。
+    #[error("workspace 不可用：{0}")]
+    WorkspaceUnavailable(String),
 }
