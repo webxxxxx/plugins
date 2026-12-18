@@ -1,33 +1,8 @@
 {
   "schema": 1,
   "id": "store",
-  "generated_at": "2026-12-17T03:20:00Z",
+  "generated_at": "2026-12-18T06:35:50Z",
   "releases": [
-    {
-      "version": "0.3.6",
-      "released": "2026-12-17T03:20:00Z",
-      "notes": "本地 catalog 包下载不再复用 host temp 里按文件名缓存的旧包：本地模式每次从 catalog 重新复制，避免替换同版本包后仍拿到旧字节和旧组件锁。"
-    },
-    {
-      "version": "0.3.5",
-      "released": "2026-12-17T03:02:00Z",
-      "notes": "本地 catalog 的相对图标文件读成 data URL 返回，本地模式列表能显示已同步/已发布包的真实图标，不产生远程请求。"
-    },
-    {
-      "version": "0.3.4",
-      "released": "2026-12-17T02:55:00Z",
-      "notes": "同步远程包时把远程图标下载到本地 catalog 的 icons/ 并在 index.json 使用相对图标路径，本地列表可正常显示图标。"
-    },
-    {
-      "version": "0.3.3",
-      "released": "2026-12-17T02:45:00Z",
-      "notes": "远程发布目标解析自动寻找可用的 git（环境变量 SVCD_GIT_BIN、PATH、常见安装目录），不再因服务进程 PATH 缺少 Git 报 program not found。"
-    },
-    {
-      "version": "0.3.2",
-      "released": "2026-12-17T02:40:00Z",
-      "notes": "本地 catalog 新增 sync 能力，配合商店页把远程目录选中的插件包同步到本地目录（packages/、index.json、details/、changelog/）；search 支持 remote=true 显式读取远程目录供同步多选。"
-    },
     {
       "version": "0.2.3",
       "released": "2026-12-07T14:00:57Z",
