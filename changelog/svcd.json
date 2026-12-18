@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-13T12:42:12Z",
+  "generated_at": "2026-12-18T06:10:38Z",
   "releases": [
+    {
+      "version": "0.2.8",
+      "released": "2026-12-18T06:10:07Z",
+      "notes": "- feat(url): 内置 url.get/head/post/put 支持自定义请求头\n- fix(console): 后台校验不再抢标签页，只在「校验」和被拦下的保存时切过去\n- fix(console): 运行详情「完整输出」弹框按宽度折行，并从顶部开始\n- docs: 复合应用包与外部 run 契约 ADR-0067/0068/0069、术语表与调研笔记\n- merge #135: 复合应用包规格 ADR、术语表与调研笔记\n- feat(editor): 只读拖入描述符与共享表单 schema (#951)\n- fix(editor): 补齐描述符档位与表单校验边界 (#951)\n- merge #951: 只读拖入描述符与共享表单 schema\n- feat(component): svcd 原生复合组件运行时 (#952)\n- merge origin/main into feat/952\n- fix(component): 按评审收口组件运行时 (#952)\n- merge #952: svcd 原生复合组件运行时\n- feat(flow): run 契约补齐快照、同步校验、wait_id 幂等与固定 bindings (#953)\n- fix(flow): 按评审补齐描述符固定绑定与计时等待信号校验 (#953)\n- merge #953: run 契约补齐快照、同步校验、wait_id 幂等与固定 bindings\n- fix(component): 收口 #952 复核发现的安装、日志与 UI 边界 (#957)\n- merge origin/main into feat/957\n- merge #957: 收口 #952 复核发现的组件边界问题\n- feat(plugin): 复合应用包 bundle/verify 支持完整包与精简包 (#954)\n- fix(plugin): 按评审补齐复合包锁校验与输入边界 (#954)\n- merge #954: 复合应用包 bundle/verify 支持完整包与精简包\n- feat(component): 复合应用包装载运行与引用计数 (#955)\n- fix(component): 处理 #955 评审发现 (#955)\n- merge #955: 复合应用包装载运行、手风琴、引用计数、flow 分组与配置 tabs\n- feat(component): 精简包装载时从 store 下载并校验组件 (#956)\n- fix(component): 处理 #956 评审发现 (#956)\n- merge #956: 精简包装载时从 store 下载锁定依赖并校验\n- feat(editor): flow 输入参数改为表单并支持常用字段类型\n- merge: flow 输入参数表单（文本/文件/数字/多选/单选/布尔）\n- fix(config): 修复多选字段保存被拆成未知子字段\n- merge: 插件配置表单多选字段保存修复\n- fix(flow): 取消部署档节点数上限并明确多选选项输入\n- merge: 取消部署档节点数上限、明确 flow 多选选项输入\n- fix(flow): 复合应用 flow 能力契约版本按组件 manifest 解析\n- merge: 修复复合应用 flow 能力契约版本按组件 manifest 解析（webxui#139）\n- test(daemon): 资源报告断言对齐 pc/server 默认 interactive 模式\n- merge: 对齐 daemon 资源报告断言与 ADR-0066 默认交互模式（webxui#139 回归）\n- test: 插件沙箱避开宿主机默认端口并归一化 Windows 路径\n- merge: 插件测试沙箱端口与 Windows 路径归一化（webxui#139 回归）\n- feat(flow): 展示人工节点的上游结果并澄清扩展字段"
+    },
     {
       "version": "0.2.7",
       "released": "2026-12-12T18:16:51Z",
@@ -97,11 +102,6 @@
       "version": "0.1.88",
       "released": "2026-12-03T04:47:33Z",
       "notes": "**Full Changelog**: https://github.com/webxxxxx/plugin-manager/compare/v0.1.87...v0.1.88"
-    },
-    {
-      "version": "0.1.87",
-      "released": "2026-12-02T22:30:20Z",
-      "notes": "- feat(console): 检查更新弹框显示 svcd 更新日志\n- merge #479: 检查更新弹框显示 svcd 更新日志"
     }
   ]
 }
