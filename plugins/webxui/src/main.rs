@@ -127,6 +127,8 @@ struct Webui {
     config_path: Option<PathBuf>,
     /// 统一编辑服务：草稿 + 语义 Patch。
     edit: EditService,
+    /// 宿主临时目录：导出 blob 结果落在这里。
+    temp_dir: Option<PathBuf>,
 }
 
 impl Plugin for Webui {
@@ -343,9 +345,23 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "page_export" => match self.edit.page_export(&self.paths, &self.engine, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
+            "page_export" => {
+                let runtime = arguments.get("format").and_then(Value::as_str) == Some("runtime");
+                if runtime {
+                    match self
+                        .edit
+                        .page_export_runtime_zip(&self.paths, &self.engine, arguments)
+                        .and_then(|bytes| self.write_blob(&bytes, "webxui-runtime.zip", "application/zip"))
+                    {
+                        Ok(outcome) => outcome,
+                        Err(error) => ToolOutcome::error(error),
+                    }
+                } else {
+                    match self.edit.page_export(&self.paths, &self.engine, arguments) {
+                        Ok(output) => ToolOutcome::text(output.to_string()),
+                        Err(error) => ToolOutcome::error(error),
+                    }
+                }
             },
             "page_outline" => match self.edit.outline(&self.paths, arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
@@ -419,6 +435,16 @@ impl Plugin for Webui {
 }
 
 impl Webui {
+    fn write_blob(&self, bytes: &[u8], name: &str, mime: &str) -> Result<ToolOutcome, String> {
+        let temp = self
+            .temp_dir
+            .as_deref()
+            .ok_or_else(|| "宿主没有临时目录环境变量 SVCD_TEMP_DIR".to_string())?;
+        let mut writer = svcd_plugin::blob::BlobWriter::create_in(temp, name, mime)?;
+        writer.write_all(bytes)?;
+        Ok(writer.finish())
+    }
+
     /// AI refine 的模型调用：不在插件里持有 API key，直接转给宿主托管的
     /// openai 系统组件（openai.chat 当前是非流式）。
     fn save_refine_session(&self, arguments: &Value) -> Result<Value, String> {
@@ -2192,6 +2218,7 @@ fn main() -> Exit {
             });
     }
     let peer = context.peer();
+    let temp_dir = context.temp_dir().map(PathBuf::from);
     svcd_plugin::serve(
         context,
         Webui {
@@ -2205,6 +2232,7 @@ fn main() -> Exit {
             peer,
             config_path,
             edit: EditService::new(),
+            temp_dir,
         },
     )
 }
@@ -3453,6 +3481,7 @@ mod tests {
             peer: context.peer(),
             config_path: None,
             edit: EditService::new(),
+            temp_dir: None,
         };
         let result = webui
             .export_site(&json!({ "file": "demo" }))
@@ -3546,6 +3575,7 @@ mod tests {
             peer: context.peer(),
             config_path: None,
             edit: EditService::new(),
+            temp_dir: None,
         };
         let result = webui
             .export_site(&json!({ "file": "demo", "entryPage": "about" }))
@@ -3798,6 +3828,7 @@ mod tests {
             peer: context.peer(),
             config_path: None,
             edit: EditService::new(),
+            temp_dir: None,
         };
         for mode in ["thin", "fat"] {
             let out = root.join(format!("out-{mode}"));

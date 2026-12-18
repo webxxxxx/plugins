@@ -1486,7 +1486,7 @@
     },
     {
       "name": "page_export",
-      "desc": "导出页面：svelte（Svelte 组件源码 + 初始 dataModel）、json（快照 + 响应式 sidecar）、aot（静态 HTML）；支持文件或草稿页面",
+      "desc": "导出页面：svelte（Svelte 组件源码 + 初始 dataModel）、json（快照 + 响应式 sidecar）、aot（静态 HTML）、runtime（JSON + A2UI runtime 预览站点 zip blob，内置组件页面）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1504,7 +1504,8 @@
             "enum": [
               "svelte",
               "json",
-              "aot"
+              "aot",
+              "runtime"
             ]
           }
         },

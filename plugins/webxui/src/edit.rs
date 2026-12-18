@@ -675,6 +675,120 @@ impl EditService {
         Err(last_error)
     }
 
+    fn runtime_asset_entries(root: &std::path::Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        let mut stack = vec![(root.to_path_buf(), prefix.to_string())];
+        while let Some((dir, base)) = stack.pop() {
+            let entries = std::fs::read_dir(&dir)
+                .map_err(|error| format!("读取运行时资源目录 {} 失败：{error}", dir.display()))?;
+            for entry in entries {
+                let entry = entry.map_err(|error| format!("读取运行时资源失败：{error}"))?;
+                let path = entry.path();
+                let relative = entry.file_name().to_string_lossy().to_string();
+                let child = if base.is_empty() {
+                    relative.clone()
+                } else {
+                    format!("{base}/{relative}")
+                };
+                if path.is_dir() {
+                    stack.push((path, child));
+                } else if path.is_file() {
+                    let bytes = std::fs::read(&path)
+                        .map_err(|error| format!("读取运行时资源 {} 失败：{error}", path.display()))?;
+                    out.push((child, bytes));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 导出 A2UI runtime 站点 ZIP：内嵌 snapshot 与预览构建产物，页面内 fetch
+    /// 由一层小 shim 回答 /api/page 与 /api/components，不依赖插件服务。
+    pub fn page_export_runtime_zip(
+        &self,
+        paths: &Paths,
+        engine: &Engine,
+        arguments: &Value,
+    ) -> Result<Vec<u8>, String> {
+        let project = require_str(arguments, "id", "page_export")?;
+        let document = if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
+            self.drafts
+                .get(edit_id)
+                .filter(|draft| draft.project == project)
+                .map(|draft| draft.document.clone())
+                .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?
+        } else {
+            files::get(paths, &project)?
+        };
+        let name = page_name(&document, arguments)?;
+        let page = find_page(&document, &name)
+            .ok_or_else(|| format!("页面不存在：{name}"))?
+            .clone();
+        let snapshot = page
+            .get("snapshot")
+            .cloned()
+            .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
+        let imported: Vec<String> = engine
+            .list()
+            .map(|list| {
+                list.imported
+                    .iter()
+                    .filter_map(|item| item.get("name").and_then(Value::as_str).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(components) = snapshot.get("components").and_then(Value::as_array) {
+            if let Some(component) = components.iter().find_map(|item| {
+                let kind = item.get("component").and_then(Value::as_str)?;
+                imported.iter().find(|name| name.as_str() == kind).map(|_| kind)
+            }) {
+                return Err(format!(
+                    "runtime 导出暂不支持引用导入组件 {component} 的页面（先使用 svelte/aot 目标）"
+                ));
+            }
+        }
+        let preview_dir = paths.web.join("preview");
+        let html = std::fs::read_to_string(preview_dir.join("preview.html"))
+            .map_err(|error| format!("读取 preview.html 失败：{error}"))?;
+        let mut html = html
+            .replace("src=\"/assets/", "src=\"./assets/")
+            .replace("href=\"/assets/", "href=\"./assets/")
+            .replace("href=\"/webxui.svg\"", "href=\"./webxui.svg\"");
+        let page_json = json!({
+            "title": page.get("title").cloned().unwrap_or(json!(name)),
+            "snapshot": snapshot,
+            "responsive": page.get("responsive").cloned().unwrap_or(Value::Null),
+        });
+        let page_literal = serde_json::to_string(&page_json)
+            .map_err(|error| format!("序列化页面失败：{error}"))?
+            .replace('<', "\\u003c");
+        let shim = format!(
+            "<script>window.__WX_EXPORT_PAGE__ = {page_literal};\n\
+(function() {{\n\
+  var conf = window.__WX_EXPORT_PAGE__;\n\
+  var real = window.fetch.bind(window);\n\
+  function json(value) {{ return new Response(JSON.stringify(value), {{ status: 200, headers: {{ 'content-type': 'application/json' }} }}); }}\n\
+  window.fetch = function(input, init) {{\n\
+    var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');\n\
+    if (url.indexOf('/api/page/') === 0) return Promise.resolve(json({{ title: conf.title, snapshot: conf.snapshot, responsive: conf.responsive }}));\n\
+    if (url === '/api/components') return Promise.resolve(json({{ builtin: [], imported: [] }}));\n\
+    return real(input, init);\n\
+  }};\n\
+}})();\n</script>\n"
+        );
+        if let Some(index) = html.find("<script type=\"module\"") {
+            html.insert_str(index, &shim);
+        } else {
+            html.push_str(&shim);
+        }
+        let mut entries: Vec<(String, Vec<u8>)> = vec![("index.html".to_string(), html.into_bytes())];
+        let assets_root = paths.web.join("editor").join("assets");
+        if assets_root.is_dir() {
+            Self::runtime_asset_entries(&assets_root, "assets", &mut entries)?;
+        }
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        crate::export_zip::build_zip(&entries)
+    }
+
     /// 导出页面：svelte 源码 / json 快照 / aot 静态 HTML。支持文件或草稿页面。
     pub fn page_export(
         &self,
@@ -1175,6 +1289,51 @@ mod export_tests {
             .expect("aot export");
         assert_eq!(as_aot["format"], "aot");
         assert!(as_aot["html"].as_str().is_some_and(|s| s.contains("<!doctype html>")));
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+}
+
+#[cfg(test)]
+mod runtime_export_tests {
+    use super::*;
+    use crate::components::{resolve_paths_for_selftest, Paths};
+    use std::io::{Cursor, Read as _};
+
+    fn temp_paths() -> Paths {
+        let base = resolve_paths_for_selftest().expect("web root");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        Paths {
+            web: base.web,
+            data: std::env::temp_dir().join(format!("webxui-runtime-{}-{stamp}", std::process::id())),
+        }
+    }
+
+    #[test]
+    fn runtime_export_zip_embeds_snapshot_and_preview_assets() {
+        let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "home", "title": "首页" }))
+            .expect("page");
+        let bytes = edit
+            .page_export_runtime_zip(&paths, &engine, &json!({ "id": "demo", "page": "home" }))
+            .expect("runtime zip");
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("zip");
+        let mut index = String::new();
+        archive
+            .by_name("index.html")
+            .expect("index")
+            .read_to_string(&mut index)
+            .expect("index text");
+        assert!(index.contains("./assets/"));
+        assert!(index.contains("__WX_EXPORT_PAGE__"));
+        assert!(index.contains("\"title\":\"首页\""));
+        assert!(archive.file_names().any(|name| name.starts_with("assets/")));
         let _ = std::fs::remove_dir_all(&paths.data);
     }
 }
