@@ -362,13 +362,16 @@ function showOverview(file) {
   const pages = Array.isArray(doc?.pages) ? doc.pages : [];
   const isPublic = file.visibility === "public";
   panel.innerHTML = `
-    <h2>${escapeHtml(file.name)}</h2>
-    <p>项目 <code>${escapeHtml(file.id)}</code>${isPublic ? ' <span class="badge-public">公共项目</span>' : ""}</p>
-    <dl>
+    <div class="overview-head">
+      <div class="overview-identity">
+        <h2>${escapeHtml(file.name)}</h2>
+        <p>项目 <code>${escapeHtml(file.id)}</code>${isPublic ? ' <span class="badge-public">公共项目</span>' : ""}</p>
+      </div>
+      <button type="button" class="btn overview-edit" data-overview-action="edit-project">修改项目信息</button>
+    </div>
+    <dl class="overview-stats">
       <div><dt>页面</dt><dd>${file.pages}</dd></div>
       <div><dt>数据表</dt><dd>${tables.length}</dd></div>
-      <div><dt>版本</dt><dd>${file.versions ?? 0}</dd></div>
-      <div><dt>revision</dt><dd>r${file.revision}</dd></div>
       <div><dt>更新时间</dt><dd>${fmtTime(file.updatedAt)}</dd></div>
     </dl>
     <section class="overview-section" data-project-settings>
@@ -1904,7 +1907,7 @@ async function exportProject(file) {
   toast(`已导出 ${file.name}.wxui`, "success");
 }
 
-async function renameProject(file) {
+async function editProjectInfo(file) {
   const values = await formDialog({
     title: "修改项目信息",
     submit: "保存",
@@ -2144,7 +2147,7 @@ $("tree").addEventListener("click", async (event) => {
     if (name === "delete-table") return void deleteTable(fileId, row.dataset.table);
     if (name === "publish") return void openPublishDialog(file);
     if (name === "export") return void exportProject(file);
-    if (name === "rename") return void renameProject(file);
+    if (name === "rename") return void editProjectInfo(file);
     if (name === "rename-page") return void renamePage(file, row.dataset.page);
     if (name === "delete") return void deleteProject(file);
     if (name === "edit") return openEditor(fileId, row.dataset.page);
@@ -2185,6 +2188,7 @@ $("overview").addEventListener("click", (event) => {
     else if (overviewAction === "new-page") void newPage(file.id);
     else if (overviewAction === "delete-page") void deletePage(file.id, target.dataset.page);
     else if (overviewAction === "open-page") void selectPage(file.id, target.dataset.page);
+    else if (overviewAction === "edit-project") void editProjectInfo(file);
     else if (overviewAction === "back-to-overview") void selectProject(file.id);
     else if (overviewAction === "preview-save") void previewTableSave();
     else if (overviewAction === "cancel-preview") {
