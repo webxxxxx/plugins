@@ -128,7 +128,11 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
                 retained_from,
                 ..
             } => {
-                restored.context.summary = Some(content.clone());
+                restored.context.summary = if content.is_empty() {
+                    None
+                } else {
+                    Some(content.clone())
+                };
                 restored.context.retained_from = (*retained_from).min(message_count);
             }
             SessionRecord::Usage { usage, .. } => {
@@ -150,7 +154,7 @@ pub(crate) fn assemble_context(
     retained_from: usize,
 ) -> Vec<Message> {
     let mut context = Vec::new();
-    if let Some(summary) = summary {
+    if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
         context.push(summary_system_message(summary));
     }
     let start = retained_from.min(messages.len());

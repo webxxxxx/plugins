@@ -11,6 +11,7 @@ use crate::provider::ModelProvider;
 use crate::redact::Redactor;
 use crate::registry::{CoreRegistry, SessionKind};
 use crate::session::{Session, SessionDeps};
+use crate::skills::{DirectorySkillSource, SkillCatalogSource, SkillSource, SkillTool};
 use crate::store::{JsonlSessionStore, SessionMeta, SessionRecord, SessionStore};
 use crate::tool::{Tool, ToolRegistry};
 
@@ -37,6 +38,7 @@ pub struct CoreConfig {
     max_sessions: usize,
     max_subagents: usize,
     context_policy: ContextPolicy,
+    skill_source: Option<Arc<dyn SkillSource>>,
 }
 
 impl CoreConfig {
@@ -53,6 +55,7 @@ impl CoreConfig {
             max_sessions: DEFAULT_MAX_SESSIONS,
             max_subagents: DEFAULT_MAX_SUBAGENTS,
             context_policy: ContextPolicy::default(),
+            skill_source: None,
         }
     }
 
@@ -121,6 +124,18 @@ impl CoreConfig {
         self.context_policy = context_policy;
         self
     }
+
+    /// 配置技能源；技能会在首次使用时加载并缓存。
+    pub fn with_skill_source(mut self, source: Arc<dyn SkillSource>) -> Self {
+        self.skill_source = Some(source);
+        self
+    }
+
+    /// 使用本地目录作为技能源。
+    pub fn with_skill_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.skill_source = Some(Arc::new(DirectorySkillSource::new(root)));
+        self
+    }
 }
 
 /// 会话对 workspace 的访问模式。
@@ -168,15 +183,23 @@ impl Core {
     /// 创建核心。
     pub fn new(config: CoreConfig) -> Self {
         let registry = CoreRegistry::new(config.max_sessions, config.max_subagents);
+        let skills = config
+            .skill_source
+            .map(|source| Arc::new(SkillCatalogSource::new(source)));
+        let mut tools = config.tools;
+        if let Some(skills) = &skills {
+            tools.register(Arc::new(SkillTool::new(Arc::clone(skills))));
+        }
         let deps = Arc::new(SessionDeps {
             provider: config.provider,
-            tools: Arc::new(config.tools),
+            tools: Arc::new(tools),
             approval_handler: config.approval_handler,
             store: config.session_store,
             redactor: config.redactor,
             blob_threshold_bytes: config.blob_threshold_bytes,
             registry,
             context_policy: config.context_policy,
+            skills,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),

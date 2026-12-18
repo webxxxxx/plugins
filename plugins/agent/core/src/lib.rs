@@ -17,6 +17,7 @@ mod provider;
 mod redact;
 mod registry;
 mod session;
+mod skills;
 mod store;
 mod subagent;
 mod tool;
@@ -34,8 +35,13 @@ pub use provider::{
     ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
 };
 pub use redact::Redactor;
+pub use session::commands::{CommandOutcome, SessionCommand};
 pub use session::hook::{HookEvent, HookResult, HookSpec, ScriptResult, ScriptSpec};
 pub use session::{Run, Session};
+pub use skills::{
+    DirectorySkillSource, ExplicitInvocation, Skill, SkillCatalog, SkillError, SkillSource,
+    SkillSummary,
+};
 pub use store::{
     BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionRecord, SessionStore,
     SessionStoreError, StoredContent, StoredMessage,

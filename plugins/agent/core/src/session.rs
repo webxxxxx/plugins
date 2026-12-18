@@ -23,6 +23,7 @@ use crate::message::{Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
+use crate::skills::SkillCatalogSource;
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
@@ -31,6 +32,7 @@ use crate::tool::{ToolCall, ToolContext, ToolError, ToolRegistry};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 
+pub(crate) mod commands;
 pub(crate) mod hook;
 
 /// 会话句柄。
@@ -47,6 +49,7 @@ pub(crate) struct SessionDeps {
     pub(crate) blob_threshold_bytes: usize,
     pub(crate) registry: Arc<CoreRegistry>,
     pub(crate) context_policy: ContextPolicy,
+    pub(crate) skills: Option<Arc<SkillCatalogSource>>,
 }
 
 struct SessionRunState {
@@ -308,7 +311,7 @@ impl SessionInner {
 
         loop {
             if let ToolLoopControl::Stop = self
-                .maybe_compact(turn_id, &cancel, &tx, &mut total_usage)
+                .maybe_compact(turn_id, &cancel, &tx, &mut total_usage, false)
                 .await
             {
                 return;
@@ -490,6 +493,7 @@ impl SessionInner {
         cancel: &CancelToken,
         tx: &mpsc::Sender<AgentEvent>,
         total_usage: &mut Option<Usage>,
+        force: bool,
     ) -> ToolLoopControl {
         let policy = self.deps.context_policy;
         let messages = {
@@ -505,7 +509,7 @@ impl SessionInner {
         };
         let before = assemble_context(summary.as_deref(), &messages, retained_from);
         let tokens_before = estimate_context_tokens(&before);
-        if tokens_before < policy.trigger_threshold() {
+        if !force && tokens_before < policy.trigger_threshold() {
             return ToolLoopControl::Continue;
         }
         let active = &messages[retained_from..];
