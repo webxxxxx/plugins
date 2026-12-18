@@ -4361,7 +4361,20 @@ mod tests {
                 ]
             }
         });
-        files::save(&paths, "demo", None, &[page], None, None).expect("save");
+        let about = json!({
+            "name": "about",
+            "title": "关于",
+            "snapshot": {
+                "surfaceId": "about",
+                "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+                "dataModel": {},
+                "components": [
+                    { "id": "root", "component": "Column", "children": ["about-text"] },
+                    { "id": "about-text", "component": "Text", "text": "关于页面" }
+                ]
+            }
+        });
+        files::save(&paths, "demo", None, &[page, about], None, None).expect("save");
         files::save_app(
             &paths,
             "demo",
@@ -4389,6 +4402,23 @@ mod tests {
             edit: EditService::new(),
             temp_dir: None,
         };
+        webui
+            .edit
+            .table_add(
+                &paths,
+                &json!({
+                    "id": "demo",
+                    "table": {
+                        "key": "flow",
+                        "name": "流程",
+                        "fields": [{ "key": "name", "name": "名称", "type": "text" }]
+                    }
+                }),
+            )
+            .expect("table add");
+        let assets_dir = crate::assets::assets_dir(&paths, "demo");
+        std::fs::create_dir_all(&assets_dir).expect("assets dir");
+        std::fs::write(assets_dir.join("logo.svg"), "<svg></svg>").expect("asset");
         let out = std::env::var_os("WEBXUI_SOURCE_EXPORT_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| data.join("out"));
@@ -4414,11 +4444,17 @@ mod tests {
             "build.sh",
             "package/manifest.json",
             "webxui/project.json",
+            "webxui/assets/logo.svg",
             "webxui/targets/aot/index.html",
             "webxui/targets/runtime/p/home/index.html",
+            "webxui/targets/runtime/p/about/index.html",
         ] {
             assert!(root.join(path).is_file(), "missing {path}");
         }
+        let project_text =
+            std::fs::read_to_string(root.join("webxui/project.json")).expect("project");
+        assert!(project_text.contains("流程"), "table not exported");
+        assert!(project_text.contains("\"about\""), "second page not exported");
         let build_sh = std::fs::read_to_string(root.join("build.sh")).expect("build.sh");
         assert!(build_sh.contains("aot|runtime"));
         assert!(build_sh.contains("plugin-tools build"));
