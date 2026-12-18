@@ -82,14 +82,6 @@ impl ToolOutput {
             is_error: false,
         }
     }
-
-    /// 创建错误结果（作为工具结果回填给模型）。
-    pub fn error(content: impl Into<String>) -> Self {
-        Self {
-            content: content.into(),
-            is_error: true,
-        }
-    }
 }
 
 /// 工具执行错误。
@@ -167,10 +159,5 @@ impl ToolRegistry {
     /// 返回全部工具定义，按名称排序。
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.tools.values().map(|tool| tool.spec()).collect()
-    }
-
-    /// 是否没有任何工具。
-    pub fn is_empty(&self) -> bool {
-        self.tools.is_empty()
     }
 }

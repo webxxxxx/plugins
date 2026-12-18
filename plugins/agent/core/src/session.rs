@@ -29,78 +29,42 @@ pub struct Session {
     inner: Arc<SessionInner>,
 }
 
+pub(crate) struct SessionDeps {
+    pub(crate) provider: Arc<dyn ModelProvider>,
+    pub(crate) tools: Arc<ToolRegistry>,
+    pub(crate) approval_handler: Option<Arc<dyn ApprovalHandler>>,
+    pub(crate) store: Arc<dyn SessionStore>,
+    pub(crate) redactor: Redactor,
+    pub(crate) blob_threshold_bytes: usize,
+}
+
 struct SessionInner {
     id: SessionId,
     workspace: PathBuf,
     access: SessionAccess,
-    provider: Arc<dyn ModelProvider>,
-    tools: Arc<ToolRegistry>,
-    approval_handler: Option<Arc<dyn ApprovalHandler>>,
-    store: Arc<dyn SessionStore>,
-    redactor: Redactor,
-    blob_threshold_bytes: usize,
+    deps: Arc<SessionDeps>,
     history: Mutex<Vec<Message>>,
     next_turn: AtomicU64,
     closed: AtomicBool,
 }
 
 impl Session {
-    pub(crate) fn new(
-        meta: SessionMeta,
-        provider: Arc<dyn ModelProvider>,
-        tools: Arc<ToolRegistry>,
-        approval_handler: Option<Arc<dyn ApprovalHandler>>,
-        store: Arc<dyn SessionStore>,
-        redactor: Redactor,
-        blob_threshold_bytes: usize,
-    ) -> Self {
-        Self::from_parts(
-            meta,
-            provider,
-            tools,
-            approval_handler,
-            store,
-            redactor,
-            blob_threshold_bytes,
-            Vec::new(),
-            1,
-        )
+    pub(crate) fn new(meta: SessionMeta, deps: Arc<SessionDeps>) -> Self {
+        Self::from_parts(meta, deps, Vec::new(), 1)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn resume(
         meta: SessionMeta,
         messages: Vec<Message>,
         next_turn: u64,
-        provider: Arc<dyn ModelProvider>,
-        tools: Arc<ToolRegistry>,
-        approval_handler: Option<Arc<dyn ApprovalHandler>>,
-        store: Arc<dyn SessionStore>,
-        redactor: Redactor,
-        blob_threshold_bytes: usize,
+        deps: Arc<SessionDeps>,
     ) -> Self {
-        Self::from_parts(
-            meta,
-            provider,
-            tools,
-            approval_handler,
-            store,
-            redactor,
-            blob_threshold_bytes,
-            messages,
-            next_turn,
-        )
+        Self::from_parts(meta, deps, messages, next_turn)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn from_parts(
         meta: SessionMeta,
-        provider: Arc<dyn ModelProvider>,
-        tools: Arc<ToolRegistry>,
-        approval_handler: Option<Arc<dyn ApprovalHandler>>,
-        store: Arc<dyn SessionStore>,
-        redactor: Redactor,
-        blob_threshold_bytes: usize,
+        deps: Arc<SessionDeps>,
         history: Vec<Message>,
         next_turn: u64,
     ) -> Self {
@@ -114,12 +78,7 @@ impl Session {
                 id,
                 workspace,
                 access,
-                provider,
-                tools,
-                approval_handler,
-                store,
-                redactor,
-                blob_threshold_bytes,
+                deps,
                 history: Mutex::new(history),
                 next_turn: AtomicU64::new(next_turn),
                 closed: AtomicBool::new(false),
@@ -209,7 +168,7 @@ impl SessionInner {
                 history.clone()
             };
             let mut request = ModelRequest::new(messages, cancel.clone());
-            let specs = self.tools.specs();
+            let specs = self.deps.tools.specs();
             if !specs.is_empty() {
                 request = request.with_tools(specs);
             }
@@ -219,7 +178,7 @@ impl SessionInner {
                     send_cancelled(&tx, turn_id).await;
                     return;
                 }
-                result = self.provider.stream(request) => result,
+                result = self.deps.provider.stream(request) => result,
             };
             let mut stream = match stream {
                 Ok(stream) => stream,
@@ -276,6 +235,7 @@ impl SessionInner {
                         if tool_calls.is_empty() {
                             if let Some(total_usage) = total_usage {
                                 if let Err(error) = self
+                                    .deps
                                     .store
                                     .append(
                                         self.id,
@@ -352,7 +312,7 @@ impl SessionInner {
                     continue;
                 }
             };
-            let Some(tool) = self.tools.get(&call.name) else {
+            let Some(tool) = self.deps.tools.get(&call.name) else {
                 if let Err(error) = self
                     .record_tool_result(turn_id, &call.id, format!("未知工具：{}", call.name))
                     .await
@@ -376,7 +336,7 @@ impl SessionInner {
                 }
                 continue;
             }
-            let Some(handler) = &self.approval_handler else {
+            let Some(handler) = &self.deps.approval_handler else {
                 let _ = tx
                     .send(AgentEvent::Error {
                         turn_id,
@@ -453,31 +413,33 @@ impl SessionInner {
         turn_id: TurnId,
         message: &Message,
     ) -> Result<(), SessionStoreError> {
-        let redacted_content = self.redactor.redact_text(&message.content);
+        let redacted_content = self.deps.redactor.redact_text(&message.content);
         let mut tool_calls = message.tool_calls.clone();
         for call in &mut tool_calls {
-            call.arguments = self.redactor.redact_text(&call.arguments);
+            call.arguments = self.deps.redactor.redact_text(&call.arguments);
         }
-        let content =
-            if message.role == Role::Tool && redacted_content.len() > self.blob_threshold_bytes {
-                let bytes = redacted_content.as_bytes();
-                let blob_id = self.store.write_blob(bytes).await?;
-                StoredContent::Blob {
-                    blob_id,
-                    bytes: bytes.len(),
-                }
-            } else {
-                StoredContent::Text {
-                    text: redacted_content,
-                }
-            };
+        let content = if message.role == Role::Tool
+            && redacted_content.len() > self.deps.blob_threshold_bytes
+        {
+            let bytes = redacted_content.as_bytes();
+            let blob_id = self.deps.store.write_blob(bytes).await?;
+            StoredContent::Blob {
+                blob_id,
+                bytes: bytes.len(),
+            }
+        } else {
+            StoredContent::Text {
+                text: redacted_content,
+            }
+        };
         let stored = StoredMessage {
             role: message.role,
             content,
             tool_calls,
             tool_call_id: message.tool_call_id.clone(),
         };
-        self.store
+        self.deps
+            .store
             .append(
                 self.id,
                 SessionRecord::Message {
@@ -497,8 +459,9 @@ impl SessionInner {
         decision: ApprovalDecision,
     ) -> Result<(), SessionStoreError> {
         let mut redacted = arguments.clone();
-        self.redactor.redact_value(&mut redacted);
-        self.store
+        self.deps.redactor.redact_value(&mut redacted);
+        self.deps
+            .store
             .append(
                 self.id,
                 SessionRecord::Approval {
@@ -540,6 +503,12 @@ fn add_usage(total: Option<Usage>, next: Option<Usage>) -> Option<Usage> {
 
 async fn send_cancelled(tx: &mpsc::Sender<AgentEvent>, turn_id: TurnId) {
     let _ = tx.send(AgentEvent::Cancelled { turn_id }).await;
+    let _ = tx
+        .send(AgentEvent::Error {
+            turn_id,
+            error: CoreError::Cancelled,
+        })
+        .await;
 }
 
 async fn send_store_error(

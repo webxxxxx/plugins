@@ -29,6 +29,9 @@ pub enum CoreError {
     /// 会话已经关闭。
     #[error("会话已关闭")]
     SessionClosed,
+    /// 当前操作已取消。
+    #[error("操作已取消")]
+    Cancelled,
     /// 工具调用被审批者拒绝。
     #[error("工具调用被拒绝：{tool_name}（{tool_call_id}）")]
     ApprovalDenied {

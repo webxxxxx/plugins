@@ -5,7 +5,7 @@ use glob::Pattern;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use walkdir::{DirEntry, WalkDir};
+use walkdir::WalkDir;
 
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
@@ -17,17 +17,6 @@ const MAX_GLOB_RESULTS: usize = 1000;
 fn parse_arguments<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ToolError> {
     serde_json::from_value(arguments)
         .map_err(|error| ToolError::InvalidArguments(error.to_string()))
-}
-
-fn skip_directory(entry: &DirEntry) -> bool {
-    if entry.depth() == 0 {
-        return true;
-    }
-    if !entry.file_type().is_dir() {
-        return true;
-    }
-    let name = entry.file_name().to_string_lossy();
-    !matches!(name.as_ref(), ".git" | "target" | "node_modules")
 }
 
 fn workspace_root(context: &ToolContext) -> Result<std::path::PathBuf, ToolError> {
@@ -255,11 +244,7 @@ impl Tool for GrepTool {
         let workspace_root = workspace_root(context)?;
         let mut matches = Vec::new();
         let mut truncated = false;
-        'search: for entry in WalkDir::new(&root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(skip_directory)
-        {
+        'search: for entry in WalkDir::new(&root).follow_links(false).into_iter() {
             let entry = entry.map_err(|error| ToolError::Failed(format!("遍历失败：{error}")))?;
             if !entry.file_type().is_file() {
                 continue;
@@ -344,11 +329,7 @@ impl Tool for GlobTool {
         let workspace_root = workspace_root(context)?;
         let mut results = Vec::new();
         let mut truncated = false;
-        for entry in WalkDir::new(&root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(skip_directory)
-        {
+        for entry in WalkDir::new(&root).follow_links(false).into_iter() {
             let entry = entry.map_err(|error| ToolError::Failed(format!("遍历失败：{error}")))?;
             if !entry.file_type().is_file() {
                 continue;

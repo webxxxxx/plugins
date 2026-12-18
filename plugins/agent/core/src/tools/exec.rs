@@ -116,7 +116,7 @@ impl Tool for ExecTool {
         let mut child = command
             .spawn()
             .map_err(|error| ToolError::Failed(format!("无法启动命令：{error}")))?;
-        let pid = child.id();
+        let mut guard = ProcessTreeGuard::new(child.id());
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let cap = self.max_output_bytes;
@@ -132,9 +132,7 @@ impl Tool for ExecTool {
 
         let result = tokio::select! {
             _ = context.cancel.cancelled() => {
-                if let Some(pid) = pid {
-                    kill_process_tree(pid);
-                }
+                guard.kill();
                 return Err(ToolError::Cancelled);
             }
             result = tokio::time::timeout(self.timeout, execution) => result,
@@ -143,15 +141,16 @@ impl Tool for ExecTool {
         let (stdout, stderr, status) = match result {
             Ok(result) => result,
             Err(_elapsed) => {
-                if let Some(pid) = pid {
-                    kill_process_tree(pid);
-                }
+                guard.kill();
                 return Err(ToolError::TimedOut);
             }
         };
+        let (stdout, stdout_truncated) =
+            stdout.map_err(|error| ToolError::Failed(format!("读取 stdout 失败：{error}")))?;
+        let (stderr, stderr_truncated) =
+            stderr.map_err(|error| ToolError::Failed(format!("读取 stderr 失败：{error}")))?;
         let status = status.map_err(|error| ToolError::Failed(format!("等待命令失败：{error}")))?;
-        let (stdout, stdout_truncated) = stdout;
-        let (stderr, stderr_truncated) = stderr;
+        guard.disarm();
         Ok(format_exec_output(
             stdout,
             stdout_truncated,
@@ -159,6 +158,32 @@ impl Tool for ExecTool {
             stderr_truncated,
             status.code(),
         ))
+    }
+}
+
+struct ProcessTreeGuard {
+    pid: Option<u32>,
+}
+
+impl ProcessTreeGuard {
+    fn new(pid: Option<u32>) -> Self {
+        Self { pid }
+    }
+
+    fn kill(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            kill_process_tree(pid);
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for ProcessTreeGuard {
+    fn drop(&mut self) {
+        self.kill();
     }
 }
 
@@ -197,34 +222,32 @@ fn format_exec_output(
     }
 }
 
-async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, cap: usize) -> (String, bool) {
+async fn read_capped<R: AsyncRead + Unpin>(
+    reader: Option<R>,
+    cap: usize,
+) -> std::io::Result<(String, bool)> {
     let Some(mut reader) = reader else {
-        return (String::new(), false);
+        return Ok((String::new(), false));
     };
     let mut output = Vec::new();
     let mut truncated = false;
     let mut buffer = [0_u8; 8192];
     loop {
-        match reader.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => {
-                if output.len() < cap {
-                    let take = (cap - output.len()).min(read);
-                    output.extend_from_slice(&buffer[..take]);
-                    if take < read {
-                        truncated = true;
-                    }
-                } else {
-                    truncated = true;
-                }
-            }
-            Err(_) => {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        if output.len() < cap {
+            let take = (cap - output.len()).min(read);
+            output.extend_from_slice(&buffer[..take]);
+            if take < read {
                 truncated = true;
-                break;
             }
+        } else {
+            truncated = true;
         }
     }
-    (String::from_utf8_lossy(&output).into_owned(), truncated)
+    Ok((String::from_utf8_lossy(&output).into_owned(), truncated))
 }
 
 #[cfg(unix)]

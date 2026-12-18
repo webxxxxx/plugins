@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::ids::SessionId;
 use crate::provider::ModelProvider;
 use crate::redact::Redactor;
-use crate::session::Session;
+use crate::session::{Session, SessionDeps};
 use crate::store::{JsonlSessionStore, SessionMeta, SessionRecord, SessionStore};
 use crate::tool::{Tool, ToolRegistry};
 
@@ -127,26 +127,22 @@ pub struct Core {
 }
 
 struct CoreInner {
-    provider: Arc<dyn ModelProvider>,
-    tools: Arc<ToolRegistry>,
-    approval_handler: Option<Arc<dyn ApprovalHandler>>,
-    session_store: Arc<dyn SessionStore>,
-    redactor: Redactor,
-    blob_threshold_bytes: usize,
+    deps: Arc<SessionDeps>,
 }
 
 impl Core {
     /// 创建核心。
     pub fn new(config: CoreConfig) -> Self {
+        let deps = Arc::new(SessionDeps {
+            provider: config.provider,
+            tools: Arc::new(config.tools),
+            approval_handler: config.approval_handler,
+            store: config.session_store,
+            redactor: config.redactor,
+            blob_threshold_bytes: config.blob_threshold_bytes,
+        });
         Self {
-            inner: Arc::new(CoreInner {
-                provider: config.provider,
-                tools: Arc::new(config.tools),
-                approval_handler: config.approval_handler,
-                session_store: config.session_store,
-                redactor: config.redactor,
-                blob_threshold_bytes: config.blob_threshold_bytes,
-            }),
+            inner: Arc::new(CoreInner { deps }),
         }
     }
 
@@ -158,24 +154,13 @@ impl Core {
             workspace: options.workspace,
             access: options.access,
         };
-        self.inner
-            .session_store
-            .create_session(meta.clone())
-            .await?;
-        Ok(Session::new(
-            meta,
-            Arc::clone(&self.inner.provider),
-            Arc::clone(&self.inner.tools),
-            self.inner.approval_handler.clone(),
-            Arc::clone(&self.inner.session_store),
-            self.inner.redactor.clone(),
-            self.inner.blob_threshold_bytes,
-        ))
+        self.inner.deps.store.create_session(meta.clone()).await?;
+        Ok(Session::new(meta, Arc::clone(&self.inner.deps)))
     }
 
     /// 从会话存储恢复一个已有会话。
     pub async fn resume_session(&self, session_id: SessionId) -> Result<Session, CoreError> {
-        let Some(loaded) = self.inner.session_store.load_session(session_id).await? else {
+        let Some(loaded) = self.inner.deps.store.load_session(session_id).await? else {
             return Err(CoreError::SessionNotFound(session_id));
         };
         let next_turn = next_turn_from_records(&loaded.records);
@@ -183,18 +168,13 @@ impl Core {
             loaded.meta,
             loaded.messages,
             next_turn,
-            Arc::clone(&self.inner.provider),
-            Arc::clone(&self.inner.tools),
-            self.inner.approval_handler.clone(),
-            Arc::clone(&self.inner.session_store),
-            self.inner.redactor.clone(),
-            self.inner.blob_threshold_bytes,
+            Arc::clone(&self.inner.deps),
         ))
     }
 
     /// 删除一个会话及其不再被引用的 blob。
     pub async fn delete_session(&self, session_id: SessionId) -> Result<bool, CoreError> {
-        Ok(self.inner.session_store.delete_session(session_id).await?)
+        Ok(self.inner.deps.store.delete_session(session_id).await?)
     }
 }
 
@@ -211,12 +191,7 @@ fn generate_session_id() -> SessionId {
 fn next_turn_from_records(records: &[SessionRecord]) -> u64 {
     let max = records
         .iter()
-        .map(|record| match record {
-            SessionRecord::Message { turn_id, .. }
-            | SessionRecord::Approval { turn_id, .. }
-            | SessionRecord::Summary { turn_id, .. }
-            | SessionRecord::Usage { turn_id, .. } => turn_id.get(),
-        })
+        .map(|record| record.turn_id().get())
         .max()
         .unwrap_or(0);
     max.saturating_add(1)

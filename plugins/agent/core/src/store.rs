@@ -3,20 +3,23 @@ use std::fmt;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::Mutex as StdMutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::approval::ApprovalDecision;
 use crate::core::SessionAccess;
 use crate::ids::{SessionId, TurnId};
 use crate::message::{Message, Role, Usage};
 use crate::tool::ToolCall;
+
+const RECORD_VERSION: u64 = 1;
 
 /// blob 引用标识。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -89,6 +92,27 @@ pub enum SessionRecord {
     Usage { turn_id: TurnId, usage: Usage },
 }
 
+impl SessionRecord {
+    pub(crate) fn turn_id(&self) -> TurnId {
+        match self {
+            SessionRecord::Message { turn_id, .. }
+            | SessionRecord::Approval { turn_id, .. }
+            | SessionRecord::Summary { turn_id, .. }
+            | SessionRecord::Usage { turn_id, .. } => *turn_id,
+        }
+    }
+
+    pub(crate) fn blob_refs(&self) -> Vec<&BlobRef> {
+        match self {
+            SessionRecord::Message { message, .. } => match &message.content {
+                StoredContent::Blob { blob_id, .. } => vec![blob_id],
+                StoredContent::Text { .. } => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// 恢复后的会话内容。
 #[derive(Debug, Clone)]
 pub struct LoadedSession {
@@ -147,7 +171,8 @@ pub trait SessionStore: Send + Sync {
 pub struct JsonlSessionStore {
     root: PathBuf,
     next_blob: AtomicU64,
-    valid_tails: Mutex<HashMap<SessionId, u64>>,
+    valid_tails: StdMutex<HashMap<SessionId, u64>>,
+    io_lock: AsyncMutex<()>,
 }
 
 impl JsonlSessionStore {
@@ -156,7 +181,8 @@ impl JsonlSessionStore {
         Self {
             root: root.into(),
             next_blob: AtomicU64::new(0),
-            valid_tails: Mutex::new(HashMap::new()),
+            valid_tails: StdMutex::new(HashMap::new()),
+            io_lock: AsyncMutex::new(()),
         }
     }
 
@@ -181,32 +207,48 @@ impl JsonlSessionStore {
         self.root.join("blobs")
     }
 
-    async fn cleanup_unreferenced_blobs(&self) -> Result<(), SessionStoreError> {
+    async fn delete_orphaned_blobs(
+        &self,
+        deleted_refs: &HashSet<String>,
+    ) -> Result<(), SessionStoreError> {
+        if deleted_refs.is_empty() {
+            return Ok(());
+        }
         let sessions_dir = self.root.join("sessions");
         let mut referenced = HashSet::new();
-        if let Ok(mut entries) = tokio::fs::read_dir(&sessions_dir).await {
-            while let Some(entry) = entries.next_entry().await.map_err(io_error)? {
-                if !entry.file_type().await.map_err(io_error)?.is_dir() {
-                    continue;
+        match tokio::fs::read_dir(&sessions_dir).await {
+            Ok(mut entries) => {
+                while let Some(entry) = entries.next_entry().await.map_err(io_error)? {
+                    if !entry.file_type().await.map_err(io_error)?.is_dir() {
+                        continue;
+                    }
+                    let transcript = entry.path().join("transcript.jsonl");
+                    let bytes = match tokio::fs::read(&transcript).await {
+                        Ok(bytes) => bytes,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(io_error(error)),
+                    };
+                    let (records, _) = parse_transcript(&bytes);
+                    for record in records {
+                        for blob_id in record.blob_refs() {
+                            referenced.insert(blob_id.as_str().to_string());
+                        }
+                    }
                 }
-                let transcript = entry.path().join("transcript.jsonl");
-                let Ok(bytes) = tokio::fs::read(&transcript).await else {
-                    continue;
-                };
-                collect_blob_refs(&bytes, &mut referenced);
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error(error)),
         }
 
         let blobs_dir = self.blobs_dir();
-        if let Ok(mut entries) = tokio::fs::read_dir(&blobs_dir).await {
-            while let Some(entry) = entries.next_entry().await.map_err(io_error)? {
-                if !entry.file_type().await.map_err(io_error)?.is_file() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !referenced.contains(&name) {
-                    let _ = tokio::fs::remove_file(entry.path()).await;
-                }
+        for blob_id in deleted_refs {
+            if referenced.contains(blob_id) || !valid_blob_id(blob_id) {
+                continue;
+            }
+            match tokio::fs::remove_file(blobs_dir.join(blob_id)).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_error(error)),
             }
         }
         Ok(())
@@ -216,6 +258,7 @@ impl JsonlSessionStore {
 #[async_trait]
 impl SessionStore for JsonlSessionStore {
     async fn create_session(&self, meta: SessionMeta) -> Result<(), SessionStoreError> {
+        let _guard = self.io_lock.lock().await;
         let dir = self.session_dir(meta.id);
         if tokio::fs::try_exists(&dir).await.map_err(io_error)? {
             return Err(SessionStoreError::SessionExists(meta.id));
@@ -235,8 +278,15 @@ impl SessionStore for JsonlSessionStore {
         session_id: SessionId,
         record: SessionRecord,
     ) -> Result<(), SessionStoreError> {
+        let _guard = self.io_lock.lock().await;
         let transcript = self.transcript_path(session_id);
-        let mut payload = serde_json::to_vec(&record)
+        let mut value = serde_json::to_value(&record)
+            .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
+        let object = value.as_object_mut().ok_or_else(|| {
+            SessionStoreError::InvalidRecord("会话记录必须是 JSON 对象".to_string())
+        })?;
+        object.insert("version".to_string(), json!(RECORD_VERSION));
+        let mut payload = serde_json::to_vec(&value)
             .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
         payload.push(b'\n');
 
@@ -295,6 +345,7 @@ impl SessionStore for JsonlSessionStore {
         &self,
         session_id: SessionId,
     ) -> Result<Option<LoadedSession>, SessionStoreError> {
+        let _guard = self.io_lock.lock().await;
         let meta_path = self.meta_path(session_id);
         let meta_bytes = match tokio::fs::read(&meta_path).await {
             Ok(bytes) => bytes,
@@ -345,17 +396,35 @@ impl SessionStore for JsonlSessionStore {
     }
 
     async fn delete_session(&self, session_id: SessionId) -> Result<bool, SessionStoreError> {
+        let _guard = self.io_lock.lock().await;
         self.valid_tails
             .lock()
             .expect("valid tail lock poisoned")
             .remove(&session_id);
+        let transcript = self.transcript_path(session_id);
+        let deleted_refs: HashSet<String> = match tokio::fs::read(&transcript).await {
+            Ok(bytes) => {
+                let (records, _) = parse_transcript(&bytes);
+                records
+                    .iter()
+                    .flat_map(|record| {
+                        record
+                            .blob_refs()
+                            .into_iter()
+                            .map(|blob_id| blob_id.as_str().to_string())
+                    })
+                    .collect()
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashSet::new(),
+            Err(error) => return Err(io_error(error)),
+        };
         let dir = self.session_dir(session_id);
         let existed = match tokio::fs::remove_dir_all(&dir).await {
             Ok(()) => true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(io_error(error)),
         };
-        self.cleanup_unreferenced_blobs().await?;
+        self.delete_orphaned_blobs(&deleted_refs).await?;
         Ok(existed)
     }
 
@@ -437,6 +506,14 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
             Ok(value) => value,
             Err(_) => break,
         };
+        let Some(version) = value.get("version").and_then(Value::as_u64) else {
+            break;
+        };
+        if version != RECORD_VERSION {
+            valid_len = next_position;
+            position = next_position;
+            continue;
+        }
         let Some(kind) = value.get("type").and_then(Value::as_str) else {
             break;
         };
@@ -457,35 +534,4 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
     }
 
     (records, valid_len)
-}
-
-fn collect_blob_refs(bytes: &[u8], out: &mut HashSet<String>) {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return;
-    };
-    for line in text.lines() {
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        scan_value_for_blob_refs(&value, out);
-    }
-}
-
-fn scan_value_for_blob_refs(value: &Value, out: &mut HashSet<String>) {
-    match value {
-        Value::Object(map) => {
-            if let Some(Value::String(blob_id)) = map.get("blob_id") {
-                out.insert(blob_id.clone());
-            }
-            for child in map.values() {
-                scan_value_for_blob_refs(child, out);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                scan_value_for_blob_refs(item, out);
-            }
-        }
-        _ => {}
-    }
 }

@@ -153,6 +153,13 @@ async fn cancel_emits_cancelled_and_ends_the_turn() {
     assert!(rest
         .iter()
         .any(|event| matches!(event, AgentEvent::Cancelled { .. })));
+    assert!(rest.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::Cancelled,
+            ..
+        }
+    )));
     assert!(!rest
         .iter()
         .any(|event| matches!(event, AgentEvent::TurnFinished { .. })));

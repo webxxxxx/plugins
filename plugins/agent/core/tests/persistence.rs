@@ -9,7 +9,7 @@ use agent_core::{
     JsonlSessionStore, LoadedSession, Message, ModelError, ModelEvent, ModelProvider, ModelRequest,
     ModelStream, Redactor, Role, SessionAccess, SessionId, SessionMeta, SessionOptions,
     SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage, Tool, ToolCall,
-    ToolContext, ToolError, ToolOutput, ToolSpec, TurnId, Usage,
+    ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSpec, TurnId, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -135,8 +135,14 @@ async fn jsonl_store_persists_records_and_ignores_unknown_types() {
 
     append_raw(
         &transcript_path(&store, session_id),
-        b"{\"type\":\"future_record\",\"payload\":true}\n",
+        b"{\"version\":1,\"type\":\"future_record\",\"payload\":true}\n",
     );
+
+    let raw_transcript =
+        std::fs::read_to_string(transcript_path(&store, session_id)).expect("read transcript");
+    assert!(raw_transcript
+        .lines()
+        .all(|line| !line.is_empty() && line.contains("\"version\":1")));
 
     let loaded = store
         .load_session(session_id)
@@ -550,6 +556,7 @@ async fn core_large_tool_output_goes_to_blob_and_secrets_are_redacted() {
             .with_tool(Arc::new(LargeEchoTool {
                 content: large_content.clone(),
             }))
+            .with_redactor(Redactor::new())
             .with_secret(secret)
             .with_blob_threshold(32)
             .with_approval_handler(Arc::new(AutoApprove)),
@@ -681,7 +688,11 @@ async fn core_uses_replaceable_session_store() {
         appends: AtomicUsize::new(0),
     });
     let provider = Arc::new(RecordingProvider::new());
-    let core = Core::new(CoreConfig::new(provider).with_session_store(store.clone()));
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_tools(ToolRegistry::new())
+            .with_session_store(store.clone()),
+    );
     let session = core
         .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
         .await
@@ -702,6 +713,41 @@ async fn core_uses_replaceable_session_store() {
         vec![Message::user("hi"), Message::assistant("reply")]
     );
     session.close();
+}
+
+#[tokio::test]
+async fn jsonl_store_serializes_concurrent_appends() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = Arc::new(JsonlSessionStore::new(temp.path()));
+    let session_id = SessionId::from(11);
+    store
+        .create_session(meta(session_id, temp.path()))
+        .await
+        .expect("create session");
+
+    let mut tasks = Vec::new();
+    for index in 0..16 {
+        let store = Arc::clone(&store);
+        tasks.push(tokio::spawn(async move {
+            store
+                .append(
+                    session_id,
+                    text_record(1, Role::User, &format!("message-{index}")),
+                )
+                .await
+        }));
+    }
+    for task in tasks {
+        task.await.expect("append task").expect("concurrent append");
+    }
+
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load session")
+        .expect("session exists");
+    assert_eq!(loaded.records.len(), 16);
+    assert_eq!(loaded.messages.len(), 16);
 }
 
 #[test]
