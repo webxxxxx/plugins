@@ -265,6 +265,13 @@ pub struct ModuleOutput {
     pub css: String,
 }
 
+/// `page_export(format=svelte)` 的编译产物。
+pub struct CompileSourceOutput {
+    pub component: String,
+    pub source: String,
+    pub data: String,
+}
+
 enum Job {
     Render {
         snapshot: String,
@@ -312,6 +319,11 @@ enum Job {
         method: String,
         request: String,
         reply: Sender<Result<String, String>>,
+    },
+    /// 导出页面 Svelte 源码（compileSurface）。
+    CompileSource {
+        snapshot: String,
+        reply: Sender<Result<CompileSourceOutput, String>>,
     },
 }
 
@@ -531,6 +543,16 @@ impl Engine {
         let text = rx.recv().map_err(|_| "渲染线程没有应答".to_string())??;
         serde_json::from_str(&text).map_err(|error| format!("编辑内核返回了非法 JSON：{error}"))
     }
+
+    /// 页面的 Svelte 源码与初始数据；复用 AOT bundle 的 compileSurface，不需要 Node。
+    pub fn compile_source(&self, snapshot: &str) -> Result<CompileSourceOutput, String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Job::CompileSource {
+            snapshot: snapshot.to_string(),
+            reply,
+        })?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
 }
 
 fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
@@ -692,6 +714,11 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
             } => {
                 let result = ensure_worker(&mut worker, &paths)
                     .and_then(|worker| worker.edit_core_call(&method, &request));
+                let _ = reply.send(result);
+            }
+            Job::CompileSource { snapshot, reply } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.compile_source(&snapshot));
                 let _ = reply.send(result);
             }
         }
@@ -991,6 +1018,31 @@ impl Worker {
         self.export = true;
         trace("export", started);
         Ok(())
+    }
+
+    /// 用 AOT bundle 生成页面 Svelte 源码、组件名与初始 dataModel。
+    fn compile_source(&mut self, snapshot: &str) -> Result<CompileSourceOutput, String> {
+        self.ensure_aot()?;
+        let Worker { context, .. } = self;
+        context.with(|ctx| {
+            ctx.globals()
+                .set("__wx_snapshot", snapshot)
+                .map_err(|error| format!("set snapshot: {}", describe(&ctx, error)))?;
+            let source: String = ctx
+                .eval("WebxuiAot.compileSource(__wx_snapshot)")
+                .map_err(|error| format!("compileSurface: {}", describe(&ctx, error)))?;
+            let component: String = ctx
+                .eval("WebxuiAot.compileComponentName(__wx_snapshot)")
+                .map_err(|error| format!("compileComponentName: {}", describe(&ctx, error)))?;
+            let data: String = ctx
+                .eval("WebxuiAot.compileData(__wx_snapshot)")
+                .map_err(|error| format!("compileData: {}", describe(&ctx, error)))?;
+            Ok(CompileSourceOutput {
+                component,
+                source,
+                data,
+            })
+        })
     }
 
     /// 装载共享编辑内核与导入组件 catalog，并安装 JS 分发函数。

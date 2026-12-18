@@ -1483,6 +1483,36 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "page_export",
+      "desc": "导出页面：svelte（Svelte 组件源码 + 初始 dataModel）、json（快照 + 响应式 sidecar）、aot（静态 HTML）；支持文件或草稿页面",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "editId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "svelte",
+              "json",
+              "aot"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

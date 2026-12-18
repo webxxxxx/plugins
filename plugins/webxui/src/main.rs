@@ -93,6 +93,7 @@ const CAPABILITIES: &[&str] = &[
     "project_create",
     "page_add",
     "table_add",
+    "page_export",
     "page_outline",
     "page_context",
     "page_apply",
@@ -339,6 +340,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "table_add" => match self.edit.table_add(&self.paths, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "page_export" => match self.edit.page_export(&self.paths, &self.engine, arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },

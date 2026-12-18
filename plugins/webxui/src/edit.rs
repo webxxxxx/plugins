@@ -675,6 +675,91 @@ impl EditService {
         Err(last_error)
     }
 
+    /// 导出页面：svelte 源码 / json 快照 / aot 静态 HTML。支持文件或草稿页面。
+    pub fn page_export(
+        &self,
+        paths: &Paths,
+        engine: &Engine,
+        arguments: &Value,
+    ) -> Result<Value, String> {
+        let project = require_str(arguments, "id", "page_export")?.to_string();
+        let format = arguments
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("svelte");
+        if !matches!(format, "svelte" | "json" | "aot") {
+            return Err(format!(
+                "不支持的 page_export format：{format}（支持 svelte / json / aot）"
+            ));
+        }
+        let document = if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
+            self.drafts
+                .get(edit_id)
+                .filter(|draft| draft.project == project)
+                .map(|draft| draft.document.clone())
+                .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?
+        } else {
+            files::get(paths, &project)?
+        };
+        let name = page_name(&document, arguments)?;
+        let page = find_page(&document, &name)
+            .ok_or_else(|| format!("页面不存在：{name}"))?;
+        let snapshot = page
+            .get("snapshot")
+            .cloned()
+            .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
+        let title = page.get("title").and_then(Value::as_str).unwrap_or(&name);
+        let revision = revision_of(&document);
+        match format {
+            "json" => Ok(json!({
+                "id": project,
+                "page": name,
+                "revision": revision,
+                "format": "json",
+                "title": title,
+                "snapshot": snapshot,
+                "responsive": page.get("responsive").cloned().unwrap_or(Value::Null),
+            })),
+            "svelte" => {
+                let out = engine.compile_source(&snapshot.to_string())?;
+                let initial_data: Value =
+                    serde_json::from_str(&out.data).unwrap_or(Value::Null);
+                Ok(json!({
+                    "id": project,
+                    "page": name,
+                    "revision": revision,
+                    "format": "svelte",
+                    "componentName": out.component,
+                    "source": out.source,
+                    "data": initial_data,
+                }))
+            }
+            _ => {
+                let responsive = page.get("responsive").map(Value::to_string);
+                let tokens = document.get("tokens").map(Value::to_string);
+                let out = engine.render_with(
+                    &snapshot.to_string(),
+                    Some(title),
+                    responsive.as_deref(),
+                    tokens.as_deref(),
+                )?;
+                Ok(json!({
+                    "id": project,
+                    "page": name,
+                    "revision": revision,
+                    "format": "aot",
+                    "title": out.title,
+                    "html": out.html,
+                    "bytes": out.html.len(),
+                    "cssBytes": out.css_bytes,
+                    "bodyBytes": out.body_bytes,
+                    "components": out.components,
+                    "ms": out.ms,
+                }))
+            }
+        }
+    }
+
     /// 向项目追加一张数据表；复用 tables 的规范化与迁移规划，不绕过破坏性检查。
     pub fn table_add(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
         let project = require_str(arguments, "id", "table_add")?;
@@ -1040,6 +1125,56 @@ mod propose_tests {
             )
             .expect("content");
         assert_eq!(content.as_str(), Some("OK"));
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use crate::components::{resolve_paths_for_selftest, Paths};
+
+    fn temp_paths() -> Paths {
+        let base = resolve_paths_for_selftest().expect("web root");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        Paths {
+            web: base.web,
+            data: std::env::temp_dir().join(format!("webxui-export-{}-{stamp}", std::process::id())),
+        }
+    }
+
+    #[test]
+    fn page_export_supports_json_svelte_and_aot() {
+        let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "home", "title": "首页" }))
+            .expect("page");
+        let as_json = edit
+            .page_export(&paths, &engine, &json!({ "id": "demo", "page": "home", "format": "json" }))
+            .expect("json export");
+        assert_eq!(as_json["format"], "json");
+        assert_eq!(as_json["snapshot"]["surfaceId"], "home");
+        let as_svelte = edit
+            .page_export(
+                &paths,
+                &engine,
+                &json!({ "id": "demo", "page": "home", "format": "svelte" }),
+            )
+            .expect("svelte export");
+        assert_eq!(as_svelte["format"], "svelte");
+        assert!(as_svelte["source"].as_str().is_some_and(|s| s.contains("Column")));
+        assert!(as_svelte["componentName"].as_str().is_some_and(|s| s.contains("Page")));
+        let as_aot = edit
+            .page_export(&paths, &engine, &json!({ "id": "demo", "page": "home", "format": "aot" }))
+            .expect("aot export");
+        assert_eq!(as_aot["format"], "aot");
+        assert!(as_aot["html"].as_str().is_some_and(|s| s.contains("<!doctype html>")));
         let _ = std::fs::remove_dir_all(&paths.data);
     }
 }
