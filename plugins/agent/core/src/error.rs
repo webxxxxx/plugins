@@ -56,4 +56,13 @@ pub enum CoreError {
     /// workspace 无法规范化或不可用。
     #[error("workspace 不可用：{0}")]
     WorkspaceUnavailable(String),
+    /// 子代理并发数量达到上限。
+    #[error("子代理并发数量已达上限")]
+    TooManySubagents,
+    /// 写子代理没有绑定独立 workspace。
+    #[error("写子代理必须绑定独立 workspace")]
+    SubagentWorkspaceRequired,
+    /// 子代理任务未能正常完成。
+    #[error("子代理任务失败：{0}")]
+    SubagentFailed(String),
 }

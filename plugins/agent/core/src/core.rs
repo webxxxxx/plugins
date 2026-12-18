@@ -9,13 +9,14 @@ use crate::error::CoreError;
 use crate::ids::SessionId;
 use crate::provider::ModelProvider;
 use crate::redact::Redactor;
-use crate::registry::CoreRegistry;
+use crate::registry::{CoreRegistry, SessionKind};
 use crate::session::{Session, SessionDeps};
 use crate::store::{JsonlSessionStore, SessionMeta, SessionRecord, SessionStore};
 use crate::tool::{Tool, ToolRegistry};
 
 const DEFAULT_BLOB_THRESHOLD_BYTES: usize = 16 * 1024;
 const DEFAULT_MAX_SESSIONS: usize = 4;
+const DEFAULT_MAX_SUBAGENTS: usize = 4;
 
 fn default_session_root() -> PathBuf {
     std::env::current_dir()
@@ -34,6 +35,7 @@ pub struct CoreConfig {
     redactor: Redactor,
     blob_threshold_bytes: usize,
     max_sessions: usize,
+    max_subagents: usize,
     context_policy: ContextPolicy,
 }
 
@@ -49,6 +51,7 @@ impl CoreConfig {
             redactor: Redactor::default(),
             blob_threshold_bytes: DEFAULT_BLOB_THRESHOLD_BYTES,
             max_sessions: DEFAULT_MAX_SESSIONS,
+            max_subagents: DEFAULT_MAX_SUBAGENTS,
             context_policy: ContextPolicy::default(),
         }
     }
@@ -107,6 +110,12 @@ impl CoreConfig {
         self
     }
 
+    /// 设置子代理并发上限；0 表示无限。默认 4。
+    pub fn with_max_subagents(mut self, max_subagents: usize) -> Self {
+        self.max_subagents = max_subagents;
+        self
+    }
+
     /// 配置上下文预算与压缩策略。
     pub fn with_context_policy(mut self, context_policy: ContextPolicy) -> Self {
         self.context_policy = context_policy;
@@ -158,7 +167,7 @@ impl Drop for CoreInner {
 impl Core {
     /// 创建核心。
     pub fn new(config: CoreConfig) -> Self {
-        let registry = CoreRegistry::new(config.max_sessions);
+        let registry = CoreRegistry::new(config.max_sessions, config.max_subagents);
         let deps = Arc::new(SessionDeps {
             provider: config.provider,
             tools: Arc::new(config.tools),
@@ -176,23 +185,7 @@ impl Core {
 
     /// 打开一个新的会话；会先在会话存储中创建会话元数据。
     pub async fn open_session(&self, options: SessionOptions) -> Result<Session, CoreError> {
-        let id = generate_session_id();
-        let lease = lease_for(options.access, &options.workspace)?;
-        let registration = self.inner.deps.registry.reserve(lease)?;
-        let meta = SessionMeta {
-            id,
-            workspace: options.workspace,
-            access: options.access,
-        };
-        if let Err(error) = self.inner.deps.store.create_session(meta.clone()).await {
-            self.inner.deps.registry.release(registration);
-            return Err(error.into());
-        }
-        Ok(Session::new(
-            meta,
-            Arc::clone(&self.inner.deps),
-            registration,
-        ))
+        open_session_with_kind(Arc::clone(&self.inner.deps), options, SessionKind::TopLevel).await
     }
 
     /// 从会话存储恢复一个已有会话。
@@ -201,7 +194,11 @@ impl Core {
             return Err(CoreError::SessionNotFound(session_id));
         };
         let lease = lease_for(loaded.meta.access, &loaded.meta.workspace)?;
-        let registration = self.inner.deps.registry.reserve(lease)?;
+        let registration = self
+            .inner
+            .deps
+            .registry
+            .reserve(lease, SessionKind::TopLevel)?;
         let next_turn = next_turn_from_records(&loaded.records);
         let restored = restore_context(&loaded.records, loaded.messages.len());
         Ok(Session::resume(
@@ -220,19 +217,40 @@ impl Core {
     }
 }
 
+pub(crate) async fn open_session_with_kind(
+    deps: Arc<SessionDeps>,
+    options: SessionOptions,
+    kind: SessionKind,
+) -> Result<Session, CoreError> {
+    let id = generate_session_id();
+    let lease = lease_for(options.access, &options.workspace)?;
+    let registration = deps.registry.reserve(lease, kind)?;
+    let meta = SessionMeta {
+        id,
+        workspace: options.workspace,
+        access: options.access,
+    };
+    if let Err(error) = deps.store.create_session(meta.clone()).await {
+        deps.registry.release(registration);
+        return Err(error.into());
+    }
+    Ok(Session::new(meta, deps, registration))
+}
+
 fn lease_for(
     access: SessionAccess,
     workspace: &std::path::Path,
 ) -> Result<Option<PathBuf>, CoreError> {
     match access {
         SessionAccess::ReadOnly => Ok(None),
-        SessionAccess::ReadWrite => {
-            let canonical = std::fs::canonicalize(workspace).map_err(|error| {
-                CoreError::WorkspaceUnavailable(format!("{}: {error}", workspace.display()))
-            })?;
-            Ok(Some(canonical))
-        }
+        SessionAccess::ReadWrite => Ok(Some(canonical_workspace(workspace)?)),
     }
+}
+
+pub(crate) fn canonical_workspace(workspace: &std::path::Path) -> Result<PathBuf, CoreError> {
+    std::fs::canonicalize(workspace).map_err(|error| {
+        CoreError::WorkspaceUnavailable(format!("{}: {error}", workspace.display()))
+    })
 }
 
 fn generate_session_id() -> SessionId {
