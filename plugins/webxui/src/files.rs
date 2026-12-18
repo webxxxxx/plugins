@@ -290,6 +290,70 @@ pub fn import_document(
     Ok(result)
 }
 
+/// 改项目文件 id：移动 files/<old> 目录，并把当前文档、版本历史里的
+/// `/f/<id>/assets/` 引用改到新 id。调用方负责随后写回 current.json。
+pub(crate) fn rename_project_storage(
+    paths: &Paths,
+    old_id: &str,
+    new_id: &str,
+    file: &mut Value,
+) -> Result<(), String> {
+    validate_id(old_id)?;
+    validate_id(new_id)?;
+    if old_id == new_id {
+        return Ok(());
+    }
+    let old_root = file_root(paths, old_id);
+    let new_root = file_root(paths, new_id);
+    if !old_root.is_dir() {
+        return Err(format!("没有文件 {old_id}"));
+    }
+    if new_root.exists() || get(paths, new_id).is_ok() {
+        return Err(format!("文件 {new_id} 已存在"));
+    }
+
+    // 先把版本文件读进内存并改好引用，移动后再写回，读取失败不会留下半个重命名。
+    let mut versions: Vec<(String, Value)> = Vec::new();
+    let versions_path = versions_dir(paths, old_id);
+    if versions_path.is_dir() {
+        for entry in fs::read_dir(&versions_path)
+            .map_err(|error| format!("read {}: {error}", versions_path.display()))?
+            .filter_map(Result::ok)
+        {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if !path.is_file() || !name.ends_with(".json") {
+                continue;
+            }
+            let mut value = read_json(&path)?;
+            rewrite_asset_ids(&mut value, new_id);
+            versions.push((name.to_string(), value));
+        }
+    }
+
+    rewrite_asset_ids(file, new_id);
+    file["id"] = json!(new_id);
+    fs::rename(&old_root, &new_root)
+        .map_err(|error| format!("rename {}: {error}", old_root.display()))?;
+
+    let written = (|| -> Result<(), String> {
+        let target_versions = versions_dir(paths, new_id);
+        for (name, value) in &versions {
+            let body = serde_json::to_vec_pretty(value)
+                .map_err(|error| format!("serialize version {name}: {error}"))?;
+            atomic_write(&target_versions.join(name), &body)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = written {
+        let _ = fs::rename(&new_root, &old_root);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Import a wxui archive: document.json plus assets/<stored> entries.
 ///
 /// The new id differs from the source file, so every /f/<old>/assets/ URL in
@@ -1622,4 +1686,69 @@ mod tests {
         assert_eq!(versions[0]["components"], 1);
         let _ = fs::remove_dir_all(&paths.data);
     }
+    #[test]
+    fn renaming_project_moves_assets_and_rewrites_asset_references() {
+        let paths = paths();
+        let image_page = json!({
+            "name": "home",
+            "snapshot": {
+                "surfaceId": "home",
+                "dataModel": {},
+                "components": [
+                    { "id": "img", "component": "Image", "src": "/f/old/assets/a.png" }
+                ]
+            }
+        });
+        save(&paths, "old", Some("旧项目"), &[image_page], Some("基线"), None)
+            .expect("create project");
+        crate::assets::write_imported(&paths, "old", "a.png", b"png").expect("asset");
+        let mut file = get(&paths, "old").expect("get old");
+        rename_project_storage(&paths, "old", "new", &mut file).expect("rename");
+        write_current(&paths, "new", &file).expect("write new");
+        assert!(get(&paths, "old").is_err());
+        let renamed = get(&paths, "new").expect("get new");
+        assert_eq!(renamed["id"], "new");
+        assert!(renamed["pages"][0]["snapshot"]["components"][0]["src"]
+            .as_str()
+            .expect("src")
+            .contains("/f/new/assets/a.png"));
+        assert!(crate::assets::assets_dir(&paths, "new").join("a.png").is_file());
+        let version = read_json(&versions_dir(&paths, "new").join("1.json")).expect("version");
+        assert!(version["pages"][0]["snapshot"]["components"][0]["src"]
+            .as_str()
+            .expect("version src")
+            .contains("/f/new/assets/a.png"));
+        assert!(!file_root(&paths, "old").exists());
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn save_project_meta_changes_id_name_and_visibility() {
+        let paths = paths();
+        save(&paths, "demo", Some("旧名称"), &[page("home", "首页")], None, None)
+            .expect("create project");
+        let saved = crate::tables::save_project_meta(
+            &paths,
+            "demo",
+            &json!({ "newId": "renamed", "name": "新名称", "visibility": "public" }),
+        )
+        .expect("update meta");
+        assert_eq!(saved["id"], "renamed");
+        assert_eq!(saved["previousId"], "demo");
+        assert_eq!(saved["name"], "新名称");
+        assert_eq!(saved["visibility"], "public");
+        assert!(get(&paths, "demo").is_err());
+        let file = get(&paths, "renamed").expect("renamed project");
+        assert_eq!(file["id"], "renamed");
+        assert_eq!(file["name"], "新名称");
+        assert_eq!(file["pages"][0]["name"], "home");
+        assert!(crate::tables::save_project_meta(
+            &paths,
+            "renamed",
+            &json!({ "newId": "bad id" }),
+        )
+        .is_err());
+        let _ = fs::remove_dir_all(&paths.data);
+    }
+
 }

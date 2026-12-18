@@ -1,6 +1,6 @@
 # WebXUI 能力参考
 
-对应 `webxui` 插件 manifest（版本 `0.3.38`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
+对应 `webxui` 插件 manifest（版本 `0.3.39`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
 
 ## 创建页面最常用
 
@@ -72,7 +72,7 @@
 | `delete_refine_session` | 删除一份 refine 会话文件 | id | - |
 | `cleanup_refine_sessions` | 删除超过保留期的 refine 会话；默认 30 天 | 无 | retentionDays |
 | `get_app_meta` | 读取项目的应用元数据（id、名称、版本、描述、图标、目标平台）；缺省值由项目本身补齐 | id | - |
-| `save_project_meta` | 保存项目元数据：重命名项目或切换 visibility（private/public）；不改页面内容，会自增 revision | id | name, visibility |
+| `save_project_meta` | 修改项目信息：支持改项目 id（newId，目录与资源引用同步迁移）、项目名称和 visibility（private/public）；不改页面内容，会自增 revision | id | newId, name, visibility |
 | `plan_table_change` | 计算数据表变更计划（不落盘）：校验 tables、生成待执行 SQL 迁移与版本、破坏性变更与页面引用 | id, tables | - |
 | `save_tables` | 保存项目数据表定义与迁移记录（page/tokens/app 保留）；同步页面里 CrudBlock 的 schema 快照；破坏性变更需要 confirmBreaking=true；数据库迁移由调用方用 turso.migrate 应用 | id, tables | expectedRevision, confirmBreaking |
 | `plan_copy_table` | 规划从公共项目复制一张表到当前项目：生成新 tableId/fieldId/key/名称、建表迁移与完整迁移列表；不落盘，由调用方应用迁移后再 save_tables | targetProjectId, sourceProjectId, tableId | name |

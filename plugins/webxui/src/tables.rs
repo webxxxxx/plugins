@@ -1100,7 +1100,23 @@ pub fn save_project_meta(paths: &Paths, id: &str, arguments: &Value) -> Result<V
     if file.get("synthetic").and_then(Value::as_bool) == Some(true) {
         return Err("兼容视图不能修改项目元数据".to_string());
     }
+    let mut current_id = id.to_string();
     let mut changed = false;
+    if let Some(raw_new_id) = arguments.get("newId") {
+        let new_id = raw_new_id
+            .as_str()
+            .ok_or_else(|| "newId 必须是字符串".to_string())?
+            .trim();
+        if new_id.is_empty() {
+            return Err("项目 ID 不能为空".to_string());
+        }
+        files::validate_id(new_id)?;
+        if new_id != id {
+            files::rename_project_storage(paths, id, new_id, &mut file)?;
+            current_id = new_id.to_string();
+            changed = true;
+        }
+    }
     if let Some(name) = arguments.get("name").and_then(Value::as_str) {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > NAME_MAX {
@@ -1127,9 +1143,15 @@ pub fn save_project_meta(paths: &Paths, id: &str, arguments: &Value) -> Result<V
         let revision = file_revision(&file) + 1;
         file["revision"] = json!(revision);
         file["updatedAt"] = json!(now_secs());
-        files::write_current(paths, id, &file)?;
+        files::write_current(paths, &current_id, &file)?;
     }
-    Ok(files::summary(paths, &file))
+    let mut summary = files::summary(paths, &file);
+    if current_id != id {
+        if let Some(object) = summary.as_object_mut() {
+            object.insert("previousId".into(), json!(id));
+        }
+    }
+    Ok(summary)
 }
 
 /// Build a copied table definition (new IDs, unique key/name) and the next

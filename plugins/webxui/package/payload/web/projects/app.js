@@ -249,7 +249,7 @@ function projectRow(file) {
         <button class="icon-btn" type="button" data-action="export" title="导出 .wxui" aria-label="导出 ${escapeHtml(
           file.name,
         )}">${ICONS.download}</button>
-        <button class="icon-btn" type="button" data-action="rename" title="重命名项目" aria-label="重命名 ${escapeHtml(
+        <button class="icon-btn" type="button" data-action="rename" title="修改项目信息" aria-label="修改项目信息 ${escapeHtml(
           file.name,
         )}">${ICONS.pencil}</button>
         ${
@@ -1906,22 +1906,51 @@ async function exportProject(file) {
 
 async function renameProject(file) {
   const values = await formDialog({
-    title: "重命名项目",
+    title: "修改项目信息",
     submit: "保存",
-    fields: [{ name: "name", label: "项目名称", value: file.name }],
+    fields: [
+      {
+        name: "id",
+        label: "项目 ID",
+        value: file.id,
+        placeholder: "小写字母/数字/_-，例如 my-app",
+        maxlength: 64,
+      },
+      { name: "name", label: "项目名称", value: file.name, placeholder: "例如 官网首页" },
+      {
+        name: "public",
+        label: "公共项目（其他项目可以查看并复制本项目的表；修改不跟随已复制出去的副本）",
+        type: "checkbox",
+        value: file.visibility === "public",
+      },
+    ],
   });
-  if (values === null || values.name === "" || values.name === file.name) return;
+  if (values === null) return;
+  const nextId = values.id === "" ? file.id : values.id;
+  const nextName = values.name === "" ? file.name : values.name;
+  const nextVisibility = values.public === true ? "public" : "private";
+  const visibility = file.visibility === "public" ? "public" : "private";
+  if (nextId === file.id && nextName === file.name && nextVisibility === visibility) return;
   setBusy(true);
   try {
-    const doc = await loadDoc(file.id);
-    await invoke("save_file", {
-      id: file.id,
-      name: values.name,
-      pages: doc.pages,
-      expectedRevision: file.revision,
-    });
+    const args = { id: file.id, name: nextName, visibility: nextVisibility };
+    if (nextId !== file.id) args.newId = nextId;
+    const saved = await invoke("save_project_meta", args);
     state.docs.delete(file.id);
-    await refresh();
+    state.docs.delete(saved.id);
+    if (state.selected !== null && state.selected.fileId === file.id) {
+      state.selected = { ...state.selected, fileId: saved.id };
+    }
+    if (state.expanded.has(file.id)) {
+      state.expanded.delete(file.id);
+      state.expanded.add(saved.id);
+    }
+    await loadFiles();
+    await loadDoc(saved.id);
+    renderTree();
+    await renderStage();
+    remember();
+    toast("已保存项目信息", "success");
   } catch (error) {
     fail(error);
   } finally {

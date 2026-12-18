@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.38",
+  "version": "0.3.39",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1024,12 +1024,18 @@
     },
     {
       "name": "save_project_meta",
-      "desc": "保存项目元数据：重命名项目或切换 visibility（private/public）；不改页面内容，会自增 revision",
+      "desc": "修改项目信息：支持改项目 id（newId，目录与资源引用同步迁移）、项目名称和 visibility（private/public）；不改页面内容，会自增 revision",
       "inputSchema": {
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "当前项目文件 id"
+          },
+          "newId": {
+            "type": "string",
+            "description": "新的项目文件 id；省略或与 id 相同表示不变",
+            "maxLength": 64
           },
           "name": {
             "type": "string",

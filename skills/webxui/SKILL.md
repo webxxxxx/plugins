@@ -28,6 +28,7 @@ webxui.page_add({ "id": "myapp", "name": "home", "title": "首页" })
 
 - 返回里带 `revision`；后续写入用这个修订号（或重新调用 `page_context` 获取）。
 - 页面已存在会报错；新建前可 `page_outline` 或 `page_context` 查看。
+- 修改项目信息用 `webxui.save_project_meta({ "id": "myapp", "newId"?: "new-id", "name"?: "新名称", "visibility"?: "private"|"public" })`；`newId` 会移动项目目录并同步迁移 `/f/<id>/assets/` 引用。
 
 ## 2. 读上下文与组件
 
