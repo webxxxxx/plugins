@@ -697,3 +697,115 @@ async fn l1_compact_context_compacts_on_demand() {
     }));
     session.close();
 }
+
+#[tokio::test]
+async fn l1_run_explicit_commands_inject_skill_body() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(TextProvider {
+        requests: Arc::clone(&requests),
+        reply_text: "ok".to_string(),
+        summary_text: "summary".to_string(),
+        normal_usage: Usage::new(1, 1),
+        summary_usage: Usage::new(2, 2),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_skill_root(skill_root()),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("/code-review since HEAD~1")
+        .await
+        .expect("plain command")
+        .collect()
+        .await;
+    let _: Vec<AgentEvent> = session
+        .run("/skill:tdd")
+        .await
+        .expect("skill command")
+        .collect()
+        .await;
+    let catalog = SkillCatalog::load_from_dir(skill_root()).expect("load skills");
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2);
+    let code_review = catalog
+        .skill("code-review")
+        .expect("code-review")
+        .body
+        .clone();
+    assert!(requests[0].messages.iter().any(|message| {
+        message.role == Role::User
+            && message.content.contains(&code_review)
+            && message.content.contains("since HEAD~1")
+    }));
+    let tdd = catalog.skill("tdd").expect("tdd").body.clone();
+    assert!(requests[1]
+        .messages
+        .iter()
+        .any(|message| { message.role == Role::User && message.content.contains(&tdd) }));
+    session.close();
+}
+
+macro_rules! l1_skill_cases {
+    ($($test:ident => $skill:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $test() {
+                let catalog = SkillCatalog::load_from_dir(skill_root()).expect("load skills");
+                let skill = catalog.skill($skill).expect("pinned skill");
+                assert!(!skill.description.trim().is_empty());
+                assert!(!skill.body.trim().is_empty());
+                assert!(skill.content.starts_with("---"));
+            }
+        )*
+    };
+}
+
+l1_skill_cases! {
+    l1_skill_ask_matt => "ask-matt",
+    l1_skill_code_review => "code-review",
+    l1_skill_codebase_design => "codebase-design",
+    l1_skill_diagnosing_bugs => "diagnosing-bugs",
+    l1_skill_domain_modeling => "domain-modeling",
+    l1_skill_grill_with_docs => "grill-with-docs",
+    l1_skill_implement => "implement",
+    l1_skill_implement_spec => "implement-spec",
+    l1_skill_improve_codebase_architecture => "improve-codebase-architecture",
+    l1_skill_pr => "pr",
+    l1_skill_prototype => "prototype",
+    l1_skill_research => "research",
+    l1_skill_retro => "retro",
+    l1_skill_setup_matt_pocock_skills => "setup-matt-pocock-skills",
+    l1_skill_tdd => "tdd",
+    l1_skill_to_spec => "to-spec",
+    l1_skill_to_tickets => "to-tickets",
+    l1_skill_triage => "triage",
+    l1_skill_wayfinder => "wayfinder",
+    l1_skill_wizard => "wizard",
+    l1_skill_claude_handoff => "claude-handoff",
+    l1_skill_ea => "ea",
+    l1_skill_loop_me => "loop-me",
+    l1_skill_perfect_docs => "perfect-docs",
+    l1_skill_setup_ts_deep_modules => "setup-ts-deep-modules",
+    l1_skill_software_factory => "software-factory",
+    l1_skill_writing_beats => "writing-beats",
+    l1_skill_writing_fragments => "writing-fragments",
+    l1_skill_writing_shape => "writing-shape",
+    l1_skill_git_guardrails_claude_code => "git-guardrails-claude-code",
+    l1_skill_migrate_to_shoehorn => "migrate-to-shoehorn",
+    l1_skill_scaffold_exercises => "scaffold-exercises",
+    l1_skill_grill_me => "grill-me",
+    l1_skill_grilling => "grilling",
+    l1_skill_handoff => "handoff",
+    l1_skill_teach => "teach",
+    l1_skill_to_questionnaire => "to-questionnaire",
+    l1_skill_wait_what => "wait-what",
+    l1_skill_writing_for_agents => "writing-for-agents",
+}
