@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "ocr",
   "name": "OCR",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "desc": "本地 OCR：识别图片或 PDF 里的文字，返回文本、Markdown 与行框；带网页版，可以拖入文件、粘贴截图或贴图片地址",
   "category": "tools",
   "author": {
