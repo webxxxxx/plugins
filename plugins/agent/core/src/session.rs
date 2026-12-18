@@ -31,6 +31,8 @@ use crate::tool::{ToolCall, ToolContext, ToolError, ToolRegistry};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 
+pub(crate) mod hook;
+
 /// 会话句柄。
 pub struct Session {
     inner: Arc<SessionInner>,
