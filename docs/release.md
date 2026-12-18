@@ -35,13 +35,13 @@ cargo run --release --manifest-path plugins/store/Cargo.toml -- download
 改版本、提交、打 tag、推送交给 [tools/tag.py](../tools/tag.py)：
 
 ```bash
-python tools/tag.py all patch             # 全量发布：plugin-tools 0.2.10 -> 0.2.11，每个插件各升一版，tag v0.2.11
+python tools/tag.py all patch             # 全量发布：plugin-tools 0.2.10 -> 0.2.11，仅有代码变化的插件升版，tag v0.2.11
 python tools/tag.py store-ui patch        # 单插件发布：0.1.0 -> 0.1.1，tag store-ui-v0.1.1
 python tools/tag.py sshd 1.0.1 --dry-run  # 指定版本，只打印会改哪些文件
 ```
 
-- `all` 改 `tools/cli/Cargo.toml` 和它的 `Cargo.lock`，并给 `plugins/` 下每个插件各升一版：bump 词相同，版本各按自己的版本线走（`meow 1.3.24 -> 1.3.25`、`ddns 0.1.12 -> 0.1.13`）。单个插件只改它自己：`plugins/<name>/package/manifest.json`，Rust 插件连 `Cargo.toml`、`Cargo.lock` 一起改。两处必须同步，否则 CI 的 `cargo --locked` 会在第一步就拒绝构建。
-- 全量发布连插件一起升，是因为商店和 catalog 靠包的版本号认"新构建"：只升 `plugin-tools` 时插件会拿旧版本号重发一遍，装了包的人看不出任何变化。也正因为每个插件版本线不同，`all` 只收 `major|minor|patch`，不收具体版本号；要给某个插件钉版本就单独发它。
+- `all` 改 `tools/cli/Cargo.toml` 和它的 `Cargo.lock`，并按各插件上次发布后是否有代码变化决定是否升版：有变化的插件按自己的版本线升一版（`meow 1.3.24 -> 1.3.25`、`ddns 0.1.12 -> 0.1.13`），没变化的保持原版本号；所有引用 `plugin-tools` 路径依赖的 `Cargo.lock` 仍会同步新的 `plugin-tools` 版本。单个插件只改它自己：`plugins/<name>/package/manifest.json`，Rust 插件连 `Cargo.toml`、`Cargo.lock` 一起改。两处必须同步，否则 CI 的 `cargo --locked` 会在第一步就拒绝构建。
+- 变化判定以该插件或 `plugin-tools` 最后一次发布 tag（`v*` 或 `<plugin>-v*`）到工作区为准；插件目录只改 `changelog.json` 不算代码变化，依赖的 `sdk/`、`templates/` 有改动也算。全仓库都没有代码变化时脚本会报错退出，不产生空发布。也正因为每个插件版本线不同，`all` 只收 `major|minor|patch`，不收具体版本号；要给某个插件钉版本就单独发它。
 - 版本号带 `-rc1` 时只有 tag 带后缀，manifest 里写 `1.0.1`（workflow 拿 `-` 之前的部分去比 manifest）。
 - 动手之前会检查：在 `main` 上、没有未提交改动、tag 没被用过；改完先跑一遍 `cargo metadata --locked`，和 CI 的同一步对齐。
 - `--no-push` 只在本地产提交和 tag，`--no-verify` 跳过 cargo 校验。

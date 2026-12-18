@@ -3,7 +3,7 @@
 
 用法::
 
-    python tools/tag.py all patch            # 全量发布：plugin-tools 和每个插件各升一版，tag v0.2.11
+    python tools/tag.py all patch            # 全量发布：plugin-tools 升一版，有代码变化的插件才升版，tag v0.2.11
     python tools/tag.py plugin-store 0.1.18  # 单插件发布：tag plugin-store-v0.1.18
     python tools/tag.py sshd minor --dry-run # 只看会改什么，不落盘
 
@@ -12,8 +12,9 @@
 - `all`  → `v<version>`，构建 `plugin-tools` + 全部插件，tag 版本取自 `tools/cli/Cargo.toml`；
 - 插件名 → `<plugin>-v<version>`，只构建该插件，版本取自 `plugins/<plugin>/package/manifest.json`。
 
-全量发布会把 `plugin-tools` 和 `plugins/` 下每个插件**各升一版**：商店靠包的版本号认
-"新构建"，只升 `plugin-tools` 时插件会拿旧版本号重发一遍，商店和 catalog 都看不出变化。
+全量发布会给 `plugin-tools` 升一版；每个插件只在自己上次发布之后代码有变化时才升一版，
+没变化的插件保持原版本号（但会同步它 `Cargo.lock` 里的 `plugin-tools` 路径依赖版本）。
+`plugin-tools` 的版本同时是 `v*` tag 的版本线，所以只要本次有发布内容它就会升一版。
 每个插件各有自己的版本线，所以 `all` 只收 `major|minor|patch`；要给某个插件钉一个具体
 版本，就单独发它。
 
@@ -259,6 +260,7 @@ class Component:
     files: list[Path]  # 会改、会提交的版本文件
     crates: list[Path]  # 需要 `cargo metadata --locked` 验一遍的 crate 目录
     untracked: list[str]  # 改了但不提交的（本地生成的 lock）
+    changed: bool = True  # 自身代码有变化、本次升了版本
 
 
 @dataclass
@@ -291,6 +293,7 @@ def component(
     version: str,
     edits: list[tuple[Path, str, str]],
     crates: list[Path],
+    changed: bool = True,
 ) -> Component:
     # manifest 里写的是不带 `-` 的部分，tag 里才有。
     base = version.split("-", 1)[0]
@@ -300,13 +303,15 @@ def component(
     # 有的插件不把 Cargo.lock 进版本库（CI 自己生成），本地存在就一起改，
     # 但不往提交里塞。
     edits = [entry for entry in edits if entry[0].is_file()]
-    files = [entry[0] for entry in edits if tracked(entry[0])]
-    untracked = [
-        entry[0].relative_to(ROOT).as_posix()
-        for entry in edits
-        if entry[0] not in files
-    ]
-    if not files:
+    files = list(dict.fromkeys(entry[0] for entry in edits if tracked(entry[0])))
+    untracked = list(
+        dict.fromkeys(
+            entry[0].relative_to(ROOT).as_posix()
+            for entry in edits
+            if entry[0] not in files
+        )
+    )
+    if changed and not files:
         raise Fail(f"{name} 没有可提交的版本文件，检查一下仓库状态")
     return Component(
         name=name,
@@ -316,24 +321,39 @@ def component(
         files=files,
         crates=crates,
         untracked=untracked,
+        changed=changed,
     )
 
 
-def plugin_component(directory: Path, spec: str) -> Component:
+def plugin_component(directory: Path, spec: str, changed: bool = True) -> Component:
     manifest = directory / "package" / "manifest.json"
     if not manifest.is_file():
         raise Fail(f"plugins/{directory.name}/package/manifest.json 不存在")
     current = json_version(manifest)
+    version = next_version(current, spec) if changed else current
+    edits: list[tuple[Path, str, str]] = []
+    if changed:
+        edits.extend(
+            [
+                (manifest, "json", directory.name),
+                (directory / "Cargo.toml", "cargo", ""),
+                (directory / "Cargo.lock", "lock", directory.name),
+            ]
+        )
+    # 即使插件本身没升版，plugin-tools 升版后它的 Cargo.lock 里的路径依赖版本也要跟上，
+    # 否则 CI 的 `cargo --locked` 会报锁文件过期。
+    lock = directory / "Cargo.lock"
+    if lock.is_file() and lock_has_package(lock, "plugin-tools"):
+        tool_edit = (lock, "lock", "plugin-tools")
+        if tool_edit not in edits:
+            edits.append(tool_edit)
     return component(
         name=directory.name,
         current=current,
-        version=next_version(current, spec),
-        edits=[
-            (manifest, "json", directory.name),
-            (directory / "Cargo.toml", "cargo", ""),
-            (directory / "Cargo.lock", "lock", directory.name),
-        ],
+        version=version,
+        edits=edits,
         crates=[directory] if (directory / "Cargo.toml").is_file() else [],
+        changed=changed,
     )
 
 
@@ -354,6 +374,52 @@ def plugin_dirs() -> list[Path]:
     )
 
 
+VERSION_IN_TAG = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?"
+
+
+def release_tag_matches(name: str, tag: str) -> bool:
+    if name == "plugin-tools":
+        return re.fullmatch(rf"v{VERSION_IN_TAG}", tag) is not None
+    return re.fullmatch(rf"(?:v|{re.escape(name)}-v){VERSION_IN_TAG}", tag) is not None
+
+
+def latest_release_tag(name: str) -> str | None:
+    for tag in git("tag", "--merged", "HEAD", "--sort=-creatordate").splitlines():
+        tag = tag.strip()
+        if tag and release_tag_matches(name, tag):
+            return tag
+    return None
+
+
+def component_paths(name: str) -> list[str]:
+    if name == "plugin-tools":
+        return ["tools/cli"]
+    directory = ROOT / "plugins" / name
+    paths = [f"plugins/{name}"]
+    texts: list[str] = []
+    for file in (directory / "Cargo.toml", directory / "build.sh"):
+        if file.is_file():
+            texts.append(read_text(file)[0])
+    joined = "\n".join(texts)
+    # 共享 SDK / 模板有改动时，依赖它们的插件产物也会变，不能只按插件目录判断。
+    if "sdk/" in joined:
+        paths.append("sdk")
+    if "templates/" in joined:
+        paths.append("templates")
+    return paths
+
+
+def component_changed(name: str) -> bool:
+    ref = latest_release_tag(name)
+    if ref is None:
+        return True
+    paths = component_paths(name)
+    names = set(git("diff", "--name-only", ref, "--", *paths).splitlines())
+    names.update(git("ls-files", "--others", "--exclude-standard", "--", *paths).splitlines())
+    excluded = {f"plugins/{name}/changelog.json"} if name != "plugin-tools" else set()
+    return any(entry.strip() and entry.strip() not in excluded for entry in names)
+
+
 def plan(target: str, spec: str) -> Target:
     if target == "all":
         crate = ROOT / "tools" / "cli"
@@ -365,7 +431,16 @@ def plan(target: str, spec: str) -> Target:
                 "统一指定一个版本号说不通；要给某个插件钉一个版本就单独发它"
                 "（python tools/tag.py <插件> <x.y.z>）"
             )
+        tools_changed = component_changed("plugin-tools")
+        plugins = [
+            plugin_component(directory, spec, component_changed(directory.name))
+            for directory in plugin_dirs()
+        ]
+        changed_plugins = [plugin for plugin in plugins if plugin.changed]
+        if not tools_changed and not changed_plugins:
+            raise Fail("没有代码变化，不需要发版")
         current = cargo_version(crate / "Cargo.toml")
+        # plugin-tools 的版本同时是 v* tag 的版本线：只要本次有发布内容就升一版。
         tools = component(
             name="plugin-tools",
             current=current,
@@ -376,19 +451,11 @@ def plan(target: str, spec: str) -> Target:
             ],
             crates=[crate],
         )
-        # 全量发布要每个插件都升一版：商店按包的版本号认"新构建"，只升 plugin-tools
-        # 时插件会拿旧版本号重发一遍，商店和 catalog 都看不出变化。
-        plugins = [plugin_component(directory, spec) for directory in plugin_dirs()]
-        # 插件若以 path 依赖引用 plugin-tools，它的 Cargo.lock 里也记着
-        # plugin-tools 的版本；只改插件自己的版本会让 `cargo --locked` 报锁文件过期。
-        for plugin in plugins:
-            lock = ROOT / "plugins" / plugin.name / "Cargo.lock"
-            if lock.is_file() and lock_has_package(lock, "plugin-tools"):
-                plugin.edits.append((lock, "lock", "plugin-tools"))
+        suffix = f" + {len(changed_plugins)} 个插件" if changed_plugins else ""
         return Target(
             name="all",
             tag=f"v{tools.version}",
-            message=f"plugin-tools v{tools.version} + {len(plugins)} 个插件",
+            message=f"plugin-tools v{tools.version}{suffix}",
             components=[tools, *plugins],
         )
 
@@ -576,7 +643,10 @@ def main(argv: list[str]) -> int:
 
     print(f"目标：{target.name}  tag {target.tag}")
     for item in target.components:
-        print(f"  {item.name}：{item.current} -> {item.version}")
+        if item.changed:
+            print(f"  {item.name}：{item.current} -> {item.version}")
+        else:
+            print(f"  {item.name}：无代码变化，保持 {item.version}")
         for path, kind, package in item.edits:
             before = read_edit(path, kind, package)
             version = edit_version(target, item, package)

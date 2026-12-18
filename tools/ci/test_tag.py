@@ -26,6 +26,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import tag  # noqa: E402
 
+REAL_COMPONENT_CHANGED = tag.component_changed
+
 
 def write(path: Path, body: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,9 +45,11 @@ class PlanTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
 
         # 模块级的 ROOT 和走 git 的 tracked() 都换掉：这里只要版本计划本身。
-        self._saved = (tag.ROOT, tag.tracked)
+        self._saved = (tag.ROOT, tag.tracked, tag.component_changed)
         tag.ROOT = self.root
         tag.tracked = lambda path: True
+        # 默认所有组件都有改动；只测选择性升版的用例再覆盖它。
+        tag.component_changed = lambda name: True
         self.addCleanup(self._restore)
 
         write(
@@ -61,7 +65,7 @@ class PlanTest(unittest.TestCase):
             write(self.root / f"plugins/{name}/package/manifest.json", manifest(version))
 
     def _restore(self) -> None:
-        tag.ROOT, tag.tracked = self._saved
+        tag.ROOT, tag.tracked, tag.component_changed = self._saved
 
     def versions(self, target: tag.Target) -> dict[str, str]:
         return {component.name: component.version for component in target.components}
@@ -79,6 +83,23 @@ class PlanTest(unittest.TestCase):
         staged = {path.relative_to(self.root).as_posix() for path in target.files}
         self.assertIn("plugins/ddns/package/manifest.json", staged)
         self.assertIn("plugins/meow/package/manifest.json", staged)
+
+    def test_all_skips_plugins_without_code_changes(self) -> None:
+        tag.component_changed = lambda name: name != "meow"
+        target = tag.plan("all", "patch")
+        self.assertEqual(
+            self.versions(target),
+            {"plugin-tools": "0.2.11", "ddns": "0.1.13", "meow": "1.3.24"},
+        )
+        staged = {path.relative_to(self.root).as_posix() for path in target.files}
+        self.assertIn("plugins/ddns/package/manifest.json", staged)
+        self.assertNotIn("plugins/meow/package/manifest.json", staged)
+        self.assertEqual(target.message, "plugin-tools v0.2.11 + 1 个插件")
+
+    def test_all_fails_when_nothing_changed(self) -> None:
+        tag.component_changed = lambda name: False
+        with self.assertRaises(tag.Fail):
+            tag.plan("all", "patch")
 
     def test_all_wants_a_bump_word(self) -> None:
         # 每个插件版本线不同，统一钉一个版本号说不通。
@@ -121,6 +142,68 @@ class PlanTest(unittest.TestCase):
             tag.write_edit(path, kind, package, version)
         self.assertEqual(tag.lock_version(lock, "plugin-tools"), "0.2.11")
         self.assertEqual(tag.lock_version(lock, "template"), "0.1.2")
+
+    def test_unchanged_plugin_only_syncs_plugin_tools_lock(self) -> None:
+        write(self.root / "plugins/template/.plugin.json", "{}\n")
+        write(self.root / "plugins/template/package/manifest.json", manifest("0.1.1"))
+        write(
+            self.root / "plugins/template/Cargo.toml",
+            '[package]\nname = "template"\nversion = "0.1.1"\n',
+        )
+        lock = self.root / "plugins/template/Cargo.lock"
+        write(
+            lock,
+            '[[package]]\nname = "plugin-tools"\nversion = "0.2.10"\n'
+            '\n[[package]]\nname = "template"\nversion = "0.1.1"\n',
+        )
+        tag.component_changed = lambda name: name != "template"
+
+        target = tag.plan("all", "patch")
+        template = next(item for item in target.components if item.name == "template")
+        self.assertFalse(template.changed)
+        self.assertEqual(template.version, "0.1.1")
+        for path, kind, package in template.edits:
+            version = tag.edit_version(target, template, package)
+            tag.write_edit(path, kind, package, version)
+        self.assertEqual(tag.lock_version(lock, "plugin-tools"), "0.2.11")
+        self.assertEqual(tag.lock_version(lock, "template"), "0.1.1")
+        self.assertIn(lock, template.files)
+
+    def test_component_changed_uses_latest_tag_and_ignores_changelog(self) -> None:
+        saved = (tag.git, tag.ROOT)
+        self.addCleanup(lambda: (setattr(tag, "git", saved[0]), setattr(tag, "ROOT", saved[1])))
+        tag.ROOT = self.root
+        write(
+            self.root / "tools/cli/Cargo.toml",
+            '[package]\nname = "plugin-tools"\nversion = "0.2.10"\n',
+        )
+
+        def fake_git(*args, check=True):
+            if args[0] == "tag":
+                return "webxui-v0.3.37\nv0.2.10\n"
+            if args[0] == "diff":
+                return "plugins/webxui/changelog.json\n"
+            if args[0] == "ls-files":
+                return ""
+            return ""
+
+        tag.git = fake_git
+        tag.component_changed = REAL_COMPONENT_CHANGED
+        self.assertFalse(tag.component_changed("webxui"))
+        self.assertEqual(tag.latest_release_tag("webxui"), "webxui-v0.3.37")
+        self.assertEqual(tag.latest_release_tag("plugin-tools"), "v0.2.10")
+
+        def changed_git(*args, check=True):
+            if args[0] == "tag":
+                return "webxui-v0.3.37\nv0.2.10\n"
+            if args[0] == "diff":
+                return "plugins/webxui/src/main.rs\n"
+            if args[0] == "ls-files":
+                return ""
+            return ""
+
+        tag.git = changed_git
+        self.assertTrue(tag.component_changed("webxui"))
 
 
 if __name__ == "__main__":
