@@ -14,6 +14,7 @@ mod ids;
 mod message;
 mod provider;
 mod redact;
+mod registry;
 mod session;
 mod store;
 mod tool;
