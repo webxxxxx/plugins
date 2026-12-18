@@ -18,6 +18,7 @@ mod redact;
 mod registry;
 mod session;
 mod store;
+mod subagent;
 mod tool;
 mod tools;
 
@@ -38,6 +39,7 @@ pub use store::{
     BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionRecord, SessionStore,
     SessionStoreError, StoredContent, StoredMessage,
 };
+pub use subagent::{SubagentHandle, SubagentResult, SubagentSpec};
 pub use tool::{
     Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSpec,
 };

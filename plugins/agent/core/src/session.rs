@@ -26,6 +26,7 @@ use crate::registry::CoreRegistry;
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
+use crate::subagent::{SubagentHandle, SubagentSpec};
 use crate::tool::{ToolCall, ToolContext, ToolError, ToolRegistry};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -156,7 +157,15 @@ impl Session {
 
     /// 运行一个用户回合，返回规范化事件流。
     pub async fn run(&self, prompt: impl Into<String>) -> Result<Run, CoreError> {
-        let (turn_id, cancel, tx, rx) = {
+        self.run_with_cancel(prompt, CancelToken::new()).await
+    }
+
+    pub(crate) async fn run_with_cancel(
+        &self,
+        prompt: impl Into<String>,
+        cancel: CancelToken,
+    ) -> Result<Run, CoreError> {
+        let (turn_id, tx, rx) = {
             let mut state = self
                 .inner
                 .run_state
@@ -166,10 +175,9 @@ impl Session {
                 return Err(CoreError::SessionClosed);
             }
             let turn_id = TurnId::new(self.inner.next_turn.fetch_add(1, Ordering::Relaxed));
-            let cancel = CancelToken::new();
             state.active_runs.insert(turn_id, cancel.clone());
             let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
-            (turn_id, cancel, tx, rx)
+            (turn_id, tx, rx)
         };
         let inner = Arc::clone(&self.inner);
         let user_message = Message::user(prompt.into());
@@ -194,6 +202,14 @@ impl Session {
             session_id: self.inner.id,
             turn_id,
         })
+    }
+
+    /// 启动子代理；读子代理默认共享父会话 workspace，写子代理必须提供独立 workspace。
+    pub async fn spawn_subagent(&self, spec: SubagentSpec) -> Result<SubagentHandle, CoreError> {
+        if self.is_closed() {
+            return Err(CoreError::SessionClosed);
+        }
+        crate::subagent::spawn(Arc::clone(&self.inner.deps), &self.inner.workspace, spec).await
     }
 
     /// 关闭会话：取消所有进行中的回合并释放 writer lease。

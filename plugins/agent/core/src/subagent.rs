@@ -1,0 +1,160 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use futures::StreamExt;
+use tokio::task::JoinHandle;
+
+use crate::cancel::CancelToken;
+use crate::core::{canonical_workspace, open_session_with_kind, SessionAccess, SessionOptions};
+use crate::error::CoreError;
+use crate::event::{AgentEvent, ModelEvent};
+use crate::ids::SessionId;
+use crate::message::Usage;
+use crate::registry::{paths_overlap, SessionKind};
+use crate::session::SessionDeps;
+
+/// 子代理启动参数。
+#[derive(Debug, Clone)]
+pub struct SubagentSpec {
+    pub prompt: String,
+    pub access: SessionAccess,
+    /// 读子代理为 `None` 时共享父会话 workspace；写子代理必须提供独立 workspace/worktree。
+    pub workspace: Option<PathBuf>,
+}
+
+impl SubagentSpec {
+    /// 启动共享父会话 workspace 的读子代理。
+    pub fn read(prompt: impl Into<String>) -> Self {
+        Self {
+            prompt: prompt.into(),
+            access: SessionAccess::ReadOnly,
+            workspace: None,
+        }
+    }
+
+    /// 启动绑定独立 workspace/worktree 的写子代理。
+    pub fn write(prompt: impl Into<String>, workspace: impl Into<PathBuf>) -> Self {
+        Self {
+            prompt: prompt.into(),
+            access: SessionAccess::ReadWrite,
+            workspace: Some(workspace.into()),
+        }
+    }
+}
+
+/// 子代理完成后回传给父会话调用方的结果。
+#[derive(Debug, Clone)]
+pub struct SubagentResult {
+    pub session_id: SessionId,
+    pub workspace: PathBuf,
+    pub access: SessionAccess,
+    pub output: String,
+    pub events: Vec<AgentEvent>,
+    pub usage: Usage,
+}
+
+/// 子代理句柄；可后台运行，通过 [`SubagentHandle::wait`] 等待结果。
+pub struct SubagentHandle {
+    session_id: SessionId,
+    cancel: CancelToken,
+    join: Option<JoinHandle<Result<SubagentResult, CoreError>>>,
+}
+
+impl SubagentHandle {
+    /// 子代理会话标识。
+    pub fn session_id(&self) -> SessionId {
+        self.session_id
+    }
+
+    /// 取消子代理当前回合。
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    /// 等待子代理完成并取回结果与事件。
+    pub async fn wait(mut self) -> Result<SubagentResult, CoreError> {
+        let join = self
+            .join
+            .take()
+            .ok_or_else(|| CoreError::SubagentFailed("子代理已经结束".to_string()))?;
+        match join.await {
+            Ok(result) => result,
+            Err(error) => Err(CoreError::SubagentFailed(error.to_string())),
+        }
+    }
+}
+
+impl Drop for SubagentHandle {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        if let Some(join) = self.join.take() {
+            join.abort();
+        }
+    }
+}
+
+pub(crate) async fn spawn(
+    deps: Arc<SessionDeps>,
+    parent_workspace: &Path,
+    spec: SubagentSpec,
+) -> Result<SubagentHandle, CoreError> {
+    let workspace = match (spec.access, spec.workspace) {
+        (SessionAccess::ReadOnly, Some(workspace)) => workspace,
+        (SessionAccess::ReadOnly, None) => parent_workspace.to_path_buf(),
+        (SessionAccess::ReadWrite, Some(workspace)) => {
+            let parent = canonical_workspace(parent_workspace)?;
+            let child = canonical_workspace(&workspace)?;
+            if paths_overlap(&parent, &child) {
+                return Err(CoreError::WorkspaceBusy);
+            }
+            workspace
+        }
+        (SessionAccess::ReadWrite, None) => {
+            return Err(CoreError::SubagentWorkspaceRequired);
+        }
+    };
+    let child = open_session_with_kind(
+        deps,
+        SessionOptions::new(workspace, spec.access),
+        SessionKind::Subagent,
+    )
+    .await?;
+    let session_id = child.id();
+    let child_workspace = child.workspace().to_path_buf();
+    let child_access = child.access();
+    let cancel = CancelToken::new();
+    let task_cancel = cancel.clone();
+    let prompt = spec.prompt;
+    let join = tokio::spawn(async move {
+        let mut run = child.run_with_cancel(prompt, task_cancel).await?;
+        let mut events = Vec::new();
+        while let Some(event) = run.next().await {
+            events.push(event);
+        }
+        let output = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                AgentEvent::Model(ModelEvent::Done { message, .. }) => {
+                    Some(message.content.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        let result = SubagentResult {
+            session_id,
+            workspace: child_workspace,
+            access: child_access,
+            output,
+            events,
+            usage: child.usage(),
+        };
+        child.close();
+        Ok(result)
+    });
+    Ok(SubagentHandle {
+        session_id,
+        cancel,
+        join: Some(join),
+    })
+}
