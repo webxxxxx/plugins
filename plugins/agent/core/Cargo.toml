@@ -1,0 +1,20 @@
+[package]
+name = "agent-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "自研编程 agent 核心库"
+
+[lib]
+name = "agent_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agent-core-driver"
+path = "src/bin/agent-core-driver.rs"
+
+[dependencies]
+async-trait = "0.1"
+futures = "0.3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }

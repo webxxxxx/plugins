@@ -1,0 +1,191 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agent_core::{
+    AgentEvent, Core, CoreConfig, CoreError, FinishReason, Message, ModelError, ModelEvent,
+    ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions, Usage,
+};
+use async_trait::async_trait;
+use futures::{stream, StreamExt};
+
+struct ScriptedProvider {
+    requests: Arc<Mutex<Vec<Vec<Message>>>>,
+}
+
+#[async_trait]
+impl ModelProvider for ScriptedProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .push(request.messages.clone());
+        let reply = "echo: hi";
+        let usage = Usage::new(2, 9);
+        let events = vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta(reply.to_string()),
+            ModelEvent::Usage(usage),
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant(reply),
+                usage: Some(usage),
+            },
+        ];
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+#[tokio::test]
+async fn text_turn_streams_normalized_events_and_keeps_history() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider {
+        requests: Arc::clone(&requests),
+    });
+    let core = Core::new(CoreConfig::new(provider));
+    let workspace = std::env::current_dir().expect("current directory");
+    let session = core
+        .open_session(SessionOptions::new(
+            workspace.clone(),
+            SessionAccess::ReadOnly,
+        ))
+        .expect("open session");
+
+    assert_eq!(session.id().get(), 1);
+    assert_eq!(session.workspace(), workspace.as_path());
+    assert_eq!(session.access(), SessionAccess::ReadOnly);
+
+    let usage = Usage::new(2, 9);
+    let run = session.run("hi").await.expect("run first turn");
+    assert_eq!(run.session_id().get(), 1);
+    assert_eq!(run.turn_id().get(), 1);
+    let events: Vec<AgentEvent> = run.collect().await;
+
+    assert_eq!(events.len(), 6);
+    let AgentEvent::TurnStarted { turn_id } = events[0] else {
+        panic!("first event should be TurnStarted");
+    };
+    assert_eq!(turn_id.get(), 1);
+    assert_eq!(events[1], AgentEvent::Model(ModelEvent::Started));
+    assert_eq!(
+        events[2],
+        AgentEvent::Model(ModelEvent::TextDelta("echo: hi".to_string()))
+    );
+    assert_eq!(events[3], AgentEvent::Model(ModelEvent::Usage(usage)));
+    assert_eq!(
+        events[4],
+        AgentEvent::Model(ModelEvent::Done {
+            finish_reason: FinishReason::Stop,
+            message: Message::assistant("echo: hi"),
+            usage: Some(usage),
+        })
+    );
+    assert_eq!(
+        events[5],
+        AgentEvent::TurnFinished {
+            turn_id,
+            usage: Some(usage),
+        }
+    );
+
+    let second = session.run("second").await.expect("run second turn");
+    let _: Vec<AgentEvent> = second.collect().await;
+
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], vec![Message::user("hi")]);
+    assert_eq!(
+        requests[1],
+        vec![
+            Message::user("hi"),
+            Message::assistant("echo: hi"),
+            Message::user("second"),
+        ]
+    );
+
+    session.close();
+}
+
+struct HangingProvider;
+
+#[async_trait]
+impl ModelProvider for HangingProvider {
+    async fn stream(&self, _request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let prefix = vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta("partial".to_string()),
+        ];
+        Ok(Box::pin(stream::iter(prefix).chain(stream::pending())))
+    }
+}
+
+#[tokio::test]
+async fn cancel_emits_cancelled_and_ends_the_turn() {
+    let core = Core::new(CoreConfig::new(Arc::new(HangingProvider)));
+    let workspace = std::env::current_dir().expect("current directory");
+    let session = core
+        .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .expect("open session");
+    let mut run = session.run("stop me").await.expect("run turn");
+
+    let mut saw_delta = false;
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(1), run.next())
+        .await
+        .expect("timed out waiting for text delta")
+    {
+        if matches!(event, AgentEvent::Model(ModelEvent::TextDelta(_))) {
+            saw_delta = true;
+            break;
+        }
+    }
+    assert!(
+        saw_delta,
+        "provider should emit a text delta before hanging"
+    );
+
+    run.cancel();
+    let rest = tokio::time::timeout(Duration::from_secs(1), run.collect::<Vec<_>>())
+        .await
+        .expect("timed out waiting for cancellation");
+    assert!(rest
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Cancelled { .. })));
+    assert!(!rest
+        .iter()
+        .any(|event| matches!(event, AgentEvent::TurnFinished { .. })));
+
+    session.close();
+}
+
+struct FailingProvider;
+
+#[async_trait]
+impl ModelProvider for FailingProvider {
+    async fn stream(&self, _request: ModelRequest) -> Result<ModelStream, ModelError> {
+        Err(ModelError::Provider("boom".to_string()))
+    }
+}
+
+#[tokio::test]
+async fn provider_setup_error_becomes_an_error_event() {
+    let core = Core::new(CoreConfig::new(Arc::new(FailingProvider)));
+    let workspace = std::env::current_dir().expect("current directory");
+    let session = core
+        .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .expect("open session");
+    let run = session.run("hi").await.expect("run turn");
+    let events: Vec<AgentEvent> = run.collect().await;
+
+    assert_eq!(events.len(), 2);
+    let AgentEvent::TurnStarted { turn_id } = events[0] else {
+        panic!("first event should be TurnStarted");
+    };
+    assert_eq!(
+        events[1],
+        AgentEvent::Error {
+            turn_id,
+            error: CoreError::Model(ModelError::Provider("boom".to_string())),
+        }
+    );
+
+    session.close();
+}
