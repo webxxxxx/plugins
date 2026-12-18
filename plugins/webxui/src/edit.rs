@@ -14,6 +14,7 @@ use crate::components::Paths;
 use crate::engine::Engine;
 use crate::files;
 use crate::pages;
+use crate::tables;
 
 const DRAFT_TTL_SECS: u64 = 30 * 60;
 const MAX_DRAFTS: usize = 32;
@@ -577,6 +578,39 @@ impl EditService {
         Err(last_error)
     }
 
+    /// 向项目追加一张数据表；复用 tables 的规范化与迁移规划，不绕过破坏性检查。
+    pub fn table_add(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+        let project = require_str(arguments, "id", "table_add")?;
+        let table = arguments
+            .get("table")
+            .filter(|value| value.is_object())
+            .ok_or_else(|| "table_add 需要 table 对象".to_string())?
+            .clone();
+        let document = files::get(paths, project)?;
+        let mut all = document
+            .get("tables")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        all.push(table);
+        let normalized = tables::normalize_tables(&Value::Array(all))?;
+        let added = normalized.last().cloned().unwrap_or(Value::Null);
+        let base = revision_of(&document);
+        let saved = tables::save_tables(
+            paths,
+            project,
+            &Value::Array(normalized),
+            Some(base),
+            false,
+        )?;
+        Ok(json!({
+            "id": project,
+            "table": added,
+            "revision": saved.get("revision").cloned().unwrap_or(Value::Null),
+            "summary": saved,
+        }))
+    }
+
     /// 新建项目：没有默认页面，页面由 `page_add` 显式创建。
     pub fn project_create(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
         let id = require_str(arguments, "id", "project_create")?;
@@ -719,6 +753,34 @@ mod tests {
             .expect_err("stale draft must conflict");
         assert!(error.contains("REVISION_CONFLICT"), "{error}");
         edit.discard(&json!({ "editId": edit_id })).expect("discard");
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn table_add_appends_and_normalizes_table() {
+        let paths = temp_paths();
+        let edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        let added = edit
+            .table_add(
+                &paths,
+                &json!({
+                    "id": "demo",
+                    "table": {
+                        "key": "flow",
+                        "name": "流程",
+                        "fields": [
+                            { "key": "name", "name": "名称", "type": "text" }
+                        ]
+                    }
+                }),
+            )
+            .expect("table add");
+        assert_eq!(added["table"]["key"], "flow");
+        assert!(added["table"]["tableId"].as_str().is_some());
+        let after = files::get(&paths, "demo").expect("file");
+        assert_eq!(after["tables"].as_array().map(Vec::len), Some(1));
         let _ = std::fs::remove_dir_all(&paths.data);
     }
 

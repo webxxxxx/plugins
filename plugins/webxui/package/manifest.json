@@ -1449,6 +1449,26 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "table_add",
+      "desc": "向项目追加一张数据表定义；复用现有表规范化与迁移规划，不绕过破坏性检查",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "table": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "table"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }
