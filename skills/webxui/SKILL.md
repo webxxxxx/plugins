@@ -11,7 +11,7 @@ description: 用 webxui 插件能力创建或修改 WebXUI 项目、页面/画�
 
 ## 0. 硬约束
 
-1. **先建项目再建页。** `project_create` 不创建默认页面；`page_add` 是创建画布（页面）的入口。
+1. **先建项目再建页。** `project_create` 不创建默认页面；`page_add` 是创建画布（页面）的入口。所有 `id` 都是项目**文件 id**（`list_files` 返回的 `files[].id` 或 `project_create` 传入的 id），不是 `app.id`/显示名；两者可能不同。
 2. **改页面只走语义 ops。** 统一用 `page_apply` 或 `draft_*`（`draft_apply`/`draft_commit`）；`save_file` 是整份文件/旧页面流程，AI 不要用它覆盖项目。
 3. **写入前先读。** 先 `page_context` 拿到当前 `revision`、`snapshot`、`responsive`；所有页面 ID、组件类型、prop、action 都必须来自上下文或组件清单，不编造。
 4. **`baseRevision` 是 CAS。** 提交遇到修订变化/`CONFLICT` 时停止写入，重新 `page_context` 再决定；不要把旧 `baseRevision` 重试到底。
