@@ -13,6 +13,7 @@ mod ids;
 mod message;
 mod provider;
 mod session;
+mod tool;
 
 pub use cancel::CancelToken;
 pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
@@ -20,5 +21,8 @@ pub use error::{CoreError, ModelError};
 pub use event::{AgentEvent, ModelEvent};
 pub use ids::{SessionId, TurnId};
 pub use message::{FinishReason, Message, Role, Usage};
-pub use provider::{ModelProvider, ModelRequest, ModelStream};
+pub use provider::{
+    ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig,
+};
 pub use session::{Run, Session};
+pub use tool::{ToolCall, ToolSpec};

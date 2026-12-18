@@ -118,12 +118,15 @@ impl SessionInner {
         let mut stream = match stream {
             Ok(stream) => stream,
             Err(error) => {
-                let _ = tx
-                    .send(AgentEvent::Error {
+                let event = if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
+                    AgentEvent::Cancelled { turn_id }
+                } else {
+                    AgentEvent::Error {
                         turn_id,
                         error: CoreError::Model(error),
-                    })
-                    .await;
+                    }
+                };
+                let _ = tx.send(event).await;
                 return;
             }
         };
