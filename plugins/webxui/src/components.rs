@@ -385,6 +385,65 @@ pub fn install(paths: &Paths, package: &Package) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// 安装一份已校验的组件草稿（AI refine 的 `<components>` 侧栏），不经过 zip。
+/// 调用方先做过 `parseComponentDrafts`（名称/归属校验）与 Svelte 编译校验。
+pub fn install_draft(paths: &Paths, draft: &Value, builtin: &[String]) -> Result<PathBuf, String> {
+    let name = draft
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "组件草稿缺 name".to_string())?
+        .to_string();
+    let title = draft
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or(&name)
+        .to_string();
+    let description = draft
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let source = draft
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("组件 {name} 缺 source"))?
+        .to_string();
+    let mut catalog = draft
+        .get("catalog")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !catalog.get("props").is_some_and(Value::is_object) {
+        catalog["props"] = json!({});
+    }
+    catalog["category"] = json!("ai");
+    catalog["origin"] = json!("ai");
+    let manifest = json!({
+        "format": PACKAGE_FORMAT,
+        "name": name,
+        "title": title,
+        "description": description,
+        "catalog": catalog,
+        "entry": "component.svelte",
+    });
+    validate_manifest(&manifest, builtin)?;
+    validate_source(&source)?;
+    let mut files = BTreeMap::new();
+    files.insert(
+        "component.json".to_string(),
+        serde_json::to_vec_pretty(&manifest)
+            .map_err(|error| format!("component.json 序列化失败：{error}"))?,
+    );
+    files.insert("component.svelte".to_string(), source.as_bytes().to_vec());
+    let package = Package {
+        name,
+        title,
+        description,
+        catalog: ensure_style_prop(catalog),
+        source,
+        files,
+    };
+    install(paths, &package)
+}
+
 pub fn remove(paths: &Paths, name: &str) -> Result<(), String> {
     validate_component_name(name)?;
     let target = paths.components_dir().join(name);

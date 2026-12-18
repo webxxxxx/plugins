@@ -1257,6 +1257,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "随本笔修改接受的 AI 组件草稿（<components> 侧栏）；校验用扩展 catalog，草稿 commit 时才安装"
           }
         },
         "required": [
@@ -1309,6 +1316,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "随本笔修改接受的 AI 组件草稿（<components> 侧栏）；校验用扩展 catalog，草稿 commit 时才安装"
           }
         },
         "required": [

@@ -49,7 +49,7 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `assets/svelte-compiler.js` | `96d07e09dfa9b1b131f9053997fa36cbc41890b6814b8de08c0242cf98a5a484` |
-| `assets/edit-core.js` | `b0b037e4b24d0bcfcfa02ea4092ca44a38ea18009535fcd53f8d0bed6cbf3400` |
+| `assets/edit-core.js` | `6675abdfc522ab2c732ce9dafaa0d74a48625ace09e07bc4ba91fbc9a074dc3e` |
 | `assets/aot-bundle.js` | `6d9160ddf02334af4c4f6f9179d19b2f02a5444b8745e3a7905bb14fb2b18c1c` |
 | `assets/svelte-server.js` | `d64136c9b59a51a2c0f4b8b99e3fd5a68f9df9f68aa4d1f3e34e89769caa81ea` |
 | `assets/server-helpers.js` | `104c834098c435b81b5611f9df3912f6023581def7389179c19869875d05660b` |

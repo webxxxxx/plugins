@@ -62,7 +62,11 @@ const SERVER_SHIM_MODULE: &str = "svelte-server-shim";
 const EDIT_CORE_BRIDGE: &str = r#"
 globalThis.__wx_edit_call = function (method, payload) {
   var req = JSON.parse(payload);
-  var catalog = WXEditCore.activeCatalog();
+  var baseCatalog = WXEditCore.activeCatalog();
+  var catalog =
+    req.components && req.components.length
+      ? WXEditCore.catalogWithDrafts(baseCatalog, req.components)
+      : baseCatalog;
   var scope = req.scopeIds || ["root"];
   switch (method) {
     case "applyEditPatch":
@@ -121,6 +125,8 @@ globalThis.__wx_edit_call = function (method, payload) {
       return JSON.stringify(
         WXEditCore.refineRepair(req.format || "express", req.reason || "")
       );
+    case "parseComponentDrafts":
+      return JSON.stringify(WXEditCore.parseComponentDrafts(req.components || [], baseCatalog));
     default:
       throw new Error("unknown edit-core method: " + method);
   }

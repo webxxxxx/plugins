@@ -25,6 +25,8 @@ struct Draft {
     project: String,
     base_revision: u64,
     document: Value,
+    /// 待提交的 AI 组件草稿；apply 时用于扩展校验 catalog，commit 才安装。
+    components: Vec<Value>,
     history: Vec<Value>,
     seq: u64,
     updated: u64,
@@ -110,6 +112,36 @@ fn find_page<'a>(document: &'a Value, name: &str) -> Option<&'a Value> {
         })
 }
 
+fn merge_draft_components(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
+    let mut merged = existing.to_vec();
+    for item in incoming {
+        let name = item.get("name").and_then(Value::as_str);
+        if let Some(pos) = name.and_then(|name| {
+            merged
+                .iter()
+                .position(|current| current.get("name").and_then(Value::as_str) == Some(name))
+        }) {
+            merged[pos] = item.clone();
+        } else {
+            merged.push(item.clone());
+        }
+    }
+    merged
+}
+
+fn draft_catalog(draft: &Value) -> Value {
+    let mut catalog = draft
+        .get("catalog")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !catalog.get("props").is_some_and(Value::is_object) {
+        catalog["props"] = json!({});
+    }
+    catalog["category"] = json!("ai");
+    catalog["origin"] = json!("ai");
+    catalog
+}
+
 fn outline_page(page: &Value) -> Value {
     let snapshot = page.get("snapshot").cloned().unwrap_or(Value::Null);
     let components = snapshot
@@ -185,6 +217,7 @@ impl EditService {
             project: project.clone(),
             base_revision: actual,
             document,
+            components: Vec::new(),
             history: Vec::new(),
             seq: 0,
             updated: now_secs(),
@@ -214,10 +247,16 @@ impl EditService {
             .cloned()
             .unwrap_or_else(|| vec![json!("root")]);
         let page_arg = arguments.get("page").cloned();
+        let incoming_components = arguments
+            .get("components")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let draft = self
             .drafts
             .get(&edit_id)
             .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?;
+        let existing_components = draft.components.clone();
         let name = page_name(&draft.document, &json!({ "page": page_arg }))?;
         let page = find_page(&draft.document, &name)
             .ok_or_else(|| format!("页面不存在：{name}"))?;
@@ -225,9 +264,24 @@ impl EditService {
             .get("snapshot")
             .cloned()
             .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
+        let merged_components = merge_draft_components(&existing_components, &incoming_components);
+        let canonical_components = if incoming_components.is_empty() {
+            existing_components
+        } else {
+            let parsed = engine.edit_call(
+                "parseComponentDrafts",
+                &json!({ "components": merged_components }),
+            )?;
+            parsed.as_array().cloned().unwrap_or_default()
+        };
         let result = engine.edit_call(
             "applyEditPatch",
-            &json!({ "snapshot": snapshot, "ops": ops, "scopeIds": scope_ids }),
+            &json!({
+                "snapshot": snapshot,
+                "ops": ops,
+                "scopeIds": scope_ids,
+                "components": canonical_components,
+            }),
         )?;
         let next_snapshot = result
             .get("snapshot")
@@ -243,6 +297,7 @@ impl EditService {
         let page = find_page_mut(&mut draft.document, &name)
             .ok_or_else(|| format!("页面不存在：{name}"))?;
         page["snapshot"] = next_snapshot;
+        draft.components = canonical_components;
         draft.history.push(previous);
         if draft.history.len() > MAX_DRAFT_HISTORY {
             draft.history.remove(0);
@@ -282,7 +337,13 @@ impl EditService {
     }
 
     /// 把草稿一次写回文件；当前文件 revision 必须仍等于草稿的 baseRevision。
-    pub fn commit(&mut self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    /// 草稿携带的自定义组件在这里先编译校验、再安装并 reload。
+    pub fn commit(
+        &mut self,
+        paths: &Paths,
+        engine: &Engine,
+        arguments: &Value,
+    ) -> Result<Value, String> {
         let id = require_str(arguments, "editId", "draft_commit")?.to_string();
         let draft = self
             .drafts
@@ -298,6 +359,26 @@ impl EditService {
         }
         let pages = pages_of(&draft.document);
         let tokens = draft.document.get("tokens").cloned();
+        let components_to_install = draft.components.clone();
+        let installed_names: Vec<String> = components_to_install
+            .iter()
+            .filter_map(|component| component.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        if !components_to_install.is_empty() {
+            let builtin = engine.list()?.builtin;
+            for component in &components_to_install {
+                let source = component
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "组件草稿缺 source".to_string())?;
+                engine.validate(source, &draft_catalog(component))?;
+            }
+            for component in &components_to_install {
+                crate::components::install_draft(paths, component, &builtin)?;
+            }
+            engine.reload()?;
+        }
         let checkpoint = arguments.get("checkpoint").and_then(Value::as_bool) == Some(true);
         let label = arguments.get("label").and_then(Value::as_str).unwrap_or("");
         let pages_count = pages.len();
@@ -317,6 +398,7 @@ impl EditService {
             "project": project,
             "revision": saved.get("revision").cloned().unwrap_or(Value::Null),
             "pages": pages_count,
+            "installedComponents": installed_names,
             "summary": saved,
         }))
     }
@@ -348,7 +430,7 @@ impl EditService {
                 return Err(error);
             }
         };
-        let committed = match self.commit(paths, &json!({ "editId": edit_id })) {
+        let committed = match self.commit(paths, engine, &json!({ "editId": edit_id })) {
             Ok(value) => value,
             Err(error) => {
                 let _ = self.discard(&json!({ "editId": edit_id }));
@@ -359,6 +441,10 @@ impl EditService {
             "revision": committed.get("revision").cloned().unwrap_or(Value::Null),
             "page": applied.get("page").cloned().unwrap_or(Value::Null),
             "diff": applied.get("diff").cloned().unwrap_or(Value::Null),
+            "installedComponents": committed
+                .get("installedComponents")
+                .cloned()
+                .unwrap_or(json!([])),
             "summary": committed.get("summary").cloned().unwrap_or(Value::Null),
         }))
     }
@@ -432,7 +518,7 @@ impl EditService {
         arguments: &Value,
     ) -> Result<Value, String> {
         let project = require_str(arguments, "id", "page_propose")?.to_string();
-        let (document, draft_revision, edit_id) =
+        let (document, draft_revision, edit_id, draft_components) =
             if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
                 let draft = self
                     .drafts
@@ -443,9 +529,10 @@ impl EditService {
                     draft.document.clone(),
                     Some(draft.base_revision),
                     Some(edit_id.to_string()),
+                    draft.components.clone(),
                 )
             } else {
-                (files::get(paths, &project)?, None, None)
+                (files::get(paths, &project)?, None, None, Vec::new())
             };
         let name = page_name(&document, arguments)?;
         let page = find_page(&document, &name)
@@ -484,15 +571,24 @@ impl EditService {
                 input[key] = value.clone();
             }
         }
+        let components_payload = json!(draft_components);
         let system = Self::edit_text(
             engine,
             "refineSystemPrompt",
-            json!({ "format": format, "capabilities": capabilities }),
+            json!({
+                "format": format,
+                "capabilities": capabilities,
+                "components": components_payload,
+            }),
         )?;
         let user = Self::edit_text(
             engine,
             "refineUserText",
-            json!({ "format": format, "input": input }),
+            json!({
+                "format": format,
+                "input": input,
+                "components": components_payload,
+            }),
         )?;
         let temperature = arguments
             .get("temperature")
@@ -546,6 +642,7 @@ impl EditService {
                     "format": format,
                     "input": input,
                     "text": content,
+                    "components": components_payload,
                 }),
             ) {
                 Ok(processed) => {
@@ -724,7 +821,7 @@ mod tests {
         let before = files::get(&paths, "demo").expect("get");
         assert_eq!(before["revision"], 2);
         let committed = edit
-            .commit(&paths, &json!({ "editId": edit_id }))
+            .commit(&paths, &engine, &json!({ "editId": edit_id }))
             .expect("commit");
         assert_eq!(committed["revision"], 3);
         let after = files::get(&paths, "demo").expect("get after");
@@ -738,6 +835,7 @@ mod tests {
     #[test]
     fn stale_draft_commit_is_rejected_and_can_be_discarded() {
         let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
         let mut edit = EditService::new();
         edit.project_create(&paths, &json!({ "id": "demo" }))
             .expect("project");
@@ -749,10 +847,65 @@ mod tests {
         edit.page_add(&paths, &json!({ "id": "demo", "name": "about" }))
             .expect("second page");
         let error = edit
-            .commit(&paths, &json!({ "editId": edit_id }))
+            .commit(&paths, &engine, &json!({ "editId": edit_id }))
             .expect_err("stale draft must conflict");
         assert!(error.contains("REVISION_CONFLICT"), "{error}");
         edit.discard(&json!({ "editId": edit_id })).expect("discard");
+        let _ = std::fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn draft_components_are_installed_only_on_commit() {
+        let paths = temp_paths();
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let mut edit = EditService::new();
+        edit.project_create(&paths, &json!({ "id": "demo" }))
+            .expect("project");
+        edit.page_add(&paths, &json!({ "id": "demo", "name": "home" }))
+            .expect("page");
+        let opened = edit.open(&paths, &json!({ "id": "demo" })).expect("open");
+        let edit_id = opened["editId"].as_str().expect("edit id").to_string();
+        let draft = json!({
+            "name": "HoverCard",
+            "title": "悬停操作卡片",
+            "description": "测试组件",
+            "catalog": {
+                "props": { "label": { "type": "string" } },
+                "slots": { "children": "children" }
+            },
+            "source": "<script>let { label = '卡片', children } = $props();</script><div>{label}{#if children}{@render children()}{/if}</div>"
+        });
+        let applied = edit
+            .apply(
+                &engine,
+                &json!({
+                    "editId": edit_id,
+                    "page": "home",
+                    "ops": [
+                        {
+                            "kind": "addComponent",
+                            "parentId": "root",
+                            "component": { "id": "card", "component": "HoverCard", "label": "你好" }
+                        }
+                    ],
+                    "components": [draft]
+                }),
+            )
+            .expect("apply with draft component");
+        assert!(applied["diff"].as_array().is_some());
+        let component_dir = paths.components_dir().join("HoverCard");
+        assert!(!component_dir.exists(), "parse/apply must not install component");
+        let committed = edit
+            .commit(&paths, &engine, &json!({ "editId": edit_id }))
+            .expect("commit");
+        assert_eq!(
+            committed["installedComponents"],
+            json!(["HoverCard"]),
+            "{committed}"
+        );
+        assert!(component_dir.is_dir());
+        let installed = engine.list().expect("list").imported;
+        assert!(installed.iter().any(|item| item["name"] == "HoverCard"));
         let _ = std::fs::remove_dir_all(&paths.data);
     }
 

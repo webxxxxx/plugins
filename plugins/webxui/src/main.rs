@@ -351,7 +351,17 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "page_apply" => match self.edit.page_apply(&self.paths, &self.engine, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
+                Ok(output) => {
+                    if output
+                        .get("installedComponents")
+                        .and_then(Value::as_array)
+                        .is_some_and(|items| !items.is_empty())
+                    {
+                        self.export_engine = None;
+                        self.export_version = None;
+                    }
+                    ToolOutcome::text(output.to_string())
+                }
                 Err(error) => ToolOutcome::error(error),
             },
             "page_propose" => match self.page_propose(arguments) {
@@ -370,8 +380,18 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "draft_commit" => match self.edit.commit(&self.paths, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
+            "draft_commit" => match self.edit.commit(&self.paths, &self.engine, arguments) {
+                Ok(output) => {
+                    if output
+                        .get("installedComponents")
+                        .and_then(Value::as_array)
+                        .is_some_and(|items| !items.is_empty())
+                    {
+                        self.export_engine = None;
+                        self.export_version = None;
+                    }
+                    ToolOutcome::text(output.to_string())
+                }
                 Err(error) => ToolOutcome::error(error),
             },
             "draft_discard" => match self.edit.discard(arguments) {
