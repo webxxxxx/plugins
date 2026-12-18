@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::approval::ApprovalHandler;
+use crate::context::{restore_context, ContextPolicy};
 use crate::error::CoreError;
 use crate::ids::SessionId;
 use crate::provider::ModelProvider;
@@ -33,6 +34,7 @@ pub struct CoreConfig {
     redactor: Redactor,
     blob_threshold_bytes: usize,
     max_sessions: usize,
+    context_policy: ContextPolicy,
 }
 
 impl CoreConfig {
@@ -47,6 +49,7 @@ impl CoreConfig {
             redactor: Redactor::default(),
             blob_threshold_bytes: DEFAULT_BLOB_THRESHOLD_BYTES,
             max_sessions: DEFAULT_MAX_SESSIONS,
+            context_policy: ContextPolicy::default(),
         }
     }
 
@@ -101,6 +104,12 @@ impl CoreConfig {
     /// 设置顶层会话上限；0 表示无限。默认 4。
     pub fn with_max_sessions(mut self, max_sessions: usize) -> Self {
         self.max_sessions = max_sessions;
+        self
+    }
+
+    /// 配置上下文预算与压缩策略。
+    pub fn with_context_policy(mut self, context_policy: ContextPolicy) -> Self {
+        self.context_policy = context_policy;
         self
     }
 }
@@ -158,6 +167,7 @@ impl Core {
             redactor: config.redactor,
             blob_threshold_bytes: config.blob_threshold_bytes,
             registry,
+            context_policy: config.context_policy,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),
@@ -195,11 +205,13 @@ impl Core {
         };
         self.inner.deps.registry.reserve(session_id, lease)?;
         let next_turn = next_turn_from_records(&loaded.records);
+        let restored = restore_context(&loaded.records, loaded.messages.len());
         Ok(Session::resume(
             loaded.meta,
             loaded.messages,
             next_turn,
             Arc::clone(&self.inner.deps),
+            restored,
         ))
     }
 

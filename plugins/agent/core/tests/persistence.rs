@@ -118,6 +118,7 @@ async fn jsonl_store_persists_records_and_ignores_unknown_types() {
             SessionRecord::Summary {
                 turn_id: TurnId::from(1),
                 content: "summary".to_string(),
+                retained_from: 0,
             },
         )
         .await

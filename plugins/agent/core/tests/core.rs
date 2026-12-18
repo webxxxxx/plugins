@@ -62,7 +62,7 @@ async fn text_turn_streams_normalized_events_and_keeps_history() {
     assert_eq!(run.turn_id().get(), 1);
     let events: Vec<AgentEvent> = run.collect().await;
 
-    assert_eq!(events.len(), 6);
+    assert_eq!(events.len(), 7);
     let AgentEvent::TurnStarted { turn_id } = events[0] else {
         panic!("first event should be TurnStarted");
     };
@@ -83,14 +83,24 @@ async fn text_turn_streams_normalized_events_and_keeps_history() {
     );
     assert_eq!(
         events[5],
+        AgentEvent::Usage {
+            turn_id,
+            usage,
+            session_usage: usage,
+        }
+    );
+    assert_eq!(
+        events[6],
         AgentEvent::TurnFinished {
             turn_id,
             usage: Some(usage),
         }
     );
+    assert_eq!(session.usage(), usage);
 
     let second = session.run("second").await.expect("run second turn");
     let _: Vec<AgentEvent> = second.collect().await;
+    assert_eq!(session.usage(), Usage::new(4, 18));
 
     let requests = requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 2);
