@@ -1,6 +1,6 @@
 # WebXUI 能力参考
 
-对应 `webxui` 插件 manifest（版本 `0.3.59`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
+对应 `webxui` 插件 manifest（版本 `0.3.60`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
 
 ## 创建页面最常用
 
