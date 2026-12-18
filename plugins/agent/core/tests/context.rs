@@ -1,0 +1,470 @@
+use std::sync::{Arc, Mutex};
+
+use agent_core::{
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextPolicy, Core,
+    CoreConfig, FinishReason, JsonlSessionStore, Message, ModelError, ModelEvent, ModelProvider,
+    ModelRequest, ModelStream, Role, SessionAccess, SessionOptions, SessionRecord, SessionStore,
+    Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
+};
+use async_trait::async_trait;
+use futures::{stream, StreamExt};
+use serde_json::{json, Value};
+
+const SUMMARY_REQUEST_PREFIX: &str = "[[agent-core:summarize]]";
+
+struct ContextProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    summary_text: String,
+    reply_text: String,
+    normal_usage: Usage,
+    summary_usage: Usage,
+}
+
+#[async_trait]
+impl ModelProvider for ContextProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let is_summary = request.messages.first().is_some_and(|message| {
+            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        });
+        let (message, usage) = if is_summary {
+            (
+                Message::assistant(self.summary_text.clone()),
+                self.summary_usage,
+            )
+        } else {
+            (
+                Message::assistant(self.reply_text.clone()),
+                self.normal_usage,
+            )
+        };
+        let text = message.content.clone();
+        self.requests.lock().expect("requests lock").push(request);
+        let events = vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta(text),
+            ModelEvent::Usage(usage),
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message,
+                usage: Some(usage),
+            },
+        ];
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+#[tokio::test]
+async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_root = temp.path().join("data");
+    let store = Arc::new(JsonlSessionStore::new(&data_root));
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SUMMARY_OF_OLD".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_session_store(store.clone())
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let long_first = format!("u1 {}", "A".repeat(400));
+
+    let first_events: Vec<AgentEvent> = session
+        .run(&long_first)
+        .await
+        .expect("first turn")
+        .collect()
+        .await;
+    assert!(!first_events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    assert!(first_events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Usage {
+            turn_id,
+            usage,
+            session_usage,
+        } if turn_id.get() == 1
+            && *usage == Usage::new(2, 3)
+            && *session_usage == Usage::new(2, 3)
+    )));
+    assert_eq!(session.usage(), Usage::new(2, 3));
+
+    let second_events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second turn")
+        .collect()
+        .await;
+    let compaction = second_events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::Compaction {
+                turn_id,
+                tokens_before,
+                tokens_after,
+                summarized_messages,
+                summary,
+            } => Some((
+                *turn_id,
+                *tokens_before,
+                *tokens_after,
+                *summarized_messages,
+                summary.clone(),
+            )),
+            _ => None,
+        })
+        .expect("compaction event");
+    assert_eq!(compaction.0.get(), 2);
+    assert!(compaction.1 > compaction.2);
+    assert_eq!(compaction.3, 2);
+    assert_eq!(compaction.4, "SUMMARY_OF_OLD");
+    assert!(second_events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Usage {
+            turn_id,
+            usage,
+            session_usage,
+        } if turn_id.get() == 2
+            && *usage == Usage::new(12, 8)
+            && *session_usage == Usage::new(14, 11)
+    )));
+    assert_eq!(session.usage(), Usage::new(14, 11));
+
+    {
+        let requests = provider.requests.lock().expect("requests lock");
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            requests[0].messages,
+            vec![Message::user(long_first.clone())]
+        );
+        assert_eq!(requests[1].messages[0].role, Role::System);
+        assert!(requests[1].messages[0]
+            .content
+            .starts_with(SUMMARY_REQUEST_PREFIX));
+        assert!(requests[1].tools.is_empty());
+        assert_eq!(
+            requests[1].messages[1..],
+            [
+                Message::user(long_first.clone()),
+                Message::assistant("assistant-reply"),
+            ]
+        );
+        assert_eq!(requests[2].messages.len(), 2);
+        assert_eq!(requests[2].messages[0].role, Role::System);
+        assert!(requests[2].messages[0].content.contains("SUMMARY_OF_OLD"));
+        assert_eq!(requests[2].messages[1], Message::user("u2"));
+    }
+
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load session")
+        .expect("session exists");
+    assert_eq!(loaded.messages.len(), 4);
+    assert_eq!(loaded.messages[0].content, long_first);
+    let summary_record = loaded
+        .records
+        .iter()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                turn_id,
+                content,
+                retained_from,
+            } => Some((*turn_id, content.clone(), *retained_from)),
+            _ => None,
+        })
+        .expect("summary record");
+    assert_eq!(summary_record.0.get(), 2);
+    assert_eq!(summary_record.1, "SUMMARY_OF_OLD");
+    assert_eq!(summary_record.2, 2);
+    let usage_records: Vec<Usage> = loaded
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            SessionRecord::Usage { usage, .. } => Some(*usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        usage_records,
+        vec![Usage::new(2, 3), Usage::new(10, 5), Usage::new(2, 3)]
+    );
+    session.close();
+
+    let resume_provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "UNUSED_SUMMARY".to_string(),
+        reply_text: "resumed-reply".to_string(),
+        normal_usage: Usage::new(1, 2),
+        summary_usage: Usage::new(0, 0),
+    });
+    let resumed_core = Core::new(
+        CoreConfig::new(resume_provider.clone())
+            .with_session_store(store.clone())
+            .with_context_policy(
+                ContextPolicy::new(1_000_000).with_compaction_threshold(1_000_000),
+            ),
+    );
+    let resumed = resumed_core
+        .resume_session(session_id)
+        .await
+        .expect("resume session");
+    assert_eq!(resumed.usage(), Usage::new(14, 11));
+    let run = resumed.run("u3").await.expect("third turn");
+    assert_eq!(run.turn_id().get(), 3);
+    let third_events: Vec<AgentEvent> = run.collect().await;
+    assert!(third_events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Usage {
+            turn_id,
+            usage,
+            session_usage,
+        } if turn_id.get() == 3
+            && *usage == Usage::new(1, 2)
+            && *session_usage == Usage::new(15, 13)
+    )));
+    assert_eq!(resumed.usage(), Usage::new(15, 13));
+    {
+        let requests = resume_provider.requests.lock().expect("requests lock");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].messages.len(), 4);
+        assert_eq!(requests[0].messages[0].role, Role::System);
+        assert!(requests[0].messages[0].content.contains("SUMMARY_OF_OLD"));
+        assert_eq!(
+            requests[0].messages[1..],
+            [
+                Message::user("u2"),
+                Message::assistant("assistant-reply"),
+                Message::user("u3"),
+            ]
+        );
+    }
+    resumed.close();
+}
+
+#[tokio::test]
+async fn compaction_honors_keep_recent_token_budget() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SUMMARY_TOKEN".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(1, 1),
+        summary_usage: Usage::new(1, 1),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(0)
+        .with_keep_recent_tokens(20);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let long_first = format!("u1 {}", "A".repeat(400));
+    let _: Vec<AgentEvent> = session
+        .run(&long_first)
+        .await
+        .expect("first turn")
+        .collect()
+        .await;
+    let second_events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second turn")
+        .collect()
+        .await;
+    let summarized = second_events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::Compaction {
+                summarized_messages,
+                summary,
+                ..
+            } => Some((*summarized_messages, summary.clone())),
+            _ => None,
+        })
+        .expect("compaction event");
+    assert_eq!(summarized.0, 1);
+    assert_eq!(summarized.1, "SUMMARY_TOKEN");
+
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].messages.len(), 2);
+    assert_eq!(requests[1].messages[1], Message::user(long_first));
+    assert_eq!(requests[2].messages.len(), 3);
+    assert_eq!(
+        requests[2].messages[1],
+        Message::assistant("assistant-reply")
+    );
+    assert_eq!(requests[2].messages[2], Message::user("u2"));
+    session.close();
+}
+
+struct AutoApprove;
+
+#[async_trait]
+impl ApprovalHandler for AutoApprove {
+    async fn decide(&self, _request: ApprovalRequest) -> ApprovalDecision {
+        ApprovalDecision::Approve
+    }
+}
+
+struct EchoTool;
+
+#[async_trait]
+impl Tool for EchoTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new("echo", "返回固定工具输出", json!({"type": "object"}))
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::success("tool-output"))
+    }
+}
+
+struct ToolThenSummaryProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+}
+
+fn is_summary_request(request: &ModelRequest) -> bool {
+    request.messages.first().is_some_and(|message| {
+        message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+    })
+}
+
+#[async_trait]
+impl ModelProvider for ToolThenSummaryProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let summary = is_summary_request(&request);
+        let normal_index = {
+            let mut requests = self.requests.lock().expect("requests lock");
+            let index = requests
+                .iter()
+                .filter(|stored| !is_summary_request(stored))
+                .count();
+            requests.push(request);
+            index
+        };
+        if summary {
+            let usage = Usage::new(1, 1);
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("SUM"),
+                    usage: Some(usage),
+                },
+            ])));
+        }
+        let usage = Usage::new(2, 2);
+        if normal_index == 0 {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "call_1", "echo", "{}",
+                    )]),
+                    usage: Some(usage),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("final"),
+                usage: Some(usage),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn compaction_does_not_orphan_tool_results() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ToolThenSummaryProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(20)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy)
+            .with_tool(Arc::new(EchoTool))
+            .with_approval_handler(Arc::new(AutoApprove)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session.run("hi").await.expect("run turn").collect().await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction {
+            summarized_messages: 1,
+            summary,
+            ..
+        } if summary == "SUM"
+    )));
+
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].messages.len(), 2);
+    assert_eq!(requests[1].messages[1], Message::user("hi"));
+    assert_eq!(requests[2].messages.len(), 3);
+    assert_eq!(requests[2].messages[0].role, Role::System);
+    assert!(requests[2].messages[0].content.contains("SUM"));
+    assert_eq!(requests[2].messages[1].role, Role::Assistant);
+    assert_eq!(requests[2].messages[1].tool_calls[0].name, "echo");
+    assert_eq!(requests[2].messages[2].role, Role::Tool);
+    assert_eq!(requests[2].messages[2].content, "tool-output");
+    session.close();
+}
+
+#[test]
+fn context_policy_exposes_configuration() {
+    let policy = ContextPolicy::new(1_000)
+        .with_context_window(2_000)
+        .with_compaction_threshold(1_500)
+        .with_keep_recent_messages(3)
+        .with_keep_recent_tokens(400);
+    assert_eq!(policy.context_window, 2_000);
+    assert_eq!(policy.compaction_threshold, 1_500);
+    assert_eq!(policy.keep_recent_messages, 3);
+    assert_eq!(policy.keep_recent_tokens, 400);
+    let default = ContextPolicy::default();
+    assert!(default.context_window > 0);
+    assert!(default.compaction_threshold > 0);
+}

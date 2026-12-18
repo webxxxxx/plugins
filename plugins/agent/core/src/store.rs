@@ -87,7 +87,13 @@ pub enum SessionRecord {
         decision: ApprovalDecision,
     },
     /// 上下文压缩摘要（由上下文压缩流程写入）。
-    Summary { turn_id: TurnId, content: String },
+    Summary {
+        turn_id: TurnId,
+        content: String,
+        /// 压缩时保留的最近消息在全文消息序列中的起始下标。
+        #[serde(default)]
+        retained_from: usize,
+    },
     /// 一次模型用量记录。
     Usage { turn_id: TurnId, usage: Usage },
 }

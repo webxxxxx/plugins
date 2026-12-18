@@ -47,6 +47,20 @@ pub enum AgentEvent {
     TurnStarted { turn_id: TurnId },
     /// 来自模型的事件。
     Model(ModelEvent),
+    /// 本回合及会话累计 usage 更新。
+    Usage {
+        turn_id: TurnId,
+        usage: Usage,
+        session_usage: Usage,
+    },
+    /// 已执行一次上下文压缩。
+    Compaction {
+        turn_id: TurnId,
+        tokens_before: u64,
+        tokens_after: u64,
+        summarized_messages: usize,
+        summary: String,
+    },
     /// 回合正常完成。
     TurnFinished {
         turn_id: TurnId,

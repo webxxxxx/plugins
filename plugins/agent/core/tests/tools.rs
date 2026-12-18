@@ -445,6 +445,15 @@ async fn denied_approval_stops_without_executing() {
         } if tool_name == "write_file" && tool_call_id == "call_1"
     )));
     assert_eq!(requests.lock().expect("requests lock").len(), 1);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Usage {
+            usage,
+            session_usage,
+            ..
+        } if *usage == Usage::new(1, 1) && *session_usage == Usage::new(1, 1)
+    )));
+    assert_eq!(session.usage(), Usage::new(1, 1));
     session.close();
 }
 

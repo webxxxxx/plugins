@@ -11,6 +11,10 @@ use tokio::sync::{mpsc, Mutex};
 
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
+use crate::context::{
+    assemble_context, estimate_context_tokens, ContextPolicy, ContextState, RestoredContext,
+    SUMMARY_INSTRUCTION,
+};
 use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
 use crate::event::{AgentEvent, ModelEvent};
@@ -39,6 +43,7 @@ pub(crate) struct SessionDeps {
     pub(crate) redactor: Redactor,
     pub(crate) blob_threshold_bytes: usize,
     pub(crate) registry: Arc<CoreRegistry>,
+    pub(crate) context_policy: ContextPolicy,
 }
 
 struct SessionRunState {
@@ -48,17 +53,28 @@ struct SessionRunState {
 
 pub(crate) struct SessionInner {
     id: SessionId,
+    registration: u64,
     workspace: PathBuf,
     access: SessionAccess,
     deps: Arc<SessionDeps>,
     history: Mutex<Vec<Message>>,
     next_turn: AtomicU64,
     run_state: StdMutex<SessionRunState>,
+    turn_lock: Mutex<()>,
+    context: StdMutex<ContextState>,
+    session_usage: StdMutex<Usage>,
 }
 
 impl Session {
-    pub(crate) fn new(meta: SessionMeta, deps: Arc<SessionDeps>) -> Self {
-        Self::from_parts(meta, deps, Vec::new(), 1)
+    pub(crate) fn new(meta: SessionMeta, deps: Arc<SessionDeps>, registration: u64) -> Self {
+        Self::from_parts(
+            meta,
+            deps,
+            Vec::new(),
+            1,
+            RestoredContext::default(),
+            registration,
+        )
     }
 
     pub(crate) fn resume(
@@ -66,8 +82,10 @@ impl Session {
         messages: Vec<Message>,
         next_turn: u64,
         deps: Arc<SessionDeps>,
+        restored: RestoredContext,
+        registration: u64,
     ) -> Self {
-        Self::from_parts(meta, deps, messages, next_turn)
+        Self::from_parts(meta, deps, messages, next_turn, restored, registration)
     }
 
     fn from_parts(
@@ -75,6 +93,8 @@ impl Session {
         deps: Arc<SessionDeps>,
         history: Vec<Message>,
         next_turn: u64,
+        restored: RestoredContext,
+        registration: u64,
     ) -> Self {
         let SessionMeta {
             id,
@@ -83,6 +103,7 @@ impl Session {
         } = meta;
         let inner = Arc::new(SessionInner {
             id,
+            registration,
             workspace,
             access,
             deps: Arc::clone(&deps),
@@ -92,8 +113,11 @@ impl Session {
                 closed: false,
                 active_runs: HashMap::new(),
             }),
+            turn_lock: Mutex::new(()),
+            context: StdMutex::new(restored.context),
+            session_usage: StdMutex::new(restored.session_usage),
         });
-        deps.registry.commit(id, Arc::downgrade(&inner));
+        deps.registry.commit(registration, Arc::downgrade(&inner));
         Self { inner }
     }
 
@@ -110,6 +134,15 @@ impl Session {
     /// 会话的访问模式。
     pub fn access(&self) -> SessionAccess {
         self.inner.access
+    }
+
+    /// 当前会话累计 usage。
+    pub fn usage(&self) -> Usage {
+        *self
+            .inner
+            .session_usage
+            .lock()
+            .expect("session usage lock poisoned")
     }
 
     /// 会话是否已经关闭。
@@ -187,15 +220,11 @@ enum ToolLoopControl {
 
 impl SessionInner {
     fn close(&self) {
-        self.shutdown_local();
-        self.deps.registry.release(self.id);
+        self.shutdown();
+        self.deps.registry.release(self.registration);
     }
 
     pub(crate) fn shutdown(&self) {
-        self.shutdown_local();
-    }
-
-    fn shutdown_local(&self) {
         let tokens: Vec<CancelToken> = {
             let mut state = self.run_state.lock().expect("run state lock poisoned");
             state.closed = true;
@@ -216,6 +245,13 @@ impl SessionInner {
         if tx.send(AgentEvent::TurnStarted { turn_id }).await.is_err() {
             return;
         }
+        let _turn_guard = tokio::select! {
+            _ = cancel.cancelled() => {
+                send_cancelled(&tx, turn_id).await;
+                return;
+            }
+            guard = self.turn_lock.lock() => guard,
+        };
         if let Err(error) = self.persist_message(turn_id, &user_message).await {
             send_store_error(&tx, turn_id, error).await;
             return;
@@ -227,11 +263,14 @@ impl SessionInner {
         let mut total_usage = None;
 
         loop {
-            let messages = {
-                let history = self.history.lock().await;
-                history.clone()
-            };
-            let mut request = ModelRequest::new(messages, cancel.clone());
+            if let ToolLoopControl::Stop = self
+                .maybe_compact(turn_id, &cancel, &tx, &mut total_usage)
+                .await
+            {
+                return;
+            }
+            let context_messages = self.model_context().await;
+            let mut request = ModelRequest::new(context_messages, cancel.clone());
             let specs = self.deps.tools.specs();
             if !specs.is_empty() {
                 request = request.with_tools(specs);
@@ -275,7 +314,6 @@ impl SessionInner {
                         finish_reason,
                         usage,
                     }) => {
-                        total_usage = add_usage(total_usage, usage);
                         let tool_calls = message.tool_calls.clone();
                         if let Err(error) = self.persist_message(turn_id, &message).await {
                             send_store_error(&tx, turn_id, error).await;
@@ -296,24 +334,14 @@ impl SessionInner {
                         {
                             return;
                         }
+                        if self
+                            .record_usage(turn_id, usage, &mut total_usage, &tx)
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
                         if tool_calls.is_empty() {
-                            if let Some(total_usage) = total_usage {
-                                if let Err(error) = self
-                                    .deps
-                                    .store
-                                    .append(
-                                        self.id,
-                                        SessionRecord::Usage {
-                                            turn_id,
-                                            usage: total_usage,
-                                        },
-                                    )
-                                    .await
-                                {
-                                    send_store_error(&tx, turn_id, error).await;
-                                    return;
-                                }
-                            }
                             let _ = tx
                                 .send(AgentEvent::TurnFinished {
                                     turn_id,
@@ -353,6 +381,228 @@ impl SessionInner {
                 return;
             }
         }
+    }
+
+    async fn record_usage(
+        &self,
+        turn_id: TurnId,
+        usage: Option<Usage>,
+        total_usage: &mut Option<Usage>,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> Result<(), ()> {
+        let Some(usage) = usage else {
+            return Ok(());
+        };
+        if let Err(error) = self
+            .deps
+            .store
+            .append(self.id, SessionRecord::Usage { turn_id, usage })
+            .await
+        {
+            send_store_error(tx, turn_id, error).await;
+            return Err(());
+        }
+        *total_usage = Some(match *total_usage {
+            Some(total) => total + usage,
+            None => usage,
+        });
+        let session_usage = {
+            let mut cumulative = self
+                .session_usage
+                .lock()
+                .expect("session usage lock poisoned");
+            *cumulative = *cumulative + usage;
+            *cumulative
+        };
+        if tx
+            .send(AgentEvent::Usage {
+                turn_id,
+                usage: (*total_usage).unwrap_or_default(),
+                session_usage,
+            })
+            .await
+            .is_err()
+        {
+            return Err(());
+        }
+        Ok(())
+    }
+
+    async fn model_context(&self) -> Vec<Message> {
+        let history = {
+            let history = self.history.lock().await;
+            history.clone()
+        };
+        let (summary, retained_from) = {
+            let state = self.context.lock().expect("context lock poisoned");
+            (state.summary.clone(), state.retained_from)
+        };
+        assemble_context(summary.as_deref(), &history, retained_from)
+    }
+
+    async fn maybe_compact(
+        &self,
+        turn_id: TurnId,
+        cancel: &CancelToken,
+        tx: &mpsc::Sender<AgentEvent>,
+        total_usage: &mut Option<Usage>,
+    ) -> ToolLoopControl {
+        let policy = self.deps.context_policy;
+        let messages = {
+            let history = self.history.lock().await;
+            history.clone()
+        };
+        let (summary, retained_from) = {
+            let state = self.context.lock().expect("context lock poisoned");
+            (
+                state.summary.clone(),
+                state.retained_from.min(messages.len()),
+            )
+        };
+        let before = assemble_context(summary.as_deref(), &messages, retained_from);
+        let tokens_before = estimate_context_tokens(&before);
+        if tokens_before < policy.trigger_threshold() {
+            return ToolLoopControl::Continue;
+        }
+        let active = &messages[retained_from..];
+        let mut keep_count = policy.keep_count(active);
+        while keep_count < active.len() && active[active.len() - keep_count].role == Role::Tool {
+            keep_count += 1;
+        }
+        if keep_count >= active.len() {
+            return ToolLoopControl::Continue;
+        }
+        let keep_start = messages.len() - keep_count;
+        let old_messages = &messages[retained_from..keep_start];
+        if old_messages.is_empty() {
+            return ToolLoopControl::Continue;
+        }
+
+        let mut summary_messages = vec![Message::system(SUMMARY_INSTRUCTION)];
+        if let Some(previous) = &summary {
+            summary_messages.push(Message::system(format!("已有摘要：\n{previous}")));
+        }
+        summary_messages.extend(old_messages.iter().cloned());
+        let summary_request = ModelRequest::new(summary_messages, cancel.clone());
+        let stream = tokio::select! {
+            _ = cancel.cancelled() => {
+                send_cancelled(tx, turn_id).await;
+                return ToolLoopControl::Stop;
+            }
+            result = self.deps.provider.stream(summary_request) => result,
+        };
+        let mut stream = match stream {
+            Ok(stream) => stream,
+            Err(error) => {
+                if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
+                    send_cancelled(tx, turn_id).await;
+                } else {
+                    let _ = tx
+                        .send(AgentEvent::Error {
+                            turn_id,
+                            error: CoreError::Model(error),
+                        })
+                        .await;
+                }
+                return ToolLoopControl::Stop;
+            }
+        };
+
+        let mut deltas = String::new();
+        let mut summary_text = None;
+        let summary_usage = loop {
+            let event = tokio::select! {
+                _ = cancel.cancelled() => {
+                    send_cancelled(tx, turn_id).await;
+                    return ToolLoopControl::Stop;
+                }
+                event = stream.next() => event,
+            };
+            match event {
+                Some(ModelEvent::TextDelta(delta)) => deltas.push_str(&delta),
+                Some(ModelEvent::Done { message, usage, .. }) => {
+                    let content = if message.content.trim().is_empty() {
+                        deltas.trim().to_string()
+                    } else {
+                        message.content.trim().to_string()
+                    };
+                    if !content.is_empty() {
+                        summary_text = Some(content);
+                    }
+                    break usage;
+                }
+                Some(ModelEvent::Error(error)) => {
+                    let _ = tx.send(AgentEvent::Model(ModelEvent::Error(error))).await;
+                    return ToolLoopControl::Stop;
+                }
+                Some(_) => {}
+                None => {
+                    let _ = tx
+                        .send(AgentEvent::Error {
+                            turn_id,
+                            error: CoreError::Model(ModelError::Protocol(
+                                "摘要流在 done 之前结束".to_string(),
+                            )),
+                        })
+                        .await;
+                    return ToolLoopControl::Stop;
+                }
+            }
+        };
+        let Some(summary_text) = summary_text else {
+            let _ = tx
+                .send(AgentEvent::Error {
+                    turn_id,
+                    error: CoreError::Model(ModelError::Protocol("摘要为空".to_string())),
+                })
+                .await;
+            return ToolLoopControl::Stop;
+        };
+        if self
+            .record_usage(turn_id, summary_usage, total_usage, tx)
+            .await
+            .is_err()
+        {
+            return ToolLoopControl::Stop;
+        }
+        let summary_text = self.deps.redactor.redact_text(&summary_text);
+        if let Err(error) = self
+            .deps
+            .store
+            .append(
+                self.id,
+                SessionRecord::Summary {
+                    turn_id,
+                    content: summary_text.clone(),
+                    retained_from: keep_start,
+                },
+            )
+            .await
+        {
+            send_store_error(tx, turn_id, error).await;
+            return ToolLoopControl::Stop;
+        }
+        {
+            let mut state = self.context.lock().expect("context lock poisoned");
+            state.summary = Some(summary_text.clone());
+            state.retained_from = keep_start;
+        }
+        let after = assemble_context(Some(&summary_text), &messages, keep_start);
+        let tokens_after = estimate_context_tokens(&after);
+        if tx
+            .send(AgentEvent::Compaction {
+                turn_id,
+                tokens_before,
+                tokens_after,
+                summarized_messages: old_messages.len(),
+                summary: summary_text,
+            })
+            .await
+            .is_err()
+        {
+            return ToolLoopControl::Stop;
+        }
+        ToolLoopControl::Continue
     }
 
     async fn run_tool_calls(
@@ -550,18 +800,6 @@ impl SessionInner {
         self.persist_message(turn_id, &message).await?;
         self.history.lock().await.push(message);
         Ok(())
-    }
-}
-
-fn add_usage(total: Option<Usage>, next: Option<Usage>) -> Option<Usage> {
-    match (total, next) {
-        (None, None) => None,
-        (Some(usage), None) | (None, Some(usage)) => Some(usage),
-        (Some(left), Some(right)) => Some(Usage {
-            input_tokens: left.input_tokens.saturating_add(right.input_tokens),
-            output_tokens: left.output_tokens.saturating_add(right.output_tokens),
-            total_tokens: left.total_tokens.saturating_add(right.total_tokens),
-        }),
     }
 }
 

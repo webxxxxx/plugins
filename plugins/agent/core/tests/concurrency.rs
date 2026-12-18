@@ -240,6 +240,41 @@ async fn max_sessions_counts_read_only_and_frees_on_close_drop_cancel() {
 }
 
 #[tokio::test]
+async fn duplicate_resumes_are_tracked_separately() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("ws");
+    create_dir(&workspace);
+    let core =
+        Core::new(test_config(ImmediateProvider, &temp.path().join("data")).with_max_sessions(2));
+    let original = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open original");
+    let session_id = original.id();
+    original.close();
+    drop(original);
+
+    let first = core.resume_session(session_id).await.expect("first resume");
+    let second = core
+        .resume_session(session_id)
+        .await
+        .expect("second resume");
+    first.close();
+    let third = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("closing one handle frees one quota slot");
+    let rejected = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await;
+    assert!(matches!(rejected, Err(CoreError::TooManySessions)));
+
+    drop(core);
+    assert!(second.is_closed(), "Core drop 应关闭第二个 resume 句柄");
+    assert!(third.is_closed(), "Core drop 应关闭其他会话");
+}
+
+#[tokio::test]
 async fn dropping_session_or_core_cancels_active_runs_and_releases_leases() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("ws");
