@@ -4783,7 +4783,7 @@ foreach ($w in $shell.Windows()) {{\n\
 if ($found) {{\n\
   try {{ $found.Visible = $true }} catch {{}}\n\
   try {{\n\
-    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SvcdForeground {{ [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool BringWindowToTop(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); [DllImport(\"user32.dll\")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId); [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach); [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId(); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); public static void Force(IntPtr h) {{ uint pid; uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out pid); uint cur = GetCurrentThreadId(); AttachThreadInput(cur, fgThread, true); keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); ShowWindow(h, 9); BringWindowToTop(h); SetForegroundWindow(h); SwitchToThisWindow(h, true); AttachThreadInput(cur, fgThread, false); }} }}'\n\
+    Add-Type -TypeDefinition 'using System; using System.Threading; using System.Runtime.InteropServices; public static class SvcdForeground {{ [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool BringWindowToTop(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); [DllImport(\"user32.dll\")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId); [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach); [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId(); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); public static void Force(IntPtr h) {{ uint pid; uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out pid); uint cur = GetCurrentThreadId(); AttachThreadInput(cur, fgThread, true); keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); ShowWindow(h, 9); SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0043); BringWindowToTop(h); SetForegroundWindow(h); SwitchToThisWindow(h, true); Thread.Sleep(500); SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, 0x0043); AttachThreadInput(cur, fgThread, false); }} }}'\n\
     $h = [IntPtr]$found.HWND\n\
     [SvcdForeground]::Force($h)\n\
   }} catch {{}}\n\
@@ -6544,6 +6544,28 @@ mod tests {
             .expect("messages")
             .iter()
             .any(|message| message["role"] == "assistant" && message["content"] == "done"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn reveal_powershell_command_reuses_window() {
+        let (_, args) = reveal_powershell_command(Path::new(
+            r"D:\svcd\data\plugins\agent\data\workspace\default",
+        ));
+        let encoded = args.split_whitespace().last().expect("encoded");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("base64");
+        let units: Vec<u16> = bytes
+            .chunks(2)
+            .filter(|chunk| chunk.len() == 2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        let script = String::from_utf16_lossy(&units);
+        assert!(script.contains("LocationURL"));
+        assert!(script.contains("SvcdForeground"));
+        assert!(script.contains("SetWindowPos"));
+        assert!(script.contains("explorer.exe"));
     }
 
     #[test]

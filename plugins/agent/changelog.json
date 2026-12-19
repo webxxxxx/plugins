@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.31.4",
+      "date": "2026-12-19",
+      "changes": [
+        "打开目录置前增强：窗口临时置顶（HWND_TOPMOST）后恢复 HWND_NOTOPMOST，确保已打开目录显示在最前；新增 PowerShell 脚本内容单测。"
+      ]
+    },
+    {
       "version": "0.31.3",
       "date": "2026-12-19",
       "changes": [
