@@ -1750,48 +1750,13 @@ impl AgentPlugin {
             .expect("session override lock poisoned")
             .clone();
         let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
-        let mut child_ids = std::collections::HashSet::new();
         let mut index_changed = false;
         for meta in &metas {
             let (entry, changed) = self.session_index_entry(meta).await;
             index_changed |= changed;
-            for child_id in &entry.child_ids {
-                if let Ok(child) = parse_session_id(child_id) {
-                    child_ids.insert(child);
-                }
-            }
             entries.insert(meta.id, entry);
         }
-        for meta in &metas {
-            if meta.root_session_id.is_some() {
-                child_ids.insert(meta.id);
-            }
-        }
-        let parent_prompts: HashMap<String, SessionId> = entries
-            .iter()
-            .flat_map(|(id, entry)| {
-                entry
-                    .subagent_prompts
-                    .iter()
-                    .map(move |prompt| (prompt.clone(), *id))
-            })
-            .collect();
-        for meta in &metas {
-            if child_ids.contains(&meta.id) {
-                continue;
-            }
-            let Some(entry) = entries.get(&meta.id) else {
-                continue;
-            };
-            if entry.first_user_prompt.is_empty() {
-                continue;
-            }
-            if let Some(parent_id) = parent_prompts.get(&entry.first_user_prompt) {
-                if *parent_id != meta.id {
-                    child_ids.insert(meta.id);
-                }
-            }
-        }
+        let child_ids = hidden_child_session_ids(&metas, &entries);
         if index_changed {
             self.save_session_index();
         }
@@ -4758,18 +4723,13 @@ impl AgentPlugin {
                 .expect("session override lock poisoned")
                 .clone();
             let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
-            let mut child_ids = std::collections::HashSet::new();
             let mut index_changed = false;
             for meta in &metas {
                 let (entry, changed) = self.session_index_entry(meta).await;
                 index_changed |= changed;
-                for child_id in &entry.child_ids {
-                    if let Ok(child) = parse_session_id(child_id) {
-                        child_ids.insert(child);
-                    }
-                }
                 entries.insert(meta.id, entry);
             }
+            let child_ids = hidden_child_session_ids(&metas, &entries);
             if index_changed {
                 self.save_session_index();
             }
@@ -5987,6 +5947,51 @@ fn is_internal_attachments_dir(relative: &Path) -> bool {
         == Some("attachments")
 }
 
+fn hidden_child_session_ids(
+    metas: &[SessionMeta],
+    entries: &HashMap<SessionId, SessionIndexEntry>,
+) -> std::collections::HashSet<SessionId> {
+    let mut child_ids = std::collections::HashSet::new();
+    for meta in metas {
+        if let Some(entry) = entries.get(&meta.id) {
+            for child_id in &entry.child_ids {
+                if let Ok(child) = parse_session_id(child_id) {
+                    child_ids.insert(child);
+                }
+            }
+        }
+        if meta.root_session_id.is_some() {
+            child_ids.insert(meta.id);
+        }
+    }
+    let parent_prompts: HashMap<String, SessionId> = entries
+        .iter()
+        .flat_map(|(id, entry)| {
+            entry
+                .subagent_prompts
+                .iter()
+                .map(move |prompt| (prompt.clone(), *id))
+        })
+        .collect();
+    for meta in metas {
+        if child_ids.contains(&meta.id) {
+            continue;
+        }
+        let Some(entry) = entries.get(&meta.id) else {
+            continue;
+        };
+        if entry.first_user_prompt.is_empty() {
+            continue;
+        }
+        if let Some(parent_id) = parent_prompts.get(&entry.first_user_prompt) {
+            if *parent_id != meta.id {
+                child_ids.insert(meta.id);
+            }
+        }
+    }
+    child_ids
+}
+
 fn project_for_workspace(root: &Path, workspace: &Path) -> Option<String> {
     let relative = workspace.strip_prefix(root).ok()?;
     let mut components = relative.components();
@@ -7135,6 +7140,17 @@ mod tests {
         assert!(!sessions
             .iter()
             .any(|session| session["id"] == orphan_id.to_string()));
+        for query in ["linked child task", "code-review sub-agent"] {
+            let search = call_json(
+                &mut plugin,
+                "session_search",
+                &json!({"query": query}),
+            );
+            let hits = search["sessions"].as_array().expect("search results");
+            assert!(hits.iter().all(|item| {
+                item["id"] != linked_id.to_string() && item["id"] != orphan_id.to_string()
+            }));
+        }
         let children = call_json(&mut plugin, "subagent_children", &json!({}));
         let ids: Vec<&str> = children["children"]
             .as_array()

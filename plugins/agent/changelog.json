@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.14",
+      "date": "2026-12-20",
+      "changes": [
+        "修复会话搜索泄漏已隐藏子会话并高亮候选关键字：抽取 hidden_child_session_ids 供 sessions_list 与 session_search 共用（entry.child_ids、meta.root_session_id、parent_prompt 关联）；搜索候选项标题与摘要按查询词不区分大小写高亮为 mark.agent-search-match。"
+      ]
+    },
+    {
       "version": "0.41.13",
       "date": "2026-12-20",
       "changes": [
