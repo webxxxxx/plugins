@@ -18,6 +18,18 @@ const view = {
   sessions: [],
   showArchived: false,
   stream: null,
+  turnRail: {
+    turns: [],
+    hasMore: false,
+    loading: false,
+    busyTurn: null,
+    activeTurn: null,
+    previewTurn: null,
+    pointerInside: false,
+    extended: false,
+    generation: 0,
+    sessionId: null,
+  },
 };
 
 function setText(id, text) {
@@ -187,6 +199,373 @@ function renderSessions() {
   }
 }
 
+const TURN_RAIL_DEFAULT_LIMIT = 20;
+const TURN_RAIL_MORE_LIMIT = 10;
+let turnRailDom = null;
+
+function ensureTurnRail() {
+  if (turnRailDom?.nav?.isConnected) return turnRailDom;
+  const main = byId('main');
+  if (!main) return null;
+  const nav = document.createElement('nav');
+  nav.className = 'agent-turn-rail';
+  nav.setAttribute('aria-label', '对话历史导航');
+  nav.hidden = true;
+  const inner = document.createElement('div');
+  inner.className = 'agent-turn-rail-inner';
+  const preview = document.createElement('div');
+  preview.className = 'agent-turn-preview';
+  preview.setAttribute('role', 'tooltip');
+  preview.hidden = true;
+  nav.append(inner, preview);
+  main.append(nav);
+  turnRailDom = { nav, inner, preview };
+  nav.addEventListener('pointerenter', () => {
+    view.turnRail.pointerInside = true;
+  });
+  nav.addEventListener('pointerleave', () => {
+    view.turnRail.pointerInside = false;
+    hideTurnPreview();
+  });
+  inner.addEventListener('pointerover', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const mark = target?.closest('.agent-turn-mark');
+    if (mark) showTurnPreview(Number(mark.dataset.turn));
+  });
+  inner.addEventListener('pointerleave', hideTurnPreview);
+  inner.addEventListener('focusin', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const mark = target?.closest('.agent-turn-mark');
+    if (mark) showTurnPreview(Number(mark.dataset.turn));
+  });
+  inner.addEventListener('focusout', hideTurnPreview);
+  inner.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const mark = target?.closest('.agent-turn-mark');
+    if (mark) handleTurnMarkClick(mark);
+  });
+  inner.addEventListener('scroll', updateTurnRailFades, { passive: true });
+  positionTurnRail();
+  return turnRailDom;
+}
+
+function positionTurnRail() {
+  const dom = turnRailDom;
+  if (!dom) return;
+  const scroll = byId('messages_scroll');
+  const main = byId('main');
+  if (!scroll || !main) return;
+  const mainRect = main.getBoundingClientRect();
+  const scrollRect = scroll.getBoundingClientRect();
+  dom.nav.style.top = `${Math.max(0, scrollRect.top - mainRect.top + 32)}px`;
+  dom.nav.style.height = `${Math.max(0, scrollRect.height - 64)}px`;
+}
+
+function hideTurnPreview() {
+  const dom = turnRailDom;
+  view.turnRail.previewTurn = null;
+  if (!dom?.preview) return;
+  dom.preview.hidden = true;
+  dom.preview.replaceChildren();
+}
+
+function showTurnPreview(turnNumber) {
+  const dom = turnRailDom;
+  const turn = view.turnRail.turns.find((item) => item.turn === turnNumber);
+  if (!dom || !turn) return;
+  const { preview, inner, nav } = dom;
+  view.turnRail.previewTurn = turnNumber;
+  preview.replaceChildren();
+  const prompt = document.createElement('div');
+  prompt.className = 'agent-turn-preview-prompt';
+  prompt.textContent = turn.prompt || `第 ${turn.turn} 轮`;
+  preview.append(prompt);
+  if (turn.response) {
+    const response = document.createElement('div');
+    response.className = 'agent-turn-preview-response';
+    response.textContent = turn.response;
+    preview.append(response);
+  }
+  preview.hidden = false;
+  const mark = inner.querySelector(`.agent-turn-mark[data-turn="${turnNumber}"]`);
+  if (!mark) return;
+  const navRect = nav.getBoundingClientRect();
+  const markRect = mark.getBoundingClientRect();
+  const previewHeight = preview.offsetHeight || 100;
+  const center = markRect.top + markRect.height / 2 - navRect.top;
+  preview.style.top = `${Math.max(0, Math.min(center - previewHeight / 2, Math.max(0, navRect.height - previewHeight)))}px`;
+}
+
+function updateTurnRailFades() {
+  const dom = turnRailDom;
+  if (!dom) return;
+  const { inner } = dom;
+  inner.classList.toggle('fade-top', inner.scrollTop > 1);
+  inner.classList.toggle(
+    'fade-bottom',
+    inner.scrollTop + inner.clientHeight < inner.scrollHeight - 1,
+  );
+}
+
+function ensureTurnMarkVisible(turnNumber) {
+  const dom = turnRailDom;
+  if (!dom) return;
+  const mark = dom.inner.querySelector(
+    `.agent-turn-mark[data-turn="${turnNumber}"]`,
+  );
+  if (!mark) return;
+  const top = mark.offsetTop;
+  const bottom = top + mark.offsetHeight;
+  const viewTop = dom.inner.scrollTop;
+  const viewBottom = viewTop + dom.inner.clientHeight;
+  if (top < viewTop) dom.inner.scrollTop = Math.max(0, top - 6);
+  else if (bottom > viewBottom) dom.inner.scrollTop = bottom - dom.inner.clientHeight + 6;
+  updateTurnRailFades();
+}
+
+function ensureActiveTurnMarkVisible() {
+  const rail = view.turnRail;
+  if (rail.activeTurn === null || rail.pointerInside) return;
+  ensureTurnMarkVisible(rail.activeTurn);
+}
+
+function renderTurnRail() {
+  const dom = ensureTurnRail();
+  if (!dom) return;
+  const { nav, inner } = dom;
+  const rail = view.turnRail;
+  positionTurnRail();
+  const turns = rail.turns;
+  const visible = turns.length >= 2;
+  nav.hidden = !visible;
+  if (!visible) {
+    hideTurnPreview();
+    inner.replaceChildren();
+    return;
+  }
+  inner.replaceChildren();
+  for (const turn of turns) {
+    const mark = document.createElement('button');
+    mark.type = 'button';
+    mark.className = 'agent-turn-mark';
+    mark.dataset.turn = String(turn.turn);
+    const isOldest = turn.turn === turns[0].turn;
+    if (turn.turn === rail.activeTurn) {
+      mark.classList.add('is-active');
+      mark.setAttribute('aria-current', 'true');
+    }
+    if (turn.turn === rail.busyTurn) {
+      mark.classList.add('is-busy');
+      mark.setAttribute('aria-busy', 'true');
+    }
+    if (rail.hasMore && isOldest) mark.classList.add('has-more');
+    mark.setAttribute(
+      'aria-label',
+      rail.hasMore && isOldest
+        ? `跳到第 ${turn.turn} 轮并加载更早的 ${TURN_RAIL_MORE_LIMIT} 轮`
+        : `跳到第 ${turn.turn} 轮`,
+    );
+    inner.append(mark);
+  }
+  updateTurnRailFades();
+  ensureActiveTurnMarkVisible();
+  if (
+    !rail.previewTurn ||
+    !turns.some((turn) => turn.turn === rail.previewTurn)
+  ) {
+    hideTurnPreview();
+  }
+}
+
+function updateActiveTurn() {
+  const scroll = byId('messages_scroll');
+  const container = messagesEl();
+  if (!scroll || !container) return;
+  const anchors = [...container.querySelectorAll('[data-agent-turn]')];
+  let active = null;
+  if (anchors.length > 0) {
+    const nearBottom =
+      scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 24;
+    if (nearBottom) {
+      active = Number(anchors[anchors.length - 1].dataset.agentTurn);
+    } else {
+      const rect = scroll.getBoundingClientRect();
+      const threshold = rect.top + Math.min(96, rect.height * 0.3);
+      active = Number(anchors[0].dataset.agentTurn);
+      for (const anchor of anchors) {
+        if (anchor.getBoundingClientRect().top <= threshold) {
+          active = Number(anchor.dataset.agentTurn);
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  if (view.turnRail.activeTurn === active) return;
+  view.turnRail.activeTurn = active;
+  const dom = turnRailDom;
+  if (dom) {
+    dom.inner.querySelectorAll('.agent-turn-mark').forEach((mark) => {
+      const current = Number(mark.dataset.turn) === active;
+      mark.classList.toggle('is-active', current);
+      if (current) mark.setAttribute('aria-current', 'true');
+      else mark.removeAttribute('aria-current');
+    });
+  }
+  ensureActiveTurnMarkVisible();
+}
+
+function scrollToTurn(turnNumber) {
+  const scroll = byId('messages_scroll');
+  const container = messagesEl();
+  if (!scroll || !container) return;
+  const anchor = container.querySelector(
+    `[data-agent-turn="${turnNumber}"]`,
+  );
+  if (!anchor) return;
+  const top =
+    anchor.getBoundingClientRect().top -
+    scroll.getBoundingClientRect().top +
+    scroll.scrollTop -
+    16;
+  const reduceMotion =
+    typeof matchMedia === 'function' &&
+    matchMedia('(prefers-reduced-motion: reduce)').matches;
+  scroll.scrollTo({
+    top: Math.max(0, top),
+    behavior: reduceMotion ? 'auto' : 'smooth',
+  });
+  updateActiveTurn();
+}
+
+function handleTurnMarkClick(mark) {
+  const turnNumber = Number(mark.dataset.turn);
+  if (!Number.isFinite(turnNumber)) return;
+  const rail = view.turnRail;
+  const oldest = rail.turns[0]?.turn;
+  if (turnNumber === oldest && rail.hasMore) {
+    loadOlderTurns(turnNumber);
+  }
+  scrollToTurn(turnNumber);
+}
+
+async function loadOlderTurns(topTurn) {
+  const rail = view.turnRail;
+  if (rail.loading || !rail.hasMore) return;
+  const sessionId = view.sessionId;
+  if (!sessionId) return;
+  const generation = rail.generation;
+  rail.loading = true;
+  rail.busyTurn = topTurn;
+  renderTurnRail();
+  try {
+    const raw = await ui.invoke(
+      'history_turns',
+      {
+        session_id: sessionId,
+        before_turn: topTurn,
+        limit: TURN_RAIL_MORE_LIMIT,
+      },
+      { timeoutMs: 30000 },
+    );
+    const data = JSON.parse(raw);
+    if (view.sessionId !== sessionId || rail.generation !== generation) return;
+    const older = Array.isArray(data.turns) ? data.turns : [];
+    const byTurn = new Map(rail.turns.map((turn) => [turn.turn, turn]));
+    for (const turn of older) byTurn.set(turn.turn, turn);
+    rail.turns = [...byTurn.values()].sort((left, right) => left.turn - right.turn);
+    rail.hasMore = Boolean(data.has_more);
+    if (older.length > 0) rail.extended = true;
+    rail.loading = false;
+    rail.busyTurn = null;
+    renderTurnRail();
+    ensureTurnMarkVisible(topTurn);
+  } catch (error) {
+    if (view.sessionId === sessionId && rail.generation === generation) {
+      rail.loading = false;
+      rail.busyTurn = null;
+      renderTurnRail();
+      showError(`加载更早对话失败：${error.message ?? error}`);
+    }
+  }
+}
+
+async function loadTurnRail({ reset = true } = {}) {
+  const sessionId = view.sessionId;
+  const rail = view.turnRail;
+  if (!sessionId) {
+    resetTurnRailState();
+    return;
+  }
+  if (rail.sessionId !== sessionId) reset = true;
+  if (reset) {
+    rail.generation += 1;
+    rail.loading = false;
+    rail.busyTurn = null;
+    rail.previewTurn = null;
+    rail.extended = false;
+  }
+  rail.sessionId = sessionId;
+  const generation = rail.generation;
+  try {
+    const raw = await ui.invoke(
+      'history_turns',
+      { session_id: sessionId, limit: TURN_RAIL_DEFAULT_LIMIT },
+      { timeoutMs: 30000 },
+    );
+    const data = JSON.parse(raw);
+    if (view.sessionId !== sessionId || rail.generation !== generation) return;
+    const incoming = Array.isArray(data.turns) ? data.turns : [];
+    if (reset) {
+      rail.turns = incoming;
+      rail.hasMore = Boolean(data.has_more);
+    } else if (!rail.extended) {
+      rail.turns = incoming;
+      rail.hasMore = Boolean(data.has_more);
+    } else {
+      const previousOldest = rail.turns[0]?.turn;
+      const incomingOldest = incoming[0]?.turn;
+      const byTurn = new Map(rail.turns.map((turn) => [turn.turn, turn]));
+      for (const turn of incoming) byTurn.set(turn.turn, turn);
+      rail.turns = [...byTurn.values()].sort((left, right) => left.turn - right.turn);
+      if (
+        previousOldest === undefined ||
+        incomingOldest === undefined ||
+        previousOldest >= incomingOldest
+      ) {
+        rail.hasMore = Boolean(data.has_more);
+      }
+    }
+    renderTurnRail();
+    updateActiveTurn();
+  } catch (error) {
+    if (view.sessionId === sessionId && rail.generation === generation) {
+      if (reset) {
+        rail.turns = [];
+        rail.hasMore = false;
+      }
+      renderTurnRail();
+      showError(`加载历史导航失败：${error.message ?? error}`);
+    }
+  }
+}
+
+function resetTurnRailState() {
+  const rail = view.turnRail;
+  rail.turns = [];
+  rail.hasMore = false;
+  rail.loading = false;
+  rail.busyTurn = null;
+  rail.activeTurn = null;
+  rail.previewTurn = null;
+  rail.pointerInside = false;
+  rail.extended = false;
+  rail.generation += 1;
+  rail.sessionId = null;
+  hideTurnPreview();
+  renderTurnRail();
+}
+
 function clearMessages() {
   const container = messagesEl();
   if (container) container.replaceChildren();
@@ -201,11 +580,12 @@ function appendEmpty() {
   container.append(empty);
 }
 
-function appendUser(content) {
+function appendUser(content, turnNumber) {
   const container = messagesEl();
   if (!container) return;
   const node = document.createElement('div');
   node.className = 'agent-msg agent-user';
+  if (Number.isFinite(turnNumber)) node.dataset.agentTurn = String(turnNumber);
   const command = parseCommand(content);
   if (command) {
     node.classList.add('agent-command');
@@ -313,6 +693,7 @@ function renderMessages(messages) {
   const pendingContexts = [];
   const toolNames = new Map();
   let rendered = 0;
+  let turnNumber = 0;
   const flushContexts = () => {
     for (const message of pendingContexts.splice(0)) {
       container.append(renderSystemContext(message));
@@ -325,7 +706,8 @@ function renderMessages(messages) {
       continue;
     }
     if (message.role === 'user') {
-      appendUser(message.content);
+      turnNumber += 1;
+      appendUser(message.content, turnNumber);
       flushContexts();
       rendered += 1;
       continue;
@@ -357,6 +739,8 @@ function renderMessages(messages) {
   }
   flushContexts();
   if (rendered === 0) appendEmpty();
+  updateActiveTurn();
+  positionTurnRail();
   scrollToBottom();
 }
 
@@ -501,6 +885,8 @@ async function refresh() {
     applyState(data);
     view.stream = null;
     renderMessages(data.messages ?? []);
+    resetTurnRailState();
+    await loadTurnRail({ reset: true });
   } catch (error) {
     setText('status_text', `连接失败：${error.message ?? error}`);
     showError(`加载状态失败：${error.message ?? error}`);
@@ -678,6 +1064,8 @@ function handleMessage(method, params) {
       if (params.usage) view.usage = params.usage;
       updateChrome();
       renderMessages(params.messages ?? []);
+      resetTurnRailState();
+      loadTurnRail({ reset: true });
       break;
     case 'turn_done':
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
@@ -687,6 +1075,7 @@ function handleMessage(method, params) {
       updateChrome();
       renderMessages(params.messages ?? []);
       refreshSessions();
+      loadTurnRail({ reset: false });
       break;
     case 'state':
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
@@ -727,6 +1116,34 @@ function bindEvents() {
   );
   cancel?.addEventListener('click', cancelRun);
   refreshButton?.addEventListener('click', refresh);
+  const messagesScroll = byId('messages_scroll');
+  let railFrame = null;
+  messagesScroll?.addEventListener(
+    'scroll',
+    () => {
+      if (typeof requestAnimationFrame !== 'function') {
+        updateActiveTurn();
+        return;
+      }
+      if (railFrame !== null) return;
+      railFrame = requestAnimationFrame(() => {
+        railFrame = null;
+        updateActiveTurn();
+      });
+    },
+    { passive: true },
+  );
+  window.addEventListener('resize', () => {
+    positionTurnRail();
+    updateActiveTurn();
+  });
+  if (typeof ResizeObserver === 'function' && messagesScroll) {
+    const observer = new ResizeObserver(() => {
+      positionTurnRail();
+      updateActiveTurn();
+    });
+    observer.observe(messagesScroll);
+  }
   messagesEl()?.addEventListener('click', async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const button = target?.closest('.md-copy');

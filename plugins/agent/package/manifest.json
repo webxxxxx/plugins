@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minSvcd": "0.2.6",
-  "desc": "编程 agent：整合 agent-core，提供多会话管理、流式对话、文件/命令工具、工具审批、本地会话日志与 Matt skills；前端工作台参考 DSH",
+  "desc": "编程 agent：整合 agent-core，提供多会话管理、右侧历史轮次导航、流式对话、文件/命令工具、工具审批、本地会话日志与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -49,6 +49,29 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history_turns",
+      "desc": "按轮次分页读取历史摘要（默认最近20轮；before_turn 取更早一页；limit 1..100）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "before_turn": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
         "additionalProperties": false
       }
     },

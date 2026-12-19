@@ -22,6 +22,7 @@ use crate::events::{agent_event_json, messages_json, usage_json};
 pub const CAPABILITIES: &[&str] = &[
     "status",
     "state",
+    "history_turns",
     "sessions_list",
     "session_new",
     "session_switch",
@@ -418,6 +419,67 @@ impl AgentPlugin {
         })
     }
 
+    fn history_turns(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "before_turn" | "limit") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let limit = match object.get("limit") {
+            None => DEFAULT_TURN_PAGE_SIZE,
+            Some(value) => value
+                .as_u64()
+                .filter(|limit| (1..=MAX_TURN_PAGE_SIZE as u64).contains(limit))
+                .ok_or_else(|| {
+                    format!("limit must be an integer between 1 and {MAX_TURN_PAGE_SIZE}")
+                })? as usize,
+        };
+        let before_turn = match object.get("before_turn") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|turn| *turn >= 1)
+                    .ok_or_else(|| "before_turn must be a positive integer".to_string())?,
+            ),
+        };
+        let requested_session = match object.get("session_id") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or_else(|| "session_id must be a non-empty string".to_string())
+                    .and_then(parse_session_id)?,
+            ),
+        };
+        self.runtime.block_on(async {
+            let session_id = match requested_session {
+                Some(id) => id,
+                None => self.ensure_session().await?.id(),
+            };
+            let loaded = self
+                .store
+                .load_session(session_id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+            let turns = collect_turns(&loaded.messages);
+            let (page, has_more) = page_turns(&turns, before_turn, limit);
+            Ok(json!({
+                "ok": true,
+                "session_id": session_id.to_string(),
+                "turns": page,
+                "has_more": has_more,
+                "limit": limit,
+            })
+            .to_string())
+        })
+    }
+
     fn sessions_list_json(&self) -> Result<String, String> {
         self.runtime.block_on(async {
             let sessions = self.sessions_json().await?;
@@ -697,6 +759,7 @@ impl Plugin for AgentPlugin {
         let result = match name {
             "status" => self.status_json(),
             "state" => self.state_json(),
+            "history_turns" => self.history_turns(arguments),
             "sessions_list" => self.sessions_list_json(),
             "session_new" => self.session_new(),
             "session_switch" => self.session_switch(arguments),
@@ -765,6 +828,69 @@ fn parse_session_argument(arguments: &Value, allowed: &[&str]) -> Result<Session
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| "session_id must be a non-empty string".to_string())?;
     parse_session_id(value)
+}
+
+const DEFAULT_TURN_PAGE_SIZE: usize = 20;
+const MAX_TURN_PAGE_SIZE: usize = 100;
+const TURN_PROMPT_PREVIEW_LIMIT: usize = 50;
+const TURN_RESPONSE_PREVIEW_LIMIT: usize = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct TurnSummary {
+    turn: u64,
+    prompt: String,
+    response: String,
+}
+
+fn preview_text(text: &str, limit: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.chars().count() > limit {
+        let mut clipped: String = normalized.chars().take(limit.saturating_sub(1)).collect();
+        clipped = clipped.trim_end().to_string();
+        clipped.push('…');
+        clipped
+    } else {
+        normalized
+    }
+}
+
+fn collect_turns(messages: &[Message]) -> Vec<TurnSummary> {
+    let mut turns: Vec<TurnSummary> = Vec::new();
+    for message in messages {
+        match message.role {
+            Role::User => turns.push(TurnSummary {
+                turn: (turns.len() + 1) as u64,
+                prompt: preview_text(&message.content, TURN_PROMPT_PREVIEW_LIMIT),
+                response: String::new(),
+            }),
+            Role::Assistant => {
+                if let Some(turn) = turns.last_mut() {
+                    let response = preview_text(&message.content, TURN_RESPONSE_PREVIEW_LIMIT);
+                    if !response.is_empty() {
+                        turn.response = response;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    turns
+}
+
+fn page_turns(
+    turns: &[TurnSummary],
+    before_turn: Option<u64>,
+    limit: usize,
+) -> (Vec<TurnSummary>, bool) {
+    let end = match before_turn {
+        Some(before) => turns
+            .iter()
+            .position(|turn| turn.turn >= before)
+            .unwrap_or(turns.len()),
+        None => turns.len(),
+    };
+    let start = end.saturating_sub(limit);
+    (turns[start..end].to_vec(), start > 0)
 }
 
 fn session_title_from_messages(messages: &[Message]) -> String {
@@ -1062,6 +1188,43 @@ mod tests {
     }
 
     #[test]
+    fn turn_summaries_and_paging_follow_ui_contract() {
+        let mut messages = Vec::new();
+        for index in 1..=35 {
+            messages.push(Message::user(format!("prompt {index}")));
+            messages.push(Message::assistant(format!("answer {index}")));
+        }
+        let turns = collect_turns(&messages);
+        assert_eq!(turns.len(), 35);
+        let (page, has_more) = page_turns(&turns, None, 20);
+        assert_eq!(page.first().expect("first").turn, 16);
+        assert_eq!(page.last().expect("last").turn, 35);
+        assert!(has_more);
+        let (older, has_more) = page_turns(&turns, Some(16), 10);
+        assert_eq!(older.first().expect("first older").turn, 6);
+        assert_eq!(older.last().expect("last older").turn, 15);
+        assert!(has_more);
+        let (oldest, has_more) = page_turns(&turns, Some(6), 10);
+        assert_eq!(oldest.first().expect("oldest first").turn, 1);
+        assert_eq!(oldest.last().expect("oldest last").turn, 5);
+        assert!(!has_more);
+
+        let messages = vec![
+            Message::system("<skill_content name=\"ask-matt\">secret</skill_content>"),
+            Message::user("  hello\n  world  ".repeat(20)),
+            Message::assistant("  line1\n line2 ".repeat(30)),
+            Message::tool("call-1", "tool output"),
+            Message::assistant("last answer"),
+        ];
+        let turns = collect_turns(&messages);
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].turn, 1);
+        assert!(turns[0].prompt.chars().count() <= TURN_PROMPT_PREVIEW_LIMIT);
+        assert!(turns[0].prompt.ends_with('…'));
+        assert_eq!(turns[0].response, "last answer");
+    }
+
+    #[test]
     fn plugin_keeps_slash_command_as_user_message_and_hides_skill_body() {
         let temp = tempfile::tempdir().expect("tempdir");
         let skills = temp.path().join("skills");
@@ -1102,5 +1265,17 @@ mod tests {
         assert!(messages
             .iter()
             .any(|message| message["role"] == "assistant" && message["content"] == "done"));
+
+        let history = call_json(
+            &mut plugin,
+            "history_turns",
+            &json!({"session_id": state["session_id"], "limit": 20}),
+        );
+        let turns = history["turns"].as_array().expect("turns");
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["turn"], 1);
+        assert_eq!(turns[0]["prompt"], "/custom do it");
+        assert_eq!(turns[0]["response"], "done");
+        assert_eq!(history["has_more"], false);
     }
 }
