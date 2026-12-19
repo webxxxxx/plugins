@@ -4745,19 +4745,71 @@ fn xml_escape(value: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
+#[cfg(target_os = "windows")]
+fn reveal_powershell_command(path: &Path) -> (PathBuf, String) {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let powershell = root
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let is_file = path.is_file();
+    let target = if is_file {
+        path.parent().unwrap_or(path).to_path_buf()
+    } else {
+        path.to_path_buf()
+    };
+    let target_text = target.display().to_string().replace('\'', "''");
+    let file_text = path.display().to_string().replace('\'', "''");
+    let is_file_literal = if is_file { "$true" } else { "$false" };
+    let script = format!(
+        "$ErrorActionPreference = 'SilentlyContinue'\n\
+$target = '{target_text}'\n\
+$isFile = {is_file_literal}\n\
+$filePath = '{file_text}'\n\
+$shell = New-Object -ComObject Shell.Application\n\
+$found = $null\n\
+foreach ($w in $shell.Windows()) {{\n\
+  try {{\n\
+    $p = $w.Document.Folder.Self.Path\n\
+    if ($p -and ([IO.Path]::GetFullPath($p).TrimEnd('\\') -ieq [IO.Path]::GetFullPath($target).TrimEnd('\\'))) {{ $found = $w; break }}\n\
+  }} catch {{}}\n\
+}}\n\
+if ($found) {{\n\
+  try {{ $found.Visible = $true }} catch {{}}\n\
+  try {{\n\
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SvcdForeground {{ [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool BringWindowToTop(IntPtr hWnd); }}'\n\
+    $h = [IntPtr]$found.HWND\n\
+    [SvcdForeground]::ShowWindow($h, 9) | Out-Null\n\
+    [SvcdForeground]::BringWindowToTop($h) | Out-Null\n\
+    [SvcdForeground]::SetForegroundWindow($h) | Out-Null\n\
+  }} catch {{}}\n\
+}} else {{\n\
+  if ($isFile) {{ Start-Process explorer.exe -ArgumentList \"/select,`\"$filePath`\"\" }}\n\
+  else {{ Start-Process explorer.exe -ArgumentList \"/separate,`\"$target`\"\" }}\n\
+}}\n"
+    );
+    let bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    (
+        powershell,
+        format!(
+            "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand {encoded}"
+        ),
+    )
+}
+
+#[cfg(target_os = "windows")]
 fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let sid = session_user_sid(session)?;
-    let root = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let explorer = root.join("explorer.exe");
-    let args = if path.is_dir() {
-        format!("/separate,\"{}\"", path.display())
-    } else {
-        format!("/select,\"{}\"", path.display())
-    };
+    let (command, args) = reveal_powershell_command(path);
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -4767,7 +4819,7 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
     let xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <RegistrationInfo><Author>svcd</Author></RegistrationInfo>\r\n  <Triggers />\r\n  <Principals><Principal id=\"Author\"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n  <Settings><Enabled>true</Enabled><AllowStartOnDemand>true</AllowStartOnDemand><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy></Settings>\r\n  <Actions Context=\"Author\"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>\r\n</Task>",
         sid = xml_escape(&sid),
-        command = xml_escape(&explorer.display().to_string()),
+        command = xml_escape(&command.display().to_string()),
         arguments = xml_escape(&args),
     );
     let mut bytes = Vec::with_capacity(xml.len() * 2 + 2);
@@ -4844,13 +4896,9 @@ fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
         if current_windows_session() == Some(0) {
             return reveal_in_interactive_session(&path);
         }
-        let mut command = std::process::Command::new("explorer.exe");
-        if path.is_dir() {
-            command.arg(&path);
-        } else {
-            command.arg(format!("/select,{}", path.display()));
-        }
-        command
+        let (command, arguments) = reveal_powershell_command(&path);
+        std::process::Command::new(command)
+            .args(arguments.split_whitespace())
             .spawn()
             .map_err(|error| format!("打开资源管理器失败：{error}"))?;
         Ok(())
