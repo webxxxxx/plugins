@@ -20,6 +20,7 @@ const view = {
   compactionThreshold: 0,
   footerUi: null,
   mobileUi: null,
+  mobileMoreMenu: null,
   mobileSidebarOpen: false,
   mobileComposerOpen: false,
   revealSupported: false,
@@ -308,6 +309,7 @@ function ensureScrollBottomButton() {
   button.hidden = true;
   button.append(iconSvg('chevronDown', 14));
   const label = document.createElement('span');
+  label.className = 'agent-scroll-bottom-label';
   label.textContent = '回到底部';
   button.append(label);
   button.addEventListener('click', () => scrollToBottom());
@@ -321,8 +323,21 @@ function positionScrollBottomButton() {
   const scroller = byId('messages_scroll');
   if (!button || button.hidden || !scroller) return;
   const rect = scroller.getBoundingClientRect();
+  if (isMobileLayout()) {
+    const width = button.offsetWidth || 32;
+    const height = button.offsetHeight || 32;
+    button.style.left = `${Math.max(8, rect.right - width - 12)}px`;
+    button.style.right = 'auto';
+    button.style.top = `${Math.max(rect.top + 8, rect.bottom - height - 12)}px`;
+    button.style.bottom = 'auto';
+    button.style.transform = 'none';
+    return;
+  }
   button.style.left = `${rect.left + rect.width / 2}px`;
+  button.style.right = 'auto';
   button.style.top = `${Math.max(rect.top + 8, rect.bottom - (button.offsetHeight || 30) - 12)}px`;
+  button.style.bottom = 'auto';
+  button.style.transform = '';
 }
 
 function updateScrollBottomButton() {
@@ -821,6 +836,99 @@ function toggleHeaderPopover(kind) {
   positionHeaderPopover();
 }
 
+function hideMobileMoreMenu() {
+  if (view.mobileMoreMenu) view.mobileMoreMenu.hidden = true;
+}
+
+function ensureMobileMoreMenu() {
+  if (view.mobileMoreMenu?.isConnected) return view.mobileMoreMenu;
+  const menu = document.createElement('div');
+  menu.className = 'agent-mobile-more-menu';
+  menu.hidden = true;
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', '更多操作');
+  document.body.append(menu);
+  view.mobileMoreMenu = menu;
+  document.addEventListener('click', (event) => {
+    if (!view.mobileMoreMenu || view.mobileMoreMenu.hidden) return;
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target) return;
+    if (
+      view.headerUi?.moreButton?.contains(target) ||
+      view.mobileMoreMenu.contains(target)
+    ) {
+      return;
+    }
+    hideMobileMoreMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hideMobileMoreMenu();
+  });
+  window.addEventListener('resize', hideMobileMoreMenu);
+  return menu;
+}
+
+function renderMobileMoreMenu() {
+  const menu = ensureMobileMoreMenu();
+  menu.replaceChildren();
+  const runningTasks = view.tasks.filter((task) => task.status === 'running').length;
+  const taskCount = runningTasks > 0 ? runningTasks : view.tasks.length;
+  const items = [
+    {
+      icon: 'layers',
+      label: `后台任务${taskCount ? `（${taskCount}）` : ''}`,
+      action: () => {
+        hideMobileMoreMenu();
+        toggleHeaderPopover('tasks');
+      },
+    },
+    {
+      icon: 'compact',
+      label: '压缩上下文',
+      disabled: view.running || view.activeTab !== 'main',
+      action: () => {
+        hideMobileMoreMenu();
+        sendPrompt('/compact', { visible: false });
+      },
+    },
+    {
+      icon: 'refresh',
+      label: '刷新',
+      action: () => {
+        hideMobileMoreMenu();
+        refresh();
+      },
+    },
+  ];
+  for (const item of items) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'agent-mobile-more-item';
+    button.setAttribute('role', 'menuitem');
+    button.disabled = Boolean(item.disabled);
+    button.append(iconSvg(item.icon, 14), document.createTextNode(item.label));
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      item.action();
+    });
+    menu.append(button);
+  }
+}
+
+function toggleMobileMoreMenu() {
+  const menu = view.mobileMoreMenu;
+  if (menu && !menu.hidden) {
+    hideMobileMoreMenu();
+    return;
+  }
+  closeHeaderPopover();
+  renderMobileMoreMenu();
+  const rect = view.headerUi?.moreButton?.getBoundingClientRect();
+  menu.style.top = `${(rect?.bottom ?? 44) + 6}px`;
+  menu.style.right = '10px';
+  menu.hidden = false;
+}
+
 function ensureHeaderControls() {
   if (view.headerUi?.root?.isConnected) return view.headerUi;
   const actions = byId('header_actions');
@@ -828,17 +936,29 @@ function ensureHeaderControls() {
   const root = document.createElement('div');
   root.className = 'agent-header-controls';
   const subButton = setIconButton(document.createElement('button'), 'users', '查看子会话');
-  subButton.classList.add('agent-header-action');
+  subButton.classList.add('agent-header-action', 'agent-header-subagents');
   const taskButton = setIconButton(document.createElement('button'), 'layers', '查看后台任务');
-  taskButton.classList.add('agent-header-action');
-  root.append(subButton, taskButton);
+  taskButton.classList.add('agent-header-action', 'agent-header-tasks');
+  const moreButton = setIconButton(document.createElement('button'), 'more', '更多操作');
+  moreButton.classList.add('agent-header-action', 'agent-header-more');
+  root.append(subButton, taskButton, moreButton);
   actions.prepend(root);
   const popover = document.createElement('div');
   popover.className = 'agent-header-popover';
   popover.hidden = true;
   document.body.append(popover);
-  subButton.addEventListener('click', () => toggleHeaderPopover('subagents'));
-  taskButton.addEventListener('click', () => toggleHeaderPopover('tasks'));
+  subButton.addEventListener('click', () => {
+    hideMobileMoreMenu();
+    toggleHeaderPopover('subagents');
+  });
+  taskButton.addEventListener('click', () => {
+    hideMobileMoreMenu();
+    toggleHeaderPopover('tasks');
+  });
+  moreButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleMobileMoreMenu();
+  });
   document.addEventListener('click', (event) => {
     const ui = view.headerUi;
     if (!ui?.open) return;
@@ -850,11 +970,15 @@ function ensureHeaderControls() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeHeaderPopover();
   });
-  window.addEventListener('resize', closeHeaderPopover);
+  window.addEventListener('resize', () => {
+    closeHeaderPopover();
+    hideMobileMoreMenu();
+  });
   view.headerUi = {
     root,
     subButton,
     taskButton,
+    moreButton,
     popover,
     open: null,
     expandedJobs: new Set(),
