@@ -317,7 +317,22 @@ fn message_to_value(message: &Message) -> Value {
     };
     map.insert("role".to_string(), Value::String(role.to_string()));
 
-    if message.role == Role::Assistant && !message.tool_calls.is_empty() {
+    if message.role == Role::User && !message.images.is_empty() {
+        let mut parts = Vec::new();
+        if !message.content.is_empty() {
+            parts.push(serde_json::json!({
+                "type": "text",
+                "text": message.content,
+            }));
+        }
+        for image in &message.images {
+            parts.push(serde_json::json!({
+                "type": "image_url",
+                "image_url": { "url": image.data_url },
+            }));
+        }
+        map.insert("content".to_string(), Value::Array(parts));
+    } else if message.role == Role::Assistant && !message.tool_calls.is_empty() {
         if message.content.is_empty() {
             map.insert("content".to_string(), Value::Null);
         } else {
@@ -964,6 +979,7 @@ impl ResponseState {
             content: self.content.clone(),
             tool_calls,
             tool_call_id: None,
+            images: Vec::new(),
         };
         events.push(ModelEvent::Done {
             finish_reason,
@@ -1003,5 +1019,37 @@ fn parse_finish_reason(reason: &str) -> FinishReason {
         "tool_calls" => FinishReason::ToolCalls,
         "content_filter" => FinishReason::ContentFilter,
         other => FinishReason::Other(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::{ImageInput, Message};
+
+    #[test]
+    fn user_message_with_images_uses_openai_content_parts() {
+        let message = Message::user_with_images(
+            "describe",
+            vec![ImageInput::new(
+                "image/png",
+                "data:image/png;base64,AAAA",
+            )],
+        );
+        let value = message_to_value(&message);
+        assert_eq!(value["role"], "user");
+        assert_eq!(value["content"][0]["type"], "text");
+        assert_eq!(value["content"][0]["text"], "describe");
+        assert_eq!(value["content"][1]["type"], "image_url");
+        assert_eq!(
+            value["content"][1]["image_url"]["url"],
+            "data:image/png;base64,AAAA"
+        );
+    }
+
+    #[test]
+    fn text_only_user_message_keeps_string_content() {
+        let value = message_to_value(&Message::user("plain"));
+        assert_eq!(value["content"], "plain");
     }
 }

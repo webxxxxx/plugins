@@ -2,6 +2,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::tool::ToolCall;
 
+/// 用户消息中的图片内容（data URL，供 OpenAI-compatible image_url 使用）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageInput {
+    pub mime: String,
+    pub data_url: String,
+}
+
+impl ImageInput {
+    /// 创建图片内容。
+    pub fn new(mime: impl Into<String>, data_url: impl Into<String>) -> Self {
+        Self {
+            mime: mime.into(),
+            data_url: data_url.into(),
+        }
+    }
+}
+
 /// 会话消息角色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,6 +36,7 @@ pub struct Message {
     pub content: String,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
+    pub images: Vec<ImageInput>,
 }
 
 impl Message {
@@ -29,6 +47,7 @@ impl Message {
             content: content.into(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            images: Vec::new(),
         }
     }
 
@@ -54,6 +73,18 @@ impl Message {
             content: String::new(),
             tool_calls,
             tool_call_id: None,
+            images: Vec::new(),
+        }
+    }
+
+    /// 创建带图片内容的 user 消息。
+    pub fn user_with_images(content: impl Into<String>, images: Vec<ImageInput>) -> Self {
+        Self {
+            role: Role::User,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            images,
         }
     }
 
@@ -64,6 +95,7 @@ impl Message {
             content: content.into(),
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
+            images: Vec::new(),
         }
     }
 }

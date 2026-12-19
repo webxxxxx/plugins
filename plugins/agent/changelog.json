@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.26.0",
+      "date": "2026-12-19",
+      "changes": [
+        "多模态：Message/StoredMessage 支持 ImageInput（mime + data URL）与 run_with_images；OpenAI-compatible 请求按 OpenAI content array 发送 text + image_url，而不是只把图片路径拼进提示词。",
+        "chat 对图片附件读取文件编码 data URL（单图上限 8MB）并随用户消息发送；非图片附件继续提供路径清单；会话持久化恢复保留图片内容。"
+      ]
+    },
+    {
       "version": "0.25.0",
       "date": "2026-12-19",
       "changes": [
