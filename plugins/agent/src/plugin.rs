@@ -39,6 +39,8 @@ pub const CAPABILITIES: &[&str] = &[
     "mcp_save",
     "mcp_delete",
     "slash_suggestions",
+    "attachment_upload",
+    "session_set_options",
     "projects_list",
     "project_create",
     "project_rename",
@@ -56,10 +58,17 @@ pub const CAPABILITIES: &[&str] = &[
 ];
 
 /// 等待 UI 审批的桥；key 是一次工具调用的 id。
+#[derive(Debug, Clone, Default)]
+struct SessionPolicy {
+    auto_approve: Option<bool>,
+    mode: Option<String>,
+}
+
 struct ApprovalBridge {
     pending: StdMutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
     auto_approve: AtomicBool,
     timeout_secs: AtomicU64,
+    policies: StdMutex<HashMap<SessionId, SessionPolicy>>,
 }
 
 impl ApprovalBridge {
@@ -68,7 +77,22 @@ impl ApprovalBridge {
             pending: StdMutex::new(HashMap::new()),
             auto_approve: AtomicBool::new(auto_approve),
             timeout_secs: AtomicU64::new(timeout.as_secs().max(1)),
+            policies: StdMutex::new(HashMap::new()),
         }
+    }
+
+    fn set_session_policy(&self, session_id: SessionId, policy: SessionPolicy) {
+        self.policies
+            .lock()
+            .expect("approval policy lock poisoned")
+            .insert(session_id, policy);
+    }
+
+    fn remove_session_policy(&self, session_id: SessionId) {
+        self.policies
+            .lock()
+            .expect("approval policy lock poisoned")
+            .remove(&session_id);
     }
 
     fn set_policy(&self, auto_approve: bool, timeout: Duration) {
@@ -97,7 +121,23 @@ impl ApprovalBridge {
 #[async_trait]
 impl ApprovalHandler for ApprovalBridge {
     async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
-        if self.auto_approve.load(Ordering::Relaxed) {
+        let (session_auto, session_mode) = {
+            let policies = self.policies.lock().expect("approval policy lock poisoned");
+            let policy = policies.get(&request.session_id);
+            (
+                policy.and_then(|policy| policy.auto_approve),
+                policy.and_then(|policy| policy.mode.clone()),
+            )
+        };
+        if session_mode.as_deref() == Some("read_only") && request.requires_write {
+            return ApprovalDecision::Deny;
+        }
+        if session_mode.as_deref() == Some("full_access") {
+            return ApprovalDecision::Approve;
+        }
+        let auto_approve =
+            session_auto.unwrap_or_else(|| self.auto_approve.load(Ordering::Relaxed));
+        if auto_approve {
             return ApprovalDecision::Approve;
         }
         let tool_call_id = request.tool_call_id.clone();
@@ -144,6 +184,16 @@ impl ApprovalHandler for ApprovalBridge {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AttachmentInfo {
+    name: String,
+    path: String,
+    mime: String,
+    kind: String,
+    #[serde(default)]
+    size: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SessionOverride {
     #[serde(default)]
     title: Option<String>,
@@ -153,6 +203,14 @@ struct SessionOverride {
     last_user_at: Option<u64>,
     #[serde(default)]
     user_message_times: Vec<u64>,
+    #[serde(default)]
+    auto_approve: Option<bool>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    user_prompts: Vec<String>,
+    #[serde(default)]
+    user_attachments: Vec<Vec<AttachmentInfo>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -510,6 +568,21 @@ impl AgentPlugin {
             .unwrap_or(self.config.auto_approve)
     }
 
+    fn sync_session_policy(&self, session_id: SessionId) {
+        let policy = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let entry = overrides.sessions.get(&session_id.to_string());
+            SessionPolicy {
+                auto_approve: entry.and_then(|entry| entry.auto_approve),
+                mode: entry.and_then(|entry| entry.mode.clone()),
+            }
+        };
+        self.bridge.set_session_policy(session_id, policy);
+    }
+
     fn active_path(&self) -> PathBuf {
         self.data_dir.join("active-session")
     }
@@ -629,6 +702,7 @@ impl AgentPlugin {
         drop(state);
         self.persist_active(id);
         self.persist_project(&project);
+        self.sync_session_policy(id);
         Ok((session, project))
     }
 
@@ -805,7 +879,14 @@ impl AgentPlugin {
             };
             let messages = self.load_transcript(session_id).await;
             let sessions = self.sessions_json().await?;
-            let (last_user_at, user_message_times) = {
+            let (
+                last_user_at,
+                user_message_times,
+                session_auto_approve,
+                agent_mode,
+                user_prompts,
+                user_attachments,
+            ) = {
                 let overrides = self
                     .session_overrides
                     .lock()
@@ -815,6 +896,16 @@ impl AgentPlugin {
                     entry.and_then(|entry| entry.last_user_at),
                     entry
                         .map(|entry| entry.user_message_times.clone())
+                        .unwrap_or_default(),
+                    entry.and_then(|entry| entry.auto_approve),
+                    entry
+                        .and_then(|entry| entry.mode.clone())
+                        .unwrap_or_else(|| "workspace_write".to_string()),
+                    entry
+                        .map(|entry| entry.user_prompts.clone())
+                        .unwrap_or_default(),
+                    entry
+                        .map(|entry| entry.user_attachments.clone())
                         .unwrap_or_default(),
                 )
             };
@@ -850,6 +941,10 @@ impl AgentPlugin {
                 "sessions": sessions,
                 "last_user_at": last_user_at,
                 "user_message_times": user_message_times,
+                "session_auto_approve": session_auto_approve,
+                "agent_mode": agent_mode,
+                "user_prompts": user_prompts,
+                "user_attachments": user_attachments,
                 "usage": usage_json(&session.usage()),
             })
             .to_string())
@@ -1257,6 +1352,16 @@ impl AgentPlugin {
                     entry
                         .map(|entry| entry.user_message_times.clone())
                         .unwrap_or_default(),
+                    entry.and_then(|entry| entry.auto_approve),
+                    entry
+                        .and_then(|entry| entry.mode.clone())
+                        .unwrap_or_else(|| "workspace_write".to_string()),
+                    entry
+                        .map(|entry| entry.user_prompts.clone())
+                        .unwrap_or_default(),
+                    entry
+                        .map(|entry| entry.user_attachments.clone())
+                        .unwrap_or_default(),
                 )
             };
             let title = summary
@@ -1273,6 +1378,10 @@ impl AgentPlugin {
                 "read_only": active_id != Some(session_id),
                 "last_user_at": summary.1,
                 "user_message_times": summary.2,
+                "session_auto_approve": summary.3,
+                "agent_mode": summary.4,
+                "user_prompts": summary.5,
+                "user_attachments": summary.6,
             })
             .to_string())
         })
@@ -1981,6 +2090,175 @@ impl AgentPlugin {
         })
     }
 
+    fn attachment_upload(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "name" | "mime" | "data_base64") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "name must be a non-empty string".to_string())?
+            .to_string();
+        let mime = object
+            .get("mime")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let encoded = object
+            .get("data_base64")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "data_base64 must be a non-empty string".to_string())?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| "data_base64 不是有效的 base64".to_string())?;
+        if bytes.len() > 20 * 1024 * 1024 {
+            return Err("附件过大，最大 20MB".to_string());
+        }
+        self.runtime.block_on(async {
+            let (session_id, workspace) = match requested {
+                Some(id) => {
+                    let meta = self
+                        .store
+                        .list_sessions()
+                        .map_err(|error| format!("读取会话列表失败：{error}"))?
+                        .into_iter()
+                        .find(|meta| meta.id == id)
+                        .ok_or_else(|| format!("会话不存在：{id}"))?;
+                    (id, meta.workspace)
+                }
+                None => {
+                    let session = self.ensure_session().await?;
+                    (session.id(), session.workspace().to_path_buf())
+                }
+            };
+            let safe_name = safe_attachment_name(&name);
+            let directory = workspace.join("attachments").join(session_id.to_string());
+            std::fs::create_dir_all(&directory)
+                .map_err(|error| format!("创建附件目录失败：{error}"))?;
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            let filename = format!("{timestamp}-{safe_name}");
+            let path = directory.join(&filename);
+            std::fs::write(&path, &bytes).map_err(|error| format!("保存附件失败：{error}"))?;
+            let kind = if mime.starts_with("image/") {
+                "image"
+            } else if mime.starts_with("text/")
+                || matches!(mime.as_str(), "application/json" | "application/pdf")
+            {
+                "text"
+            } else {
+                "other"
+            };
+            let relative = format!("attachments/{session_id}/{filename}");
+            Ok(json!({
+                "ok": true,
+                "attachment": {
+                    "name": name,
+                    "path": relative,
+                    "mime": mime,
+                    "kind": kind,
+                    "size": bytes.len(),
+                },
+            })
+            .to_string())
+        })
+    }
+
+    fn session_set_options(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "auto_approve" | "mode") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        let auto_patch = match object.get("auto_approve") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(value) => {
+                Some(Some(value.as_bool().ok_or_else(|| {
+                    "auto_approve must be a boolean or null".to_string()
+                })?))
+            }
+        };
+        let mode_patch = match object.get("mode") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(value) => {
+                let mode = value
+                    .as_str()
+                    .ok_or_else(|| "mode must be a string or null".to_string())?;
+                if !matches!(mode, "read_only" | "workspace_write" | "full_access") {
+                    return Err("mode 必须是 read_only、workspace_write 或 full_access".to_string());
+                }
+                Some(Some(mode.to_string()))
+            }
+        };
+        self.runtime.block_on(async {
+            let session_id = match requested {
+                Some(id) => {
+                    let exists = self
+                        .store
+                        .load_session(id)
+                        .await
+                        .map_err(|error| format!("读取会话失败：{error}"))?;
+                    if exists.is_none() {
+                        return Err(format!("会话不存在：{id}"));
+                    }
+                    id
+                }
+                None => self.ensure_session().await?.id(),
+            };
+            let (auto_approve, mode) = {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides
+                    .sessions
+                    .entry(session_id.to_string())
+                    .or_default();
+                if let Some(value) = auto_patch {
+                    entry.auto_approve = value;
+                }
+                if let Some(value) = mode_patch {
+                    entry.mode = value;
+                }
+                (
+                    entry.auto_approve,
+                    entry
+                        .mode
+                        .clone()
+                        .unwrap_or_else(|| "workspace_write".to_string()),
+                )
+            };
+            self.save_session_overrides()?;
+            self.sync_session_policy(session_id);
+            Ok(json!({
+                "ok": true,
+                "session_id": session_id.to_string(),
+                "auto_approve": auto_approve,
+                "mode": mode,
+            })
+            .to_string())
+        })
+    }
+
     fn slash_suggestions(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -2227,6 +2505,7 @@ impl AgentPlugin {
             if let Some(project) = project {
                 self.persist_project(&project);
             }
+            self.sync_session_policy(id);
             self.emit_transcript(id, usage).await;
             Ok(json!({"ok": true, "session_id": id.to_string()}).to_string())
         })
@@ -2264,6 +2543,7 @@ impl AgentPlugin {
             if !deleted {
                 return Err(format!("会话不存在：{id}"));
             }
+            self.bridge.remove_session_policy(id);
             {
                 let mut overrides = self
                     .session_overrides
@@ -2378,21 +2658,110 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if key != "prompt" {
+            if !matches!(key.as_str(), "prompt" | "attachments") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
         let prompt = object
             .get("prompt")
             .and_then(Value::as_str)
-            .ok_or_else(|| "prompt must be a string".to_string())?;
-        if prompt.trim().is_empty() {
+            .ok_or_else(|| "prompt must be a string".to_string())?
+            .to_string();
+        let mut attachments: Vec<AttachmentInfo> = match object.get("attachments") {
+            None => Vec::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    let map = item
+                        .as_object()
+                        .ok_or_else(|| "attachments must contain objects".to_string())?;
+                    let path = map
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty())
+                        .ok_or_else(|| "attachment.path must be non-empty".to_string())?
+                        .to_string();
+                    let name = map
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("attachment")
+                        .to_string();
+                    let mime = map
+                        .get("mime")
+                        .and_then(Value::as_str)
+                        .unwrap_or("application/octet-stream")
+                        .to_string();
+                    let kind = map
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("other")
+                        .to_string();
+                    let size = map.get("size").and_then(Value::as_u64).unwrap_or(0);
+                    Ok(AttachmentInfo {
+                        name,
+                        path,
+                        mime,
+                        kind,
+                        size,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            Some(_) => return Err("attachments must be an array".to_string()),
+        };
+        if prompt.trim().is_empty() && attachments.is_empty() {
             return Err("prompt must not be empty".to_string());
         }
-        let prompt = prompt.to_string();
+        let original_prompt = prompt.clone();
         let started = self.runtime.block_on(async {
             let session = self.ensure_session().await?;
             let session_id = session.id();
+            let workspace_canon = std::fs::canonicalize(session.workspace())
+                .map_err(|error| format!("当前项目工作区不可用：{error}"))?;
+            for attachment in &mut attachments {
+                let requested = Path::new(&attachment.path);
+                let candidate = if requested.is_absolute() {
+                    requested.to_path_buf()
+                } else {
+                    workspace_canon.join(requested)
+                };
+                let canonical = std::fs::canonicalize(&candidate)
+                    .map_err(|_| format!("附件不存在：{}", attachment.path))?;
+                if !canonical.starts_with(&workspace_canon) {
+                    return Err("附件路径超出当前项目工作区".to_string());
+                }
+                let metadata = std::fs::metadata(&canonical)
+                    .map_err(|error| format!("读取附件元数据失败：{error}"))?;
+                if !metadata.is_file() {
+                    return Err("附件必须是文件".to_string());
+                }
+                attachment.path = canonical
+                    .strip_prefix(&workspace_canon)
+                    .unwrap_or(&canonical)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                attachment.size = metadata.len();
+            }
+            let mut model_prompt = prompt;
+            if !attachments.is_empty() {
+                if !model_prompt.trim().is_empty() {
+                    model_prompt.push_str("\n\n");
+                } else {
+                    model_prompt.push_str("请查看用户上传的附件。\n\n");
+                }
+                model_prompt.push_str("[用户上传的附件]\n");
+                for attachment in &attachments {
+                    model_prompt.push_str(&format!(
+                        "- {} ({}, {}, {} bytes): {}\n",
+                        attachment.name,
+                        attachment.kind,
+                        attachment.mime,
+                        attachment.size,
+                        attachment.path
+                    ));
+                }
+                model_prompt.push_str("请按需使用文件工具读取附件。\n");
+            }
+            self.sync_session_policy(session_id);
             let generation = {
                 let mut state = self.state.lock().await;
                 let Some(active) = state.active.as_mut() else {
@@ -2407,7 +2776,7 @@ impl AgentPlugin {
                 active.running = true;
                 active.generation
             };
-            let run = match session.run(prompt).await {
+            let run = match session.run(model_prompt).await {
                 Ok(run) => run,
                 Err(error) => {
                     let mut state = self.state.lock().await;
@@ -2435,6 +2804,8 @@ impl AgentPlugin {
                     .or_default();
                 entry.last_user_at = Some(now);
                 entry.user_message_times.push(now);
+                entry.user_prompts.push(original_prompt);
+                entry.user_attachments.push(attachments);
             }
             self.save_session_overrides()?;
             Ok::<_, String>((session, run, generation, session_id, turn_id))
@@ -2499,6 +2870,8 @@ impl Plugin for AgentPlugin {
             "state" => self.state_json(),
             "history_turns" => self.history_turns(arguments),
             "slash_suggestions" => self.slash_suggestions(arguments),
+            "attachment_upload" => self.attachment_upload(arguments),
+            "session_set_options" => self.session_set_options(arguments),
             "presets_list" => self.presets_list_json(),
             "preset_save" => self.preset_save(arguments),
             "preset_delete" => self.preset_delete(arguments),
@@ -2688,6 +3061,35 @@ const WINDOWS_RESERVED_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
+
+fn safe_attachment_name(value: &str) -> String {
+    let base = Path::new(value)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("attachment");
+    let cleaned: String = base
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .take(120)
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').to_string();
+    if trimmed.is_empty() {
+        "attachment".to_string()
+    } else {
+        trimmed
+    }
+}
 
 fn project_for_workspace(root: &Path, workspace: &Path) -> Option<String> {
     let relative = workspace.strip_prefix(root).ok()?;
@@ -3539,6 +3941,103 @@ mod tests {
         call_json(&mut plugin, "preset_activate", &json!({"id": preset_id}));
         let switched = call_json(&mut plugin, "slash_suggestions", &json!({"query": "ot"}));
         assert_eq!(switched["skills"][0]["name"], "other");
+    }
+
+    #[test]
+    fn plugin_attachments_and_session_options_follow_contract() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: start_text_model(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = state["session_id"].as_str().expect("session").to_string();
+        let upload = call_json(
+            &mut plugin,
+            "attachment_upload",
+            &json!({
+                "session_id": session_id,
+                "name": "note.txt",
+                "mime": "text/plain",
+                "data_base64": base64::engine::general_purpose::STANDARD.encode("hello")
+            }),
+        );
+        let attachment = upload["attachment"].clone();
+        let path = attachment["path"].as_str().expect("attachment path");
+        assert!(temp
+            .path()
+            .join("workspace")
+            .join("default")
+            .join(path)
+            .is_file());
+        let ToolOutcome::Error(_) = plugin.call(
+            "attachment_upload",
+            &json!({"name": "bad.txt", "data_base64": "***"}),
+        ) else {
+            panic!("invalid base64 should fail");
+        };
+
+        let read_only = call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": session_id, "mode": "read_only", "auto_approve": true}),
+        );
+        assert_eq!(read_only["mode"], "read_only");
+        assert_eq!(read_only["auto_approve"], true);
+        let parsed_session = parse_session_id(&session_id).expect("session id");
+        let write_request = ApprovalRequest {
+            session_id: parsed_session,
+            workspace: temp.path().join("workspace").join("default"),
+            tool_call_id: "call-1".to_string(),
+            tool_name: "write_file".to_string(),
+            arguments: json!({}),
+            requires_write: true,
+        };
+        assert!(matches!(
+            plugin
+                .runtime
+                .block_on(plugin.bridge.decide(write_request.clone())),
+            ApprovalDecision::Deny
+        ));
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"mode": "full_access"}),
+        );
+        assert!(matches!(
+            plugin.runtime.block_on(plugin.bridge.decide(write_request)),
+            ApprovalDecision::Approve
+        ));
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["agent_mode"], "full_access");
+        assert_eq!(state["session_auto_approve"], true);
+
+        call_json(
+            &mut plugin,
+            "chat",
+            &json!({"prompt": "看看附件", "attachments": [attachment]}),
+        );
+        let state = wait_idle(&mut plugin);
+        assert_eq!(state["user_prompts"][0], "看看附件");
+        assert_eq!(state["user_attachments"][0][0]["name"], "note.txt");
+        assert!(state["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .any(|message| message["role"] == "assistant" && message["content"] == "done"));
+
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"mode": "workspace_write", "auto_approve": null}),
+        );
+        let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored");
+        let state = call_json(&mut restored, "state", &json!({}));
+        assert_eq!(state["agent_mode"], "workspace_write");
+        assert!(state["session_auto_approve"].is_null());
+        assert_eq!(state["user_prompts"][0], "看看附件");
     }
 
     #[test]

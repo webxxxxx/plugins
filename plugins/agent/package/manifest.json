@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 配置管理、右侧历史导航、文件预览、工具审批与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
@@ -489,6 +489,57 @@
         "properties": {
           "query": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "attachment_upload",
+      "desc": "上传附件到当前会话 workspace 的 attachments/<session_id>/ 目录；返回相对路径/类型/大小",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "data_base64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "data_base64"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_set_options",
+      "desc": "设置会话级 auto_approve（null 跟随全局默认）与 Agent 模式（read_only/workspace_write/full_access）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false

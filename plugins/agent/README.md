@@ -21,6 +21,8 @@
 - 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠并显示最新步骤和步数，点击展开；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
 - 审批中断恢复：会话恢复时若发现 assistant tool_calls 缺少对应 tool 结果，agent-core 会为缺失调用补齐中断说明的合成 tool 结果（不修改 JSONL、多次恢复幂等），避免后续模型请求因消息序列非法而报错；模型/回合错误在重渲染后保持可见，直到发送下一条任务或切换/新建会话。
 - 输入框斜杠自动补全：输入 `/` 或前缀时在输入框上方显示系统命令（`/clear`、`/compact`）与技能候选，显示图标/类型/描述/参数提示；ArrowUp/ArrowDown 选择、Enter/Tab 接受、Esc 关闭，鼠标可点击/悬停；只替换当前 token 并追加空格，不自动发送；只读标签页禁用，加载失败静默降级。
+- 输入框工具栏：回形针上传附件（多选）、粘贴截图、附件 chips 预览/移除；发送时附件保存到当前会话 workspace 的 `attachments/<session_id>/`，原文与附件清单持久化，模型可见附件路径/类型/大小。
+- 会话级自动审批与 Agent 模式：输入框工具栏可切换本会话自动审批（全局配置/预设仅作为默认值），并选择 Agent 模式（仅可查看 `read_only`、工作区内修改 `workspace_write`、完全权限 `full_access`）；设置按会话持久化，审批桥按会话策略执行（read_only 拒绝写操作、full_access 自动批准）。
 - 资源管理器定位：状态返回 `reveal_supported`；GUI 版在文件名/预览弹窗中显示定位图标，点击调用 `reveal_path`（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent` 与 Matt skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。
@@ -34,6 +36,8 @@
 | `state` | 读取当前会话完整消息、会话列表、项目列表与 usage；没有活动会话时恢复或新建 |
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
+| `attachment_upload` | 上传附件到当前会话 workspace 的 attachments 目录，返回相对路径/类型/大小 |
+| `session_set_options` | 设置会话级自动审批覆盖与 Agent 模式（read_only/workspace_write/full_access） |
 | `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；激活后重建新会话 Core |
 | `mcp_list` / `mcp_save` / `mcp_delete` | MCP 服务器配置与项目分配管理（运行时常驻客户端接入见 #991） |
 | `subagent_children` | 解析 subagent 工具结果，返回子会话树与运行中子代理 |
@@ -74,9 +78,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.12.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.13.0-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.12.0-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.13.0-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 
