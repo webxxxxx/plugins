@@ -207,7 +207,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    body.dataset.waiting = String(Boolean(document.querySelector('.agent-session-waiting svg')));
+    body.dataset.waiting = String(Boolean(document.querySelector('.agent-session-waiting .agent-session-spinner')));
     body.dataset.send = String(!document.querySelector('[data-a2ui-id="send_button"]')?.disabled);
     document.querySelector('[title="查看子会话"]')?.click();
     await new Promise((r) => setTimeout(r, 200));

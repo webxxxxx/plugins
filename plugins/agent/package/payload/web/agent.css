@@ -875,3 +875,54 @@ body {
 .agent-session-menu-item.active svg { color: #4f8df7; }
 .agent-dialog-confirm:hover,
 .agent-settings-primary:hover { background: #3b7bea; }
+
+
+/* 会话列表/项目列表/聊天字号细节（对齐 DSH 中性风格） */
+.agent-session-row { padding: 8px 10px 7px; border-radius: 8px; background: transparent; transition: background .12s ease; }
+.agent-session-row.active { background: transparent; }
+.agent-session-row:hover { background: #f2f3f5; }
+.agent-session-title,
+.agent-session-row.pinned .agent-session-title { font-weight: 400 !important; color: #1f2937; }
+.agent-session-row.pinned .agent-session-title { color: #3b7bea; }
+.agent-session-row:hover .agent-session-title { color: #111827; }
+.agent-session-title { font-size: 13px; line-height: 1.45; }
+.agent-session-meta { font-size: 11px; color: #8a909a; }
+.agent-session-dot { width: 6px; height: 6px; border-radius: 999px; background: transparent; flex: 0 0 auto; margin-right: 5px; }
+.agent-session-dot.idle { background: transparent; }
+.agent-session-dot.done { background: #22c55e; box-shadow: 0 0 0 2px rgba(34, 197, 94, .14); }
+.agent-session-waiting {
+  width: 14px;
+  height: 14px;
+  margin-right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: #4f8df7;
+}
+.agent-session-spinner {
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.8px solid rgba(79, 141, 247, .22);
+  border-top-color: #4f8df7;
+  animation: agent-spin .8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .agent-session-spinner { animation: none; } }
+.agent-msg { font-size: 14px; line-height: 1.62; }
+.agent-user { font-size: 14px; line-height: 1.6; }
+.agent-content { font-size: 14px; line-height: 1.65; }
+.agent-content p { line-height: 1.65; }
+.agent-content li { line-height: 1.6; }
+.agent-content code { font-size: 12px; }
+.agent-role { font-size: 11.5px; }
+.agent-project-row { background: transparent !important; border-radius: 6px; cursor: pointer; }
+.agent-project-row:hover { background: transparent !important; }
+.agent-project-row.active { background: transparent !important; color: #374151 !important; }
+.agent-project-row .agent-project-toggle svg { color: #6b7280; transition: color .12s ease; }
+.agent-project-row.active .agent-project-toggle svg { color: #6b7280; }
+.agent-project-row:hover .agent-project-toggle svg,
+.agent-project-row.active:hover .agent-project-toggle svg { color: #4f8df7 !important; }
+.agent-project-row:hover .agent-project-title { color: #111827; }
+.agent-project-title { font-weight: 500; }
