@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.23.1",
+      "date": "2026-12-19",
+      "changes": [
+        "修复 MCP 配置变更/重建 Core 后旧 Core 被 drop 触发 registry.shutdown，关闭仍处于活动状态的会话，导致下一条消息报“启动回合失败：会话已关闭”。ActiveSession 持有其 Core 引用直到会话切换/关闭。"
+      ]
+    },
+    {
       "version": "0.23.0",
       "date": "2026-12-19",
       "changes": [
