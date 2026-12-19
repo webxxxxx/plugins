@@ -798,6 +798,23 @@ await runCheck(
       document.querySelector('.agent-header-popover')?.hidden === false &&
         document.querySelector('.agent-header-popover')?.textContent?.includes('后台任务'),
     );
+    const subagents = document.querySelector('.agent-header-subagents');
+    subagents?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const popover = document.querySelector('.agent-header-popover');
+    const popoverRect = popover?.getBoundingClientRect();
+    const mainRect = main?.getBoundingClientRect();
+    body.dataset.mobilepopover = String(
+      Boolean(popover) &&
+        popover.hidden === false &&
+        Boolean(popoverRect && mainRect) &&
+        Math.abs(
+          popoverRect.left + popoverRect.width / 2 - (mainRect.left + mainRect.width / 2),
+        ) <= 2 &&
+        popoverRect.left >= mainRect.left &&
+        popoverRect.right <= mainRect.right,
+    );
+    subagents?.click();
     document.querySelector('.agent-settings-entry')?.click();
     await new Promise((r) => setTimeout(r, 260));
     const dialog = document.querySelector('.agent-settings-dialog');
@@ -822,6 +839,7 @@ await runCheck(
     mobileheader: 'true',
     mobilemore: 'true',
     mobilemoretask: 'true',
+    mobilepopover: 'true',
     mobilesettings: 'true',
   },
   4500,

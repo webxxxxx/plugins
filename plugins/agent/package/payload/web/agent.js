@@ -538,7 +538,24 @@ function positionHeaderPopover() {
   if (!ui || !ui.open) return;
   const button = ui.open === 'subagents' ? ui.subButton : ui.taskButton;
   const rect = button.getBoundingClientRect();
-  ui.popover.style.top = `${Math.min(rect.bottom + 6, window.innerHeight - 80)}px`;
+  const top = `${Math.min(rect.bottom + 8, Math.max(8, window.innerHeight - 120))}px`;
+  if (isMobileLayout()) {
+    const mainRect = byId('main')?.getBoundingClientRect();
+    const panelLeft = mainRect && mainRect.width > 0 ? mainRect.left : 0;
+    const panelWidth =
+      mainRect && mainRect.width > 0 ? mainRect.width : window.innerWidth;
+    const width = Math.max(240, Math.min(420, panelWidth - 24));
+    ui.popover.style.width = `${width}px`;
+    ui.popover.style.left = `${panelLeft + (panelWidth - width) / 2}px`;
+    ui.popover.style.right = 'auto';
+    ui.popover.style.transform = 'none';
+    ui.popover.style.top = top;
+    return;
+  }
+  ui.popover.style.width = '';
+  ui.popover.style.left = '';
+  ui.popover.style.transform = '';
+  ui.popover.style.top = top;
   ui.popover.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
 }
 
