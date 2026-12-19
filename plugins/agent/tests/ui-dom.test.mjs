@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets }) {
+function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -34,6 +34,7 @@ const backgroundTasks = ${JSON.stringify(backgroundTasks ?? { ok: true, tasks: [
 const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
 const status = ${JSON.stringify(status ?? null)};
 const presets = ${JSON.stringify(presets ?? null)};
+const historyOlder = ${JSON.stringify(historyOlder ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -68,7 +69,22 @@ export function pluginUI() {
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify({ ok: true, commands: [], skills: [] });
       if (name === 'file_preview') return JSON.stringify(filePreview ?? { ok: false });
-      if (name === 'session_view') return JSON.stringify({ ok: true, session_id: '42', title: '子代理任务', messages: [{ role: 'user', content: '子代理任务', tool_calls: [], tool_call_id: null, image_count: 0 }], user_message_times: [Date.now()], last_user_at: Date.now(), running: true });
+      if (name === 'session_view') {
+        if (historyOlder && args.session_id === state.session_id) {
+          return JSON.stringify({
+            ok: true,
+            session_id: state.session_id,
+            messages: historyOlder.messages,
+            messages_offset: historyOlder.messages_offset ?? 0,
+            messages_total: historyOlder.messages_total ?? 60,
+            user_turns_before: historyOlder.user_turns_before ?? 0,
+            user_message_times: [Date.now()],
+            last_user_at: Date.now(),
+            running: false,
+          });
+        }
+        return JSON.stringify({ ok: true, session_id: '42', title: '子代理任务', messages: [{ role: 'user', content: '子代理任务', tool_calls: [], tool_call_id: null, image_count: 0 }], user_message_times: [Date.now()], last_user_at: Date.now(), running: true });
+      }
       return JSON.stringify({ ok: true });
     },
     subscribe(handlers) { globalThis.__agentHandlers = [...(globalThis.__agentHandlers ?? []), handlers]; return { close() {} }; },
@@ -651,6 +667,68 @@ await runCheck(
   { scrollinit: 'true', scrollshown: 'true', scrollback: 'true' },
 );
 console.log('ui-dom scroll bottom button test passed');
+
+const stateHistoryPaged = {
+  ...stateMarkdown,
+  user_prompts: [
+    '更早的问题',
+    '更早的第二个问题',
+    ...Array.from({ length: 22 }, (_, index) => `问题 ${index + 3}`),
+  ],
+  messages: Array.from({ length: 10 }, (_, index) => [
+    { role: 'user', content: `最近问题 ${index + 1}`, tool_calls: [], tool_call_id: null, image_count: 0 },
+    { role: 'assistant', content: `最近回答 ${index + 1}：这里是较长的回复内容。`, tool_calls: [], tool_call_id: null, image_count: 0 },
+  ]).flat(),
+  messages_offset: 20,
+  messages_total: 60,
+  user_turns_before: 10,
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateHistoryPaged,
+    historyOlder: {
+      messages: [
+        { role: 'user', content: '更早的问题', tool_calls: [], tool_call_id: null, image_count: 0 },
+        { role: 'assistant', content: '更早的回答', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+      messages_offset: 0,
+      messages_total: 60,
+      user_turns_before: 0,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    body.dataset.historybefore = String(
+      scroller &&
+        ![...document.querySelectorAll('.agent-user')].some((node) =>
+          node.textContent.includes('更早的问题'),
+        ),
+    );
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const calls = globalThis.__pluginArgs ?? [];
+    body.dataset.historyloaded = String(
+      calls.some(
+        (call) =>
+          call.name === 'session_view' &&
+          call.args?.session_id === 'session-1' &&
+          Number(call.args?.offset) < 20,
+      ) &&
+        [...document.querySelectorAll('.agent-user')].some((node) =>
+          node.textContent.includes('更早的问题'),
+        ),
+    );
+
+  }, 1200);`,
+  { historybefore: 'true', historyloaded: 'true' },
+);
+console.log('ui-dom auto load older history test passed');
 
 await runCheck(
   browser,
