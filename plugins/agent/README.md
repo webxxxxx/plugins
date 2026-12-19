@@ -19,7 +19,7 @@
 - 对话内容由 `agent-markdown.js` 安全渲染 Markdown：标题、段落、粗斜体、行内代码、围栏代码块（语言标签与复制按钮）、列表、引用、表格、链接、图片；所有文本转义、URL 白名单，支持流式刷新。
 - 文件高亮与预览：`write_file`/`edit_file` 写入的文件名在工具卡片与 assistant 文本中高亮；点击文本/图片在聊天区顶部独立文件标签页中预览（多文件可切换/关闭，含下载/定位图标），其它文件直接下载；Markdown 中的相对文件链接按项目工作区解析并以同样方式打开；路径严格限制在当前项目工作区内。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
-- 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡右下角显示发送时间与复制图标；只读子会话/文件页不显示引用操作。
+- 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡下方只显示发送时间与复制图标（不再提供单条消息编辑/重发/回退按钮）；只读子会话/文件页不显示引用操作。
 - 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠；运行中显示最新步骤的工具目标/命令摘要（exec 显示 argv、文件工具显示路径、搜索显示模式与范围），已完成组显示按次数排序的前三类活动摘要（不显示步数），展开正文限高 min(400px, 50vh) 内部滚动；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
 - 上下文 token 计量：采用与 DSH 一致的字符启发式估算（约 4 ASCII 字符/token，非 ASCII 1 字符/token，加消息/角色/工具结构开销）与提供方 prompt tokens 锚点（仅当提供方用量不低于请求表面估算，且只计入锚点后的表面增量）；侧栏底部设置与版本之间显示“上下文 占比% · 已用/窗口”，悬停显示自动压缩阈值与累计 tokens，接近阈值变琥珀色、达到阈值变红，空闲时可点击触发 /compact。自动压缩判定同样使用锚定后的上下文压力，用量缺失或异常时退回启发式估算。
 - 审批与压缩恢复：`state` 返回 `pending_approvals` 与 `compactions`；刷新/重连后待审批卡片自动恢复并按 tool_call_id 去重，审批超时/处理后清理；JSONL 中的压缩摘要恢复为可折叠“上下文已压缩”卡片。
@@ -92,9 +92,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.40.2-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.40.3-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.40.2-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.40.3-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

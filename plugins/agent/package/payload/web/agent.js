@@ -2845,62 +2845,6 @@ function buildUserMessageNode(content, turnNumber, time, attachments = []) {
     }
   });
   meta.append(copyButton);
-  if (Number.isFinite(turnNumber)) {
-    const action = (icon, title, handler) => {
-      const button = setIconButton(document.createElement('button'), icon, title);
-      button.classList.add('agent-user-copy');
-      button.disabled = view.running;
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        handler();
-      });
-      return button;
-    };
-    meta.append(
-      action('edit', '编辑并重发', async () => {
-        const result = await openAgentDialog({
-          title: '编辑消息',
-          input: true,
-          defaultValue: content,
-          confirmTitle: '保存并重发',
-        });
-        if (!result.confirmed) return;
-        const next = String(result.value ?? '').trim();
-        if (!next) return;
-        try {
-          await rewindTurn(turnNumber);
-          await sendPrompt(next, { visible: true, queuedAttachments: [] });
-        } catch (error) {
-          showError(`编辑重发失败：${error.message ?? error}`);
-        }
-      }),
-      action('refresh', '重发此消息', async () => {
-        if (view.running) return;
-        try {
-          await rewindTurn(turnNumber);
-          await sendPrompt(content, { visible: true, queuedAttachments: attachments });
-        } catch (error) {
-          showError(`重发失败：${error.message ?? error}`);
-        }
-      }),
-      action('undo', '回退到此消息之前', async () => {
-        if (view.running) return;
-        const result = await openAgentDialog({
-          title: '回退会话',
-          message: `回退到第 ${turnNumber} 条用户消息之前？后续回复会从会话中移除。`,
-          confirmIcon: 'undo',
-          confirmTitle: '回退',
-          danger: true,
-        });
-        if (!result.confirmed) return;
-        try {
-          await rewindTurn(turnNumber);
-        } catch (error) {
-          showError(`回退失败：${error.message ?? error}`);
-        }
-      }),
-    );
-  }
   if (Array.isArray(attachments) && attachments.length > 0) {
     const attachmentsRow = document.createElement('div');
     attachmentsRow.className = 'agent-user-attachments';
