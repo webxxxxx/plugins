@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.30.0",
+      "date": "2026-12-19",
+      "changes": [
+        "Markdown 代码块基础语法高亮（注释/字符串/数字/关键字）；edit_file 工具卡显示红减/绿增 diff。",
+        "MCP 设置新增“MCP 诊断”面板：展示各 server 工具、readOnlyHint、错误与开关，支持 mcp_toggle_tool 更新 allow/deny 并重建 Core。"
+      ]
+    },
+    {
       "version": "0.29.0",
       "date": "2026-12-19",
       "changes": [

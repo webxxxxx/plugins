@@ -2449,12 +2449,33 @@ function appendToolCard(container, call) {
     files.append(createFileChip(filePath));
     details.append(files);
   }
-  const pre = document.createElement('pre');
-  pre.textContent =
-    typeof call.arguments === 'string'
-      ? call.arguments
-      : JSON.stringify(call.arguments ?? {}, null, 2);
-  details.append(pre);
+  const args = parseToolArguments(call);
+  if (name === 'edit_file' && typeof args.old === 'string' && typeof args.new === 'string') {
+    const diff = document.createElement('pre');
+    diff.className = 'agent-diff';
+    const oldLines = args.old.split('\n').slice(0, 120);
+    const newLines = args.new.split('\n').slice(0, 120);
+    for (const line of oldLines) {
+      const row = document.createElement('div');
+      row.className = 'agent-diff-del';
+      row.textContent = `- ${line}`;
+      diff.append(row);
+    }
+    for (const line of newLines) {
+      const row = document.createElement('div');
+      row.className = 'agent-diff-add';
+      row.textContent = `+ ${line}`;
+      diff.append(row);
+    }
+    details.append(diff);
+  } else {
+    const pre = document.createElement('pre');
+    pre.textContent =
+      typeof call.arguments === 'string'
+        ? call.arguments
+        : JSON.stringify(call.arguments ?? {}, null, 2);
+    details.append(pre);
+  }
   container.append(details);
 }
 
@@ -3381,6 +3402,15 @@ function renderMcpTab(dom) {
       'MCP 管理',
       '复用系统组件 MCP 出站客户端的 server；这里只配置哪些项目可以使用，具体传输/凭据在系统组件配置中维护。',
       [
+        settingsActionButton('search', 'MCP 诊断', async () => {
+          try {
+            const raw = await ui.invoke('mcp_diagnostics', {}, { timeoutMs: 30000 });
+            settingsState.mcpDiagnostics = JSON.parse(raw);
+            renderSettings();
+          } catch (error) {
+            showError(`MCP 诊断失败：${error.message ?? error}`);
+          }
+        }),
         settingsActionButton('plus', '新增 MCP 项目分配', () => {
           settingsState.editing = { isNew: true, server: { name: '' } };
           renderSettings();
@@ -3519,6 +3549,63 @@ function renderMcpTab(dom) {
     list.append(empty);
   }
   dom.content.append(list);
+  const diagnostics = settingsState.mcpDiagnostics;
+  if (diagnostics) {
+    const panel = document.createElement('div');
+    panel.className = 'agent-settings-list';
+    const title = document.createElement('div');
+    title.className = 'agent-settings-card-title';
+    title.textContent = 'MCP 诊断';
+    panel.append(title);
+    for (const server of diagnostics.servers ?? []) {
+      const card = document.createElement('div');
+      card.className = 'agent-settings-card';
+      const info = document.createElement('div');
+      info.className = 'agent-settings-card-info';
+      const head = document.createElement('div');
+      head.className = 'agent-settings-card-title';
+      head.textContent = `${server.name}${server.reserved ? '（保留）' : ''}`;
+      const meta = document.createElement('div');
+      meta.className = 'agent-settings-card-meta';
+      meta.textContent = server.error
+        ? `错误：${server.error}`
+        : `${(server.tools ?? []).length} 个工具${server.assigned ? '' : ' · 未分配'}`;
+      info.append(head, meta);
+      card.append(info);
+      for (const tool of server.tools ?? []) {
+        const row = document.createElement('label');
+        row.className = 'agent-settings-check';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = Boolean(tool.allowed);
+        box.disabled = !server.assigned;
+        box.addEventListener('change', async () => {
+          try {
+            await ui.invoke(
+              'mcp_toggle_tool',
+              { server: server.name, tool: tool.name, allowed: box.checked },
+              { timeoutMs: 15000 },
+            );
+            const raw = await ui.invoke('mcp_diagnostics', {}, { timeoutMs: 30000 });
+            settingsState.mcpDiagnostics = JSON.parse(raw);
+            await loadSettingsData();
+          } catch (error) {
+            box.checked = !box.checked;
+            showError(`切换工具失败：${error.message ?? error}`);
+          }
+        });
+        row.append(
+          box,
+          document.createTextNode(
+            `${tool.name}${tool.read_only ? '（只读）' : ''}${tool.allowed ? '' : '（禁用）'}`,
+          ),
+        );
+        card.append(row);
+      }
+      panel.append(card);
+    }
+    dom.content.append(panel);
+  }
 }
 
 function renderProjectsTab(dom) {

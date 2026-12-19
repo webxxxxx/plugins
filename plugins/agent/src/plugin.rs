@@ -44,6 +44,8 @@ pub const CAPABILITIES: &[&str] = &[
     "mcp_list",
     "mcp_save",
     "mcp_delete",
+    "mcp_diagnostics",
+    "mcp_toggle_tool",
     "slash_suggestions",
     "attachment_upload",
     "session_set_options",
@@ -2793,6 +2795,159 @@ impl AgentPlugin {
         Ok(())
     }
 
+    fn mcp_diagnostics(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        if !object.is_empty() {
+            return Err(format!(
+                "unknown argument: {}",
+                object.keys().next().cloned().unwrap_or_default()
+            ));
+        }
+        let client = SvcdPluginClient::new();
+        let servers_value = self
+            .runtime
+            .block_on(client.call("mcp.servers", json!({})))
+            .map_err(|error| format!("读取 MCP server 列表失败：{error}"))?;
+        let servers_value = match servers_value {
+            Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+            value => value,
+        };
+        let assignments = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let mut servers = Vec::new();
+        for item in servers_value
+            .get("servers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
+            let Some(name) = item.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let reserved = is_reserved_mcp_server(name);
+            let assignment = assignments
+                .servers
+                .iter()
+                .find(|server| server.name == name);
+            let mut tools = Vec::new();
+            let mut error = None;
+            if reserved {
+                error = Some("宿主桥接保留 server，未向 agent 暴露工具".to_string());
+            } else {
+                match self
+                    .runtime
+                    .block_on(client.call("mcp.tools", json!({"server": name})))
+                {
+                    Ok(value) => {
+                        let value = match value {
+                            Value::String(text) => {
+                                serde_json::from_str::<Value>(&text).unwrap_or(Value::Null)
+                            }
+                            value => value,
+                        };
+                        for tool in value
+                            .get("tools")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default()
+                        {
+                            let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            let read_only = tool
+                                .get("annotations")
+                                .and_then(|annotations| annotations.get("readOnlyHint"))
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let allowed = match assignment {
+                                Some(server) => mcp_tool_allowed(server, tool_name),
+                                None => !is_reserved_mcp_tool(tool_name),
+                            };
+                            tools.push(json!({
+                                "name": tool_name,
+                                "desc": tool.get("desc").and_then(Value::as_str).unwrap_or(""),
+                                "read_only": read_only,
+                                "allowed": allowed,
+                            }));
+                        }
+                    }
+                    Err(call_error) => error = Some(call_error.to_string()),
+                }
+            }
+            servers.push(json!({
+                "name": name,
+                "transport": item.get("transport"),
+                "timeout_ms": item.get("timeout_ms"),
+                "reserved": reserved,
+                "assigned": assignment.is_some(),
+                "error": error,
+                "tools": tools,
+            }));
+        }
+        Ok(json!({"ok": true, "servers": servers}).to_string())
+    }
+
+    fn mcp_toggle_tool(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "server" | "tool" | "allowed") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let server_name = object
+            .get("server")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "server must be a non-empty string".to_string())?
+            .to_string();
+        let tool_name = object
+            .get("tool")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "tool must be a non-empty string".to_string())?
+            .to_string();
+        let allowed = object
+            .get("allowed")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| "allowed must be a boolean".to_string())?;
+        if is_reserved_mcp_server(&server_name) {
+            return Err(format!(
+                "MCP server “{server_name}” 是保留 server，不能启用工具"
+            ));
+        }
+        if is_reserved_mcp_tool(&tool_name) {
+            return Err(format!("工具 “{tool_name}” 属于保留能力，不能启用"));
+        }
+        let mut state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let Some(server) = state
+            .servers
+            .iter_mut()
+            .find(|server| server.name == server_name)
+        else {
+            return Err(format!("请先为该 server 配置项目分配：{server_name}"));
+        };
+        if allowed {
+            server.deny_tools.retain(|rule| rule != &tool_name);
+            if !server.allow_tools.is_empty() && !server.allow_tools.contains(&tool_name) {
+                server.allow_tools.push(tool_name.clone());
+            }
+        } else {
+            if !server.deny_tools.contains(&tool_name) {
+                server.deny_tools.push(tool_name.clone());
+            }
+            server.allow_tools.retain(|rule| rule != &tool_name);
+        }
+        save_mcp(&self.data_dir, &state)?;
+        *self.mcp.lock().expect("mcp lock poisoned") = state;
+        self.rebuild_core_for_new_sessions()?;
+        Ok(json!({"ok": true}).to_string())
+    }
+
     fn mcp_save(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -4446,6 +4601,8 @@ impl Plugin for AgentPlugin {
             "mcp_list" => self.mcp_list_json(),
             "mcp_save" => self.mcp_save(arguments),
             "mcp_delete" => self.mcp_delete(arguments),
+            "mcp_diagnostics" => self.mcp_diagnostics(arguments),
+            "mcp_toggle_tool" => self.mcp_toggle_tool(arguments),
             "jobs_list" => self.jobs_list(arguments),
             "jobs_output" => self.jobs_output(arguments),
             "jobs_kill" => self.jobs_kill(arguments),
@@ -5747,6 +5904,20 @@ mod tests {
         );
         assert_eq!(filtered["server"]["allow_tools"][0], "read_*");
         assert_eq!(filtered["server"]["deny_tools"][0], "delete_*");
+        call_json(
+            &mut plugin,
+            "mcp_toggle_tool",
+            &json!({"server": "mock-mcp", "tool": "list", "allowed": false}),
+        );
+        let listed = call_json(&mut plugin, "mcp_list", &json!({}));
+        assert!(listed["servers"]
+            .as_array()
+            .expect("servers")
+            .iter()
+            .any(|server| server["id"] == mcp_id
+                && server["deny_tools"]
+                    .as_array()
+                    .is_some_and(|rules| rules.iter().any(|rule| rule == "list"))));
         let ToolOutcome::Error(_) = plugin.call(
             "mcp_save",
             &json!({"name": "bad", "command": "node", "projects": ["missing"]}),
