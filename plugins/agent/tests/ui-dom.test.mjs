@@ -220,8 +220,19 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 150));
     body.dataset.menu = String(Boolean(document.querySelector('.agent-session-menu')));
     body.dataset.pin = String(Boolean(document.querySelector('.agent-session-menu-item.active svg')));
+    const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    if (textarea) {
+      textarea.value = '排队消息';
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    }
+    await new Promise((r) => setTimeout(r, 250));
+    body.dataset.queue = String(document.querySelectorAll('.agent-queue-row').length === 1);
+    body.dataset.queueActions = String(
+      document.querySelectorAll('.agent-queue-row .agent-queue-action').length >= 3,
+    );
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true', send: 'true', menu: 'true', pin: 'true' },
+  { waiting: 'true', pending: 'true', child: 'true', send: 'true', menu: 'true', pin: 'true', queue: 'true', queueActions: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
 

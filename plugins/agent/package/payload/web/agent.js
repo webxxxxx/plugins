@@ -55,6 +55,7 @@ const view = {
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
+  queueCounter: 0,
   sessionMenu: null,
   atMenu: null,
   compactions: [],
@@ -156,6 +157,7 @@ const ICON_PATHS = {
   pin: 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9',
   fork: 'M6 3v12a3 3 0 0 0 3 3h6M18 3v6M4 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM16 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM10 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  top: 'M12 19V5M5 12l7-7 7 7',
 };
 
 function iconSvg(name, size = 14) {
@@ -4663,15 +4665,15 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     : [];
   if (!text && attachments.length === 0) return;
   if (visible && view.running) {
-    view.queuedPrompts = [...(view.queuedPrompts ?? []), { text, attachments }];
+    view.queuedPrompts = [
+      ...(view.queuedPrompts ?? []),
+      { id: queuedPromptId(), text, attachments },
+    ];
     if (queuedAttachments === undefined) {
       view.pendingAttachments = [];
       renderComposerToolbar();
     }
-    appendStreamingContent(
-      `已排队，当前回合结束后发送：${text || `${attachments.length} 个附件`}`,
-      'agent-compaction',
-    );
+    renderQueuedPrompts();
     updateChrome();
     return;
   }
@@ -4721,12 +4723,113 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
   }
 }
 
+function queuedPromptId() {
+  view.queueCounter = (view.queueCounter ?? 0) + 1;
+  return `queue-${Date.now()}-${view.queueCounter}`;
+}
+
+function ensureQueuePanel() {
+  if (view.queuePanel?.isConnected) return view.queuePanel;
+  const composer = byId('composer');
+  const parent = composer?.parentElement;
+  if (!parent) return null;
+  const panel = document.createElement('div');
+  panel.className = 'agent-queue-panel';
+  panel.hidden = true;
+  parent.insertBefore(panel, composer);
+  view.queuePanel = panel;
+  return panel;
+}
+
+function removeQueuedPrompt(id) {
+  view.queuedPrompts = (view.queuedPrompts ?? []).filter((item) => item.id !== id);
+  renderQueuedPrompts();
+  updateChrome();
+}
+
+function promoteQueuedPrompt(id) {
+  const queue = view.queuedPrompts ?? [];
+  const index = queue.findIndex((item) => item.id === id);
+  if (index <= 0) return;
+  const [item] = queue.splice(index, 1);
+  queue.unshift(item);
+  view.queuedPrompts = queue;
+  renderQueuedPrompts();
+  updateChrome();
+}
+
+async function editQueuedPrompt(id) {
+  const item = (view.queuedPrompts ?? []).find((entry) => entry.id === id);
+  if (!item) return;
+  const result = await openAgentDialog({
+    title: '编辑排队消息',
+    input: true,
+    defaultValue: item.text,
+    confirmTitle: '保存',
+  });
+  if (!result.confirmed) return;
+  const next = String(result.value ?? '').trim();
+  if (!next && (item.attachments ?? []).length === 0) {
+    showError('消息内容不能为空');
+    return;
+  }
+  item.text = next;
+  renderQueuedPrompts();
+}
+
+function renderQueuedPrompts() {
+  const panel = ensureQueuePanel();
+  if (!panel) return;
+  const queue = view.queuedPrompts ?? [];
+  panel.replaceChildren();
+  panel.hidden = queue.length === 0;
+  if (queue.length === 0) return;
+  const title = document.createElement('div');
+  title.className = 'agent-queue-title';
+  title.textContent = `待发送队列（${queue.length}）`;
+  panel.append(title);
+  queue.forEach((item, index) => {
+    const row = document.createElement('div');
+    row.className = 'agent-queue-row';
+    const text = document.createElement('span');
+    text.className = 'agent-queue-text';
+    const count = (item.attachments ?? []).length;
+    text.textContent = `${item.text || '（无文本）'}${count ? `（${count} 个附件）` : ''}`;
+    text.title = text.textContent;
+    const actions = document.createElement('span');
+    actions.className = 'agent-queue-actions';
+    const edit = setIconButton(document.createElement('button'), 'edit', '编辑排队消息');
+    edit.classList.add('agent-queue-action');
+    edit.addEventListener('click', (event) => {
+      event.stopPropagation();
+      editQueuedPrompt(item.id);
+    });
+    const del = setIconButton(document.createElement('button'), 'close', '删除排队消息');
+    del.classList.add('agent-queue-action');
+    del.addEventListener('click', (event) => {
+      event.stopPropagation();
+      removeQueuedPrompt(item.id);
+    });
+    const top = setIconButton(document.createElement('button'), 'top', '插队（移到队首）');
+    top.classList.add('agent-queue-action');
+    top.disabled = index === 0;
+    top.addEventListener('click', (event) => {
+      event.stopPropagation();
+      promoteQueuedPrompt(item.id);
+    });
+    actions.append(top, edit, del);
+    row.append(text, actions);
+    panel.append(row);
+  });
+}
+
 function drainQueuedPrompt() {
   if (view.running) return;
   const queue = view.queuedPrompts ?? [];
   if (queue.length === 0) return;
   const [next, ...rest] = queue;
   view.queuedPrompts = rest;
+  renderQueuedPrompts();
   sendPrompt(next.text, { visible: true, queuedAttachments: next.attachments });
 }
 
@@ -5056,6 +5159,7 @@ function handleMessage(method, params) {
         view.childTitles.clear();
         view.liveSubagents = new Map();
         view.queuedPrompts = [];
+        renderQueuedPrompts();
       }
       if (params.usage) view.usage = params.usage;
       view.mainMessages = params.messages ?? [];
