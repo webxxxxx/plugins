@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.15.0",
+      "date": "2026-12-19",
+      "changes": [
+        "接入 web-search / web-fetch SPK 工具：插件配置新增 web_tools（默认开启），Core 自动注册 web_search / web_fetch 工具，通过本机 svcd 调用已安装的 web-search.web-search / web-fetch 能力。",
+        "配置 schema/config.json 增加 web_tools 布尔项，配置解析/摘要/文档同步。"
+      ]
+    },
+    {
       "version": "0.14.0",
       "date": "2026-12-19",
       "changes": [

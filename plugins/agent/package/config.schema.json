@@ -51,6 +51,13 @@
       "max": 3600,
       "default": 300,
       "description": "等待操作员审批的最长时间；超时按拒绝处理。"
+    },
+    {
+      "key": "web_tools",
+      "label": "启用 Web 工具",
+      "type": "bool",
+      "default": true,
+      "description": "启用后向模型注册 web_search / web_fetch 工具，通过本机 svcd 调用已安装的 web-search / web-fetch 插件能力。"
     }
   ]
 }

@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_core::{
     ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JsonlSessionStore,
     Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session, SessionAccess, SessionId,
-    SessionMeta, SessionOptions, SessionRecord, SessionStore, SkillCatalog, TurnId, Usage,
+    SessionMeta, SessionOptions, SessionRecord, SessionStore, SkillCatalog, SvcdPluginClient,
+    TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -499,6 +500,10 @@ fn build_core(
     }
     if !api_key.is_empty() {
         core_config = core_config.with_secret(api_key);
+    }
+    if config.web_tools {
+        let client = Arc::new(SvcdPluginClient::new());
+        core_config = core_config.with_web_plugin_tools(client);
     }
     Ok(Core::new(core_config))
 }
