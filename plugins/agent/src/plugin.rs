@@ -4107,12 +4107,159 @@ fn reveal_display_path(path: &Path) -> PathBuf {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn current_windows_session() -> Option<u32> {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    let mut session = 0_u32;
+    let ok = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) };
+    (ok != 0).then_some(session)
+}
+
+/// 把 explorer 启动到当前登录用户的交互桌面。
+///
+/// svcd 以 Windows 服务（LocalSystem）运行时插件进程位于 Session 0；
+/// 直接在 Session 0 启动 explorer.exe 不会出现在用户桌面。这里通过活动
+/// 控制台会话的用户令牌 CreateProcessAsUserW，在 `winsta0\default` 启动。
+#[cfg(target_os = "windows")]
+fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_ALL_ACCESS,
+    };
+    use windows_sys::Win32::System::Environment::{
+        CreateEnvironmentBlock, DestroyEnvironmentBlock,
+    };
+    use windows_sys::Win32::System::RemoteDesktop::{
+        WTSGetActiveConsoleSessionId, WTSQueryUserToken,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CreateProcessAsUserW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+
+    struct Handle(HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+    struct Environment(*mut std::ffi::c_void);
+    impl Drop for Environment {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    DestroyEnvironmentBlock(self.0);
+                }
+            }
+        }
+    }
+
+    let session = unsafe { WTSGetActiveConsoleSessionId() };
+    if session == 0 || session == u32::MAX {
+        return Err("没有活动控制台会话，无法找到交互桌面".to_string());
+    }
+    let mut raw_token: HANDLE = std::ptr::null_mut();
+    if unsafe { WTSQueryUserToken(session, &mut raw_token) } == 0 {
+        return Err(format!(
+            "WTSQueryUserToken 失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let raw_token = Handle(raw_token);
+    let mut primary_token: HANDLE = std::ptr::null_mut();
+    if unsafe {
+        DuplicateTokenEx(
+            raw_token.0,
+            TOKEN_ALL_ACCESS,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut primary_token,
+        )
+    } == 0
+    {
+        return Err(format!(
+            "DuplicateTokenEx 失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let primary_token = Handle(primary_token);
+    let mut env: *mut std::ffi::c_void = std::ptr::null_mut();
+    if unsafe { CreateEnvironmentBlock(&mut env, primary_token.0, 0) } == 0 {
+        return Err(format!(
+            "CreateEnvironmentBlock 失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let env = Environment(env);
+
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let explorer = root.join("explorer.exe");
+    let arguments = if path.is_dir() {
+        format!("\"{}\"", path.display())
+    } else {
+        format!("/select,\"{}\"", path.display())
+    };
+    let command_line = format!("\"{}\" {}", explorer.display(), arguments);
+    let mut command_line: Vec<u16> = std::ffi::OsStr::new(&command_line)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let application: Vec<u16> = explorer
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut desktop: Vec<u16> = std::ffi::OsStr::new(r"winsta0\default")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: desktop.as_mut_ptr(),
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    let ok = unsafe {
+        CreateProcessAsUserW(
+            primary_token.0,
+            application.as_ptr(),
+            command_line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_UNICODE_ENVIRONMENT,
+            env.0,
+            std::ptr::null(),
+            &startup,
+            &mut process,
+        )
+    };
+    if ok == 0 {
+        return Err(format!(
+            "CreateProcessAsUserW 失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let _process = Handle(process.hProcess);
+    let _thread = Handle(process.hThread);
+    Ok(())
+}
+
 fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let path = reveal_display_path(path);
+        if current_windows_session() == Some(0) {
+            return reveal_in_interactive_session(&path);
+        }
         let mut command = std::process::Command::new("explorer.exe");
         if path.is_dir() {
             command.arg(&path);
@@ -4120,7 +4267,6 @@ fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
             command.arg(format!("/select,{}", path.display()));
         }
         command
-            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|error| format!("打开资源管理器失败：{error}"))?;
         Ok(())
