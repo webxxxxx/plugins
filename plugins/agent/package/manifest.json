@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.36.3",
+  "version": "0.36.4",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 项目分配、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -576,6 +576,20 @@
     {
       "name": "background_tasks",
       "desc": "汇总当前主会话运行回合、运行中子代理与已完成子会话任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "background_tasks_clear",
+      "desc": "清空当前会话已完成的后台命令（删除已结束 job）与已完成子代理任务（隐藏任务列表项，保留子会话记录）",
       "inputSchema": {
         "type": "object",
         "properties": {

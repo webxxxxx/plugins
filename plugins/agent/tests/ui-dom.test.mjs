@@ -25,18 +25,34 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, subagentChildren }) {
+function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
 const subagentChildren = ${JSON.stringify(subagentChildren ?? { ok: true, children: [], pending: [] })};
+const backgroundTasks = ${JSON.stringify(backgroundTasks ?? { ok: true, tasks: [], jobs: [] })};
+const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
+let backgroundCleared = false;
 export function pluginUI() {
   return {
     async invoke(name) {
+      globalThis.__pluginCalls = [...(globalThis.__pluginCalls ?? []), name];
       if (name === 'state' || name === 'sessions_list') return JSON.stringify(state);
       if (name === 'history_turns') return JSON.stringify({ ok: true, turns: [], has_more: false });
       if (name === 'subagent_children') return JSON.stringify(subagentChildren);
-      if (name === 'background_tasks') return JSON.stringify({ ok: true, tasks: [], jobs: [] });
+      if (name === 'background_tasks') {
+        if (!backgroundCleared) return JSON.stringify(backgroundTasks);
+        return JSON.stringify({
+          ...backgroundTasks,
+          tasks: (backgroundTasks.tasks ?? []).filter((task) => task.status === 'running'),
+          jobs: (backgroundTasks.jobs ?? []).filter((job) => job.status === 'running' || job.status === 'stopping'),
+        });
+      }
+      if (name === 'background_tasks_clear') {
+        backgroundCleared = true;
+        return JSON.stringify({ ok: true, removed_jobs: 1, cleared_tasks: 1 });
+      }
+      if (name === 'jobs_output') return JSON.stringify({ ok: true, job: { output: jobsOutput } });
       if (name === 'presets_list') return JSON.stringify({ ok: true, active: 'standard', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
       if (name === 'mcp_list') return JSON.stringify({ ok: true, servers: [], core_servers: [], projects: ['proj-a'] });
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
@@ -324,6 +340,91 @@ await runCheck(
   { modemenu: 'true', modeicons: 'true', modebutton: 'true' },
 );
 console.log('ui-dom mode icons test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    backgroundTasks: {
+      ok: true,
+      session_id: 'session-1',
+      running_count: 1,
+      tasks: [
+        {
+          id: 'main-turn',
+          kind: 'session',
+          label: '运行中会话',
+          status: 'running',
+          detail: '主会话回合运行中',
+          session_id: 'session-1',
+        },
+        {
+          id: 'done-task',
+          kind: 'subagent',
+          label: '已完成子代理',
+          status: 'done',
+          detail: '旧任务',
+          session_id: 'done-session',
+        },
+      ],
+      jobs: [
+        {
+          id: 'job-1',
+          command: ['powershell', '-Command', 'cargo build'],
+          status: 'running',
+          exit_code: null,
+          stdout_truncated: false,
+        },
+        {
+          id: 'job-2',
+          command: ['powershell', '-Command', 'finished-job'],
+          status: 'settled',
+          exit_code: 0,
+          stdout_truncated: false,
+        },
+      ],
+    },
+    jobsOutput: 'job output text',
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看后台任务"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.taskstop = String(Boolean(document.querySelector('.agent-popover-row .agent-task-stop')));
+    document.querySelector('.agent-job-summary')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const details = () => document.querySelector('.agent-job-details');
+    const output = () => document.querySelector('.agent-job-output')?.textContent ?? '';
+    body.dataset.jobopen = String(details()?.open === true && output().includes('job output text'));
+    document.querySelector('.agent-popover-job .agent-job-action')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const calls = globalThis.__pluginCalls ?? [];
+    body.dataset.jobkeep = String(
+      details()?.open === true &&
+        output().includes('job output text') &&
+        calls.includes('jobs_output') &&
+        calls.includes('jobs_kill') &&
+        Boolean(document.querySelector('.agent-popover-row .agent-task-stop')),
+    );
+    document.querySelector('.agent-task-stop')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    body.dataset.taskstopclick = String(
+      (globalThis.__pluginCalls ?? []).includes('cancel') && details()?.open === true,
+    );
+    document.querySelector('.agent-popover-clear')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const labels = [...document.querySelectorAll('.agent-popover-label')].map((node) => node.textContent);
+    body.dataset.popoverclear = String(
+      (globalThis.__pluginCalls ?? []).includes('background_tasks_clear') &&
+        labels.includes('运行中会话') &&
+        !labels.includes('已完成子代理') &&
+        !labels.some((label) => label.includes('finished-job')) &&
+        document.querySelector('.agent-popover-clear')?.disabled === true,
+    );
+  }, 1200);`,
+  { taskstop: 'true', jobopen: 'true', jobkeep: 'true', taskstopclick: 'true', popoverclear: 'true' },
+);
+console.log('ui-dom job popover test passed');
 
 await runCheck(
   browser,
