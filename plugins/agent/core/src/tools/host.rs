@@ -14,20 +14,7 @@ const MAX_DESCRIPTION_CHARS: usize = 160;
 const MAX_SEARCH_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_CALL_OUTPUT_BYTES: usize = 64 * 1024;
 const TRUNCATED_MARKER: &str = "\n[输出已截断]";
-const FLOW_READ_ONLY_TOOLS: &[&str] = &[
-    "svcd.flow_def",
-    "svcd.flow_def_validate",
-    "svcd.flow_defs",
-    "svcd.flow_descriptors",
-    "svcd.flow_logs",
-    "svcd.flow_run",
-    "svcd.flow_run_definition",
-    "svcd.flow_run_input",
-    "svcd.flow_runs_list",
-    "svcd.flow_targets",
-];
-
-/// 宿主工具禁用原因：被 Agent 排除的生命周期/自身/mcp.call 与 flow 写执行能力。
+/// 宿主工具禁用原因：被 Agent 排除的生命周期/自身/mcp.call（flow 能力全部开放）。
 pub fn host_tool_disabled_reason(name: &str) -> Option<&'static str> {
     if name.starts_with("agent.") {
         return Some("agent 自身能力不允许通过宿主工具调用（防递归）");
@@ -55,9 +42,6 @@ pub fn host_tool_disabled_reason(name: &str) -> Option<&'static str> {
         ) {
             return Some("宿主生命周期操作已禁用（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）");
         }
-    }
-    if name.starts_with("svcd.flow_") && !FLOW_READ_ONLY_TOOLS.contains(&name) {
-        return Some("flow 定义/执行写能力已禁用，避免通过 flow 间接绕过生命周期限制");
     }
     None
 }
@@ -978,7 +962,7 @@ fn not_found_error(catalog: &HostToolCatalog, name: &str) -> ToolError {
         format!("最接近的可用宿主工具：{}。", nearest.join("、"))
     };
     ToolError::Failed(format!(
-        "未找到宿主工具：{name}。{suffix}请先调用 host_tools_search 搜索可用工具（query 支持 canonical 名、可读名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.call/flow 写执行工具不在目录中。"
+        "未找到宿主工具：{name}。{suffix}请先调用 host_tools_search 搜索可用工具（query 支持 canonical 名、可读名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.call 工具不在目录中。"
     ))
 }
 

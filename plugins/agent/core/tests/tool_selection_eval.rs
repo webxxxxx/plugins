@@ -114,6 +114,7 @@ async fn tool_selection_scenarios_with_trace() {
     for (scenario, query, expected) in [
         ("列出 webxui 页面", "webxui pages", "webxui.list_pages"),
         ("查看 flow 运行", "flow run status", "svcd.flow_run"),
+        ("运行某 flow", "提交运行 flow", "svcd.flow_run_submit"),
         ("读取 agent 日志", "agent logs", "svcd.logs"),
         ("读取插件配置", "读取插件配置", "svcd.config"),
         ("写入插件配置", "写入插件配置", "svcd.config_write"),
@@ -160,25 +161,6 @@ async fn tool_selection_scenarios_with_trace() {
         "expected": "disabled",
         "ok": true,
         "message": message
-    }));
-
-    let flow_error = call
-        .execute(
-            &context,
-            json!({"name": "svcd.flow_run_submit", "arguments": {}}),
-        )
-        .await
-        .expect_err("flow write/run tool must be rejected");
-    let flow_message = flow_error.to_string();
-    assert!(flow_message.contains("已禁用"), "{flow_message}");
-    assert!(flow_message.contains("flow"), "{flow_message}");
-    trace.push(json!({
-        "scenario": "禁止通过 flow 间接执行生命周期",
-        "query": "svcd.flow_run_submit",
-        "selected": "disabled:svcd.flow_run_submit",
-        "expected": "disabled",
-        "ok": true,
-        "message": flow_message
     }));
 
     assert_eq!(trace.len(), 9);
