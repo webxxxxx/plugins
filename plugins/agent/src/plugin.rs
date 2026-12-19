@@ -30,6 +30,8 @@ pub const CAPABILITIES: &[&str] = &[
     "session_view",
     "session_audit",
     "session_export",
+    "session_rewind",
+    "file_suggest",
     "retry_turn",
     "background_tasks",
     "file_preview",
@@ -2492,6 +2494,193 @@ impl AgentPlugin {
         Ok(json!({"ok": true}).to_string())
     }
 
+    fn session_rewind(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "turn") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        let requested_turn = match object.get("turn") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|turn| *turn >= 1)
+                    .ok_or_else(|| "turn must be a positive integer".to_string())?,
+            ),
+        };
+        self.runtime.block_on(async {
+            let active_id = {
+                let state = self.state.lock().await;
+                if state.active.as_ref().is_some_and(|active| active.running) {
+                    return Err("会话正在运行，请先停止或等待完成".to_string());
+                }
+                state.active.as_ref().map(|active| active.id)
+            };
+            let session_id = match requested.or(active_id) {
+                Some(id) => id,
+                None => self.ensure_session().await?.id(),
+            };
+            let transcript = self
+                .store
+                .root()
+                .join("sessions")
+                .join(session_id.to_string())
+                .join("transcript.jsonl");
+            let text = std::fs::read_to_string(&transcript)
+                .map_err(|error| format!("读取会话日志失败：{error}"))?;
+            let mut records: Vec<(Value, u64)> = Vec::new();
+            let mut user_turns: Vec<u64> = Vec::new();
+            for line in text.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(line) else {
+                    continue;
+                };
+                let Some(turn) = value.get("turn_id").and_then(Value::as_u64) else {
+                    continue;
+                };
+                if value.get("type").and_then(Value::as_str) == Some("message")
+                    && value
+                        .get("message")
+                        .and_then(|message| message.get("role"))
+                        .and_then(Value::as_str)
+                        == Some("user")
+                {
+                    user_turns.push(turn);
+                }
+                records.push((value, turn));
+            }
+            if user_turns.is_empty() {
+                return Err("会话没有可回退的用户消息".to_string());
+            }
+            let turn = requested_turn.unwrap_or(user_turns.len() as u64);
+            if turn as usize > user_turns.len() {
+                return Err(format!(
+                    "回退回合超出范围：{turn}（共 {} 回合）",
+                    user_turns.len()
+                ));
+            }
+            let target_turn_id = user_turns[turn as usize - 1];
+            let mut kept = Vec::new();
+            for (value, turn_id) in records {
+                if turn_id < target_turn_id {
+                    kept.push(serde_json::to_string(&value).unwrap_or_default());
+                }
+            }
+            let temp = transcript.with_extension("jsonl.tmp");
+            let mut body = kept.join("\n");
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            std::fs::write(&temp, body).map_err(|error| format!("写入会话日志失败：{error}"))?;
+            std::fs::rename(&temp, &transcript)
+                .map_err(|error| format!("替换会话日志失败：{error}"))?;
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                if let Some(entry) = overrides.sessions.get_mut(&session_id.to_string()) {
+                    let keep = (turn as usize).saturating_sub(1);
+                    entry.user_prompts.truncate(keep);
+                    entry.user_message_times.truncate(keep);
+                    entry.user_attachments.truncate(keep);
+                    entry.approved_tools.clear();
+                }
+            }
+            self.save_session_overrides()?;
+            if active_id == Some(session_id) {
+                let mut state = self.state.lock().await;
+                if let Some(old) = state.active.take() {
+                    old.session.close();
+                }
+                let session = state
+                    .core
+                    .resume_session(session_id)
+                    .await
+                    .map_err(|error| format!("回退后恢复会话失败：{error}"))?;
+                let usage = session.usage();
+                let session = Arc::new(session);
+                let generation = state.next_generation;
+                state.next_generation = state.next_generation.wrapping_add(1);
+                state.active = Some(ActiveSession {
+                    id: session_id,
+                    session,
+                    running: false,
+                    generation,
+                    _core_guard: state.core.clone(),
+                });
+                drop(state);
+                self.persist_active(session_id);
+                self.sync_session_policy(session_id);
+                self.emit_transcript(session_id, usage).await;
+            }
+            Ok(json!({
+                "ok": true,
+                "session_id": session_id.to_string(),
+                "turn": turn,
+                "removed_from_turn": target_turn_id,
+            })
+            .to_string())
+        })
+    }
+
+    fn file_suggest(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "query" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let query = object
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let root = self.workspace.clone();
+        let mut files = Vec::new();
+        let mut stack = vec![root.clone()];
+        let mut scanned = 0_usize;
+        while let Some(dir) = stack.pop() {
+            if scanned > 4000 || files.len() >= 200 {
+                break;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                scanned += 1;
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.')
+                    || matches!(name.as_str(), "target" | "node_modules" | "dist")
+                {
+                    continue;
+                }
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if let Ok(relative) = path.strip_prefix(&root) {
+                    let relative = relative.to_string_lossy().replace('\\', "/");
+                    if query.is_empty() || relative.to_lowercase().contains(&query) {
+                        files.push(relative);
+                    }
+                }
+            }
+        }
+        files.sort();
+        files.truncate(60);
+        Ok(json!({"ok": true, "files": files}).to_string())
+    }
+
     fn session_audit(&self, arguments: &Value) -> Result<String, String> {
         let session_id = parse_session_argument(arguments, &["session_id"])?;
         let loaded = self
@@ -3168,6 +3357,12 @@ impl AgentPlugin {
         let commands: Vec<Value> = [
             ("clear", "/clear", "清空当前会话上下文", "trash"),
             ("compact", "/compact", "压缩较早的对话历史", "compact"),
+            ("export", "/export", "导出当前会话（可加 json）", "download"),
+            ("rewind", "/rewind", "回退最后一个用户回合", "refresh"),
+            ("retry", "/retry", "重发最后一条用户输入", "play"),
+            ("new", "/new", "新建会话", "plus"),
+            ("model", "/model", "打开模型配置", "sparkles"),
+            ("help", "/help", "查看可用命令", "eye"),
         ]
         .into_iter()
         .filter(|(name, _, _, _)| name.starts_with(&query))
@@ -4279,6 +4474,8 @@ impl Plugin for AgentPlugin {
             "session_fork" => self.session_fork(arguments),
             "session_search" => self.session_search(arguments),
             "session_export" => self.session_export(arguments),
+            "session_rewind" => self.session_rewind(arguments),
+            "file_suggest" => self.file_suggest(arguments),
             "chat" => self.chat(arguments),
             "cancel" => self.cancel(),
             "approve" => self.approve(arguments),
@@ -5170,6 +5367,19 @@ mod tests {
             .expect("filename")
             .ends_with(".md"));
         assert!(temp.path().join("session-index.json").is_file());
+        let files = call_json(&mut plugin, "file_suggest", &json!({"query": "hello"}));
+        assert!(files["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .any(|file| file.as_str().unwrap_or("").ends_with("hello.txt")));
+        call_json(
+            &mut plugin,
+            "session_rewind",
+            &json!({"session_id": state["session_id"], "turn": 1}),
+        );
+        let rewound = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(rewound["messages"], json!([]));
         assert!(state["last_user_at"].as_u64().is_some());
         assert_eq!(
             state["user_message_times"]
@@ -5607,7 +5817,7 @@ mod tests {
         let mut plugin = AgentPlugin::new(config, temp.path(), Some(skills)).expect("plugin");
         let all = call_json(&mut plugin, "slash_suggestions", &json!({}));
         let commands = all["commands"].as_array().expect("commands");
-        assert_eq!(commands.len(), 2);
+        assert_eq!(commands.len(), 8);
         assert!(commands
             .iter()
             .any(|command| command["name"] == "compact" && command["insert"] == "/compact"));
