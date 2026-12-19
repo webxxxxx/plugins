@@ -18,6 +18,7 @@
 - 文件高亮与预览：`write_file`/`edit_file` 写入的文件名在工具卡片与 assistant 文本中高亮；点击文本/图片在聊天区顶部独立文件标签页中预览（多文件可切换/关闭，含下载/定位图标），其它文件直接下载；Markdown 中的相对文件链接按项目工作区解析并以同样方式打开；路径严格限制在当前项目工作区内。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
 - 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡右下角显示发送时间与复制图标；只读子会话/文件页不显示引用操作。
+- 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠并显示最新步骤和步数，点击展开；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
 - 输入框斜杠自动补全：输入 `/` 或前缀时在输入框上方显示系统命令（`/clear`、`/compact`）与技能候选，显示图标/类型/描述/参数提示；ArrowUp/ArrowDown 选择、Enter/Tab 接受、Esc 关闭，鼠标可点击/悬停；只替换当前 token 并追加空格，不自动发送；只读标签页禁用，加载失败静默降级。
 - 资源管理器定位：状态返回 `reveal_supported`；GUI 版在文件名/预览弹窗中显示定位图标，点击调用 `reveal_path`（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent` 与 Matt skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。
@@ -72,9 +73,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.10.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.11.0-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.10.0-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.11.0-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

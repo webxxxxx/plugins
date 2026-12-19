@@ -1607,6 +1607,83 @@ function highlightFileLinks(root, filePaths) {
   }
 }
 
+function processSkillName(message) {
+  const match = String(message.content ?? '').match(/<skill_content\s+name="([^"]+)"/);
+  return match ? match[1] : '';
+}
+
+function contextStepLabel(message) {
+  const skill = processSkillName(message);
+  return skill ? `加载技能 · ${skill}` : '上下文注入';
+}
+
+function toolCallStepLabel(call) {
+  const name = call?.name || '未知';
+  if (name === 'Skill') {
+    const skillName = parseToolArguments(call).name || '';
+    return skillName ? `加载技能 · ${skillName}` : '加载技能';
+  }
+  const filePath = filePathFromCall(call);
+  if (filePath) {
+    return `${name === 'write_file' ? '写入文件' : '编辑文件'} · ${baseName(filePath)}`;
+  }
+  if (name === 'exec') return '执行命令';
+  return `调用工具 · ${name}`;
+}
+
+function toolResultStepLabel(message, toolName) {
+  if (toolName === 'Skill') return '技能正文';
+  if (toolName === 'exec') return '命令结果';
+  return `工具结果 · ${toolName || message.tool_call_id || ''}`;
+}
+
+function createProcessGroup() {
+  const details = document.createElement('details');
+  details.className = 'agent-process';
+  const summary = document.createElement('summary');
+  summary.className = 'agent-process-summary';
+  const title = document.createElement('span');
+  title.className = 'agent-process-title';
+  title.textContent = '思考过程';
+  const latest = document.createElement('span');
+  latest.className = 'agent-process-latest';
+  summary.append(title, latest);
+  const body = document.createElement('div');
+  body.className = 'agent-process-body';
+  details.append(summary, body);
+  return { details, body, latest, count: 0 };
+}
+
+function addProcessStep(group, label, node) {
+  group.count += 1;
+  group.latest.textContent = `${label || '步骤'} · ${group.count} 步`;
+  node.classList.add('agent-process-item');
+  group.body.append(node);
+  return node;
+}
+
+function ensureLiveProcessGroup() {
+  const container = messagesEl();
+  if (!container) return null;
+  if (view.liveProcess?.details?.isConnected) return view.liveProcess;
+  const group = createProcessGroup();
+  const streamNode = view.stream?.node;
+  if (streamNode && streamNode.parentElement === container) {
+    container.insertBefore(group.details, streamNode);
+  } else {
+    container.append(group.details);
+  }
+  view.liveProcess = group;
+  return group;
+}
+
+function addLiveProcessStep(label, node) {
+  const group = ensureLiveProcessGroup();
+  if (!group) return;
+  addProcessStep(group, label, node);
+  scrollToBottom();
+}
+
 function renderSystemContext(message) {
   const text = String(message.content ?? '');
   const match = text.match(/<skill_content\s+name="([^"]+)"/);
@@ -1703,6 +1780,9 @@ function paintMessages(messages, childId = null) {
 
 function renderMessages(messages, options = {}) {
   clearMessages();
+  view.liveProcess = null;
+  view.liveReasoning = null;
+  view.stream = null;
   const container = messagesEl();
   if (!container) return;
   const pendingContexts = [];
@@ -1714,10 +1794,23 @@ function renderMessages(messages, options = {}) {
   let userIndex = 0;
   let rendered = 0;
   let turnNumber = 0;
+  let currentProcess = null;
+  const ensureProcess = () => {
+    if (!currentProcess) {
+      currentProcess = createProcessGroup();
+      container.append(currentProcess.details);
+      rendered += 1;
+    }
+    return currentProcess;
+  };
+  const addStep = (label, node) => {
+    addProcessStep(ensureProcess(), label, node);
+  };
   const flushContexts = () => {
     for (const message of pendingContexts.splice(0)) {
-      container.append(renderSystemContext(message));
-      rendered += 1;
+      const wrapper = document.createElement('div');
+      wrapper.append(renderSystemContext(message));
+      addStep(contextStepLabel(message), wrapper);
     }
   };
   for (const message of messages ?? []) {
@@ -1728,6 +1821,7 @@ function renderMessages(messages, options = {}) {
     if (message.role === 'user') {
       turnNumber += 1;
       userIndex += 1;
+      currentProcess = null;
       let time = userTimes[userIndex - 1];
       if (time === undefined && userIndex === totalUsers) time = lastUserAt;
       appendUser(message.content, turnNumber, time);
@@ -1735,18 +1829,41 @@ function renderMessages(messages, options = {}) {
       rendered += 1;
       continue;
     }
+    if (message.role === 'assistant' && (message.tool_calls?.length ?? 0) > 0) {
+      flushContexts();
+      for (const call of message.tool_calls ?? []) {
+        toolNames.set(call.id, call.name);
+      }
+      if (message.content) {
+        const wrapper = document.createElement('div');
+        const content = document.createElement('div');
+        content.className = 'agent-content';
+        content.innerHTML = renderMarkdown(message.content);
+        highlightFileLinks(content, turnFiles.get(turnNumber) ?? []);
+        wrapper.append(content);
+        addStep('思考', wrapper);
+      }
+      for (const call of message.tool_calls ?? []) {
+        const wrapper = document.createElement('div');
+        appendToolCard(wrapper, call);
+        addStep(toolCallStepLabel(call), wrapper);
+      }
+      continue;
+    }
+    if (message.role === 'tool') {
+      flushContexts();
+      const toolName = toolNames.get(message.tool_call_id);
+      const wrapper = document.createElement('div');
+      appendToolResult(wrapper, message, toolName);
+      addStep(toolResultStepLabel(message, toolName), wrapper);
+      continue;
+    }
     flushContexts();
     if (message.role === 'assistant') {
-      for (const call of message.tool_calls ?? []) toolNames.set(call.id, call.name);
+      currentProcess = null;
       const wrapper = document.createElement('div');
       wrapper.className = 'agent-msg';
       appendAssistantMessage(wrapper, message, turnFiles.get(turnNumber) ?? []);
-      container.append(wrapper);
-      rendered += 1;
-    } else if (message.role === 'tool') {
-      const wrapper = document.createElement('div');
-      wrapper.className = 'agent-msg';
-      appendToolResult(wrapper, message, toolNames.get(message.tool_call_id));
       container.append(wrapper);
       rendered += 1;
     } else {
@@ -1776,42 +1893,24 @@ function ensureStreamingAssistant() {
   const role = document.createElement('div');
   role.className = 'agent-role';
   role.textContent = 'Agent';
-  const reasoning = document.createElement('details');
-  reasoning.className = 'agent-reasoning';
-  reasoning.hidden = true;
-  const summary = document.createElement('summary');
-  summary.textContent = '思考过程';
-  const reasoningBody = document.createElement('div');
-  reasoning.append(summary, reasoningBody);
   const content = document.createElement('div');
   content.className = 'agent-content';
-  node.append(role, reasoning, content);
+  node.append(role, content);
   container.append(node);
   view.stream = {
     node,
-    reasoning,
-    reasoningBody,
     content,
     text: '',
-    reasoningText: '',
   };
   scrollToBottom();
   return view.stream;
 }
 
 function appendStreamingTool(call) {
-  const container = messagesEl();
-  if (!container) return;
-  const node = document.createElement('div');
-  node.className = 'agent-msg agent-assistant';
-  const role = document.createElement('div');
-  role.className = 'agent-role';
-  role.textContent = 'Agent';
-  node.append(role);
-  appendToolCard(node, call);
-  container.append(node);
+  const wrapper = document.createElement('div');
+  appendToolCard(wrapper, call);
+  addLiveProcessStep(toolCallStepLabel(call), wrapper);
   view.stream = null;
-  scrollToBottom();
 }
 
 function appendStreamingContent(text, className) {
@@ -3039,6 +3138,8 @@ async function sendPrompt(prompt, { visible = true } = {}) {
   if (!text || view.running) return;
   view.running = true;
   view.stream = null;
+  view.liveProcess = null;
+  view.liveReasoning = null;
   if (visible) {
     const now = Date.now();
     view.userTimes = [...(view.userTimes ?? []), now];
@@ -3198,11 +3299,22 @@ function handleAgentEvent(params) {
       break;
     }
     case 'reasoning_delta': {
-      const stream = ensureStreamingAssistant();
-      if (!stream) return;
-      stream.reasoningText += event.delta ?? '';
-      stream.reasoning.hidden = false;
-      stream.reasoningBody.textContent = stream.reasoningText;
+      const group = ensureLiveProcessGroup();
+      if (!group) return;
+      if (!view.liveReasoning) {
+        const wrapper = document.createElement('div');
+        const details = document.createElement('details');
+        details.className = 'agent-reasoning';
+        const summary = document.createElement('summary');
+        summary.textContent = '模型推理';
+        const body = document.createElement('div');
+        body.className = 'agent-reasoning-body';
+        details.append(summary, body);
+        wrapper.append(details);
+        addProcessStep(group, '模型推理', wrapper);
+        view.liveReasoning = { wrapper, body };
+      }
+      view.liveReasoning.body.textContent += event.delta ?? '';
       scrollToBottom();
       break;
     }
