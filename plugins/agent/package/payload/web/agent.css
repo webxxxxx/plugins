@@ -1206,3 +1206,13 @@ body {
 /* 侧栏设置按钮与版本号 */
 .agent-sidebar-footer { align-items: center !important; gap: 8px; }
 .agent-sidebar-version { font-size: 11px; color: #9ca3af; user-select: none; white-space: nowrap; }
+
+
+/* 侧栏设置按钮与版本号横向左对齐 */
+.agent-sidebar-footer {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 8px;
+}
