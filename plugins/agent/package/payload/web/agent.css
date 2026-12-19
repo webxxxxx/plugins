@@ -1216,3 +1216,14 @@ body {
   justify-content: flex-start !important;
   gap: 8px;
 }
+
+
+/* 设置按钮靠左、版本号靠右 */
+.agent-sidebar-footer {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  width: 100%;
+  box-sizing: border-box;
+}

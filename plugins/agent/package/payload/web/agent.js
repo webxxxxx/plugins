@@ -56,6 +56,9 @@ const view = {
   quoteButton: null,
   quoteText: '',
   version: '',
+  mainMessagesOffset: 0,
+  mainMessagesTotal: 0,
+  mainUserTurnsBefore: 0,
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
@@ -1958,13 +1961,54 @@ function scrollToTurn(turnNumber) {
   updateActiveTurn();
 }
 
-function handleTurnMarkClick(mark) {
+async function ensureHistoryForTurn(turnNumber) {
+  let guard = 0;
+  while (
+    view.mainMessagesOffset > 0 &&
+    turnNumber <= view.mainUserTurnsBefore &&
+    guard < 40
+  ) {
+    guard += 1;
+    const start = Math.max(0, view.mainMessagesOffset - 80);
+    const raw = await ui.invoke(
+      'session_view',
+      {
+        session_id: view.sessionId,
+        offset: start,
+        limit: view.mainMessagesOffset - start,
+      },
+      { timeoutMs: 30000 },
+    );
+    const data = JSON.parse(raw);
+    const older = Array.isArray(data.messages) ? data.messages : [];
+    if (older.length === 0) break;
+    const previousOffset = view.mainMessagesOffset;
+    view.mainMessages = [...older, ...view.mainMessages];
+    view.mainMessagesOffset = Number(data.messages_offset ?? start);
+    view.mainMessagesTotal = Number(
+      data.messages_total ?? view.mainMessages.length,
+    );
+    view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
+    if (view.mainMessagesOffset >= previousOffset) break;
+  }
+  paintMessages(view.mainMessages);
+}
+
+async function handleTurnMarkClick(mark) {
   const turnNumber = Number(mark.dataset.turn);
   if (!Number.isFinite(turnNumber)) return;
   const rail = view.turnRail;
   const oldest = rail.turns[0]?.turn;
   if (turnNumber === oldest && rail.hasMore) {
     loadOlderTurns(turnNumber);
+  }
+  if (!messagesEl()?.querySelector(`[data-agent-turn="${turnNumber}"]`)) {
+    try {
+      await ensureHistoryForTurn(turnNumber);
+    } catch (error) {
+      showError(`加载历史消息失败：${error.message ?? error}`);
+      return;
+    }
   }
   scrollToTurn(turnNumber);
 }
@@ -2720,6 +2764,7 @@ function paintMessages(messages, childId = null) {
   renderMessages(messages, {
     userTimes,
     lastUserAt,
+    userTurnOffset: childId ? 0 : view.mainUserTurnsBefore,
     userPrompts: childId ? [] : view.userPrompts ?? [],
     userAttachments: childId ? [] : view.userAttachments ?? [],
   });
@@ -2740,10 +2785,12 @@ function renderMessages(messages, options = {}) {
   const userPrompts = Array.isArray(options.userPrompts) ? options.userPrompts : [];
   const userAttachments = Array.isArray(options.userAttachments) ? options.userAttachments : [];
   const lastUserAt = options.lastUserAt ?? null;
-  const totalUsers = (messages ?? []).filter((message) => message.role === 'user').length;
-  let userIndex = 0;
+  const turnOffset = Number(options.userTurnOffset ?? 0);
+  const totalUsers =
+    (messages ?? []).filter((message) => message.role === 'user').length + turnOffset;
+  let userIndex = turnOffset;
   let rendered = 0;
-  let turnNumber = 0;
+  let turnNumber = turnOffset;
   let currentProcess = null;
   const ensureProcess = () => {
     if (!currentProcess) {
@@ -4821,6 +4868,11 @@ async function refresh({ skipStatic = false } = {}) {
     applyState(data);
     view.stream = null;
     view.mainMessages = data.messages ?? [];
+    view.mainMessagesOffset = Number(data.messages_offset ?? 0);
+    view.mainMessagesTotal = Number(
+      data.messages_total ?? view.mainMessages.length,
+    );
+    view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
     if (view.activeTab === 'main') {
       paintMessages(view.mainMessages);
       resetTurnRailState();
@@ -5437,6 +5489,11 @@ function handleMessage(method, params) {
       }
       if (params.usage) view.usage = params.usage;
       view.mainMessages = params.messages ?? [];
+      view.mainMessagesOffset = Number(params.messages_offset ?? 0);
+      view.mainMessagesTotal = Number(
+        params.messages_total ?? view.mainMessages.length,
+      );
+      view.mainUserTurnsBefore = Number(params.user_turns_before ?? 0);
       updateChrome();
       if (view.activeTab === 'main') {
         paintMessages(view.mainMessages);
@@ -5456,6 +5513,13 @@ function handleMessage(method, params) {
       view.liveSubagents = new Map();
       if (params.usage) view.usage = params.usage;
       view.mainMessages = params.messages ?? [];
+      view.mainMessagesOffset = Number(params.messages_offset ?? 0);
+      view.mainMessagesTotal = Number(
+        params.messages_total ?? view.mainMessages.length,
+      );
+      view.mainUserTurnsBefore = Number(
+        params.user_turns_before ?? view.mainUserTurnsBefore,
+      );
       updateChrome();
       if (view.activeTab === 'main') {
         paintMessages(view.mainMessages);

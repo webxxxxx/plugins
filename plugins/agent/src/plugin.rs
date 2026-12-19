@@ -548,14 +548,58 @@ fn running_session_count(state: &InnerState) -> usize {
 
 /// 单帧 JSON 上限约 1MB；消息历史超过预算时从最旧消息开始裁剪，避免整帧被协议层拒绝。
 const RESPONSE_MESSAGE_BUDGET_BYTES: usize = 512 * 1024;
+const MAX_MESSAGE_CONTENT_CHARS: usize = 12_000;
+const MAX_TOOL_ARGS_CHARS: usize = 8_000;
 
-fn trim_messages_for_frame(messages: Value) -> (Value, usize) {
-    let Value::Array(items) = messages else {
-        return (messages, 0);
+fn truncate_text_chars(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    let head_len = max.saturating_sub(300);
+    let head: String = text.chars().take(head_len).collect();
+    let tail: String = text.chars().skip(count.saturating_sub(250)).collect();
+    format!("{head}\n…（内容过长已截断）…\n{tail}")
+}
+
+fn truncate_message_for_frame(message: &mut Value) {
+    let Some(object) = message.as_object_mut() else {
+        return;
     };
+    if let Some(Value::String(content)) = object.get_mut("content") {
+        if content.chars().count() > MAX_MESSAGE_CONTENT_CHARS {
+            *content = truncate_text_chars(content, MAX_MESSAGE_CONTENT_CHARS);
+        }
+    }
+    if let Some(Value::Array(calls)) = object.get_mut("tool_calls") {
+        for call in calls {
+            if let Some(Value::String(arguments)) = call.get_mut("arguments") {
+                if arguments.chars().count() > MAX_TOOL_ARGS_CHARS {
+                    *arguments = truncate_text_chars(arguments, MAX_TOOL_ARGS_CHARS);
+                }
+            }
+        }
+    }
+}
+
+fn user_turn_count(items: &[Value]) -> usize {
+    items
+        .iter()
+        .filter(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+        .count()
+}
+
+/// 返回 (裁剪后的 messages, 丢弃消息数, 丢弃的 user turn 数)。
+fn trim_messages_for_frame(messages: Value) -> (Value, usize, usize) {
+    let Value::Array(mut items) = messages else {
+        return (messages, 0, 0);
+    };
+    for item in &mut items {
+        truncate_message_for_frame(item);
+    }
     let total = items.len();
     if total == 0 {
-        return (Value::Array(items), 0);
+        return (Value::Array(items), 0, 0);
     }
     let mut start = 0;
     loop {
@@ -565,9 +609,9 @@ fn trim_messages_for_frame(messages: Value) -> (Value, usize) {
             .unwrap_or(usize::MAX);
         if len <= RESPONSE_MESSAGE_BUDGET_BYTES || start + 1 >= total {
             if len > RESPONSE_MESSAGE_BUDGET_BYTES {
-                return (Value::Array(Vec::new()), total);
+                return (Value::Array(Vec::new()), total, user_turn_count(&items));
             }
-            return (slice, start);
+            return (slice, start, user_turn_count(&items[..start]));
         }
         let drop = ((total - start) / 4).max(1);
         start = (start + drop).min(total - 1);
@@ -1600,13 +1644,17 @@ impl AgentPlugin {
 
     async fn emit_transcript(&self, session_id: SessionId, usage: Usage) {
         let messages = self.load_transcript(session_id).await;
-        let (messages, _) = trim_messages_for_frame(messages);
+        let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
+        let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
         emit(
             "notifications/message",
             json!({
                 "type": "transcript",
                 "session_id": session_id.to_string(),
                 "messages": messages,
+                "messages_total": messages_total,
+                "messages_offset": messages_offset,
+                "user_turns_before": user_turns_before,
                 "usage": usage_json(&usage),
                 "running": false,
             }),
@@ -1649,7 +1697,7 @@ impl AgentPlugin {
             };
             let (messages, compactions) = self.load_transcript_and_compactions(session_id).await;
             let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
-            let (messages, messages_offset) = trim_messages_for_frame(messages);
+            let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
             let pending_approvals = self.bridge.pending_for_session(session_id);
             let sessions = self.sessions_json().await?;
             let (
@@ -1714,6 +1762,7 @@ impl AgentPlugin {
                 "messages": messages,
                 "messages_total": messages_total,
                 "messages_offset": messages_offset,
+                "user_turns_before": user_turns_before,
                 "compactions": compactions,
                 "pending_approvals": pending_approvals,
                 "sessions": sessions,
@@ -2168,13 +2217,20 @@ impl AgentPlugin {
             let end = limit
                 .map(|limit| (start + limit).min(message_total))
                 .unwrap_or(message_total);
-            let (messages, trimmed) = trim_messages_for_frame(messages_json(&loaded.messages[start..end]));
+            let (messages, trimmed, _) = trim_messages_for_frame(messages_json(&loaded.messages[start..end]));
+            let actual_start = start + trimmed;
+            let user_turns_before = loaded.messages[..actual_start]
+                .iter()
+                .filter(|message| message.role == Role::User)
+                .count();
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "title": title,
                 "messages": messages,
-                "messages_offset": start + trimmed,
+                "messages_total": message_total,
+                "user_turns_before": user_turns_before,
+                "messages_offset": actual_start,
                 "message_total": message_total,
                 "has_more": end < message_total,
                 "offset": offset,
@@ -5552,7 +5608,8 @@ async fn pump_run(
             json!([])
         }
     };
-    let (messages, _) = trim_messages_for_frame(messages);
+    let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
+    let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
     emit(
         "notifications/message",
         json!({
@@ -5560,6 +5617,9 @@ async fn pump_run(
             "session_id": session_id.to_string(),
             "turn_id": turn_id.to_string(),
             "messages": messages,
+            "messages_total": messages_total,
+            "messages_offset": messages_offset,
+            "user_turns_before": user_turns_before,
             "usage": usage_json(&session.usage()),
         }),
     );
