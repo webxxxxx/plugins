@@ -53,6 +53,10 @@ fn the_manifest_points_at_files_that_exist() {
     assert_eq!(manifest["schema"], 1);
     assert_eq!(manifest["id"], "mcp");
     assert_eq!(manifest["protocol"], 1);
+    assert_eq!(
+        manifest["kind"], "core",
+        "the distributable manifest must declare the core package kind"
+    );
     assert_eq!(manifest["exec"]["ready"], "notify");
     assert_eq!(manifest["exec"]["path"], "payload/bin/mcp");
     assert_eq!(manifest["configCheck"]["path"], "payload/bin/mcp");

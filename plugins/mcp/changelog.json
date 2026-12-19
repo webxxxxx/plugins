@@ -5,6 +5,11 @@
   "releases": [
     {
       "version": "0.1.6",
+      "released": "2026-12-19T08:45:00Z",
+      "notes": "manifest 显式声明 kind: core，重新打包为系统组件 core 包。"
+    },
+    {
+      "version": "0.1.6",
       "released": "2026-12-19T07:55:00Z",
       "notes": "新增 mcp.servers 能力：列出已配置 server 的名称/传输/超时，供上层插件做项目分配，不暴露凭据。"
     },
