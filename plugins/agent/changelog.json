@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.23",
+      "date": "2026-12-20",
+      "changes": [
+        "按要求开放 Agent 调用 flow 的全部能力：移除 #1112 对 flow 写/执行能力的 Agent 侧禁用（flow_def_put/flow_run_submit/flow_def_arm/flow_runs_start 等全部允许，仍排除生命周期、agent 自身与 mcp.call），同步更新目录策略、测试、工具选择评测与文档。"
+      ]
+    },
+    {
       "version": "0.41.22",
       "date": "2026-12-20",
       "changes": [

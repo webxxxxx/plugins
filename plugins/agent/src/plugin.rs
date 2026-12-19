@@ -9279,6 +9279,11 @@ mod tests {
             "svcd.flow_defs",
             "svcd.flow_run_definition",
             "svcd.flow_targets",
+            "svcd.flow_def_put",
+            "svcd.flow_run_submit",
+            "svcd.flow_def_arm",
+            "svcd.flow_run_approve",
+            "svcd.flow_runs_start",
         ] {
             assert!(host_tool_allowed(allowed), "{allowed} should be allowed");
         }
@@ -9287,11 +9292,6 @@ mod tests {
             "agent.start",
             "webxui.start",
             "mcp.call",
-            "svcd.flow_def_put",
-            "svcd.flow_run_submit",
-            "svcd.flow_def_arm",
-            "svcd.flow_run_approve",
-            "svcd.flow_runs_start",
             "svcd.start",
             "svcd.stop",
             "svcd.restart",

@@ -929,18 +929,29 @@ fn core_and_web_tool_groups_filter_registered_tools() {
 
 #[tokio::test]
 async fn disabled_host_tools_are_rejected_at_call_layer() {
-    assert!(host_tool_allowed("svcd.flow_defs"));
-    assert!(host_tool_allowed("svcd.flow_run_definition"));
-    assert!(host_tool_allowed("svcd.flow_targets"));
+    for allowed_flow in [
+        "svcd.flow_defs",
+        "svcd.flow_run_definition",
+        "svcd.flow_targets",
+        "svcd.flow_def_put",
+        "svcd.flow_run_submit",
+        "svcd.flow_logs_clear",
+        "svcd.flow_runs_start",
+        "svcd.flow_def_arm",
+        "svcd.flow_run_approve",
+    ] {
+        assert!(
+            host_tool_allowed(allowed_flow),
+            "{allowed_flow} must be allowed"
+        );
+        assert!(host_tool_disabled_reason(allowed_flow).is_none());
+    }
     for denied in [
         "agent.status",
         "mcp.call",
         "webxui.start",
         "svcd.stop",
         "svcd.install",
-        "svcd.flow_def_put",
-        "svcd.flow_run_submit",
-        "svcd.flow_logs_clear",
     ] {
         assert!(!host_tool_allowed(denied), "{denied} must be disabled");
         assert!(host_tool_disabled_reason(denied).is_some());
@@ -948,9 +959,6 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
     assert!(host_tool_disabled_reason("svcd.stop")
         .unwrap()
         .contains("生命周期"));
-    assert!(host_tool_disabled_reason("svcd.flow_def_put")
-        .unwrap()
-        .contains("flow"));
 
     let temp = tempfile::tempdir().expect("tempdir");
     let calls = Arc::new(AtomicUsize::new(0));
@@ -967,22 +975,6 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
                 "svcd.stop",
                 "svcd",
                 "stop",
-                json!({"type": "object", "properties": {}}),
-                ToolPermission::Write,
-                &[],
-            ),
-            entry(
-                "svcd.flow_def_put",
-                "svcd",
-                "put flow",
-                json!({"type": "object", "properties": {}}),
-                ToolPermission::Write,
-                &[],
-            ),
-            entry(
-                "svcd.flow_run_submit",
-                "svcd",
-                "submit flow",
                 json!({"type": "object", "properties": {}}),
                 ToolPermission::Write,
                 &[],
@@ -1008,10 +1000,7 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
     ));
     let blocked_resident = catalog
         .clone()
-        .resident_tools(
-            Arc::clone(&client),
-            &["svcd.stop".to_string(), "svcd.flow_run_submit".to_string()],
-        );
+        .resident_tools(Arc::clone(&client), &["svcd.stop".to_string()]);
     let tools = meta_tools(Arc::clone(&catalog), Arc::clone(&client));
     let context = tool_context(temp.path());
     let result = search(&tools, &context, json!({"query": "svcd"})).await;
@@ -1024,12 +1013,7 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
     assert_eq!(names, vec!["svcd.services"]);
     let describe = find_tool(&tools, "host_tools_describe");
     let call = find_tool(&tools, "host_tools_call");
-    for blocked in [
-        "svcd.stop",
-        "svcd.flow_def_put",
-        "svcd.flow_run_submit",
-        "mcp.call",
-    ] {
+    for blocked in ["svcd.stop", "mcp.call"] {
         let error = describe
             .execute(&context, json!({"name": blocked}))
             .await
@@ -1134,7 +1118,6 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
         calls: vec![
             ToolCall::new("unknown", "host_tools_serch", "{}"),
             ToolCall::new("disabled", "svcd.stop", r#"{"id":"agent"}"#),
-            ToolCall::new("flow_disabled", "svcd.flow_def_put", "{}"),
             ToolCall::new("mcp_disabled", "mcp.call", "{}"),
         ],
     });
@@ -1195,12 +1178,6 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
         .expect("disabled result");
     assert!(disabled.1.contains("已禁用"), "{}", disabled.1);
     assert!(disabled.1.contains("生命周期"), "{}", disabled.1);
-    let flow = tool_messages
-        .iter()
-        .find(|(id, _)| id == "flow_disabled")
-        .expect("flow disabled result");
-    assert!(flow.1.contains("已禁用"), "{}", flow.1);
-    assert!(flow.1.contains("flow"), "{}", flow.1);
     let mcp = tool_messages
         .iter()
         .find(|(id, _)| id == "mcp_disabled")
@@ -1219,7 +1196,7 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
             _ => None,
         })
         .collect();
-    assert_eq!(completed, vec!["unknown", "disabled", "disabled", "disabled"]);
+    assert_eq!(completed, vec!["unknown", "disabled", "disabled"]);
 }
 
 #[tokio::test]
