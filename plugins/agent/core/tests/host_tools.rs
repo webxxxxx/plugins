@@ -1,0 +1,543 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use agent_core::{
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
+    FinishReason, HostToolCatalog, HostToolEntry, Message, ModelError, ModelEvent, ModelProvider,
+    ModelRequest, ModelStream, SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall,
+    ToolContext, ToolError, ToolPermission, Usage,
+};
+use async_trait::async_trait;
+use futures::{stream, StreamExt};
+use serde_json::{json, Value};
+
+fn entry(
+    name: &str,
+    plugin: &str,
+    description: &str,
+    schema: Value,
+    permission: ToolPermission,
+    tags: &[&str],
+) -> HostToolEntry {
+    HostToolEntry::new(
+        name,
+        plugin,
+        description,
+        schema,
+        permission,
+        tags.iter().map(|tag| tag.to_string()).collect(),
+    )
+}
+
+fn catalog(root: &std::path::Path, entries: Vec<HostToolEntry>) -> Arc<HostToolCatalog> {
+    Arc::new(HostToolCatalog::new(entries, root))
+}
+
+fn tool_context(workspace: &std::path::Path) -> ToolContext {
+    ToolContext {
+        workspace: workspace.to_path_buf(),
+        cancel: CancelToken::new(),
+        subagent_spawner: None,
+        event_tx: None,
+        read_roots: Vec::new(),
+        session_id: None,
+        full_access: false,
+    }
+}
+
+fn meta_tools(catalog: Arc<HostToolCatalog>, client: Arc<SvcdPluginClient>) -> Vec<Arc<dyn Tool>> {
+    catalog.meta_tools(client)
+}
+
+fn find_tool<'a>(tools: &'a [Arc<dyn Tool>], name: &str) -> &'a Arc<dyn Tool> {
+    tools
+        .iter()
+        .find(|tool| tool.spec().name == name)
+        .unwrap_or_else(|| panic!("missing tool {name}"))
+}
+
+fn test_entries() -> Vec<HostToolEntry> {
+    vec![
+        entry(
+            "webxui.list_pages",
+            "webxui",
+            "列出 WebXUI 页面",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string"},
+                    "limit": {"type": "integer"}
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            }),
+            ToolPermission::ReadOnly,
+            &["pages", "webxui"],
+        ),
+        entry(
+            "webxui.publish_page",
+            "webxui",
+            "发布 WebXUI 页面",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string"},
+                    "mode": {"enum": ["draft", "publish"]}
+                },
+                "required": ["project"]
+            }),
+            ToolPermission::Write,
+            &["pages"],
+        ),
+        entry(
+            "svcd.services",
+            "svcd",
+            "列出 svcd 服务",
+            json!({"type": "object", "properties": {}}),
+            ToolPermission::ReadOnly,
+            &[],
+        ),
+        entry(
+            "flow.run",
+            "flow",
+            "运行 flow",
+            json!({"type": "object", "properties": {}}),
+            ToolPermission::Write,
+            &[],
+        ),
+    ]
+}
+
+async fn search(tools: &[Arc<dyn Tool>], context: &ToolContext, arguments: Value) -> Value {
+    let output = find_tool(tools, "host_tools_search")
+        .execute(context, arguments)
+        .await
+        .expect("search result");
+    assert!(!output.is_error);
+    serde_json::from_str(&output.content).expect("search json")
+}
+
+#[tokio::test]
+async fn search_ranks_filters_and_bounds_results() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let catalog = catalog(temp.path(), test_entries());
+    let tools = meta_tools(catalog, Arc::new(SvcdPluginClient::new()));
+    let context = tool_context(temp.path());
+    assert_eq!(
+        find_tool(&tools, "host_tools_search").permission(),
+        ToolPermission::ReadOnly
+    );
+
+    let result = search(&tools, &context, json!({"query": "svcd.services"})).await;
+    assert_eq!(result["total_matched"], 1);
+    assert_eq!(result["tools"][0]["name"], "svcd.services");
+    assert_eq!(result["tools"][0]["read_only"], true);
+    assert_eq!(result["tools"][0]["effect"], "read");
+    assert_eq!(result["tools"][0]["has_schema"], true);
+    assert!(result["hint"].as_str().unwrap().contains("host_tools_describe"));
+
+    let result = search(&tools, &context, json!({"query": "pages"})).await;
+    assert_eq!(result["total_matched"], 2);
+    let names: Vec<&str> = result["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["webxui.list_pages", "webxui.publish_page"]);
+
+    let result = search(
+        &tools,
+        &context,
+        json!({"query": "pages", "plugin": "webxui", "read_only": true}),
+    )
+    .await;
+    assert_eq!(result["total_matched"], 1);
+    assert_eq!(result["tools"][0]["name"], "webxui.list_pages");
+
+    let result = search(
+        &tools,
+        &context,
+        json!({"query": "webxui", "limit": 1}),
+    )
+    .await;
+    assert_eq!(result["total_matched"], 2);
+    assert_eq!(result["returned"], 1);
+    assert_eq!(result["truncated"], true);
+    assert!(result["hint"].as_str().unwrap().contains("已截断"));
+
+    let result = search(&tools, &context, json!({"query": "不存在的工具"})).await;
+    assert_eq!(result["total_matched"], 0);
+    assert_eq!(result["tools"], json!([]));
+    assert!(result["hint"].as_str().unwrap().contains("没有匹配"));
+
+    let result = search(&tools, &context, json!({"query": "list", "plugin": "SVCD"})).await;
+    assert_eq!(result["total_matched"], 0);
+    assert!(result["plugin"].as_str().unwrap() == "SVCD");
+}
+
+#[tokio::test]
+async fn search_validates_arguments_and_clamps_description() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let long_description = format!("第一行\n{}", "很长的描述".repeat(80));
+    let catalog = catalog(
+        temp.path(),
+        vec![entry(
+            "webxui.list_pages",
+            "webxui",
+            &long_description,
+            json!({"type": "object"}),
+            ToolPermission::ReadOnly,
+            &[],
+        )],
+    );
+    let tools = meta_tools(catalog, Arc::new(SvcdPluginClient::new()));
+    let context = tool_context(temp.path());
+    let result = search(&tools, &context, json!({"query": "pages"})).await;
+    let description = result["tools"][0]["description"].as_str().unwrap();
+    assert!(!description.contains('\n'));
+    assert!(description.ends_with('…'));
+    assert!(description.chars().count() <= 160);
+
+    for arguments in [
+        json!({}),
+        json!({"query": ""}),
+        json!({"query": "pages", "unknown": true}),
+        json!({"query": "pages", "plugin": 1}),
+        json!({"query": "pages", "read_only": "yes"}),
+        json!({"query": "pages", "limit": 0}),
+        json!({"query": "pages", "limit": 21}),
+        json!({"query": "pages", "limit": "5"}),
+    ] {
+        let error = find_tool(&tools, "host_tools_search")
+            .execute(&context, arguments)
+            .await
+            .expect_err("invalid search arguments");
+        assert!(
+            matches!(error, ToolError::InvalidArguments(_)),
+            "unexpected error: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn describe_returns_full_schema_and_hints_for_unknown_tool() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let tools = meta_tools(
+        catalog(temp.path(), test_entries()),
+        Arc::new(SvcdPluginClient::new()),
+    );
+    let context = tool_context(temp.path());
+    let describe = find_tool(&tools, "host_tools_describe");
+    let output = describe
+        .execute(&context, json!({"name": "webxui.list_pages"}))
+        .await
+        .expect("describe output");
+    let payload: Value = serde_json::from_str(&output.content).expect("describe json");
+    assert_eq!(payload["name"], "webxui.list_pages");
+    assert_eq!(payload["read_only"], true);
+    assert_eq!(payload["has_schema"], true);
+    assert_eq!(payload["input_schema"]["required"], json!(["project"]));
+    assert_eq!(payload["input_schema"]["additionalProperties"], false);
+    assert!(payload["hint"].as_str().unwrap().contains("host_tools_call"));
+
+    let error = describe
+        .execute(&context, json!({"name": "svcd.stop"}))
+        .await
+        .expect_err("excluded tool is not in catalog");
+    assert!(error.to_string().contains("host_tools_search"));
+    for arguments in [json!({}), json!({"name": ""}), json!({"name": 1}), json!({"name": "x", "extra": 1})] {
+        let error = describe
+            .execute(&context, arguments)
+            .await
+            .expect_err("invalid describe arguments");
+        assert!(matches!(error, ToolError::InvalidArguments(_)));
+    }
+}
+
+#[tokio::test]
+async fn call_validates_schema_permission_and_host_request() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let counter = Arc::new(AtomicUsize::new(0));
+    let call_counter = Arc::clone(&counter);
+    let recorded = Arc::clone(&calls);
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |service, capability, arguments| {
+            call_counter.fetch_add(1, Ordering::SeqCst);
+            recorded.lock().unwrap().push(json!({
+                "service": service,
+                "capability": capability,
+                "arguments": arguments,
+            }));
+            Ok(json!({
+                "content": [{"type": "text", "text": "{\"ok\":true,\"count\":2}"}],
+                "isError": false
+            }))
+        },
+    ));
+    let tools = meta_tools(catalog(temp.path(), test_entries()), client);
+    let context = tool_context(temp.path());
+    let call = find_tool(&tools, "host_tools_call");
+    assert_eq!(
+        call.permission_for(&json!({"name": "webxui.list_pages"})),
+        ToolPermission::ReadOnly
+    );
+    assert_eq!(
+        call.permission_for(&json!({"name": "webxui.publish_page"})),
+        ToolPermission::Write
+    );
+    assert_eq!(
+        call.permission_for(&json!({"name": "svcd.stop"})),
+        ToolPermission::ReadOnly,
+        "unknown/excluded target has no side effect and fails in execute"
+    );
+
+    for (arguments, expected) in [
+        (
+            json!({"name": "webxui.list_pages", "arguments": {}}),
+            "缺少必填参数 project",
+        ),
+        (
+            json!({"name": "webxui.list_pages", "arguments": {"project": 2}}),
+            "project",
+        ),
+        (
+            json!({
+                "name": "webxui.list_pages",
+                "arguments": {"project": "p", "extra": true}
+            }),
+            "不支持参数 extra",
+        ),
+        (
+            json!({"name": "webxui.publish_page", "arguments": {"project": "p", "mode": "bad"}}),
+            "必须是",
+        ),
+        (
+            json!({"name": "webxui.list_pages", "arguments": []}),
+            "arguments 必须是 JSON 对象",
+        ),
+    ] {
+        let error = call
+            .execute(&context, arguments)
+            .await
+            .expect_err("invalid target arguments");
+        assert!(matches!(error, ToolError::InvalidArguments(_)), "{error:?}");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    assert_eq!(counter.load(Ordering::SeqCst), 0, "invalid args never call host");
+
+    let output = call
+        .execute(
+            &context,
+            json!({
+                "name": "webxui.list_pages",
+                "arguments": {"project": "p", "limit": 2}
+            }),
+        )
+        .await
+        .expect("call output");
+    let output_json: Value = serde_json::from_str(&output.content).expect("call output json");
+    assert_eq!(output_json, json!({"ok": true, "count": 2}));
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
+    let requests = calls.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["service"], "mcp");
+    assert_eq!(requests[0]["capability"], "call");
+    assert_eq!(requests[0]["arguments"]["server"], "local");
+    assert_eq!(requests[0]["arguments"]["tool"], "webxui.list_pages");
+    assert_eq!(
+        requests[0]["arguments"]["arguments"],
+        json!({"project": "p", "limit": 2})
+    );
+
+    let error = call
+        .execute(&context, json!({"name": "mcp.call", "arguments": {}}))
+        .await
+        .expect_err("excluded target");
+    assert!(error.to_string().contains("host_tools_search"));
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
+}
+
+struct ToolStepProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+}
+
+#[async_trait]
+impl ModelProvider for ToolStepProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let index = {
+            let mut requests = self.requests.lock().unwrap();
+            let index = requests.len();
+            requests.push(request);
+            index
+        };
+        let events = if index == 0 {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![
+                        ToolCall::new(
+                            "call_read",
+                            "host_tools_call",
+                            json!({
+                                "name": "webxui.list_pages",
+                                "arguments": {"project": "p"}
+                            })
+                            .to_string(),
+                        ),
+                        ToolCall::new(
+                            "call_write",
+                            "host_tools_call",
+                            json!({
+                                "name": "webxui.publish_page",
+                                "arguments": {"project": "p", "mode": "draft"}
+                            })
+                            .to_string(),
+                        ),
+                    ]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        } else {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::TextDelta("done".to_string()),
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("done"),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+struct RecordingApproval {
+    requests: Arc<Mutex<Vec<ApprovalRequest>>>,
+}
+
+#[async_trait]
+impl ApprovalHandler for RecordingApproval {
+    async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
+        self.requests.lock().unwrap().push(request);
+        ApprovalDecision::Approve
+    }
+}
+
+#[tokio::test]
+async fn core_exposes_catalog_tools_and_approves_write_targets() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let host_calls = Arc::new(AtomicUsize::new(0));
+    let call_counter = Arc::clone(&host_calls);
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |service, capability, arguments| {
+            assert_eq!(service, "mcp");
+            assert_eq!(capability, "call");
+            call_counter.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({
+                "content": [{"type": "text", "text": format!("ok:{}", arguments["tool"])}],
+                "isError": false
+            }))
+        },
+    ));
+    let model_requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolStepProvider {
+        requests: Arc::clone(&model_requests),
+    });
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let mut config = CoreConfig::new(provider)
+        .with_data_dir(temp.path().join("data"))
+        .with_approval_handler(Arc::new(RecordingApproval {
+            requests: Arc::clone(&approvals),
+        }));
+    for tool in meta_tools(catalog(&workspace, test_entries()), client) {
+        config = config.with_tool(tool);
+    }
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("use host catalog")
+        .await
+        .expect("run turn")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = model_requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let tool_names: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    for expected in ["host_tools_search", "host_tools_describe", "host_tools_call"] {
+        assert!(tool_names.contains(&expected), "missing {expected}");
+    }
+    assert!(!tool_names.contains(&"webxui.list_pages"));
+    assert!(!tool_names.contains(&"webxui.publish_page"));
+    assert_eq!(
+        tool_names
+            .iter()
+            .filter(|name| name.starts_with("host_tools_"))
+            .count(),
+        3,
+        "individual host schemas are not injected into the model tool list"
+    );
+    let approvals = approvals.lock().unwrap();
+    assert_eq!(approvals.len(), 1, "only the write target asks for approval");
+    assert_eq!(approvals[0].tool_name, "host_tools_call");
+    assert_eq!(approvals[0].permission, ToolPermission::Write);
+    assert!(approvals[0].requires_write);
+    assert_eq!(approvals[0].arguments["name"], "webxui.publish_page");
+    assert_eq!(host_calls.load(Ordering::SeqCst), 2);
+    session.close();
+}
+
+#[tokio::test]
+async fn call_truncates_large_output_and_respects_workspace_scope() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let outside = tempfile::tempdir().expect("outside");
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(|_, _, _| {
+        Ok(Value::String("x".repeat(70 * 1024)))
+    }));
+    let tools = meta_tools(catalog(temp.path(), test_entries()), client);
+    let context = tool_context(temp.path());
+    let call = find_tool(&tools, "host_tools_call");
+    let output = call
+        .execute(
+            &context,
+            json!({
+                "name": "webxui.list_pages",
+                "arguments": {"project": "p"}
+            }),
+        )
+        .await
+        .expect("truncated output");
+    assert!(output.content.ends_with("[输出已截断]"));
+    assert!(output.content.len() <= 64 * 1024);
+
+    let project = temp.path().join("proj-a");
+    std::fs::create_dir_all(&project).expect("project");
+    assert!(call.applies_to(&project));
+    let new_project = temp.path().join("proj-later");
+    std::fs::create_dir_all(&new_project).expect("new project");
+    assert!(call.applies_to(&new_project));
+    assert!(!call.applies_to(outside.path()));
+    let error = call
+        .execute(
+            &tool_context(outside.path()),
+            json!({"name": "webxui.list_pages", "arguments": {"project": "p"}}),
+        )
+        .await
+        .expect_err("outside workspace");
+    assert!(error.to_string().contains("当前项目"));
+}

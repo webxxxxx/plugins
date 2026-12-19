@@ -55,37 +55,6 @@ async fn host_mcp_tool_is_only_visible_and_callable_in_allowed_workspaces() {
     assert!(matches!(error, ToolError::Failed(message) if message.contains("未在当前项目启用")));
 }
 
-#[test]
-fn host_mcp_tool_workspace_root_covers_projects_created_later() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path().join("workspace");
-    let project_a = root.join("project-a");
-    std::fs::create_dir_all(&project_a).expect("project a");
-    let outside = temp.path().join("outside");
-    std::fs::create_dir_all(&outside).expect("outside");
-    let tool = HostMcpTool::new(
-        Arc::new(SvcdPluginClient::new()),
-        "local",
-        "webxui.list_pages",
-        "mcp__local__webxui_list_pages",
-        "MCP [local] list pages",
-        json!({"type": "object"}),
-        Vec::new(),
-        ToolPermission::ReadOnly,
-    )
-    .with_workspace_root(&root);
-    assert!(tool.applies_to(&root));
-    assert!(tool.applies_to(&project_a));
-    let project_b = root.join("project-b");
-    std::fs::create_dir_all(&project_b).expect("project b created later");
-    assert!(
-        tool.applies_to(&project_b),
-        "a project created after the tool snapshot stays covered"
-    );
-    assert!(!tool.applies_to(&outside));
-    assert!(!tool.applies_to(&project_a.join("nested")));
-}
-
 #[tokio::test]
 async fn host_mcp_tool_calls_mcp_call_over_http() {
     let temp = tempfile::tempdir().expect("tempdir");

@@ -1071,7 +1071,9 @@ await runCheck(
     const text = document.body.textContent ?? '';
     body.dataset.mcphost = String(
       text.includes('local（宿主工具桥接，已启用）') &&
-        text.includes('host_tools') &&
+        text.includes('host_tools_search') &&
+        text.includes('host_tools_describe') &&
+        text.includes('host_tools_call') &&
         text.includes('*.start') &&
         text.includes('mcp.call'),
     );
