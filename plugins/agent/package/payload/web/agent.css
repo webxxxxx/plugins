@@ -947,3 +947,9 @@ body {
   flex: 0 0 30px;
 }
 [data-a2ui-id="send_button"] svg { width: 15px; height: 15px; }
+
+
+/* 项目选中与悬浮图标均为蓝色 */
+.agent-project-row.active .agent-project-toggle svg { color: #4f8df7 !important; }
+.agent-project-row:hover .agent-project-toggle svg,
+.agent-project-row.active:hover .agent-project-toggle svg { color: #3b7bea !important; }
