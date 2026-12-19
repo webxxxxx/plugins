@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.33.3",
+      "date": "2026-12-19",
+      "changes": [
+        "修复隐藏启动 PowerShell 时新开 explorer 窗口继承隐藏状态：Start-Process explorer.exe 增加 -WindowStyle Normal。"
+      ]
+    },
+    {
       "version": "0.33.2",
       "date": "2026-12-19",
       "changes": [

@@ -4818,8 +4818,8 @@ if ($found) {{\n\
     [SvcdForeground]::Force($h)\n\
   }} catch {{}}\n\
 }} else {{\n\
-  if ($isFile) {{ Start-Process explorer.exe -ArgumentList \"/select,`\"$filePath`\"\" }}\n\
-  else {{ Start-Process explorer.exe -ArgumentList \"/separate,`\"$target`\"\" }}\n\
+  if ($isFile) {{ Start-Process explorer.exe -ArgumentList \"/select,`\"$filePath`\"\" -WindowStyle Normal }}\n\
+  else {{ Start-Process explorer.exe -ArgumentList \"/separate,`\"$target`\"\" -WindowStyle Normal }}\n\
 }}\n"
     );
     let bytes: Vec<u8> = script
