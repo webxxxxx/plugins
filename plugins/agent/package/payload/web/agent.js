@@ -29,6 +29,12 @@ const view = {
   mainMessages: [],
   childMessages: new Map(),
   childTitles: new Map(),
+  userTimes: [],
+  lastUserAt: null,
+  childUserTimes: new Map(),
+  childLastUserAt: new Map(),
+  quoteButton: null,
+  quoteText: '',
   subagents: { children: [], pending: [] },
   tasks: [],
   headerUi: null,
@@ -108,6 +114,7 @@ const ICON_PATHS = {
   chevronRight: 'M9 6l6 6-6 6',
   upload: 'M12 21V9M7 14l5-5 5 5M4 4h16',
   play: 'M8 5l11 7-11 7V5Z',
+  quote: 'M9 11H5V7h4v4Zm10 0h-4V7h4v4ZM5 11c0 4 2 6 5 7M15 11c0 4 2 6 5 7',
 };
 
 function iconSvg(name, size = 14) {
@@ -600,13 +607,18 @@ async function loadChildSession(id) {
     const data = JSON.parse(raw);
     view.childMessages.set(id, data.messages ?? []);
     view.childTitles.set(id, data.title || id);
+    view.childUserTimes.set(
+      id,
+      Array.isArray(data.user_message_times) ? data.user_message_times : [],
+    );
+    view.childLastUserAt.set(id, data.last_user_at ?? null);
     const tab = view.childTabs.find((item) => item.id === id);
     if (tab) {
       tab.title = data.title || tab.title;
       tab.running = Boolean(data.running);
     }
     if (view.activeTab === id) {
-      renderMessages(view.childMessages.get(id) ?? []);
+      paintMessages(view.childMessages.get(id) ?? [], id);
       updateChrome();
     }
     renderChatTabs();
@@ -726,14 +738,14 @@ async function setActiveTab(id) {
   if (view.activeTab === id) return;
   view.activeTab = id;
   if (id === 'main') {
-    renderMessages(view.mainMessages ?? []);
+    paintMessages(view.mainMessages ?? []);
     resetTurnRailState();
     loadTurnRail({ reset: true });
     updateChrome();
     refreshHeaderData();
   } else {
     hideTurnRail();
-    renderMessages(view.childMessages.get(id) ?? []);
+    paintMessages(view.childMessages.get(id) ?? [], id);
     updateChrome();
     await loadChildSession(id);
   }
@@ -743,13 +755,13 @@ async function setActiveTab(id) {
 function renderActiveChat() {
   const fileTab = activeFileTab();
   if (view.activeTab === 'main') {
-    renderMessages(view.mainMessages ?? []);
+    paintMessages(view.mainMessages ?? []);
   } else if (fileTab) {
     hideTurnRail();
     renderFilePage(fileTab);
   } else {
     hideTurnRail();
-    renderMessages(view.childMessages.get(view.activeTab) ?? []);
+    paintMessages(view.childMessages.get(view.activeTab) ?? [], view.activeTab);
   }
   updateChrome();
   renderChatTabs();
@@ -1394,12 +1406,29 @@ function appendEmpty() {
   container.append(empty);
 }
 
-function appendUser(content, turnNumber) {
+function formatMessageTime(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const date = new Date(ms);
+  const now = new Date();
+  const pad = (number) => String(number).padStart(2, '0');
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return time;
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
+}
+
+function appendUser(content, turnNumber, time) {
   const container = messagesEl();
   if (!container) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'agent-msg agent-user-wrap';
+  if (Number.isFinite(turnNumber)) wrap.dataset.agentTurn = String(turnNumber);
   const node = document.createElement('div');
-  node.className = 'agent-msg agent-user';
-  if (Number.isFinite(turnNumber)) node.dataset.agentTurn = String(turnNumber);
+  node.className = 'agent-user';
   const command = parseCommand(content);
   if (command) {
     node.classList.add('agent-command');
@@ -1418,7 +1447,37 @@ function appendUser(content, turnNumber) {
   } else {
     node.textContent = escapeText(content);
   }
-  container.append(node);
+  const meta = document.createElement('div');
+  meta.className = 'agent-user-meta';
+  const timeText = formatMessageTime(time);
+  if (timeText) {
+    const timeEl = document.createElement('span');
+    timeEl.className = 'agent-user-time';
+    timeEl.textContent = timeText;
+    timeEl.title = new Date(Number(time)).toLocaleString();
+    meta.append(timeEl);
+  }
+  const copyButton = setIconButton(document.createElement('button'), 'copy', '复制用户输入');
+  copyButton.classList.add('agent-user-copy');
+  copyButton.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(escapeText(content));
+      copyButton.replaceChildren(iconSvg('check', 13));
+      copyButton.title = '已复制';
+      copyButton.setAttribute('aria-label', '已复制');
+      setTimeout(() => {
+        copyButton.replaceChildren(iconSvg('copy', 13));
+        copyButton.title = '复制用户输入';
+        copyButton.setAttribute('aria-label', '复制用户输入');
+      }, 1200);
+    } catch {
+      showError('复制失败');
+    }
+  });
+  meta.append(copyButton);
+  wrap.append(node, meta);
+  container.append(wrap);
   scrollToBottom();
 }
 
@@ -1624,13 +1683,27 @@ function appendAssistantMessage(container, message, filePaths = []) {
   container.append(node);
 }
 
-function renderMessages(messages) {
+function paintMessages(messages, childId = null) {
+  const userTimes = childId
+    ? view.childUserTimes.get(childId) ?? []
+    : view.userTimes ?? [];
+  const lastUserAt = childId
+    ? view.childLastUserAt.get(childId) ?? null
+    : view.lastUserAt ?? null;
+  renderMessages(messages, { userTimes, lastUserAt });
+}
+
+function renderMessages(messages, options = {}) {
   clearMessages();
   const container = messagesEl();
   if (!container) return;
   const pendingContexts = [];
   const toolNames = new Map();
   const turnFiles = writtenFilesByTurn(messages ?? []);
+  const userTimes = Array.isArray(options.userTimes) ? options.userTimes : [];
+  const lastUserAt = options.lastUserAt ?? null;
+  const totalUsers = (messages ?? []).filter((message) => message.role === 'user').length;
+  let userIndex = 0;
   let rendered = 0;
   let turnNumber = 0;
   const flushContexts = () => {
@@ -1646,7 +1719,10 @@ function renderMessages(messages) {
     }
     if (message.role === 'user') {
       turnNumber += 1;
-      appendUser(message.content, turnNumber);
+      userIndex += 1;
+      let time = userTimes[userIndex - 1];
+      if (time === undefined && userIndex === totalUsers) time = lastUserAt;
+      appendUser(message.content, turnNumber, time);
       flushContexts();
       rendered += 1;
       continue;
@@ -2533,6 +2609,100 @@ function setupSidebarFooter() {
   footer.append(button);
 }
 
+function hideQuoteButton() {
+  view.quoteText = '';
+  if (view.quoteButton) view.quoteButton.hidden = true;
+}
+
+function ensureQuoteButton() {
+  if (view.quoteButton?.isConnected) return view.quoteButton;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'agent-quote-fab';
+  button.hidden = true;
+  button.title = '引用选中文本到输入框';
+  button.setAttribute('aria-label', '引用选中文本到输入框');
+  button.append(iconSvg('quote', 14), document.createTextNode('引用文本'));
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+  button.addEventListener('click', () => {
+    const text = view.quoteText;
+    hideQuoteButton();
+    if (!text) return;
+    if (view.activeTab !== 'main') {
+      showError('当前为只读视图，无法引用文本');
+      return;
+    }
+    const input = promptInput();
+    if (!input || input.disabled) {
+      showError('当前无法引用文本');
+      return;
+    }
+    const quoted = text
+      .split(/\r?\n/)
+      .map((line) => `> ${line}`)
+      .join('\n');
+    const insertion = `${quoted}\n\n`;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? input.value.length;
+    input.value = `${input.value.slice(0, start)}${insertion}${input.value.slice(end)}`;
+    const position = start + insertion.length;
+    input.focus();
+    input.setSelectionRange(position, position);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  document.body.append(button);
+  view.quoteButton = button;
+  return button;
+}
+
+function handleTextSelection() {
+  if (view.activeTab !== 'main') {
+    hideQuoteButton();
+    return;
+  }
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+    hideQuoteButton();
+    return;
+  }
+  const container = messagesEl();
+  if (!container) {
+    hideQuoteButton();
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  const anchor = range.commonAncestorContainer;
+  const element =
+    anchor.nodeType === Node.TEXT_NODE ? anchor.parentElement : anchor;
+  if (!element || !container.contains(element)) {
+    hideQuoteButton();
+    return;
+  }
+  const text = selection.toString().replace(/^\s+|\s+$/g, '');
+  if (!text) {
+    hideQuoteButton();
+    return;
+  }
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
+    hideQuoteButton();
+    return;
+  }
+  const button = ensureQuoteButton();
+  view.quoteText = text;
+  button.hidden = false;
+  const width = button.offsetWidth || 96;
+  const height = button.offsetHeight || 30;
+  const left = Math.min(
+    Math.max(8, rect.left),
+    Math.max(8, window.innerWidth - width - 8),
+  );
+  let top = rect.top - height - 8;
+  if (top < 8) top = Math.min(rect.bottom + 8, window.innerHeight - height - 8);
+  button.style.left = `${left}px`;
+  button.style.top = `${Math.max(8, top)}px`;
+}
+
 function applyState(data) {
   const previousSession = view.sessionId;
   view.sessionId = data.session_id ?? null;
@@ -2542,6 +2712,8 @@ function applyState(data) {
     view.activeTab = 'main';
     view.childMessages.clear();
     view.childTitles.clear();
+    view.childUserTimes.clear();
+    view.childLastUserAt.clear();
   }
   view.running = Boolean(data.running);
   view.workspace = data.workspace ?? '';
@@ -2550,6 +2722,10 @@ function applyState(data) {
   view.apiKeySource = data.api_key ?? 'missing';
   view.revealSupported = Boolean(data.reveal_supported);
   view.usage = data.usage ?? null;
+  view.userTimes = Array.isArray(data.user_message_times)
+    ? data.user_message_times
+    : [];
+  view.lastUserAt = data.last_user_at ?? null;
   if (Array.isArray(data.sessions)) view.sessions = data.sessions;
   if (Array.isArray(data.projects)) view.projects = data.projects;
   if (data.project !== undefined) view.project = data.project ?? null;
@@ -2591,7 +2767,7 @@ async function refresh() {
     view.stream = null;
     view.mainMessages = data.messages ?? [];
     if (view.activeTab === 'main') {
-      renderMessages(view.mainMessages);
+      paintMessages(view.mainMessages);
       resetTurnRailState();
       await loadTurnRail({ reset: true });
     } else {
@@ -2610,8 +2786,12 @@ async function sendPrompt(prompt, { visible = true } = {}) {
   if (!text || view.running) return;
   view.running = true;
   view.stream = null;
-  if (visible) appendUser(text);
-  else appendStreamingContent(`执行 ${text}`, 'agent-compaction');
+  if (visible) {
+    const now = Date.now();
+    view.userTimes = [...(view.userTimes ?? []), now];
+    view.lastUserAt = now;
+    appendUser(text, undefined, now);
+  } else appendStreamingContent(`执行 ${text}`, 'agent-compaction');
   updateChrome();
   try {
     const raw = await ui.invoke('chat', { prompt: text }, { timeoutMs: 30000 });
@@ -2849,7 +3029,7 @@ function handleMessage(method, params) {
       view.mainMessages = params.messages ?? [];
       updateChrome();
       if (view.activeTab === 'main') {
-        renderMessages(view.mainMessages);
+        paintMessages(view.mainMessages);
         resetTurnRailState();
         loadTurnRail({ reset: true });
       }
@@ -2864,7 +3044,7 @@ function handleMessage(method, params) {
       view.mainMessages = params.messages ?? [];
       updateChrome();
       if (view.activeTab === 'main') {
-        renderMessages(view.mainMessages);
+        paintMessages(view.mainMessages);
         loadTurnRail({ reset: false });
       } else {
         loadChildSession(view.activeTab);
@@ -2883,6 +3063,20 @@ function handleMessage(method, params) {
 }
 
 function bindEvents() {
+  document.addEventListener('mouseup', () => {
+    window.setTimeout(handleTextSelection, 0);
+  });
+  document.addEventListener('keyup', () => {
+    if (window.getSelection && !window.getSelection().isCollapsed) {
+      window.setTimeout(handleTextSelection, 0);
+    }
+  });
+  document.addEventListener('mousedown', (event) => {
+    const target = event.target instanceof Node ? event.target : null;
+    if (view.quoteButton && target && view.quoteButton.contains(target)) return;
+    hideQuoteButton();
+  });
+  window.addEventListener('resize', hideQuoteButton);
   const send = byId('send_button');
   const input = promptInput();
   const newSessionButton = byId('new_session');

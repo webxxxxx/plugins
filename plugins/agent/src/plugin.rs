@@ -150,6 +150,8 @@ struct SessionOverride {
     archived: bool,
     #[serde(default)]
     last_user_at: Option<u64>,
+    #[serde(default)]
+    user_message_times: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -802,6 +804,19 @@ impl AgentPlugin {
             };
             let messages = self.load_transcript(session_id).await;
             let sessions = self.sessions_json().await?;
+            let (last_user_at, user_message_times) = {
+                let overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides.sessions.get(&session_id.to_string());
+                (
+                    entry.and_then(|entry| entry.last_user_at),
+                    entry
+                        .map(|entry| entry.user_message_times.clone())
+                        .unwrap_or_default(),
+                )
+            };
             let project_info = self.projects_json().await?;
             let active_project = project_info
                 .get("active_project")
@@ -832,6 +847,8 @@ impl AgentPlugin {
                 "running": running,
                 "messages": messages,
                 "sessions": sessions,
+                "last_user_at": last_user_at,
+                "user_message_times": user_message_times,
                 "usage": usage_json(&session.usage()),
             })
             .to_string())
@@ -1225,17 +1242,25 @@ impl AgentPlugin {
                 .map_err(|error| format!("读取会话列表失败：{error}"))?
                 .into_iter()
                 .find(|meta| meta.id == session_id);
-            let title = {
+            let summary = {
                 let overrides = self
                     .session_overrides
                     .lock()
                     .expect("session override lock poisoned");
-                overrides
-                    .sessions
-                    .get(&session_id.to_string())
-                    .and_then(|entry| entry.title.clone())
-            }
-            .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
+                let entry = overrides.sessions.get(&session_id.to_string());
+                (
+                    entry.and_then(|entry| entry.title.clone()),
+                    entry
+                        .and_then(|entry| entry.last_user_at)
+                        .or_else(|| self.transcript_mtime_ms(session_id)),
+                    entry
+                        .map(|entry| entry.user_message_times.clone())
+                        .unwrap_or_default(),
+                )
+            };
+            let title = summary
+                .0
+                .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
@@ -1245,6 +1270,8 @@ impl AgentPlugin {
                 "project": meta.as_ref().and_then(|meta| project_for_workspace(&self.workspace, &meta.workspace)),
                 "running": active_id == Some(session_id) && active_running,
                 "read_only": active_id != Some(session_id),
+                "last_user_at": summary.1,
+                "user_message_times": summary.2,
             })
             .to_string())
         })
@@ -2322,11 +2349,12 @@ impl AgentPlugin {
                     .session_overrides
                     .lock()
                     .expect("session override lock poisoned");
-                overrides
+                let entry = overrides
                     .sessions
                     .entry(session_id.to_string())
-                    .or_default()
-                    .last_user_at = Some(now);
+                    .or_default();
+                entry.last_user_at = Some(now);
+                entry.user_message_times.push(now);
             }
             self.save_session_overrides()?;
             Ok::<_, String>((session, run, generation, session_id, turn_id))
@@ -3028,6 +3056,14 @@ mod tests {
             "hello\n"
         );
         assert_eq!(state["usage"], usage_json(&Usage::new(7, 7)));
+        assert!(state["last_user_at"].as_u64().is_some());
+        assert_eq!(
+            state["user_message_times"]
+                .as_array()
+                .expect("user times")
+                .len(),
+            1
+        );
     }
 
     #[test]
