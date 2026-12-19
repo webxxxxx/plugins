@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.41.14",
+  "version": "0.41.15",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 项目分配、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -41,7 +41,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "state",
@@ -50,7 +51,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "presets_list",
@@ -108,7 +110,8 @@
           }
         },
         "additionalProperties": true
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "model_save",
@@ -124,7 +127,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "preset_save",
@@ -179,7 +183,8 @@
           }
         },
         "additionalProperties": true
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "preset_delete",
@@ -237,7 +242,8 @@
           }
         },
         "additionalProperties": true
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "preset_activate",
@@ -295,7 +301,8 @@
           }
         },
         "additionalProperties": true
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "mcp_list",
@@ -353,7 +360,8 @@
           }
         },
         "additionalProperties": true
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "mcp_save",
@@ -411,7 +419,8 @@
           }
         },
         "additionalProperties": true
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "mcp_delete",
@@ -469,7 +478,8 @@
           }
         },
         "additionalProperties": true
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "history_turns",
@@ -492,7 +502,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "slash_suggestions",
@@ -505,7 +516,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "attachment_upload",
@@ -531,7 +543,8 @@
           "data_base64"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_set_options",
@@ -556,7 +569,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "subagent_children",
@@ -570,7 +584,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_view",
@@ -584,7 +599,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "background_tasks",
@@ -598,7 +614,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "background_tasks_clear",
@@ -612,7 +629,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "file_preview",
@@ -633,7 +651,8 @@
           "path"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "file_download",
@@ -654,7 +673,8 @@
           "path"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "reveal_path",
@@ -675,7 +695,8 @@
           "path"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "projects_list",
@@ -684,7 +705,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "project_create",
@@ -702,7 +724,8 @@
           "name"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "project_rename",
@@ -722,7 +745,8 @@
           "new_name"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "project_delete",
@@ -738,7 +762,8 @@
           "name"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "project_reveal",
@@ -754,7 +779,8 @@
           "name"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "sessions_list",
@@ -763,7 +789,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "session_delete",
@@ -780,7 +807,8 @@
           "session_id"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_new",
@@ -795,7 +823,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_switch",
@@ -812,7 +841,8 @@
           "session_id"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_rename",
@@ -835,7 +865,8 @@
           "title"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_archive",
@@ -852,7 +883,8 @@
           "session_id"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_unarchive",
@@ -869,7 +901,8 @@
           "session_id"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_pin",
@@ -888,7 +921,8 @@
           "pinned"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_fork",
@@ -901,7 +935,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_search",
@@ -917,7 +952,8 @@
           "query"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "chat",
@@ -946,7 +982,8 @@
           "prompt"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "cancel",
@@ -955,7 +992,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "approve",
@@ -980,7 +1018,8 @@
           "decision"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "jobs_list",
@@ -989,7 +1028,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "jobs_output",
@@ -1005,7 +1045,8 @@
           "id"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "jobs_kill",
@@ -1021,7 +1062,8 @@
           "id"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "jobs_remove",
@@ -1037,7 +1079,8 @@
           "id"
         ],
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_audit",
@@ -1050,7 +1093,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "session_export",
@@ -1070,7 +1114,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "session_rewind",
@@ -1090,7 +1135,8 @@
         "required": [
           "turn"
         ]
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "file_suggest",
@@ -1103,7 +1149,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "retry_turn",
@@ -1112,7 +1159,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "write"
     },
     {
       "name": "mcp_diagnostics",
@@ -1121,7 +1169,8 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "effect": "read"
     },
     {
       "name": "mcp_toggle_tool",
@@ -1145,7 +1194,8 @@
           "tool",
           "allowed"
         ]
-      }
+      },
+      "effect": "write"
     }
   ]
 }
