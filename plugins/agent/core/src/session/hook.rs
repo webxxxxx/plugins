@@ -216,6 +216,7 @@ impl SessionInner {
             cancel: spec.cancel.clone(),
             subagent_spawner: None,
             event_tx: None,
+            read_roots: Vec::new(),
         };
         let mut events = vec![
             HookEvent::Started {

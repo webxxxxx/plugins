@@ -13,7 +13,7 @@ use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
     assemble_context, estimate_context_tokens, ContextPolicy, ContextState, RestoredContext,
-    SUMMARY_INSTRUCTION,
+    summary_contains_tool_markup, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE,
 };
 use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
@@ -50,6 +50,7 @@ pub(crate) struct SessionDeps {
     pub(crate) registry: Arc<CoreRegistry>,
     pub(crate) context_policy: ContextPolicy,
     pub(crate) skills: Option<Arc<SkillCatalogSource>>,
+    pub(crate) read_roots: Vec<PathBuf>,
     pub(crate) system_prompt: Option<String>,
     pub(crate) runtime_context: Option<String>,
     pub(crate) workspace_instructions: bool,
@@ -604,84 +605,109 @@ impl SessionInner {
             return ToolLoopControl::Continue;
         }
 
-        let mut summary_messages = vec![Message::system(SUMMARY_INSTRUCTION)];
-        if let Some(previous) = &summary {
-            summary_messages.push(Message::system(format!("已有摘要：\n{previous}")));
-        }
-        summary_messages.extend(old_messages.iter().cloned());
-        let summary_request = ModelRequest::new(summary_messages, cancel.clone());
-        let stream = tokio::select! {
-            _ = cancel.cancelled() => {
-                send_cancelled(tx, turn_id).await;
-                return ToolLoopControl::Stop;
+        let mut summary_result: Option<(String, Option<Usage>)> = None;
+        for attempt in 0..2 {
+            let mut summary_messages = vec![Message::system(SUMMARY_INSTRUCTION)];
+            if attempt > 0 {
+                summary_messages.push(Message::system(SUMMARY_RETRY_NOTE));
             }
-            result = self.deps.provider.stream(summary_request) => result,
-        };
-        let mut stream = match stream {
-            Ok(stream) => stream,
-            Err(error) => {
-                if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
-                    send_cancelled(tx, turn_id).await;
-                } else {
-                    let _ = tx
-                        .send(AgentEvent::Error {
-                            turn_id,
-                            error: CoreError::Model(error),
-                        })
-                        .await;
-                }
-                return ToolLoopControl::Stop;
+            if let Some(previous) = &summary {
+                summary_messages.push(Message::system(format!("已有摘要：\n{previous}")));
             }
-        };
-
-        let mut deltas = String::new();
-        let mut summary_text = None;
-        let summary_usage = loop {
-            let event = tokio::select! {
+            summary_messages.extend(old_messages.iter().cloned());
+            let summary_request = ModelRequest::new(summary_messages, cancel.clone());
+            let stream = tokio::select! {
                 _ = cancel.cancelled() => {
                     send_cancelled(tx, turn_id).await;
                     return ToolLoopControl::Stop;
                 }
-                event = stream.next() => event,
+                result = self.deps.provider.stream(summary_request) => result,
             };
-            match event {
-                Some(ModelEvent::TextDelta(delta)) => deltas.push_str(&delta),
-                Some(ModelEvent::Done { message, usage, .. }) => {
-                    let content = if message.content.trim().is_empty() {
-                        deltas.trim().to_string()
+            let mut stream = match stream {
+                Ok(stream) => stream,
+                Err(error) => {
+                    if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
+                        send_cancelled(tx, turn_id).await;
                     } else {
-                        message.content.trim().to_string()
-                    };
-                    if !content.is_empty() {
-                        summary_text = Some(content);
+                        let _ = tx
+                            .send(AgentEvent::Error {
+                                turn_id,
+                                error: CoreError::Model(error),
+                            })
+                            .await;
                     }
-                    break usage;
-                }
-                Some(ModelEvent::Error(error)) => {
-                    let _ = tx.send(AgentEvent::Model(ModelEvent::Error(error))).await;
                     return ToolLoopControl::Stop;
                 }
-                Some(_) => {}
-                None => {
-                    let _ = tx
-                        .send(AgentEvent::Error {
-                            turn_id,
-                            error: CoreError::Model(ModelError::Protocol(
-                                "摘要流在 done 之前结束".to_string(),
-                            )),
-                        })
-                        .await;
-                    return ToolLoopControl::Stop;
+            };
+
+            let mut deltas = String::new();
+            let mut summary_text = None;
+            let summary_usage = loop {
+                let event = tokio::select! {
+                    _ = cancel.cancelled() => {
+                        send_cancelled(tx, turn_id).await;
+                        return ToolLoopControl::Stop;
+                    }
+                    event = stream.next() => event,
+                };
+                match event {
+                    Some(ModelEvent::TextDelta(delta)) => deltas.push_str(&delta),
+                    Some(ModelEvent::Done { message, usage, .. }) => {
+                        let content = if message.content.trim().is_empty() {
+                            deltas.trim().to_string()
+                        } else {
+                            message.content.trim().to_string()
+                        };
+                        if !content.is_empty() {
+                            summary_text = Some(content);
+                        }
+                        break usage;
+                    }
+                    Some(ModelEvent::Error(error)) => {
+                        let _ = tx.send(AgentEvent::Model(ModelEvent::Error(error))).await;
+                        return ToolLoopControl::Stop;
+                    }
+                    Some(_) => {}
+                    None => {
+                        let _ = tx
+                            .send(AgentEvent::Error {
+                                turn_id,
+                                error: CoreError::Model(ModelError::Protocol(
+                                    "摘要流在 done 之前结束".to_string(),
+                                )),
+                            })
+                            .await;
+                        return ToolLoopControl::Stop;
+                    }
                 }
+            };
+            let Some(candidate) = summary_text else {
+                let _ = tx
+                    .send(AgentEvent::Error {
+                        turn_id,
+                        error: CoreError::Model(ModelError::Protocol("摘要为空".to_string())),
+                    })
+                    .await;
+                return ToolLoopControl::Stop;
+            };
+            if summary_contains_tool_markup(&candidate) {
+                if attempt == 0 {
+                    continue;
+                }
+                let _ = tx
+                    .send(AgentEvent::Error {
+                        turn_id,
+                        error: CoreError::Model(ModelError::Protocol(
+                            "压缩摘要包含工具调用标记".to_string(),
+                        )),
+                    })
+                    .await;
+                return ToolLoopControl::Stop;
             }
-        };
-        let Some(summary_text) = summary_text else {
-            let _ = tx
-                .send(AgentEvent::Error {
-                    turn_id,
-                    error: CoreError::Model(ModelError::Protocol("摘要为空".to_string())),
-                })
-                .await;
+            summary_result = Some((candidate, summary_usage));
+            break;
+        }
+        let Some((summary_text, summary_usage)) = summary_result else {
             return ToolLoopControl::Stop;
         };
         if self
@@ -834,6 +860,7 @@ impl SessionInner {
                     self.workspace.clone(),
                 ))),
                 event_tx: Some(tx.clone()),
+                read_roots: self.deps.read_roots.clone(),
             };
             let result = tokio::select! {
                 _ = cancel.cancelled() => {

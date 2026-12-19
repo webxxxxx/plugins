@@ -38,6 +38,7 @@ async fn host_mcp_tool_is_only_visible_and_callable_in_allowed_workspaces() {
         cancel: CancelToken::new(),
         subagent_spawner: None,
         event_tx: None,
+        read_roots: Vec::new(),
     };
     let error = registry
         .get("mcp__local__echo")

@@ -19,6 +19,7 @@ fn test_context(workspace: &Path) -> ToolContext {
         cancel: CancelToken::new(),
         subagent_spawner: None,
         event_tx: None,
+        read_roots: Vec::new(),
     }
 }
 
@@ -252,6 +253,7 @@ async fn exec_cancel_aborts_running_command() {
         cancel: cancel.clone(),
         subagent_spawner: None,
         event_tx: None,
+        read_roots: Vec::new(),
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();
@@ -536,4 +538,35 @@ async fn read_only_session_rejects_write_tool_without_approval() {
         }
     )));
     session.close();
+}
+
+#[tokio::test]
+async fn read_file_allows_absolute_skill_resources_only_under_read_roots() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let skills = temp.path().join("skills");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    std::fs::create_dir_all(&skills).expect("skills");
+    let resource = skills.join("GLOSSARY-FORMAT.md");
+    std::fs::write(&resource, "skill resource").expect("resource");
+    let outside = temp.path().join("outside.txt");
+    std::fs::write(&outside, "outside").expect("outside");
+    let mut context = test_context(&workspace);
+    context.read_roots = vec![skills.clone()];
+    let read = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": resource.to_string_lossy().to_string()}),
+        )
+        .await
+        .expect("skill resource readable");
+    assert_eq!(read.content, "skill resource");
+    let denied = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": outside.to_string_lossy().to_string()}),
+        )
+        .await
+        .expect_err("outside denied");
+    assert!(matches!(denied, ToolError::OutsideWorkspace(_)), "{denied:?}");
 }

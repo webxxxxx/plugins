@@ -9,7 +9,7 @@ use walkdir::WalkDir;
 
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
-use super::path::resolve_workspace_path;
+use super::path::{resolve_read_root_path, resolve_workspace_path};
 
 const MAX_GREP_MATCHES: usize = 200;
 const MAX_GLOB_RESULTS: usize = 1000;
@@ -44,7 +44,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取工作区内的 UTF-8 文本文件；path 必须是工作区相对路径。",
+            "读取工作区内的 UTF-8 文本文件；path 通常是工作区相对路径；技能资源可使用技能目录给出的绝对路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -62,7 +62,11 @@ impl Tool for ReadFileTool {
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
         let args: ReadArgs = parse_arguments(arguments)?;
-        let path = resolve_workspace_path(&context.workspace, &args.path, false)?;
+        let path = if Path::new(&args.path).is_absolute() {
+            resolve_read_root_path(&context.read_roots, &args.path)?
+        } else {
+            resolve_workspace_path(&context.workspace, &args.path, false)?
+        };
         let content = tokio::fs::read_to_string(&path)
             .await
             .map_err(|error| ToolError::Failed(format!("读取 {} 失败：{error}", args.path)))?;

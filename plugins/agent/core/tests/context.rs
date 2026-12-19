@@ -468,3 +468,85 @@ fn context_policy_exposes_configuration() {
     assert!(default.context_window > 0);
     assert!(default.compaction_threshold > 0);
 }
+
+struct RetrySummaryProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    summary_calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ModelProvider for RetrySummaryProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let summary = is_summary_request(&request);
+        self.requests.lock().expect("requests lock").push(request);
+        let (text, usage) = if summary {
+            let mut calls = self.summary_calls.lock().expect("summary calls");
+            *calls += 1;
+            if *calls == 1 {
+                (
+                    "已确认全部按推荐。<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"write_file\">x</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>".to_string(),
+                    Usage::new(1, 1),
+                )
+            } else {
+                ("VALID_RETRY_SUMMARY".to_string(), Usage::new(2, 1))
+            }
+        } else {
+            ("assistant-reply".to_string(), Usage::new(1, 1))
+        };
+        let message = Message::assistant(text.clone());
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta(text),
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message,
+                usage: Some(usage),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn compaction_retries_summary_with_tool_call_markup() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(RetrySummaryProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0);
+    let core = Core::new(CoreConfig::new(provider.clone()).with_context_policy(policy));
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    session
+        .run(&format!("u1 {}", "A".repeat(400)))
+        .await
+        .expect("first turn")
+        .collect::<Vec<_>>()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second turn")
+        .collect()
+        .await;
+    let compaction = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::Compaction { summary, .. } => Some(summary),
+            _ => None,
+        })
+        .expect("compaction event");
+    assert_eq!(compaction, "VALID_RETRY_SUMMARY");
+    assert_eq!(*provider.summary_calls.lock().expect("summary calls"), 2);
+    assert!(events
+        .iter()
+        .all(|event| !matches!(event, AgentEvent::Error { .. })));
+    session.close();
+}

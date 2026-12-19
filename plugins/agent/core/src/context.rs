@@ -6,7 +6,16 @@ const DEFAULT_COMPACTION_THRESHOLD: u64 = 96_000;
 const DEFAULT_KEEP_RECENT_MESSAGES: usize = 8;
 const DEFAULT_KEEP_RECENT_TOKENS: u64 = 16_000;
 
-pub(crate) const SUMMARY_INSTRUCTION: &str = "[[agent-core:summarize]]\n请把以下对话历史压缩为简洁摘要，保留关键事实、决定、文件路径、命令结果、未完成事项与用户约束；只输出摘要正文，不要调用工具。";
+pub(crate) const SUMMARY_INSTRUCTION: &str = "[[agent-core:summarize]]\n请把以下对话历史压缩为简洁摘要，保留关键事实、决定、文件路径、命令结果、未完成事项、用户约束，以及尚未解决的问题、用户已确认的结论与当时的推荐原文（逐条保留）；只输出摘要正文，不要调用工具，不要输出任何工具调用标记（例如 DSML / tool_calls）。";
+pub(crate) const SUMMARY_RETRY_NOTE: &str = "上一次摘要输出包含了工具调用标记或无效内容。不要调用工具，不要输出任何标记，只输出自然语言摘要正文，并逐条保留未决问题、用户确认的结论与推荐原文。";
+
+/// 摘要必须是自然语言，不能混入模型未执行的工具调用标记。
+pub(crate) fn summary_contains_tool_markup(text: &str) -> bool {
+    text.contains("DSML")
+        || text.contains("<tool_call")
+        || text.contains("</tool_call")
+        || text.contains("\"tool_calls\"")
+}
 pub(crate) const SUMMARY_CONTEXT_PREFIX: &str = "[会话压缩摘要]";
 
 /// 上下文预算与压缩策略。

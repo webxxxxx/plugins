@@ -70,6 +70,8 @@ pub struct ToolContext {
     /// 父会话事件发送端；负责启动子代理的工具可在 spawn 后上报
     /// [`crate::event::AgentEvent::SubagentStarted`]。
     pub event_tx: Option<tokio::sync::mpsc::Sender<crate::event::AgentEvent>>,
+    /// 允许 `read_file` 只读访问的额外资源根（技能目录）。
+    pub read_roots: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -83,6 +85,7 @@ impl std::fmt::Debug for ToolContext {
                 &self.subagent_spawner.as_ref().map(|_| "<configured>"),
             )
             .field("event_tx", &self.event_tx.as_ref().map(|_| "<configured>"))
+            .field("read_roots", &self.read_roots.len())
             .finish()
     }
 }

@@ -68,6 +68,7 @@ fn test_context() -> ToolContext {
         cancel: CancelToken::new(),
         subagent_spawner: None,
         event_tx: None,
+        read_roots: Vec::new(),
     }
 }
 

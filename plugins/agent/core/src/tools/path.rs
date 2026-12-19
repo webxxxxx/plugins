@@ -61,3 +61,19 @@ pub(super) fn resolve_workspace_path(
 
     Ok(resolved)
 }
+
+/// 解析技能目录等只读资源根的绝对路径。
+pub(super) fn resolve_read_root_path(roots: &[PathBuf], input: &str) -> Result<PathBuf, ToolError> {
+    let candidate = Path::new(input);
+    let canonical = std::fs::canonicalize(candidate)
+        .map_err(|error| ToolError::Failed(format!("读取 {input} 失败：{error}")))?;
+    for root in roots {
+        let Ok(root) = std::fs::canonicalize(root) else {
+            continue;
+        };
+        if canonical.starts_with(&root) {
+            return Ok(canonical);
+        }
+    }
+    Err(ToolError::OutsideWorkspace(input.to_string()))
+}
