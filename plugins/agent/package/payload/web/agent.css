@@ -614,3 +614,12 @@ body {
 .agent-file-page-body.agent-file-markdown { background: #ffffff; color: #1f2937; }
 .agent-file-markdown.agent-content { width: 100%; max-width: none; }
 .agent-file-markdown.agent-content > :first-child { margin-top: 0; }
+
+
+/* 会话更多操作菜单 */
+.agent-session-menu { position: fixed; z-index: 210; min-width: 142px; padding: 4px; border: 1px solid #e1e6ee; border-radius: 9px; background: #ffffff; box-shadow: 0 10px 28px rgba(15, 23, 42, .16); display: flex; flex-direction: column; gap: 2px; }
+.agent-session-menu-item { display: flex; align-items: center; gap: 7px; width: 100%; border: 0; background: transparent; color: #374151; border-radius: 6px; padding: 6px 8px; font-size: 12px; text-align: left; cursor: pointer; }
+.agent-session-menu-item:hover:not(:disabled) { background: #f1f5f9; color: #1d4ed8; }
+.agent-session-menu-item:disabled { opacity: .4; cursor: not-allowed; }
+.agent-session-menu-item.active { color: #1d4ed8; background: #eaf2ff; font-weight: 600; }
+.agent-session-menu-item.active svg { color: #1d4ed8; }
