@@ -8,7 +8,7 @@ use agent_core::{
     ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput,
     JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
-    SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
+    ContextPolicy, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -1058,6 +1058,7 @@ fn build_core(
     core_config = core_config
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
+        .with_context_policy(ContextPolicy::new(config.context_window))
         .with_system_prompt(build_system_prompt(config, preset, &skills_root))
         .with_runtime_context(build_runtime_context(config, preset))
         .with_workspace_instructions(config.workspace_instructions);

@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.35.5",
+      "date": "2026-12-19",
+      "changes": [
+        "移除对话流中的“上下文已压缩”卡片（retained_from 并非保留条数，且每次压缩都展示过于重复）。",
+        "新增 context_window 配置（默认 128000，4096–2000000），用于 ContextPolicy 的压缩阈值与近期保留预算。"
+      ]
+    },
+    {
       "version": "0.35.4",
       "date": "2026-12-19",
       "changes": [
