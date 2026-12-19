@@ -4,6 +4,11 @@
   "generated_at": "2026-12-18T07:22:57Z",
   "releases": [
     {
+      "version": "0.1.7",
+      "released": "2026-12-19T09:45:00Z",
+      "notes": "tools/list 投影保留 annotations（如 readOnlyHint），供 agent 按 MCP 只读提示分类工具权限。"
+    },
+    {
       "version": "0.1.6",
       "released": "2026-12-19T08:45:00Z",
       "notes": "manifest 显式声明 kind: core，重新打包为系统组件 core 包。"
