@@ -53,6 +53,9 @@ pub const CAPABILITIES: &[&str] = &[
     "session_rename",
     "session_archive",
     "session_unarchive",
+    "session_pin",
+    "session_fork",
+    "session_search",
     "chat",
     "cancel",
     "approve",
@@ -259,6 +262,10 @@ struct SessionOverride {
     user_prompts: Vec<String>,
     #[serde(default)]
     user_attachments: Vec<Vec<AttachmentInfo>>,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    forked_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -960,6 +967,8 @@ impl AgentPlugin {
             let id_text = meta.id.to_string();
             let entry = overrides.sessions.get(&id_text);
             let archived = entry.is_some_and(|entry| entry.archived);
+            let pinned = entry.is_some_and(|entry| entry.pinned);
+            let forked_from = entry.and_then(|entry| entry.forked_from.clone());
             let title = match entry
                 .and_then(|entry| entry.title.as_ref())
                 .filter(|title| !title.trim().is_empty())
@@ -979,6 +988,8 @@ impl AgentPlugin {
                 "id": id_text,
                 "title": title,
                 "archived": archived,
+                "pinned": pinned,
+                "forked_from": forked_from,
                 "active": active_id == Some(meta.id),
                 "running": active_id == Some(meta.id) && active_running,
                 "running_subagents": if active_id == Some(meta.id) { running_subagents } else { 0 },
@@ -988,6 +999,16 @@ impl AgentPlugin {
                 "project": project_for_workspace(&self.workspace, &meta.workspace),
             }));
         }
+        sessions.sort_by(|left, right| {
+            let left_pinned = left["pinned"].as_bool().unwrap_or(false);
+            let right_pinned = right["pinned"].as_bool().unwrap_or(false);
+            right_pinned.cmp(&left_pinned).then_with(|| {
+                right["last_user_at"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .cmp(&left["last_user_at"].as_u64().unwrap_or(0))
+            })
+        });
         Ok(Value::Array(sessions))
     }
 
@@ -2784,6 +2805,271 @@ impl AgentPlugin {
         })
     }
 
+    fn session_pin(&self, arguments: &Value) -> Result<String, String> {
+        let id = parse_session_argument(arguments, &["session_id", "pinned"])?;
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        let pinned = object
+            .get("pinned")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| "pinned must be a boolean".to_string())?;
+        self.runtime.block_on(async {
+            let exists = self
+                .store
+                .load_session(id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?;
+            if exists.is_none() {
+                return Err(format!("会话不存在：{id}"));
+            }
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides.sessions.entry(id.to_string()).or_default().pinned = pinned;
+            }
+            self.save_session_overrides()?;
+            Ok(json!({"ok": true, "session_id": id.to_string(), "pinned": pinned}).to_string())
+        })
+    }
+
+    fn session_fork(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = match object.get("session_id") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| "session_id must be a non-empty string".to_string())
+                    .and_then(parse_session_id)?,
+            ),
+        };
+        self.runtime.block_on(async {
+            let source_id = match requested {
+                Some(id) => id,
+                None => self.ensure_session().await?.id(),
+            };
+            let loaded = self
+                .store
+                .load_session(source_id)
+                .await
+                .map_err(|error| format!("读取源会话失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{source_id}"))?;
+            let source_meta = loaded.meta.clone();
+            let source_records = loaded.records.clone();
+            let source_title = {
+                let overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides
+                    .sessions
+                    .get(&source_id.to_string())
+                    .and_then(|entry| entry.title.clone())
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| session_title_from_messages(&loaded.messages))
+            };
+            let mut state = self.state.lock().await;
+            if state.active.as_ref().is_some_and(|active| active.running) {
+                return Err("当前会话正在运行，请先停止或等待完成".to_string());
+            }
+            if let Some(old) = state.active.take() {
+                old.session.close();
+            }
+            self.bridge.clear_pending();
+            let fork = state
+                .core
+                .open_session(SessionOptions::new(
+                    source_meta.workspace.clone(),
+                    source_meta.access,
+                ))
+                .await
+                .map_err(|error| format!("创建分叉会话失败：{error}"))?;
+            let fork_id = fork.id();
+            fork.close();
+            for record in source_records {
+                self.store
+                    .append(fork_id, record)
+                    .await
+                    .map_err(|error| format!("复制会话历史失败：{error}"))?;
+            }
+            let session = state
+                .core
+                .resume_session(fork_id)
+                .await
+                .map_err(|error| format!("恢复分叉会话失败：{error}"))?;
+            let usage = session.usage();
+            let session = Arc::new(session);
+            let generation = state.next_generation;
+            state.next_generation = state.next_generation.wrapping_add(1);
+            state.active = Some(ActiveSession {
+                id: fork_id,
+                session,
+                running: false,
+                generation,
+            });
+            drop(state);
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let source_override = overrides.sessions.get(&source_id.to_string()).cloned();
+                let mut entry = source_override.unwrap_or_default();
+                entry.title = Some(format!("{source_title} · 分叉"));
+                entry.archived = false;
+                entry.pinned = false;
+                entry.forked_from = Some(source_id.to_string());
+                overrides.sessions.insert(fork_id.to_string(), entry);
+            }
+            self.save_session_overrides()?;
+            self.persist_active(fork_id);
+            if let Some(project) = project_for_workspace(&self.workspace, &source_meta.workspace) {
+                self.persist_project(&project);
+            }
+            self.sync_session_policy(fork_id);
+            self.emit_transcript(fork_id, usage).await;
+            Ok(json!({
+                "ok": true,
+                "session_id": fork_id.to_string(),
+                "forked_from": source_id.to_string(),
+                "title": format!("{source_title} · 分叉"),
+            })
+            .to_string())
+        })
+    }
+
+    fn session_search(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "query" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let query = object
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "query must be a non-empty string".to_string())?
+            .to_string();
+        let needle = query.to_lowercase();
+        self.runtime.block_on(async {
+            let metas = self
+                .store
+                .list_sessions()
+                .map_err(|error| format!("读取会话列表失败：{error}"))?;
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned")
+                .clone();
+            let mut loaded = HashMap::new();
+            let mut child_ids = std::collections::HashSet::new();
+            for meta in &metas {
+                let messages = match self.store.load_session(meta.id).await {
+                    Ok(Some(loaded)) => loaded.messages,
+                    Ok(None) => Vec::new(),
+                    Err(_) => Vec::new(),
+                };
+                let (children, _) = subagent_references(&messages);
+                for (child_id, _) in children {
+                    if let Ok(child) = parse_session_id(&child_id) {
+                        child_ids.insert(child);
+                    }
+                }
+                loaded.insert(meta.id, messages);
+            }
+            let mut results = Vec::new();
+            for meta in metas {
+                if child_ids.contains(&meta.id) {
+                    continue;
+                }
+                let id_text = meta.id.to_string();
+                let entry = overrides.sessions.get(&id_text);
+                let title = entry
+                    .and_then(|entry| entry.title.clone())
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        loaded
+                            .get(&meta.id)
+                            .map(|messages| session_title_from_messages(messages))
+                            .unwrap_or_else(|| "新会话".to_string())
+                    });
+                let mut snippet = None;
+                let mut matched_in = None;
+                if title.to_lowercase().contains(&needle) {
+                    snippet = Some(title.clone());
+                    matched_in = Some("title");
+                } else if let Some(messages) = loaded.get(&meta.id) {
+                    for message in messages {
+                        if message.role == Role::System {
+                            continue;
+                        }
+                        let haystack = message.content.to_lowercase();
+                        let Some(position) = haystack.find(&needle) else {
+                            continue;
+                        };
+                        let chars: Vec<char> = message.content.chars().collect();
+                        let char_position = message.content[..position].chars().count();
+                        let start = char_position.saturating_sub(40);
+                        let end = (char_position + query.chars().count() + 80).min(chars.len());
+                        let excerpt: String = chars[start..end].iter().collect();
+                        snippet = Some(format!(
+                            "{}{}{}",
+                            if start > 0 { "…" } else { "" },
+                            excerpt.trim(),
+                            if end < chars.len() { "…" } else { "" }
+                        ));
+                        matched_in = Some("content");
+                        break;
+                    }
+                }
+                let Some(snippet) = snippet else {
+                    continue;
+                };
+                results.push(json!({
+                    "id": id_text,
+                    "title": title,
+                    "snippet": snippet,
+                    "matched_in": matched_in,
+                    "project": project_for_workspace(&self.workspace, &meta.workspace),
+                    "workspace": meta.workspace.display().to_string(),
+                    "archived": entry.is_some_and(|entry| entry.archived),
+                    "pinned": entry.is_some_and(|entry| entry.pinned),
+                    "last_user_at": entry
+                        .and_then(|entry| entry.last_user_at)
+                        .or_else(|| self.transcript_mtime_ms(meta.id)),
+                }));
+            }
+            results.sort_by(|left, right| {
+                let left_pinned = left["pinned"].as_bool().unwrap_or(false);
+                let right_pinned = right["pinned"].as_bool().unwrap_or(false);
+                right_pinned.cmp(&left_pinned).then_with(|| {
+                    right["last_user_at"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .cmp(&left["last_user_at"].as_u64().unwrap_or(0))
+                })
+            });
+            results.truncate(30);
+            Ok(json!({"ok": true, "query": query, "sessions": results}).to_string())
+        })
+    }
+
     fn session_rename(&self, arguments: &Value) -> Result<String, String> {
         let id = parse_session_argument(arguments, &["session_id", "title"])?;
         let object = arguments
@@ -3095,6 +3381,9 @@ impl Plugin for AgentPlugin {
             "session_rename" => self.session_rename(arguments),
             "session_archive" => self.set_archived(arguments, true),
             "session_unarchive" => self.set_archived(arguments, false),
+            "session_pin" => self.session_pin(arguments),
+            "session_fork" => self.session_fork(arguments),
+            "session_search" => self.session_search(arguments),
             "chat" => self.chat(arguments),
             "cancel" => self.cancel(),
             "approve" => self.approve(arguments),
@@ -4313,6 +4602,93 @@ mod tests {
         let runtime = build_runtime_context(&config, &preset);
         assert!(runtime.contains("Web 工具：已启用"));
         assert!(runtime.contains("默认自动审批：关闭"));
+    }
+
+    #[test]
+    fn plugin_session_pin_fork_search_follow_contract() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: start_text_model(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        let initial = call_json(&mut plugin, "state", &json!({}));
+        let source_id = initial["session_id"].as_str().expect("session").to_string();
+        call_json(
+            &mut plugin,
+            "chat",
+            &json!({"prompt": "alpha-search-token"}),
+        );
+        let _ = wait_idle(&mut plugin);
+        let pinned = call_json(
+            &mut plugin,
+            "session_pin",
+            &json!({"session_id": source_id, "pinned": true}),
+        );
+        assert_eq!(pinned["pinned"], true);
+        let sessions = call_json(&mut plugin, "sessions_list", &json!({}));
+        let source_row = sessions["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|session| session["id"] == source_id)
+            .expect("source row");
+        assert_eq!(source_row["pinned"], true);
+
+        let fork = call_json(
+            &mut plugin,
+            "session_fork",
+            &json!({"session_id": source_id}),
+        );
+        let fork_id = fork["session_id"].as_str().expect("fork id").to_string();
+        assert_ne!(fork_id, source_id);
+        assert_eq!(fork["forked_from"], source_id);
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], fork_id);
+        assert!(state["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .any(|message| message["content"] == "alpha-search-token"));
+        let sessions = call_json(&mut plugin, "sessions_list", &json!({}));
+        let fork_row = sessions["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|session| session["id"] == fork_id)
+            .expect("fork row");
+        assert_eq!(fork_row["forked_from"], source_id);
+        assert_eq!(fork_row["pinned"], false);
+        assert!(fork_row["title"].as_str().unwrap_or("").contains("分叉"));
+
+        let search = call_json(
+            &mut plugin,
+            "session_search",
+            &json!({"query": "alpha-search-token"}),
+        );
+        let hits = search["sessions"].as_array().expect("search results");
+        assert!(hits.iter().any(|item| item["id"] == source_id));
+        assert!(hits.iter().any(|item| item["id"] == fork_id));
+        let title_search = call_json(&mut plugin, "session_search", &json!({"query": "分叉"}));
+        assert!(title_search["sessions"]
+            .as_array()
+            .expect("title results")
+            .iter()
+            .any(|item| item["id"] == fork_id && item["matched_in"] == "title"));
+        call_json(
+            &mut plugin,
+            "session_pin",
+            &json!({"session_id": fork_id, "pinned": true}),
+        );
+        let sessions = call_json(&mut plugin, "sessions_list", &json!({}));
+        let first = sessions["sessions"]
+            .as_array()
+            .expect("sessions")
+            .first()
+            .expect("first");
+        assert_eq!(first["pinned"], true);
+        let _ = parse_session_id(&fork_id).expect("fork id valid");
     }
 
     #[test]
