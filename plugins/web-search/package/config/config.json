@@ -1,0 +1,8 @@
+{
+  "api_key": "",
+  "base_url": "https://api.deepseek.com/v1/tools",
+  "timeout_ms": 30000,
+  "max_results": 10,
+  "max_queries": 10,
+  "summary_max_chars": 800
+}

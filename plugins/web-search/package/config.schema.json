@@ -1,0 +1,57 @@
+{
+  "schema": 2,
+  "title": "Web Search",
+  "format": "json",
+  "fields": [
+    {
+      "key": "api_key",
+      "label": "DeepSeek API Key",
+      "type": "string",
+      "secret": true,
+      "description": "DeepSeek Search API 的 API Key；留空则回退到环境变量 DEEPSEEK_API_KEY。可写 ${secret:组.项} 从 secret 组件取值。"
+    },
+    {
+      "key": "base_url",
+      "label": "Search API Base URL",
+      "type": "string",
+      "default": "https://api.deepseek.com/v1/tools",
+      "description": "包含 /v1/tools 的基础地址；调用时追加 /search。"
+    },
+    {
+      "key": "timeout_ms",
+      "label": "单次请求超时（毫秒）",
+      "type": "integer",
+      "min": 1,
+      "max": 300000,
+      "default": 30000,
+      "description": "每个查询请求的超时时间。"
+    },
+    {
+      "key": "max_results",
+      "label": "返回来源上限",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 10,
+      "description": "单次搜索请求，以及一次工具调用合并后的来源数量上限。"
+    },
+    {
+      "key": "max_queries",
+      "label": "单次调用查询上限",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "default": 10,
+      "description": "一次 search 调用允许的查询词数量上限。"
+    },
+    {
+      "key": "summary_max_chars",
+      "label": "每条摘要字符上限",
+      "type": "integer",
+      "min": 1,
+      "max": 2000,
+      "default": 800,
+      "description": "来源 summary/snippet 在输出中的字符上限；超出会追加省略号。"
+    }
+  ]
+}

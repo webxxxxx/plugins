@@ -14,6 +14,7 @@ use crate::session::{Session, SessionDeps};
 use crate::skills::{DirectorySkillSource, SkillCatalogSource, SkillSource, SkillTool};
 use crate::store::{JsonlSessionStore, SessionMeta, SessionRecord, SessionStore};
 use crate::tool::{Tool, ToolRegistry};
+use crate::tools::plugin::{PluginTool, SvcdPluginClient};
 
 const DEFAULT_BLOB_THRESHOLD_BYTES: usize = 16 * 1024;
 const DEFAULT_MAX_SESSIONS: usize = 4;
@@ -134,6 +135,20 @@ impl CoreConfig {
     /// 使用本地目录作为技能源。
     pub fn with_skill_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.skill_source = Some(Arc::new(DirectorySkillSource::new(root)));
+        self
+    }
+
+    /// 注册一个调用 svcd `.spk` 插件能力的工具。
+    pub fn with_plugin_tool(mut self, tool: PluginTool) -> Self {
+        self.tools.register(Arc::new(tool));
+        self
+    }
+
+    /// 注册调用 `web-search` 与 `web-fetch` 两个 `.spk` 插件工具的适配器。
+    pub fn with_web_plugin_tools(mut self, client: Arc<SvcdPluginClient>) -> Self {
+        self.tools
+            .register(Arc::new(PluginTool::web_search(Arc::clone(&client))));
+        self.tools.register(Arc::new(PluginTool::web_fetch(client)));
         self
     }
 }

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "web-fetch",
+  "generated_at": "2026-12-19T00:00:00Z",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "released": "2026-12-19T00:00:00Z",
+      "notes": "- 新增 tool 模式网页抓取插件：匿名 HTTP(S)、同源重定向、HTML 转 Markdown、字节/字符上限"
+    }
+  ]
+}

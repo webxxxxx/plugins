@@ -1,6 +1,7 @@
 pub mod exec;
 pub mod file;
 mod path;
+pub mod plugin;
 
 use std::sync::Arc;
 
