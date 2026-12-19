@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.34.5",
+      "date": "2026-12-19",
+      "changes": [
+        "修复大响应超过 1MB 帧上限：state/session_view/turn_done/transcript 自动按 512KB 预算裁剪最旧消息并返回 messages_offset；解决进入后项目不显示/state 超时。",
+        "侧栏 footer 改为横向左对齐，设置按钮恢复左侧、版本号在右侧。"
+      ]
+    },
+    {
       "version": "0.34.4",
       "date": "2026-12-19",
       "changes": [

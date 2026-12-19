@@ -546,6 +546,34 @@ fn running_session_count(state: &InnerState) -> usize {
             .count()
 }
 
+/// 单帧 JSON 上限约 1MB；消息历史超过预算时从最旧消息开始裁剪，避免整帧被协议层拒绝。
+const RESPONSE_MESSAGE_BUDGET_BYTES: usize = 512 * 1024;
+
+fn trim_messages_for_frame(messages: Value) -> (Value, usize) {
+    let Value::Array(items) = messages else {
+        return (messages, 0);
+    };
+    let total = items.len();
+    if total == 0 {
+        return (Value::Array(items), 0);
+    }
+    let mut start = 0;
+    loop {
+        let slice = Value::Array(items[start..].to_vec());
+        let len = serde_json::to_string(&slice)
+            .map(|text| text.len())
+            .unwrap_or(usize::MAX);
+        if len <= RESPONSE_MESSAGE_BUDGET_BYTES || start + 1 >= total {
+            if len > RESPONSE_MESSAGE_BUDGET_BYTES {
+                return (Value::Array(Vec::new()), total);
+            }
+            return (slice, start);
+        }
+        let drop = ((total - start) / 4).max(1);
+        start = (start + drop).min(total - 1);
+    }
+}
+
 /// 把当前聚焦会话移出 active：运行中则保留到 background，空闲则关闭并返回其 ID。
 fn retire_active(state: &mut InnerState) -> Option<SessionId> {
     let old = state.active.take()?;
@@ -1572,6 +1600,7 @@ impl AgentPlugin {
 
     async fn emit_transcript(&self, session_id: SessionId, usage: Usage) {
         let messages = self.load_transcript(session_id).await;
+        let (messages, _) = trim_messages_for_frame(messages);
         emit(
             "notifications/message",
             json!({
@@ -1619,6 +1648,8 @@ impl AgentPlugin {
                 session_running(&state, session_id)
             };
             let (messages, compactions) = self.load_transcript_and_compactions(session_id).await;
+            let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
+            let (messages, messages_offset) = trim_messages_for_frame(messages);
             let pending_approvals = self.bridge.pending_for_session(session_id);
             let sessions = self.sessions_json().await?;
             let (
@@ -1681,6 +1712,8 @@ impl AgentPlugin {
                 "version": env!("CARGO_PKG_VERSION"),
                 "running": running,
                 "messages": messages,
+                "messages_total": messages_total,
+                "messages_offset": messages_offset,
                 "compactions": compactions,
                 "pending_approvals": pending_approvals,
                 "sessions": sessions,
@@ -2135,11 +2168,13 @@ impl AgentPlugin {
             let end = limit
                 .map(|limit| (start + limit).min(message_total))
                 .unwrap_or(message_total);
+            let (messages, trimmed) = trim_messages_for_frame(messages_json(&loaded.messages[start..end]));
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "title": title,
-                "messages": messages_json(&loaded.messages[start..end]),
+                "messages": messages,
+                "messages_offset": start + trimmed,
                 "message_total": message_total,
                 "has_more": end < message_total,
                 "offset": offset,
@@ -5517,6 +5552,7 @@ async fn pump_run(
             json!([])
         }
     };
+    let (messages, _) = trim_messages_for_frame(messages);
     emit(
         "notifications/message",
         json!({
