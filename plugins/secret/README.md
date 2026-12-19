@@ -79,7 +79,7 @@ intern.url=v1:…
 
 - 找不到组/项时**整次调用失败**并点名 `组.项`（不会静默发空 key）；
 - `--check-config` 在 `env_clear` 下跑、拿不到组件目录，所以它**不展开**表达式，只校验形状；
-- 路径找法：`SVCD_PLUGIN_DIR`（`<data>/cores/<id>`）→ 兄弟目录 `<data>/cores/secret`；
+- 路径找法：从 `SVCD_PLUGIN_DIR` 推 secret 组件目录——普通插件 `<data>/plugins/<id>` 和核心组件 `<data>/cores/<id>` 都指向 `<data>/cores/secret`，并兼容旧的 `<data>/plugins/secret`；
   也接受 `SVCD_SECRET_VAULT` / `SVCD_SECRET_KEY_FILE` 覆盖（测试/排查用）。
 
 flow 里也可以直接取：
