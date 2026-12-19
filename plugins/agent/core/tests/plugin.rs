@@ -123,6 +123,30 @@ async fn plugin_client_uses_injected_host_caller_without_http() {
         .await
         .expect_err("caller error propagates");
     assert_eq!(error, PluginError::Failed("denied".to_string()));
+
+    let envelope = SvcdPluginClient::new().with_host_caller(|_, _, _| {
+        Ok(json!({
+            "content": [{"type": "text", "text": "{\"tools\":[1]}"}],
+            "isError": false
+        }))
+    });
+    let value = envelope
+        .call("mcp.tools", json!({"server": "local"}))
+        .await
+        .expect("content envelope unwraps to capability value");
+    assert_eq!(value, json!({"tools": [1]}));
+
+    let failed_envelope = SvcdPluginClient::new().with_host_caller(|_, _, _| {
+        Ok(json!({
+            "content": [{"type": "text", "text": "boom"}],
+            "isError": true
+        }))
+    });
+    let error = failed_envelope
+        .call("mcp.tools", json!({"server": "local"}))
+        .await
+        .expect_err("isError envelope stays a failure");
+    assert_eq!(error, PluginError::Failed("boom".to_string()));
 }
 
 #[tokio::test]
