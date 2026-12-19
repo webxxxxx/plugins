@@ -2431,6 +2431,7 @@ python tools/tag.py all patch              # v*
 - **依赖保持最小**：Rust 插件与 SDK 只用 `serde` / `serde_json`；shell 只用 POSIX。SDK 不提供 HTTP 客户端、数据库或调度器。`plugins/agent/core` 的 `agent-core` 是按 Spec #964 单独批准的核心库例外，使用 tokio / reqwest 等库内依赖，不加入 SDK；插件壳/打包完成后，插件二进制仍遵守该依赖约定。
 - **agent-core 当前是库工程**：`plugins/agent` 本轮只包含 `core/agent-core`，没有 `.plugin.json` / `package/`，不是可安装插件；插件壳与打包随后续工作补齐。
 - **agent-core 可通过宿主调用 SPK 工具插件**：`SvcdPluginClient` 通过 `POST /api/v1/call` 调用已安装插件能力；`PluginTool` 把能力适配为 `Tool`，`PluginTool::web_search` / `web_fetch` 分别对应 `web-search.search` / `web-fetch.fetch`，`CoreConfig::with_web_plugin_tools` 一次注册；需要本机 svcd 正在运行，回环默认免密，LAN 或启用密码时用 `with_password`。
+- **agent-core 默认提供模型可见的 `subagent` 工具**：模型可派发 read/write 子代理；read 默认共享父会话 workspace，write 必须提供独立 worktree/workspace 并由子代理取得写租约；结果以 JSON 回传 `output`、`session_id`、`workspace`、`access`、`usage` 与事件摘要。`ToolContext` 携带可选 `SubagentSpawner`，会话执行工具时注入；原有 `Session::spawn_subagent` 运行时保持不变。
 - **不要手改 vendored 副本**：`package/payload/lib/svcd-plugin.sh`、`payload/web/plugin-ui.mjs`、`src/svcd_plugin.h` 都是 `sdk/` 的副本；改完 `sdk/` 跑 `plugin-tools sync`。
 - **不要提交二进制**：`vendor/` 里放源码，打包时编译；预编译件只能放 `vendor/prebuilt/<triple>/` 或 `variants/<unit>/` 并带 `SHA256SUMS`。
 - **不要把显示名写进 `id`**：目录名、日志名、MCP 工具名、`/plugin-ui/<id>/` 都用 `id`；中文只能放 `name`。

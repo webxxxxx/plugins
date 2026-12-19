@@ -214,6 +214,7 @@ impl SessionInner {
         let context = ToolContext {
             workspace: self.workspace.clone(),
             cancel: spec.cancel.clone(),
+            subagent_spawner: None,
         };
         let mut events = vec![
             HookEvent::Started {

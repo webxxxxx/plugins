@@ -46,10 +46,11 @@ pub use store::{
     BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionRecord, SessionStore,
     SessionStoreError, StoredContent, StoredMessage,
 };
-pub use subagent::{SubagentHandle, SubagentResult, SubagentSpec};
+pub use subagent::{SubagentHandle, SubagentResult, SubagentSpawner, SubagentSpec};
 pub use tool::{
     Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSpec,
 };
 pub use tools::exec::ExecTool;
 pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
 pub use tools::plugin::{PluginError, PluginTool, SvcdPluginClient};
+pub use tools::subagent::SubagentTool;

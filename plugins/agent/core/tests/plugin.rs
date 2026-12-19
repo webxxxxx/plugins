@@ -66,6 +66,7 @@ fn test_context() -> ToolContext {
     ToolContext {
         workspace: PathBuf::from("."),
         cancel: CancelToken::new(),
+        subagent_spawner: None,
     }
 }
 

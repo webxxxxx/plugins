@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
 use futures::StreamExt;
 use tokio::task::JoinHandle;
 
@@ -90,6 +92,36 @@ impl Drop for SubagentHandle {
         if let Some(join) = self.join.take() {
             join.abort();
         }
+    }
+}
+
+/// 向工具暴露的会话级子代理启动能力。
+#[async_trait]
+pub trait SubagentSpawner: Send + Sync {
+    /// 启动一个子代理并返回可用于等待/取消的句柄。
+    async fn spawn(&self, spec: SubagentSpec) -> Result<SubagentHandle, CoreError>;
+}
+
+/// 绑定父会话依赖与 workspace 的 spawner；由会话在每次工具调用时构造。
+#[derive(Clone)]
+pub(crate) struct SessionSubagentSpawner {
+    deps: Arc<SessionDeps>,
+    parent_workspace: PathBuf,
+}
+
+impl SessionSubagentSpawner {
+    pub(crate) fn new(deps: Arc<SessionDeps>, parent_workspace: PathBuf) -> Self {
+        Self {
+            deps,
+            parent_workspace,
+        }
+    }
+}
+
+#[async_trait]
+impl SubagentSpawner for SessionSubagentSpawner {
+    async fn spawn(&self, spec: SubagentSpec) -> Result<SubagentHandle, CoreError> {
+        spawn(Arc::clone(&self.deps), &self.parent_workspace, spec).await
     }
 }
 

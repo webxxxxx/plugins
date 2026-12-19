@@ -27,7 +27,7 @@ use crate::skills::SkillCatalogSource;
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
-use crate::subagent::{SubagentHandle, SubagentSpec};
+use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
 use crate::tool::{ToolCall, ToolContext, ToolError, ToolRegistry};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -762,6 +762,10 @@ impl SessionInner {
             let context = ToolContext {
                 workspace: self.workspace.clone(),
                 cancel: cancel.clone(),
+                subagent_spawner: Some(Arc::new(SessionSubagentSpawner::new(
+                    Arc::clone(&self.deps),
+                    self.workspace.clone(),
+                ))),
             };
             let result = tokio::select! {
                 _ = cancel.cancelled() => {

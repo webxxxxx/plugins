@@ -8,6 +8,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::cancel::CancelToken;
+use crate::subagent::SubagentSpawner;
 
 /// 提供给模型的工具定义。
 #[derive(Debug, Clone, PartialEq)]
@@ -61,10 +62,25 @@ impl ToolCall {
 }
 
 /// 工具执行上下文。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ToolContext {
     pub workspace: PathBuf,
     pub cancel: CancelToken,
+    pub subagent_spawner: Option<Arc<dyn SubagentSpawner>>,
+}
+
+impl std::fmt::Debug for ToolContext {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ToolContext")
+            .field("workspace", &self.workspace)
+            .field("cancel", &self.cancel)
+            .field(
+                "subagent_spawner",
+                &self.subagent_spawner.as_ref().map(|_| "<configured>"),
+            )
+            .finish()
+    }
 }
 
 /// 工具执行结果。

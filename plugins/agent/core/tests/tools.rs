@@ -17,6 +17,7 @@ fn test_context(workspace: &Path) -> ToolContext {
     ToolContext {
         workspace: workspace.to_path_buf(),
         cancel: CancelToken::new(),
+        subagent_spawner: None,
     }
 }
 
@@ -248,6 +249,7 @@ async fn exec_cancel_aborts_running_command() {
     let context = ToolContext {
         workspace: temp.path().to_path_buf(),
         cancel: cancel.clone(),
+        subagent_spawner: None,
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();
