@@ -29,6 +29,7 @@ pub const CAPABILITIES: &[&str] = &[
     "subagent_children",
     "session_view",
     "session_audit",
+    "session_export",
     "retry_turn",
     "background_tasks",
     "file_preview",
@@ -470,6 +471,33 @@ struct McpState {
 struct SessionOverrides {
     #[serde(default)]
     sessions: HashMap<String, SessionOverride>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SessionIndexEntry {
+    #[serde(default)]
+    fingerprint: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    subagent_count: usize,
+    #[serde(default)]
+    pending_subagents: usize,
+    #[serde(default)]
+    child_ids: Vec<String>,
+    #[serde(default)]
+    search_text: String,
+}
+
+fn session_index_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("session-index.json")
+}
+
+fn load_session_index(data_dir: &Path) -> HashMap<String, SessionIndexEntry> {
+    std::fs::read_to_string(session_index_path(data_dir))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 struct ActiveSession {
@@ -933,6 +961,7 @@ pub struct AgentPlugin {
     session_overrides: StdMutex<SessionOverrides>,
     presets: StdMutex<PresetState>,
     mcp: StdMutex<McpState>,
+    session_index: StdMutex<HashMap<String, SessionIndexEntry>>,
     jobs: Arc<JobManager>,
     runtime: Runtime,
 }
@@ -969,6 +998,7 @@ impl AgentPlugin {
             .build()
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
         let session_overrides = load_session_overrides(data_dir);
+        let session_index = StdMutex::new(load_session_index(data_dir));
         let mut job_rx = jobs.subscribe();
         runtime.spawn(async move {
             while let Ok(job) = job_rx.recv().await {
@@ -1012,6 +1042,7 @@ impl AgentPlugin {
             session_overrides: StdMutex::new(session_overrides),
             presets: StdMutex::new(preset_state),
             mcp: StdMutex::new(mcp),
+            session_index,
             jobs,
             runtime,
         })
@@ -1081,6 +1112,93 @@ impl AgentPlugin {
             let state = self.state.lock().await;
             state.active.as_ref().map(|active| active.id)
         })
+    }
+
+    fn transcript_fingerprint(&self, session_id: SessionId) -> String {
+        let path = self
+            .store
+            .root()
+            .join("sessions")
+            .join(session_id.to_string())
+            .join("transcript.jsonl");
+        match std::fs::metadata(&path) {
+            Ok(meta) => {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                format!("{}:{modified}", meta.len())
+            }
+            Err(_) => "missing".to_string(),
+        }
+    }
+
+    fn save_session_index(&self) {
+        let entries = self
+            .session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .clone();
+        if let Ok(text) = serde_json::to_string_pretty(&entries) {
+            let path = session_index_path(&self.data_dir);
+            let temp = path.with_extension("json.tmp");
+            if std::fs::write(&temp, text).is_ok() {
+                let _ = std::fs::rename(&temp, &path);
+            }
+        }
+    }
+
+    async fn session_index_entry(&self, meta: &SessionMeta) -> (SessionIndexEntry, bool) {
+        let fingerprint = self.transcript_fingerprint(meta.id);
+        if let Some(entry) = self
+            .session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .get(&meta.id.to_string())
+            .filter(|entry| entry.fingerprint == fingerprint)
+        {
+            return (entry.clone(), false);
+        }
+        let messages = match self.store.load_session(meta.id).await {
+            Ok(Some(loaded)) => loaded.messages,
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                log_warn!("读取会话日志失败：{error}");
+                Vec::new()
+            }
+        };
+        let (children, pending) = subagent_references(&messages);
+        let child_ids = children
+            .iter()
+            .filter_map(|(child_id, _)| parse_session_id(child_id).ok())
+            .map(|id| id.to_string())
+            .collect();
+        let mut search_text = String::new();
+        for message in &messages {
+            if message.role == Role::System {
+                continue;
+            }
+            let lower = message.content.to_lowercase();
+            if !lower.is_empty() {
+                search_text.push_str(&lower);
+                search_text.push('\n');
+            }
+        }
+        let entry = SessionIndexEntry {
+            fingerprint,
+            title: session_title_from_messages(&messages),
+            subagent_count: children.len(),
+            pending_subagents: pending.len(),
+            child_ids,
+            search_text,
+        };
+        self.session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .insert(meta.id.to_string(), entry.clone());
+        (entry, true)
     }
 
     fn active_path(&self) -> PathBuf {
@@ -1294,26 +1412,21 @@ impl AgentPlugin {
             .lock()
             .expect("session override lock poisoned")
             .clone();
-        let mut loaded = HashMap::new();
+        let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
         let mut child_ids = std::collections::HashSet::new();
-        let mut subagent_counts: HashMap<SessionId, (usize, usize)> = HashMap::new();
+        let mut index_changed = false;
         for meta in &metas {
-            let messages = match self.store.load_session(meta.id).await {
-                Ok(Some(loaded)) => loaded.messages,
-                Ok(None) => Vec::new(),
-                Err(error) => {
-                    log_warn!("读取会话日志失败：{error}");
-                    Vec::new()
-                }
-            };
-            let (children, pending) = subagent_references(&messages);
-            for (child_id, _) in &children {
+            let (entry, changed) = self.session_index_entry(meta).await;
+            index_changed |= changed;
+            for child_id in &entry.child_ids {
                 if let Ok(child) = parse_session_id(child_id) {
                     child_ids.insert(child);
                 }
             }
-            subagent_counts.insert(meta.id, (children.len(), pending.len()));
-            loaded.insert(meta.id, messages);
+            entries.insert(meta.id, entry);
+        }
+        if index_changed {
+            self.save_session_index();
         }
         let mut sessions = Vec::with_capacity(metas.len());
         for meta in metas {
@@ -1325,18 +1438,21 @@ impl AgentPlugin {
             let archived = entry.is_some_and(|entry| entry.archived);
             let pinned = entry.is_some_and(|entry| entry.pinned);
             let forked_from = entry.and_then(|entry| entry.forked_from.clone());
+            let index_entry = entries.get(&meta.id);
             let title = match entry
                 .and_then(|entry| entry.title.as_ref())
                 .filter(|title| !title.trim().is_empty())
             {
                 Some(title) => title.clone(),
-                None => loaded
-                    .get(&meta.id)
-                    .map(|messages| session_title_from_messages(messages))
+                None => index_entry
+                    .map(|entry| entry.title.clone())
+                    .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| "新会话".to_string()),
             };
-            let (subagent_count, running_subagents) =
-                subagent_counts.get(&meta.id).copied().unwrap_or((0, 0));
+            let subagent_count = index_entry.map(|entry| entry.subagent_count).unwrap_or(0);
+            let running_subagents = index_entry
+                .map(|entry| entry.pending_subagents)
+                .unwrap_or(0);
             let last_user_at = entry
                 .and_then(|entry| entry.last_user_at)
                 .or_else(|| self.transcript_mtime_ms(meta.id));
@@ -1845,11 +1961,28 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if key != "session_id" {
+            if !matches!(key.as_str(), "session_id" | "offset" | "limit") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
         let requested = optional_session_id(object)?;
+        let offset = match object.get("offset") {
+            None => 0_usize,
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| "offset must be a non-negative integer".to_string())?
+                as usize,
+        };
+        let limit = match object.get("limit") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|limit| (1..=500).contains(limit))
+                    .ok_or_else(|| "limit must be between 1 and 500".to_string())?
+                    as usize,
+            ),
+        };
         self.runtime.block_on(async {
             let (session_id, active_id, active_running) = {
                 let state = self.state.lock().await;
@@ -1912,11 +2045,20 @@ impl AgentPlugin {
                 .0
                 .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
             let compactions = self.load_compactions(session_id).await;
+            let message_total = loaded.messages.len();
+            let start = offset.min(message_total);
+            let end = limit
+                .map(|limit| (start + limit).min(message_total))
+                .unwrap_or(message_total);
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "title": title,
-                "messages": messages_json(&loaded.messages),
+                "messages": messages_json(&loaded.messages[start..end]),
+                "message_total": message_total,
+                "has_more": end < message_total,
+                "offset": offset,
+                "limit": limit,
                 "compactions": compactions,
                 "workspace": meta.as_ref().map(|meta| meta.workspace.display().to_string()),
                 "project": meta.as_ref().and_then(|meta| project_for_workspace(&self.workspace, &meta.workspace)),
@@ -3502,21 +3644,21 @@ impl AgentPlugin {
                 .lock()
                 .expect("session override lock poisoned")
                 .clone();
-            let mut loaded = HashMap::new();
+            let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
             let mut child_ids = std::collections::HashSet::new();
+            let mut index_changed = false;
             for meta in &metas {
-                let messages = match self.store.load_session(meta.id).await {
-                    Ok(Some(loaded)) => loaded.messages,
-                    Ok(None) => Vec::new(),
-                    Err(_) => Vec::new(),
-                };
-                let (children, _) = subagent_references(&messages);
-                for (child_id, _) in children {
-                    if let Ok(child) = parse_session_id(&child_id) {
+                let (entry, changed) = self.session_index_entry(meta).await;
+                index_changed |= changed;
+                for child_id in &entry.child_ids {
+                    if let Ok(child) = parse_session_id(child_id) {
                         child_ids.insert(child);
                     }
                 }
-                loaded.insert(meta.id, messages);
+                entries.insert(meta.id, entry);
+            }
+            if index_changed {
+                self.save_session_index();
             }
             let mut results = Vec::new();
             for meta in metas {
@@ -3525,13 +3667,14 @@ impl AgentPlugin {
                 }
                 let id_text = meta.id.to_string();
                 let entry = overrides.sessions.get(&id_text);
+                let index_entry = entries.get(&meta.id);
                 let title = entry
                     .and_then(|entry| entry.title.clone())
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| {
-                        loaded
-                            .get(&meta.id)
-                            .map(|messages| session_title_from_messages(messages))
+                        index_entry
+                            .map(|entry| entry.title.clone())
+                            .filter(|title| !title.trim().is_empty())
                             .unwrap_or_else(|| "新会话".to_string())
                     });
                 let mut snippet = None;
@@ -3539,17 +3682,10 @@ impl AgentPlugin {
                 if title.to_lowercase().contains(&needle) {
                     snippet = Some(title.clone());
                     matched_in = Some("title");
-                } else if let Some(messages) = loaded.get(&meta.id) {
-                    for message in messages {
-                        if message.role == Role::System {
-                            continue;
-                        }
-                        let haystack = message.content.to_lowercase();
-                        let Some(position) = haystack.find(&needle) else {
-                            continue;
-                        };
-                        let chars: Vec<char> = message.content.chars().collect();
-                        let char_position = message.content[..position].chars().count();
+                } else if let Some(index_entry) = index_entry {
+                    if let Some(position) = index_entry.search_text.find(&needle) {
+                        let chars: Vec<char> = index_entry.search_text.chars().collect();
+                        let char_position = index_entry.search_text[..position].chars().count();
                         let start = char_position.saturating_sub(40);
                         let end = (char_position + query.chars().count() + 80).min(chars.len());
                         let excerpt: String = chars[start..end].iter().collect();
@@ -3560,7 +3696,6 @@ impl AgentPlugin {
                             if end < chars.len() { "…" } else { "" }
                         ));
                         matched_in = Some("content");
-                        break;
                     }
                 }
                 let Some(snippet) = snippet else {
@@ -3592,6 +3727,86 @@ impl AgentPlugin {
             });
             results.truncate(30);
             Ok(json!({"ok": true, "query": query, "sessions": results}).to_string())
+        })
+    }
+
+    fn session_export(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "format") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let format = object
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("markdown");
+        if !matches!(format, "markdown" | "json") {
+            return Err("format must be markdown or json".to_string());
+        }
+        let requested = optional_session_id(object)?;
+        self.runtime.block_on(async {
+            let session_id = match requested {
+                Some(id) => id,
+                None => self.ensure_session().await?.id(),
+            };
+            let loaded = self
+                .store
+                .load_session(session_id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+            let (title, workspace) = {
+                let overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let title = overrides
+                    .sessions
+                    .get(&session_id.to_string())
+                    .and_then(|entry| entry.title.clone())
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
+                (title, loaded.meta.workspace.display().to_string())
+            };
+            let content = if format == "json" {
+                serde_json::to_string_pretty(&json!({
+                    "session_id": session_id.to_string(),
+                    "title": title,
+                    "workspace": workspace,
+                    "messages": messages_json(&loaded.messages),
+                }))
+                .map_err(|error| format!("导出 JSON 失败：{error}"))?
+            } else {
+                let mut text =
+                    format!("# {title}\n\n- 会话：`{session_id}`\n- 工作区：`{workspace}`\n\n");
+                for message in &loaded.messages {
+                    if message.role == Role::System {
+                        continue;
+                    }
+                    let role = match message.role {
+                        Role::User => "用户",
+                        Role::Assistant => "助手",
+                        Role::Tool => "工具",
+                        Role::System => "系统",
+                    };
+                    text.push_str(&format!("## {role}\n\n{}\n\n", message.content));
+                }
+                text
+            };
+            let extension = if format == "json" { "json" } else { "md" };
+            let filename = format!("{session_id}.{extension}");
+            Ok(json!({
+                "ok": true,
+                "session_id": session_id.to_string(),
+                "format": format,
+                "filename": filename,
+                "message_count": loaded.messages.len(),
+                "content": content,
+            })
+            .to_string())
         })
     }
 
@@ -4063,6 +4278,7 @@ impl Plugin for AgentPlugin {
             "session_pin" => self.session_pin(arguments),
             "session_fork" => self.session_fork(arguments),
             "session_search" => self.session_search(arguments),
+            "session_export" => self.session_export(arguments),
             "chat" => self.chat(arguments),
             "cancel" => self.cancel(),
             "approve" => self.approve(arguments),
@@ -5032,6 +5248,28 @@ mod tests {
             .expect("audit")
             .iter()
             .any(|entry| entry["tool_name"] == "write_file" && entry["permission"] == "write"));
+        let page = call_json(
+            &mut plugin,
+            "session_view",
+            &json!({"session_id": state["session_id"], "offset": 0, "limit": 1}),
+        );
+        assert_eq!(page["messages"].as_array().expect("page").len(), 1);
+        assert!(page["message_total"].as_u64().unwrap_or(0) >= 2);
+        assert_eq!(page["has_more"], true);
+        let export = call_json(
+            &mut plugin,
+            "session_export",
+            &json!({"session_id": state["session_id"], "format": "markdown"}),
+        );
+        assert!(export["content"]
+            .as_str()
+            .expect("markdown")
+            .starts_with("# "));
+        assert!(export["filename"]
+            .as_str()
+            .expect("filename")
+            .ends_with(".md"));
+        assert!(temp.path().join("session-index.json").is_file());
         assert!(state["last_user_at"].as_u64().is_some());
         assert_eq!(
             state["user_message_times"]
