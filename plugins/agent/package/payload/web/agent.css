@@ -362,7 +362,7 @@ body {
 .agent-header-controls { display: flex; align-items: center; gap: 6px; }
 .agent-header-action { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #d9dfe8; background: #ffffff; color: #4b5563; border-radius: 8px; padding: 5px 9px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .agent-header-action:hover { background: #f1f5f9; color: #1d4ed8; }
-.agent-header-popover { position: fixed; z-index: 80; width: min(360px, calc(100vw - 24px)); max-height: min(420px, 60vh); overflow: auto; background: #ffffff; border: 1px solid #e1e6ee; border-radius: 12px; box-shadow: 0 12px 36px rgba(15, 23, 42, .18); padding: 6px; }
+.agent-header-popover { position: fixed; z-index: 80; width: min(360px, calc(100vw - 24px)); max-height: min(420px, 60vh); overflow: auto; background: #ffffff; border: 1px solid #e1e6ee; border-radius: 12px; box-shadow: 0 12px 36px rgba(15, 23, 42, .18); padding: 6px; box-sizing: border-box; }
 .agent-header-popover[hidden] { display: none; }
 .agent-popover-title { font-size: 12px; font-weight: 600; color: #6b7280; padding: 6px 8px 4px; }
 .agent-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; }
