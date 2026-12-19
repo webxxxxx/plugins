@@ -9,6 +9,7 @@ use agent_core::{
     SessionOptions, SessionStore, TurnId, Usage,
 };
 use async_trait::async_trait;
+use base64::Engine as _;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,6 +24,9 @@ pub const CAPABILITIES: &[&str] = &[
     "status",
     "state",
     "history_turns",
+    "file_preview",
+    "file_download",
+    "reveal_path",
     "projects_list",
     "project_create",
     "sessions_list",
@@ -460,6 +464,7 @@ impl AgentPlugin {
             "api_key": self.config.api_key_source(),
             "auto_approve": self.config.auto_approve,
             "skills_root": self.skills_root.as_ref().map(|path| path.to_string_lossy().to_string()),
+            "reveal_supported": reveal_supported(),
             "session_id": session_id.map(|value| value.to_string()),
             "running": running,
         })
@@ -504,6 +509,7 @@ impl AgentPlugin {
                 "api_key": self.config.api_key_source(),
                 "auto_approve": self.config.auto_approve,
                 "skills_root": self.skills_root.as_ref().map(|path| path.to_string_lossy().to_string()),
+                "reveal_supported": reveal_supported(),
                 "running": running,
                 "messages": messages,
                 "sessions": sessions,
@@ -590,6 +596,175 @@ impl AgentPlugin {
             },
         })
         .to_string())
+    }
+
+    async fn resolve_file_path(
+        &self,
+        session_id: Option<SessionId>,
+        raw_path: &str,
+    ) -> Result<(PathBuf, String), String> {
+        let workspace = match session_id {
+            Some(id) => self
+                .store
+                .list_sessions()
+                .map_err(|error| format!("读取会话列表失败：{error}"))?
+                .into_iter()
+                .find(|meta| meta.id == id)
+                .map(|meta| meta.workspace)
+                .ok_or_else(|| format!("会话不存在：{id}"))?,
+            None => self.ensure_session().await?.workspace().to_path_buf(),
+        };
+        let workspace_canon = std::fs::canonicalize(&workspace)
+            .map_err(|error| format!("当前项目工作区不存在 {}：{error}", workspace.display()))?;
+        let requested = Path::new(raw_path);
+        let candidate = if requested.is_absolute() {
+            requested.to_path_buf()
+        } else {
+            workspace_canon.join(requested)
+        };
+        let canonical =
+            std::fs::canonicalize(&candidate).map_err(|_| format!("文件不存在：{raw_path}"))?;
+        if !canonical.starts_with(&workspace_canon) {
+            return Err("文件路径超出当前项目工作区".to_string());
+        }
+        let metadata = std::fs::metadata(&canonical)
+            .map_err(|error| format!("读取文件元数据失败：{error}"))?;
+        if !metadata.is_file() {
+            return Err("目标不是文件".to_string());
+        }
+        let relative = canonical
+            .strip_prefix(&workspace_canon)
+            .unwrap_or(&canonical)
+            .to_string_lossy()
+            .replace('\\', "/");
+        Ok((canonical, relative))
+    }
+
+    fn file_preview(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "path") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let session_id = optional_session_id(object)?;
+        let raw_path = object
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "path must be a non-empty string".to_string())?
+            .to_string();
+        self.runtime.block_on(async {
+            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path).await?;
+            let metadata = std::fs::metadata(&canonical)
+                .map_err(|error| format!("读取文件元数据失败：{error}"))?;
+            let size = metadata.len();
+            if size > PREVIEW_MAX_BYTES {
+                return Err(format!(
+                    "文件过大，无法预览：{size} 字节（上限 {PREVIEW_MAX_BYTES} 字节）"
+                ));
+            }
+            let bytes =
+                std::fs::read(&canonical).map_err(|error| format!("读取文件失败：{error}"))?;
+            let mime = mime_for_path(&canonical);
+            let kind = classify_file_kind(&canonical, &bytes);
+            let name = canonical
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let mut result = json!({
+                "ok": true,
+                "path": relative,
+                "name": name,
+                "size": size,
+                "mime": mime,
+                "kind": kind,
+                "reveal_supported": reveal_supported(),
+            });
+            if kind == "text" {
+                result["text"] = json!(String::from_utf8_lossy(&bytes));
+            } else if kind == "image" {
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                result["data_url"] = json!(format!("data:{mime};base64,{encoded}"));
+            }
+            Ok(result.to_string())
+        })
+    }
+
+    fn file_download(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "path") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let session_id = optional_session_id(object)?;
+        let raw_path = object
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "path must be a non-empty string".to_string())?
+            .to_string();
+        self.runtime.block_on(async {
+            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path).await?;
+            let metadata = std::fs::metadata(&canonical)
+                .map_err(|error| format!("读取文件元数据失败：{error}"))?;
+            let size = metadata.len();
+            if size > DOWNLOAD_MAX_BYTES {
+                return Err(format!(
+                    "文件过大，无法下载：{size} 字节（上限 {DOWNLOAD_MAX_BYTES} 字节）"
+                ));
+            }
+            let bytes =
+                std::fs::read(&canonical).map_err(|error| format!("读取文件失败：{error}"))?;
+            let mime = mime_for_path(&canonical);
+            let name = canonical
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            Ok(json!({
+                "ok": true,
+                "path": relative,
+                "name": name,
+                "size": size,
+                "mime": mime,
+                "base64": encoded,
+            })
+            .to_string())
+        })
+    }
+
+    fn reveal_path(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "path") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let session_id = optional_session_id(object)?;
+        let raw_path = object
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "path must be a non-empty string".to_string())?
+            .to_string();
+        self.runtime.block_on(async {
+            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path).await?;
+            if !reveal_supported() {
+                return Err("当前平台不支持在资源管理器中定位文件".to_string());
+            }
+            reveal_in_file_manager(&canonical)?;
+            Ok(json!({"ok": true, "path": relative}).to_string())
+        })
     }
 
     fn history_turns(&self, arguments: &Value) -> Result<String, String> {
@@ -1013,6 +1188,9 @@ impl Plugin for AgentPlugin {
             "status" => self.status_json(),
             "state" => self.state_json(),
             "history_turns" => self.history_turns(arguments),
+            "file_preview" => self.file_preview(arguments),
+            "file_download" => self.file_download(arguments),
+            "reveal_path" => self.reveal_path(arguments),
             "projects_list" => self.projects_list_json(),
             "project_create" => self.project_create(arguments),
             "sessions_list" => self.sessions_list_json(),
@@ -1040,6 +1218,145 @@ impl Plugin for AgentPlugin {
             self.config.model.trim(),
             self.config.api_key_source()
         ))
+    }
+}
+
+const PREVIEW_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const DOWNLOAD_MAX_BYTES: u64 = 20 * 1024 * 1024;
+
+fn reveal_supported() -> bool {
+    cfg!(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))
+}
+
+fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let argument = format!("/select,{}", path.display());
+        std::process::Command::new("explorer.exe")
+            .arg(argument)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|error| format!("打开资源管理器失败：{error}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn()
+            .map_err(|error| format!("打开 Finder 失败：{error}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let directory = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        std::process::Command::new("xdg-open")
+            .arg(directory)
+            .spawn()
+            .map_err(|error| format!("打开文件管理器失败：{error}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        all(unix, not(target_os = "macos"))
+    )))]
+    {
+        let _ = path;
+        Err("当前平台不支持在资源管理器中定位文件".to_string())
+    }
+}
+
+fn lower_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn mime_for_path(path: &Path) -> &'static str {
+    match lower_extension(path).as_str() {
+        "txt" | "log" => "text/plain",
+        "md" | "markdown" => "text/markdown",
+        "json" => "application/json",
+        "jsonc" => "application/json",
+        "toml" => "application/toml",
+        "yaml" | "yml" => "application/yaml",
+        "xml" => "application/xml",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" | "cjs" => "text/javascript",
+        "ts" | "tsx" | "jsx" => "text/typescript",
+        "rs" => "text/x-rust",
+        "py" => "text/x-python",
+        "java" | "kt" => "text/x-java",
+        "go" => "text/x-go",
+        "c" | "h" => "text/x-c",
+        "cc" | "cpp" | "cxx" | "hpp" => "text/x-c++",
+        "cs" => "text/x-csharp",
+        "sh" | "bash" | "zsh" | "ps1" => "text/x-shellscript",
+        "sql" => "application/sql",
+        "csv" => "text/csv",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "gz" | "tgz" => "application/gzip",
+        _ => "application/octet-stream",
+    }
+}
+
+fn classify_file_kind(path: &Path, bytes: &[u8]) -> &'static str {
+    let mime = mime_for_path(path);
+    if mime.starts_with("image/") {
+        return "image";
+    }
+    if mime.starts_with("text/")
+        || matches!(
+            mime,
+            "application/json"
+                | "application/toml"
+                | "application/yaml"
+                | "application/xml"
+                | "application/sql"
+        )
+    {
+        return "text";
+    }
+    if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
+        return "text";
+    }
+    "other"
+}
+
+fn optional_session_id(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Option<SessionId>, String> {
+    match object.get("session_id") {
+        None => Ok(None),
+        Some(value) => {
+            let raw = value
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| "session_id must be a non-empty string".to_string())?;
+            Ok(Some(parse_session_id(raw)?))
+        }
     }
 }
 
@@ -1635,6 +1952,68 @@ mod tests {
         let state = call_json(&mut plugin, "state", &json!({}));
         assert_eq!(state["session_id"], replacement);
         assert_eq!(state["project"], "proj-a");
+    }
+
+    #[test]
+    fn plugin_file_preview_download_and_guard() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["project"], "default");
+        assert_eq!(state["reveal_supported"], reveal_supported());
+        let workspace = temp.path().join("workspace").join("default");
+        std::fs::write(workspace.join("note.txt"), "你好\n").expect("text file");
+        std::fs::write(workspace.join("pic.png"), b"\x89PNG\r\n\x1a\nDATA").expect("png file");
+        std::fs::write(workspace.join("data.bin"), [0_u8, 1, 2, 3]).expect("binary file");
+        std::fs::write(temp.path().join("outside.txt"), "secret").expect("outside file");
+
+        let text = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({"session_id": state["session_id"], "path": "note.txt"}),
+        );
+        assert_eq!(text["kind"], "text");
+        assert_eq!(text["name"], "note.txt");
+        assert_eq!(text["text"], "你好\n");
+
+        let image = call_json(&mut plugin, "file_preview", &json!({"path": "pic.png"}));
+        assert_eq!(image["kind"], "image");
+        assert!(image["data_url"]
+            .as_str()
+            .expect("data url")
+            .starts_with("data:image/png;base64,"));
+
+        let binary = call_json(&mut plugin, "file_preview", &json!({"path": "data.bin"}));
+        assert_eq!(binary["kind"], "other");
+        assert!(binary.get("text").is_none());
+        assert!(binary.get("data_url").is_none());
+
+        let download = call_json(&mut plugin, "file_download", &json!({"path": "note.txt"}));
+        assert_eq!(
+            download["base64"],
+            base64::engine::general_purpose::STANDARD.encode("你好\n")
+        );
+        assert_eq!(download["name"], "note.txt");
+
+        for (name, args) in [
+            ("file_preview", json!({"path": "../outside.txt"})),
+            (
+                "file_preview",
+                json!({"path": temp.path().join("outside.txt")}),
+            ),
+            ("file_preview", json!({"path": "missing.txt"})),
+            ("file_preview", json!({"path": "."})),
+            ("reveal_path", json!({"path": "../outside.txt"})),
+        ] {
+            let ToolOutcome::Error(_) = plugin.call(name, &args) else {
+                panic!("{name} should reject {args:?}");
+            };
+        }
     }
 
     #[test]

@@ -15,6 +15,7 @@ const view = {
   baseUrl: '',
   apiKeySource: 'missing',
   usage: null,
+  revealSupported: false,
   sessions: [],
   projects: [],
   project: null,
@@ -679,6 +680,124 @@ function appendUser(content, turnNumber) {
   scrollToBottom();
 }
 
+function parseToolArguments(call) {
+  try {
+    return typeof call?.arguments === 'string'
+      ? JSON.parse(call.arguments)
+      : call?.arguments ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function filePathFromCall(call) {
+  if (call?.name !== 'write_file' && call?.name !== 'edit_file') return '';
+  const args = parseToolArguments(call);
+  return typeof args.path === 'string' ? args.path.trim() : '';
+}
+
+function baseName(filePath) {
+  const parts = String(filePath ?? '').split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : String(filePath ?? '');
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function createFileChip(filePath, label) {
+  const wrap = document.createElement('span');
+  wrap.className = 'agent-file-chip';
+  const name = document.createElement('button');
+  name.type = 'button';
+  name.className = 'agent-file-name';
+  name.dataset.filePath = filePath;
+  name.textContent = label || baseName(filePath);
+  name.title = filePath;
+  wrap.append(name);
+  if (view.revealSupported) {
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.className = 'agent-file-reveal';
+    reveal.dataset.filePath = filePath;
+    reveal.title = '在资源管理器中定位';
+    reveal.setAttribute('aria-label', `在资源管理器中定位 ${filePath}`);
+    reveal.textContent = '↗';
+    wrap.append(reveal);
+  }
+  return wrap;
+}
+
+function writtenFilesByTurn(messages) {
+  const result = new Map();
+  let turn = 0;
+  for (const message of messages ?? []) {
+    if (message.role === 'user') {
+      turn += 1;
+      continue;
+    }
+    if (message.role !== 'assistant') continue;
+    for (const call of message.tool_calls ?? []) {
+      const filePath = filePathFromCall(call);
+      if (!filePath) continue;
+      const files = result.get(turn) ?? [];
+      if (!files.includes(filePath)) files.push(filePath);
+      result.set(turn, files);
+    }
+  }
+  return result;
+}
+
+function highlightFileLinks(root, filePaths) {
+  if (!root || !Array.isArray(filePaths) || filePaths.length === 0) return;
+  const mapping = new Map();
+  for (const raw of filePaths) {
+    const path = String(raw ?? '').trim();
+    if (!path) continue;
+    mapping.set(path, path);
+    const name = baseName(path);
+    if (name && !mapping.has(name)) mapping.set(name, path);
+  }
+  if (mapping.size === 0) return;
+  const candidates = [...mapping.keys()].sort((left, right) => right.length - left.length);
+  const pattern = new RegExp(candidates.map(escapeRegExp).join('|'), 'g');
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (node) => {
+    const parent = node.parentElement;
+    if (!parent) return NodeFilter.FILTER_REJECT;
+    if (parent.closest('pre, a, button, .agent-file-chip, .md-code-block')) {
+      return NodeFilter.FILTER_REJECT;
+    }
+    return node.nodeValue && node.nodeValue.trim()
+      ? NodeFilter.FILTER_ACCEPT
+      : NodeFilter.FILTER_REJECT;
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue ?? '';
+    pattern.lastIndex = 0;
+    if (!pattern.test(text)) continue;
+    pattern.lastIndex = 0;
+    const fragment = document.createDocumentFragment();
+    let lastIndex = 0;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        fragment.append(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const filePath = mapping.get(match[0]);
+      const chip = createFileChip(filePath, match[0]);
+      chip.classList.add('inline');
+      fragment.append(chip);
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < text.length) {
+      fragment.append(document.createTextNode(text.slice(lastIndex)));
+    }
+    node.replaceWith(fragment);
+  }
+}
+
 function renderSystemContext(message) {
   const text = String(message.content ?? '');
   const match = text.match(/<skill_content\s+name="([^"]+)"/);
@@ -698,22 +817,27 @@ function appendToolCard(container, call) {
   details.className = 'agent-tool-card';
   const summary = document.createElement('summary');
   const name = call.name || '未知';
+  const filePath = filePathFromCall(call);
   if (name === 'Skill') {
-    let skillName = '';
-    try {
-      const args =
-        typeof call.arguments === 'string'
-          ? JSON.parse(call.arguments)
-          : call.arguments ?? {};
-      skillName = args.name || '';
-    } catch {
-      skillName = '';
-    }
+    const args = parseToolArguments(call);
+    const skillName = args.name || '';
     summary.textContent = skillName ? `加载技能 · ${skillName}` : '加载技能';
+  } else if (filePath) {
+    summary.append(document.createTextNode(name === 'write_file' ? '写入文件 · ' : '编辑文件 · '));
+    const highlighted = document.createElement('span');
+    highlighted.className = 'agent-file-name-highlight';
+    highlighted.textContent = baseName(filePath);
+    summary.append(highlighted);
   } else {
     summary.textContent = `调用工具 ${name}`;
   }
   details.append(summary);
+  if (filePath) {
+    const files = document.createElement('div');
+    files.className = 'agent-tool-files';
+    files.append(createFileChip(filePath));
+    details.append(files);
+  }
   const pre = document.createElement('pre');
   pre.textContent =
     typeof call.arguments === 'string'
@@ -740,7 +864,7 @@ function appendToolResult(container, message, toolName) {
   container.append(details);
 }
 
-function appendAssistantMessage(container, message) {
+function appendAssistantMessage(container, message, filePaths = []) {
   const node = document.createElement('div');
   node.className = 'agent-msg agent-assistant';
   const role = document.createElement('div');
@@ -751,6 +875,7 @@ function appendAssistantMessage(container, message) {
     const content = document.createElement('div');
     content.className = 'agent-content';
     content.innerHTML = renderMarkdown(message.content);
+    highlightFileLinks(content, filePaths);
     node.append(content);
   }
   for (const call of message.tool_calls ?? []) appendToolCard(node, call);
@@ -763,6 +888,7 @@ function renderMessages(messages) {
   if (!container) return;
   const pendingContexts = [];
   const toolNames = new Map();
+  const turnFiles = writtenFilesByTurn(messages ?? []);
   let rendered = 0;
   let turnNumber = 0;
   const flushContexts = () => {
@@ -788,7 +914,7 @@ function renderMessages(messages) {
       for (const call of message.tool_calls ?? []) toolNames.set(call.id, call.name);
       const wrapper = document.createElement('div');
       wrapper.className = 'agent-msg';
-      appendAssistantMessage(wrapper, message);
+      appendAssistantMessage(wrapper, message, turnFiles.get(turnNumber) ?? []);
       container.append(wrapper);
       rendered += 1;
     } else if (message.role === 'tool') {
@@ -924,6 +1050,165 @@ function appendApproval(request) {
   scrollToBottom();
 }
 
+let fileModal = null;
+
+function formatFileSize(size) {
+  const value = Number(size);
+  if (!Number.isFinite(value) || value < 0) return '';
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function ensureFileModal() {
+  if (fileModal?.overlay?.isConnected) return fileModal;
+  const overlay = document.createElement('div');
+  overlay.className = 'agent-file-modal-overlay';
+  overlay.hidden = true;
+  const dialog = document.createElement('div');
+  dialog.className = 'agent-file-modal';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  const header = document.createElement('div');
+  header.className = 'agent-file-modal-header';
+  const title = document.createElement('div');
+  title.className = 'agent-file-modal-title';
+  const name = document.createElement('span');
+  name.className = 'agent-file-modal-name';
+  const meta = document.createElement('span');
+  meta.className = 'agent-file-modal-meta';
+  title.append(name, meta);
+  const actions = document.createElement('div');
+  actions.className = 'agent-file-modal-actions';
+  const reveal = document.createElement('button');
+  reveal.type = 'button';
+  reveal.className = 'agent-file-modal-button';
+  reveal.textContent = '定位';
+  reveal.title = '在资源管理器中定位';
+  const download = document.createElement('button');
+  download.type = 'button';
+  download.className = 'agent-file-modal-button';
+  download.textContent = '下载';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'agent-file-modal-button';
+  close.textContent = '关闭';
+  actions.append(reveal, download, close);
+  header.append(title, actions);
+  const body = document.createElement('div');
+  body.className = 'agent-file-modal-body';
+  dialog.append(header, body);
+  overlay.append(dialog);
+  document.body.append(overlay);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) closeFileModal();
+  });
+  close.addEventListener('click', closeFileModal);
+  reveal.addEventListener('click', () => {
+    if (fileModal?.path) revealFilePath(fileModal.path);
+  });
+  download.addEventListener('click', () => {
+    if (fileModal?.path) downloadFilePath(fileModal.path);
+  });
+  fileModal = { overlay, dialog, name, meta, reveal, download, close, body, path: null };
+  return fileModal;
+}
+
+function closeFileModal() {
+  if (!fileModal) return;
+  fileModal.overlay.hidden = true;
+  fileModal.body.replaceChildren();
+  fileModal.path = null;
+}
+
+function showFilePreview(data) {
+  const modal = ensureFileModal();
+  modal.path = data.path;
+  modal.name.textContent = data.name || baseName(data.path);
+  modal.meta.textContent = [
+    data.kind === 'image' ? '图片' : '文本',
+    formatFileSize(data.size),
+    data.mime || '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  modal.reveal.hidden = !view.revealSupported;
+  modal.body.replaceChildren();
+  if (data.kind === 'image' && data.data_url) {
+    const image = document.createElement('img');
+    image.src = data.data_url;
+    image.alt = data.name || '图片预览';
+    modal.body.append(image);
+  } else {
+    const pre = document.createElement('pre');
+    pre.className = 'agent-file-preview-text';
+    pre.textContent = data.text ?? '';
+    modal.body.append(pre);
+  }
+  modal.overlay.hidden = false;
+}
+
+async function openFilePath(filePath) {
+  if (!filePath) return;
+  try {
+    const raw = await ui.invoke(
+      'file_preview',
+      { session_id: view.sessionId, path: filePath },
+      { timeoutMs: 30000 },
+    );
+    const data = JSON.parse(raw);
+    if (data.kind === 'other') {
+      await downloadFilePath(filePath);
+      return;
+    }
+    showFilePreview(data);
+  } catch (error) {
+    showError(`打开文件失败：${error.message ?? error}`);
+  }
+}
+
+async function downloadFilePath(filePath) {
+  try {
+    const raw = await ui.invoke(
+      'file_download',
+      { session_id: view.sessionId, path: filePath },
+      { timeoutMs: 60000 },
+    );
+    const data = JSON.parse(raw);
+    const binary = atob(data.base64 ?? '');
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    const blob = new Blob([bytes], {
+      type: data.mime || 'application/octet-stream',
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = data.name || baseName(filePath);
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch (error) {
+    showError(`下载文件失败：${error.message ?? error}`);
+  }
+}
+
+async function revealFilePath(filePath) {
+  if (!view.revealSupported) return;
+  try {
+    await ui.invoke(
+      'reveal_path',
+      { session_id: view.sessionId, path: filePath },
+      { timeoutMs: 15000 },
+    );
+  } catch (error) {
+    showError(`定位文件失败：${error.message ?? error}`);
+  }
+}
+
 function applyState(data) {
   view.sessionId = data.session_id ?? null;
   view.running = Boolean(data.running);
@@ -931,6 +1216,7 @@ function applyState(data) {
   view.model = data.model ?? '';
   view.baseUrl = data.base_url ?? '';
   view.apiKeySource = data.api_key ?? 'missing';
+  view.revealSupported = Boolean(data.reveal_supported);
   view.usage = data.usage ?? null;
   if (Array.isArray(data.sessions)) view.sessions = data.sessions;
   if (Array.isArray(data.projects)) view.projects = data.projects;
@@ -1271,8 +1557,35 @@ function bindEvents() {
     });
     observer.observe(messagesScroll);
   }
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && fileModal && !fileModal.overlay.hidden) {
+      closeFileModal();
+    }
+  });
   messagesEl()?.addEventListener('click', async (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    const fileButton = target?.closest('.agent-file-name');
+    if (fileButton) {
+      event.preventDefault();
+      openFilePath(fileButton.dataset.filePath);
+      return;
+    }
+    const revealButton = target?.closest('.agent-file-reveal');
+    if (revealButton) {
+      event.preventDefault();
+      event.stopPropagation();
+      revealFilePath(revealButton.dataset.filePath);
+      return;
+    }
+    const anchor = target?.closest('.agent-content a[href]');
+    if (anchor) {
+      const href = anchor.getAttribute('href') ?? '';
+      if (!/^(https?:|mailto:|#)/i.test(href)) {
+        event.preventDefault();
+        openFilePath(href);
+        return;
+      }
+    }
     const button = target?.closest('.md-copy');
     if (!button) return;
     const code = button.closest('.md-code-block')?.querySelector('pre code');
