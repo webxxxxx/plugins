@@ -1,4 +1,4 @@
-﻿//! pdf-edit — 编辑 PDF 的 svcd 插件（tracer-bullet 第一片：inspect）。
+//! pdf-edit — 编辑 PDF 的 svcd 插件（tracer-bullet 第一片：inspect）。
 //!
 //! 第一版能力：`inspect` —— 打开一个 PDF，逐页给出「可编辑性」与文字行清单。
 //! 其余能力（edit / 表单 / 图片）在后续 tracer-bullet 里加。
@@ -8,22 +8,28 @@ use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
 use std::path::PathBuf;
 
 const CAP_INSPECT: &str = "inspect";
+const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 struct PdfEdit {
     /// 读根目录（config.json 的 read_root；空表示不限制）。
     read_root: Option<PathBuf>,
+    /// 单个 PDF 大小上限（config.json 的 max_bytes；默认 64 MiB）。
+    max_bytes: u64,
 }
 
 impl PdfEdit {
     fn new(context: &Context) -> Self {
-        let read_root = context
-            .config_json()
-            .ok()
-            .flatten()
-            .and_then(|cfg| cfg.get("read_root").and_then(Value::as_str).map(String::from))
+        let cfg = context.config_json().ok().flatten();
+        let read_root = cfg
+            .as_ref()
+            .and_then(|c| c.get("read_root").and_then(Value::as_str).map(String::from))
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
-        Self { read_root }
+        let max_bytes = cfg
+            .as_ref()
+            .and_then(|c| c.get("max_bytes").and_then(Value::as_u64))
+            .unwrap_or(DEFAULT_MAX_BYTES);
+        Self { read_root, max_bytes }
     }
 
     /// 把 arguments.path 解析成真实路径：相对路径从 read_root 解析。
@@ -47,10 +53,19 @@ impl PdfEdit {
             Ok(p) => p,
             Err(e) => return ToolOutcome::error(e),
         };
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
+        // 先看大小：超过 max_bytes 直接拒绝，不要把整个文件读进内存。
+        let size = match std::fs::metadata(&path) {
+            Ok(m) => m.len(),
             Err(e) => return ToolOutcome::error(format!("读取 {} 失败：{e}", path.display())),
         };
+        if size > self.max_bytes {
+            return ToolOutcome::error(format!(
+                "{} 超过大小上限（{} > {} 字节）",
+                path.display(),
+                size,
+                self.max_bytes
+            ));
+        }
 
         // 用 pdf_oxide 的 DocumentEditor 读页面 DOM。
         let mut editor = match pdf_oxide::editor::DocumentEditor::open(&path) {
@@ -75,6 +90,7 @@ impl PdfEdit {
                             let b = t.bbox();
                             lines.push(json!({
                                 "id": format!("p{}-t{}", page_index, i),
+                                "page": page_index,
                                 "text": t.text(),
                                 "font": t.font_name(),
                                 "font_size": t.font_size(),
@@ -84,7 +100,8 @@ impl PdfEdit {
                     }
                 }
                 Err(e) => {
-                    reason = format!("get_page failed: {e}");
+                    // 解析失败不是「不可编辑页」——它是硬错误，agent 不该把它当扫描页跳过。
+                    return ToolOutcome::error(format!("页 {page_index} 解析失败：{e}"));
                 }
             }
             pages.push(json!({
@@ -98,7 +115,7 @@ impl PdfEdit {
         ToolOutcome::text(
             json!({
                 "page_count": page_count,
-                "bytes": bytes.len(),
+                "bytes": size,
                 "pages": pages,
             })
             .to_string(),
