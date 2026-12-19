@@ -34,7 +34,7 @@
       "key": "skills_root",
       "label": "Skills 根目录",
       "type": "string",
-      "description": "Matt skills 目录；留空使用随包携带的 payload/skills/matt-pocock-skills。"
+      "description": "Skills 根目录；留空使用随包携带的 payload/skills（递归加载其中的 SKILL.md）。可填绝对路径或相对插件 data 目录的路径。"
     },
     {
       "key": "auto_approve",

@@ -214,7 +214,7 @@ impl Config {
         }
     }
 
-    /// 优先显式 skills_root；否则找随包携带的 payload/skills/matt-pocock-skills。
+    /// 优先显式 skills_root；否则使用随包携带的 payload/skills（递归发现其中的 SKILL.md）。
     pub fn skills_root_path(&self, data_dir: &Path, exe: Option<&Path>) -> Option<PathBuf> {
         let raw = self.skills_root.trim();
         if !raw.is_empty() {
@@ -227,8 +227,8 @@ impl Config {
         }
         let exe = exe?;
         let payload = exe.parent()?.parent()?;
-        let bundled = payload.join("skills").join("matt-pocock-skills");
-        if bundled.exists() {
+        let bundled = payload.join("skills");
+        if bundled.is_dir() {
             Some(bundled)
         } else {
             None
@@ -298,6 +298,21 @@ mod tests {
         let empty = Config::default();
         assert_eq!(empty.workspace_path(data), data.join("workspace"));
         assert_eq!(empty.skills_root_path(data, None), None);
+    }
+
+    #[test]
+    fn default_skills_root_is_bundled_payload_skills() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let payload = temp.path().join("payload");
+        let skills = payload.join("skills");
+        std::fs::create_dir_all(skills.join("custom")).expect("skills dir");
+        let exe = payload.join("bin").join("agent.exe");
+        std::fs::create_dir_all(exe.parent().expect("bin")).expect("bin dir");
+        let config = Config::default();
+        assert_eq!(
+            config.skills_root_path(temp.path(), Some(&exe)),
+            Some(skills)
+        );
     }
 
     #[test]
