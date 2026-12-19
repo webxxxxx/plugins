@@ -818,3 +818,60 @@ body {
   background: #f8fafc;
   border-radius: 12px;
 }
+
+
+/* 品牌与更柔和的 DSH 蓝配色 */
+.agent-brand-row { gap: 10px !important; padding: 16px 16px 14px !important; align-items: center !important; }
+.agent-brand-mark { display: inline-flex; width: 24px; height: 24px; flex: 0 0 auto; }
+.agent-brand-row [data-a2ui-id="brand_text"] { font-size: 16px !important; font-weight: 650 !important; letter-spacing: -0.01em; color: #111827; }
+[data-a2ui-id="new_session"] {
+  background: #4f8df7 !important;
+  border-color: #4f8df7 !important;
+  color: #ffffff !important;
+  border-radius: 12px !important;
+  height: 38px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(79, 141, 247, .18);
+  transition: background .15s ease, box-shadow .15s ease;
+}
+[data-a2ui-id="new_session"]:hover:not(:disabled) {
+  background: #3b7bea !important;
+  border-color: #3b7bea !important;
+  box-shadow: 0 2px 8px rgba(79, 141, 247, .22);
+}
+[data-a2ui-id="send_button"] { background: #4f8df7 !important; box-shadow: 0 1px 2px rgba(79, 141, 247, .22); }
+[data-a2ui-id="send_button"]:hover:not(:disabled) { background: #3b7bea !important; }
+[data-a2ui-id="send_button"]:disabled { background: #cfe0ff !important; }
+.agent-icon-button:hover:not(:disabled),
+.agent-session-action:hover:not(:disabled),
+.agent-workspace-action:hover,
+.agent-settings-entry:hover,
+.agent-file-reveal:hover,
+.agent-project-toggle:hover { background: #f2f6ff; color: #4f8df7; }
+.agent-session-action:hover:not(:disabled) { border-color: #d7e5ff; }
+[data-a2ui-id="header_actions"] button:hover:not(:disabled),
+.agent-header-action:hover,
+.agent-composer-icon:hover:not(:disabled) { background: #f2f6ff !important; color: #4f8df7 !important; }
+[data-a2ui-id="header_actions"] button:hover:not(:disabled) svg,
+.agent-header-action:hover svg { color: #4f8df7 !important; }
+.agent-preset-button:hover:not(:disabled),
+.agent-mode-button:hover:not(:disabled) { background: #f2f6ff !important; color: #3b7bea !important; }
+.agent-file-name:hover { color: #3b7bea; }
+.agent-chat-tab.active { color: #3b7bea; border-bottom-color: #4f8df7; }
+.agent-settings-entry:hover { border-color: #d7e5ff; }
+.agent-settings-nav-item:hover { background: #f2f6ff; color: #4f8df7; }
+.agent-settings-nav-item.active { background: #eaf2ff; color: #3b7bea; }
+.agent-session-menu-item:hover:not(:disabled),
+.agent-at-menu button:hover,
+.agent-queue-action:hover:not(:disabled),
+.agent-slash-row:hover,
+.agent-slash-row.selected,
+.agent-mode-option:hover,
+.agent-mode-option.selected,
+.agent-preset-option:hover,
+.agent-preset-option.selected,
+.agent-popover-row.agent-popover-clickable:hover { background: #f2f6ff; color: #4f8df7; }
+.agent-session-menu-item.active { color: #3b7bea; background: #eaf2ff; }
+.agent-session-menu-item.active svg { color: #4f8df7; }
+.agent-dialog-confirm:hover,
+.agent-settings-primary:hover { background: #3b7bea; }
