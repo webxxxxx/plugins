@@ -1041,12 +1041,14 @@ function renderSessions() {
   }
   const archivedCount = view.sessions.filter((session) => session.archived).length;
   if (archivedCount > 0) {
-    const toggle = setIconButton(
-      document.createElement('button'),
-      'archive',
-      view.showArchived ? '隐藏已归档' : `显示已归档 (${archivedCount})`,
-    );
-    toggle.classList.add('agent-archived-toggle');
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'agent-archived-toggle';
+    toggle.textContent = view.showArchived
+      ? '隐藏已归档'
+      : `显示已归档 (${archivedCount})`;
+    toggle.title = toggle.textContent;
+    toggle.setAttribute('aria-label', toggle.textContent);
     toggle.addEventListener('click', () => {
       view.showArchived = !view.showArchived;
       renderSessions();
@@ -2971,7 +2973,7 @@ function setupToolbarIcons() {
   configure('refresh_button', 'refresh', '刷新');
   const newSession = byId('new_session');
   if (newSession) {
-    newSession.replaceChildren(iconSvg('plus', 16), document.createTextNode('新建会话'));
+    newSession.textContent = '＋ 新建会话';
     newSession.title = '新建会话';
     newSession.setAttribute('aria-label', '新建会话');
   }
