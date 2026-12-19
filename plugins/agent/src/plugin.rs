@@ -46,6 +46,7 @@ pub const CAPABILITIES: &[&str] = &[
     "project_create",
     "project_rename",
     "project_delete",
+    "project_reveal",
     "sessions_list",
     "session_new",
     "session_delete",
@@ -2141,6 +2142,38 @@ impl AgentPlugin {
         save_mcp(&self.data_dir, &state)?;
         *self.mcp.lock().expect("mcp lock poisoned") = state;
         Ok(json!({"ok": true}).to_string())
+    }
+
+    fn project_reveal(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "name" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "name must be a string".to_string())?;
+        let name = validate_project_name(name)?;
+        let path = self.workspace.join(&name);
+        if !path.is_dir() {
+            return Err(format!("项目不存在：{name}"));
+        }
+        if !reveal_supported() {
+            return Err("当前平台不支持在资源管理器中打开文件夹".to_string());
+        }
+        let canonical =
+            std::fs::canonicalize(&path).map_err(|error| format!("读取项目目录失败：{error}"))?;
+        let root = std::fs::canonicalize(&self.workspace)
+            .map_err(|error| format!("读取工作区失败：{error}"))?;
+        if !canonical.starts_with(&root) {
+            return Err("项目目录超出工作区范围".to_string());
+        }
+        reveal_in_file_manager(&canonical)?;
+        Ok(json!({"ok": true, "name": name, "path": canonical.display().to_string()}).to_string())
     }
 
     fn project_rename(&self, arguments: &Value) -> Result<String, String> {
@@ -4301,6 +4334,11 @@ mod tests {
 
         let project = call_json(&mut plugin, "project_create", &json!({"name": "proj-x"}));
         assert_eq!(project["project"]["name"], "proj-x");
+        let ToolOutcome::Error(_) =
+            plugin.call("project_reveal", &json!({"name": "missing-project"}))
+        else {
+            panic!("revealing a missing project should fail");
+        };
         let session = call_json(&mut plugin, "session_new", &json!({"project": "proj-x"}));
         let project_session = session["session_id"]
             .as_str()
