@@ -217,6 +217,7 @@ mod tests {
         let message = Message {
             role: Role::Assistant,
             content: String::new(),
+            reasoning: None,
             tool_calls: vec![ToolCall::new("call-1", "exec", "{\"argv\":[\"echo\"]}")],
             tool_call_id: None,
             images: Vec::new(),

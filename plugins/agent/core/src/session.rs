@@ -1173,9 +1173,14 @@ impl SessionInner {
                 text: redacted_content,
             }
         };
+        let reasoning_content = message
+            .reasoning
+            .as_ref()
+            .map(|text| self.deps.redactor.redact_text(text));
         let stored = StoredMessage {
             role: message.role,
             content,
+            reasoning_content,
             tool_calls,
             tool_call_id: message.tool_call_id.clone(),
             images: message.images.clone(),

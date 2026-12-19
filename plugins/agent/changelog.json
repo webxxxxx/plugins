@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.5",
+      "date": "2026-12-20",
+      "changes": [
+        "修复 thinking 模式 reasoning_content 未回传导致 /compact 与后续请求 HTTP 400：assistant 消息保存并持久化 reasoning_content（区分缺失与空字符串，脱敏、计入 token 估算）；OpenAI provider 聚合 reasoning_content 到 Done 消息并在请求中回传；收到 DeepSeek 特定 400 时为旧 transcript 缺失字段补空字符串重试一次。"
+      ]
+    },
+    {
       "version": "0.41.4",
       "date": "2026-12-20",
       "changes": [

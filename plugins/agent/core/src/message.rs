@@ -34,6 +34,8 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    /// thinking 模式返回的推理内容；`None` 表示未提供，`Some("")` 需原样回传。
+    pub reasoning: Option<String>,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
     pub images: Vec<ImageInput>,
@@ -45,6 +47,7 @@ impl Message {
         Self {
             role,
             content: content.into(),
+            reasoning: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             images: Vec::new(),
@@ -71,6 +74,7 @@ impl Message {
         Self {
             role: Role::Assistant,
             content: String::new(),
+            reasoning: None,
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
@@ -82,6 +86,7 @@ impl Message {
         Self {
             role: Role::User,
             content: content.into(),
+            reasoning: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             images,
@@ -93,6 +98,7 @@ impl Message {
         Self {
             role: Role::Tool,
             content: content.into(),
+            reasoning: None,
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
             images: Vec::new(),
