@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.32.3",
+      "date": "2026-12-19",
+      "changes": [
+        "顶部会话标题字号 15px→14px，隐藏标题下的就绪/状态文字。",
+        "发送按钮缩小为 30×30 等宽高。",
+        "切换会话优化：session_switch 去掉重复 transcript 加载与 emit_transcript；state_json 合并 transcript/compactions 单次加载；前端 refresh 并行加载且切换时跳过已缓存 slash/presets。"
+      ]
+    },
+    {
       "version": "0.32.2",
       "date": "2026-12-19",
       "changes": [

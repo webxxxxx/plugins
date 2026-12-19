@@ -1387,6 +1387,38 @@ impl AgentPlugin {
         }
     }
 
+    async fn load_transcript_and_compactions(&self, session_id: SessionId) -> (Value, Value) {
+        match self.store.load_session(session_id).await {
+            Ok(Some(loaded)) => {
+                let messages = messages_json(&loaded.messages);
+                let compactions = Value::Array(
+                    loaded
+                        .records
+                        .iter()
+                        .filter_map(|record| match record {
+                            SessionRecord::Summary {
+                                turn_id,
+                                content,
+                                retained_from,
+                            } => Some(json!({
+                                "turn_id": turn_id.to_string(),
+                                "content": content,
+                                "retained_from": retained_from,
+                            })),
+                            _ => None,
+                        })
+                        .collect(),
+                );
+                (messages, compactions)
+            }
+            Ok(None) => (json!([]), json!([])),
+            Err(error) => {
+                log_warn!("读取会话日志失败：{error}");
+                (json!([]), json!([]))
+            }
+        }
+    }
+
     async fn load_transcript(&self, session_id: SessionId) -> Value {
         match self.store.load_session(session_id).await {
             Ok(Some(loaded)) => messages_json(&loaded.messages),
@@ -1537,8 +1569,7 @@ impl AgentPlugin {
                     .as_ref()
                     .is_some_and(|active| active.id == session_id && active.running)
             };
-            let messages = self.load_transcript(session_id).await;
-            let compactions = self.load_compactions(session_id).await;
+            let (messages, compactions) = self.load_transcript_and_compactions(session_id).await;
             let pending_approvals = self.bridge.pending_for_session(session_id);
             let sessions = self.sessions_json().await?;
             let (
@@ -3697,15 +3728,16 @@ impl AgentPlugin {
 
     fn session_switch(&self, arguments: &Value) -> Result<String, String> {
         let id = parse_session_argument(arguments, &["session_id"])?;
+        let meta_path = self
+            .store
+            .root()
+            .join("sessions")
+            .join(id.to_string())
+            .join("meta.json");
+        if !meta_path.is_file() {
+            return Err(format!("会话不存在：{id}"));
+        }
         self.runtime.block_on(async {
-            let exists = self
-                .store
-                .load_session(id)
-                .await
-                .map_err(|error| format!("读取会话失败：{error}"))?;
-            if exists.is_none() {
-                return Err(format!("会话不存在：{id}"));
-            }
             let mut state = self.state.lock().await;
             if let Some(active) = &state.active {
                 if active.id == id {
@@ -3724,7 +3756,6 @@ impl AgentPlugin {
                 .resume_session(id)
                 .await
                 .map_err(|error| format!("切换会话失败：{error}"))?;
-            let usage = session.usage();
             let project = project_for_workspace(&self.workspace, session.workspace());
             let session = Arc::new(session);
             let generation = state.next_generation;
@@ -3742,7 +3773,6 @@ impl AgentPlugin {
                 self.persist_project(&project);
             }
             self.sync_session_policy(id);
-            self.emit_transcript(id, usage).await;
             Ok(json!({"ok": true, "session_id": id.to_string()}).to_string())
         })
     }
