@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.24.4",
+      "date": "2026-12-19",
+      "changes": [
+        "压缩摘要输出包含 DSML/tool_call 标记时自动重试一次；仍无效则报错不覆盖上下文，摘要要求保留未决问题、确认结论与推荐原文。",
+        "read_file 允许只读访问技能目录（skills_root）下的绝对路径资源，其他绝对路径继续拒绝。",
+        "运行上下文加入 OS/架构，Windows 提示 exec 使用 Windows 可执行文件或 powershell/cmd，不使用 ls 等 Unix 命令。"
+      ]
+    },
+    {
       "version": "0.24.3",
       "date": "2026-12-19",
       "changes": [

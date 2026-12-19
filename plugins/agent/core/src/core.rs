@@ -43,6 +43,7 @@ pub struct CoreConfig {
     max_subagents: usize,
     context_policy: ContextPolicy,
     skill_source: Option<Arc<dyn SkillSource>>,
+    read_roots: Vec<PathBuf>,
     system_prompt: Option<String>,
     runtime_context: Option<String>,
     workspace_instructions: bool,
@@ -66,6 +67,7 @@ impl CoreConfig {
             max_subagents: DEFAULT_MAX_SUBAGENTS,
             context_policy: ContextPolicy::default(),
             skill_source: None,
+            read_roots: Vec::new(),
             system_prompt: None,
             runtime_context: None,
             workspace_instructions: false,
@@ -169,8 +171,12 @@ impl CoreConfig {
         self
     }
 
-    /// 使用本地目录作为技能源。
+    /// 使用本地目录作为技能源；技能目录同时作为只读资源根。
     pub fn with_skill_root(mut self, root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        if !self.read_roots.contains(&root) {
+            self.read_roots.push(root.clone());
+        }
         self.skill_source = Some(Arc::new(DirectorySkillSource::new(root)));
         self
     }
@@ -256,6 +262,7 @@ impl Core {
             registry,
             context_policy: config.context_policy,
             skills,
+            read_roots: config.read_roots,
             system_prompt: config.system_prompt,
             runtime_context: config.runtime_context,
             workspace_instructions: config.workspace_instructions,

@@ -558,9 +558,16 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
 
 fn build_runtime_context(config: &Config, preset: &Preset) -> String {
     let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
+    let platform = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
+    let shell_hint = if cfg!(target_os = "windows") {
+        "（Windows：exec 需调用 Windows 可执行文件或 powershell.exe/cmd.exe，不要使用 ls 等 Unix 命令）"
+    } else {
+        ""
+    };
     format!(
-        "Agent 预设：{}；默认自动审批：{}；Web 工具：{}；审批超时：{} 秒",
+        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；审批超时：{} 秒{}",
         preset.name,
+        platform,
         if auto_approve { "开启" } else { "关闭" },
         if config.web_tools {
             "已启用"
@@ -569,7 +576,8 @@ fn build_runtime_context(config: &Config, preset: &Preset) -> String {
         },
         preset
             .approval_timeout_secs
-            .unwrap_or(config.approval_timeout_secs)
+            .unwrap_or(config.approval_timeout_secs),
+        shell_hint
     )
 }
 
