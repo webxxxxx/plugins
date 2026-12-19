@@ -6,7 +6,7 @@ use std::time::Duration;
 use agent_core::{
     ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JsonlSessionStore,
     Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session, SessionAccess, SessionId,
-    SessionOptions, SessionStore, TurnId, Usage,
+    SessionMeta, SessionOptions, SessionStore, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -24,6 +24,9 @@ pub const CAPABILITIES: &[&str] = &[
     "status",
     "state",
     "history_turns",
+    "subagent_children",
+    "session_view",
+    "background_tasks",
     "file_preview",
     "file_download",
     "reveal_path",
@@ -405,8 +408,32 @@ impl AgentPlugin {
             .lock()
             .expect("session override lock poisoned")
             .clone();
+        let mut loaded = HashMap::new();
+        let mut child_ids = std::collections::HashSet::new();
+        let mut subagent_counts: HashMap<SessionId, (usize, usize)> = HashMap::new();
+        for meta in &metas {
+            let messages = match self.store.load_session(meta.id).await {
+                Ok(Some(loaded)) => loaded.messages,
+                Ok(None) => Vec::new(),
+                Err(error) => {
+                    log_warn!("读取会话日志失败：{error}");
+                    Vec::new()
+                }
+            };
+            let (children, pending) = subagent_references(&messages);
+            for (child_id, _) in &children {
+                if let Ok(child) = parse_session_id(child_id) {
+                    child_ids.insert(child);
+                }
+            }
+            subagent_counts.insert(meta.id, (children.len(), pending.len()));
+            loaded.insert(meta.id, messages);
+        }
         let mut sessions = Vec::with_capacity(metas.len());
         for meta in metas {
+            if child_ids.contains(&meta.id) {
+                continue;
+            }
             let id_text = meta.id.to_string();
             let entry = overrides.sessions.get(&id_text);
             let archived = entry.is_some_and(|entry| entry.archived);
@@ -415,18 +442,21 @@ impl AgentPlugin {
                 .filter(|title| !title.trim().is_empty())
             {
                 Some(title) => title.clone(),
-                None => match self.store.load_session(meta.id).await {
-                    Ok(Some(loaded)) => session_title_from_messages(&loaded.messages),
-                    Ok(None) => "新会话".to_string(),
-                    Err(_) => "会话".to_string(),
-                },
+                None => loaded
+                    .get(&meta.id)
+                    .map(|messages| session_title_from_messages(messages))
+                    .unwrap_or_else(|| "新会话".to_string()),
             };
+            let (subagent_count, running_subagents) =
+                subagent_counts.get(&meta.id).copied().unwrap_or((0, 0));
             sessions.push(json!({
                 "id": id_text,
                 "title": title,
                 "archived": archived,
                 "active": active_id == Some(meta.id),
                 "running": active_id == Some(meta.id) && active_running,
+                "running_subagents": if active_id == Some(meta.id) { running_subagents } else { 0 },
+                "subagent_count": subagent_count,
                 "workspace": meta.workspace.display().to_string(),
                 "project": project_for_workspace(&self.workspace, &meta.workspace),
             }));
@@ -764,6 +794,255 @@ impl AgentPlugin {
             }
             reveal_in_file_manager(&canonical)?;
             Ok(json!({"ok": true, "path": relative}).to_string())
+        })
+    }
+
+    async fn collect_subagent_children(
+        &self,
+        root_id: SessionId,
+    ) -> Result<(Vec<Value>, Vec<Value>), String> {
+        let metas: HashMap<SessionId, SessionMeta> = self
+            .store
+            .list_sessions()
+            .map_err(|error| format!("读取会话列表失败：{error}"))?
+            .into_iter()
+            .map(|meta| (meta.id, meta))
+            .collect();
+        let root_messages = self
+            .store
+            .load_session(root_id)
+            .await
+            .map_err(|error| format!("读取会话失败：{error}"))?
+            .ok_or_else(|| format!("会话不存在：{root_id}"))?
+            .messages;
+        let (direct, pending_prompts) = subagent_references(&root_messages);
+        let pending: Vec<Value> = pending_prompts
+            .into_iter()
+            .map(|label| json!({"label": label, "status": "running"}))
+            .collect();
+        let mut queue: Vec<(String, SessionId, u64, String)> = direct
+            .into_iter()
+            .map(|(id, prompt)| (id, root_id, 1_u64, prompt))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut children = Vec::new();
+        while let Some((id_text, parent_id, depth, prompt)) = queue.pop() {
+            if !seen.insert(id_text.clone()) {
+                continue;
+            }
+            let Ok(child_id) = parse_session_id(&id_text) else {
+                continue;
+            };
+            let Some(loaded) = self
+                .store
+                .load_session(child_id)
+                .await
+                .map_err(|error| format!("读取子会话失败：{error}"))?
+            else {
+                continue;
+            };
+            let Some(meta) = metas.get(&child_id) else {
+                continue;
+            };
+            children.push(json!({
+                "id": id_text,
+                "parent_id": parent_id.to_string(),
+                "depth": depth,
+                "title": session_title_from_messages(&loaded.messages),
+                "prompt": prompt,
+                "workspace": meta.workspace.display().to_string(),
+                "status": "done",
+            }));
+            let (nested, _nested_pending) = subagent_references(&loaded.messages);
+            for (nested_id, nested_prompt) in nested {
+                let nested_parent = parse_session_id(&id_text).unwrap_or(child_id);
+                queue.push((nested_id, nested_parent, depth + 1, nested_prompt));
+            }
+        }
+        children.sort_by(|left, right| {
+            left["depth"]
+                .as_u64()
+                .cmp(&right["depth"].as_u64())
+                .then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
+        });
+        Ok((children, pending))
+    }
+
+    fn subagent_children(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let session_id = optional_session_id(object)?;
+        self.runtime.block_on(async {
+            let parent_id = match session_id {
+                Some(id) => id,
+                None => self.ensure_session().await?.id(),
+            };
+            let (children, pending) = self.collect_subagent_children(parent_id).await?;
+            Ok(json!({
+                "ok": true,
+                "session_id": parent_id.to_string(),
+                "children": children,
+                "pending": pending,
+            })
+            .to_string())
+        })
+    }
+
+    fn session_view(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        self.runtime.block_on(async {
+            let (session_id, active_id, active_running) = {
+                let state = self.state.lock().await;
+                let active = state.active.as_ref();
+                (
+                    requested
+                        .or_else(|| active.map(|active| active.id))
+                        .unwrap_or_else(|| {
+                            // 没有活动会话时在锁外 ensure；这里只做占位，后面会覆盖
+                            SessionId::from(0)
+                        }),
+                    active.map(|active| active.id),
+                    active.is_some_and(|active| active.running),
+                )
+            };
+            let session_id = if session_id.get() == 0 {
+                self.ensure_session().await?.id()
+            } else {
+                session_id
+            };
+            let loaded = self
+                .store
+                .load_session(session_id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+            let meta = self
+                .store
+                .list_sessions()
+                .map_err(|error| format!("读取会话列表失败：{error}"))?
+                .into_iter()
+                .find(|meta| meta.id == session_id);
+            let title = {
+                let overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides
+                    .sessions
+                    .get(&session_id.to_string())
+                    .and_then(|entry| entry.title.clone())
+            }
+            .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
+            Ok(json!({
+                "ok": true,
+                "session_id": session_id.to_string(),
+                "title": title,
+                "messages": messages_json(&loaded.messages),
+                "workspace": meta.as_ref().map(|meta| meta.workspace.display().to_string()),
+                "project": meta.as_ref().and_then(|meta| project_for_workspace(&self.workspace, &meta.workspace)),
+                "running": active_id == Some(session_id) && active_running,
+                "read_only": active_id != Some(session_id),
+            })
+            .to_string())
+        })
+    }
+
+    fn background_tasks(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        self.runtime.block_on(async {
+            let session_id = match requested {
+                Some(id) => id,
+                None => self.ensure_session().await?.id(),
+            };
+            let loaded = self
+                .store
+                .load_session(session_id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+            let running = {
+                let state = self.state.lock().await;
+                state
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.id == session_id && active.running)
+            };
+            let title = session_title_from_messages(&loaded.messages);
+            let (children, pending) = subagent_references(&loaded.messages);
+            let mut tasks = Vec::new();
+            if running {
+                tasks.push(json!({
+                    "id": "main-turn",
+                    "kind": "session",
+                    "label": title,
+                    "status": "running",
+                    "detail": "主会话回合运行中",
+                    "session_id": session_id.to_string(),
+                }));
+            }
+            for (index, label) in pending.iter().enumerate() {
+                tasks.push(json!({
+                    "id": format!("pending-subagent-{index}"),
+                    "kind": "subagent",
+                    "label": label,
+                    "status": "running",
+                    "detail": "子代理运行中",
+                }));
+            }
+            for (child_id, prompt) in &children {
+                let Ok(parsed) = parse_session_id(child_id) else {
+                    continue;
+                };
+                let Some(child) = self
+                    .store
+                    .load_session(parsed)
+                    .await
+                    .map_err(|error| format!("读取子会话失败：{error}"))?
+                else {
+                    continue;
+                };
+                tasks.push(json!({
+                    "id": child_id,
+                    "kind": "subagent",
+                    "label": session_title_from_messages(&child.messages),
+                    "status": "done",
+                    "detail": prompt,
+                    "session_id": child_id,
+                }));
+            }
+            let running_count = tasks
+                .iter()
+                .filter(|task| task["status"].as_str() == Some("running"))
+                .count();
+            Ok(json!({
+                "ok": true,
+                "session_id": session_id.to_string(),
+                "tasks": tasks,
+                "running_count": running_count,
+            })
+            .to_string())
         })
     }
 
@@ -1188,6 +1467,9 @@ impl Plugin for AgentPlugin {
             "status" => self.status_json(),
             "state" => self.state_json(),
             "history_turns" => self.history_turns(arguments),
+            "subagent_children" => self.subagent_children(arguments),
+            "session_view" => self.session_view(arguments),
+            "background_tasks" => self.background_tasks(arguments),
             "file_preview" => self.file_preview(arguments),
             "file_download" => self.file_download(arguments),
             "reveal_path" => self.reveal_path(arguments),
@@ -1481,6 +1763,49 @@ struct TurnSummary {
     turn: u64,
     prompt: String,
     response: String,
+}
+
+fn subagent_references(messages: &[Message]) -> (Vec<(String, String)>, Vec<String>) {
+    let mut pending: HashMap<String, String> = HashMap::new();
+    let mut children = Vec::new();
+    for message in messages {
+        if message.role == Role::Assistant {
+            for call in &message.tool_calls {
+                if call.name != "subagent" {
+                    continue;
+                }
+                let prompt = serde_json::from_str::<Value>(&call.arguments)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("prompt")
+                            .and_then(Value::as_str)
+                            .map(|prompt| preview_text(prompt, 80))
+                    })
+                    .unwrap_or_else(|| "子代理任务".to_string());
+                pending.insert(call.id.clone(), prompt);
+            }
+        } else if message.role == Role::Tool {
+            let Some(tool_call_id) = message.tool_call_id.as_deref() else {
+                continue;
+            };
+            let Some(prompt) = pending.remove(tool_call_id) else {
+                continue;
+            };
+            let child_id = serde_json::from_str::<Value>(&message.content)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("session_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+            if let Some(child_id) = child_id {
+                children.push((child_id, prompt));
+            }
+        }
+    }
+    (children, pending.into_values().collect())
 }
 
 fn preview_text(text: &str, limit: usize) -> String {
@@ -1886,6 +2211,18 @@ mod tests {
             .to_string();
         assert_eq!(state["project"], "default");
         assert!(temp.path().join("workspace").join("default").is_dir());
+        let view = call_json(
+            &mut plugin,
+            "session_view",
+            &json!({"session_id": state["session_id"]}),
+        );
+        assert_eq!(view["read_only"], false);
+        assert_eq!(view["messages"], json!([]));
+        let subagents = call_json(&mut plugin, "subagent_children", &json!({}));
+        assert_eq!(subagents["children"], json!([]));
+        assert_eq!(subagents["pending"], json!([]));
+        let tasks = call_json(&mut plugin, "background_tasks", &json!({}));
+        assert_eq!(tasks["tasks"], json!([]));
 
         let created = call_json(&mut plugin, "project_create", &json!({"name": "proj-a"}));
         assert_eq!(created["project"]["name"], "proj-a");
@@ -1952,6 +2289,29 @@ mod tests {
         let state = call_json(&mut plugin, "state", &json!({}));
         assert_eq!(state["session_id"], replacement);
         assert_eq!(state["project"], "proj-a");
+    }
+
+    #[test]
+    fn subagent_references_split_completed_and_pending_children() {
+        let mut assistant = Message::assistant("calling");
+        assistant.tool_calls.push(agent_core::ToolCall::new(
+            "call-1",
+            "subagent",
+            r#"{"prompt":"inspect project","access":"read"}"#,
+        ));
+        let tool = Message::tool("call-1", r#"{"session_id":"42","output":"done"}"#);
+        let mut pending = Message::assistant("calling another");
+        pending.tool_calls.push(agent_core::ToolCall::new(
+            "call-2",
+            "subagent",
+            r#"{"prompt":"review code","access":"read"}"#,
+        ));
+        let (children, pending_prompts) = subagent_references(&[assistant, tool, pending]);
+        assert_eq!(
+            children,
+            vec![("42".to_string(), "inspect project".to_string())]
+        );
+        assert_eq!(pending_prompts, vec!["review code".to_string()]);
     }
 
     #[test]

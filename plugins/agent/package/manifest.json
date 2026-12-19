@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "minSvcd": "0.2.6",
-  "desc": "编程 agent：整合 agent-core，提供项目/会话管理、文件高亮预览下载与资源管理器定位、右侧历史轮次导航、流式对话、工具/审批与 Matt skills；前端工作台参考 DSH",
+  "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话与后台活动入口、右侧历史轮次导航、文件高亮预览下载、工具审批与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -70,6 +70,48 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subagent_children",
+      "desc": "解析当前会话的 subagent 工具结果，返回子会话列表与运行中子代理",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_view",
+      "desc": "按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 查看",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "background_tasks",
+      "desc": "汇总当前主会话运行回合、运行中子代理与已完成子会话任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "additionalProperties": false
@@ -167,7 +209,7 @@
     },
     {
       "name": "sessions_list",
-      "desc": "列出所有会话：id、标题、是否归档、是否当前活动、是否运行中、workspace；按新到旧排序",
+      "desc": "列出所有顶层会话的标题、所属项目、归档/活动/运行状态、子会话数与运行中子代理数",
       "inputSchema": {
         "type": "object",
         "properties": {},
