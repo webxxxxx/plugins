@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_core::{
     ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JsonlSessionStore,
     Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session, SessionAccess, SessionId,
-    SessionMeta, SessionOptions, SessionStore, SkillCatalog, TurnId, Usage,
+    SessionMeta, SessionOptions, SessionRecord, SessionStore, SkillCatalog, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -64,8 +64,22 @@ struct SessionPolicy {
     mode: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+struct PendingApproval {
+    session_id: SessionId,
+    tool_call_id: String,
+    tool_name: String,
+    arguments: Value,
+    requires_write: bool,
+}
+
+struct PendingApprovalEntry {
+    sender: oneshot::Sender<ApprovalDecision>,
+    request: PendingApproval,
+}
+
 struct ApprovalBridge {
-    pending: StdMutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
+    pending: StdMutex<HashMap<String, PendingApprovalEntry>>,
     auto_approve: AtomicBool,
     timeout_secs: AtomicU64,
     policies: StdMutex<HashMap<SessionId, SessionPolicy>>,
@@ -106,15 +120,39 @@ impl ApprovalBridge {
     }
 
     fn resolve(&self, tool_call_id: &str, decision: ApprovalDecision) -> bool {
-        let sender = self
+        let entry = self
             .pending
             .lock()
             .expect("approval lock poisoned")
             .remove(tool_call_id);
-        match sender {
-            Some(sender) => sender.send(decision).is_ok(),
+        match entry {
+            Some(entry) => entry.sender.send(decision).is_ok(),
             None => false,
         }
+    }
+
+    fn pending_for_session(&self, session_id: SessionId) -> Vec<Value> {
+        let pending = self.pending.lock().expect("approval lock poisoned");
+        let mut items: Vec<Value> = pending
+            .values()
+            .filter(|entry| entry.request.session_id == session_id)
+            .map(|entry| {
+                json!({
+                    "session_id": entry.request.session_id.to_string(),
+                    "tool_call_id": entry.request.tool_call_id,
+                    "tool_name": entry.request.tool_name,
+                    "arguments": entry.request.arguments,
+                    "requires_write": entry.request.requires_write,
+                })
+            })
+            .collect();
+        items.sort_by(|left, right| {
+            left["tool_call_id"]
+                .as_str()
+                .unwrap_or("")
+                .cmp(right["tool_call_id"].as_str().unwrap_or(""))
+        });
+        items
     }
 }
 
@@ -143,10 +181,19 @@ impl ApprovalHandler for ApprovalBridge {
         let tool_call_id = request.tool_call_id.clone();
         let session_id = request.session_id.to_string();
         let (sender, receiver) = oneshot::channel();
-        self.pending
-            .lock()
-            .expect("approval lock poisoned")
-            .insert(tool_call_id.clone(), sender);
+        self.pending.lock().expect("approval lock poisoned").insert(
+            tool_call_id.clone(),
+            PendingApprovalEntry {
+                sender,
+                request: PendingApproval {
+                    session_id: request.session_id,
+                    tool_call_id: request.tool_call_id.clone(),
+                    tool_name: request.tool_name.clone(),
+                    arguments: request.arguments.clone(),
+                    requires_write: request.requires_write,
+                },
+            },
+        );
         emit(
             "notifications/message",
             json!({
@@ -739,6 +786,30 @@ impl AgentPlugin {
         Ok(session)
     }
 
+    async fn load_compactions(&self, session_id: SessionId) -> Value {
+        match self.store.load_session(session_id).await {
+            Ok(Some(loaded)) => Value::Array(
+                loaded
+                    .records
+                    .iter()
+                    .filter_map(|record| match record {
+                        SessionRecord::Summary {
+                            turn_id,
+                            content,
+                            retained_from,
+                        } => Some(json!({
+                            "turn_id": turn_id.to_string(),
+                            "content": content,
+                            "retained_from": retained_from,
+                        })),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => json!([]),
+        }
+    }
+
     async fn load_transcript(&self, session_id: SessionId) -> Value {
         match self.store.load_session(session_id).await {
             Ok(Some(loaded)) => messages_json(&loaded.messages),
@@ -878,6 +949,8 @@ impl AgentPlugin {
                     .is_some_and(|active| active.id == session_id && active.running)
             };
             let messages = self.load_transcript(session_id).await;
+            let compactions = self.load_compactions(session_id).await;
+            let pending_approvals = self.bridge.pending_for_session(session_id);
             let sessions = self.sessions_json().await?;
             let (
                 last_user_at,
@@ -938,6 +1011,8 @@ impl AgentPlugin {
                 "reveal_supported": reveal_supported(),
                 "running": running,
                 "messages": messages,
+                "compactions": compactions,
+                "pending_approvals": pending_approvals,
                 "sessions": sessions,
                 "last_user_at": last_user_at,
                 "user_message_times": user_message_times,
@@ -1367,11 +1442,13 @@ impl AgentPlugin {
             let title = summary
                 .0
                 .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
+            let compactions = self.load_compactions(session_id).await;
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "title": title,
                 "messages": messages_json(&loaded.messages),
+                "compactions": compactions,
                 "workspace": meta.as_ref().map(|meta| meta.workspace.display().to_string()),
                 "project": meta.as_ref().and_then(|meta| project_for_workspace(&self.workspace, &meta.workspace)),
                 "running": active_id == Some(session_id) && active_running,
@@ -4038,6 +4115,52 @@ mod tests {
         assert_eq!(state["agent_mode"], "workspace_write");
         assert!(state["session_auto_approve"].is_null());
         assert_eq!(state["user_prompts"][0], "看看附件");
+    }
+
+    #[test]
+    fn plugin_state_exposes_compactions_and_pending_approvals() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id =
+            parse_session_id(state["session_id"].as_str().expect("session")).expect("session id");
+        plugin
+            .runtime
+            .block_on(plugin.store.append(
+                session_id,
+                SessionRecord::Summary {
+                    turn_id: TurnId::from(1),
+                    content: "SUMMARY_CONTENT".to_string(),
+                    retained_from: 2,
+                },
+            ))
+            .expect("append summary");
+        let bridge = Arc::clone(&plugin.bridge);
+        plugin.runtime.spawn(async move {
+            let _ = bridge
+                .decide(ApprovalRequest {
+                    session_id,
+                    workspace: temp.path().join("workspace").join("default"),
+                    tool_call_id: "pending-call".to_string(),
+                    tool_name: "write_file".to_string(),
+                    arguments: json!({"path": "a.txt"}),
+                    requires_write: true,
+                })
+                .await;
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["compactions"][0]["content"], "SUMMARY_CONTENT");
+        let pending = state["pending_approvals"].as_array().expect("pending");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["tool_call_id"], "pending-call");
+        assert_eq!(pending[0]["tool_name"], "write_file");
+        plugin.bridge.clear_pending();
     }
 
     #[test]
