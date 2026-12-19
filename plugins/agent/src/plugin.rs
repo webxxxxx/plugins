@@ -8909,12 +8909,11 @@ mod tests {
                 assert_eq!(capability, "tools");
                 *counter.lock().expect("counter lock poisoned") += 1;
                 Ok(json!({
-                    "tools": [{
-                        "name": "svcd.services",
-                        "description": "List services",
-                        "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": true}
-                    }]
+                    "content": [{
+                        "type": "text",
+                        "text": "{\"tools\":[{\"name\":\"svcd.services\",\"description\":\"List services\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}]}"
+                    }],
+                    "isError": false
                 }))
             },
         ));

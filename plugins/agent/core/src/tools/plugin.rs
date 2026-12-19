@@ -122,11 +122,12 @@ impl SvcdPluginClient {
             let caller = Arc::clone(caller);
             let service = service.to_string();
             let capability = capability.to_string();
-            return tokio::task::spawn_blocking(move || {
+            let value = tokio::task::spawn_blocking(move || {
                 caller(&service, &capability, arguments)
             })
             .await
-            .map_err(|error| PluginError::Transport(format!("host call task failed: {error}")))?;
+            .map_err(|error| PluginError::Transport(format!("host call task failed: {error}")))??;
+            return project_host_result(value);
         }
         let endpoint = format!("{}/api/v1/call", self.base_url);
         let body = json!({ "name": name, "arguments": arguments });
@@ -168,6 +169,51 @@ impl SvcdPluginClient {
         }
         serde_json::from_str::<Value>(&text)
             .map_err(|error| PluginError::Protocol(format!("invalid JSON response: {error}")))
+    }
+}
+
+/// `svcd.call` 的结果可能是 MCP 内容封套（tool 模式组件）或直接能力值；
+/// 与 HTTP `/api/v1/call` 的投影对齐，统一还原成能力值或能力失败。
+fn project_host_result(value: Value) -> Result<Value, PluginError> {
+    let parse_text = |text: &str| {
+        serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()))
+    };
+    match value {
+        Value::String(text) => Ok(parse_text(&text)),
+        Value::Object(map) => {
+            if map.get("isError").and_then(Value::as_bool) == Some(true) {
+                let detail = map
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .map(|content| {
+                        content
+                            .iter()
+                            .filter_map(|item| item.get("text").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| "capability failed".to_string());
+                return Err(PluginError::Failed(detail));
+            }
+            if let Some(structured) = map.get("structuredContent").cloned() {
+                if !structured.is_null() {
+                    return Ok(structured);
+                }
+            }
+            if let Some(content) = map.get("content").and_then(Value::as_array) {
+                let text = content
+                    .iter()
+                    .filter_map(|item| item.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("");
+                if !text.is_empty() {
+                    return Ok(parse_text(&text));
+                }
+            }
+            Ok(Value::Object(map))
+        }
+        other => Ok(other),
     }
 }
 
