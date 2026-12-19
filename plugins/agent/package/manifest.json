@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "minSvcd": "0.2.6",
-  "desc": "编程 agent：整合 agent-core，提供多会话管理、右侧历史轮次导航、流式对话、文件/命令工具、工具审批、本地会话日志与 Matt skills；前端工作台参考 DSH",
+  "desc": "编程 agent：整合 agent-core，提供项目/会话管理、右侧历史轮次导航、流式对话、文件/命令工具、工具审批、本地会话日志与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -76,6 +76,33 @@
       }
     },
     {
+      "name": "projects_list",
+      "desc": "列出工作空间下的项目文件夹、路径、会话数以及活动/选中项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project_create",
+      "desc": "在工作空间根目录下新建项目文件夹；项目名会做路径穿越、非法字符与 Windows 保留名校验",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "sessions_list",
       "desc": "列出所有会话：id、标题、是否归档、是否当前活动、是否运行中、workspace；按新到旧排序",
       "inputSchema": {
@@ -85,11 +112,34 @@
       }
     },
     {
-      "name": "session_new",
-      "desc": "停止并关闭当前会话，在配置的工作区新建会话；清空待处理审批",
+      "name": "session_delete",
+      "desc": "物理删除会话日志与元数据；运行中拒绝；删除当前活动会话时自动在同项目新建活动会话",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_new",
+      "desc": "新建会话；可传 project 指定工作空间下的项目文件夹，缺省使用当前会话项目/已有项目/默认 default 项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
         "additionalProperties": false
       }
     },

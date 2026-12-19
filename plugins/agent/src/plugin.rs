@@ -23,8 +23,11 @@ pub const CAPABILITIES: &[&str] = &[
     "status",
     "state",
     "history_turns",
+    "projects_list",
+    "project_create",
     "sessions_list",
     "session_new",
+    "session_delete",
     "session_switch",
     "session_rename",
     "session_archive",
@@ -242,6 +245,100 @@ impl AgentPlugin {
             .map_err(|error| format!("保存会话元数据失败：{error}"))
     }
 
+    fn clear_active_file(&self) {
+        match std::fs::remove_file(self.active_path()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log_warn!("清理活动会话文件失败：{error}"),
+        }
+    }
+
+    fn project_file(&self) -> PathBuf {
+        self.data_dir.join("active-project")
+    }
+
+    fn read_active_project(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.project_file()).ok()?;
+        let name = validate_project_name(text.trim()).ok()?;
+        self.workspace.join(&name).is_dir().then_some(name)
+    }
+
+    fn persist_project(&self, name: &str) {
+        if let Err(error) = std::fs::write(self.project_file(), name) {
+            log_warn!("写入活动项目失败：{error}");
+        }
+    }
+
+    fn active_project_from_state(&self, state: &InnerState) -> Option<String> {
+        state
+            .active
+            .as_ref()
+            .and_then(|active| project_for_workspace(&self.workspace, active.session.workspace()))
+    }
+
+    fn resolve_project_name(
+        &self,
+        explicit: Option<&str>,
+        active_project: Option<&str>,
+    ) -> Result<String, String> {
+        if let Some(name) = explicit {
+            let name = validate_project_name(name)?;
+            if !self.workspace.join(&name).is_dir() {
+                return Err(format!("项目不存在：{name}"));
+            }
+            return Ok(name);
+        }
+        if let Some(name) = active_project {
+            if let Ok(name) = validate_project_name(name) {
+                if self.workspace.join(&name).is_dir() {
+                    return Ok(name);
+                }
+            }
+        }
+        if let Some(name) = self.read_active_project() {
+            return Ok(name);
+        }
+        let names = project_names(&self.workspace)?;
+        if let Some(name) = names.into_iter().next() {
+            return Ok(name);
+        }
+        let path = self.workspace.join(DEFAULT_PROJECT_NAME);
+        std::fs::create_dir_all(&path)
+            .map_err(|error| format!("创建默认项目失败 {}：{error}", path.display()))?;
+        Ok(DEFAULT_PROJECT_NAME.to_string())
+    }
+
+    async fn open_new_session(
+        &self,
+        explicit_project: Option<&str>,
+        active_project: Option<&str>,
+    ) -> Result<(Arc<Session>, String), String> {
+        let project = self.resolve_project_name(explicit_project, active_project)?;
+        let path = self.workspace.join(&project);
+        std::fs::create_dir_all(&path)
+            .map_err(|error| format!("创建项目目录失败 {}：{error}", path.display()))?;
+        let mut state = self.state.lock().await;
+        let session = state
+            .core
+            .open_session(SessionOptions::new(&path, SessionAccess::ReadWrite))
+            .await
+            .map_err(|error| format!("打开会话失败：{error}"))?;
+        let id = session.id();
+        let session = Arc::new(session);
+        let generation = state.next_generation;
+        state.next_generation = state.next_generation.wrapping_add(1);
+        state.active = Some(ActiveSession {
+            id,
+            session: Arc::clone(&session),
+            running: false,
+            generation,
+        });
+        drop(state);
+        self.persist_active(id);
+        self.persist_project(&project);
+        Ok((session, project))
+    }
+
     async fn ensure_session(&self) -> Result<Arc<Session>, String> {
         {
             let state = self.state.lock().await;
@@ -270,28 +367,8 @@ impl AgentPlugin {
                 Err(error) => log_warn!("恢复活动会话失败，改开新会话：{error}"),
             }
         }
-        std::fs::create_dir_all(&self.workspace)
-            .map_err(|error| format!("创建工作区失败 {}：{error}", self.workspace.display()))?;
-        let session = state
-            .core
-            .open_session(SessionOptions::new(
-                &self.workspace,
-                SessionAccess::ReadWrite,
-            ))
-            .await
-            .map_err(|error| format!("打开会话失败：{error}"))?;
-        let id = session.id();
-        let session = Arc::new(session);
-        let generation = state.next_generation;
-        state.next_generation = state.next_generation.wrapping_add(1);
-        state.active = Some(ActiveSession {
-            id,
-            session: Arc::clone(&session),
-            running: false,
-            generation,
-        });
         drop(state);
-        self.persist_active(id);
+        let (session, _project) = self.open_new_session(None, None).await?;
         Ok(session)
     }
 
@@ -347,6 +424,7 @@ impl AgentPlugin {
                 "active": active_id == Some(meta.id),
                 "running": active_id == Some(meta.id) && active_running,
                 "workspace": meta.workspace.display().to_string(),
+                "project": project_for_workspace(&self.workspace, &meta.workspace),
             }));
         }
         Ok(Value::Array(sessions))
@@ -401,10 +479,26 @@ impl AgentPlugin {
             };
             let messages = self.load_transcript(session_id).await;
             let sessions = self.sessions_json().await?;
+            let project_info = self.projects_json().await?;
+            let active_project = project_info
+                .get("active_project")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let selected_project = project_info
+                .get("selected_project")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let projects = project_info
+                .get("projects")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "workspace": self.workspace.to_string_lossy(),
+                "project": active_project,
+                "selected_project": selected_project,
+                "projects": projects,
                 "model": self.config.model.trim(),
                 "base_url": self.config.base_url.trim(),
                 "api_key": self.config.api_key_source(),
@@ -417,6 +511,85 @@ impl AgentPlugin {
             })
             .to_string())
         })
+    }
+
+    async fn projects_json(&self) -> Result<Value, String> {
+        let names = project_names(&self.workspace)?;
+        let metas = self
+            .store
+            .list_sessions()
+            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let active_project = {
+            let state = self.state.lock().await;
+            self.active_project_from_state(&state)
+        };
+        let selected_project = self
+            .read_active_project()
+            .or_else(|| active_project.clone());
+        let mut projects = Vec::with_capacity(names.len());
+        for name in &names {
+            let count = metas
+                .iter()
+                .filter(|meta| {
+                    project_for_workspace(&self.workspace, &meta.workspace).as_deref()
+                        == Some(name.as_str())
+                })
+                .count();
+            projects.push(json!({
+                "name": name,
+                "path": self.workspace.join(name).display().to_string(),
+                "session_count": count,
+            }));
+        }
+        Ok(json!({
+            "root": self.workspace.display().to_string(),
+            "active_project": active_project,
+            "selected_project": selected_project,
+            "projects": projects,
+        }))
+    }
+
+    fn projects_list_json(&self) -> Result<String, String> {
+        self.runtime.block_on(async {
+            let mut value = self.projects_json().await?;
+            if let Some(object) = value.as_object_mut() {
+                object.insert("ok".to_string(), json!(true));
+            }
+            Ok(value.to_string())
+        })
+    }
+
+    fn project_create(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "name" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "name must be a string".to_string())?;
+        let name = validate_project_name(name)?;
+        std::fs::create_dir_all(&self.workspace)
+            .map_err(|error| format!("创建工作空间失败 {}：{error}", self.workspace.display()))?;
+        let path = self.workspace.join(&name);
+        if path.exists() {
+            return Err(format!("项目已存在：{name}"));
+        }
+        std::fs::create_dir(&path)
+            .map_err(|error| format!("创建项目失败 {}：{error}", path.display()))?;
+        self.persist_project(&name);
+        Ok(json!({
+            "ok": true,
+            "project": {
+                "name": name,
+                "path": path.display().to_string(),
+            },
+        })
+        .to_string())
     }
 
     fn history_turns(&self, arguments: &Value) -> Result<String, String> {
@@ -496,43 +669,46 @@ impl AgentPlugin {
         })
     }
 
-    fn session_new(&self) -> Result<String, String> {
+    fn session_new(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "project" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let explicit_project = match object.get("project") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or_else(|| "project must be a non-empty string".to_string())?
+                    .to_string(),
+            ),
+        };
         self.runtime.block_on(async {
             let mut state = self.state.lock().await;
             if state.active.as_ref().is_some_and(|active| active.running) {
                 return Err("当前会话正在运行，请先停止或等待完成".to_string());
             }
+            let active_project = self.active_project_from_state(&state);
+            let project =
+                self.resolve_project_name(explicit_project.as_deref(), active_project.as_deref())?;
             if let Some(old) = state.active.take() {
                 old.session.close();
             }
             self.bridge.clear_pending();
-            std::fs::create_dir_all(&self.workspace)
-                .map_err(|error| format!("创建工作区失败 {}：{error}", self.workspace.display()))?;
-            let session = state
-                .core
-                .open_session(SessionOptions::new(
-                    &self.workspace,
-                    SessionAccess::ReadWrite,
-                ))
-                .await
-                .map_err(|error| format!("新建会话失败：{error}"))?;
-            let id = session.id();
-            let session = Arc::new(session);
-            let generation = state.next_generation;
-            state.next_generation = state.next_generation.wrapping_add(1);
-            state.active = Some(ActiveSession {
-                id,
-                session,
-                running: false,
-                generation,
-            });
             drop(state);
-            self.persist_active(id);
+            let (session, project) = self.open_new_session(Some(&project), None).await?;
+            let id = session.id();
             self.emit_transcript(id, Usage::default()).await;
             Ok(json!({
                 "ok": true,
                 "session_id": id.to_string(),
-                "workspace": self.workspace.to_string_lossy(),
+                "project": project,
+                "workspace": self.workspace.join(&project).display().to_string(),
             })
             .to_string())
         })
@@ -568,6 +744,7 @@ impl AgentPlugin {
                 .await
                 .map_err(|error| format!("切换会话失败：{error}"))?;
             let usage = session.usage();
+            let project = project_for_workspace(&self.workspace, session.workspace());
             let session = Arc::new(session);
             let generation = state.next_generation;
             state.next_generation = state.next_generation.wrapping_add(1);
@@ -579,8 +756,84 @@ impl AgentPlugin {
             });
             drop(state);
             self.persist_active(id);
+            if let Some(project) = project {
+                self.persist_project(&project);
+            }
             self.emit_transcript(id, usage).await;
             Ok(json!({"ok": true, "session_id": id.to_string()}).to_string())
+        })
+    }
+
+    fn session_delete(&self, arguments: &Value) -> Result<String, String> {
+        let id = parse_session_argument(arguments, &["session_id"])?;
+        self.runtime.block_on(async {
+            let loaded = self
+                .store
+                .load_session(id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?;
+            if loaded.is_none() {
+                return Err(format!("会话不存在：{id}"));
+            }
+            let (is_active, running, active_project) = {
+                let state = self.state.lock().await;
+                match &state.active {
+                    Some(active) if active.id == id => {
+                        (true, active.running, self.active_project_from_state(&state))
+                    }
+                    _ => (false, false, None),
+                }
+            };
+            if running {
+                return Err("当前会话正在运行，请先停止或等待完成".to_string());
+            }
+            let selected_project = self.read_active_project().or(active_project);
+            let deleted = self
+                .store
+                .delete_session(id)
+                .await
+                .map_err(|error| format!("删除会话失败：{error}"))?;
+            if !deleted {
+                return Err(format!("会话不存在：{id}"));
+            }
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides.sessions.remove(&id.to_string());
+            }
+            self.save_session_overrides()?;
+            if is_active {
+                {
+                    let mut state = self.state.lock().await;
+                    if let Some(old) = state.active.take() {
+                        old.session.close();
+                    }
+                }
+                self.bridge.clear_pending();
+                self.clear_active_file();
+                let (session, project) = self
+                    .open_new_session(None, selected_project.as_deref())
+                    .await?;
+                let new_id = session.id();
+                self.emit_transcript(new_id, Usage::default()).await;
+                Ok(json!({
+                    "ok": true,
+                    "deleted": true,
+                    "session_id": new_id.to_string(),
+                    "previous_session_id": id.to_string(),
+                    "project": project,
+                })
+                .to_string())
+            } else {
+                Ok(json!({
+                    "ok": true,
+                    "deleted": true,
+                    "session_id": id.to_string(),
+                })
+                .to_string())
+            }
         })
     }
 
@@ -760,8 +1013,11 @@ impl Plugin for AgentPlugin {
             "status" => self.status_json(),
             "state" => self.state_json(),
             "history_turns" => self.history_turns(arguments),
+            "projects_list" => self.projects_list_json(),
+            "project_create" => self.project_create(arguments),
             "sessions_list" => self.sessions_list_json(),
-            "session_new" => self.session_new(),
+            "session_new" => self.session_new(arguments),
+            "session_delete" => self.session_delete(arguments),
             "session_switch" => self.session_switch(arguments),
             "session_rename" => self.session_rename(arguments),
             "session_archive" => self.set_archived(arguments, true),
@@ -785,6 +1041,74 @@ impl Plugin for AgentPlugin {
             self.config.api_key_source()
         ))
     }
+}
+
+const DEFAULT_PROJECT_NAME: &str = "default";
+const WINDOWS_RESERVED_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn project_for_workspace(root: &Path, workspace: &Path) -> Option<String> {
+    let relative = workspace.strip_prefix(root).ok()?;
+    let mut components = relative.components();
+    match components.next()? {
+        std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+        _ => None,
+    }
+}
+
+fn validate_project_name(value: &str) -> Result<String, String> {
+    let name = value.trim();
+    if name.is_empty() {
+        return Err("项目名不能为空".to_string());
+    }
+    if name.chars().count() > 64 {
+        return Err("项目名不能超过 64 个字符".to_string());
+    }
+    if name == "." || name == ".." {
+        return Err("项目名不能是 . 或 ..".to_string());
+    }
+    if name.chars().any(|character| {
+        character.is_control()
+            || matches!(
+                character,
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+            )
+    }) {
+        return Err("项目名包含非法字符".to_string());
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Err("项目名不能以点或空格结尾".to_string());
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    if WINDOWS_RESERVED_NAMES.contains(&stem.as_str()) {
+        return Err(format!("项目名是系统保留名：{name}"));
+    }
+    Ok(name.to_string())
+}
+
+fn project_names(root: &Path) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(root)
+        .map_err(|error| format!("创建工作空间失败 {}：{error}", root.display()))?;
+    let entries = std::fs::read_dir(root)
+        .map_err(|error| format!("读取工作空间失败 {}：{error}", root.display()))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("读取项目目录失败：{error}"))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("读取项目目录类型失败：{error}"))?;
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if validate_project_name(&name).is_ok() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
 }
 
 fn load_session_overrides(data_dir: &Path) -> SessionOverrides {
@@ -1120,8 +1444,13 @@ mod tests {
             .iter()
             .any(|message| message["role"] == "assistant" && message["content"] == "done"));
         assert_eq!(
-            std::fs::read_to_string(temp.path().join("workspace").join("hello.txt"))
-                .expect("workspace file"),
+            std::fs::read_to_string(
+                temp.path()
+                    .join("workspace")
+                    .join("default")
+                    .join("hello.txt")
+            )
+            .expect("workspace file"),
             "hello\n"
         );
         assert_eq!(state["usage"], usage_json(&Usage::new(7, 7)));
@@ -1222,6 +1551,90 @@ mod tests {
         assert!(turns[0].prompt.chars().count() <= TURN_PROMPT_PREVIEW_LIMIT);
         assert!(turns[0].prompt.ends_with('…'));
         assert_eq!(turns[0].response, "last answer");
+    }
+
+    #[test]
+    fn plugin_projects_sessions_and_delete_follow_contract() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let default_session = state["session_id"]
+            .as_str()
+            .expect("default id")
+            .to_string();
+        assert_eq!(state["project"], "default");
+        assert!(temp.path().join("workspace").join("default").is_dir());
+
+        let created = call_json(&mut plugin, "project_create", &json!({"name": "proj-a"}));
+        assert_eq!(created["project"]["name"], "proj-a");
+        assert!(temp.path().join("workspace").join("proj-a").is_dir());
+        for bad in ["../escape", "a/b", "CON", "", "bad|name"] {
+            let ToolOutcome::Error(_) = plugin.call("project_create", &json!({"name": bad})) else {
+                panic!("project_create should reject {bad:?}");
+            };
+        }
+        let ToolOutcome::Error(_) = plugin.call("project_create", &json!({"name": "proj-a"}))
+        else {
+            panic!("duplicate project should fail");
+        };
+
+        let new = call_json(&mut plugin, "session_new", &json!({"project": "proj-a"}));
+        let project_session = new["session_id"].as_str().expect("project id").to_string();
+        assert_eq!(new["project"], "proj-a");
+        assert!(new["workspace"]
+            .as_str()
+            .expect("workspace")
+            .ends_with("proj-a"));
+        let list = call_json(&mut plugin, "sessions_list", &json!({}));
+        let sessions = list["sessions"].as_array().expect("sessions");
+        assert!(sessions
+            .iter()
+            .any(|session| { session["id"] == project_session && session["project"] == "proj-a" }));
+        assert!(sessions.iter().any(|session| {
+            session["id"] == default_session && session["project"] == "default"
+        }));
+
+        let deleted = call_json(
+            &mut plugin,
+            "session_delete",
+            &json!({"session_id": default_session}),
+        );
+        assert_eq!(deleted["deleted"], true);
+        let list = call_json(&mut plugin, "sessions_list", &json!({}));
+        assert!(list["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .all(|session| session["id"] != default_session));
+
+        let deleted_active = call_json(
+            &mut plugin,
+            "session_delete",
+            &json!({"session_id": project_session}),
+        );
+        assert_eq!(deleted_active["deleted"], true);
+        let replacement = deleted_active["session_id"]
+            .as_str()
+            .expect("replacement id")
+            .to_string();
+        assert_ne!(replacement, project_session);
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], replacement);
+        assert_eq!(state["project"], "proj-a");
+
+        let ToolOutcome::Error(_) =
+            plugin.call("session_new", &json!({"project": "missing-project"}))
+        else {
+            panic!("missing project should fail");
+        };
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], replacement);
+        assert_eq!(state["project"], "proj-a");
     }
 
     #[test]
