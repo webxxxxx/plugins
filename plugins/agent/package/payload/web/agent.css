@@ -1246,3 +1246,20 @@ body {
 .agent-session-row.active { background: #f2f3f5 !important; }
 .agent-session-row:hover,
 .agent-session-row.active:hover { background: #e8ebef !important; }
+
+
+/* hover 即时响应与长会话滚动性能 */
+.agent-session-row,
+.agent-session-row.active,
+.agent-session-row:hover { transition: none !important; }
+.agent-project-row .agent-project-toggle svg,
+.agent-project-actions { transition: none !important; }
+.agent-msg,
+.agent-process {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+[data-a2ui-id="messages_scroll"] {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}

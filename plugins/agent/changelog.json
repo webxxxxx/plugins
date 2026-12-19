@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.34.9",
+      "date": "2026-12-19",
+      "changes": [
+        "会话列表 hover 去掉 transition 延迟，即时高亮。",
+        "长会话滚动优化：消息/思考过程 content-visibility:auto 与 contain-intrinsic-size，缓存 turn 锚点并将滚动同步节流至 90ms。"
+      ]
+    },
+    {
       "version": "0.34.8",
       "date": "2026-12-19",
       "changes": [
