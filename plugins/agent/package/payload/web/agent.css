@@ -575,6 +575,9 @@ body {
 .agent-session-search { position: relative; display: flex; align-items: center; margin: 4px 8px 6px; }
 .agent-session-search-input { width: 100%; box-sizing: border-box; border: 1px solid #d9dfe8; border-radius: 7px; padding: 5px 26px 5px 8px; font-size: 11px; color: #374151; background: #ffffff; outline: none; }
 .agent-session-search-input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .14); }
+.agent-session-search-input::-webkit-search-cancel-button,
+.agent-session-search-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.agent-session-search-input::-ms-clear { display: none; }
 .agent-session-search-clear { position: absolute; right: 3px; width: 22px; height: 22px; padding: 4px; color: #9aa3b2; }
 .agent-session-search-clear[hidden] { display: none; }
 .agent-search-row { display: flex; flex-direction: column; gap: 2px; width: 100%; border: 0; background: transparent; text-align: left; padding: 7px 10px; border-radius: 7px; cursor: pointer; font: inherit; color: inherit; }

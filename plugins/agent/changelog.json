@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.13",
+      "date": "2026-12-20",
+      "changes": [
+        "修复会话搜索框出现两个清除 X：搜索输入框改为 type/text（保留 inputmode=search），仅保留页面自定义清除按钮，并隐藏 WebKit search cancel 装饰兜底。"
+      ]
+    },
+    {
       "version": "0.41.12",
       "date": "2026-12-20",
       "changes": [

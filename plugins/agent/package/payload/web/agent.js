@@ -2058,7 +2058,8 @@ function renderSessions() {
     searchWrap = document.createElement('div');
     searchWrap.className = 'agent-session-search';
     const searchInput = document.createElement('input');
-    searchInput.type = 'search';
+    searchInput.type = 'text';
+    searchInput.inputMode = 'search';
     searchInput.className = 'agent-session-search-input';
     searchInput.placeholder = '搜索会话标题或内容';
     searchInput.setAttribute('aria-label', '搜索会话标题或内容');

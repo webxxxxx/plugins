@@ -931,6 +931,33 @@ await runCheck(
   browser,
   makeStub({
     state: stateMarkdown,
+    sessionSearch: { ok: true, sessions: [] },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="搜索会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const input = document.querySelector('.agent-session-search-input');
+    if (input) {
+      input.value = 'code';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    const clears = [...document.querySelectorAll('.agent-session-search-clear')].filter(
+      (button) => !button.hidden,
+    );
+    body.dataset.searchclear = String(
+      input?.type === 'text' && clears.length === 1,
+    );
+  }, 1200);`,
+  { searchclear: 'true' },
+);
+console.log('ui-dom search clear single test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
     filePreview: { ok: true, kind: 'text', path: 'test.md', name: 'test.md', size: markdown.length, mime: 'text/markdown', text: markdown },
   }),
   `setTimeout(async () => {
