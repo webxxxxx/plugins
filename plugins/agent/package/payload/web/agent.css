@@ -1169,3 +1169,35 @@ body {
 [data-a2ui-id="header"] .agent-chat-tab.active { border-bottom-color: #4f8df7; color: #3b7bea; font-weight: 500; }
 [data-a2ui-id="header"] .agent-chat-tab-holder { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 [data-a2ui-id="header"] .agent-chat-tab-close { width: 22px; height: 22px; padding: 3px; }
+
+
+/* 项目会话展开与已归档图标 */
+.agent-project-archive {
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #9ca3af;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.agent-project-archive:hover { background: #f2f6ff; color: #4f8df7; }
+.agent-project-archive.active { color: #4f8df7; }
+.agent-expand-toggle {
+  display: block;
+  border: 0;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 12px;
+  padding: 5px 6px;
+  margin: 4px 0 2px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+.agent-expand-toggle:hover { color: #4f8df7; background: #f2f6ff; }
