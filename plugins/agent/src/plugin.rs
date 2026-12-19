@@ -4773,8 +4773,11 @@ $shell = New-Object -ComObject Shell.Application\n\
 $found = $null\n\
 foreach ($w in $shell.Windows()) {{\n\
   try {{\n\
-    $p = $w.Document.Folder.Self.Path\n\
-    if ($p -and ([IO.Path]::GetFullPath($p).TrimEnd('\\') -ieq [IO.Path]::GetFullPath($target).TrimEnd('\\'))) {{ $found = $w; break }}\n\
+    $uri = $w.LocationURL\n\
+    if ($uri) {{\n\
+      $p = ([System.Uri]$uri).LocalPath\n\
+      if ($p -and ([IO.Path]::GetFullPath($p).TrimEnd('\\') -ieq [IO.Path]::GetFullPath($target).TrimEnd('\\'))) {{ $found = $w; break }}\n\
+    }}\n\
   }} catch {{}}\n\
 }}\n\
 if ($found) {{\n\
@@ -4864,13 +4867,22 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
             cleanup(true);
             format!("执行 schtasks /Run 失败：{error}")
         })?;
-    cleanup(true);
     if !run.status.success() {
+        cleanup(true);
         return Err(format!(
             "schtasks /Run 失败：{}",
             String::from_utf8_lossy(&run.stderr).trim()
         ));
     }
+    let _ = std::fs::remove_file(&xml_path);
+    let cleanup_task = task_name.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let _ = std::process::Command::new("schtasks.exe")
+            .args(["/Delete", "/TN", &cleanup_task, "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    });
     Ok(())
 }
 
