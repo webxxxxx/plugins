@@ -1449,7 +1449,7 @@ body {
     position: fixed;
     top: calc(8px + env(safe-area-inset-top));
     left: 10px;
-    z-index: 160;
+    z-index: 105;
     width: 34px;
     height: 34px;
     padding: 7px;
@@ -1497,4 +1497,121 @@ body {
     font-size: 14px;
   }
   .agent-mobile-composer-trigger:disabled { opacity: .45; }
+}
+
+
+/* 移动端设置页、更多菜单与回到底部图标 */
+.agent-header-more { display: none !important; }
+.agent-mobile-more-menu {
+  position: fixed;
+  z-index: 118;
+  min-width: 164px;
+  padding: 5px;
+  border: 1px solid #e1e6ee;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .16);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.agent-mobile-more-menu[hidden] { display: none; }
+.agent-mobile-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #374151;
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.agent-mobile-more-item:hover:not(:disabled) { background: #f2f6ff; color: #3b7bea; }
+.agent-mobile-more-item:disabled { opacity: .4; cursor: not-allowed; }
+body.agent-mobile-sidebar-open .agent-mobile-more-menu { display: none !important; }
+
+@media (max-width: 760px) {
+  [data-a2ui-id="header"] { flex-wrap: nowrap; overflow: hidden; }
+  [data-a2ui-id="header"] [data-a2ui-id="title_col"] {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+  [data-a2ui-id="session_title"] {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  [data-a2ui-id="session_title"] .wx-text-content {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  [data-a2ui-id="header_actions"] { flex: 0 0 auto; }
+  [data-a2ui-id="header_actions"] .agent-header-tasks,
+  [data-a2ui-id="compact_button"],
+  [data-a2ui-id="refresh_button"] { display: none !important; }
+  [data-a2ui-id="header_actions"] .agent-header-controls .agent-header-more {
+    display: inline-flex !important;
+  }
+  body.agent-mobile-sidebar-open .agent-scroll-bottom { display: none !important; }
+
+  .agent-scroll-bottom {
+    width: 32px !important;
+    height: 32px !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    border-radius: 50% !important;
+    justify-content: center;
+    transform: none !important;
+  }
+  .agent-scroll-bottom .agent-scroll-bottom-label { display: none !important; }
+
+  .agent-settings-overlay {
+    padding: 8px !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+  }
+  .agent-settings-dialog {
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+    border-radius: 12px !important;
+  }
+  .agent-settings-header { padding: 10px 12px !important; }
+  .agent-settings-body { flex-direction: column !important; }
+  .agent-settings-nav {
+    width: 100% !important;
+    flex: 0 0 auto !important;
+    flex-direction: row !important;
+    overflow-x: auto !important;
+    overflow-y: hidden;
+    padding: 8px 10px !important;
+    border-right: 0 !important;
+    border-bottom: 1px solid #e5e7eb !important;
+    gap: 6px !important;
+  }
+  .agent-settings-nav-item {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 8px 10px !important;
+  }
+  .agent-settings-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 14px 20px !important;
+  }
+  .agent-settings-form { max-width: none; }
+  .agent-settings-tab-head { flex-wrap: wrap; gap: 8px; }
+  .agent-settings-tab-head p { max-width: none; }
+  .agent-settings-card { flex-wrap: wrap; align-items: flex-start; }
+  .agent-settings-card-desc { white-space: normal; }
 }

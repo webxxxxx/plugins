@@ -764,9 +764,101 @@ await runCheck(
         style(document.querySelector('.agent-mobile-composer-bar'))?.display === 'none' &&
         document.activeElement === input,
     );
+    const more = document.querySelector('.agent-header-more');
+    const taskButton = document.querySelector('.agent-header-tasks');
+    const compact = document.querySelector('[data-a2ui-id="compact_button"]');
+    const refresh = document.querySelector('[data-a2ui-id="refresh_button"]');
+    body.dataset.mobileheader = String(
+      style(more)?.display !== 'none' &&
+        style(taskButton)?.display === 'none' &&
+        style(compact)?.display === 'none' &&
+        style(refresh)?.display === 'none',
+    );
+    more?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const moreItems = [...document.querySelectorAll('.agent-mobile-more-item')];
+    body.dataset.mobilemore = String(
+      moreItems.length === 3 &&
+        moreItems[0]?.textContent?.includes('后台任务') &&
+        moreItems[1]?.textContent?.includes('压缩上下文') &&
+        moreItems[2]?.textContent?.includes('刷新'),
+    );
+    more?.click();
+    await new Promise((r) => setTimeout(r, 40));
+    moreItems[0]?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.mobilemoretask = String(
+      document.querySelector('.agent-header-popover')?.hidden === false &&
+        document.querySelector('.agent-header-popover')?.textContent?.includes('后台任务'),
+    );
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 260));
+    const dialog = document.querySelector('.agent-settings-dialog');
+    const dialogRect = dialog?.getBoundingClientRect();
+    const settingsBody = document.querySelector('.agent-settings-body');
+    const settingsNav = document.querySelector('.agent-settings-nav');
+    const overlay = document.querySelector('.agent-settings-overlay');
+    body.dataset.mobilesettings = String(
+      style(settingsBody)?.flexDirection === 'column' &&
+        style(settingsNav)?.flexDirection === 'row' &&
+        Boolean(dialogRect) &&
+        dialogRect.width <= window.innerWidth &&
+        Number(style(toggle)?.zIndex) < Number(style(overlay)?.zIndex),
+    );
+    document.querySelector('.agent-settings-close')?.click();
   }, 1200);`,
-  { mobileinit: 'true', mobilesidebar: 'true', mobileback: 'true', mobilecomposer: 'true' },
+  {
+    mobileinit: 'true',
+    mobilesidebar: 'true',
+    mobileback: 'true',
+    mobilecomposer: 'true',
+    mobileheader: 'true',
+    mobilemore: 'true',
+    mobilemoretask: 'true',
+    mobilesettings: 'true',
+  },
   4500,
   '390,844',
 );
 console.log('ui-dom mobile layout test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateTall }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const findButton = () => document.querySelector('.agent-scroll-bottom');
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+    await new Promise((r) => setTimeout(r, 160));
+    const button = findButton();
+    const rect = button?.getBoundingClientRect();
+    const scrollerRect = scroller?.getBoundingClientRect();
+    const label = button?.querySelector('.agent-scroll-bottom-label');
+    body.dataset.mobilescroll = String(
+      Boolean(button) &&
+        button.hidden === false &&
+        Boolean(button.querySelector('svg')) &&
+        getComputedStyle(label).display === 'none' &&
+        Boolean(rect && scrollerRect) &&
+        Math.round(rect.width) === 32 &&
+        Math.round(rect.height) === 32 &&
+        Math.abs(scrollerRect.right - rect.right - 12) <= 2 &&
+        rect.left > scrollerRect.left + scrollerRect.width / 2,
+    );
+    button?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.mobilescrollback = String(
+      Boolean(scroller) &&
+        findButton()?.hidden === true &&
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4,
+    );
+  }, 1200);`,
+  { mobilescroll: 'true', mobilescrollback: 'true' },
+  4500,
+  '390,844',
+);
+console.log('ui-dom mobile scroll bottom test passed');
