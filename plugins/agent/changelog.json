@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.27.1",
+      "date": "2026-12-19",
+      "changes": [
+        "真正落盘 Session 0 服务模式打开文件夹修复：检测当前进程会话，Session 0 时通过活动控制台用户令牌在 winsta0\\default 启动 explorer；非 0 直启且不再带 CREATE_NO_WINDOW。"
+      ]
+    },
+    {
       "version": "0.27.0",
       "date": "2026-12-19",
       "changes": [
