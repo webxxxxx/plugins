@@ -8899,6 +8899,42 @@ mod tests {
     }
 
     #[test]
+    fn deferred_host_tools_load_on_first_capability_call() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let calls = Arc::new(StdMutex::new(0_usize));
+        let counter = Arc::clone(&calls);
+        let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+            move |service, capability, _arguments| {
+                assert_eq!(service, "mcp");
+                assert_eq!(capability, "tools");
+                *counter.lock().expect("counter lock poisoned") += 1;
+                Ok(json!({
+                    "tools": [{
+                        "name": "svcd.services",
+                        "description": "List services",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    }]
+                }))
+            },
+        ));
+        let mut plugin = AgentPlugin::new_with_host_client(
+            Config::default(),
+            temp.path(),
+            None,
+            client,
+            true,
+        )
+        .expect("plugin");
+        assert!(plugin.host_tools_pending);
+        assert_eq!(*calls.lock().expect("counter lock poisoned"), 0);
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["ok"], true);
+        assert!(!plugin.host_tools_pending);
+        assert_eq!(*calls.lock().expect("counter lock poisoned"), 1);
+    }
+
+    #[test]
     fn load_host_tools_can_be_disabled() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
