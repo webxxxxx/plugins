@@ -591,3 +591,13 @@ body {
 .agent-project-toggle { width: 22px; height: 22px; padding: 3px; display: inline-flex; align-items: center; justify-content: center; }
 .agent-project-toggle svg { color: #6b7280; }
 .agent-project-row:hover .agent-project-toggle svg { color: #1d4ed8; }
+
+
+/* 后台命令 Jobs */
+.agent-popover-job { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; }
+.agent-job-details { flex: 1 1 auto; min-width: 0; }
+.agent-job-summary { display: flex; flex-direction: column; gap: 2px; cursor: pointer; padding: 4px; border-radius: 7px; }
+.agent-job-summary:hover { background: #f1f5f9; }
+.agent-job-summary .agent-popover-label { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-job-output { margin: 4px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 7px; padding: 8px; font-size: 11px; }
+.agent-job-action { width: 24px; height: 24px; padding: 4px; flex: 0 0 auto; color: #6b7280; }

@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JsonlSessionStore,
-    Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session, SessionAccess, SessionId,
-    SessionMeta, SessionOptions, SessionRecord, SessionStore, SkillCatalog, SvcdPluginClient,
-    TurnId, Usage,
+    ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JobManager,
+    JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session,
+    SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
+    SkillCatalog, SvcdPluginClient, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -57,6 +57,10 @@ pub const CAPABILITIES: &[&str] = &[
     "session_pin",
     "session_fork",
     "session_search",
+    "jobs_list",
+    "jobs_output",
+    "jobs_kill",
+    "jobs_remove",
     "chat",
     "cancel",
     "approve",
@@ -571,6 +575,7 @@ fn build_core(
     preset: &Preset,
     store: Arc<JsonlSessionStore>,
     bridge: Arc<ApprovalBridge>,
+    jobs: Arc<JobManager>,
 ) -> Result<Core, String> {
     let base_url = preset_effective_base_url(config, preset);
     let model = preset_effective_model(config, preset);
@@ -585,7 +590,8 @@ fn build_core(
         .map_err(|error| format!("模型 provider 配置无效：{error}"))?;
     let mut core_config = CoreConfig::new(Arc::new(provider))
         .with_session_store(store as Arc<dyn SessionStore>)
-        .with_approval_handler(bridge as Arc<dyn ApprovalHandler>);
+        .with_approval_handler(bridge as Arc<dyn ApprovalHandler>)
+        .with_job_manager(jobs);
     if let Some(root) = &skills_root {
         core_config = core_config.with_skill_root(root.clone());
     }
@@ -615,6 +621,7 @@ pub struct AgentPlugin {
     session_overrides: StdMutex<SessionOverrides>,
     presets: StdMutex<PresetState>,
     mcp: StdMutex<McpState>,
+    jobs: Arc<JobManager>,
     runtime: Runtime,
 }
 
@@ -643,6 +650,7 @@ impl AgentPlugin {
             auto_approve,
             Duration::from_secs(timeout_secs),
         ));
+        let jobs = Arc::new(JobManager::default());
         let core = build_core(
             &config,
             data_dir,
@@ -650,6 +658,7 @@ impl AgentPlugin {
             &active,
             Arc::clone(&store),
             Arc::clone(&bridge),
+            Arc::clone(&jobs),
         )?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -673,6 +682,7 @@ impl AgentPlugin {
             session_overrides: StdMutex::new(session_overrides),
             presets: StdMutex::new(preset_state),
             mcp: StdMutex::new(mcp),
+            jobs,
             runtime,
         })
     }
@@ -1653,10 +1663,17 @@ impl AgentPlugin {
                 .iter()
                 .filter(|task| task["status"].as_str() == Some("running"))
                 .count();
+            let jobs = self.jobs.list();
+            let running_count = running_count
+                + jobs
+                    .iter()
+                    .filter(|job| matches!(job.status.as_str(), "running" | "stopping"))
+                    .count();
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "tasks": tasks,
+                "jobs": jobs,
                 "running_count": running_count,
             })
             .to_string())
@@ -1852,6 +1869,7 @@ impl AgentPlugin {
                 &preset,
                 Arc::clone(&self.store),
                 Arc::clone(&self.bridge),
+                Arc::clone(&self.jobs),
             )?;
             self.apply_active_preset(&mut state, &preset, new_core)?;
         } else {
@@ -1936,6 +1954,7 @@ impl AgentPlugin {
             &preset,
             Arc::clone(&self.store),
             Arc::clone(&self.bridge),
+            Arc::clone(&self.jobs),
         )?;
         self.apply_active_preset(&mut state, &preset, core)?;
         Ok(json!({"ok": true, "active": preset.id}).to_string())
@@ -3171,6 +3190,53 @@ impl AgentPlugin {
         })
     }
 
+    fn jobs_list(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        if !object.is_empty() {
+            return Err(format!(
+                "unknown argument: {}",
+                object.keys().next().cloned().unwrap_or_default()
+            ));
+        }
+        Ok(json!({"ok": true, "jobs": self.jobs.list()}).to_string())
+    }
+
+    fn jobs_output(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "id must be a non-empty string".to_string())?;
+        let Some(job) = self.jobs.output(id) else {
+            return Err(format!("后台任务不存在：{id}"));
+        };
+        Ok(json!({"ok": true, "job": job}).to_string())
+    }
+
+    fn jobs_kill(&self, arguments: &Value) -> Result<String, String> {
+        let id = job_id_argument(arguments)?;
+        let Some(job) = self.jobs.kill(&id)? else {
+            return Err(format!("后台任务不存在：{id}"));
+        };
+        Ok(json!({"ok": true, "job": job}).to_string())
+    }
+
+    fn jobs_remove(&self, arguments: &Value) -> Result<String, String> {
+        let id = job_id_argument(arguments)?;
+        let removed = self.jobs.remove(&id)?;
+        Ok(json!({"ok": true, "removed": removed}).to_string())
+    }
+
     fn chat(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -3397,6 +3463,10 @@ impl Plugin for AgentPlugin {
             "mcp_list" => self.mcp_list_json(),
             "mcp_save" => self.mcp_save(arguments),
             "mcp_delete" => self.mcp_delete(arguments),
+            "jobs_list" => self.jobs_list(arguments),
+            "jobs_output" => self.jobs_output(arguments),
+            "jobs_kill" => self.jobs_kill(arguments),
+            "jobs_remove" => self.jobs_remove(arguments),
             "subagent_children" => self.subagent_children(arguments),
             "session_view" => self.session_view(arguments),
             "background_tasks" => self.background_tasks(arguments),
@@ -3583,6 +3653,23 @@ const WINDOWS_RESERVED_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
+
+fn job_id_argument(arguments: &Value) -> Result<String, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    for key in object.keys() {
+        if key != "id" {
+            return Err(format!("unknown argument: {key}"));
+        }
+    }
+    object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "id must be a non-empty string".to_string())
+}
 
 fn safe_attachment_name(value: &str) -> String {
     let base = Path::new(value)
@@ -4732,6 +4819,63 @@ mod tests {
             .expect("first");
         assert_eq!(first["pinned"], true);
         let _ = parse_session_id(&fork_id).expect("fork id valid");
+    }
+
+    #[test]
+    fn plugin_jobs_capabilities_and_background_tasks_follow_contract() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let echo = if cfg!(windows) {
+            vec![
+                "cmd".to_string(),
+                "/C".to_string(),
+                "echo plugin-job-ok".to_string(),
+            ]
+        } else {
+            vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "echo plugin-job-ok".to_string(),
+            ]
+        };
+        let started = plugin
+            .runtime
+            .block_on(
+                plugin
+                    .jobs
+                    .start(temp.path().to_path_buf(), temp.path().to_path_buf(), echo),
+            )
+            .expect("start job");
+        let jobs = call_json(&mut plugin, "jobs_list", &json!({}));
+        assert!(jobs["jobs"]
+            .as_array()
+            .expect("jobs")
+            .iter()
+            .any(|job| job["id"] == started.id));
+        for _ in 0..200 {
+            let output = call_json(&mut plugin, "jobs_output", &json!({"id": started.id}));
+            if output["job"]["status"] == "settled" {
+                assert!(output["job"]["output"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("plugin-job-ok"));
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let tasks = call_json(&mut plugin, "background_tasks", &json!({}));
+        assert!(tasks["jobs"]
+            .as_array()
+            .expect("jobs")
+            .iter()
+            .any(|job| job["id"] == started.id));
+        let removed = call_json(&mut plugin, "jobs_remove", &json!({"id": started.id}));
+        assert_eq!(removed["removed"], true);
     }
 
     #[test]

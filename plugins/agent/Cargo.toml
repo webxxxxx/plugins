@@ -1,6 +1,6 @@
 [package]
 name = "agent"
-version = "0.21.1"
+version = "0.22.0"
 edition = "2021"
 publish = false
 description = "编程 agent 插件：agent-core 运行时与 WebXUI 工作台"

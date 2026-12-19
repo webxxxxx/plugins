@@ -7,6 +7,7 @@ use crate::approval::ApprovalHandler;
 use crate::context::{restore_context, ContextPolicy};
 use crate::error::CoreError;
 use crate::ids::SessionId;
+use crate::jobs::JobManager;
 use crate::message::{Message, Role};
 use crate::provider::ModelProvider;
 use crate::redact::Redactor;
@@ -45,6 +46,7 @@ pub struct CoreConfig {
     system_prompt: Option<String>,
     runtime_context: Option<String>,
     workspace_instructions: bool,
+    job_manager: Option<Arc<JobManager>>,
 }
 
 impl CoreConfig {
@@ -67,6 +69,7 @@ impl CoreConfig {
             system_prompt: None,
             runtime_context: None,
             workspace_instructions: false,
+            job_manager: None,
         }
     }
 
@@ -133,6 +136,12 @@ impl CoreConfig {
     /// 配置上下文预算与压缩策略。
     pub fn with_context_policy(mut self, context_policy: ContextPolicy) -> Self {
         self.context_policy = context_policy;
+        self
+    }
+
+    /// 注入共享后台任务管理器；未注入时每个 Core 使用独立默认管理器。
+    pub fn with_job_manager(mut self, manager: Arc<JobManager>) -> Self {
+        self.job_manager = Some(manager);
         self
     }
 
@@ -233,6 +242,10 @@ impl Core {
         if let Some(skills) = &skills {
             tools.register(Arc::new(SkillTool::new(Arc::clone(skills))));
         }
+        let job_manager = config
+            .job_manager
+            .unwrap_or_else(|| Arc::new(JobManager::default()));
+        tools.register(Arc::new(crate::tools::jobs::JobTool::new(job_manager)));
         let deps = Arc::new(SessionDeps {
             provider: config.provider,
             tools: Arc::new(tools),

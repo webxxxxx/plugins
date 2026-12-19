@@ -295,18 +295,21 @@ async fn read_capped<R: AsyncRead + Unpin>(
 }
 
 #[cfg(unix)]
-fn kill_process_tree(pid: u32) {
+pub(crate) fn kill_process_tree(pid: u32) {
     let _ = std::process::Command::new("kill")
         .args(["-KILL".to_string(), format!("-{pid}")])
+        .status();
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL".to_string(), pid.to_string()])
         .status();
 }
 
 #[cfg(windows)]
-fn kill_process_tree(pid: u32) {
+pub(crate) fn kill_process_tree(pid: u32) {
     let _ = std::process::Command::new("taskkill")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .output();
 }
 
 #[cfg(not(any(unix, windows)))]
-fn kill_process_tree(_pid: u32) {}
+pub(crate) fn kill_process_tree(_pid: u32) {}

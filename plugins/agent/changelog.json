@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.22.0",
+      "date": "2026-12-19",
+      "changes": [
+        "agent-core 新增后台任务原语 JobManager 与模型可见 jobs 工具（start/list/output/kill）：后台启动 argv 命令，支持状态/退出码/有界输出/进程树停止/清理与自动淘汰。",
+        "插件新增 jobs_list/jobs_output/jobs_kill/jobs_remove 能力，background_tasks 包含真实后台命令任务；后台任务弹层展示任务命令、状态、可展开输出、停止与清理按钮。"
+      ]
+    },
+    {
       "version": "0.21.1",
       "date": "2026-12-19",
       "changes": [
