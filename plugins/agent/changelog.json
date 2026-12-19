@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.20",
+      "date": "2026-12-20",
+      "changes": [
+        "工具调用层禁用拦截与恢复提示：策略统一收敛到 agent-core host_tool_allowed/host_tool_disabled_reason，拒绝生命周期、agent 自身、mcp.call 与 flow 写执行能力（不再只隐藏目录项），在 host_tools_describe/call、旧 MCP local 直通工具与会话直接调用层统一报错并给出原因；未知工具返回最接近的可用工具名并建议先 host_tools_search；system prompt 补充先搜索目录、读优先、写确认与生命周期不可用规则。"
+      ]
+    },
+    {
       "version": "0.41.19",
       "date": "2026-12-20",
       "changes": [

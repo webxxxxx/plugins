@@ -189,6 +189,42 @@ pub trait Tool: Send + Sync {
     ) -> Result<ToolOutput, ToolError>;
 }
 
+/// 按编辑距离给出最接近的可用工具名（用于未知工具调用恢复提示）。
+pub fn suggest_tool_names(requested: &str, available: &[String], limit: usize) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let target: Vec<char> = requested.to_lowercase().chars().collect();
+    let mut scored: Vec<(usize, String)> = available
+        .iter()
+        .filter(|name| name.as_str() != requested)
+        .map(|name| {
+            let candidate: Vec<char> = name.to_lowercase().chars().collect();
+            let distance = levenshtein_distance(&target, &candidate);
+            (distance, name.clone())
+        })
+        .collect();
+    scored.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    scored.truncate(limit);
+    scored.into_iter().map(|(_, name)| name).collect()
+}
+
+fn levenshtein_distance(left: &[char], right: &[char]) -> usize {
+    let mut previous: Vec<usize> = (0..=right.len()).collect();
+    let mut current = vec![0; right.len() + 1];
+    for (left_index, left_char) in left.iter().enumerate() {
+        current[0] = left_index + 1;
+        for (right_index, right_char) in right.iter().enumerate() {
+            let substitution = previous[right_index] + usize::from(left_char != right_char);
+            current[right_index + 1] = (previous[right_index + 1] + 1)
+                .min(current[right_index] + 1)
+                .min(substitution);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[right.len()]
+}
+
 /// 核心编码与 Web 工具的工具组分类；宿主/外部工具按自身规则过滤。
 fn core_tool_group(name: &str) -> Option<&'static str> {
     match name {
