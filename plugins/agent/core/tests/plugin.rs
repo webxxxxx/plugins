@@ -71,6 +71,7 @@ fn test_context() -> ToolContext {
         read_roots: Vec::new(),
         session_id: None,
         full_access: false,
+        read_only: false,
     }
 }
 

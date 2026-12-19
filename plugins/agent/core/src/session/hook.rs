@@ -224,6 +224,7 @@ impl SessionInner {
             read_roots: Vec::new(),
             session_id: None,
             full_access,
+            read_only: false,
         };
         let mut events = vec![
             HookEvent::Started {

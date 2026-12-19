@@ -56,6 +56,7 @@ pub(crate) struct SessionDeps {
     pub(crate) runtime_context: Option<String>,
     pub(crate) workspace_instructions: bool,
     pub(crate) shared_workspace: bool,
+    pub(crate) tool_groups: Vec<String>,
 }
 
 struct SessionRunState {
@@ -191,7 +192,11 @@ impl Session {
         let messages = self.inner.model_context().await;
         let estimate = estimate_request_tokens(
             &messages,
-            &self.inner.deps.tools.specs_for(&self.inner.workspace),
+            &self.inner.deps.tools.specs_for_access(
+                &self.inner.workspace,
+                self.inner.access == SessionAccess::ReadOnly,
+                &self.inner.deps.tool_groups,
+            ),
         );
         let policy = self.inner.deps.context_policy;
         ContextUsage {
@@ -502,7 +507,11 @@ impl SessionInner {
                 return;
             }
             let context_messages = self.model_context().await;
-            let specs = self.deps.tools.specs_for(&self.workspace);
+            let specs = self.deps.tools.specs_for_access(
+                &self.workspace,
+                self.access == SessionAccess::ReadOnly,
+                &self.deps.tool_groups,
+            );
             let request_estimate = estimate_request_tokens(&context_messages, &specs);
             let mut request = ModelRequest::new(context_messages, cancel.clone());
             if !specs.is_empty() {
@@ -800,7 +809,11 @@ impl SessionInner {
             &messages,
             retained_from,
         ));
-        let tool_specs = self.deps.tools.specs_for(&self.workspace);
+        let tool_specs = self.deps.tools.specs_for_access(
+            &self.workspace,
+            self.access == SessionAccess::ReadOnly,
+            &self.deps.tool_groups,
+        );
         let tokens_before = self
             .anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
         if !force && tokens_before < policy.trigger_threshold() {
@@ -1125,6 +1138,7 @@ impl SessionInner {
                 read_roots: self.deps.read_roots.clone(),
                 session_id: Some(self.id),
                 full_access,
+                read_only: self.access == SessionAccess::ReadOnly,
             };
             let result = tokio::select! {
                 _ = cancel.cancelled() => {

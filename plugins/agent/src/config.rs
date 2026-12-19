@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 13] = [
+const CONFIG_KEYS: [&str; 16] = [
     "base_url",
     "api_key",
     "model",
@@ -20,11 +20,43 @@ const CONFIG_KEYS: [&str; 13] = [
     "approval_timeout_secs",
     "web_tools",
     "host_tools",
+    "tool_groups",
+    "resident_host_tools",
+    "host_tool_projects",
     "max_concurrent_sessions",
     "context_window",
     "system_prompt",
     "workspace_instructions",
 ];
+
+/// 项目级宿主工具分配：匹配项目名后启用对应工具组/插件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostToolProjectAssignment {
+    pub projects: Vec<String>,
+    pub all_projects: bool,
+    pub groups: Vec<String>,
+    pub plugins: Vec<String>,
+}
+
+fn string_list(value: &Value, key: &str) -> Result<Vec<String>, String> {
+    let values = value
+        .as_array()
+        .ok_or_else(|| format!("{key} must be an array of strings"))?;
+    let mut output = Vec::new();
+    for item in values {
+        let Some(text) = item.as_str() else {
+            return Err(format!("{key} must be an array of strings"));
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(format!("{key} must not contain empty strings"));
+        }
+        if !output.iter().any(|existing| existing == text) {
+            output.push(text.to_string());
+        }
+    }
+    Ok(output)
+}
 
 /// 插件配置。所有路径都在运行时落到插件 data 目录或显式绝对路径。
 #[derive(Debug, Clone)]
@@ -39,6 +71,12 @@ pub struct Config {
     pub web_tools: bool,
     /// 是否经宿主 local MCP server 开放宿主插件/flow/svcd 工具。
     pub host_tools: bool,
+    /// 启用的宿主工具组（空=全部；如 host_read/svcd/flow/插件 id）。
+    pub tool_groups: Vec<String>,
+    /// 以可读名直接注册的常驻宿主工具（受上限约束，其余走目录）。
+    pub resident_host_tools: Vec<String>,
+    /// 项目级宿主工具组/插件分配；为空表示不限制项目。
+    pub host_tool_projects: Vec<HostToolProjectAssignment>,
     pub max_concurrent_sessions: usize,
     pub context_window: u64,
     pub system_prompt: String,
@@ -57,6 +95,9 @@ impl Default for Config {
             approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
             web_tools: true,
             host_tools: true,
+            tool_groups: Vec::new(),
+            resident_host_tools: vec!["svcd.services".to_string()],
+            host_tool_projects: Vec::new(),
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
             context_window: 128_000,
             system_prompt: String::new(),
@@ -130,6 +171,59 @@ impl Config {
             config.host_tools = value
                 .as_bool()
                 .ok_or_else(|| "host_tools must be a boolean".to_string())?;
+        }
+        if let Some(value) = object.get("tool_groups") {
+            config.tool_groups = string_list(value, "tool_groups")?;
+        }
+        if let Some(value) = object.get("resident_host_tools") {
+            config.resident_host_tools = string_list(value, "resident_host_tools")?;
+            if config.resident_host_tools.len() > 64 {
+                return Err("resident_host_tools must contain at most 64 names".to_string());
+            }
+        }
+        if let Some(value) = object.get("host_tool_projects") {
+            let values = value
+                .as_array()
+                .ok_or_else(|| "host_tool_projects must be an array".to_string())?;
+            let mut rules = Vec::new();
+            for item in values {
+                let rule = item
+                    .as_object()
+                    .ok_or_else(|| "host_tool_projects items must be objects".to_string())?;
+                for key in rule.keys() {
+                    if !matches!(key.as_str(), "projects" | "all_projects" | "groups" | "plugins") {
+                        return Err(format!("unknown host_tool_projects key: {key}"));
+                    }
+                }
+                let projects = match rule.get("projects") {
+                    Some(value) => string_list(value, "host_tool_projects.projects")?,
+                    None => Vec::new(),
+                };
+                let all_projects = match rule.get("all_projects") {
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or_else(|| "host_tool_projects.all_projects must be a boolean".to_string())?,
+                    None => false,
+                };
+                if !all_projects && projects.is_empty() {
+                    return Err("host_tool_projects requires projects or all_projects=true".to_string());
+                }
+                let groups = match rule.get("groups") {
+                    Some(value) => string_list(value, "host_tool_projects.groups")?,
+                    None => Vec::new(),
+                };
+                let plugins = match rule.get("plugins") {
+                    Some(value) => string_list(value, "host_tool_projects.plugins")?,
+                    None => Vec::new(),
+                };
+                rules.push(HostToolProjectAssignment {
+                    projects,
+                    all_projects,
+                    groups,
+                    plugins,
+                });
+            }
+            config.host_tool_projects = rules;
         }
         if let Some(value) = object.get("max_concurrent_sessions") {
             let max = value
@@ -213,7 +307,7 @@ impl Config {
 
     pub fn summary(&self) -> String {
         format!(
-            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; host_tools={}; system_prompt_chars={}; workspace_instructions={}",
+            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; host_tools={}; tool_groups={}; resident_host_tools={}; host_tool_projects={}; system_prompt_chars={}; workspace_instructions={}",
             self.base_url.trim(),
             self.model.trim(),
             if self.workspace.trim().is_empty() {
@@ -231,6 +325,9 @@ impl Config {
             self.approval_timeout_secs,
             self.web_tools,
             self.host_tools,
+            self.tool_groups.join(","),
+            self.resident_host_tools.join(","),
+            self.host_tool_projects.len(),
             self.system_prompt.chars().count(),
             self.workspace_instructions
         )
@@ -311,6 +408,36 @@ mod tests {
         );
         assert!(Config::parse_value(&json!({"host_tools": "yes"})).is_err());
         assert!(Config::default().host_tools);
+        assert!(Config::default().tool_groups.is_empty());
+        assert_eq!(
+            Config::default().resident_host_tools,
+            vec!["svcd.services".to_string()]
+        );
+        let filtered = Config::parse_value(&json!({
+            "tool_groups": ["host_read", "svcd", "host_read"],
+            "resident_host_tools": [],
+            "host_tool_projects": [
+                {"projects": ["proj-a"], "groups": ["host_read"], "plugins": ["webxui"]},
+                {"all_projects": true, "groups": ["svcd"]}
+            ]
+        }))
+        .expect("tool group config");
+        assert_eq!(filtered.tool_groups, vec!["host_read", "svcd"]);
+        assert!(filtered.resident_host_tools.is_empty());
+        assert_eq!(filtered.host_tool_projects.len(), 2);
+        assert_eq!(
+            filtered.host_tool_projects[0].projects,
+            vec!["proj-a".to_string()]
+        );
+        assert_eq!(filtered.host_tool_projects[1].all_projects, true);
+        assert!(Config::parse_value(&json!({"tool_groups": "host_read"})).is_err());
+        assert!(Config::parse_value(&json!({"tool_groups": [""]})).is_err());
+        assert!(Config::parse_value(&json!({"resident_host_tools": [1]})).is_err());
+        assert!(Config::parse_value(&json!({"host_tool_projects": [{"groups": ["svcd"]}]})).is_err());
+        assert!(Config::parse_value(&json!({
+            "host_tool_projects": [{"projects": ["proj-a"], "unknown": true}]
+        }))
+        .is_err());
         assert!(Config::default().workspace_instructions);
         let custom = Config::parse_value(&json!({
             "system_prompt": "CUSTOM_PROMPT",

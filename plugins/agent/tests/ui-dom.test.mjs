@@ -1053,6 +1053,89 @@ await runCheck(
   browser,
   makeStub({
     state: stateMarkdown,
+    presets: {
+      ok: true,
+      active: 'standard',
+      model: 'deepseek-flash',
+      base_url: 'http://127.0.0.1:1/v1',
+      model_config: { model: 'deepseek-flash', base_url: null },
+      presets: [
+        {
+          id: 'standard',
+          name: 'Standard',
+          description: '沿用',
+          builtin: true,
+          active: true,
+          tool_groups: null,
+          host_tools: null,
+        },
+        {
+          id: 'custom-filter',
+          name: '自定义过滤',
+          description: '限制宿主工具',
+          builtin: false,
+          active: false,
+          tool_groups: ['host_read'],
+          host_tools: [],
+        },
+      ],
+      defaults: {
+        model: 'deepseek-chat',
+        base_url: 'https://api.deepseek.com/v1',
+        skills_root: '',
+        auto_approve: false,
+        approval_timeout_secs: 300,
+      },
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
+    nav.find((node) => node.textContent.includes('Agent 预设'))?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const card = [...document.querySelectorAll('.agent-settings-card')].find((node) =>
+      node.textContent.includes('自定义过滤'),
+    );
+    card?.querySelector('button[title="编辑预设"]')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const fieldInput = (label) => {
+      const field = [...document.querySelectorAll('.agent-settings-field')].find(
+        (node) => node.querySelector('.agent-settings-label')?.textContent === label,
+      );
+      return field?.querySelector('input');
+    };
+    const groups = fieldInput('宿主工具组');
+    const allowed = fieldInput('宿主工具白名单');
+    const labels = [...document.querySelectorAll('.agent-settings-field .agent-settings-label')].map(
+      (node) => node.textContent,
+    );
+    body.dataset.presetfields = String(
+      labels.includes('宿主工具组') &&
+        labels.includes('宿主工具白名单') &&
+        groups?.value === 'host_read' &&
+        allowed?.value === '（空）',
+    );
+    if (groups) groups.value = 'host_read, svcd';
+    if (allowed) allowed.value = 'svcd.services, svcd.logs';
+    document.querySelector('.agent-settings-primary')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const calls = (globalThis.__pluginArgs ?? []).filter((call) => call.name === 'preset_save');
+    const args = calls[calls.length - 1]?.args ?? {};
+    body.dataset.presetsave = String(
+      JSON.stringify(args.tool_groups) === JSON.stringify(['host_read', 'svcd']) &&
+        JSON.stringify(args.host_tools) === JSON.stringify(['svcd.services', 'svcd.logs']),
+    );
+  }, 1200);`,
+  { presetfields: 'true', presetsave: 'true' },
+);
+console.log('ui-dom preset tool filters test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
     mcpList: {
       ok: true,
       servers: [],

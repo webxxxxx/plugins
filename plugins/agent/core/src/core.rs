@@ -49,6 +49,8 @@ pub struct CoreConfig {
     workspace_instructions: bool,
     shared_workspace: bool,
     job_manager: Option<Arc<JobManager>>,
+    /// 启用的工具组（空=全部；core/web 控制内置与 Web 工具，其余宿主工具自身按组过滤）。
+    tool_groups: Vec<String>,
 }
 
 impl CoreConfig {
@@ -74,7 +76,14 @@ impl CoreConfig {
             workspace_instructions: false,
             shared_workspace: false,
             job_manager: None,
+            tool_groups: Vec::new(),
         }
+    }
+
+    /// 设置启用的工具组；空表示全部（core/web 控制内置与 Web 工具）。
+    pub fn with_tool_groups(mut self, tool_groups: Vec<String>) -> Self {
+        self.tool_groups = tool_groups;
+        self
     }
 
     /// 追加或替换一个工具。
@@ -275,6 +284,7 @@ impl Core {
             runtime_context: config.runtime_context,
             workspace_instructions: config.workspace_instructions,
             shared_workspace: config.shared_workspace,
+            tool_groups: config.tool_groups,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),

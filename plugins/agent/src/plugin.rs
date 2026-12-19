@@ -6,8 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool,
-    HostToolAlternative, HostToolCatalog, HostToolEntry, ImageInput, JobManager, JsonlSessionStore,
-    Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, readable_host_tool_name,
+    HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput,
+    JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
+    readable_host_tool_name,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
@@ -396,6 +397,12 @@ struct Preset {
     auto_approve: Option<bool>,
     #[serde(default)]
     approval_timeout_secs: Option<u64>,
+    /// 可选：启用宿主工具组；None 继承插件配置。
+    #[serde(default)]
+    tool_groups: Option<Vec<String>>,
+    /// 可选：宿主工具白名单（canonical 或可读名）；None 不限制。
+    #[serde(default)]
+    host_tools: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -439,6 +446,8 @@ struct McpServer {
     deny_tools: Vec<String>,
 }
 
+/// 常驻宿主工具数量上限；超出部分继续走 host_tools_search 目录。
+const HOST_RESIDENT_TOOL_LIMIT: usize = 8;
 /// 宿主 MCP 出站组件里预留给宿主工具桥接的 server 名；由 `host_tools` 统一控制，不按项目分配。
 const HOST_TOOL_SERVER: &str = "local";
 /// 宿主内置桥接 server：允许经 host_tools 暴露宿主工具，但禁止按项目分配。
@@ -708,6 +717,8 @@ fn standard_preset() -> Preset {
         skills_root: None,
         auto_approve: None,
         approval_timeout_secs: None,
+        tool_groups: None,
+        host_tools: None,
     }
 }
 
@@ -742,7 +753,9 @@ fn load_presets(data_dir: &Path) -> PresetState {
                         && preset.system_prompt.is_none()
                         && preset.skills_root.is_none()
                         && preset.auto_approve.is_none()
-                        && preset.approval_timeout_secs.is_none())
+                        && preset.approval_timeout_secs.is_none()
+                        && preset.tool_groups.is_none()
+                        && preset.host_tools.is_none())
                 });
                 let mut changed = state.presets.len() != before;
                 if find_preset(&state, &state.active).is_none() {
@@ -1538,6 +1551,37 @@ struct CoreBuildContext<'a> {
     host_client: Arc<SvcdPluginClient>,
 }
 
+fn host_resident_note(config: &Config) -> Option<String> {
+    (config.resident_host_tools.len() > HOST_RESIDENT_TOOL_LIMIT).then(|| {
+        format!(
+            "常驻宿主工具超过上限 {HOST_RESIDENT_TOOL_LIMIT}，仅加载前 {HOST_RESIDENT_TOOL_LIMIT} 个；请启用工具组或使用 host_tools_search 调用其余工具。"
+        )
+    })
+}
+
+fn configured_host_catalog(
+    catalog: HostToolCatalog,
+    config: &Config,
+    preset: &Preset,
+    groups: Vec<String>,
+) -> HostToolCatalog {
+    let project_rules: Vec<HostToolProjectRule> = config
+        .host_tool_projects
+        .iter()
+        .map(|rule| {
+            HostToolProjectRule::new(
+                rule.projects.clone(),
+                rule.all_projects,
+                rule.groups.clone(),
+                rule.plugins.clone(),
+            )
+        })
+        .collect();
+    catalog
+        .with_filter(groups, preset.host_tools.clone())
+        .with_project_rules(project_rules)
+}
+
 fn build_core(
     config: &Config,
     data_dir: &Path,
@@ -1564,10 +1608,15 @@ fn build_core(
     }
     let provider = OpenAiProvider::new(OpenAiProviderConfig::new(base_url, api_key.clone(), model))
         .map_err(|error| format!("模型 provider 配置无效：{error}"))?;
+    let effective_groups = preset
+        .tool_groups
+        .clone()
+        .unwrap_or_else(|| config.tool_groups.clone());
     let mut core_config = CoreConfig::new(Arc::new(provider))
         .with_session_store(store as Arc<dyn SessionStore>)
         .with_approval_handler(bridge as Arc<dyn ApprovalHandler>)
-        .with_job_manager(jobs);
+        .with_job_manager(jobs)
+        .with_tool_groups(effective_groups.clone());
     if let Some(root) = &skills_root {
         core_config = core_config.with_skill_root(root.clone());
     }
@@ -1585,9 +1634,59 @@ fn build_core(
         Arc::clone(&host_client),
     );
     let host_tools_available = host_catalog.is_some();
+    let mut host_tool_note = None;
+    let mut host_tool_groups = effective_groups;
     if let Some(catalog) = host_catalog {
-        for tool in Arc::new(catalog).meta_tools(Arc::clone(&host_client)) {
+        let catalog = Arc::new(configured_host_catalog(
+            catalog,
+            config,
+            preset,
+            host_tool_groups.clone(),
+        ));
+        host_tool_note = host_resident_note(config);
+        let resident_names: Vec<String> = config
+            .resident_host_tools
+            .iter()
+            .take(HOST_RESIDENT_TOOL_LIMIT)
+            .cloned()
+            .collect();
+        for tool in catalog
+            .clone()
+            .resident_tools(Arc::clone(&host_client), &resident_names)
+        {
             core_config = core_config.with_tool(tool);
+        }
+        for tool in catalog.meta_tools(Arc::clone(&host_client)) {
+            core_config = core_config.with_tool(tool);
+        }
+    }
+    let mut system_prompt = build_system_prompt(config, preset, &skills_root, host_tools_available);
+    let mut runtime_context = build_runtime_context(config, preset, host_tools_available);
+    if host_tools_available {
+        host_tool_groups.sort();
+        host_tool_groups.dedup();
+        runtime_context.push_str(&format!(
+            "；宿主工具组：{}",
+            if host_tool_groups.is_empty() {
+                "全部".to_string()
+            } else {
+                host_tool_groups.join("、")
+            }
+        ));
+        if let Some(allowlist) = &preset.host_tools {
+            runtime_context.push_str(&format!(
+                "；宿主工具白名单：{}",
+                if allowlist.is_empty() {
+                    "（空）".to_string()
+                } else {
+                    allowlist.join("、")
+                }
+            ));
+        }
+        if let Some(note) = &host_tool_note {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(note);
+            runtime_context.push_str(&format!("；{note}"));
         }
     }
     for tool in load_mcp_tools_with_client(
@@ -1602,13 +1701,8 @@ fn build_core(
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
         .with_context_policy(ContextPolicy::new(config.context_window))
-        .with_system_prompt(build_system_prompt(
-            config,
-            preset,
-            &skills_root,
-            host_tools_available,
-        ))
-        .with_runtime_context(build_runtime_context(config, preset, host_tools_available))
+        .with_system_prompt(system_prompt)
+        .with_runtime_context(runtime_context)
         .with_workspace_instructions(config.workspace_instructions);
     Ok(Core::new(core_config))
 }
@@ -3255,6 +3349,8 @@ impl AgentPlugin {
             "skills_root": null,
             "auto_approve": null,
             "approval_timeout_secs": null,
+            "tool_groups": null,
+            "host_tools": null,
         })];
         for preset in &state.presets {
             presets.push(json!({
@@ -3267,6 +3363,8 @@ impl AgentPlugin {
                 "skills_root": preset.skills_root,
                 "auto_approve": preset.auto_approve,
                 "approval_timeout_secs": preset.approval_timeout_secs,
+                "tool_groups": preset.tool_groups,
+                "host_tools": preset.host_tools,
             }));
         }
         Ok(json!({
@@ -3303,6 +3401,8 @@ impl AgentPlugin {
                     | "skills_root"
                     | "auto_approve"
                     | "approval_timeout_secs"
+                    | "tool_groups"
+                    | "host_tools"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -3368,6 +3468,30 @@ impl AgentPlugin {
                 Some(seconds)
             }
         };
+        let optional_string_list = |key: &str| -> Result<Option<Vec<String>>, String> {
+            match object.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(value) => {
+                    let items = value
+                        .as_array()
+                        .ok_or_else(|| format!("{key} must be an array of strings or null"))?;
+                    let mut list = Vec::new();
+                    for item in items {
+                        let text = item
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty())
+                            .ok_or_else(|| format!("{key} must contain non-empty strings"))?;
+                        if !list.iter().any(|existing| existing == text) {
+                            list.push(text.to_string());
+                        }
+                    }
+                    Ok(Some(list))
+                }
+            }
+        };
+        let tool_groups = optional_string_list("tool_groups")?;
+        let host_tools = optional_string_list("host_tools")?;
         let requested_id = object
             .get("id")
             .and_then(Value::as_str)
@@ -3401,6 +3525,8 @@ impl AgentPlugin {
             skills_root,
             auto_approve,
             approval_timeout_secs,
+            tool_groups,
+            host_tools,
         };
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();
         if let Some(existing) = state.presets.iter_mut().find(|item| item.id == id) {
@@ -7929,7 +8055,9 @@ mod tests {
                 "description": "快速预设",
                 "system_prompt": "Fast preset rules",
                 "auto_approve": true,
-                "approval_timeout_secs": 30
+                "approval_timeout_secs": 30,
+                "tool_groups": ["host_read", "svcd"],
+                "host_tools": ["svcd.services"]
             }),
         );
         let preset_id = saved["preset"]["id"]
@@ -7959,6 +8087,21 @@ mod tests {
         assert_eq!(listed["active"], preset_id);
         assert_eq!(listed["model"], "mock-fast");
         assert_eq!(listed["base_url"], "http://127.0.0.1:1/v2");
+        let saved_preset = listed["presets"]
+            .as_array()
+            .expect("presets")
+            .iter()
+            .find(|preset| preset["id"] == preset_id)
+            .expect("saved preset");
+        assert_eq!(saved_preset["tool_groups"], json!(["host_read", "svcd"]));
+        assert_eq!(saved_preset["host_tools"], json!(["svcd.services"]));
+        let ToolOutcome::Error(message) = plugin.call(
+            "preset_save",
+            &json!({"name": "Bad", "host_tools": "svcd.services"}),
+        ) else {
+            panic!("non-array host_tools must fail");
+        };
+        assert!(message.contains("host_tools"), "{message}");
         assert_eq!(
             listed["presets"]
                 .as_array()
@@ -9318,6 +9461,160 @@ mod tests {
         );
         let outside = tempfile::tempdir().expect("outside dir");
         assert!(!catalog.applies_to(outside.path()));
+    }
+
+    #[test]
+    fn configured_host_catalog_applies_preset_and_project_filters() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project_a = temp.path().join("proj-a");
+        let project_b = temp.path().join("proj-b");
+        std::fs::create_dir_all(&project_a).expect("proj a");
+        std::fs::create_dir_all(&project_b).expect("proj b");
+        let catalog = HostToolCatalog::new(
+            vec![
+                HostToolEntry::new(
+                    "webxui.list_pages",
+                    "webxui",
+                    "列出页面",
+                    json!({"type": "object", "properties": {}}),
+                    ToolPermission::ReadOnly,
+                    vec![],
+                ),
+                HostToolEntry::new(
+                    "svcd.config_write",
+                    "svcd",
+                    "写配置",
+                    json!({"type": "object", "properties": {}}),
+                    ToolPermission::Write,
+                    vec![],
+                ),
+            ],
+            temp.path(),
+        );
+        let config = Config {
+            host_tool_projects: vec![crate::config::HostToolProjectAssignment {
+                projects: vec!["PROJ-A".to_string()],
+                all_projects: false,
+                groups: vec!["webxui".to_string()],
+                plugins: Vec::new(),
+            }],
+            ..Config::default()
+        };
+        let preset = Preset {
+            tool_groups: Some(vec!["webxui".to_string()]),
+            host_tools: Some(vec!["webxui.list_pages".to_string()]),
+            ..standard_preset()
+        };
+        let catalog =
+            configured_host_catalog(catalog, &config, &preset, vec!["webxui".to_string()]);
+        let read = catalog.find("webxui.list_pages").expect("read tool");
+        let write = catalog.find("svcd.config_write").expect("write tool");
+        assert!(catalog.entry_allowed(read, &project_a, false));
+        assert!(!catalog.entry_allowed(write, &project_a, false));
+        assert!(!catalog.entry_allowed(read, &project_b, false));
+        assert!(!catalog.entry_allowed(read, temp.path(), false));
+        assert!(catalog.entry_allowed(read, &project_a, true));
+        let write_preset = Preset {
+            tool_groups: None,
+            host_tools: Some(Vec::new()),
+            ..standard_preset()
+        };
+        let empty = configured_host_catalog(
+            HostToolCatalog::new(
+                vec![read.clone()],
+                temp.path(),
+            ),
+            &Config::default(),
+            &write_preset,
+            Vec::new(),
+        );
+        assert!(!empty.entry_allowed(read, &project_a, false));
+    }
+
+    #[test]
+    fn preset_activate_rebuilds_core_with_tool_filters() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+            move |service, capability, _arguments| {
+                assert_eq!(service, "mcp");
+                counter.fetch_add(1, AtomicOrdering::SeqCst);
+                match capability {
+                    "tools" => Ok(json!({
+                        "content": [{
+                            "type": "text",
+                            "text": "{\"tools\":[{\"name\":\"svcd.services\",\"description\":\"List services\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}]}"
+                        }],
+                        "isError": false
+                    })),
+                    "call" => Ok(json!({
+                        "content": [{
+                            "type": "text",
+                            "text": "{\"services\":[{\"summary\":{\"id\":\"svcd\",\"displayName\":\"宿主管理\"}}]}"
+                        }],
+                        "isError": false
+                    })),
+                    other => panic!("unexpected capability: {other}"),
+                }
+            },
+        ));
+        let config = Config {
+            web_tools: false,
+            host_tools: true,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new_with_host_client(
+            config,
+            temp.path(),
+            None,
+            client,
+            false,
+        )
+        .expect("plugin");
+        let initial_calls = calls.load(AtomicOrdering::SeqCst);
+        assert!(initial_calls >= 2);
+        let saved = call_json(
+            &mut plugin,
+            "preset_save",
+            &json!({
+                "name": "Filtered",
+                "description": "仅只读宿主工具",
+                "tool_groups": ["host_read"],
+                "host_tools": ["svcd.services"]
+            }),
+        );
+        let preset_id = saved["preset"]["id"]
+            .as_str()
+            .expect("preset id")
+            .to_string();
+        call_json(&mut plugin, "preset_activate", &json!({"id": preset_id}));
+        let after = calls.load(AtomicOrdering::SeqCst);
+        assert!(
+            after >= initial_calls + 2,
+            "activating the preset must rebuild core and reload the host catalog"
+        );
+        let listed = call_json(&mut plugin, "presets_list", &json!({}));
+        assert_eq!(listed["active"], preset_id);
+    }
+
+    #[test]
+    fn host_resident_tool_limit_adds_actionable_note() {
+        let config = Config::default();
+        assert_eq!(config.resident_host_tools, vec!["svcd.services".to_string()]);
+        assert!(host_resident_note(&config).is_none());
+        let many = Config {
+            resident_host_tools: (0..=HOST_RESIDENT_TOOL_LIMIT)
+                .map(|index| format!("tool_{index}"))
+                .collect(),
+            ..Config::default()
+        };
+        let note = host_resident_note(&many).expect("over-limit note");
+        assert!(note.contains(&HOST_RESIDENT_TOOL_LIMIT.to_string()));
+        assert!(note.contains("host_tools_search"));
+        assert!(note.contains("工具组"));
     }
 
     #[test]

@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    FinishReason, HostToolAlternative, HostToolCatalog, HostToolEntry, Message, ModelError,
-    ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions,
-    SvcdPluginClient, Tool, ToolCall, ToolContext, ToolError, ToolPermission, Usage,
-    readable_host_tool_name,
+    FinishReason, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule,
+    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, PluginTool,
+    SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall, ToolContext, ToolError,
+    ToolPermission, ToolRegistry, Usage, readable_host_tool_name,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -43,6 +43,7 @@ fn tool_context(workspace: &std::path::Path) -> ToolContext {
         read_roots: Vec::new(),
         session_id: None,
         full_access: false,
+        read_only: false,
     }
 }
 
@@ -634,6 +635,294 @@ async fn catalog_supports_readable_names_alternatives_and_degraded_schema() {
         .await
         .expect_err("superseded call");
     assert!(error.to_string().contains("web_search"), "{error}");
+}
+
+#[tokio::test]
+async fn catalog_filters_by_groups_projects_allowlist_and_read_only() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project_a = temp.path().join("proj-a");
+    let project_b = temp.path().join("proj-b");
+    std::fs::create_dir_all(&project_a).expect("proj a");
+    std::fs::create_dir_all(&project_b).expect("proj b");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |_, _, _| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({
+                "content": [{"type": "text", "text": "ok"}],
+                "isError": false
+            }))
+        },
+    ));
+    let mut entries = test_entries();
+    entries.push(entry(
+        "svcd.flow_runs_list",
+        "svcd",
+        "列出 flow 运行",
+        json!({"type": "object", "properties": {}}),
+        ToolPermission::ReadOnly,
+        &[],
+    ));
+    let base = Arc::new(HostToolCatalog::new(entries, temp.path()));
+    let list_pages = base.find("webxui.list_pages").expect("read entry");
+    let publish = base.find("webxui.publish_page").expect("write entry");
+    let flow_list = base.find("svcd.flow_runs_list").expect("flow entry");
+    assert_eq!(list_pages.group_names(), vec!["webxui", "host_read"]);
+    assert_eq!(publish.group_names(), vec!["webxui"]);
+    assert_eq!(
+        flow_list.group_names(),
+        vec!["svcd", "flow", "host_read"]
+    );
+
+    let read_only_groups = Arc::new(
+        HostToolCatalog::new(test_entries(), temp.path()).with_filter(vec!["host_read".into()], None),
+    );
+    assert!(read_only_groups.entry_allowed(
+        read_only_groups.find("webxui.list_pages").unwrap(),
+        temp.path(),
+        false
+    ));
+    assert!(!read_only_groups.entry_allowed(
+        read_only_groups.find("webxui.publish_page").unwrap(),
+        temp.path(),
+        false
+    ));
+    assert!(read_only_groups.entry_allowed(
+        read_only_groups.find("svcd.services").unwrap(),
+        temp.path(),
+        false
+    ));
+
+    let flow_groups = Arc::new(base.as_ref().clone().with_filter(vec!["flow".into()], None));
+    assert!(flow_groups.entry_allowed(flow_list, temp.path(), false));
+    assert!(!flow_groups.entry_allowed(list_pages, temp.path(), false));
+
+    let allowlisted = Arc::new(base.as_ref().clone().with_filter(
+        Vec::new(),
+        Some(vec!["webxui_list_pages".into()]),
+    ));
+    assert!(allowlisted.entry_allowed(list_pages, temp.path(), false));
+    assert!(!allowlisted.entry_allowed(publish, temp.path(), false));
+    let empty_allowlist = Arc::new(
+        base.as_ref()
+            .clone()
+            .with_filter(Vec::new(), Some(Vec::new())),
+    );
+    assert!(!empty_allowlist.entry_allowed(list_pages, temp.path(), false));
+
+    let project_catalog = Arc::new(base.as_ref().clone().with_project_rules(vec![
+        HostToolProjectRule::new(
+            vec!["PROJ-A".into()],
+            false,
+            vec!["webxui".into()],
+            Vec::new(),
+        ),
+    ]));
+    assert!(project_catalog.entry_allowed(list_pages, &project_a, false));
+    assert!(project_catalog.entry_allowed(publish, &project_a, false));
+    assert!(!project_catalog.entry_allowed(
+        project_catalog.find("svcd.services").unwrap(),
+        &project_a,
+        false
+    ));
+    assert!(!project_catalog.entry_allowed(list_pages, &project_b, false));
+    assert!(!project_catalog.entry_allowed(list_pages, temp.path(), false));
+    let all_projects_catalog = Arc::new(
+        base.as_ref()
+            .clone()
+            .with_project_rules(vec![HostToolProjectRule::new(
+                Vec::new(),
+                true,
+                Vec::new(),
+                vec!["svcd".into()],
+            )]),
+    );
+    assert!(all_projects_catalog.entry_allowed(
+        all_projects_catalog.find("svcd.services").unwrap(),
+        &project_b,
+        false
+    ));
+    assert!(!all_projects_catalog.entry_allowed(list_pages, &project_b, false));
+
+    let project_tools = meta_tools(project_catalog, Arc::clone(&client));
+    let context_a = tool_context(&project_a);
+    let result = search(&project_tools, &context_a, json!({"query": "pages"})).await;
+    assert_eq!(result["total_matched"], 2);
+    let context_b = tool_context(&project_b);
+    let result = search(&project_tools, &context_b, json!({"query": "pages"})).await;
+    assert_eq!(result["total_matched"], 0);
+
+    let context_read_only = ToolContext {
+        read_only: true,
+        ..context_a.clone()
+    };
+    let result = search(&project_tools, &context_read_only, json!({"query": "pages"})).await;
+    assert_eq!(result["total_matched"], 1);
+    assert_eq!(result["tools"][0]["name"], "webxui.list_pages");
+    let describe = find_tool(&project_tools, "host_tools_describe");
+    let error = describe
+        .execute(&context_read_only, json!({"name": "webxui.publish_page"}))
+        .await
+        .expect_err("read-only session cannot describe write tool");
+    assert!(error.to_string().contains("只读会话"), "{error}");
+    let call = find_tool(&project_tools, "host_tools_call");
+    let error = call
+        .execute(
+            &context_read_only,
+            json!({"name": "webxui.publish_page", "arguments": {"project": "p"}}),
+        )
+        .await
+        .expect_err("read-only session cannot call write tool");
+    assert!(error.to_string().contains("只读会话"), "{error}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let output = call
+        .execute(
+            &context_a,
+            json!({"name": "webxui.publish_page", "arguments": {"project": "p"}}),
+        )
+        .await
+        .expect("write call in assigned project");
+    assert_eq!(output.content, "ok");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let resident = base
+        .resident_tools(
+            Arc::clone(&client),
+            &[
+                "webxui_list_pages".to_string(),
+                "webxui.publish_page".to_string(),
+                "webxui_list_pages".to_string(),
+            ],
+        );
+    assert_eq!(resident.len(), 2, "resident names are deduplicated");
+    let resident_read = resident
+        .iter()
+        .find(|tool| tool.spec().name == "webxui_list_pages")
+        .expect("resident read tool");
+    let resident_write = resident
+        .iter()
+        .find(|tool| tool.spec().name == "webxui_publish_page")
+        .expect("resident write tool");
+    assert_eq!(resident_read.permission(), ToolPermission::ReadOnly);
+    assert_eq!(resident_write.permission(), ToolPermission::Write);
+    assert!(resident_read.applies_to(&project_a));
+    let error = resident_write
+        .execute(&context_read_only, json!({"project": "p"}))
+        .await
+        .expect_err("read-only resident write tool denied");
+    assert!(error.to_string().contains("只读会话"), "{error}");
+    let output = resident_read
+        .execute(&context_a, json!({"project": "p"}))
+        .await
+        .expect("resident read call");
+    assert_eq!(output.content, "ok");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+struct CaptureProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+}
+
+#[async_trait]
+impl ModelProvider for CaptureProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().unwrap().push(request);
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta("done".to_string()),
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("done"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn read_only_session_hides_write_tools_from_model_request() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(CaptureProvider {
+        requests: Arc::clone(&requests),
+    });
+    let core = Core::new(CoreConfig::new(provider).with_data_dir(temp.path().join("data")));
+    let read_only = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("read-only session");
+    let _events: Vec<AgentEvent> = read_only
+        .run("list tools")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let read_write = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
+        .expect("read-write session");
+    let _events: Vec<AgentEvent> = read_write
+        .run("list tools")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let read_only_tools: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(read_only_tools.contains(&"read_file"));
+    assert!(read_only_tools.contains(&"grep"));
+    assert!(!read_only_tools.contains(&"write_file"));
+    assert!(!read_only_tools.contains(&"edit_file"));
+    assert!(!read_only_tools.contains(&"exec"));
+    let read_write_tools: Vec<&str> = requests[1]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(read_write_tools.contains(&"write_file"));
+    assert!(read_write_tools.contains(&"edit_file"));
+    assert!(read_write_tools.contains(&"exec"));
+}
+
+#[test]
+fn core_and_web_tool_groups_filter_registered_tools() {
+    let mut registry = ToolRegistry::builtin();
+    let client = Arc::new(SvcdPluginClient::new());
+    registry.register(Arc::new(PluginTool::web_search(Arc::clone(&client))));
+    registry.register(Arc::new(PluginTool::web_fetch(Arc::clone(&client))));
+    let names = |groups: &[&str]| -> Vec<String> {
+        registry
+            .specs_for_access(
+                std::path::Path::new("."),
+                false,
+                &groups.iter().map(|group| group.to_string()).collect::<Vec<_>>(),
+            )
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect()
+    };
+    let core_names = names(&["core"]);
+    assert!(core_names.contains(&"read_file".to_string()));
+    assert!(core_names.contains(&"write_file".to_string()));
+    assert!(core_names.contains(&"exec".to_string()));
+    assert!(!core_names.contains(&"web_search".to_string()));
+    let web_names = names(&["web"]);
+    assert!(web_names.contains(&"web_search".to_string()));
+    assert!(web_names.contains(&"web_fetch".to_string()));
+    assert!(!web_names.contains(&"read_file".to_string()));
+    let all_core_web = names(&["core", "web"]);
+    assert!(all_core_web.contains(&"read_file".to_string()));
+    assert!(all_core_web.contains(&"web_search".to_string()));
+    let none = names(&["host_read"]);
+    assert!(!none.contains(&"read_file".to_string()));
+    assert!(!none.contains(&"web_search".to_string()));
+    assert!(!names(&[]).is_empty());
 }
 
 #[tokio::test]

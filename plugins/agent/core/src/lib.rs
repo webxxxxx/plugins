@@ -56,6 +56,7 @@ pub use tools::exec::ExecTool;
 pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
 pub use tools::host::{
     readable_host_tool_name, HostToolAlternative, HostToolCatalog, HostToolEntry,
+    HostToolProjectRule,
 };
 pub use tools::mcp::HostMcpTool;
 pub use tools::plugin::{HostCaller, PluginError, PluginTool, SvcdPluginClient};

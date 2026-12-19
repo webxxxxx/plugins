@@ -31,12 +31,14 @@ async fn host_mcp_tool_is_only_visible_and_callable_in_allowed_workspaces() {
     let mut registry = ToolRegistry::new();
     registry.register(Arc::new(tool));
     let names_a: Vec<String> = registry
-        .specs_for(&workspace_a)
+        .specs_for_access(&workspace_a, false, &[])
         .into_iter()
         .map(|spec| spec.name)
         .collect();
     assert_eq!(names_a, vec!["mcp__local__echo".to_string()]);
-    assert!(registry.specs_for(&workspace_b).is_empty());
+    assert!(registry
+        .specs_for_access(&workspace_b, false, &[])
+        .is_empty());
     let context = ToolContext {
         workspace: workspace_b.clone(),
         cancel: CancelToken::new(),
@@ -45,6 +47,7 @@ async fn host_mcp_tool_is_only_visible_and_callable_in_allowed_workspaces() {
         read_roots: Vec::new(),
         session_id: None,
         full_access: false,
+        read_only: false,
     };
     let error = registry
         .get("mcp__local__echo")
@@ -118,6 +121,7 @@ async fn host_mcp_tool_calls_mcp_call_over_http() {
         read_roots: Vec::new(),
         session_id: None,
         full_access: false,
+        read_only: false,
     };
     let output = tool
         .execute(&context, json!({"text": "hi"}))

@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.19",
+      "date": "2026-12-20",
+      "changes": [
+        "工具分组与按项目/预设/模式过滤：新增 tool_groups、host_tool_projects、resident_host_tools 配置与预设 tool_groups/host_tools 字段（旧预设兼容继承）；宿主工具按 host_read/svcd/flow/插件分组，项目分配与预设白名单在目录搜索/描述/调用与常驻工具中生效；只读会话的模型工具列表及宿主目录只暴露只读工具；常驻宿主工具上限 8 个（默认 svcd.services），超限提示启用工具组或 host_tools_search；设置页预设编辑与 schema 同步更新。"
+      ]
+    },
+    {
       "version": "0.41.18",
       "date": "2026-12-20",
       "changes": [

@@ -95,6 +95,8 @@ pub struct ToolContext {
     pub session_id: Option<crate::ids::SessionId>,
     /// 完全权限模式：允许文件与命令工具访问工作区之外的路径。
     pub full_access: bool,
+    /// 当前会话是否只读：模型工具列表与宿主工具目录据此过滤写能力。
+    pub read_only: bool,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -111,6 +113,7 @@ impl std::fmt::Debug for ToolContext {
             .field("read_roots", &self.read_roots.len())
             .field("session_id", &self.session_id)
             .field("full_access", &self.full_access)
+            .field("read_only", &self.read_only)
             .finish()
     }
 }
@@ -186,6 +189,16 @@ pub trait Tool: Send + Sync {
     ) -> Result<ToolOutput, ToolError>;
 }
 
+/// 核心编码与 Web 工具的工具组分类；宿主/外部工具按自身规则过滤。
+fn core_tool_group(name: &str) -> Option<&'static str> {
+    match name {
+        "read_file" | "write_file" | "edit_file" | "grep" | "glob" | "exec" | "subagent"
+        | "Skill" | "jobs" => Some("core"),
+        "web_search" | "web_fetch" => Some("web"),
+        _ => None,
+    }
+}
+
 /// 工具注册表。
 #[derive(Clone, Default)]
 pub struct ToolRegistry {
@@ -224,11 +237,28 @@ impl ToolRegistry {
         self.tools.values().map(|tool| tool.spec()).collect()
     }
 
-    /// 返回对指定工作区可用的工具定义，按名称排序。
-    pub fn specs_for(&self, workspace: &std::path::Path) -> Vec<ToolSpec> {
+    /// 返回对指定工作区、访问模式与启用工具组可用的工具定义；只读会话仅暴露只读工具。
+    pub fn specs_for_access(
+        &self,
+        workspace: &std::path::Path,
+        read_only: bool,
+        tool_groups: &[String],
+    ) -> Vec<ToolSpec> {
         self.tools
             .values()
             .filter(|tool| tool.applies_to(workspace))
+            .filter(|tool| !read_only || !tool.permission().requires_write())
+            .filter(|tool| {
+                if tool_groups.is_empty() {
+                    return true;
+                }
+                match core_tool_group(&tool.spec().name) {
+                    Some(group) => tool_groups
+                        .iter()
+                        .any(|wanted| wanted.eq_ignore_ascii_case(group)),
+                    None => true,
+                }
+            })
             .map(|tool| tool.spec())
             .collect()
     }
