@@ -608,3 +608,9 @@ body {
 .agent-session-waiting svg { animation: agent-spin 0.9s linear infinite; }
 @keyframes agent-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .agent-session-waiting svg { animation: none; } }
+
+
+/* Markdown 文件预览 */
+.agent-file-page-body.agent-file-markdown { background: #ffffff; color: #1f2937; }
+.agent-file-markdown.agent-content { width: 100%; max-width: none; }
+.agent-file-markdown.agent-content > :first-child { margin-top: 0; }
