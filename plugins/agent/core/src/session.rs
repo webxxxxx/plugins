@@ -54,6 +54,7 @@ pub(crate) struct SessionDeps {
     pub(crate) system_prompt: Option<String>,
     pub(crate) runtime_context: Option<String>,
     pub(crate) workspace_instructions: bool,
+    pub(crate) shared_workspace: bool,
 }
 
 struct SessionRunState {

@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.35.4",
+      "date": "2026-12-19",
+      "changes": [
+        "CoreConfig 新增 shared_workspace（默认 false），open_session/resume_session 在共享模式下跳过 workspace writer lease；插件启用后同一项目多会话可并发运行，修复运行中切换会话报“workspace 正被写会话占用”。"
+      ]
+    },
+    {
       "version": "0.35.3",
       "date": "2026-12-19",
       "changes": [
