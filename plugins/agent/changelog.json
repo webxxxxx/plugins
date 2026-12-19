@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.28.2",
+      "date": "2026-12-19",
+      "changes": [
+        "Session 0 打开文件夹：CreateProcessAsUserW / CreateProcessWithTokenW 均不可用后，使用 Task Scheduler InteractiveToken 任务（用户 SID）运行 explorer /separate 打开目录。"
+      ]
+    },
+    {
       "version": "0.28.1",
       "date": "2026-12-19",
       "changes": [
