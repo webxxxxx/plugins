@@ -4122,7 +4122,7 @@ fn current_windows_session() -> Option<u32> {
 /// 直接在 Session 0 启动 explorer.exe 不会出现在用户桌面。这里通过活动
 /// 控制台会话的用户令牌 CreateProcessAsUserW，在 `winsta0\default` 启动。
 #[cfg(target_os = "windows")]
-fn enable_windows_privilege(name: &str) {
+fn enable_windows_privilege(name: &str) -> String {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Security::{
@@ -4142,27 +4142,41 @@ fn enable_windows_privilege(name: &str) {
             &mut token,
         ) == 0
         {
-            return;
-        }
-        let mut luid = std::mem::zeroed();
-        if LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) != 0 {
-            let privileges = TOKEN_PRIVILEGES {
-                PrivilegeCount: 1,
-                Privileges: [LUID_AND_ATTRIBUTES {
-                    Luid: luid,
-                    Attributes: SE_PRIVILEGE_ENABLED,
-                }],
-            };
-            AdjustTokenPrivileges(
-                token,
-                0,
-                &privileges,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
+            return format!(
+                "{name}: OpenProcessToken error {}",
+                std::io::Error::last_os_error()
             );
         }
+        let mut luid = std::mem::zeroed();
+        if LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) == 0 {
+            let error = std::io::Error::last_os_error();
+            CloseHandle(token);
+            return format!("{name}: LookupPrivilegeValueW error {error}");
+        }
+        let privileges = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_ENABLED,
+            }],
+        };
+        let ok = AdjustTokenPrivileges(
+            token,
+            0,
+            &privileges,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        let error = std::io::Error::last_os_error();
         CloseHandle(token);
+        if ok == 0 {
+            format!("{name}: AdjustTokenPrivileges error {error}")
+        } else if error.raw_os_error() == Some(1300) {
+            format!("{name}: not held")
+        } else {
+            format!("{name}: enabled")
+        }
     }
 }
 
@@ -4180,7 +4194,8 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
         WTSGetActiveConsoleSessionId, WTSQueryUserToken,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateProcessAsUserW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTUPINFOW,
+        CreateProcessAsUserW, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
+        STARTUPINFOW,
     };
 
     struct Handle(HANDLE);
@@ -4216,28 +4231,15 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
         ));
     }
     let raw_token = Handle(raw_token);
-    let mut primary_token: HANDLE = std::ptr::null_mut();
-    if unsafe {
-        DuplicateTokenEx(
-            raw_token.0,
-            TOKEN_ALL_ACCESS,
-            std::ptr::null(),
-            SecurityImpersonation,
-            TokenPrimary,
-            &mut primary_token,
-        )
-    } == 0
-    {
-        return Err(format!(
-            "DuplicateTokenEx 失败：{}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let primary_token = Handle(primary_token);
+    let privilege_diag = format!(
+        "{}; {}",
+        enable_windows_privilege("SeAssignPrimaryTokenPrivilege"),
+        enable_windows_privilege("SeIncreaseQuotaPrivilege")
+    );
     let mut env: *mut std::ffi::c_void = std::ptr::null_mut();
-    if unsafe { CreateEnvironmentBlock(&mut env, primary_token.0, 0) } == 0 {
+    if unsafe { CreateEnvironmentBlock(&mut env, raw_token.0, 0) } == 0 {
         return Err(format!(
-            "CreateEnvironmentBlock 失败：{}",
+            "CreateEnvironmentBlock 失败：{}；{privilege_diag}",
             std::io::Error::last_os_error()
         ));
     }
@@ -4246,18 +4248,23 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
     let root = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let explorer = root.join("explorer.exe");
-    let arguments = if path.is_dir() {
+    let cmd = root.join("System32").join("cmd.exe");
+    let explorer_args = if path.is_dir() {
         format!("\"{}\"", path.display())
     } else {
         format!("/select,\"{}\"", path.display())
     };
-    let command_line = format!("\"{}\" {}", explorer.display(), arguments);
-    let mut command_line: Vec<u16> = std::ffi::OsStr::new(&command_line)
+    let command_line = format!(
+        "\"{}\" /c start \"\" \"{}\" {}",
+        cmd.display(),
+        root.join("explorer.exe").display(),
+        explorer_args
+    );
+    let command_line: Vec<u16> = std::ffi::OsStr::new(&command_line)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let application: Vec<u16> = explorer
+    let application: Vec<u16> = cmd
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
@@ -4271,33 +4278,61 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
         lpDesktop: desktop.as_mut_ptr(),
         ..Default::default()
     };
-    enable_windows_privilege("SeAssignPrimaryTokenPrivilege");
-    enable_windows_privilege("SeIncreaseQuotaPrivilege");
-    let mut process = PROCESS_INFORMATION::default();
-    let ok = unsafe {
-        CreateProcessAsUserW(
-            primary_token.0,
-            application.as_ptr(),
-            command_line.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            CREATE_UNICODE_ENVIRONMENT,
-            env.0,
-            std::ptr::null(),
-            &startup,
-            &mut process,
-        )
+
+    let try_spawn = |token: HANDLE| -> Result<(), String> {
+        let mut process = PROCESS_INFORMATION::default();
+        let mut command_line = command_line.clone();
+        let ok = unsafe {
+            CreateProcessAsUserW(
+                token,
+                application.as_ptr(),
+                command_line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                env.0,
+                std::ptr::null(),
+                &startup,
+                &mut process,
+            )
+        };
+        if ok == 0 {
+            return Err(format!(
+                "CreateProcessAsUserW 失败：{}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let _process = Handle(process.hProcess);
+        let _thread = Handle(process.hThread);
+        Ok(())
     };
-    if ok == 0 {
+
+    let raw_error = match try_spawn(raw_token.0) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    let mut primary_token: HANDLE = std::ptr::null_mut();
+    if unsafe {
+        DuplicateTokenEx(
+            raw_token.0,
+            TOKEN_ALL_ACCESS,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut primary_token,
+        )
+    } == 0
+    {
         return Err(format!(
-            "CreateProcessAsUserW 失败：{}",
+            "{raw_error}；DuplicateTokenEx 失败：{}；{privilege_diag}",
             std::io::Error::last_os_error()
         ));
     }
-    let _process = Handle(process.hProcess);
-    let _thread = Handle(process.hThread);
-    Ok(())
+    let primary_token = Handle(primary_token);
+    try_spawn(primary_token.0).map_err(|duplicated_error| {
+        format!("{raw_error}；{duplicated_error}；{privilege_diag}；session={session}")
+    })
 }
 
 fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
