@@ -649,6 +649,13 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     const idleSend = document.querySelector('[data-a2ui-id="send_button"]');
+    const userMeta = document.querySelector('.agent-user-meta');
+    const userMetaButtons = [...(userMeta?.querySelectorAll('button') ?? [])];
+    body.dataset.useractions = String(
+      Boolean(userMeta) &&
+        userMetaButtons.length === 1 &&
+        userMetaButtons[0]?.title === '复制用户输入',
+    );
     body.dataset.sendidle = String(idleSend?.disabled === true && idleSend?.dataset.agentAction === 'send');
     body.dataset.sendgray = String(getComputedStyle(idleSend).backgroundColor === 'rgb(229, 231, 235)');
     body.dataset.norole = String(!document.querySelector('.agent-role'));
@@ -659,7 +666,7 @@ await runCheck(
     body.dataset.md = String(Boolean(document.querySelector('.agent-file-markdown h1')));
     body.dataset.raw = String(Boolean(document.querySelector('.agent-file-preview-text')));
   }, 1200);`,
-  { sendidle: 'true', sendgray: 'true', norole: 'true', chip: 'true', md: 'true', raw: 'false' },
+  { useractions: 'true', sendidle: 'true', sendgray: 'true', norole: 'true', chip: 'true', md: 'true', raw: 'false' },
 );
 console.log('ui-dom markdown preview test passed');
 
