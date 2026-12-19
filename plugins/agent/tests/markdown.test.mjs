@@ -34,7 +34,7 @@ assert.match(html, /<ol class="md-list"><li>第一<\/li><li>第二<\/li><\/ol>/)
 assert.match(html, /<blockquote><p>引用内容<\/p><\/blockquote>/);
 assert.match(html, /<table><thead><tr><th>名称<\/th><th style="text-align:right">值<\/th><\/tr><\/thead>/);
 assert.match(html, /<div class="md-code-block">.*<span class="md-code-lang">rust<\/span>.*<button type="button" class="md-copy"/);
-assert.match(html, /<code>fn main\(\) \{ println!\(&quot;hi&quot;\); \}<\/code>/);
+assert.match(html, /<code><span class="md-tok-keyword">fn<\/span> main\(\) \{ println!\(<span class="md-tok-string">&quot;hi&quot;<\/span>\); \}<\/code>/);
 
 const xss = renderMarkdown('<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [ok](https://example.com)\n\n![img](javascript:alert(1))');
 assert.ok(!xss.includes('<script>'));
@@ -44,5 +44,5 @@ assert.ok(!xss.includes('src="javascript:'));
 assert.match(xss, /<a href="https:\/\/example\.com"/);
 
 const unfinished = renderMarkdown('```python\nprint(1)\n');
-assert.match(unfinished, /<pre><code>print\(1\)\n<\/code><\/pre>/);
+assert.match(unfinished, /<pre><code>print\(<span class="md-tok-number">1<\/span>\)\n<\/code><\/pre>/);
 console.log('markdown tests passed');

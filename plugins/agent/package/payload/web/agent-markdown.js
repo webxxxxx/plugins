@@ -185,6 +185,36 @@ function isBlockStart(lines, index) {
   return false;
 }
 
+const CODE_KEYWORDS = new Set([
+  'fn', 'let', 'mut', 'pub', 'struct', 'enum', 'impl', 'trait', 'use', 'mod', 'match',
+  'if', 'else', 'for', 'while', 'loop', 'return', 'async', 'await', 'const', 'function',
+  'class', 'import', 'from', 'export', 'def', 'lambda', 'None', 'True', 'False', 'true',
+  'false', 'null', 'var', 'type', 'interface', 'package', 'func', 'go', 'defer', 'select',
+  'case', 'switch', 'break', 'continue', 'in', 'not', 'and', 'or', 'new', 'this', 'self',
+]);
+
+function highlightCode(source, language) {
+  const lang = String(language ?? '').toLowerCase();
+  if (!lang || ['text', 'plain', 'plaintext', 'txt'].includes(lang)) return escapeHtml(source);
+  const pattern = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|[A-Za-z_$][\w$]*)/g;
+  let html = '';
+  let last = 0;
+  for (const match of source.matchAll(pattern)) {
+    const token = match[0];
+    const index = match.index ?? 0;
+    html += escapeHtml(source.slice(last, index));
+    let kind = '';
+    if (token.startsWith('//') || token.startsWith('/*') || token.startsWith('#')) kind = 'comment';
+    else if (/^["'`]/.test(token)) kind = 'string';
+    else if (/^\d/.test(token)) kind = 'number';
+    else if (CODE_KEYWORDS.has(token)) kind = 'keyword';
+    html += kind ? `<span class="md-tok-${kind}">${escapeHtml(token)}</span>` : escapeHtml(token);
+    last = index + token.length;
+  }
+  html += escapeHtml(source.slice(last));
+  return html;
+}
+
 function renderBlocks(lines, depth = 0) {
   let html = '';
   let index = 0;
@@ -205,7 +235,7 @@ function renderBlocks(lines, depth = 0) {
         index += 1;
       }
       if (index < lines.length) index += 1;
-      html += `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(language || 'text')}</span><button type="button" class="md-copy" title="复制代码" aria-label="复制代码">${COPY_ICON}</button></div><pre><code>${escapeHtml(code.join('\n'))}</code></pre></div>`;
+      html += `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(language || 'text')}</span><button type="button" class="md-copy" title="复制代码" aria-label="复制代码">${COPY_ICON}</button></div><pre><code>${highlightCode(code.join('\n'), language)}</code></pre></div>`;
       continue;
     }
     const heading = line.match(/^\s*(#{1,6})\s+(.*?)\s*#*\s*$/);
