@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.28.4",
+      "date": "2026-12-19",
+      "changes": [
+        "修复 schtasks /XML 创建参数（去掉 /Z），运行后删除任务定义与临时 XML。"
+      ]
+    },
+    {
       "version": "0.28.3",
       "date": "2026-12-19",
       "changes": [
