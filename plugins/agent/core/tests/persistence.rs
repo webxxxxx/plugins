@@ -759,3 +759,24 @@ fn redactor_redacts_literal_and_common_key_shape() {
     assert!(!redacted.contains("sk-abcdefghijklmnop1234"));
     assert!(redacted.contains("[REDACTED]"));
 }
+
+#[tokio::test]
+async fn jsonl_store_lists_sessions_newest_first() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("sessions-root");
+    let store = JsonlSessionStore::new(&root);
+    let older = meta(SessionId::from(1), &root);
+    let newer = meta(SessionId::from(2), &root);
+    store
+        .create_session(older.clone())
+        .await
+        .expect("create older");
+    store
+        .create_session(newer.clone())
+        .await
+        .expect("create newer");
+    assert_eq!(
+        store.list_sessions().expect("list sessions"),
+        vec![newer, older]
+    );
+}

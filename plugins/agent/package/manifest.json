@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minSvcd": "0.2.6",
-  "desc": "编程 agent：整合 agent-core，提供流式对话、文件/命令工具、工具审批、本地会话日志与 Matt skills；前端工作台参考 DSH",
+  "desc": "编程 agent：整合 agent-core，提供多会话管理、流式对话、文件/命令工具、工具审批、本地会话日志与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -53,11 +53,94 @@
       }
     },
     {
+      "name": "sessions_list",
+      "desc": "列出所有会话：id、标题、是否归档、是否当前活动、是否运行中、workspace；按新到旧排序",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "session_new",
       "desc": "停止并关闭当前会话，在配置的工作区新建会话；清空待处理审批",
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_switch",
+      "desc": "切换到指定会话（恢复其 JSONL 历史并成为活动会话）；当前会话运行中时拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_rename",
+      "desc": "重命名会话并持久化覆盖标题；当前运行中允许",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "session_id",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_archive",
+      "desc": "归档会话（保留 JSONL 日志，仅从默认列表隐藏）；当前活动会话不能归档",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_unarchive",
+      "desc": "取消归档会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
         "additionalProperties": false
       }
     },
