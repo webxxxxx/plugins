@@ -18,7 +18,7 @@
 - 文件高亮与预览：`write_file`/`edit_file` 写入的文件名在工具卡片与 assistant 文本中高亮；点击文本/图片在聊天区顶部独立文件标签页中预览（多文件可切换/关闭，含下载/定位图标），其它文件直接下载；Markdown 中的相对文件链接按项目工作区解析并以同样方式打开；路径严格限制在当前项目工作区内。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
 - 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡右下角显示发送时间与复制图标；只读子会话/文件页不显示引用操作。
-- 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠并显示最新步骤的工具目标/命令摘要与步数（exec 显示 argv、文件工具显示路径、搜索显示模式与范围），点击展开查看详情；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
+- 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠；运行中显示最新步骤的工具目标/命令摘要（exec 显示 argv、文件工具显示路径、搜索显示模式与范围），已完成组显示按次数排序的前三类活动摘要（不显示步数），展开正文限高 min(400px, 50vh) 内部滚动；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
 - 审批与压缩恢复：`state` 返回 `pending_approvals` 与 `compactions`；刷新/重连后待审批卡片自动恢复并按 tool_call_id 去重，审批超时/处理后清理；JSONL 中的压缩摘要恢复为可折叠“上下文已压缩”卡片。
 - 审批中断恢复：会话恢复时若发现 assistant tool_calls 缺少对应 tool 结果，agent-core 会为缺失调用补齐中断说明的合成 tool 结果（不修改 JSONL、多次恢复幂等），避免后续模型请求因消息序列非法而报错；模型/回合错误在重渲染后保持可见，直到发送下一条任务或切换/新建会话。
 - 输入框斜杠自动补全：输入 `/` 或前缀时在输入框上方显示系统命令（`/clear`、`/compact`）与技能候选，显示图标/类型/描述/参数提示；ArrowUp/ArrowDown 选择、Enter/Tab 接受、Esc 关闭，鼠标可点击/悬停；只替换当前 token 并追加空格，不自动发送；只读标签页禁用，加载失败静默降级。
@@ -88,9 +88,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.37.2-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.37.3-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.37.2-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.37.3-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 
