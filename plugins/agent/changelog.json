@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.28.0",
+      "date": "2026-12-19",
+      "changes": [
+        "会话性能：session-index.json 按 transcript 指纹缓存标题、子代理关系与搜索文本；sessions_list/session_search 复用索引。",
+        "session_view 支持 offset/limit 分页并返回 message_total/has_more/offset/limit。",
+        "新增 session_export 能力（markdown/json）。"
+      ]
+    },
+    {
       "version": "0.27.5",
       "date": "2026-12-19",
       "changes": [
