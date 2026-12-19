@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.24.1",
+      "date": "2026-12-19",
+      "changes": [
+        "文件预览 Tab 对 .md/.markdown/.mdx 文件使用安全 Markdown 渲染器格式化显示，不再显示原始 Markdown 文本；普通文本仍按 pre 显示。"
+      ]
+    },
+    {
       "version": "0.24.0",
       "date": "2026-12-19",
       "changes": [

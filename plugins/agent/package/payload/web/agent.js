@@ -856,9 +856,11 @@ function renderFilePage(tab) {
   title.textContent = tab.name || baseName(tab.path);
   title.title = tab.path;
   const meta = document.createElement('div');
+  const markdownFile =
+    tab.data?.kind === 'text' && /\.(md|markdown|mdx)$/i.test(tab.path || tab.name || '');
   meta.className = 'agent-file-page-meta';
   meta.textContent = [
-    tab.data?.kind === 'image' ? '图片' : '文本',
+    tab.data?.kind === 'image' ? '图片' : markdownFile ? 'Markdown' : '文本',
     formatFileSize(tab.data?.size),
     tab.data?.mime || '',
   ]
@@ -881,12 +883,17 @@ function renderFilePage(tab) {
   actions.append(download);
   head.append(info, actions);
   const body = document.createElement('div');
-  body.className = 'agent-file-page-body';
+  body.className = `agent-file-page-body${markdownFile ? ' agent-file-markdown' : ''}`;
   if (tab.data?.kind === 'image' && tab.data.data_url) {
     const image = document.createElement('img');
     image.src = tab.data.data_url;
     image.alt = tab.name || '图片预览';
     body.append(image);
+  } else if (markdownFile) {
+    const content = document.createElement('div');
+    content.className = 'agent-content agent-file-markdown';
+    content.innerHTML = renderMarkdown(tab.data?.text ?? '');
+    body.append(content);
   } else {
     const pre = document.createElement('pre');
     pre.className = 'agent-file-preview-text';
