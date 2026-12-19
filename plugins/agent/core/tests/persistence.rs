@@ -38,6 +38,7 @@ fn meta(session_id: SessionId, root: &Path) -> SessionMeta {
         id: session_id,
         workspace: root.join("workspace"),
         access: SessionAccess::ReadWrite,
+        root_session_id: None,
     }
 }
 

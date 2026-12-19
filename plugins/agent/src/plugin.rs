@@ -515,8 +515,12 @@ struct SessionOverrides {
     sessions: HashMap<String, SessionOverride>,
 }
 
+const SESSION_INDEX_VERSION: u8 = 1;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SessionIndexEntry {
+    #[serde(default)]
+    index_version: u8,
     #[serde(default)]
     fingerprint: String,
     #[serde(default)]
@@ -529,6 +533,10 @@ struct SessionIndexEntry {
     child_ids: Vec<String>,
     #[serde(default)]
     search_text: String,
+    #[serde(default)]
+    first_user_prompt: String,
+    #[serde(default)]
+    subagent_prompts: Vec<String>,
 }
 
 fn session_index_path(data_dir: &Path) -> PathBuf {
@@ -1310,7 +1318,9 @@ impl AgentPlugin {
             .lock()
             .expect("session index lock poisoned")
             .get(&meta.id.to_string())
-            .filter(|entry| entry.fingerprint == fingerprint)
+            .filter(|entry| {
+                entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
+            })
         {
             return (entry.clone(), false);
         }
@@ -1340,13 +1350,25 @@ impl AgentPlugin {
                 search_text.push('\n');
             }
         }
+        let first_user_prompt = messages
+            .iter()
+            .find(|message| message.role == Role::User)
+            .map(|message| message.content.trim().to_string())
+            .unwrap_or_default();
+        let subagent_prompts = subagent_call_specs(&messages)
+            .into_iter()
+            .map(|(prompt, _)| prompt)
+            .collect();
         let entry = SessionIndexEntry {
+            index_version: SESSION_INDEX_VERSION,
             fingerprint,
             title: session_title_from_messages(&messages),
             subagent_count: children.len(),
             pending_subagents: pending.len(),
             child_ids,
             search_text,
+            first_user_prompt,
+            subagent_prompts,
         };
         self.session_index
             .lock()
@@ -1631,6 +1653,36 @@ impl AgentPlugin {
                 }
             }
             entries.insert(meta.id, entry);
+        }
+        for meta in &metas {
+            if meta.root_session_id.is_some() {
+                child_ids.insert(meta.id);
+            }
+        }
+        let parent_prompts: HashMap<String, SessionId> = entries
+            .iter()
+            .flat_map(|(id, entry)| {
+                entry
+                    .subagent_prompts
+                    .iter()
+                    .map(move |prompt| (prompt.clone(), *id))
+            })
+            .collect();
+        for meta in &metas {
+            if child_ids.contains(&meta.id) {
+                continue;
+            }
+            let Some(entry) = entries.get(&meta.id) else {
+                continue;
+            };
+            if entry.first_user_prompt.is_empty() {
+                continue;
+            }
+            if let Some(parent_id) = parent_prompts.get(&entry.first_user_prompt) {
+                if *parent_id != meta.id {
+                    child_ids.insert(meta.id);
+                }
+            }
         }
         if index_changed {
             self.save_session_index();
@@ -2110,6 +2162,10 @@ impl AgentPlugin {
             .ok_or_else(|| format!("会话不存在：{root_id}"))?
             .messages;
         let (direct, pending_refs) = subagent_references(&root_messages);
+        let parent_calls: HashMap<String, Option<String>> = subagent_call_specs(&root_messages)
+            .into_iter()
+            .map(|(prompt, name)| (prompt, name))
+            .collect();
         let running = {
             let state = self.state.lock().await;
             session_running(&state, root_id)
@@ -2183,6 +2239,41 @@ impl AgentPlugin {
                 let nested_parent = parse_session_id(&id_text).unwrap_or(child_id);
                 queue.push((nested_id, nested_parent, depth + 1, reference.prompt, reference.name));
             }
+        }
+        for meta in metas.values() {
+            if meta.id == root_id || seen.contains(&meta.id.to_string()) {
+                continue;
+            }
+            if meta.root_session_id.is_some() && meta.root_session_id != Some(root_id) {
+                continue;
+            }
+            let (entry, _) = self.session_index_entry(meta).await;
+            let prompt = entry.first_user_prompt.clone();
+            if prompt.is_empty() {
+                continue;
+            }
+            let is_root_link = meta.root_session_id == Some(root_id);
+            if !is_root_link && !parent_calls.contains_key(&prompt) {
+                continue;
+            }
+            let name = parent_calls.get(&prompt).cloned().flatten();
+            let title = subagent_title(name.as_deref(), &prompt);
+            let access = match meta.access {
+                SessionAccess::ReadOnly => "read",
+                SessionAccess::ReadWrite => "write",
+            };
+            children.push(json!({
+                "id": meta.id.to_string(),
+                "parent_id": root_id.to_string(),
+                "depth": 1,
+                "name": name,
+                "title": title,
+                "prompt": prompt,
+                "workspace": meta.workspace.display().to_string(),
+                "access": access,
+                "status": "done",
+            }));
+            seen.insert(meta.id.to_string());
         }
         children.sort_by(|left, right| {
             left["depth"]
@@ -5668,6 +5759,39 @@ struct SubagentReference {
     name: Option<String>,
 }
 
+fn subagent_call_specs(messages: &[Message]) -> Vec<(String, Option<String>)> {
+    let mut specs = Vec::new();
+    for message in messages {
+        if message.role != Role::Assistant {
+            continue;
+        }
+        for call in &message.tool_calls {
+            if call.name != "subagent" {
+                continue;
+            }
+            let Some(value) = serde_json::from_str::<Value>(&call.arguments).ok() else {
+                continue;
+            };
+            let Some(prompt) = value
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|prompt| !prompt.is_empty())
+            else {
+                continue;
+            };
+            let name = value
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(|name| preview_text(name, 80));
+            specs.push((prompt.to_string(), name));
+        }
+    }
+    specs
+}
+
 fn subagent_references(messages: &[Message]) -> (Vec<SubagentReference>, Vec<SubagentReference>) {
     let mut pending: HashMap<String, (String, Option<String>)> = HashMap::new();
     let mut children = Vec::new();
@@ -6430,6 +6554,145 @@ mod tests {
             )
             .starts_with("Investigate a question")
         );
+    }
+
+    #[test]
+    fn subagent_sessions_are_hidden_from_sidebar_and_linked_in_main() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent_id = parse_session_id(state["session_id"].as_str().expect("parent"))
+            .expect("parse parent");
+        let workspace = temp.path().join("workspace").join("default");
+        let linked_id = SessionId::from(8080);
+        let orphan_id = SessionId::from(8081);
+        let orphan_prompt = "You are a code-review sub-agent doing the STANDARDS axis only.";
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .create_session(SessionMeta {
+                    id: linked_id,
+                    workspace: workspace.clone(),
+                    access: SessionAccess::ReadOnly,
+                    root_session_id: Some(parent_id),
+                })
+                .await
+                .expect("create linked child");
+            plugin
+                .store
+                .append(
+                    linked_id,
+                    SessionRecord::Message {
+                        turn_id: TurnId::from(1),
+                        message: StoredMessage {
+                            role: Role::User,
+                            content: StoredContent::Text {
+                                text: "linked child task".to_string(),
+                            },
+                            tool_calls: Vec::new(),
+                            tool_call_id: None,
+                            images: Vec::new(),
+                        },
+                    },
+                )
+                .await
+                .expect("append linked prompt");
+            plugin
+                .store
+                .create_session(SessionMeta {
+                    id: orphan_id,
+                    workspace: workspace.clone(),
+                    access: SessionAccess::ReadOnly,
+                    root_session_id: None,
+                })
+                .await
+                .expect("create orphan child");
+            plugin
+                .store
+                .append(
+                    orphan_id,
+                    SessionRecord::Message {
+                        turn_id: TurnId::from(1),
+                        message: StoredMessage {
+                            role: Role::User,
+                            content: StoredContent::Text {
+                                text: orphan_prompt.to_string(),
+                            },
+                            tool_calls: Vec::new(),
+                            tool_call_id: None,
+                            images: Vec::new(),
+                        },
+                    },
+                )
+                .await
+                .expect("append orphan prompt");
+            plugin
+                .store
+                .append(
+                    parent_id,
+                    SessionRecord::Message {
+                        turn_id: TurnId::from(1),
+                        message: StoredMessage {
+                            role: Role::Assistant,
+                            content: StoredContent::Text {
+                                text: String::new(),
+                            },
+                            tool_calls: vec![agent_core::ToolCall::new(
+                                "call-orphan",
+                                "subagent",
+                                json!({
+                                    "prompt": orphan_prompt,
+                                    "access": "read",
+                                    "name": "Standards 审查 孤儿"
+                                })
+                                .to_string(),
+                            )],
+                            tool_call_id: None,
+                            images: Vec::new(),
+                        },
+                    },
+                )
+                .await
+                .expect("append parent subagent call");
+            let metas = plugin.store.list_sessions().expect("list metas");
+            let linked = metas
+                .iter()
+                .find(|meta| meta.id == linked_id)
+                .expect("linked meta");
+            assert_eq!(linked.root_session_id, Some(parent_id));
+        });
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let sessions = state["sessions"].as_array().expect("sessions");
+        assert!(sessions
+            .iter()
+            .any(|session| session["id"] == parent_id.to_string()));
+        assert!(!sessions
+            .iter()
+            .any(|session| session["id"] == linked_id.to_string()));
+        assert!(!sessions
+            .iter()
+            .any(|session| session["id"] == orphan_id.to_string()));
+        let children = call_json(&mut plugin, "subagent_children", &json!({}));
+        let ids: Vec<&str> = children["children"]
+            .as_array()
+            .expect("children")
+            .iter()
+            .filter_map(|child| child["id"].as_str())
+            .collect();
+        assert!(ids.contains(&linked_id.to_string().as_str()));
+        assert!(ids.contains(&orphan_id.to_string().as_str()));
+        let orphan = children["children"]
+            .as_array()
+            .expect("children")
+            .iter()
+            .find(|child| child["id"] == orphan_id.to_string())
+            .expect("orphan child");
+        assert_eq!(orphan["title"], "Standards 审查 孤儿");
     }
 
     #[test]
@@ -7245,6 +7508,7 @@ mod tests {
                     id: child_id,
                     workspace: temp.path().join("workspace").join("default"),
                     access: SessionAccess::ReadOnly,
+                    root_session_id: None,
                 })
                 .await
                 .expect("create child session");

@@ -12,6 +12,7 @@
 - 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard + 自定义预设，模型/base_url/技能/审批策略，对新建会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
 - 子会话与后台活动：顶栏提供“子会话”与“后台任务”入口；解析父会话 subagent 工具结果展示子会话树/运行中子代理，子会话从顶层列表隐藏；subagent 支持可选 `name` 简短任务名，标题优先显示 name（无 name 时从 prompt 生成短标题），副标题显示 access 与任务摘要；点击子会话在聊天框顶部独立只读 tab 中查看（可关闭、定时刷新）；会话行显示运行中/子会话运行中状态点与子会话数。
 - 多会话管理：会话列表、新建、切换、重命名、归档/取消归档与删除；活动会话与标题、最近一次用户输入时间元数据保存在插件 data，重启插件后可恢复并 resume；活动会话运行中时拒绝切换/新建/归档/删除，避免并发工作区 lease 冲突；删除活动会话会在同项目自动新建活动会话；侧栏会话行显示最近一次用户输入时间，不显示 session id。
+- 子代理会话隔离：子代理创建时把 root_session_id 持久化到会话 meta；左侧会话列表排除所有子会话（meta 关联、父 transcript subagent 结果、以及旧数据中首条用户消息与父会话 subagent prompt 精确匹配的孤儿子会话），孤儿子会话仍会在主会话的子会话弹窗中显示并可打开只读 tab。
 - 对话右侧历史导航条：固定间距刻度、当前轮次高亮、悬停/聚焦预览（用户输入 1 行 + 回复 3 行）、点击滚动跳转；默认显示最近 20 轮，点击最开头刻度时异步加载更早 10 轮并前置，可连续分页；窄屏隐藏。
 - 显式技能命令（`/ask-matt`、`/skill:name`）会把原始命令保留为用户消息；技能正文以隐藏上下文（DSH 风格 `<skill_content>`）注入模型，并在界面显示为可折叠的“已注入技能”上下文行，不会冒充用户输入。
 - 对话内容由 `agent-markdown.js` 安全渲染 Markdown：标题、段落、粗斜体、行内代码、围栏代码块（语言标签与复制按钮）、列表、引用、表格、链接、图片；所有文本转义、URL 白名单，支持流式刷新。
@@ -89,9 +90,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.38.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.38.1-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.38.0-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.38.1-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

@@ -130,7 +130,9 @@ impl Session {
             id,
             workspace,
             access,
+            root_session_id: meta_root,
         } = meta;
+        let root_session_id = root_session_id.or(meta_root);
         let system_messages =
             crate::context::build_system_messages(&workspace, access, root_session_id.is_some(), &deps);
         let inner = Arc::new(SessionInner {
