@@ -15,6 +15,7 @@ use crate::skills::{DirectorySkillSource, SkillCatalogSource, SkillSource, Skill
 use crate::store::{JsonlSessionStore, SessionMeta, SessionRecord, SessionStore};
 use crate::tool::{Tool, ToolRegistry};
 use crate::tools::plugin::{PluginTool, SvcdPluginClient};
+use crate::tools::subagent::SubagentTool;
 
 const DEFAULT_BLOB_THRESHOLD_BYTES: usize = 16 * 1024;
 const DEFAULT_MAX_SESSIONS: usize = 4;
@@ -46,9 +47,11 @@ impl CoreConfig {
     /// 以调用方注入的模型提供方创建配置；默认启用内置编程工具，
     /// 会话日志默认写入当前目录下的 `.agent-core/sessions`。
     pub fn new(provider: Arc<dyn ModelProvider>) -> Self {
+        let mut tools = ToolRegistry::builtin();
+        tools.register(Arc::new(SubagentTool::new()));
         Self {
             provider,
-            tools: ToolRegistry::builtin(),
+            tools,
             approval_handler: None,
             session_store: Arc::new(JsonlSessionStore::new(default_session_root())),
             redactor: Redactor::default(),

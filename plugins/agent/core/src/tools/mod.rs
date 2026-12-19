@@ -2,6 +2,7 @@ pub mod exec;
 pub mod file;
 mod path;
 pub mod plugin;
+pub mod subagent;
 
 use std::sync::Arc;
 
