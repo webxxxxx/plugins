@@ -1559,6 +1559,29 @@ fn host_resident_note(config: &Config) -> Option<String> {
     })
 }
 
+fn configured_host_catalog(
+    catalog: HostToolCatalog,
+    config: &Config,
+    preset: &Preset,
+    groups: Vec<String>,
+) -> HostToolCatalog {
+    let project_rules: Vec<HostToolProjectRule> = config
+        .host_tool_projects
+        .iter()
+        .map(|rule| {
+            HostToolProjectRule::new(
+                rule.projects.clone(),
+                rule.all_projects,
+                rule.groups.clone(),
+                rule.plugins.clone(),
+            )
+        })
+        .collect();
+    catalog
+        .with_filter(groups, preset.host_tools.clone())
+        .with_project_rules(project_rules)
+}
+
 fn build_core(
     config: &Config,
     data_dir: &Path,
@@ -1585,10 +1608,15 @@ fn build_core(
     }
     let provider = OpenAiProvider::new(OpenAiProviderConfig::new(base_url, api_key.clone(), model))
         .map_err(|error| format!("模型 provider 配置无效：{error}"))?;
+    let effective_groups = preset
+        .tool_groups
+        .clone()
+        .unwrap_or_else(|| config.tool_groups.clone());
     let mut core_config = CoreConfig::new(Arc::new(provider))
         .with_session_store(store as Arc<dyn SessionStore>)
         .with_approval_handler(bridge as Arc<dyn ApprovalHandler>)
-        .with_job_manager(jobs);
+        .with_job_manager(jobs)
+        .with_tool_groups(effective_groups.clone());
     if let Some(root) = &skills_root {
         core_config = core_config.with_skill_root(root.clone());
     }
@@ -1607,28 +1635,14 @@ fn build_core(
     );
     let host_tools_available = host_catalog.is_some();
     let mut host_tool_note = None;
-    let mut host_tool_groups = preset
-        .tool_groups
-        .clone()
-        .unwrap_or_else(|| config.tool_groups.clone());
+    let mut host_tool_groups = effective_groups;
     if let Some(catalog) = host_catalog {
-        let project_rules: Vec<HostToolProjectRule> = config
-            .host_tool_projects
-            .iter()
-            .map(|rule| {
-                HostToolProjectRule::new(
-                    rule.projects.clone(),
-                    rule.all_projects,
-                    rule.groups.clone(),
-                    rule.plugins.clone(),
-                )
-            })
-            .collect();
-        let catalog = Arc::new(
-            catalog
-                .with_filter(host_tool_groups.clone(), preset.host_tools.clone())
-                .with_project_rules(project_rules),
-        );
+        let catalog = Arc::new(configured_host_catalog(
+            catalog,
+            config,
+            preset,
+            host_tool_groups.clone(),
+        ));
         host_tool_note = host_resident_note(config);
         let resident_names: Vec<String> = config
             .resident_host_tools
@@ -1738,7 +1752,6 @@ pub struct AgentPlugin {
 }
 
 impl AgentPlugin {
-    #[cfg(test)]
     pub fn new(
         config: Config,
         data_dir: &Path,
@@ -9448,6 +9461,143 @@ mod tests {
         );
         let outside = tempfile::tempdir().expect("outside dir");
         assert!(!catalog.applies_to(outside.path()));
+    }
+
+    #[test]
+    fn configured_host_catalog_applies_preset_and_project_filters() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project_a = temp.path().join("proj-a");
+        let project_b = temp.path().join("proj-b");
+        std::fs::create_dir_all(&project_a).expect("proj a");
+        std::fs::create_dir_all(&project_b).expect("proj b");
+        let catalog = HostToolCatalog::new(
+            vec![
+                HostToolEntry::new(
+                    "webxui.list_pages",
+                    "webxui",
+                    "列出页面",
+                    json!({"type": "object", "properties": {}}),
+                    ToolPermission::ReadOnly,
+                    vec![],
+                ),
+                HostToolEntry::new(
+                    "svcd.config_write",
+                    "svcd",
+                    "写配置",
+                    json!({"type": "object", "properties": {}}),
+                    ToolPermission::Write,
+                    vec![],
+                ),
+            ],
+            temp.path(),
+        );
+        let config = Config {
+            host_tool_projects: vec![crate::config::HostToolProjectAssignment {
+                projects: vec!["PROJ-A".to_string()],
+                all_projects: false,
+                groups: vec!["webxui".to_string()],
+                plugins: Vec::new(),
+            }],
+            ..Config::default()
+        };
+        let preset = Preset {
+            tool_groups: Some(vec!["webxui".to_string()]),
+            host_tools: Some(vec!["webxui.list_pages".to_string()]),
+            ..standard_preset()
+        };
+        let catalog =
+            configured_host_catalog(catalog, &config, &preset, vec!["webxui".to_string()]);
+        let read = catalog.find("webxui.list_pages").expect("read tool");
+        let write = catalog.find("svcd.config_write").expect("write tool");
+        assert!(catalog.entry_allowed(read, &project_a, false));
+        assert!(!catalog.entry_allowed(write, &project_a, false));
+        assert!(!catalog.entry_allowed(read, &project_b, false));
+        assert!(!catalog.entry_allowed(read, temp.path(), false));
+        assert!(catalog.entry_allowed(read, &project_a, true));
+        let write_preset = Preset {
+            tool_groups: None,
+            host_tools: Some(Vec::new()),
+            ..standard_preset()
+        };
+        let empty = configured_host_catalog(
+            HostToolCatalog::new(
+                vec![read.clone()],
+                temp.path(),
+            ),
+            &Config::default(),
+            &write_preset,
+            Vec::new(),
+        );
+        assert!(!empty.entry_allowed(read, &project_a, false));
+    }
+
+    #[test]
+    fn preset_activate_rebuilds_core_with_tool_filters() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+            move |service, capability, _arguments| {
+                assert_eq!(service, "mcp");
+                counter.fetch_add(1, AtomicOrdering::SeqCst);
+                match capability {
+                    "tools" => Ok(json!({
+                        "content": [{
+                            "type": "text",
+                            "text": "{\"tools\":[{\"name\":\"svcd.services\",\"description\":\"List services\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}]}"
+                        }],
+                        "isError": false
+                    })),
+                    "call" => Ok(json!({
+                        "content": [{
+                            "type": "text",
+                            "text": "{\"services\":[{\"summary\":{\"id\":\"svcd\",\"displayName\":\"宿主管理\"}}]}"
+                        }],
+                        "isError": false
+                    })),
+                    other => panic!("unexpected capability: {other}"),
+                }
+            },
+        ));
+        let config = Config {
+            web_tools: false,
+            host_tools: true,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new_with_host_client(
+            config,
+            temp.path(),
+            None,
+            client,
+            false,
+        )
+        .expect("plugin");
+        let initial_calls = calls.load(AtomicOrdering::SeqCst);
+        assert!(initial_calls >= 2);
+        let saved = call_json(
+            &mut plugin,
+            "preset_save",
+            &json!({
+                "name": "Filtered",
+                "description": "仅只读宿主工具",
+                "tool_groups": ["host_read"],
+                "host_tools": ["svcd.services"]
+            }),
+        );
+        let preset_id = saved["preset"]["id"]
+            .as_str()
+            .expect("preset id")
+            .to_string();
+        call_json(&mut plugin, "preset_activate", &json!({"id": preset_id}));
+        let after = calls.load(AtomicOrdering::SeqCst);
+        assert!(
+            after >= initial_calls + 2,
+            "activating the preset must rebuild core and reload the host catalog"
+        );
+        let listed = call_json(&mut plugin, "presets_list", &json!({}));
+        assert_eq!(listed["active"], preset_id);
     }
 
     #[test]

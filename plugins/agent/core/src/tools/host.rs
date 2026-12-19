@@ -236,10 +236,9 @@ impl HostToolCatalog {
         };
         self.project_rules.iter().any(|rule| {
             let project_matches = rule.all_projects
-                || rule
-                    .projects
-                    .iter()
-                    .any(|candidate| candidate == &project || candidate == "*");
+                || rule.projects.iter().any(|candidate| {
+                    candidate == "*" || candidate.eq_ignore_ascii_case(&project)
+                });
             if !project_matches {
                 return false;
             }

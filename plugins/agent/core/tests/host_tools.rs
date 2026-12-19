@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
     FinishReason, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule,
-    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess,
-    SessionOptions, SvcdPluginClient, Tool, ToolCall, ToolContext, ToolError, ToolPermission,
-    Usage, readable_host_tool_name,
+    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, PluginTool,
+    SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall, ToolContext, ToolError,
+    ToolPermission, ToolRegistry, Usage, readable_host_tool_name,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -713,7 +713,7 @@ async fn catalog_filters_by_groups_projects_allowlist_and_read_only() {
 
     let project_catalog = Arc::new(base.as_ref().clone().with_project_rules(vec![
         HostToolProjectRule::new(
-            vec!["proj-a".into()],
+            vec!["PROJ-A".into()],
             false,
             vec!["webxui".into()],
             Vec::new(),
@@ -888,6 +888,41 @@ async fn read_only_session_hides_write_tools_from_model_request() {
     assert!(read_write_tools.contains(&"write_file"));
     assert!(read_write_tools.contains(&"edit_file"));
     assert!(read_write_tools.contains(&"exec"));
+}
+
+#[test]
+fn core_and_web_tool_groups_filter_registered_tools() {
+    let mut registry = ToolRegistry::builtin();
+    let client = Arc::new(SvcdPluginClient::new());
+    registry.register(Arc::new(PluginTool::web_search(Arc::clone(&client))));
+    registry.register(Arc::new(PluginTool::web_fetch(Arc::clone(&client))));
+    let names = |groups: &[&str]| -> Vec<String> {
+        registry
+            .specs_for_access(
+                std::path::Path::new("."),
+                false,
+                &groups.iter().map(|group| group.to_string()).collect::<Vec<_>>(),
+            )
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect()
+    };
+    let core_names = names(&["core"]);
+    assert!(core_names.contains(&"read_file".to_string()));
+    assert!(core_names.contains(&"write_file".to_string()));
+    assert!(core_names.contains(&"exec".to_string()));
+    assert!(!core_names.contains(&"web_search".to_string()));
+    let web_names = names(&["web"]);
+    assert!(web_names.contains(&"web_search".to_string()));
+    assert!(web_names.contains(&"web_fetch".to_string()));
+    assert!(!web_names.contains(&"read_file".to_string()));
+    let all_core_web = names(&["core", "web"]);
+    assert!(all_core_web.contains(&"read_file".to_string()));
+    assert!(all_core_web.contains(&"web_search".to_string()));
+    let none = names(&["host_read"]);
+    assert!(!none.contains(&"read_file".to_string()));
+    assert!(!none.contains(&"web_search".to_string()));
+    assert!(!names(&[]).is_empty());
 }
 
 #[tokio::test]

@@ -56,6 +56,7 @@ pub(crate) struct SessionDeps {
     pub(crate) runtime_context: Option<String>,
     pub(crate) workspace_instructions: bool,
     pub(crate) shared_workspace: bool,
+    pub(crate) tool_groups: Vec<String>,
 }
 
 struct SessionRunState {
@@ -194,6 +195,7 @@ impl Session {
             &self.inner.deps.tools.specs_for_access(
                 &self.inner.workspace,
                 self.inner.access == SessionAccess::ReadOnly,
+                &self.inner.deps.tool_groups,
             ),
         );
         let policy = self.inner.deps.context_policy;
@@ -508,6 +510,7 @@ impl SessionInner {
             let specs = self.deps.tools.specs_for_access(
                 &self.workspace,
                 self.access == SessionAccess::ReadOnly,
+                &self.deps.tool_groups,
             );
             let request_estimate = estimate_request_tokens(&context_messages, &specs);
             let mut request = ModelRequest::new(context_messages, cancel.clone());
@@ -809,6 +812,7 @@ impl SessionInner {
         let tool_specs = self.deps.tools.specs_for_access(
             &self.workspace,
             self.access == SessionAccess::ReadOnly,
+            &self.deps.tool_groups,
         );
         let tokens_before = self
             .anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));

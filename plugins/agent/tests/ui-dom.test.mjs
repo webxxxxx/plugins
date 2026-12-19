@@ -1076,7 +1076,7 @@ await runCheck(
           builtin: false,
           active: false,
           tool_groups: ['host_read'],
-          host_tools: ['svcd.services'],
+          host_tools: [],
         },
       ],
       defaults: {
@@ -1115,7 +1115,7 @@ await runCheck(
       labels.includes('宿主工具组') &&
         labels.includes('宿主工具白名单') &&
         groups?.value === 'host_read' &&
-        allowed?.value === 'svcd.services',
+        allowed?.value === '（空）',
     );
     if (groups) groups.value = 'host_read, svcd';
     if (allowed) allowed.value = 'svcd.services, svcd.logs';

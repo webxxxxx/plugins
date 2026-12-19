@@ -189,6 +189,16 @@ pub trait Tool: Send + Sync {
     ) -> Result<ToolOutput, ToolError>;
 }
 
+/// 核心编码与 Web 工具的工具组分类；宿主/外部工具按自身规则过滤。
+fn core_tool_group(name: &str) -> Option<&'static str> {
+    match name {
+        "read_file" | "write_file" | "edit_file" | "grep" | "glob" | "exec" | "subagent"
+        | "Skill" | "jobs" => Some("core"),
+        "web_search" | "web_fetch" => Some("web"),
+        _ => None,
+    }
+}
+
 /// 工具注册表。
 #[derive(Clone, Default)]
 pub struct ToolRegistry {
@@ -227,21 +237,28 @@ impl ToolRegistry {
         self.tools.values().map(|tool| tool.spec()).collect()
     }
 
-    /// 返回对指定工作区可用的工具定义，按名称排序。
-    pub fn specs_for(&self, workspace: &std::path::Path) -> Vec<ToolSpec> {
-        self.specs_for_access(workspace, false)
-    }
-
-    /// 返回对指定工作区与访问模式可用的工具定义；只读会话仅暴露只读工具。
+    /// 返回对指定工作区、访问模式与启用工具组可用的工具定义；只读会话仅暴露只读工具。
     pub fn specs_for_access(
         &self,
         workspace: &std::path::Path,
         read_only: bool,
+        tool_groups: &[String],
     ) -> Vec<ToolSpec> {
         self.tools
             .values()
             .filter(|tool| tool.applies_to(workspace))
             .filter(|tool| !read_only || !tool.permission().requires_write())
+            .filter(|tool| {
+                if tool_groups.is_empty() {
+                    return true;
+                }
+                match core_tool_group(&tool.spec().name) {
+                    Some(group) => tool_groups
+                        .iter()
+                        .any(|wanted| wanted.eq_ignore_ascii_case(group)),
+                    None => true,
+                }
+            })
             .map(|tool| tool.spec())
             .collect()
     }
