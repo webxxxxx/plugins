@@ -2843,7 +2843,38 @@ function toolResultStepLabel(message, toolName) {
   return `工具结果 · ${toolName || message.tool_call_id || ''}`;
 }
 
-function createProcessGroup() {
+function processStepCategory(label) {
+  const prefix = String(label ?? '').split(' · ')[0].trim();
+  const categories = {
+    执行命令: '执行命令',
+    读取文件: '读取文件',
+    写入文件: '修改文件',
+    编辑文件: '修改文件',
+    搜索: '搜索代码',
+    匹配文件: '搜索代码',
+    加载技能: '加载上下文',
+    上下文注入: '加载上下文',
+    子代理: '调用子代理',
+    后台任务: '后台任务',
+    抓取网页: '访问网页',
+    搜索网页: '访问网页',
+    工具结果: '工具',
+    调用工具: '工具',
+  };
+  return categories[prefix] || '';
+}
+
+function processSummaryText(group, fallbackLabel) {
+  if (group.live) return fallbackLabel || '步骤';
+  const entries = [...group.categories.entries()].sort((left, right) => right[1] - left[1]);
+  if (entries.length > 0) {
+    const top = entries.slice(0, 3).map(([name]) => name);
+    return `${top.join('、')}${entries.length > 3 ? ' 等' : ''}`;
+  }
+  return fallbackLabel || '思考过程';
+}
+
+function createProcessGroup(live = false) {
   const details = document.createElement('details');
   details.className = 'agent-process';
   const summary = document.createElement('summary');
@@ -2860,14 +2891,18 @@ function createProcessGroup() {
   const body = document.createElement('div');
   body.className = 'agent-process-body';
   details.append(summary, body);
-  return { details, body, latest, count: 0 };
+  return { details, body, latest, count: 0, live, categories: new Map() };
 }
 
 function addProcessStep(group, label, node) {
   group.count += 1;
-  const latestText = `${label || '步骤'} · ${group.count} 步`;
+  const category = processStepCategory(label);
+  if (category) {
+    group.categories.set(category, (group.categories.get(category) || 0) + 1);
+  }
+  const latestText = processSummaryText(group, label);
   group.latest.textContent = latestText;
-  group.latest.title = latestText;
+  group.latest.title = `${label || '步骤'} · ${group.count} 项`;
   node.classList.add('agent-process-item');
   group.body.append(node);
   return node;
@@ -2882,7 +2917,7 @@ function ensureLiveProcessGroup() {
   ) {
     return view.liveProcess;
   }
-  const group = createProcessGroup();
+  const group = createProcessGroup(true);
   const streamNode = view.stream?.node;
   if (streamNode && streamNode.parentElement === container) {
     container.insertBefore(group.details, streamNode);

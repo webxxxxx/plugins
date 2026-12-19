@@ -1028,6 +1028,8 @@ body {
   margin-top: 4px;
   padding: 0 !important;
   border-top: 0 !important;
+  max-height: min(400px, 50vh);
+  overflow-y: auto;
 }
 .agent-process-item { gap: 4px; min-width: 0; }
 .agent-tool-card,

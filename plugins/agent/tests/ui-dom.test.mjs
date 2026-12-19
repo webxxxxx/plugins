@@ -506,16 +506,18 @@ await runCheck(
     const latest = document.querySelector('.agent-process-latest')?.textContent ?? '';
     const labels = [...document.querySelectorAll('.agent-tool-label')];
     const execLabel = labels.find((node) => node.textContent.includes('执行命令'));
+    const processBody = document.querySelector('.agent-process-body');
     body.dataset.processdetail = String(
-      latest.includes('读取文件') &&
-        latest.includes('notes.txt') &&
-        latest.includes('2 步') &&
+      latest.includes('执行命令') &&
+        latest.includes('读取文件') &&
+        !latest.includes('步') &&
         labels.some((node) => node.textContent.includes('执行命令') && node.textContent.includes('git status')) &&
         labels.some((node) => node.textContent.includes('读取文件') && node.textContent.includes('notes.txt')),
     );
     body.dataset.processtitle = String(execLabel?.title === 'git status');
+    body.dataset.processlimit = String(Boolean(processBody) && getComputedStyle(processBody).overflowY === 'auto');
   }, 1200);`,
-  { processdetail: 'true', processtitle: 'true' },
+  { processdetail: 'true', processtitle: 'true', processlimit: 'true' },
 );
 console.log('ui-dom process step detail test passed');
 
