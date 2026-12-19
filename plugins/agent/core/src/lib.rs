@@ -26,7 +26,7 @@ mod tools;
 
 pub use approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 pub use cancel::CancelToken;
-pub use context::ContextPolicy;
+pub use context::{ContextPolicy, ContextUsage};
 pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
 pub use error::{CoreError, ModelError};
 pub use event::{AgentEvent, ModelEvent};

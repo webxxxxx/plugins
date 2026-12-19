@@ -111,6 +111,14 @@ const stateMarkdown = {
   ],
 };
 
+const stateToken = {
+  ...stateMarkdown,
+  usage: { input_tokens: 12000, output_tokens: 3000, total_tokens: 15000 },
+  context_tokens: 40000,
+  context_window: 128000,
+  compaction_threshold: 96000,
+};
+
 const markdown = '# 标题\n\n**加粗** 和 `code`\n\n- 列表项\n';
 
 const stateProcess = {
@@ -318,6 +326,64 @@ await runCheck(
   { sendstopclick: 'true' },
 );
 console.log('ui-dom stop click test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateToken }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const footer = document.querySelector('.agent-sidebar-footer');
+    const children = [...(footer?.children ?? [])];
+    const usage = footer?.querySelector('.agent-sidebar-usage');
+    body.dataset.tokenpos = String(
+      children[0]?.classList.contains('agent-settings-entry') &&
+        children[1]?.classList.contains('agent-sidebar-usage') &&
+        children[2]?.classList.contains('agent-sidebar-version'),
+    );
+    body.dataset.tokentext = String(
+      usage?.textContent?.includes('上下文 31%') && usage?.textContent?.includes('40k/128k'),
+    );
+    body.dataset.tokentip = String(
+      usage?.title?.includes('累计 tokens 15k') &&
+        usage?.title?.includes('75%') &&
+        usage?.title?.includes('/compact'),
+    );
+    usage?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    body.dataset.tokenclick = String((globalThis.__pluginCalls ?? []).includes('chat'));
+  }, 1200);`,
+  { tokenpos: 'true', tokentext: 'true', tokentip: 'true', tokenclick: 'true' },
+);
+console.log('ui-dom token meter test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: { ...stateToken, context_tokens: 85000 } }),
+  `setTimeout(() => {
+    const usage = document.querySelector('.agent-sidebar-usage');
+    document.body.dataset.tokenwarn = String(
+      Boolean(usage) && usage.classList.contains('warn') && !usage.classList.contains('danger'),
+    );
+  }, 1200);`,
+  { tokenwarn: 'true' },
+);
+console.log('ui-dom token meter warn test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: { ...stateToken, context_tokens: 96000 } }),
+  `setTimeout(() => {
+    const usage = document.querySelector('.agent-sidebar-usage');
+    document.body.dataset.tokendanger = String(
+      Boolean(usage) &&
+        usage.classList.contains('danger') &&
+        usage.textContent.includes('75%') &&
+        !usage.disabled,
+    );
+  }, 1200);`,
+  { tokendanger: 'true' },
+);
+console.log('ui-dom token meter danger test passed');
 
 await runCheck(
   browser,

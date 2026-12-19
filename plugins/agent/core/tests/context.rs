@@ -550,3 +550,117 @@ async fn compaction_retries_summary_with_tool_call_markup() {
         .all(|event| !matches!(event, AgentEvent::Error { .. })));
     session.close();
 }
+
+
+#[tokio::test]
+async fn context_usage_uses_provider_anchor_when_not_lower_than_estimate() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(50_000, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(131_072);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let usage = session.context_usage().await;
+    assert!(usage.tokens >= 50_000, "anchor tokens: {}", usage.tokens);
+    assert!(usage.tokens < 51_000, "delta should stay small: {}", usage.tokens);
+    assert_eq!(usage.window, 131_072);
+    assert_eq!(usage.compaction_threshold, 98_304);
+    session.close();
+}
+
+#[tokio::test]
+async fn context_usage_falls_back_to_heuristic_when_provider_usage_is_too_low() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(ContextPolicy::new(131_072)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let usage = session.context_usage().await;
+    assert!(usage.tokens > 2, "should use heuristic, got {}", usage.tokens);
+    assert!(usage.tokens < 50_000);
+    session.close();
+}
+
+#[tokio::test]
+async fn compaction_uses_anchored_context_pressure() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(50_000, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(49_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let first: Vec<AgentEvent> = session
+        .run("first")
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    assert!(!first.iter().any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let second: Vec<AgentEvent> = session
+        .run("second")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(second
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    session.close();
+}

@@ -1,5 +1,6 @@
 use crate::message::{Message, Role, Usage};
 use crate::store::SessionRecord;
+use crate::tool::ToolSpec;
 
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 const DEFAULT_COMPACTION_THRESHOLD: u64 = 96_000;
@@ -17,6 +18,17 @@ pub(crate) fn summary_contains_tool_markup(text: &str) -> bool {
         || text.contains("\"tool_calls\"")
 }
 pub(crate) const SUMMARY_CONTEXT_PREFIX: &str = "[会话压缩摘要]";
+
+/// 当前会话的上下文占用快照。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextUsage {
+    /// 当前请求表面估算/锚定的 prompt token 压力。
+    pub tokens: u64,
+    /// 模型上下文窗口容量。
+    pub window: u64,
+    /// 自动压缩触发阈值。
+    pub compaction_threshold: u64,
+}
 
 /// 上下文预算与压缩策略。
 ///
@@ -175,6 +187,17 @@ pub(crate) fn estimate_context_tokens(messages: &[Message]) -> u64 {
     messages.iter().fold(0_u64, |total, message| {
         total.saturating_add(estimate_message_tokens(message))
     })
+}
+
+pub(crate) fn estimate_request_tokens(messages: &[Message], tools: &[ToolSpec]) -> u64 {
+    let mut tokens = estimate_context_tokens(messages);
+    for tool in tools {
+        tokens = tokens.saturating_add(4);
+        tokens = tokens.saturating_add(estimate_text_tokens(&tool.name));
+        tokens = tokens.saturating_add(estimate_text_tokens(&tool.description));
+        tokens = tokens.saturating_add(estimate_text_tokens(&tool.parameters.to_string()));
+    }
+    tokens
 }
 
 fn estimate_message_tokens(message: &Message) -> u64 {

@@ -15,6 +15,10 @@ const view = {
   baseUrl: '',
   apiKeySource: 'missing',
   usage: null,
+  contextTokens: 0,
+  contextWindow: 0,
+  compactionThreshold: 0,
+  footerUi: null,
   revealSupported: false,
   sessions: [],
   projects: [],
@@ -1226,6 +1230,75 @@ function renderActiveChat() {
   renderChatTabs();
 }
 
+function formatTokenCount(value) {
+  const count = Math.max(0, Number(value) || 0);
+  if (count >= 1_000_000) {
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}m`;
+  }
+  if (count >= 10_000) return `${Math.round(count / 1000)}k`;
+  if (count >= 1000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(count));
+}
+
+function applyContextUsage(data) {
+  if (!data || typeof data !== 'object') return;
+  if (data.context_tokens !== undefined) {
+    view.contextTokens = Number(data.context_tokens) || 0;
+  }
+  if (data.context_window !== undefined) {
+    view.contextWindow = Number(data.context_window) || 0;
+  }
+  if (data.compaction_threshold !== undefined) {
+    view.compactionThreshold = Number(data.compaction_threshold) || 0;
+  }
+  updateSidebarUsage();
+}
+
+async function refreshContextUsage() {
+  try {
+    const raw = await ui.invoke('status', {}, { timeoutMs: 10000 });
+    const data = JSON.parse(raw);
+    if (data.session_id && view.sessionId && data.session_id !== view.sessionId) return;
+    applyContextUsage(data);
+  } catch {
+    // 状态暂不可达时保留已有计量显示。
+  }
+}
+
+function updateSidebarUsage() {
+  const node = view.footerUi?.usage;
+  if (!node) return;
+  const windowSize = Number(view.contextWindow) || 0;
+  const tokens = Math.max(0, Number(view.contextTokens) || 0);
+  const threshold = Math.max(0, Number(view.compactionThreshold) || 0);
+  node.disabled = view.running || view.activeTab !== 'main';
+  if (!windowSize) {
+    node.textContent = '—';
+    node.title = '上下文占用数据加载中';
+    node.classList.remove('warn', 'danger');
+    return;
+  }
+  const percent = Math.round((tokens / windowSize) * 100);
+  node.textContent = `上下文 ${percent}% · ${formatTokenCount(tokens)}/${formatTokenCount(windowSize)}`;
+  const usage = view.usage;
+  const cumulative = usage
+    ? `累计 tokens ${formatTokenCount(usage.total_tokens)}（入 ${formatTokenCount(usage.input_tokens)} / 出 ${formatTokenCount(usage.output_tokens)}）`
+    : '累计 tokens 0';
+  const thresholdPercent = threshold > 0 ? Math.round((threshold / windowSize) * 100) : 0;
+  node.title = [
+    `上下文占用 ${percent}%（约 ${tokens} / ${windowSize} tokens）`,
+    threshold > 0
+      ? `自动压缩阈值 ${thresholdPercent}%（${formatTokenCount(threshold)} tokens）`
+      : '未配置自动压缩阈值',
+    cumulative,
+    view.running || view.activeTab !== 'main'
+      ? '当前不可手动压缩'
+      : '点击或输入 /compact 手动压缩',
+  ].join('\n');
+  node.classList.toggle('warn', threshold > 0 && tokens >= threshold * 0.85 && tokens < threshold);
+  node.classList.toggle('danger', threshold > 0 && tokens >= threshold);
+}
+
 function updateChrome() {
   const active = view.sessions.find((session) => session.id === view.sessionId);
   const fileActive = activeFileTab();
@@ -1288,6 +1361,7 @@ function updateChrome() {
   if (compact) compact.disabled = view.running || readonlyActive;
   if (newSession) newSession.disabled = false;
   updateHeaderControls();
+  updateSidebarUsage();
   renderChatTabs();
   renderSessions();
   renderComposerToolbar();
@@ -1298,6 +1372,7 @@ function updateChrome() {
       try {
         const raw = await ui.invoke('status', {}, { timeoutMs: 10000 });
         const data = JSON.parse(raw);
+        applyContextUsage(data);
         if (
           view.running &&
           data.session_id === view.sessionId &&
@@ -5179,10 +5254,19 @@ function setupSidebarFooter() {
   const button = setIconButton(document.createElement('button'), 'settings', '设置');
   button.classList.add('agent-settings-entry');
   button.addEventListener('click', openSettings);
+  const usage = document.createElement('button');
+  usage.type = 'button';
+  usage.className = 'agent-sidebar-usage';
+  usage.addEventListener('click', () => {
+    if (view.running || view.activeTab !== 'main') return;
+    sendPrompt('/compact', { visible: false });
+  });
   const version = document.createElement('span');
   version.className = 'agent-sidebar-version';
   version.textContent = view.version ? `v${view.version}` : '';
-  footer.append(button, version);
+  footer.append(button, usage, version);
+  view.footerUi = { usage };
+  updateSidebarUsage();
 }
 
 async function loadSlashSuggestions() {
@@ -5559,6 +5643,7 @@ function applyState(data) {
     if (versionLabel) versionLabel.textContent = `v${view.version}`;
   }
   view.usage = data.usage ?? null;
+  applyContextUsage(data);
   view.userTimes = Array.isArray(data.user_message_times)
     ? data.user_message_times
     : [];
@@ -6183,6 +6268,7 @@ function handleAgentEvent(params) {
         `上下文已压缩：${event.summarized_messages ?? 0} 条消息，${event.tokens_before ?? 0} → ${event.tokens_after ?? 0} tokens`,
         'agent-compaction',
       );
+      refreshContextUsage();
       break;
     case 'usage':
       if (event.session_usage) {
@@ -6244,6 +6330,7 @@ function handleMessage(method, params) {
         renderQueuedPrompts();
       }
       if (params.usage) view.usage = params.usage;
+      applyContextUsage(params);
       view.mainMessages = params.messages ?? [];
       view.mainMessagesOffset = Number(params.messages_offset ?? 0);
       view.mainMessagesTotal = Number(
@@ -6257,6 +6344,7 @@ function handleMessage(method, params) {
         loadTurnRail({ reset: true });
       }
       refreshHeaderData();
+      if (params.context_window === undefined) refreshContextUsage();
       break;
     }
     case 'turn_done': {
@@ -6268,6 +6356,7 @@ function handleMessage(method, params) {
       view.running = false;
       view.liveSubagents = new Map();
       if (params.usage) view.usage = params.usage;
+      applyContextUsage(params);
       view.mainMessages = params.messages ?? [];
       view.mainMessagesOffset = Number(params.messages_offset ?? 0);
       view.mainMessagesTotal = Number(
