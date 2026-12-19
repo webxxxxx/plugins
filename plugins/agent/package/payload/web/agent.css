@@ -974,3 +974,9 @@ body {
 
 /* 移除项目会话容器缩进，确保会话标题与项目标题左对齐 */
 .agent-project-sessions { padding-left: 0 !important; margin-left: 0 !important; border-left: 0 !important; }
+
+
+/* 会话状态指示器与项目文件夹图标中心对齐，同时保持标题左对齐 */
+.agent-session-row { padding: 8px 10px 7px 12px !important; }
+.agent-session-top { grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 9px; }
+.agent-session-meta { padding-left: 23px; }
