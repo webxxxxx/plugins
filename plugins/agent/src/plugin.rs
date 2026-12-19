@@ -3407,6 +3407,7 @@ impl Plugin for AgentPlugin {
             "project_create" => self.project_create(arguments),
             "project_rename" => self.project_rename(arguments),
             "project_delete" => self.project_delete(arguments),
+            "project_reveal" => self.project_reveal(arguments),
             "sessions_list" => self.sessions_list_json(),
             "session_new" => self.session_new(arguments),
             "session_delete" => self.session_delete(arguments),
@@ -4334,11 +4335,15 @@ mod tests {
 
         let project = call_json(&mut plugin, "project_create", &json!({"name": "proj-x"}));
         assert_eq!(project["project"]["name"], "proj-x");
-        let ToolOutcome::Error(_) =
+        let ToolOutcome::Error(message) =
             plugin.call("project_reveal", &json!({"name": "missing-project"}))
         else {
             panic!("revealing a missing project should fail");
         };
+        assert!(
+            message.contains("项目不存在"),
+            "unexpected project_reveal error: {message}"
+        );
         let session = call_json(&mut plugin, "session_new", &json!({"project": "proj-x"}));
         let project_session = session["session_id"]
             .as_str()
