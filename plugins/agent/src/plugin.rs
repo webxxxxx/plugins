@@ -168,6 +168,13 @@ impl ApprovalBridge {
         self.pending.lock().expect("approval lock poisoned").clear();
     }
 
+    fn clear_pending_for_session(&self, session_id: SessionId) {
+        self.pending
+            .lock()
+            .expect("approval lock poisoned")
+            .retain(|_, entry| entry.request.session_id != session_id);
+    }
+
     fn resolve(&self, tool_call_id: &str, decision: ApprovalDecision) -> bool {
         let entry = self
             .pending
@@ -519,7 +526,41 @@ struct ActiveSession {
 struct InnerState {
     core: Core,
     active: Option<ActiveSession>,
+    background: HashMap<SessionId, ActiveSession>,
     next_generation: u64,
+}
+
+fn session_running(state: &InnerState, id: SessionId) -> bool {
+    state
+        .active
+        .as_ref()
+        .is_some_and(|active| active.id == id && active.running)
+        || state
+            .background
+            .get(&id)
+            .is_some_and(|active| active.running)
+}
+
+fn running_session_count(state: &InnerState) -> usize {
+    usize::from(state.active.as_ref().is_some_and(|active| active.running))
+        + state
+            .background
+            .values()
+            .filter(|active| active.running)
+            .count()
+}
+
+/// 把当前聚焦会话移出 active：运行中则保留到 background，空闲则关闭并返回其 ID。
+fn retire_active(state: &mut InnerState) -> Option<SessionId> {
+    let old = state.active.take()?;
+    if old.running {
+        state.background.insert(old.id, old);
+        None
+    } else {
+        let id = old.id;
+        old.session.close();
+        Some(id)
+    }
 }
 
 fn standard_preset() -> Preset {
@@ -947,6 +988,7 @@ fn build_core(
         core_config = core_config.with_tool(Arc::new(tool));
     }
     core_config = core_config
+        .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_system_prompt(build_system_prompt(config, preset, &skills_root))
         .with_runtime_context(build_runtime_context(config, preset))
         .with_workspace_instructions(config.workspace_instructions);
@@ -1041,6 +1083,7 @@ impl AgentPlugin {
             state: Arc::new(Mutex::new(InnerState {
                 core,
                 active: None,
+                background: HashMap::new(),
                 next_generation: 1,
             })),
             session_overrides: StdMutex::new(session_overrides),
@@ -1315,6 +1358,7 @@ impl AgentPlugin {
         let session = Arc::new(session);
         let generation = state.next_generation;
         state.next_generation = state.next_generation.wrapping_add(1);
+        let closed = retire_active(&mut state);
         state.active = Some(ActiveSession {
             id,
             session: Arc::clone(&session),
@@ -1323,6 +1367,9 @@ impl AgentPlugin {
             _core_guard: state.core.clone(),
         });
         drop(state);
+        if let Some(closed_id) = closed {
+            self.bridge.clear_pending_for_session(closed_id);
+        }
         self.persist_active(id);
         self.persist_project(&project);
         self.sync_session_policy(id);
@@ -1435,13 +1482,20 @@ impl AgentPlugin {
             .store
             .list_sessions()
             .map_err(|error| format!("读取会话列表失败：{error}"))?;
-        let (active_id, active_running) = {
+        let (active_id, running_ids) = {
             let state = self.state.lock().await;
-            let active = state.active.as_ref();
-            (
-                active.map(|active| active.id),
-                active.is_some_and(|active| active.running),
-            )
+            let mut running_ids = std::collections::HashSet::new();
+            if let Some(active) = state.active.as_ref() {
+                if active.running {
+                    running_ids.insert(active.id);
+                }
+            }
+            for active in state.background.values() {
+                if active.running {
+                    running_ids.insert(active.id);
+                }
+            }
+            (state.active.as_ref().map(|active| active.id), running_ids)
         };
         let overrides = self
             .session_overrides
@@ -1499,8 +1553,8 @@ impl AgentPlugin {
                 "pinned": pinned,
                 "forked_from": forked_from,
                 "active": active_id == Some(meta.id),
-                "running": active_id == Some(meta.id) && active_running,
-                "running_subagents": if active_id == Some(meta.id) { running_subagents } else { 0 },
+                "running": running_ids.contains(&meta.id),
+                "running_subagents": if running_ids.contains(&meta.id) { running_subagents } else { 0 },
                 "subagent_count": subagent_count,
                 "last_user_at": last_user_at,
                 "workspace": meta.workspace.display().to_string(),
@@ -1554,6 +1608,7 @@ impl AgentPlugin {
             "reveal_supported": reveal_supported(),
             "session_id": session_id.map(|value| value.to_string()),
             "running": running,
+            "max_concurrent_sessions": self.config.max_concurrent_sessions,
         })
         .to_string())
     }
@@ -1564,10 +1619,7 @@ impl AgentPlugin {
             let session_id = session.id();
             let running = {
                 let state = self.state.lock().await;
-                state
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| active.id == session_id && active.running)
+                session_running(&state, session_id)
             };
             let (messages, compactions) = self.load_transcript_and_compactions(session_id).await;
             let pending_approvals = self.bridge.pending_for_session(session_id);
@@ -1638,6 +1690,7 @@ impl AgentPlugin {
                 "user_message_times": user_message_times,
                 "session_auto_approve": session_auto_approve,
                 "agent_mode": agent_mode,
+                "max_concurrent_sessions": self.config.max_concurrent_sessions,
                 "user_prompts": user_prompts,
                 "user_attachments": user_attachments,
                 "usage": usage_json(&session.usage()),
@@ -2019,18 +2072,17 @@ impl AgentPlugin {
             ),
         };
         self.runtime.block_on(async {
-            let (session_id, active_id, active_running) = {
+            let (session_id, active_id, requested_running) = {
                 let state = self.state.lock().await;
                 let active = state.active.as_ref();
+                let requested_id = requested.or_else(|| active.map(|active| active.id));
                 (
-                    requested
-                        .or_else(|| active.map(|active| active.id))
-                        .unwrap_or_else(|| {
-                            // 没有活动会话时在锁外 ensure；这里只做占位，后面会覆盖
-                            SessionId::from(0)
-                        }),
+                    requested_id.unwrap_or_else(|| {
+                        // 没有活动会话时在锁外 ensure；这里只做占位，后面会覆盖
+                        SessionId::from(0)
+                    }),
                     active.map(|active| active.id),
-                    active.is_some_and(|active| active.running),
+                    requested_id.is_some_and(|id| session_running(&state, id)),
                 )
             };
             let session_id = if session_id.get() == 0 {
@@ -2097,7 +2149,7 @@ impl AgentPlugin {
                 "compactions": compactions,
                 "workspace": meta.as_ref().map(|meta| meta.workspace.display().to_string()),
                 "project": meta.as_ref().and_then(|meta| project_for_workspace(&self.workspace, &meta.workspace)),
-                "running": active_id == Some(session_id) && active_running,
+                "running": requested_running,
                 "read_only": active_id != Some(session_id),
                 "last_user_at": summary.1,
                 "user_message_times": summary.2,
@@ -2133,10 +2185,7 @@ impl AgentPlugin {
                 .ok_or_else(|| format!("会话不存在：{session_id}"))?;
             let running = {
                 let state = self.state.lock().await;
-                state
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| active.id == session_id && active.running)
+                session_running(&state, session_id)
             };
             let title = session_title_from_messages(&loaded.messages);
             let (children, pending) = subagent_references(&loaded.messages);
@@ -2547,13 +2596,18 @@ impl AgentPlugin {
             ),
         };
         self.runtime.block_on(async {
-            let active_id = {
+            let (active_id, target_running) = {
                 let state = self.state.lock().await;
-                if state.active.as_ref().is_some_and(|active| active.running) {
-                    return Err("会话正在运行，请先停止或等待完成".to_string());
-                }
-                state.active.as_ref().map(|active| active.id)
+                let active_id = state.active.as_ref().map(|active| active.id);
+                let target = requested.or(active_id);
+                (
+                    active_id,
+                    target.is_some_and(|id| session_running(&state, id)),
+                )
             };
+            if target_running {
+                return Err("会话正在运行，请先停止或等待完成".to_string());
+            }
             let session_id = match requested.or(active_id) {
                 Some(id) => id,
                 None => self.ensure_session().await?.id(),
@@ -3215,6 +3269,7 @@ impl AgentPlugin {
         }
         self.runtime.block_on(async {
             let mut active_in_old = false;
+            let mut closed_id = None;
             {
                 let mut state = self.state.lock().await;
                 if let Some(active) = state.active.as_ref() {
@@ -3227,14 +3282,26 @@ impl AgentPlugin {
                         active_in_old = true;
                     }
                 }
+                if state.background.values().any(|active| {
+                    active.running
+                        && project_for_workspace(&self.workspace, active.session.workspace())
+                            .as_deref()
+                            == Some(name.as_str())
+                }) {
+                    return Err("项目内会话正在运行，请先停止或等待完成".to_string());
+                }
                 if active_in_old {
                     if let Some(old) = state.active.take() {
+                        closed_id = Some(old.id);
                         old.session.close();
                     }
                 }
             }
+            if let Some(id) = closed_id {
+                self.bridge.clear_pending_for_session(id);
+            }
             if active_in_old {
-                self.bridge.clear_pending();
+                self.clear_active_file();
             }
             std::fs::rename(&old_path, &new_path)
                 .map_err(|error| format!("重命名项目目录失败：{error}"))?;
@@ -3294,6 +3361,7 @@ impl AgentPlugin {
         }
         self.runtime.block_on(async {
             let mut active_in_project = false;
+            let mut closed_id = None;
             {
                 let mut state = self.state.lock().await;
                 if let Some(active) = state.active.as_ref() {
@@ -3306,14 +3374,25 @@ impl AgentPlugin {
                         active_in_project = true;
                     }
                 }
+                if state.background.values().any(|active| {
+                    active.running
+                        && project_for_workspace(&self.workspace, active.session.workspace())
+                            .as_deref()
+                            == Some(name.as_str())
+                }) {
+                    return Err("项目内会话正在运行，请先停止或等待完成".to_string());
+                }
                 if active_in_project {
                     if let Some(old) = state.active.take() {
+                        closed_id = Some(old.id);
                         old.session.close();
                     }
                 }
             }
+            if let Some(id) = closed_id {
+                self.bridge.clear_pending_for_session(id);
+            }
             if active_in_project {
-                self.bridge.clear_pending();
                 self.clear_active_file();
             }
             let metas = self
@@ -3702,17 +3781,14 @@ impl AgentPlugin {
         };
         self.runtime.block_on(async {
             let mut state = self.state.lock().await;
-            if state.active.as_ref().is_some_and(|active| active.running) {
-                return Err("当前会话正在运行，请先停止或等待完成".to_string());
-            }
             let active_project = self.active_project_from_state(&state);
             let project =
                 self.resolve_project_name(explicit_project.as_deref(), active_project.as_deref())?;
-            if let Some(old) = state.active.take() {
-                old.session.close();
-            }
-            self.bridge.clear_pending();
+            let closed = retire_active(&mut state);
             drop(state);
+            if let Some(closed_id) = closed {
+                self.bridge.clear_pending_for_session(closed_id);
+            }
             let (session, project) = self.open_new_session(Some(&project), None).await?;
             let id = session.id();
             self.emit_transcript(id, Usage::default()).await;
@@ -3743,31 +3819,39 @@ impl AgentPlugin {
                 if active.id == id {
                     return Ok(json!({"ok": true, "session_id": id.to_string()}).to_string());
                 }
-                if active.running {
-                    return Err("当前会话正在运行，请先停止或等待完成".to_string());
+            }
+            let project;
+            if let Some(target) = state.background.remove(&id) {
+                project = project_for_workspace(&self.workspace, target.session.workspace());
+                let closed = retire_active(&mut state);
+                state.active = Some(target);
+                drop(state);
+                if let Some(closed_id) = closed {
+                    self.bridge.clear_pending_for_session(closed_id);
+                }
+            } else {
+                let closed = retire_active(&mut state);
+                let session = state
+                    .core
+                    .resume_session(id)
+                    .await
+                    .map_err(|error| format!("切换会话失败：{error}"))?;
+                project = project_for_workspace(&self.workspace, session.workspace());
+                let session = Arc::new(session);
+                let generation = state.next_generation;
+                state.next_generation = state.next_generation.wrapping_add(1);
+                state.active = Some(ActiveSession {
+                    id,
+                    session,
+                    running: false,
+                    generation,
+                    _core_guard: state.core.clone(),
+                });
+                drop(state);
+                if let Some(closed_id) = closed {
+                    self.bridge.clear_pending_for_session(closed_id);
                 }
             }
-            if let Some(old) = state.active.take() {
-                old.session.close();
-            }
-            self.bridge.clear_pending();
-            let session = state
-                .core
-                .resume_session(id)
-                .await
-                .map_err(|error| format!("切换会话失败：{error}"))?;
-            let project = project_for_workspace(&self.workspace, session.workspace());
-            let session = Arc::new(session);
-            let generation = state.next_generation;
-            state.next_generation = state.next_generation.wrapping_add(1);
-            state.active = Some(ActiveSession {
-                id,
-                session,
-                running: false,
-                generation,
-                _core_guard: state.core.clone(),
-            });
-            drop(state);
             self.persist_active(id);
             if let Some(project) = project {
                 self.persist_project(&project);
@@ -3790,15 +3874,22 @@ impl AgentPlugin {
             }
             let (is_active, running, active_project) = {
                 let state = self.state.lock().await;
-                match &state.active {
-                    Some(active) if active.id == id => {
-                        (true, active.running, self.active_project_from_state(&state))
-                    }
-                    _ => (false, false, None),
-                }
+                let is_active = state.active.as_ref().is_some_and(|active| active.id == id);
+                let active_project = if is_active {
+                    self.active_project_from_state(&state)
+                } else {
+                    None
+                };
+                (is_active, session_running(&state, id), active_project)
             };
             if running {
                 return Err("当前会话正在运行，请先停止或等待完成".to_string());
+            }
+            {
+                let mut state = self.state.lock().await;
+                if let Some(background) = state.background.remove(&id) {
+                    background.session.close();
+                }
             }
             let selected_project = self.read_active_project().or(active_project);
             let deleted = self
@@ -3825,7 +3916,7 @@ impl AgentPlugin {
                         old.session.close();
                     }
                 }
-                self.bridge.clear_pending();
+                self.bridge.clear_pending_for_session(id);
                 self.clear_active_file();
                 let (session, project) = self
                     .open_new_session(None, selected_project.as_deref())
@@ -3930,10 +4021,7 @@ impl AgentPlugin {
             if state.active.as_ref().is_some_and(|active| active.running) {
                 return Err("当前会话正在运行，请先停止或等待完成".to_string());
             }
-            if let Some(old) = state.active.take() {
-                old.session.close();
-            }
-            self.bridge.clear_pending();
+            let closed = retire_active(&mut state);
             let fork = state
                 .core
                 .open_session(SessionOptions::new(
@@ -3967,6 +4055,9 @@ impl AgentPlugin {
                 _core_guard: state.core.clone(),
             });
             drop(state);
+            if let Some(closed_id) = closed {
+                self.bridge.clear_pending_for_session(closed_id);
+            }
             {
                 let mut overrides = self
                     .session_overrides
@@ -4241,6 +4332,9 @@ impl AgentPlugin {
                         return Err("不能归档当前活动会话，请先切换到其他会话".to_string());
                     }
                 }
+                if session_running(&state, id) {
+                    return Err("当前会话正在运行，请先停止或等待完成".to_string());
+                }
             }
             {
                 let mut overrides = self
@@ -4490,6 +4584,12 @@ impl AgentPlugin {
             self.sync_session_policy(session_id);
             let generation = {
                 let mut state = self.state.lock().await;
+                let max_concurrent = self.config.max_concurrent_sessions.max(1);
+                if running_session_count(&state) >= max_concurrent {
+                    return Err(format!(
+                        "已达最大并发会话数（{max_concurrent}），请等待其他会话结束或调大 max_concurrent_sessions"
+                    ));
+                }
                 let Some(active) = state.active.as_mut() else {
                     return Err("没有活动会话".to_string());
                 };
@@ -5408,7 +5508,19 @@ async fn pump_run(
             active.running = false;
         }
     }
+    let finished_background = if state
+        .background
+        .get(&session_id)
+        .is_some_and(|active| active.generation == generation)
+    {
+        state.background.remove(&session_id)
+    } else {
+        None
+    };
     drop(state);
+    if let Some(finished) = finished_background {
+        finished.session.close();
+    }
     emit(
         "notifications/message",
         json!({

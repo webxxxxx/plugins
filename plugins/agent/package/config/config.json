@@ -8,5 +8,6 @@
   "approval_timeout_secs": 300,
   "web_tools": true,
   "system_prompt": "",
-  "workspace_instructions": true
+  "workspace_instructions": true,
+  "max_concurrent_sessions": 4
 }

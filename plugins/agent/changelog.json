@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.34.0",
+      "date": "2026-12-19",
+      "changes": [
+        "支持多会话并发：新增 max_concurrent_sessions 配置（默认 4，1–16）；切换/新建会话时旧运行会话保留后台，后台会话完成/失败通知 UI 并标绿；sessions_json 返回所有运行中会话；UI 允许运行中切换/新建会话，当前及后台运行显示等待 spinner。"
+      ]
+    },
+    {
       "version": "0.33.5",
       "date": "2026-12-19",
       "changes": [

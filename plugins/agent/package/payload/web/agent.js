@@ -1084,7 +1084,7 @@ function updateChrome() {
     cancel.setAttribute('aria-label', cancelTitle);
   }
   if (compact) compact.disabled = view.running || readonlyActive;
-  if (newSession) newSession.disabled = view.running;
+  if (newSession) newSession.disabled = false;
   updateHeaderControls();
   renderChatTabs();
   renderSessions();
@@ -1338,10 +1338,6 @@ function renderSearchResults(container, results) {
       .join(' · ');
     row.append(title, snippet, meta);
     row.addEventListener('click', () => {
-      if (view.running) {
-        showError('当前会话正在运行，请先停止或等待完成');
-        return;
-      }
       if (result.id === view.sessionId) return;
       switchSession(result.id);
     });
@@ -1638,10 +1634,6 @@ function renderSessions() {
       meta.textContent = metaParts.join(' · ');
       row.append(top, meta);
       row.addEventListener('click', () => {
-        if (view.running) {
-          showError('当前会话正在运行，请先停止或等待完成');
-          return;
-        }
         if (session.id !== view.sessionId) switchSession(session.id);
       });
       rows.append(row);
@@ -5027,7 +5019,6 @@ function drainQueuedPrompt() {
 }
 
 async function newSession() {
-  if (view.running) return;
   try {
     const args = view.selectedProject ? { project: view.selectedProject } : {};
     await ui.invoke('session_new', args, { timeoutMs: 30000 });
@@ -5146,7 +5137,6 @@ async function deleteSession(session) {
 }
 
 async function switchSession(id) {
-  if (view.running) return;
   try {
     await ui.invoke('session_switch', { session_id: id }, { timeoutMs: 30000 });
     clearUnreadDone(id);
@@ -5219,7 +5209,13 @@ function handleAgentEvent(params) {
     if (
       ['turn_done', 'cancelled', 'error', 'model_error', 'job_settled'].includes(event.type)
     ) {
-      view.sessionRunningStates.set(String(params.session_id), false);
+      const key = String(params.session_id);
+      view.sessionRunningStates.set(key, false);
+      const background = view.sessions.find((session) => String(session.id) === key);
+      if (background) {
+        background.running = false;
+        background.running_subagents = 0;
+      }
       markSessionDoneIfBackground(params.session_id);
     }
     return;
