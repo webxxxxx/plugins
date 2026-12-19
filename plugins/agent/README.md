@@ -60,7 +60,7 @@
 | `project_rename` / `project_delete` | 重命名/删除项目并同步会话元数据与日志 |
 | `sessions_list` | 列出所有会话的标题、所属项目、归档/活动/运行状态 |
 | `session_new` | 关闭当前会话、清理待审批、在指定/当前/默认项目下新建会话 |
-| `session_delete` | 永久删除会话日志与元数据；当前活动会话删除后同项目新建 |
+| `session_delete` | 永久删除会话日志与元数据并清理无引用的孤儿 blob；当前活动会话删除后同项目新建 |
 | `session_switch` | 切换到指定会话并恢复其 JSONL 历史 |
 | `session_rename` | 重命名会话并持久化标题 |
 | `session_archive` / `session_unarchive` | 归档/取消归档（保留日志，仅从默认列表隐藏） |
@@ -93,9 +93,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.41.1-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.41.2-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.41.1-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.41.2-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

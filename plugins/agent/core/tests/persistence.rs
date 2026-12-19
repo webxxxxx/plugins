@@ -326,6 +326,35 @@ async fn jsonl_store_blob_refs_and_delete_clean_unreferenced_blobs() {
     ));
 }
 
+#[tokio::test]
+async fn jsonl_store_cleanup_removes_historical_orphan_blobs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path());
+    let session = SessionId::from(11);
+    store
+        .create_session(meta(session, temp.path()))
+        .await
+        .expect("create session");
+    let referenced = store.write_blob(b"kept").await.expect("referenced blob");
+    let orphan = store.write_blob(b"orphan").await.expect("orphan blob");
+    store
+        .append(session, blob_record(1, "call_kept", referenced.clone(), 4))
+        .await
+        .expect("append referenced");
+    store
+        .cleanup_orphaned_blobs()
+        .await
+        .expect("cleanup orphans");
+    assert_eq!(
+        store.read_blob(&referenced).await.expect("referenced remains"),
+        b"kept"
+    );
+    assert!(matches!(
+        store.read_blob(&orphan).await,
+        Err(SessionStoreError::MissingBlob(_))
+    ));
+}
+
 struct RecordingProvider {
     requests: Arc<Mutex<Vec<Vec<Message>>>>,
 }
