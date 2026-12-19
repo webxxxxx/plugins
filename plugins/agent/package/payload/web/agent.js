@@ -2976,7 +2976,9 @@ function renderPresetsTab(dom) {
 function renderMcpForm(dom, editing) {
   const server = editing.server ?? {};
   const projects = settingsState.mcp?.projects ?? [];
-  const coreServers = settingsState.mcp?.core_servers ?? [];
+  const coreServers = (settingsState.mcp?.core_servers ?? []).filter(
+    (item) => !item.reserved && item.name !== 'local',
+  );
   const form = document.createElement('div');
   form.className = 'agent-settings-form';
   form.append(
@@ -3005,6 +3007,14 @@ function renderMcpForm(dom, editing) {
   const enabled = document.createElement('input');
   enabled.type = 'checkbox';
   enabled.checked = server.enabled !== false;
+  const allowTools = settingsInput(
+    (server.allow_tools ?? []).join(', '),
+    '允许的工具，逗号分隔；留空=全部（保留能力除外），支持 prefix*',
+  );
+  const denyTools = settingsInput(
+    (server.deny_tools ?? []).join(', '),
+    '禁止的工具，逗号分隔，支持 prefix*',
+  );
   const projectBoxes = [];
   const projectList = document.createElement('div');
   projectList.className = 'agent-settings-projects';
@@ -3023,6 +3033,8 @@ function renderMcpForm(dom, editing) {
     settingsField('核心 server', name, '来自系统组件 MCP 出站客户端的 servers 配置'),
     settingsField('描述', description),
     settingsField('启用', enabled),
+    settingsField('允许工具', allowTools, '留空=全部；逗号分隔；支持 prefix*'),
+    settingsField('禁止工具', denyTools, '优先于允许列表；逗号分隔；支持 prefix*'),
     settingsField('所有项目使用', allProjects),
     settingsField('指定项目使用', projectList),
   );
@@ -3039,6 +3051,14 @@ function renderMcpForm(dom, editing) {
       projects: projectBoxes.filter((box) => box.checked).map((box) => box.value),
       all_projects: allProjects.checked,
       enabled: enabled.checked,
+      allow_tools: allowTools.value
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean),
+      deny_tools: denyTools.value
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean),
     };
     if (!editing.isNew && server.id) payload.id = server.id;
     try {
@@ -3080,16 +3100,19 @@ function renderMcpTab(dom) {
   list.className = 'agent-settings-list';
   for (const core of coreServers) {
     const server = assignments.get(core.name);
+    const reserved = Boolean(core.reserved) || core.name === 'local';
     const card = document.createElement('div');
     card.className = 'agent-settings-card';
     const info = document.createElement('div');
     info.className = 'agent-settings-card-info';
     const title = document.createElement('div');
     title.className = 'agent-settings-card-title';
-    title.textContent = core.name;
+    title.textContent = reserved ? `${core.name}（宿主桥接保留，已禁用）` : core.name;
     const desc = document.createElement('div');
     desc.className = 'agent-settings-card-desc';
-    desc.textContent = `${core.transport || '未知传输'}${server?.description ? ` · ${server.description}` : ''}`;
+    desc.textContent = reserved
+      ? '宿主桥接 server 不会暴露给 agent，也不能分配给项目。'
+      : `${core.transport || '未知传输'}${server?.description ? ` · ${server.description}` : ''}`;
     const meta = document.createElement('div');
     meta.className = 'agent-settings-card-meta';
     const scope = !server
@@ -3099,19 +3122,33 @@ function renderMcpTab(dom) {
         : (server.projects ?? []).length > 0
           ? (server.projects ?? []).join('、')
           : '未指定项目';
-    meta.textContent = `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}`;
+    const policy = server
+      ? [
+          (server.allow_tools ?? []).length > 0
+            ? `允许 ${(server.allow_tools ?? []).join('、')}`
+            : '',
+          (server.deny_tools ?? []).length > 0
+            ? `禁止 ${(server.deny_tools ?? []).join('、')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+    meta.textContent = `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}${policy ? ` · ${policy}` : ''}`;
     info.append(title, desc, meta);
     const actions = document.createElement('div');
     actions.className = 'agent-settings-actions';
-    actions.append(
-      settingsActionButton('edit', '编辑 MCP 项目分配', () => {
-        settingsState.editing = {
-          isNew: !server,
-          server: server ?? { name: core.name, description: core.transport || '' },
-        };
-        renderSettings();
-      }),
-    );
+    if (!reserved) {
+      actions.append(
+        settingsActionButton('edit', '编辑 MCP 项目分配', () => {
+          settingsState.editing = {
+            isNew: !server,
+            server: server ?? { name: core.name, description: core.transport || '' },
+          };
+          renderSettings();
+        }),
+      );
+    }
     if (server) {
       actions.append(
         settingsActionButton('trash', '移除 MCP 项目分配', async () => {

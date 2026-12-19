@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.24.5",
+      "date": "2026-12-19",
+      "changes": [
+        "MCP 安全边界：禁止把宿主桥接 server local 分配给 agent 项目；跳过保留工具命名空间（agent./mcp./secret./svc./plugin./flow./store./openai.）；新增 server 级 allow_tools/deny_tools（精确或 prefix*，deny 优先），设置页可编辑并显示策略。"
+      ]
+    },
+    {
       "version": "0.24.4",
       "date": "2026-12-19",
       "changes": [

@@ -316,6 +316,95 @@ struct McpServer {
     all_projects: bool,
     #[serde(default = "default_mcp_enabled")]
     enabled: bool,
+    /// 允许的远端工具名或 `prefix*`；空表示不限制（保留能力与 deny 仍生效）。
+    #[serde(default)]
+    allow_tools: Vec<String>,
+    /// 禁止的远端工具名或 `prefix*`；优先于 allow。
+    #[serde(default)]
+    deny_tools: Vec<String>,
+}
+
+/// 宿主内置桥接 server 暴露宿主全部能力，禁止分配给 agent 项目。
+const RESERVED_MCP_SERVERS: &[&str] = &["local"];
+/// 保留能力命名空间：任何 MCP server 都不能向 agent 暴露这些工具。
+const RESERVED_MCP_TOOL_PREFIXES: &[&str] = &[
+    "agent.", "mcp.", "secret.", "svc.", "plugin.", "flow.", "store.", "openai.",
+];
+
+fn is_reserved_mcp_server(name: &str) -> bool {
+    RESERVED_MCP_SERVERS
+        .iter()
+        .any(|reserved| name.trim().eq_ignore_ascii_case(reserved))
+}
+
+fn is_reserved_mcp_tool(name: &str) -> bool {
+    let name = name.trim();
+    RESERVED_MCP_TOOL_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+fn mcp_rule_matches(rule: &str, tool: &str) -> bool {
+    let rule = rule.trim();
+    if rule == "*" {
+        return true;
+    }
+    if let Some(prefix) = rule.strip_suffix('*') {
+        tool.starts_with(prefix)
+    } else {
+        tool == rule
+    }
+}
+
+fn mcp_tool_allowed(server: &McpServer, tool: &str) -> bool {
+    if is_reserved_mcp_server(&server.name) || is_reserved_mcp_tool(tool) {
+        return false;
+    }
+    if server
+        .deny_tools
+        .iter()
+        .any(|rule| mcp_rule_matches(rule, tool))
+    {
+        return false;
+    }
+    if !server.allow_tools.is_empty()
+        && !server
+            .allow_tools
+            .iter()
+            .any(|rule| mcp_rule_matches(rule, tool))
+    {
+        return false;
+    }
+    true
+}
+
+fn parse_mcp_tool_rules(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, String> {
+    let mut rules: Vec<String> = Vec::new();
+    match object.get(key) {
+        None => {}
+        Some(Value::Array(items)) => {
+            for item in items {
+                let Some(rule) = item.as_str() else {
+                    return Err(format!("{key} must contain strings"));
+                };
+                let rule = rule.trim();
+                if rule.is_empty() || rule.chars().count() > 100 {
+                    return Err(format!("{key} entries must be 1..=100 characters"));
+                }
+                if !rules.iter().any(|existing| existing == rule) {
+                    rules.push(rule.to_string());
+                }
+            }
+        }
+        Some(_) => return Err(format!("{key} must be an array of strings")),
+    }
+    if rules.len() > 200 {
+        return Err(format!("{key} allows at most 200 rules"));
+    }
+    Ok(rules)
 }
 
 fn default_mcp_enabled() -> bool {
@@ -652,6 +741,13 @@ fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<Ho
     let mut used = HashSet::new();
     let mut tools = Vec::new();
     for server in mcp.servers.iter().filter(|server| server.enabled) {
+        if is_reserved_mcp_server(&server.name) {
+            log_warn!(
+                "跳过保留 MCP server：{}（宿主桥接不允许暴露给 agent）",
+                server.name
+            );
+            continue;
+        }
         let allowed = mcp_allowed_workspaces(workspace, server);
         if allowed.is_empty() {
             continue;
@@ -680,6 +776,9 @@ fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<Ho
             else {
                 continue;
             };
+            if !mcp_tool_allowed(server, remote_name) {
+                continue;
+            }
             let description = item
                 .get("description")
                 .or_else(|| item.get("desc"))
@@ -2185,12 +2284,33 @@ impl AgentPlugin {
                 }
                 Err(error) => (json!([]), Value::String(error.to_string())),
             };
+        let core_servers = match core_servers {
+            Value::Array(items) => Value::Array(
+                items
+                    .into_iter()
+                    .map(|mut item| {
+                        let reserved = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(is_reserved_mcp_server);
+                        if let Some(object) = item.as_object_mut() {
+                            object.insert("reserved".to_string(), json!(reserved));
+                            object.insert("host_bridge".to_string(), json!(reserved));
+                        }
+                        item
+                    })
+                    .collect(),
+            ),
+            other => other,
+        };
         Ok(json!({
             "ok": true,
             "servers": state.servers,
             "core_servers": core_servers,
             "core_error": core_error,
             "projects": projects,
+            "reserved_servers": RESERVED_MCP_SERVERS,
+            "reserved_tool_prefixes": RESERVED_MCP_TOOL_PREFIXES,
         })
         .to_string())
     }
@@ -2234,6 +2354,8 @@ impl AgentPlugin {
                     | "projects"
                     | "all_projects"
                     | "enabled"
+                    | "allow_tools"
+                    | "deny_tools"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -2245,6 +2367,13 @@ impl AgentPlugin {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| "name must be a non-empty string".to_string())?
             .to_string();
+        if is_reserved_mcp_server(&name) {
+            return Err(format!(
+                "MCP server “{name}” 是宿主桥接保留 server，禁止分配给 agent 项目"
+            ));
+        }
+        let allow_tools = parse_mcp_tool_rules(object, "allow_tools")?;
+        let deny_tools = parse_mcp_tool_rules(object, "deny_tools")?;
         let command = object
             .get("command")
             .and_then(Value::as_str)
@@ -2341,6 +2470,8 @@ impl AgentPlugin {
             projects: if all_projects { Vec::new() } else { projects },
             all_projects,
             enabled,
+            allow_tools,
+            deny_tools,
         };
         if let Some(existing) = state.servers.iter_mut().find(|item| item.id == id) {
             *existing = server.clone();
@@ -4690,6 +4821,26 @@ mod tests {
             .expect("servers")
             .iter()
             .any(|server| server["id"] == mcp_id && server["projects"][0] == "proj-x"));
+        let ToolOutcome::Error(message) = plugin.call(
+            "mcp_save",
+            &json!({"name": "local", "projects": ["proj-x"]}),
+        ) else {
+            panic!("reserved host bridge server must be rejected");
+        };
+        assert!(message.contains("保留"), "unexpected error: {message}");
+        let filtered = call_json(
+            &mut plugin,
+            "mcp_save",
+            &json!({
+                "name": "mock-mcp",
+                "id": mcp_id,
+                "projects": ["proj-x"],
+                "allow_tools": ["read_*", "list"],
+                "deny_tools": ["delete_*"]
+            }),
+        );
+        assert_eq!(filtered["server"]["allow_tools"][0], "read_*");
+        assert_eq!(filtered["server"]["deny_tools"][0], "delete_*");
         let ToolOutcome::Error(_) = plugin.call(
             "mcp_save",
             &json!({"name": "bad", "command": "node", "projects": ["missing"]}),
@@ -5115,6 +5266,33 @@ mod tests {
     }
 
     #[test]
+    fn mcp_tool_policy_blocks_reserved_and_honors_allow_deny() {
+        let mut server = McpServer {
+            id: "mcp-policy".to_string(),
+            name: "demo".to_string(),
+            description: String::new(),
+            command: String::new(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            projects: vec!["proj-a".to_string()],
+            all_projects: false,
+            enabled: true,
+            allow_tools: vec!["read_*".to_string(), "list".to_string()],
+            deny_tools: vec!["read_secret*".to_string()],
+        };
+        assert!(mcp_tool_allowed(&server, "read_file"));
+        assert!(mcp_tool_allowed(&server, "list"));
+        assert!(!mcp_tool_allowed(&server, "read_secret_key"));
+        assert!(!mcp_tool_allowed(&server, "write_file"));
+        assert!(!mcp_tool_allowed(&server, "agent.approve"));
+        assert!(!mcp_tool_allowed(&server, "mcp.call"));
+        server.name = "local".to_string();
+        server.allow_tools.clear();
+        server.deny_tools.clear();
+        assert!(!mcp_tool_allowed(&server, "read_file"));
+    }
+
+    #[test]
     fn mcp_allowed_workspaces_and_tool_names_follow_contract() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().join("workspace");
@@ -5130,6 +5308,8 @@ mod tests {
             projects: vec!["proj-a".to_string()],
             all_projects: false,
             enabled: true,
+            allow_tools: vec!["read_*".to_string()],
+            deny_tools: vec!["delete_*".to_string()],
         };
         let allowed = mcp_allowed_workspaces(&root, &server);
         assert_eq!(allowed.len(), 1);
