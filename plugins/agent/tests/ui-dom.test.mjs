@@ -90,6 +90,27 @@ const stateMarkdown = {
 
 const markdown = '# 标题\n\n**加粗** 和 `code`\n\n- 列表项\n';
 
+const stateProcess = {
+  ...stateMarkdown,
+  user_prompts: ['检查'],
+  messages: [
+    { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'p1', name: 'exec', arguments: '{"argv":["git","status"]}' },
+        { id: 'p2', name: 'read_file', arguments: '{"path":"notes.txt"}' },
+      ],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    { role: 'tool', content: 'M notes.txt', tool_calls: [], tool_call_id: 'p1', image_count: 0 },
+    { role: 'tool', content: 'hello', tool_calls: [], tool_call_id: 'p2', image_count: 0 },
+    { role: 'assistant', content: '完成。', tool_calls: [], tool_call_id: null, image_count: 0 },
+  ],
+};
+
 function startServer(stub, checkScript) {
   const server = http.createServer((req, res) => {
     res.setHeader('Connection', 'close');
@@ -272,6 +293,27 @@ await runCheck(
   { modemenu: 'true', modeicons: 'true', modebutton: 'true' },
 );
 console.log('ui-dom mode icons test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateProcess }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const latest = document.querySelector('.agent-process-latest')?.textContent ?? '';
+    const labels = [...document.querySelectorAll('.agent-tool-label')];
+    const execLabel = labels.find((node) => node.textContent.includes('执行命令'));
+    body.dataset.processdetail = String(
+      latest.includes('读取文件') &&
+        latest.includes('notes.txt') &&
+        latest.includes('2 步') &&
+        labels.some((node) => node.textContent.includes('执行命令') && node.textContent.includes('git status')) &&
+        labels.some((node) => node.textContent.includes('读取文件') && node.textContent.includes('notes.txt')),
+    );
+    body.dataset.processtitle = String(execLabel?.title === 'git status');
+  }, 1200);`,
+  { processdetail: 'true', processtitle: 'true' },
+);
+console.log('ui-dom process step detail test passed');
 
 await runCheck(
   browser,

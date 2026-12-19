@@ -2588,18 +2588,88 @@ function contextStepLabel(message) {
   return skill ? `加载技能 · ${skill}` : '上下文注入';
 }
 
+function singleLineText(value) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function truncateStepText(text, max = 88) {
+  const value = singleLineText(text);
+  if (value.length <= max) return value;
+  return `${value.slice(0, max - 1)}…`;
+}
+
+function toolCallDetail(call, args = parseToolArguments(call)) {
+  const name = call?.name || '';
+  const object = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const text = (value) => (typeof value === 'string' ? singleLineText(value) : '');
+  if (name === 'Skill') return text(object.name);
+  if (name === 'read_file' || name === 'write_file' || name === 'edit_file') {
+    return text(object.path);
+  }
+  if (name === 'grep' || name === 'glob') {
+    const pattern = text(object.pattern);
+    const path = text(object.path);
+    return path ? `${pattern} · ${path}` : pattern;
+  }
+  if (name === 'exec') {
+    if (Array.isArray(object.argv)) {
+      return singleLineText(object.argv.map((item) => String(item ?? '')).join(' '));
+    }
+    return text(object.command);
+  }
+  if (name === 'jobs') {
+    const action = text(object.action);
+    const argv = Array.isArray(object.argv)
+      ? singleLineText(object.argv.map((item) => String(item ?? '')).join(' '))
+      : '';
+    const target = argv || text(object.id);
+    return [action, target].filter(Boolean).join(' · ');
+  }
+  if (name === 'subagent') {
+    const access = text(object.access);
+    const prompt = text(object.prompt);
+    return [access, prompt].filter(Boolean).join(' · ');
+  }
+  if (name === 'web_fetch') return text(object.url);
+  if (name === 'web_search') {
+    if (Array.isArray(object.queries)) {
+      return singleLineText(object.queries.map((item) => String(item ?? '')).join(' / '));
+    }
+    return text(object.query);
+  }
+  for (const key of ['description', 'query', 'url', 'path', 'prompt', 'name']) {
+    const value = text(object[key]);
+    if (value) return value;
+  }
+  return '';
+}
+
 function toolCallStepLabel(call) {
   const name = call?.name || '未知';
-  if (name === 'Skill') {
-    const skillName = parseToolArguments(call).name || '';
-    return skillName ? `加载技能 · ${skillName}` : '加载技能';
+  const args = parseToolArguments(call);
+  const detail = truncateStepText(toolCallDetail(call, args));
+  if (name === 'Skill') return detail ? `加载技能 · ${detail}` : '加载技能';
+  if (name === 'write_file' || name === 'edit_file') {
+    const filePath = filePathFromCall(call);
+    if (filePath) {
+      return `${name === 'write_file' ? '写入文件' : '编辑文件'} · ${baseName(filePath)}`;
+    }
   }
-  const filePath = filePathFromCall(call);
-  if (filePath) {
-    return `${name === 'write_file' ? '写入文件' : '编辑文件'} · ${baseName(filePath)}`;
-  }
-  if (name === 'exec') return '执行命令';
-  return `调用工具 · ${name}`;
+  const labels = {
+    read_file: '读取文件',
+    write_file: '写入文件',
+    edit_file: '编辑文件',
+    exec: '执行命令',
+    grep: '搜索',
+    glob: '匹配文件',
+    subagent: '子代理',
+    jobs: '后台任务',
+    web_fetch: '抓取网页',
+    web_search: '搜索网页',
+  };
+  const label = labels[name];
+  if (label) return detail ? `${label} · ${detail}` : label;
+  return detail ? `调用工具 · ${name} · ${detail}` : `调用工具 · ${name}`;
 }
 
 function toolResultStepLabel(message, toolName) {
@@ -2630,7 +2700,9 @@ function createProcessGroup() {
 
 function addProcessStep(group, label, node) {
   group.count += 1;
-  group.latest.textContent = `${label || '步骤'} · ${group.count} 步`;
+  const latestText = `${label || '步骤'} · ${group.count} 步`;
+  group.latest.textContent = latestText;
+  group.latest.title = latestText;
   node.classList.add('agent-process-item');
   group.body.append(node);
   return node;
@@ -2703,21 +2775,18 @@ function appendToolCard(container, call) {
   if (name === 'Skill') {
     const skillName = args.name || '';
     label.textContent = skillName ? `加载技能 · ${skillName}` : '加载技能';
+    if (skillName) label.title = skillName;
   } else if (filePath) {
     label.append(document.createTextNode(name === 'write_file' ? '写入文件 · ' : '编辑文件 · '));
     const highlighted = document.createElement('span');
     highlighted.className = 'agent-file-name-highlight';
     highlighted.textContent = baseName(filePath);
     label.append(highlighted);
+    label.title = filePath;
   } else {
-    label.append(document.createTextNode(`工具调用 · ${name}`));
-    const description = typeof args.description === 'string' ? args.description.trim() : '';
-    if (description) {
-      const desc = document.createElement('span');
-      desc.className = 'agent-tool-desc';
-      desc.textContent = ` · ${description}`;
-      label.append(desc);
-    }
+    label.textContent = toolCallStepLabel(call);
+    const detail = singleLineText(toolCallDetail(call, args));
+    if (detail) label.title = detail;
   }
   summary.append(chevron, icon, label);
   details._pendingOutputs = [];

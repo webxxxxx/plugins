@@ -1063,7 +1063,6 @@ body {
 .agent-skill-row[open] > summary .agent-tool-chevron { transform: rotate(90deg); }
 .agent-tool-icon { display: inline-flex; align-items: center; color: #8b93a1; flex: 0 0 auto; }
 .agent-tool-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6b7280; font-size: 13px; }
-.agent-tool-desc { color: #9ca3af; }
 .agent-tool-body {
   margin: 4px 0 8px;
   border: 1px solid #eef0f3;
