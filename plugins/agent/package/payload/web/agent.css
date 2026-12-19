@@ -953,3 +953,16 @@ body {
 .agent-project-row.active .agent-project-toggle svg { color: #4f8df7 !important; }
 .agent-project-row:hover .agent-project-toggle svg,
 .agent-project-row.active:hover .agent-project-toggle svg { color: #3b7bea !important; }
+
+
+/* 会话时间行与标题左对齐 */
+.agent-session-top {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 3px;
+  align-items: center;
+}
+.agent-session-top .agent-session-dot,
+.agent-session-top .agent-session-waiting { margin-right: 0 !important; justify-self: center; }
+.agent-session-top .agent-session-waiting { width: 14px; height: 14px; }
+.agent-session-meta { padding-left: 17px; }
