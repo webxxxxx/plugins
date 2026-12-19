@@ -4439,7 +4439,6 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
             "/XML",
             &xml_path.to_string_lossy(),
             "/F",
-            "/Z",
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -4459,7 +4458,7 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
             cleanup(true);
             format!("执行 schtasks /Run 失败：{error}")
         })?;
-    cleanup(!run.status.success());
+    cleanup(true);
     if !run.status.success() {
         return Err(format!(
             "schtasks /Run 失败：{}",
