@@ -49,11 +49,15 @@ impl Locator {
                 key_file: PathBuf::from(key_file),
             });
         }
-        let root = components_root().ok_or_else(|| {
-            "找不到 secret 组件：宿主没有提供 SVCD_PLUGIN_DIR，也设不了 SVCD_SECRET_VAULT"
-                .to_string()
+        let plugin_dir = std::env::var_os("SVCD_PLUGIN_DIR")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                "找不到 secret 组件：宿主没有提供 SVCD_PLUGIN_DIR，也设不了 SVCD_SECRET_VAULT"
+                    .to_string()
+            })?;
+        let secret_dir = find_secret_dir(Path::new(&plugin_dir)).ok_or_else(|| {
+            "找不到 secret 组件：SVCD_PLUGIN_DIR 没有可用的 secret 目录".to_string()
         })?;
-        let secret_dir = root.join("secret");
         let locator_file = secret_dir.join("data").join("locations.json");
         if let Ok(text) = fs::read_to_string(&locator_file) {
             let value: Value = serde_json::from_str(&text)
@@ -87,10 +91,46 @@ impl Locator {
     }
 }
 
-/// `<data>/cores`：由 `SVCD_PLUGIN_DIR`（`<data>/cores/<id>`）推出来。
-fn components_root() -> Option<PathBuf> {
-    let dir = std::env::var_os("SVCD_PLUGIN_DIR").filter(|value| !value.is_empty())?;
-    Path::new(&dir).parent().map(Path::to_path_buf)
+/// 从一个组件的 `SVCD_PLUGIN_DIR` 推出 secret 组件目录的候选。
+///
+/// 新安装把 secret 放在 `<data>/cores/secret`；普通插件在
+/// `<data>/plugins/<id>`，核心组件在 `<data>/cores/<id>`。旧的
+/// `<data>/plugins/secret` 仍作为兼容候选保留。
+fn secret_dir_candidates(plugin_dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let Some(parent) = plugin_dir.parent() else {
+        return candidates;
+    };
+    let plugins_layout = parent.file_name().is_some_and(|name| name == "plugins");
+    if plugins_layout {
+        if let Some(data_root) = parent.parent() {
+            candidates.push(data_root.join("cores").join("secret"));
+        }
+        candidates.push(parent.join("secret"));
+    } else {
+        candidates.push(parent.join("secret"));
+        if let Some(data_root) = parent.parent() {
+            let candidate = data_root.join("cores").join("secret");
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+    }
+    candidates
+}
+
+fn find_secret_dir(plugin_dir: &Path) -> Option<PathBuf> {
+    let candidates = secret_dir_candidates(plugin_dir);
+    candidates
+        .iter()
+        .find(|dir| dir.join("data").join("locations.json").is_file())
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|dir| dir.join("data").join("master.key").is_file())
+        })
+        .cloned()
+        .or_else(|| candidates.into_iter().next())
 }
 
 /// 一个 vault：组 → 项 → 密文。
@@ -488,6 +528,34 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("dir");
         dir
+    }
+
+    #[test]
+    fn secret_dir_resolves_core_from_plugin_and_core_layouts() {
+        let base = temp_dir("locations");
+        let secret = base.join("cores").join("secret");
+        fs::create_dir_all(secret.join("data")).expect("secret data");
+        fs::write(secret.join("data").join("locations.json"), "{}").expect("locations");
+        let plugin_dir = base.join("plugins").join("agent");
+        fs::create_dir_all(&plugin_dir).expect("plugin dir");
+        assert_eq!(find_secret_dir(&plugin_dir), Some(secret.clone()));
+
+        let core_dir = base.join("cores").join("openai");
+        fs::create_dir_all(&core_dir).expect("core dir");
+        assert_eq!(find_secret_dir(&core_dir), Some(secret));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn secret_dir_keeps_legacy_plugin_location() {
+        let base = temp_dir("legacy");
+        let legacy = base.join("plugins").join("secret");
+        fs::create_dir_all(legacy.join("data")).expect("legacy data");
+        fs::write(legacy.join("data").join("master.key"), "key").expect("master");
+        let plugin_dir = base.join("plugins").join("web-search");
+        fs::create_dir_all(&plugin_dir).expect("plugin dir");
+        assert_eq!(find_secret_dir(&plugin_dir), Some(legacy));
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]
