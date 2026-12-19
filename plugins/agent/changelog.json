@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.18",
+      "date": "2026-12-20",
+      "changes": [
+        "宿主工具元数据质量：canonical 名映射到唯一可读名称（webxui_list_pages/svcd_services，canonical 保留供 mcp.call，describe/call 两者均接受）；描述补充插件/服务显示名（svcd.services）、用途、读写/生命周期禁用/先搜索目录等约束并限长；inputSchema 规范化为对象 schema，异常 schema 降级为空对象并标注；宿主 file.* 与已启用 web_tools 时的 web-search.search/web-fetch.fetch 不进入目录，目录搜索与报错给出原生工具替代关系。"
+      ]
+    },
+    {
       "version": "0.41.17",
       "date": "2026-12-20",
       "changes": [
