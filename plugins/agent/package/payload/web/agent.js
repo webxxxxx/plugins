@@ -23,6 +23,8 @@ const view = {
   showArchived: false,
   stream: null,
   collapsedProjects: new Set(loadCollapsedProjects()),
+  unreadDoneSessions: new Set(loadUnreadDoneSessions()),
+  sessionRunningStates: new Map(),
   childTabs: [],
   fileTabs: [],
   activeTab: 'main',
@@ -322,6 +324,68 @@ function saveCollapsedProjects() {
   } catch {
     // 存储不可用时只保留当前会话内折叠状态。
   }
+}
+
+function loadUnreadDoneSessions() {
+  try {
+    const raw = window.localStorage.getItem('agent.unreadDoneSessions');
+    const value = raw ? JSON.parse(raw) : [];
+    return Array.isArray(value) ? value.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveUnreadDoneSessions() {
+  try {
+    window.localStorage.setItem(
+      'agent.unreadDoneSessions',
+      JSON.stringify([...view.unreadDoneSessions]),
+    );
+  } catch {
+    // 存储不可用时仅保留当前页面内的完成标记。
+  }
+}
+
+function clearUnreadDone(sessionId) {
+  if (!sessionId) return;
+  if (view.unreadDoneSessions.delete(String(sessionId))) {
+    saveUnreadDoneSessions();
+    renderSessions();
+  }
+}
+
+function markSessionDoneIfBackground(sessionId) {
+  if (!sessionId) return;
+  const key = String(sessionId);
+  if (key === String(view.sessionId ?? '')) return;
+  view.unreadDoneSessions.add(key);
+  saveUnreadDoneSessions();
+  renderSessions();
+}
+
+function observeSessionStates(sessions) {
+  const current = view.sessionId ? String(view.sessionId) : null;
+  const alive = new Set();
+  for (const session of sessions ?? []) {
+    const id = String(session.id);
+    alive.add(id);
+    const running =
+      Boolean(session.running) || Number(session.running_subagents ?? 0) > 0;
+    const previous = view.sessionRunningStates.get(id);
+    if (previous === true && !running && id !== current) {
+      view.unreadDoneSessions.add(id);
+    }
+    if (id === current) view.unreadDoneSessions.delete(id);
+    view.sessionRunningStates.set(id, running);
+  }
+  for (const id of [...view.unreadDoneSessions]) {
+    if (!alive.has(id)) view.unreadDoneSessions.delete(id);
+  }
+  view.sessionRunningStates = new Map(
+    [...view.sessionRunningStates].filter(([id]) => alive.has(id)),
+  );
+  saveUnreadDoneSessions();
 }
 
 function positionHeaderPopover() {
@@ -1524,10 +1588,10 @@ function renderSessions() {
         const spinner = document.createElement('span');
         spinner.className = 'agent-session-spinner';
         statusDot.append(spinner);
-      } else if (active) {
+      } else if (!active && view.unreadDoneSessions.has(String(session.id))) {
         statusDot = document.createElement('span');
         statusDot.className = 'agent-session-dot done';
-        statusDot.title = '运行已结束';
+        statusDot.title = '运行已结束，尚未查看';
       } else {
         statusDot = document.createElement('span');
         statusDot.className = 'agent-session-dot idle';
@@ -4542,6 +4606,7 @@ function handleTextSelection() {
 function applyState(data) {
   const previousSession = view.sessionId;
   view.sessionId = data.session_id ?? null;
+  if (view.sessionId) view.unreadDoneSessions.delete(String(view.sessionId));
   if (previousSession && data.session_id && previousSession !== data.session_id) {
     view.childTabs = [];
     view.fileTabs = [];
@@ -4580,7 +4645,10 @@ function applyState(data) {
     ? data.pending_approvals
     : [];
   view.compactions = Array.isArray(data.compactions) ? data.compactions : [];
-  if (Array.isArray(data.sessions)) view.sessions = data.sessions;
+  if (Array.isArray(data.sessions)) {
+    view.sessions = data.sessions;
+    observeSessionStates(view.sessions);
+  }
   if (Array.isArray(data.projects)) view.projects = data.projects;
   if (data.project !== undefined) view.project = data.project ?? null;
   if (data.selected_project) {
@@ -4606,6 +4674,7 @@ async function refreshSessions() {
     const data = JSON.parse(raw);
     if (Array.isArray(data.sessions)) {
       view.sessions = data.sessions;
+      observeSessionStates(view.sessions);
       updateChrome();
     }
   } catch {
@@ -5003,6 +5072,7 @@ async function switchSession(id) {
   if (view.running) return;
   try {
     await ui.invoke('session_switch', { session_id: id }, { timeoutMs: 30000 });
+    clearUnreadDone(id);
     view.stream = null;
     await refresh({ skipStatic: true });
   } catch (error) {
@@ -5067,8 +5137,16 @@ async function cancelRun() {
 }
 
 function handleAgentEvent(params) {
-  if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
   const event = params.event ?? {};
+  if (params.session_id && view.sessionId && params.session_id !== view.sessionId) {
+    if (
+      ['turn_done', 'cancelled', 'error', 'model_error', 'job_settled'].includes(event.type)
+    ) {
+      view.sessionRunningStates.set(String(params.session_id), false);
+      markSessionDoneIfBackground(params.session_id);
+    }
+    return;
+  }
   switch (event.type) {
     case 'text_delta': {
       const stream = ensureStreamingAssistant();
