@@ -5806,14 +5806,32 @@ function renderSlashMenu() {
     row.append(main);
     row.addEventListener('mouseenter', () => {
       view.slashIndex = index;
-      renderSlashMenu();
+      updateSlashSelection();
     });
-    row.addEventListener('click', () => acceptSlashSelection(index));
+    row.addEventListener('click', (event) => {
+      event.stopPropagation();
+      acceptSlashSelection(index);
+    });
     menu.append(row);
   });
   menu.hidden = false;
   view.slashVisible = true;
   positionSlashMenu();
+  updateSlashSelection();
+}
+
+function updateSlashSelection() {
+  const menu = view.slashMenu;
+  if (!menu) return;
+  const rows = [...menu.querySelectorAll('.agent-slash-row')];
+  rows.forEach((row, index) => {
+    const selected = index === view.slashIndex;
+    row.classList.toggle('selected', selected);
+    row.setAttribute('aria-selected', String(selected));
+    if (selected && row.scrollIntoView) {
+      row.scrollIntoView({ block: 'nearest' });
+    }
+  });
 }
 
 function updateSlashMenu() {
@@ -5868,14 +5886,14 @@ function handleSlashKeydown(event) {
   if (event.key === 'ArrowDown') {
     event.preventDefault();
     view.slashIndex = (view.slashIndex + 1) % view.slashItems.length;
-    renderSlashMenu();
+    updateSlashSelection();
     return true;
   }
   if (event.key === 'ArrowUp') {
     event.preventDefault();
     view.slashIndex =
       (view.slashIndex - 1 + view.slashItems.length) % view.slashItems.length;
-    renderSlashMenu();
+    updateSlashSelection();
     return true;
   }
   if (event.key === 'Enter' && !event.shiftKey) {
