@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.32.7",
+      "date": "2026-12-19",
+      "changes": [
+        "移除 .agent-project-sessions 的 padding/margin/border 缩进（17px），会话标题/时间真正与项目标题左侧对齐。"
+      ]
+    },
+    {
       "version": "0.32.6",
       "date": "2026-12-19",
       "changes": [
