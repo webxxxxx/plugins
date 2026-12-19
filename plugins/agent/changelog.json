@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.17",
+      "date": "2026-12-20",
+      "changes": [
+        "宿主工具改为目录门面：不再把全部宿主工具 schema 常驻注入模型，新增 host_tools_search / host_tools_describe / host_tools_call 三个元工具；搜索支持 canonical 名、插件名、描述/标签、read_only 与 plugin 过滤，结果数量/描述长度有界；describe 返回完整 inputSchema，call 校验参数对象与 schema 并应用目标读写权限和审批后调用 mcp.call(server=local)；同步更新 system prompt、运行时上下文、设置页说明与文档。"
+      ]
+    },
+    {
       "version": "0.41.16",
       "date": "2026-12-20",
       "changes": [

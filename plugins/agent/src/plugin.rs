@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput, HostToolCatalog, HostToolEntry,
     JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
@@ -905,7 +905,12 @@ fn skill_catalog_lines(skills_root: &Option<PathBuf>) -> Vec<String> {
     }
 }
 
-fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<PathBuf>) -> String {
+fn build_system_prompt(
+    config: &Config,
+    preset: &Preset,
+    skills_root: &Option<PathBuf>,
+    host_tools_available: bool,
+) -> String {
     let mut prompt = String::from(
         "你是 DeepSeek Harness 中的编程 Agent，在用户项目工作区内通过工具完成任务。\n\
 遵循以下约束：\n\
@@ -916,6 +921,9 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
+    if host_tools_available {
+        prompt.push_str("\n\n宿主工具目录：涉及宿主插件能力、flow 或 svcd 管理工具时，先调用 host_tools_search 搜索，再用 host_tools_describe 查看 inputSchema，最后用 host_tools_call 调用；不要凭记忆猜 canonical 工具名。生命周期操作、agent 自身能力与 mcp.call 不可用。读操作优先，写操作先确认用户意图。");
+    }
     let catalog = skill_catalog_lines(skills_root);
     if !catalog.is_empty() {
         prompt.push_str("\n\n可用技能目录（通过 Skill 工具加载正文）：\n");
@@ -950,7 +958,11 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
     prompt
 }
 
-fn build_runtime_context(config: &Config, preset: &Preset) -> String {
+fn build_runtime_context(
+    config: &Config,
+    preset: &Preset,
+    host_tools_available: bool,
+) -> String {
     let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
     let platform = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
     let shell_hint = if cfg!(target_os = "windows") {
@@ -959,12 +971,17 @@ fn build_runtime_context(config: &Config, preset: &Preset) -> String {
         ""
     };
     format!(
-        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；审批超时：{} 秒{}",
+        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；宿主工具目录：{}；审批超时：{} 秒{}",
         preset.name,
         platform,
         if auto_approve { "开启" } else { "关闭" },
         if config.web_tools {
             "已启用"
+        } else {
+            "未启用"
+        },
+        if host_tools_available {
+            "已启用（host_tools_search / host_tools_describe / host_tools_call）"
         } else {
             "未启用"
         },
@@ -1049,11 +1066,6 @@ fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> 
     canonical_workspaces(workspace, names)
 }
 
-/// 宿主工具对工作区根目录与全部项目目录可用。
-fn host_tool_workspaces(workspace: &Path) -> Vec<PathBuf> {
-    canonical_workspaces(workspace, all_workspace_names(workspace))
-}
-
 /// 读取 MCP 工具上的 `annotations.readOnlyHint`；缺失或类型不对都按写处理。
 fn mcp_tool_is_read_only(item: &Value) -> bool {
     item.get("annotations")
@@ -1091,7 +1103,6 @@ fn mcp_tools_from_items(
     server: &str,
     items: &[Value],
     allowed: Vec<PathBuf>,
-    workspace_root: Option<&Path>,
     used: &mut HashSet<String>,
     allow: impl Fn(&str) -> bool,
 ) -> Vec<HostMcpTool> {
@@ -1114,7 +1125,7 @@ fn mcp_tools_from_items(
             .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
         let permission = mcp_tool_permission(item);
         let tool_name = unique_mcp_tool_name(server, remote_name, used);
-        let mut tool = HostMcpTool::new(
+        tools.push(HostMcpTool::new(
             Arc::clone(&client),
             server.to_string(),
             remote_name.to_string(),
@@ -1123,11 +1134,7 @@ fn mcp_tools_from_items(
             schema,
             allowed.clone(),
             permission,
-        );
-        if let Some(root) = workspace_root {
-            tool = tool.with_workspace_root(root);
-        }
-        tools.push(tool);
+        ));
     }
     tools
 }
@@ -1170,7 +1177,6 @@ fn load_mcp_tools_with_client(
             &server.name,
             items,
             allowed,
-            None,
             &mut used,
             |name| mcp_tool_allowed(server, name),
         ));
@@ -1202,40 +1208,76 @@ fn host_tool_allowed(name: &str) -> bool {
     true
 }
 
-fn load_host_mcp_tools_with_client(
+fn load_host_tool_catalog_with_client(
     runtime: &Runtime,
     workspace: &Path,
     enabled: bool,
     client: Arc<SvcdPluginClient>,
-) -> Vec<HostMcpTool> {
+) -> Option<HostToolCatalog> {
     if !enabled {
-        return Vec::new();
+        return None;
     }
-    let allowed = host_tool_workspaces(workspace);
     let value = match runtime.block_on(
         client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
     ) {
         Ok(value) => value,
         Err(error) => {
             log_warn!("读取宿主工具失败：{error}");
-            return Vec::new();
+            return None;
         }
     };
     let value = decode_mcp_value(value);
     let Some(items) = value.get("tools").and_then(Value::as_array) else {
         log_warn!("宿主 local server 返回工具清单格式无效");
-        return Vec::new();
+        return None;
     };
-    let mut used = HashSet::new();
-    mcp_tools_from_items(
-        client,
-        HOST_TOOL_SERVER,
-        items,
-        allowed,
-        Some(workspace),
-        &mut used,
-        host_tool_allowed,
-    )
+    let mut entries = Vec::new();
+    for item in items {
+        let Some(name) = item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty())
+        else {
+            continue;
+        };
+        if !host_tool_allowed(name) {
+            continue;
+        }
+        let description = mcp_item_description(item, name).to_string();
+        let input_schema = item.get("inputSchema").cloned().unwrap_or_else(|| {
+            json!({"type": "object", "properties": {}})
+        });
+        let permission = mcp_tool_permission(item);
+        let plugin = name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name);
+        let mut tags: Vec<String> = item
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|tags| {
+                tags.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if tags.is_empty() {
+            tags = name
+                .split(|character: char| matches!(character, '.' | '_' | '-'))
+                .filter(|part| !part.is_empty())
+                .map(str::to_lowercase)
+                .collect();
+            tags.sort();
+            tags.dedup();
+        }
+        entries.push(HostToolEntry::new(
+            name,
+            plugin,
+            description,
+            input_schema,
+            permission,
+            tags,
+        ));
+    }
+    Some(HostToolCatalog::new(entries, workspace))
 }
 
 struct CoreBuildContext<'a> {
@@ -1287,13 +1329,17 @@ fn build_core(
     if config.web_tools {
         core_config = core_config.with_web_plugin_tools(Arc::clone(&host_client));
     }
-    for tool in load_host_mcp_tools_with_client(
+    let host_catalog = load_host_tool_catalog_with_client(
         runtime,
         workspace,
         config.host_tools,
         Arc::clone(&host_client),
-    ) {
-        core_config = core_config.with_tool(Arc::new(tool));
+    );
+    let host_tools_available = host_catalog.is_some();
+    if let Some(catalog) = host_catalog {
+        for tool in Arc::new(catalog).meta_tools(Arc::clone(&host_client)) {
+            core_config = core_config.with_tool(tool);
+        }
     }
     for tool in load_mcp_tools_with_client(
         runtime,
@@ -1307,8 +1353,13 @@ fn build_core(
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
         .with_context_policy(ContextPolicy::new(config.context_window))
-        .with_system_prompt(build_system_prompt(config, preset, &skills_root))
-        .with_runtime_context(build_runtime_context(config, preset))
+        .with_system_prompt(build_system_prompt(
+            config,
+            preset,
+            &skills_root,
+            host_tools_available,
+        ))
+        .with_runtime_context(build_runtime_context(config, preset, host_tools_available))
         .with_workspace_instructions(config.workspace_instructions);
     Ok(Core::new(core_config))
 }
@@ -8310,7 +8361,7 @@ mod tests {
         };
         let mut preset = standard_preset();
         preset.system_prompt = Some("PRESET_RULES".to_string());
-        let prompt = build_system_prompt(&config, &preset, &Some(skills));
+        let prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), true);
         assert!(prompt.contains("read_only"));
         assert!(prompt.contains("可用技能目录"));
         assert!(prompt.contains("custom: 自定义技能"));
@@ -8318,9 +8369,17 @@ mod tests {
         assert!(prompt.contains("CUSTOM_RULES"));
         assert!(prompt.contains("PRESET_RULES"));
         assert!(prompt.contains("当前预设：Standard"));
-        let runtime = build_runtime_context(&config, &preset);
+        assert!(prompt.contains("host_tools_search"));
+        assert!(prompt.contains("host_tools_describe"));
+        assert!(prompt.contains("host_tools_call"));
+        let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));
+        assert!(runtime.contains("宿主工具目录：已启用"));
         assert!(runtime.contains("默认自动审批：关闭"));
+        let unavailable_prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), false);
+        assert!(!unavailable_prompt.contains("host_tools_search"));
+        let unavailable_runtime = build_runtime_context(&config, &preset, false);
+        assert!(unavailable_runtime.contains("宿主工具目录：未启用"));
     }
 
     #[test]
@@ -8772,9 +8831,7 @@ mod tests {
     }
 
     #[test]
-    fn load_host_tools_filters_and_maps_permissions_from_mock_host() {
-        use agent_core::Tool;
-
+    fn load_host_tool_catalog_filters_policy_and_maps_permissions_from_mock_host() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
         let address = listener.local_addr().expect("mock address");
         let server = thread::spawn(move || {
@@ -8785,6 +8842,7 @@ mod tests {
                     {
                         "name": "webxui.list_pages",
                         "description": "List webxui pages",
+                        "tags": ["webxui", "pages"],
                         "inputSchema": {"type": "object"},
                         "annotations": {"readOnlyHint": true}
                     },
@@ -8844,58 +8902,55 @@ mod tests {
         let client = Arc::new(
             SvcdPluginClient::new().with_base_url(format!("http://{address}")),
         );
-        let tools = load_host_mcp_tools_with_client(&runtime, temp.path(), true, client);
+        let catalog = load_host_tool_catalog_with_client(&runtime, temp.path(), true, client)
+            .expect("host catalog");
         let request = server.join().expect("mock host");
         assert!(request.contains("\"name\":\"mcp.tools\""), "{request}");
         assert!(request.contains("\"server\":\"local\""), "{request}");
-        let names: Vec<String> = tools.iter().map(|tool| tool.spec().name).collect();
+        let names: Vec<&str> = catalog
+            .entries()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
         assert_eq!(
             names,
-            vec![
-                "mcp__local__webxui_list_pages".to_string(),
-                "mcp__local__svcd_config_write".to_string(),
-                "mcp__local__file_read".to_string()
-            ]
+            vec!["webxui.list_pages", "svcd.config_write", "file.read"]
         );
-        let permission = |name: &str| {
-            tools
-                .iter()
-                .find(|tool| tool.spec().name == name)
-                .unwrap_or_else(|| panic!("missing tool {name}"))
-                .permission()
-        };
+        let read = catalog.find("webxui.list_pages").expect("read entry");
+        assert_eq!(read.plugin, "webxui");
+        assert_eq!(read.permission, ToolPermission::ReadOnly);
+        assert_eq!(read.description, "List webxui pages");
+        assert_eq!(read.input_schema["type"], "object");
+        assert_eq!(read.tags, vec!["webxui".to_string(), "pages".to_string()]);
         assert_eq!(
-            permission("mcp__local__webxui_list_pages"),
-            ToolPermission::ReadOnly
+            catalog.find("file.read").expect("derived tags entry").tags,
+            vec!["file".to_string(), "read".to_string()],
+            "real catalogs without tags derive searchable tags from canonical segments"
         );
         assert_eq!(
-            permission("mcp__local__svcd_config_write"),
+            catalog.find("svcd.config_write").expect("write entry").permission,
             ToolPermission::Write
         );
-        assert_eq!(permission("mcp__local__file_read"), ToolPermission::Write);
-        let read = tools
-            .iter()
-            .find(|tool| tool.spec().name == "mcp__local__webxui_list_pages")
-            .expect("read tool");
-        assert!(read.applies_to(&temp.path().join("proj-a")));
-        assert!(read.applies_to(&temp.path().join("proj-b")));
-        assert!(read.applies_to(temp.path()));
+        assert_eq!(
+            catalog.find("file.read").expect("missing hint entry").permission,
+            ToolPermission::Write,
+            "missing readOnlyHint defaults to write"
+        );
+        assert!(catalog.find("agent.status").is_none());
+        assert!(catalog.find("webxui.start").is_none());
+        assert!(catalog.find("svcd.stop").is_none());
+        assert!(catalog.find("mcp.call").is_none());
+        assert!(catalog.applies_to(&temp.path().join("proj-a")));
+        assert!(catalog.applies_to(&temp.path().join("proj-b")));
+        assert!(catalog.applies_to(temp.path()));
         let project_c = temp.path().join("proj-c");
         std::fs::create_dir_all(&project_c).expect("project c created later");
         assert!(
-            read.applies_to(&project_c),
-            "host tools cover projects created after core build"
+            catalog.applies_to(&project_c),
+            "host tool catalog covers projects created after core build"
         );
         let outside = tempfile::tempdir().expect("outside dir");
-        assert!(!read.applies_to(outside.path()));
-        assert!(read
-            .spec()
-            .description
-            .contains("List webxui pages"));
-        assert_eq!(
-            read.spec().parameters["type"], "object",
-            "schema is forwarded"
-        );
+        assert!(!catalog.applies_to(outside.path()));
     }
 
     #[test]
@@ -8941,13 +8996,13 @@ mod tests {
             .expect("runtime");
         let temp = tempfile::tempdir().expect("tempdir");
         let client = Arc::new(SvcdPluginClient::new().with_base_url("http://127.0.0.1:9"));
-        assert!(load_host_mcp_tools_with_client(
+        assert!(load_host_tool_catalog_with_client(
             &runtime,
             temp.path(),
             false,
             client
         )
-        .is_empty());
+        .is_none());
     }
 
     #[test]

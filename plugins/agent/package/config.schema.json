@@ -64,7 +64,7 @@
       "label": "启用宿主工具",
       "type": "bool",
       "default": true,
-      "description": "启用后通过宿主 local MCP server 向模型开放宿主插件能力、flow 与 svcd 管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.call。关闭后不加载任何宿主 local 工具。"
+      "description": "启用后通过宿主 local MCP server 拉取宿主工具目录，并注册 host_tools_search / host_tools_describe / host_tools_call 元工具按需搜索与调用宿主插件能力、flow 与 svcd 管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.call。关闭后不加载任何宿主 local 工具。"
     },
     {
       "key": "max_concurrent_sessions",

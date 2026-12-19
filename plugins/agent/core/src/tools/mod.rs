@@ -1,4 +1,5 @@
 pub mod exec;
+pub mod host;
 pub mod jobs;
 pub mod mcp;
 pub mod file;
