@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.28.3",
+      "date": "2026-12-19",
+      "changes": [
+        "Session 0 打开文件夹改为直接使用 Task Scheduler InteractiveToken（用户 SID）启动 explorer /separate，移除会提前返回的 CreateProcess 路径。"
+      ]
+    },
+    {
       "version": "0.28.2",
       "date": "2026-12-19",
       "changes": [
