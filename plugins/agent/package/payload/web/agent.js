@@ -895,12 +895,12 @@ function renderSessions() {
   const list = sessionList();
   if (!list) return;
   list.replaceChildren();
-  const createProjectButton = setIconButton(
-    document.createElement('button'),
-    'folderPlus',
-    '新建项目',
-  );
-  createProjectButton.classList.add('agent-project-create');
+  const createProjectButton = document.createElement('button');
+  createProjectButton.type = 'button';
+  createProjectButton.className = 'agent-project-create';
+  createProjectButton.textContent = '新建项目';
+  createProjectButton.title = '新建项目';
+  createProjectButton.setAttribute('aria-label', '新建项目');
   createProjectButton.addEventListener('click', createProject);
   list.append(createProjectButton);
 
@@ -949,27 +949,40 @@ function renderSessions() {
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.setAttribute('aria-label', collapsed ? `展开 ${group.name || '未分组'}` : `折叠 ${group.name || '未分组'}`);
     toggle.replaceChildren(iconSvg(collapsed ? 'chevronRight' : 'chevronDown', 12));
-    toggle.addEventListener('click', (event) => {
-      event.stopPropagation();
+    const toggleGroup = () => {
       if (view.collapsedProjects.has(collapseKey)) view.collapsedProjects.delete(collapseKey);
       else view.collapsedProjects.add(collapseKey);
       saveCollapsedProjects();
       renderSessions();
+    };
+    toggle.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleGroup();
     });
     const name = document.createElement('span');
     name.className = 'agent-project-title';
     name.textContent = group.name || '未分组';
-    name.title = group.path || '未分组';
+    name.title = `${group.path || '未分组'}（双击展开/折叠会话列表）`;
+    name.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      toggleGroup();
+    });
     const count = document.createElement('span');
     count.className = 'agent-project-count';
     count.textContent = String(group.count);
     header.append(toggle, name, count);
+    if (!group.legacy) {
+      const actions = document.createElement('span');
+      actions.className = 'agent-project-actions';
+      actions.append(
+        makeActionButton('edit', '重命名项目', () => renameProject(group), view.running),
+        makeActionButton('trash', '删除项目', () => deleteProject(group), view.running),
+      );
+      header.append(actions);
+    }
     header.addEventListener('click', () => {
       if (group.legacy) {
-        if (view.collapsedProjects.has(collapseKey)) view.collapsedProjects.delete(collapseKey);
-        else view.collapsedProjects.add(collapseKey);
-        saveCollapsedProjects();
-        renderSessions();
+        toggleGroup();
         return;
       }
       if (view.selectedProject === group.name) return;
@@ -3796,6 +3809,52 @@ async function newSession() {
     await refresh();
   } catch (error) {
     showError(`新建会话失败：${error.message ?? error}`);
+  }
+}
+
+async function renameProject(project) {
+  if (view.running) return;
+  const result = await openAgentDialog({
+    title: '重命名项目',
+    message: '会同步更新该项目下会话的 workspace 路径。',
+    input: true,
+    defaultValue: project.name,
+    placeholder: '项目文件夹名',
+    confirmTitle: '保存',
+  });
+  if (!result.confirmed) return;
+  const newName = result.value.trim();
+  if (!newName) {
+    showError('项目名不能为空');
+    return;
+  }
+  try {
+    await ui.invoke(
+      'project_rename',
+      { name: project.name, new_name: newName },
+      { timeoutMs: 30000 },
+    );
+    await refresh();
+  } catch (error) {
+    showError(`重命名项目失败：${error.message ?? error}`);
+  }
+}
+
+async function deleteProject(project) {
+  if (view.running) return;
+  const result = await openAgentDialog({
+    title: '删除项目',
+    message: `删除项目“${project.name}”及其所有会话与文件夹？此操作不可恢复。`,
+    confirmIcon: 'trash',
+    confirmTitle: '删除项目',
+    danger: true,
+  });
+  if (!result.confirmed) return;
+  try {
+    await ui.invoke('project_delete', { name: project.name }, { timeoutMs: 60000 });
+    await refresh();
+  } catch (error) {
+    showError(`删除项目失败：${error.message ?? error}`);
   }
 }
 
