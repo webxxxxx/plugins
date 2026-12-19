@@ -468,3 +468,107 @@ async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_per
         1
     );
 }
+
+
+struct SteeringProvider {
+    requests: Arc<Mutex<Vec<Vec<Message>>>>,
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl ModelProvider for SteeringProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let index = {
+            let mut requests = self.requests.lock().expect("requests lock");
+            requests.push(request.messages.clone());
+            requests.len() - 1
+        };
+        if index == 0 {
+            self.started.notify_one();
+            self.release.notified().await;
+            let events = vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "call-1",
+                        "glob",
+                        r#"{"pattern":"*"}"#,
+                    )]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ];
+            return Ok(Box::pin(stream::iter(events)));
+        }
+        let events = vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("done"),
+                usage: Some(Usage::new(2, 2)),
+            },
+        ];
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+#[tokio::test]
+async fn steering_is_delivered_before_the_next_model_step() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(SteeringProvider {
+        requests: Arc::clone(&requests),
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider).with_data_dir(temp.path().join("data")),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let run = session.run("original").await.expect("run");
+    tokio::time::timeout(Duration::from_secs(2), started.notified())
+        .await
+        .expect("first model request");
+    session
+        .steer("插话：先想想方案", Vec::new())
+        .expect("steer running turn");
+    release.notify_one();
+    let events: Vec<AgentEvent> = tokio::time::timeout(Duration::from_secs(2), run.collect::<Vec<_>>())
+        .await
+        .expect("turn finishes");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Steered { message, .. } if message.content == "插话：先想想方案"
+    )));
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2);
+    let second = &requests[1];
+    let users: Vec<&str> = second
+        .iter()
+        .filter(|message| message.role == Role::User)
+        .map(|message| message.content.as_str())
+        .collect();
+    assert_eq!(users, vec!["original", "插话：先想想方案"]);
+    let tool_index = second
+        .iter()
+        .position(|message| message.role == Role::Tool)
+        .expect("tool result");
+    let steering_index = second
+        .iter()
+        .position(|message| message.role == Role::User && message.content == "插话：先想想方案")
+        .expect("steering message");
+    assert!(tool_index < steering_index);
+    assert!(matches!(
+        session.steer("late", Vec::new()),
+        Err(agent_core::CoreError::NotRunning)
+    ));
+    session.close();
+}

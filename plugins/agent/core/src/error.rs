@@ -33,6 +33,9 @@ pub enum CoreError {
     /// 当前操作已取消。
     #[error("操作已取消")]
     Cancelled,
+    /// 当前没有运行中的回合。
+    #[error("当前没有运行中的回合")]
+    NotRunning,
     /// 工具调用被审批者拒绝。
     #[error("工具调用被拒绝：{tool_name}（{tool_call_id}）")]
     ApprovalDenied {

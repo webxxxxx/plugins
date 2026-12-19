@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput,
     JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     ContextPolicy, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
@@ -1164,6 +1164,29 @@ fn build_core(
     Ok(Core::new(core_config))
 }
 
+fn save_session_overrides_file(
+    data_dir: &Path,
+    overrides: &SessionOverrides,
+) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(overrides)
+        .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
+    std::fs::write(data_dir.join("session-meta.json"), text)
+        .map_err(|error| format!("保存会话元数据失败：{error}"))
+}
+
+enum ChatStart {
+    Started {
+        session: Arc<Session>,
+        run: Run,
+        generation: u64,
+        session_id: SessionId,
+        turn_id: TurnId,
+    },
+    Steered {
+        session_id: SessionId,
+    },
+}
+
 /// 可安装的编程 agent SPK 插件：多会话管理 + 流式事件 + UI 审批。
 pub struct AgentPlugin {
     config: Config,
@@ -1173,7 +1196,7 @@ pub struct AgentPlugin {
     store: Arc<JsonlSessionStore>,
     bridge: Arc<ApprovalBridge>,
     state: Arc<Mutex<InnerState>>,
-    session_overrides: StdMutex<SessionOverrides>,
+    session_overrides: Arc<StdMutex<SessionOverrides>>,
     presets: StdMutex<PresetState>,
     model_config: StdMutex<ModelConfig>,
     mcp: StdMutex<McpState>,
@@ -1258,7 +1281,7 @@ impl AgentPlugin {
                 background: HashMap::new(),
                 next_generation: 1,
             })),
-            session_overrides: StdMutex::new(session_overrides),
+            session_overrides: Arc::new(StdMutex::new(session_overrides)),
             presets: StdMutex::new(preset_state),
             model_config: StdMutex::new(model_config),
             mcp: StdMutex::new(mcp),
@@ -1466,10 +1489,7 @@ impl AgentPlugin {
             .lock()
             .expect("session override lock poisoned")
             .clone();
-        let text = serde_json::to_string_pretty(&overrides)
-            .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
-        std::fs::write(self.data_dir.join("session-meta.json"), text)
-            .map_err(|error| format!("保存会话元数据失败：{error}"))
+        save_session_overrides_file(&self.data_dir, &overrides)
     }
 
     fn clear_active_file(&self) {
@@ -4974,10 +4994,15 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "prompt" | "attachments") {
+            if !matches!(key.as_str(), "prompt" | "attachments" | "steer") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
+        let steer = match object.get("steer") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("steer must be a boolean".to_string()),
+        };
         let prompt = object
             .get("prompt")
             .and_then(Value::as_str)
@@ -5100,26 +5125,47 @@ impl AgentPlugin {
                 model_prompt.push_str("请按需使用文件工具读取附件。\n");
             }
             self.sync_session_policy(session_id);
-            let generation = {
-                let mut state = self.state.lock().await;
-                let max_concurrent = self.config.max_concurrent_sessions.max(1);
-                if running_session_count(&state) >= max_concurrent {
-                    return Err(format!(
-                        "已达最大并发会话数（{max_concurrent}），请等待其他会话结束或调大 max_concurrent_sessions"
-                    ));
+            let mut state = self.state.lock().await;
+            let running = {
+                let Some(active) = state.active.as_ref() else {
+                    return Err("没有活动会话".to_string());
+                };
+                if active.id != session_id {
+                    return Err("活动会话状态不一致".to_string());
                 }
+                active.running
+            };
+            if running {
+                if !steer {
+                    return Err("agent 正在运行，等待当前回合结束或先停止".to_string());
+                }
+                if !attachments.is_empty() {
+                    return Err(
+                        "运行中插话暂不支持附件，请等待当前回合结束或先停止".to_string()
+                    );
+                }
+                session
+                    .steer(model_prompt, Vec::new())
+                    .map_err(|error| format!("发送插话失败：{error}"))?;
+                return Ok::<ChatStart, String>(ChatStart::Steered { session_id });
+            }
+            let max_concurrent = self.config.max_concurrent_sessions.max(1);
+            if running_session_count(&state) >= max_concurrent {
+                return Err(format!(
+                    "已达最大并发会话数（{max_concurrent}），请等待其他会话结束或调大 max_concurrent_sessions"
+                ));
+            }
+            let generation = {
                 let Some(active) = state.active.as_mut() else {
                     return Err("没有活动会话".to_string());
                 };
                 if active.id != session_id {
                     return Err("活动会话状态不一致".to_string());
                 }
-                if active.running {
-                    return Err("agent 正在运行，等待当前回合结束或先停止".to_string());
-                }
                 active.running = true;
                 active.generation
             };
+            drop(state);
             let run = match session.run_with_images(model_prompt, images).await {
                 Ok(run) => run,
                 Err(error) => {
@@ -5152,21 +5198,56 @@ impl AgentPlugin {
                 entry.user_attachments.push(attachments);
             }
             self.save_session_overrides()?;
-            Ok::<_, String>((session, run, generation, session_id, turn_id))
+            Ok(ChatStart::Started {
+                session,
+                run,
+                generation,
+                session_id,
+                turn_id,
+            })
         })?;
-        let (session, run, generation, session_id, turn_id) = started;
-        let state = Arc::clone(&self.state);
-        let store = Arc::clone(&self.store);
-        self.runtime.spawn(async move {
-            pump_run(state, store, session, run, session_id, turn_id, generation).await;
-        });
-        Ok(json!({
-            "ok": true,
-            "accepted": true,
-            "session_id": session_id.to_string(),
-            "turn_id": turn_id.to_string(),
-        })
-        .to_string())
+        match started {
+            ChatStart::Steered { session_id } => Ok(json!({
+                "ok": true,
+                "accepted": true,
+                "steered": true,
+                "session_id": session_id.to_string(),
+            })
+            .to_string()),
+            ChatStart::Started {
+                session,
+                run,
+                generation,
+                session_id,
+                turn_id,
+            } => {
+                let state = Arc::clone(&self.state);
+                let store = Arc::clone(&self.store);
+                let session_overrides = Arc::clone(&self.session_overrides);
+                let data_dir = self.data_dir.clone();
+                self.runtime.spawn(async move {
+                    pump_run(
+                        state,
+                        store,
+                        session,
+                        run,
+                        session_id,
+                        turn_id,
+                        generation,
+                        session_overrides,
+                        data_dir,
+                    )
+                    .await;
+                });
+                Ok(json!({
+                    "ok": true,
+                    "accepted": true,
+                    "session_id": session_id.to_string(),
+                    "turn_id": turn_id.to_string(),
+                })
+                .to_string())
+            }
+        }
     }
 
     fn cancel(&self) -> Result<String, String> {
@@ -6110,8 +6191,33 @@ async fn pump_run(
     session_id: SessionId,
     turn_id: TurnId,
     generation: u64,
+    session_overrides: Arc<StdMutex<SessionOverrides>>,
+    data_dir: PathBuf,
 ) {
     while let Some(event) = run.next().await {
+        if let AgentEvent::Steered { message, .. } = &event {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let snapshot = {
+                let mut overrides = session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides
+                    .sessions
+                    .entry(session_id.to_string())
+                    .or_default();
+                entry.last_user_at = Some(now);
+                entry.user_message_times.push(now);
+                entry.user_prompts.push(message.content.clone());
+                entry.user_attachments.push(Vec::new());
+                overrides.clone()
+            };
+            if let Err(error) = save_session_overrides_file(&data_dir, &snapshot) {
+                log_warn!("保存会话元数据失败：{error}");
+            }
+        }
         emit(
             "notifications/message",
             json!({
@@ -6229,6 +6335,32 @@ mod tests {
             json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
             json!({"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}),
         ])
+    }
+
+    fn start_steer_model() -> (String, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+        let address = listener.local_addr().expect("mock address");
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        thread::spawn(move || {
+            for (index, stream) in listener.incoming().take(2).enumerate() {
+                let mut stream = stream.expect("accept");
+                let _ = read_request(&mut stream);
+                if index == 0 {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv();
+                }
+                let body = text_sse(if index == 0 { "first" } else { "after-steer" });
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        (format!("http://{address}/v1"), entered_rx, release_tx)
     }
 
     fn start_text_model() -> String {
@@ -6889,6 +7021,61 @@ mod tests {
                 .as_str()
                 .unwrap_or("")
                 .starts_with("pending-subagent")));
+    }
+
+    #[test]
+    fn plugin_chat_steer_merges_message_into_running_turn() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (base_url, entered, release) = start_steer_model();
+        let config = Config {
+            base_url,
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        call_json(&mut plugin, "state", &json!({}));
+        let accepted = call_json(&mut plugin, "chat", &json!({"prompt": "original"}));
+        assert_eq!(accepted["accepted"], true);
+        entered
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("first model request");
+        let steered = call_json(
+            &mut plugin,
+            "chat",
+            &json!({"prompt": "插话：先想想方案", "steer": true}),
+        );
+        assert_eq!(steered["steered"], true);
+        release.send(()).expect("release model");
+        let mut final_state = Value::Null;
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(50));
+            let state = call_json(&mut plugin, "state", &json!({}));
+            if state["running"] == false
+                && state["messages"]
+                    .as_array()
+                    .is_some_and(|messages| messages.len() >= 4)
+            {
+                final_state = state;
+                break;
+            }
+        }
+        assert!(!final_state.is_null(), "steered turn should finish");
+        let messages = final_state["messages"].as_array().expect("messages");
+        let user_messages: Vec<&str> = messages
+            .iter()
+            .filter(|message| message["role"] == "user")
+            .filter_map(|message| message["content"].as_str())
+            .collect();
+        assert_eq!(user_messages, vec!["original", "插话：先想想方案"]);
+        assert_eq!(final_state["user_prompts"][0], "original");
+        assert_eq!(final_state["user_prompts"][1], "插话：先想想方案");
+        assert_eq!(
+            final_state["user_message_times"]
+                .as_array()
+                .expect("times")
+                .len(),
+            2
+        );
     }
 
     #[test]

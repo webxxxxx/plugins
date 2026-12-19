@@ -1581,7 +1581,9 @@ function updateChrome() {
       ? '文件预览标签页，切回主会话后可继续输入'
       : childActive
         ? '子会话为只读视图，切回主会话后可继续输入'
-        : '输入指令，Enter 发送，Shift+Enter 换行';
+        : view.running
+          ? '运行中：输入消息将插话给当前任务，Enter 发送（带附件会排队）'
+          : '输入指令，Enter 发送，Shift+Enter 换行';
   }
   if (readonlyActive) hideSlashMenu();
   if (compact) compact.disabled = view.running || readonlyActive;
@@ -5949,6 +5951,36 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     : [];
   if (!text && attachments.length === 0) return;
   if (visible && view.running) {
+    if (attachments.length === 0) {
+      const now = Date.now();
+      view.userTimes = [...(view.userTimes ?? []), now];
+      view.lastUserAt = now;
+      view.userPrompts = [...(view.userPrompts ?? []), text];
+      view.userAttachments = [...(view.userAttachments ?? []), []];
+      appendUser(text, undefined, now, []);
+      if (queuedAttachments === undefined) {
+        view.pendingAttachments = [];
+        renderComposerToolbar();
+      }
+      updateChrome();
+      try {
+        await ui.invoke(
+          'chat',
+          { prompt: text, attachments: [], steer: true },
+          { timeoutMs: 30000 },
+        );
+      } catch (error) {
+        const input = promptInput();
+        if (input && !input.value.trim()) {
+          input.value = text;
+          autoSize(input);
+          updateSendButton();
+        }
+        showError(`插话失败：${error.message ?? error}`);
+        await refresh();
+      }
+      return;
+    }
     view.queuedPrompts = [
       ...(view.queuedPrompts ?? []),
       { id: queuedPromptId(), text, attachments },
@@ -6418,6 +6450,9 @@ function handleAgentEvent(params) {
         'agent-compaction',
       );
       refreshContextUsage();
+      break;
+    case 'steered':
+      // 本地已乐观显示插话气泡；权威消息在 turn_done/state 中到达。
       break;
     case 'usage':
       if (event.session_usage) {

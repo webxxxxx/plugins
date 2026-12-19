@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.40.4",
+  "version": "0.41.0",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 项目分配、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -921,7 +921,7 @@
     },
     {
       "name": "chat",
-      "desc": "在活动会话中启动一个用户回合；立即返回 accepted，后续事件经 notifications/message 推送",
+      "desc": "启动用户回合，或 steer=true 在运行中插话（在下一个模型步骤并入当前回合）；立即返回 accepted，后续事件经 notifications/message 推送",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -929,6 +929,17 @@
             "type": "string",
             "minLength": 1,
             "description": "用户输入；支持 /name、/skill:name、/clear、/compact 等 slash 命令"
+          },
+          "steer": {
+            "type": "boolean",
+            "description": "运行中插话：当前回合下一个模型步骤并入该用户消息"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "附件列表；插话暂不支持附件"
           }
         },
         "required": [

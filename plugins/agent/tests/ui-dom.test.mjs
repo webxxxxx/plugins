@@ -37,8 +37,9 @@ const presets = ${JSON.stringify(presets ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
-    async invoke(name) {
+    async invoke(name, args = {}) {
       globalThis.__pluginCalls = [...(globalThis.__pluginCalls ?? []), name];
+      globalThis.__pluginArgs = [...(globalThis.__pluginArgs ?? []), { name, args }];
       if (name === 'state' || name === 'sessions_list') return JSON.stringify(state);
       if (name === 'status') {
         if (status && typeof status.running === 'boolean') {
@@ -297,7 +298,7 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 250));
     const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
     if (textarea) {
-      textarea.value = '排队消息';
+      textarea.value = '插话消息';
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
       const typedSend = document.querySelector('[data-a2ui-id="send_button"]');
       body.dataset.sendsend = String(typedSend?.dataset.agentAction === 'send' && !typedSend?.disabled);
@@ -306,12 +307,18 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 250));
     const resetSend = document.querySelector('[data-a2ui-id="send_button"]');
     body.dataset.sendreset = String(resetSend?.dataset.agentAction === 'stop' && !resetSend?.disabled);
-    body.dataset.queue = String(document.querySelectorAll('.agent-queue-row').length === 1);
-    body.dataset.queueactions = String(
-      document.querySelectorAll('.agent-queue-row .agent-queue-action').length >= 3,
+    const chatCall = [...(globalThis.__pluginArgs ?? [])]
+      .reverse()
+      .find((call) => call.name === 'chat');
+    body.dataset.steer = String(
+      chatCall?.args?.steer === true &&
+        document.querySelectorAll('.agent-queue-row').length === 0 &&
+        [...document.querySelectorAll('.agent-user')].some((node) =>
+          node.textContent.includes('插话消息'),
+        ),
     );
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true', send: 'true', sendstop: 'true', cancelremoved: 'true', sendsend: 'true', sendreset: 'true', menu: 'true', pin: 'true', queue: 'true', queueactions: 'true' },
+  { waiting: 'true', pending: 'true', child: 'true', send: 'true', sendstop: 'true', cancelremoved: 'true', sendsend: 'true', sendreset: 'true', menu: 'true', pin: 'true', steer: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
 
