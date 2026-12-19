@@ -47,6 +47,7 @@ pub struct CoreConfig {
     system_prompt: Option<String>,
     runtime_context: Option<String>,
     workspace_instructions: bool,
+    shared_workspace: bool,
     job_manager: Option<Arc<JobManager>>,
 }
 
@@ -71,6 +72,7 @@ impl CoreConfig {
             system_prompt: None,
             runtime_context: None,
             workspace_instructions: false,
+            shared_workspace: false,
             job_manager: None,
         }
     }
@@ -162,6 +164,12 @@ impl CoreConfig {
     /// 是否读取工作区根目录的 AGENTS.md / GLAD.md 并隐藏注入。
     pub fn with_workspace_instructions(mut self, enabled: bool) -> Self {
         self.workspace_instructions = enabled;
+        self
+    }
+
+    /// 是否允许多个写会话共享同一 workspace（跳过快照用 workspace writer lease）。
+    pub fn with_shared_workspace(mut self, enabled: bool) -> Self {
+        self.shared_workspace = enabled;
         self
     }
 
@@ -266,6 +274,7 @@ impl Core {
             system_prompt: config.system_prompt,
             runtime_context: config.runtime_context,
             workspace_instructions: config.workspace_instructions,
+            shared_workspace: config.shared_workspace,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),
@@ -282,7 +291,11 @@ impl Core {
         let Some(loaded) = self.inner.deps.store.load_session(session_id).await? else {
             return Err(CoreError::SessionNotFound(session_id));
         };
-        let lease = lease_for(loaded.meta.access, &loaded.meta.workspace)?;
+        let lease = if self.inner.deps.shared_workspace {
+            None
+        } else {
+            lease_for(loaded.meta.access, &loaded.meta.workspace)?
+        };
         let registration = self
             .inner
             .deps
@@ -344,7 +357,11 @@ pub(crate) async fn open_session_with_kind(
     kind: SessionKind,
 ) -> Result<Session, CoreError> {
     let id = generate_session_id();
-    let lease = lease_for(options.access, &options.workspace)?;
+    let lease = if deps.shared_workspace {
+        None
+    } else {
+        lease_for(options.access, &options.workspace)?
+    };
     let registration = deps.registry.reserve(lease, kind)?;
     let meta = SessionMeta {
         id,

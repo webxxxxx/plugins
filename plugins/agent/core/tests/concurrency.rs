@@ -107,6 +107,23 @@ async fn different_workspaces_run_concurrently() {
 }
 
 #[tokio::test]
+async fn shared_workspace_allows_multiple_writer_sessions() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("ws");
+    create_dir(&root);
+    let core = Core::new(
+        test_config(ImmediateProvider, &temp.path().join("data"))
+            .with_max_sessions(0)
+            .with_shared_workspace(true),
+    );
+    let first = open_write(&core, &root).await.expect("first writer");
+    let second = open_write(&core, &root).await.expect("second writer");
+    assert_ne!(first.id(), second.id());
+    first.close();
+    second.close();
+}
+
+#[tokio::test]
 async fn workspace_writer_lease_conflicts_by_root_and_overlap() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path().join("ws-root");
