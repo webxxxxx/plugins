@@ -167,7 +167,8 @@ impl Session {
     /// 运行一个用户回合，返回规范化事件流；所有 slash 命令统一在这里分发。
     ///
     /// `/clear`、`/compact` 直接执行并返回已完成的事件流（`/clear` 为空，`/compact`
-    /// 为压缩事件）；`/name`、`/skill:name` 注入技能正文后正常开回合；普通文本直接开回合。
+    /// 为压缩事件）；`/name`、`/skill:name` 保留原始用户输入作为会话消息，只把技能正文
+    /// 作为上下文注入发给模型（页面可作为折叠上下文行查看，不会冒充用户输入）；普通文本直接开回合。
     pub async fn run(&self, prompt: impl Into<String>) -> Result<Run, CoreError> {
         let prompt = prompt.into();
         let trimmed = prompt.trim_start().to_string();
@@ -181,13 +182,11 @@ impl Session {
                 }
                 Some(commands::CommandOutcome::Skill(invocation)) => {
                     let catalog = self.skills()?;
-                    let body = catalog.skill(&invocation.skill_name)?.body.clone();
-                    let prompt = if invocation.arguments.is_empty() {
-                        body
-                    } else {
-                        format!("{body}\n\n用户输入：{}", invocation.arguments)
-                    };
-                    return self.run_with_cancel(prompt, CancelToken::new()).await;
+                    let skill = catalog.skill(&invocation.skill_name)?;
+                    let hidden = vec![Message::system(render_skill_content(skill))];
+                    return self
+                        .run_with_context(prompt, hidden, CancelToken::new())
+                        .await;
                 }
                 None => {}
             }
@@ -214,6 +213,15 @@ impl Session {
         prompt: impl Into<String>,
         cancel: CancelToken,
     ) -> Result<Run, CoreError> {
+        self.run_with_context(prompt, Vec::new(), cancel).await
+    }
+
+    async fn run_with_context(
+        &self,
+        prompt: impl Into<String>,
+        hidden_context: Vec<Message>,
+        cancel: CancelToken,
+    ) -> Result<Run, CoreError> {
         let (turn_id, tx, rx) = {
             let mut state = self
                 .inner
@@ -235,7 +243,7 @@ impl Session {
         tokio::spawn(async move {
             inner
                 .clone()
-                .run_turn(turn_id, user_message, task_cancel, tx)
+                .run_turn(turn_id, user_message, hidden_context, task_cancel, tx)
                 .await;
             inner
                 .run_state
@@ -326,6 +334,7 @@ impl SessionInner {
         self: Arc<Self>,
         turn_id: TurnId,
         user_message: Message,
+        hidden_context: Vec<Message>,
         cancel: CancelToken,
         tx: mpsc::Sender<AgentEvent>,
     ) {
@@ -339,12 +348,19 @@ impl SessionInner {
             }
             guard = self.turn_lock.lock() => guard,
         };
+        for hidden in &hidden_context {
+            if let Err(error) = self.persist_message(turn_id, hidden).await {
+                send_store_error(&tx, turn_id, error).await;
+                return;
+            }
+        }
         if let Err(error) = self.persist_message(turn_id, &user_message).await {
             send_store_error(&tx, turn_id, error).await;
             return;
         }
         {
             let mut history = self.history.lock().await;
+            history.extend(hidden_context);
             history.push(user_message);
         }
         let mut total_usage = None;
@@ -562,7 +578,12 @@ impl SessionInner {
         }
         let keep_start = messages.len() - keep_count;
         let old_messages = &messages[retained_from..keep_start];
-        if old_messages.is_empty() {
+        if old_messages.is_empty()
+            || (!force
+                && old_messages
+                    .iter()
+                    .all(|message| message.role == Role::System))
+        {
             return ToolLoopControl::Continue;
         }
 
@@ -903,6 +924,15 @@ async fn send_cancelled(tx: &mpsc::Sender<AgentEvent>, turn_id: TurnId) {
             error: CoreError::Cancelled,
         })
         .await;
+}
+
+/// 按 DSH 的 `<skill_content>` 形状渲染显式技能上下文。
+fn render_skill_content(skill: &crate::skills::Skill) -> String {
+    let base = skill.directory.display();
+    format!(
+        "<skill_content name=\"{}\">\n<skill_resources>\nBase directory for this skill: {}\nResolve relative paths mentioned by this skill against the base directory before using them. Load referenced resources only as needed.\n</skill_resources>\n\n<skill_instructions>\n{}\n</skill_instructions>\n</skill_content>",
+        skill.name, base, skill.body
+    )
 }
 
 async fn send_store_error(

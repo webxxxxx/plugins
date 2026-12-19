@@ -197,6 +197,34 @@ impl JsonlSessionStore {
         &self.root
     }
 
+    /// 列出存储中的会话元数据（新的在前）。
+    pub fn list_sessions(&self) -> Result<Vec<SessionMeta>, SessionStoreError> {
+        let sessions_dir = self.root.join("sessions");
+        let entries = match std::fs::read_dir(&sessions_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(io_error(error)),
+        };
+        let mut sessions = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(io_error)?;
+            if !entry.file_type().map_err(io_error)?.is_dir() {
+                continue;
+            }
+            let meta_path = entry.path().join("meta.json");
+            let bytes = match std::fs::read(&meta_path) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(io_error(error)),
+            };
+            let meta: SessionMeta = serde_json::from_slice(&bytes)
+                .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
+            sessions.push(meta);
+        }
+        sessions.sort_by_key(|meta| std::cmp::Reverse(meta.id.get()));
+        Ok(sessions)
+    }
+
     fn session_dir(&self, session_id: SessionId) -> PathBuf {
         self.root.join("sessions").join(session_id.to_string())
     }

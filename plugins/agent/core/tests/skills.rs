@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CommandOutcome, ContextPolicy,
-    Core, CoreConfig, CoreError, DirectorySkillSource, ExplicitInvocation, FinishReason, Message,
-    ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, Role, SessionAccess,
-    SessionCommand, SessionOptions, SkillCatalog, SkillError, SkillSource, ToolCall, Usage,
+    Core, CoreConfig, CoreError, DirectorySkillSource, ExplicitInvocation, FinishReason,
+    JsonlSessionStore, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
+    Role, SessionAccess, SessionCommand, SessionOptions, SessionStore, SkillCatalog, SkillError,
+    SkillSource, ToolCall, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -846,21 +847,52 @@ async fn l1_run_explicit_commands_inject_skill_body() {
     let catalog = SkillCatalog::load_from_dir(skill_root()).expect("load skills");
     let requests = requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 2);
-    let code_review = catalog
+    let code_review_body = catalog
         .skill("code-review")
         .expect("code-review")
         .body
         .clone();
     assert!(requests[0].messages.iter().any(|message| {
-        message.role == Role::User
-            && message.content.contains(&code_review)
-            && message.content.contains("since HEAD~1")
+        message.role == Role::System && message.content.contains(&code_review_body)
     }));
-    let tdd = catalog.skill("tdd").expect("tdd").body.clone();
+    assert!(requests[0].messages.iter().any(
+        |message| message.role == Role::User && message.content == "/code-review since HEAD~1"
+    ));
+    assert!(requests[0].messages.iter().all(|message| {
+        !(message.role == Role::User && message.content.contains(&code_review_body))
+    }));
+    let tdd_body = catalog.skill("tdd").expect("tdd").body.clone();
     assert!(requests[1]
         .messages
         .iter()
-        .any(|message| { message.role == Role::User && message.content.contains(&tdd) }));
+        .any(|message| message.role == Role::System && message.content.contains(&tdd_body)));
+    assert!(requests[1]
+        .messages
+        .iter()
+        .any(|message| message.role == Role::User && message.content == "/skill:tdd"));
+    drop(requests);
+
+    let store = JsonlSessionStore::new(temp.path().join("data"));
+    let loaded = store
+        .load_session(session.id())
+        .await
+        .expect("load session")
+        .expect("stored session");
+    assert_eq!(
+        loaded
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["/code-review since HEAD~1", "/skill:tdd"]
+    );
+    assert!(loaded.messages.iter().any(|message| {
+        message.role == Role::System && message.content.contains("code-review")
+    }));
+    assert!(loaded.messages.iter().all(|message| {
+        !(message.role == Role::User && message.content.contains(&code_review_body))
+    }));
     session.close();
 }
 

@@ -466,7 +466,7 @@ pub async fn run_scene(scene: Scene) {
         format!("{}{} {}", scene.explicit_prefix, scene.skill, scene.prompt)
     };
     let first_events: Vec<AgentEvent> = session
-        .run(first_prompt)
+        .run(first_prompt.clone())
         .await
         .expect("run scene turn")
         .collect()
@@ -608,12 +608,27 @@ pub async fn run_scene(scene: Scene) {
     } else {
         let requests = requests_handle.lock().expect("requests lock");
         let got_body = requests.first().is_some_and(|request| {
+            request.messages.iter().any(|message| {
+                message.role == Role::System && message.content.contains(&skill_body)
+            })
+        });
+        assert!(got_body, "{} 显式调用未注入隐藏技能正文", scene.evidence_id);
+        let user_records_command = requests.first().is_some_and(|request| {
             request
                 .messages
                 .iter()
-                .any(|message| message.role == Role::User && message.content.contains(&skill_body))
+                .any(|message| message.role == Role::User && message.content == first_prompt)
         });
-        assert!(got_body, "{} 显式调用未注入技能正文", scene.evidence_id);
+        assert!(
+            user_records_command,
+            "{} 显式调用没有保留原始用户输入",
+            scene.evidence_id
+        );
+        assert!(requests
+            .iter()
+            .all(|request| request.messages.iter().all(|message| {
+                !(message.role == Role::User && message.content.contains(&skill_body))
+            })));
     }
     let payload = json!({
         "test_id": scene.evidence_id,
