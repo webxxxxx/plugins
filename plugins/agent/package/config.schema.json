@@ -1,0 +1,56 @@
+{
+  "schema": 2,
+  "title": "Agent",
+  "format": "json",
+  "fields": [
+    {
+      "key": "base_url",
+      "label": "模型 Base URL",
+      "type": "string",
+      "default": "https://api.deepseek.com/v1",
+      "description": "OpenAI-compatible Chat Completions 基础地址；调用时追加 /chat/completions。"
+    },
+    {
+      "key": "api_key",
+      "label": "模型 API Key",
+      "type": "string",
+      "secret": true,
+      "description": "模型服务的 API Key；留空则回退到环境变量 DEEPSEEK_API_KEY。可写 ${secret:组.项} 从 secret 组件取值。"
+    },
+    {
+      "key": "model",
+      "label": "模型",
+      "type": "string",
+      "default": "deepseek-chat",
+      "description": "默认模型名；需与 base_url 指向的服务兼容。"
+    },
+    {
+      "key": "workspace",
+      "label": "工作区目录",
+      "type": "string",
+      "description": "agent 读写文件和执行命令的工作区；留空使用插件 data/workspace。相对路径相对插件 data 目录解析。"
+    },
+    {
+      "key": "skills_root",
+      "label": "Skills 根目录",
+      "type": "string",
+      "description": "Matt skills 目录；留空使用随包携带的 payload/skills/matt-pocock-skills。"
+    },
+    {
+      "key": "auto_approve",
+      "label": "自动批准工具",
+      "type": "bool",
+      "default": false,
+      "description": "开启后不弹审批、直接批准工具调用；仅建议在完全受信任的工作区使用。"
+    },
+    {
+      "key": "approval_timeout_secs",
+      "label": "审批超时（秒）",
+      "type": "integer",
+      "min": 10,
+      "max": 3600,
+      "default": 300,
+      "description": "等待操作员审批的最长时间；超时按拒绝处理。"
+    }
+  ]
+}

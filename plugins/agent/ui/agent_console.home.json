@@ -1,0 +1,414 @@
+{
+  "format": "json",
+  "id": "agent_console",
+  "page": "home",
+  "responsive": null,
+  "revision": 4,
+  "snapshot": {
+    "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+    "components": [
+      {
+        "children": [
+          "shell"
+        ],
+        "component": "Column",
+        "id": "root"
+      },
+      {
+        "align": "stretch",
+        "children": [
+          "sidebar",
+          "sidebar_divider",
+          "main"
+        ],
+        "component": "Row",
+        "gap": 0,
+        "height": 760,
+        "id": "shell",
+        "padding": 0,
+        "style": {
+          "background": "#ffffff",
+          "color": "#1b1b1c"
+        }
+      },
+      {
+        "children": [
+          "brand_row",
+          "new_session_wrap",
+          "session_caption_wrap",
+          "session_list",
+          "sidebar_footer"
+        ],
+        "component": "Column",
+        "gap": 0,
+        "id": "sidebar",
+        "maxWidth": 300,
+        "minWidth": 260,
+        "padding": 0,
+        "style": {
+          "background": "#f7f8fa",
+          "color": "#1b1b1c"
+        },
+        "width": 280
+      },
+      {
+        "align": "center",
+        "children": [
+          "brand_icon",
+          "brand_text"
+        ],
+        "component": "Row",
+        "gap": 10,
+        "id": "brand_row",
+        "padding": 16
+      },
+      {
+        "component": "Icon",
+        "height": 20,
+        "id": "brand_icon",
+        "name": "star",
+        "style": {
+          "color": "#4176e6"
+        },
+        "width": 20
+      },
+      {
+        "component": "Text",
+        "id": "brand_text",
+        "style": {
+          "fontSize": "lg",
+          "fontWeight": "semibold"
+        },
+        "text": "DeepSeek Agent"
+      },
+      {
+        "children": [
+          "new_session"
+        ],
+        "component": "Column",
+        "id": "new_session_wrap",
+        "paddingX": 16,
+        "paddingY": 8
+      },
+      {
+        "component": "Button",
+        "height": 38,
+        "id": "new_session",
+        "label": "＋ 新建会话",
+        "style": {
+          "borderRadius": 10
+        },
+        "variant": "primary",
+        "widthPercent": 100
+      },
+      {
+        "children": [
+          "session_caption"
+        ],
+        "component": "Row",
+        "id": "session_caption_wrap",
+        "paddingX": 16,
+        "paddingY": 4
+      },
+      {
+        "component": "Text",
+        "id": "session_caption",
+        "style": {
+          "fontWeight": "medium"
+        },
+        "text": "会话",
+        "tone": "muted",
+        "variant": "caption"
+      },
+      {
+        "basis": 0,
+        "children": [],
+        "component": "Column",
+        "gap": 4,
+        "grow": 1,
+        "id": "session_list",
+        "minHeight": 0,
+        "overflow": "auto",
+        "paddingX": 8,
+        "paddingY": 4,
+        "shrink": 1
+      },
+      {
+        "children": [
+          "workspace_caption",
+          "workspace_value",
+          "model_value",
+          "usage_value"
+        ],
+        "component": "Column",
+        "gap": 4,
+        "id": "sidebar_footer",
+        "padding": 16,
+        "style": {
+          "background": "#eef1f5"
+        }
+      },
+      {
+        "component": "Text",
+        "id": "workspace_caption",
+        "style": {
+          "fontWeight": "medium"
+        },
+        "text": "工作区",
+        "tone": "muted",
+        "variant": "caption"
+      },
+      {
+        "component": "Text",
+        "id": "workspace_value",
+        "maxLines": 2,
+        "style": {
+          "color": "#4b5563",
+          "lineHeight": 1.4
+        },
+        "text": "读取中…",
+        "variant": "caption"
+      },
+      {
+        "component": "Text",
+        "id": "model_value",
+        "maxLines": 1,
+        "text": "",
+        "tone": "muted",
+        "variant": "caption"
+      },
+      {
+        "component": "Text",
+        "id": "usage_value",
+        "maxLines": 1,
+        "text": "",
+        "tone": "muted",
+        "variant": "caption"
+      },
+      {
+        "component": "Divider",
+        "direction": "vertical",
+        "id": "sidebar_divider",
+        "style": {
+          "background": "#e5e7eb",
+          "borderColor": "#e5e7eb"
+        },
+        "width": 1
+      },
+      {
+        "basis": 0,
+        "children": [
+          "header",
+          "header_divider",
+          "messages_scroll",
+          "composer"
+        ],
+        "component": "Column",
+        "gap": 0,
+        "grow": 1,
+        "id": "main",
+        "padding": 0,
+        "shrink": 1,
+        "style": {
+          "background": "#ffffff"
+        }
+      },
+      {
+        "align": "center",
+        "children": [
+          "title_col",
+          "header_actions"
+        ],
+        "component": "Row",
+        "gap": 12,
+        "id": "header",
+        "justify": "space-between",
+        "paddingX": 24,
+        "paddingY": 14
+      },
+      {
+        "children": [
+          "session_title",
+          "status_text"
+        ],
+        "component": "Column",
+        "gap": 2,
+        "id": "title_col"
+      },
+      {
+        "component": "Text",
+        "id": "session_title",
+        "style": {
+          "fontSize": "lg",
+          "fontWeight": "semibold"
+        },
+        "text": "新会话"
+      },
+      {
+        "component": "Text",
+        "id": "status_text",
+        "text": "连接中…",
+        "tone": "muted",
+        "variant": "caption"
+      },
+      {
+        "align": "center",
+        "children": [
+          "compact_button",
+          "cancel_button",
+          "refresh_button"
+        ],
+        "component": "Row",
+        "gap": 8,
+        "id": "header_actions",
+        "justify": "end"
+      },
+      {
+        "component": "Button",
+        "id": "compact_button",
+        "label": "压缩上下文",
+        "size": "sm",
+        "variant": "ghost"
+      },
+      {
+        "component": "Button",
+        "disabled": true,
+        "id": "cancel_button",
+        "label": "停止",
+        "size": "sm",
+        "variant": "ghost"
+      },
+      {
+        "component": "Button",
+        "id": "refresh_button",
+        "label": "刷新",
+        "size": "sm",
+        "variant": "ghost"
+      },
+      {
+        "component": "Divider",
+        "id": "header_divider"
+      },
+      {
+        "basis": 0,
+        "children": [
+          "messages"
+        ],
+        "component": "Column",
+        "gap": 0,
+        "grow": 1,
+        "id": "messages_scroll",
+        "overflow": "auto",
+        "paddingX": 24,
+        "paddingY": 16,
+        "shrink": 1,
+        "style": {
+          "background": "#ffffff"
+        }
+      },
+      {
+        "alignSelf": "center",
+        "children": [
+          "empty_state"
+        ],
+        "component": "Column",
+        "gap": 16,
+        "id": "messages",
+        "maxWidth": 900,
+        "widthPercent": 100
+      },
+      {
+        "align": "center",
+        "component": "Text",
+        "id": "empty_state",
+        "style": {
+          "fontSize": "md",
+          "lineHeight": 1.6
+        },
+        "text": "在下方输入任务，开始与 agent 对话。",
+        "tone": "muted",
+        "widthPercent": 100
+      },
+      {
+        "children": [
+          "input_row",
+          "composer_footer"
+        ],
+        "component": "Column",
+        "gap": 8,
+        "id": "composer",
+        "paddingX": 24,
+        "paddingY": 16,
+        "style": {
+          "background": "#ffffff"
+        }
+      },
+      {
+        "align": "end",
+        "children": [
+          "prompt_input",
+          "send_button"
+        ],
+        "component": "Row",
+        "gap": 10,
+        "id": "input_row"
+      },
+      {
+        "basis": 0,
+        "component": "TextField",
+        "grow": 1,
+        "id": "prompt_input",
+        "multiline": true,
+        "placeholder": "输入指令，Enter 发送，Shift+Enter 换行",
+        "rows": 2,
+        "shrink": 1,
+        "style": {
+          "borderColor": "#d0d5dd",
+          "borderRadius": 12,
+          "borderWidth": 1,
+          "fontSize": "md"
+        }
+      },
+      {
+        "component": "Button",
+        "height": 44,
+        "id": "send_button",
+        "label": "发送",
+        "size": "md",
+        "style": {
+          "borderRadius": 10
+        },
+        "variant": "primary",
+        "width": 88
+      },
+      {
+        "align": "center",
+        "children": [
+          "hint_text",
+          "footer_model"
+        ],
+        "component": "Row",
+        "gap": 8,
+        "id": "composer_footer",
+        "justify": "space-between"
+      },
+      {
+        "component": "Text",
+        "id": "hint_text",
+        "text": "Enter 发送 · Shift+Enter 换行",
+        "tone": "muted",
+        "variant": "caption"
+      },
+      {
+        "component": "Text",
+        "id": "footer_model",
+        "text": "agent-core",
+        "tone": "muted",
+        "variant": "caption"
+      }
+    ],
+    "dataModel": {},
+    "surfaceId": "home"
+  },
+  "title": "Agent Workbench"
+}

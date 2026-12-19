@@ -2429,7 +2429,7 @@ python tools/tag.py all patch              # v*
 其他约束：
 
 - **依赖保持最小**：Rust 插件与 SDK 只用 `serde` / `serde_json`；shell 只用 POSIX。SDK 不提供 HTTP 客户端、数据库或调度器。`plugins/agent/core` 的 `agent-core` 是按 Spec #964 单独批准的核心库例外，使用 tokio / reqwest 等库内依赖，不加入 SDK；插件壳/打包完成后，插件二进制仍遵守该依赖约定。
-- **agent-core 当前是库工程**：`plugins/agent` 本轮只包含 `core/agent-core`，没有 `.plugin.json` / `package/`，不是可安装插件；插件壳与打包随后续工作补齐。
+- **agent-core 是库，agent 插件是壳**：`plugins/agent/core` 仍是 `agent-core` 库；`plugins/agent` 现在是可安装的 `agent` SPK 插件（Rust 服务壳 + WebXUI 工作台 + 会话/审批/SSE 闭环）。插件构建和安装见 `plugins/agent/README.md`。
 - **agent-core 可通过宿主调用 SPK 工具插件**：`SvcdPluginClient` 通过 `POST /api/v1/call` 调用已安装插件能力；`PluginTool` 把能力适配为 `Tool`，`PluginTool::web_search` / `web_fetch` 分别对应 `web-search.search` / `web-fetch.fetch`，`CoreConfig::with_web_plugin_tools` 一次注册；需要本机 svcd 正在运行，回环默认免密，LAN 或启用密码时用 `with_password`。
 - **agent-core 默认提供模型可见的 `subagent` 工具**：模型可派发 read/write 子代理；read 默认共享父会话 workspace，write 必须提供独立 worktree/workspace 并由子代理取得写租约；结果以 JSON 回传 `output`、`session_id`、`workspace`、`access`、`usage` 与事件摘要。`ToolContext` 携带可选 `SubagentSpawner`，会话执行工具时注入；原有 `Session::spawn_subagent` 运行时保持不变。
 - **不要手改 vendored 副本**：`package/payload/lib/svcd-plugin.sh`、`payload/web/plugin-ui.mjs`、`src/svcd_plugin.h` 都是 `sdk/` 的副本；改完 `sdk/` 跑 `plugin-tools sync`。
@@ -2452,6 +2452,7 @@ python tools/tag.py all patch              # v*
 | [`plugins/meow`](plugins/meow) | 最复杂的真实插件：web UI、capability hook、完整 lifecycle、平台覆盖、证书/规则/自愈 |
 | [`plugins/store`](plugins/store)（kind=core） / [`plugins/store-ui`](plugins/store-ui) | 宿主托管的目录/下载与发布后端（联网/本地目录、私有签名、GitHub/Gitee 提交/PR）+ `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
 | [`plugins/template`](plugins/template)（kind=core） | tool 模式的模板工具链：内置模板/SDK、全部模板创建、经宿主 `plugin bundle` 的未签名构建与校验 |
+| [`plugins/agent`](plugins/agent) | 编程 agent SPK 插件：agent-core 会话、工具审批、SSE 事件与参考 DSH 的 WebXUI 工作台 |
 | [`plugins/webxui`](plugins/webxui) | 内嵌 Svelte 编译器 + QuickJS 的 WebXUI 编辑器：无 Node 的 A2UI 渲染、组件 zip 导入、页面保存、独立预览、AOT 导出与接入 template/store 的发布闭环 |
 | [`plugins/sshd`](plugins/sshd) / [`plugins/sshfs`](plugins/sshfs) | shell 常驻服务、`exec`、`lifecycle.stop/status`、`configCheck` |
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
