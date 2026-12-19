@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.34.2",
+      "date": "2026-12-19",
+      "changes": [
+        "修复 wscript 隐藏打开目录：PowerShell 脚本写入临时 .ps1，VBS 用 -File 启动，避免超长 EncodedCommand；验证后清理 .ps1/.vbs。"
+      ]
+    },
+    {
       "version": "0.34.1",
       "date": "2026-12-19",
       "changes": [

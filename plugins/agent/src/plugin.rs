@@ -4872,15 +4872,7 @@ fn xml_escape(value: &str) -> String {
 
 #[cfg(target_os = "windows")]
 #[cfg(target_os = "windows")]
-fn reveal_powershell_command(path: &Path) -> (PathBuf, String) {
-    let root = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let powershell = root
-        .join("System32")
-        .join("WindowsPowerShell")
-        .join("v1.0")
-        .join("powershell.exe");
+fn reveal_powershell_script(path: &Path) -> String {
     let is_file = path.is_file();
     let target = if is_file {
         path.parent().unwrap_or(path).to_path_buf()
@@ -4890,7 +4882,7 @@ fn reveal_powershell_command(path: &Path) -> (PathBuf, String) {
     let target_text = target.display().to_string().replace('\'', "''");
     let file_text = path.display().to_string().replace('\'', "''");
     let is_file_literal = if is_file { "$true" } else { "$false" };
-    let script = format!(
+    format!(
         "$ErrorActionPreference = 'SilentlyContinue'\n\
 $target = '{target_text}'\n\
 $isFile = {is_file_literal}\n\
@@ -4917,7 +4909,20 @@ if ($found) {{\n\
   if ($isFile) {{ Start-Process explorer.exe -ArgumentList \"/select,`\"$filePath`\"\" -WindowStyle Normal }}\n\
   else {{ Start-Process explorer.exe -ArgumentList \"/separate,`\"$target`\"\" -WindowStyle Normal }}\n\
 }}\n"
-    );
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_powershell_command(path: &Path) -> (PathBuf, String) {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let powershell = root
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let script = reveal_powershell_script(path);
     let bytes: Vec<u8> = script
         .encode_utf16()
         .flat_map(|unit| unit.to_le_bytes())
@@ -4936,10 +4941,14 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let sid = session_user_sid(session)?;
-    let (powershell, powershell_args) = reveal_powershell_command(path);
     let root = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let powershell = root
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
     let wscript = root.join("System32").join("wscript.exe");
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -4948,8 +4957,21 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
     let task_name = format!("svcd-reveal-{stamp}");
     let xml_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.xml"));
     let vbs_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.vbs"));
-    let command_line =
-        format!("\"{}\" {}", powershell.display(), powershell_args).replace('"', "\"\"");
+    let ps1_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.ps1"));
+    let script = reveal_powershell_script(path);
+    let mut ps1_bytes = Vec::with_capacity(script.len() * 2 + 2);
+    ps1_bytes.extend_from_slice(&[0xff, 0xfe]);
+    for unit in script.encode_utf16() {
+        ps1_bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&ps1_path, ps1_bytes)
+        .map_err(|error| format!("写入隐藏启动脚本失败：{error}"))?;
+    let command_line = format!(
+        "\"{}\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\"",
+        powershell.display(),
+        ps1_path.display()
+    )
+    .replace('"', "\"\"");
     let vbs = format!(
         "Set shell = CreateObject(\"WScript.Shell\")\r\nshell.Run \"{command_line}\", 0, False\r\n"
     );
@@ -4982,6 +5004,7 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
         }
         let _ = std::fs::remove_file(&xml_path);
         let _ = std::fs::remove_file(&vbs_path);
+        let _ = std::fs::remove_file(&ps1_path);
     };
     let create = std::process::Command::new("schtasks.exe")
         .args([
@@ -5020,13 +5043,15 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
     let _ = std::fs::remove_file(&xml_path);
     let cleanup_task = task_name.clone();
     let cleanup_vbs = vbs_path.clone();
+    let cleanup_ps1 = ps1_path.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(2500));
+        std::thread::sleep(std::time::Duration::from_millis(3000));
         let _ = std::process::Command::new("schtasks.exe")
             .args(["/Delete", "/TN", &cleanup_task, "/F"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         let _ = std::fs::remove_file(&cleanup_vbs);
+        let _ = std::fs::remove_file(&cleanup_ps1);
     });
     Ok(())
 }
