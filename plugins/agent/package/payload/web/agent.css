@@ -316,8 +316,8 @@ body {
 }
 
 /* 项目分组与会话删除 */
-.agent-project-create { margin: 6px 8px 4px; border: 1px dashed #b9c4d6; background: #f8fafc; color: #4b5563; border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer; text-align: left; }
-.agent-project-create:hover { background: #eef3fb; color: #1d4ed8; border-color: #93b4ef; }
+.agent-project-create { margin: 6px 8px; border: 1px dashed #cfd6e2; background: transparent; color: #6b7280; border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer; text-align: left; }
+.agent-project-create:hover { background: #eef1f6; color: #6b7280; }
 .agent-project-row { display: flex; align-items: center; gap: 5px; padding: 6px 8px 4px; margin-top: 2px; border-radius: 6px; cursor: pointer; color: #374151; font-size: 12px; font-weight: 600; }
 .agent-project-row:hover { background: #f1f5f9; }
 .agent-project-row.active { background: #e8f0ff; color: #1d4ed8; }
@@ -447,7 +447,6 @@ body {
 /* 文件标签页与图标操作 */
 .agent-toolbar-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .agent-toolbar-primary { border-radius: 10px; padding: 0 12px; min-width: 44px; }
-.agent-project-create { width: 28px; height: 28px; margin: 6px 8px 4px; padding: 4px; display: inline-flex; align-items: center; justify-content: center; border: 1px dashed #b9c4d6; background: #f8fafc; color: #4b5563; border-radius: 7px; cursor: pointer; }
 .agent-session-action { width: 22px; height: 22px; padding: 2px; border-radius: 5px; }
 .agent-header-action { padding: 5px 7px; }
 .agent-chat-tab-close { width: 22px; height: 22px; padding: 3px; }
@@ -559,3 +558,10 @@ body {
 .agent-auto-option { flex: 1 1 auto; border: 1px solid #d9dfe8; background: #ffffff; color: #4b5563; border-radius: 7px; padding: 5px 6px; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .agent-auto-option:hover { background: #f1f5f9; }
 .agent-auto-option.selected { background: #e8f0ff; color: #1d4ed8; border-color: #93b4ef; }
+
+
+/* 项目 hover 操作图标 */
+.agent-project-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; margin-left: 2px; opacity: 0; visibility: hidden; transition: opacity .12s ease; }
+.agent-project-row:hover .agent-project-actions,
+.agent-project-row:focus-within .agent-project-actions { opacity: 1; visibility: visible; }
+.agent-project-actions .agent-session-action { width: 20px; height: 20px; padding: 2px; }
