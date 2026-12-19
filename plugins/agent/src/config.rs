@@ -9,7 +9,7 @@ pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/v1";
 pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 
-const CONFIG_KEYS: [&str; 7] = [
+const CONFIG_KEYS: [&str; 8] = [
     "base_url",
     "api_key",
     "model",
@@ -17,6 +17,7 @@ const CONFIG_KEYS: [&str; 7] = [
     "skills_root",
     "auto_approve",
     "approval_timeout_secs",
+    "web_tools",
 ];
 
 /// 插件配置。所有路径都在运行时落到插件 data 目录或显式绝对路径。
@@ -29,6 +30,7 @@ pub struct Config {
     pub skills_root: String,
     pub auto_approve: bool,
     pub approval_timeout_secs: u64,
+    pub web_tools: bool,
 }
 
 impl Default for Config {
@@ -41,6 +43,7 @@ impl Default for Config {
             skills_root: String::new(),
             auto_approve: false,
             approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
+            web_tools: true,
         }
     }
 }
@@ -101,6 +104,11 @@ impl Config {
             }
             config.approval_timeout_secs = seconds;
         }
+        if let Some(value) = object.get("web_tools") {
+            config.web_tools = value
+                .as_bool()
+                .ok_or_else(|| "web_tools must be a boolean".to_string())?;
+        }
         config.validate()?;
         Ok(config)
     }
@@ -154,7 +162,7 @@ impl Config {
 
     pub fn summary(&self) -> String {
         format!(
-            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}",
+            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}",
             self.base_url.trim(),
             self.model.trim(),
             if self.workspace.trim().is_empty() {
@@ -169,7 +177,8 @@ impl Config {
             },
             self.api_key_source(),
             self.auto_approve,
-            self.approval_timeout_secs
+            self.approval_timeout_secs,
+            self.web_tools
         )
     }
 
@@ -234,6 +243,13 @@ mod tests {
         assert_eq!(ok.approval_timeout_secs, 30);
         assert!(ok.auto_approve);
         assert!(Config::parse_value(&json!({"unknown": true})).is_err());
+        assert!(
+            !Config::parse_value(&json!({"web_tools": false}))
+                .expect("web_tools")
+                .web_tools
+        );
+        assert!(Config::parse_value(&json!({"web_tools": "yes"})).is_err());
+        assert!(Config::default().web_tools);
         assert!(Config::parse_value(&json!({"base_url": "ftp://example"})).is_err());
         assert!(Config::parse_value(&json!({"approval_timeout_secs": 1})).is_err());
     }
