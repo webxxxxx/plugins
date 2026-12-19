@@ -966,3 +966,7 @@ body {
 .agent-session-top .agent-session-waiting { margin-right: 0 !important; justify-self: center; }
 .agent-session-top .agent-session-waiting { width: 14px; height: 14px; }
 .agent-session-meta { padding-left: 17px; }
+
+
+/* 会话标题与项目标题左侧对齐 */
+.agent-session-row { padding: 8px 10px 7px 18px !important; }
