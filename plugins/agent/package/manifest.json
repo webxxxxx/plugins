@@ -503,7 +503,7 @@
         },
         "additionalProperties": false
       },
-      "effect": "read"
+      "effect": "write"
     },
     {
       "name": "slash_suggestions",
@@ -585,7 +585,7 @@
         },
         "additionalProperties": false
       },
-      "effect": "read"
+      "effect": "write"
     },
     {
       "name": "session_view",
@@ -600,7 +600,7 @@
         },
         "additionalProperties": false
       },
-      "effect": "read"
+      "effect": "write"
     },
     {
       "name": "background_tasks",
@@ -615,7 +615,7 @@
         },
         "additionalProperties": false
       },
-      "effect": "read"
+      "effect": "write"
     },
     {
       "name": "background_tasks_clear",
@@ -652,7 +652,7 @@
         ],
         "additionalProperties": false
       },
-      "effect": "read"
+      "effect": "write"
     },
     {
       "name": "file_download",
@@ -674,7 +674,7 @@
         ],
         "additionalProperties": false
       },
-      "effect": "read"
+      "effect": "write"
     },
     {
       "name": "reveal_path",
@@ -1115,7 +1115,7 @@
         },
         "additionalProperties": false
       },
-      "effect": "read"
+      "effect": "write"
     },
     {
       "name": "session_rewind",

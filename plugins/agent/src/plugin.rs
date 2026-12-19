@@ -1057,7 +1057,15 @@ fn mcp_tool_permission(item: &Value) -> ToolPermission {
 }
 
 fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<HostMcpTool> {
-    let client = Arc::new(SvcdPluginClient::new());
+    load_mcp_tools_with_client(runtime, mcp, workspace, Arc::new(SvcdPluginClient::new()))
+}
+
+fn load_mcp_tools_with_client(
+    runtime: &Runtime,
+    mcp: &McpState,
+    workspace: &Path,
+    client: Arc<SvcdPluginClient>,
+) -> Vec<HostMcpTool> {
     let mut used = HashSet::new();
     let mut tools = Vec::new();
     for server in mcp.servers.iter().filter(|server| server.enabled) {
@@ -8463,6 +8471,92 @@ mod tests {
         server.allow_tools.clear();
         server.deny_tools.clear();
         assert!(!mcp_tool_allowed(&server, "read_file"));
+    }
+
+    #[test]
+    fn loaded_mcp_tools_map_read_only_hint_into_permissions() {
+        use agent_core::Tool;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
+        let address = listener.local_addr().expect("mock address");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = read_request(&mut stream);
+            let body = json!({
+                "tools": [
+                    {
+                        "name": "read_echo",
+                        "description": "read",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "write_echo",
+                        "description": "write",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": false}
+                    },
+                    {
+                        "name": "missing_hint",
+                        "description": "missing",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "non_bool_hint",
+                        "description": "invalid",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": "true"}
+                    }
+                ]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write mock response");
+            stream.flush().expect("flush");
+        });
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(temp.path().join("proj-a")).expect("project dir");
+        let mcp = McpState {
+            servers: vec![McpServer {
+                id: "mcp-1".to_string(),
+                name: "demo".to_string(),
+                description: String::new(),
+                command: String::new(),
+                args: Vec::new(),
+                env: HashMap::new(),
+                projects: vec!["proj-a".to_string()],
+                all_projects: false,
+                enabled: true,
+                allow_tools: Vec::new(),
+                deny_tools: Vec::new(),
+            }],
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let client = Arc::new(
+            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
+        );
+        let tools = load_mcp_tools_with_client(&runtime, &mcp, temp.path(), client);
+        server.join().expect("mock host");
+        let permission = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.spec().name == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"))
+                .permission()
+        };
+        assert_eq!(permission("mcp__demo__read_echo"), ToolPermission::ReadOnly);
+        assert_eq!(permission("mcp__demo__write_echo"), ToolPermission::Write);
+        assert_eq!(permission("mcp__demo__missing_hint"), ToolPermission::Write);
+        assert_eq!(permission("mcp__demo__non_bool_hint"), ToolPermission::Write);
     }
 
     #[test]
