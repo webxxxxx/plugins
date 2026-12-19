@@ -2650,57 +2650,64 @@ function appendToolCard(container, call) {
     }
   }
   summary.append(chevron, icon, label);
-  const body = document.createElement('div');
-  body.className = 'agent-tool-body';
-  if (filePath) {
-    const files = document.createElement('div');
-    files.className = 'agent-tool-files';
-    files.append(createFileChip(filePath));
-    body.append(files);
-  }
-  const inputLabel = document.createElement('div');
-  inputLabel.className = 'agent-tool-io-label';
-  inputLabel.textContent = '输入';
-  body.append(inputLabel);
-  if (name === 'edit_file' && typeof args.old === 'string' && typeof args.new === 'string') {
-    const diff = document.createElement('pre');
-    diff.className = 'agent-diff';
-    const oldLines = args.old.split('\n').slice(0, 120);
-    const newLines = args.new.split('\n').slice(0, 120);
-    for (const line of oldLines) {
-      const row = document.createElement('div');
-      row.className = 'agent-diff-del';
-      row.textContent = `- ${line}`;
-      diff.append(row);
+  details._pendingOutputs = [];
+  details._bodyBuilt = false;
+  details._buildBody = () => {
+    if (details._bodyBuilt) return;
+    details._bodyBuilt = true;
+    const body = document.createElement('div');
+    body.className = 'agent-tool-body';
+    details._body = body;
+    if (filePath) {
+      const files = document.createElement('div');
+      files.className = 'agent-tool-files';
+      files.append(createFileChip(filePath));
+      body.append(files);
     }
-    for (const line of newLines) {
-      const row = document.createElement('div');
-      row.className = 'agent-diff-add';
-      row.textContent = `+ ${line}`;
-      diff.append(row);
+    const inputLabel = document.createElement('div');
+    inputLabel.className = 'agent-tool-io-label';
+    inputLabel.textContent = '输入';
+    body.append(inputLabel);
+    if (name === 'edit_file' && typeof args.old === 'string' && typeof args.new === 'string') {
+      const diff = document.createElement('pre');
+      diff.className = 'agent-diff';
+      const oldLines = args.old.split('\n').slice(0, 120);
+      const newLines = args.new.split('\n').slice(0, 120);
+      for (const line of oldLines) {
+        const row = document.createElement('div');
+        row.className = 'agent-diff-del';
+        row.textContent = `- ${line}`;
+        diff.append(row);
+      }
+      for (const line of newLines) {
+        const row = document.createElement('div');
+        row.className = 'agent-diff-add';
+        row.textContent = `+ ${line}`;
+        diff.append(row);
+      }
+      body.append(diff);
+    } else {
+      const pre = document.createElement('pre');
+      pre.textContent =
+        typeof call.arguments === 'string'
+          ? call.arguments
+          : JSON.stringify(call.arguments ?? {}, null, 2);
+      body.append(pre);
     }
-    body.append(diff);
-  } else {
-    const pre = document.createElement('pre');
-    pre.textContent =
-      typeof call.arguments === 'string'
-        ? call.arguments
-        : JSON.stringify(call.arguments ?? {}, null, 2);
-    body.append(pre);
-  }
-  details.append(summary, body);
+    details.append(body);
+    for (const pending of details._pendingOutputs.splice(0)) {
+      appendToolOutputSection(body, pending.message, pending.toolName);
+    }
+  };
+  details.addEventListener('toggle', () => {
+    if (details.open) details._buildBody();
+  });
+  details.append(summary);
   container.append(details);
   return details;
 }
 
-function appendToolOutput(details, message, toolName) {
-  if (!details) return;
-  let body = details.querySelector('.agent-tool-body');
-  if (!body) {
-    body = document.createElement('div');
-    body.className = 'agent-tool-body';
-    details.append(body);
-  }
+function appendToolOutputSection(body, message, toolName) {
   const divider = document.createElement('div');
   divider.className = 'agent-tool-divider';
   const label = document.createElement('div');
@@ -2710,6 +2717,16 @@ function appendToolOutput(details, message, toolName) {
   content.className = 'agent-tool-content';
   content.innerHTML = renderMarkdown(message.content);
   body.append(divider, label, content);
+}
+
+function appendToolOutput(details, message, toolName) {
+  if (!details) return;
+  if (!details._pendingOutputs) details._pendingOutputs = [];
+  if (!details._bodyBuilt || !details._body) {
+    details._pendingOutputs.push({ message, toolName });
+    return;
+  }
+  appendToolOutputSection(details._body, message, toolName);
 }
 
 function appendToolResult(container, message, toolName) {
