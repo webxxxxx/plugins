@@ -112,6 +112,9 @@ pub fn tools_from_result(
         if let Some(schema) = tool.get("inputSchema").filter(|value| value.is_object()) {
             entry.insert("inputSchema".into(), schema.clone());
         }
+        if let Some(annotations) = tool.get("annotations").filter(|value| value.is_object()) {
+            entry.insert("annotations".into(), annotations.clone());
+        }
         mapped.push(Value::Object(entry));
     }
     let cursor = object
@@ -255,7 +258,7 @@ mod tests {
         assert_eq!(tools[0]["name"], "search");
         assert_eq!(tools[0]["desc"], "search repos");
         assert_eq!(tools[0]["inputSchema"], json!({"type": "object"}));
-        assert!(tools[0].get("annotations").is_none());
+        assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
         assert_eq!(tools[1], json!({"name": "status"}));
         assert_eq!(cursor.as_deref(), Some("page-2"));
     }

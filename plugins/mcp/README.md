@@ -214,3 +214,7 @@ plugin install dist/mcp-*-<target>.spk --core
   不阻塞调用。
 - 工具清单缓存是进程内、按 server 名 + 指纹；多实例宿主各有一份。
 - 超过 64 MiB 的单个响应直接报错，不物化（宿主帧与内存边界；1 MiB 以上走 blob）。
+
+## 0.1.7
+
+- `tools/list` 投影结果保留 `annotations`（如 `readOnlyHint`），供上层 agent 分类只读/写工具。
