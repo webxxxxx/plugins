@@ -4062,8 +4062,17 @@ function ensureComposerToolbar() {
   chips.className = 'agent-attachment-chips';
   chips.hidden = true;
   root.append(fileInput, attach, at, preset, mode, chips);
-  if (inputRow?.parentElement === composer) inputRow.after(root);
-  else composer.append(root);
+  const box = document.createElement('div');
+  box.className = 'agent-composer-box';
+  composer.insertBefore(box, inputRow);
+  box.append(inputRow);
+  const send = byId('send_button');
+  if (send) {
+    const spacer = document.createElement('span');
+    spacer.className = 'agent-composer-spacer';
+    root.append(spacer, send);
+  }
+  box.append(root);
   view.composerUi = { root, fileInput, attach, at, preset, presetLabel, mode, modeLabel, chips };
   renderComposerToolbar();
   return view.composerUi;
@@ -4149,6 +4158,7 @@ function setupToolbarIcons() {
   const input = promptInput();
   if (input) input.title = '输入指令，Enter 发送，Shift+Enter 换行';
   byId('session_caption_wrap')?.remove();
+  byId('composer_footer')?.remove();
   ensureComposerToolbar();
 }
 
