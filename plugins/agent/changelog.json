@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.34.8",
+      "date": "2026-12-19",
+      "changes": [
+        "当前打开会话行高亮底色与 hover 一致（#f2f3f5），hover 时略深（#e8ebef）。"
+      ]
+    },
+    {
       "version": "0.34.7",
       "date": "2026-12-19",
       "changes": [
