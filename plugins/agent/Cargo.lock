@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "agent-core",
  "async-trait",
@@ -51,6 +51,7 @@ dependencies = [
  "svcd-secret",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
