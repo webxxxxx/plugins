@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.35.0",
+      "date": "2026-12-19",
+      "changes": [
+        "向 DSH 虚拟滚动对齐：工具卡片/工具结果正文在展开时才构建，避免提前创建大量 DOM 与 Markdown 解析；过程项与工具卡片加 content-visibility:auto，跳过离屏布局绘制。"
+      ]
+    },
+    {
       "version": "0.34.11",
       "date": "2026-12-19",
       "changes": [

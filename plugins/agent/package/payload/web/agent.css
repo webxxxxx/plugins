@@ -1277,3 +1277,15 @@ body {
   flex-direction: column;
   gap: 4px;
 }
+
+
+/* 过程步骤离屏跳过布局绘制 */
+.agent-process-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
+}
+.agent-tool-card,
+.agent-tool-result {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
+}
