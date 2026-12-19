@@ -1,0 +1,240 @@
+// UI DOM 回归测试：用 headless Edge/Chrome 打开真实 agent.js + 桩 plugin-ui。
+// 运行：node plugins/agent/tests/ui-dom.test.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const webDir = path.join(root, 'package/payload/web');
+
+function findBrowser() {
+  const candidates = [
+    process.env.BROWSER,
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
+function makeStub({ state, filePreview, subagentChildren }) {
+  return `const now = Date.now();
+const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
+const filePreview = ${JSON.stringify(filePreview ?? null)};
+const subagentChildren = ${JSON.stringify(subagentChildren ?? { ok: true, children: [], pending: [] })};
+export function pluginUI() {
+  return {
+    async invoke(name) {
+      if (name === 'state' || name === 'sessions_list') return JSON.stringify(state);
+      if (name === 'history_turns') return JSON.stringify({ ok: true, turns: [], has_more: false });
+      if (name === 'subagent_children') return JSON.stringify(subagentChildren);
+      if (name === 'background_tasks') return JSON.stringify({ ok: true, tasks: [], jobs: [] });
+      if (name === 'presets_list') return JSON.stringify({ ok: true, active: 'standard', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
+      if (name === 'mcp_list') return JSON.stringify({ ok: true, servers: [], core_servers: [], projects: ['proj-a'] });
+      if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
+      if (name === 'slash_suggestions') return JSON.stringify({ ok: true, commands: [], skills: [] });
+      if (name === 'file_preview') return JSON.stringify(filePreview ?? { ok: false });
+      if (name === 'session_view') return JSON.stringify({ ok: true, session_id: '42', title: '子代理任务', messages: [{ role: 'user', content: '子代理任务', tool_calls: [], tool_call_id: null, image_count: 0 }], user_message_times: [Date.now()], last_user_at: Date.now(), running: true });
+      return JSON.stringify({ ok: true });
+    },
+    subscribe() { return { close() {} }; },
+  };
+}`;
+}
+
+const stateBase = {
+  ok: true,
+  session_id: 'session-1',
+  workspace: 'D:\\work\\workspace',
+  project: 'proj-a',
+  selected_project: 'proj-a',
+  model: 'mock',
+  base_url: 'http://127.0.0.1:1/v1',
+  api_key: 'config',
+  auto_approve: false,
+  session_auto_approve: null,
+  agent_mode: 'workspace_write',
+  active_preset: 'standard',
+  reveal_supported: true,
+  running: true,
+  usage: null,
+  projects: [{ name: 'proj-a', path: 'D:\\work\\proj-a', session_count: 1 }],
+  sessions: [{ id: 'session-1', title: '运行中会话', archived: false, pinned: false, active: true, running: true, running_subagents: 1, subagent_count: 0, last_user_at: Date.now(), project: 'proj-a' }],
+  user_prompts: [],
+  user_attachments: [],
+  compactions: [],
+  pending_approvals: [],
+  messages: [],
+};
+
+const stateMarkdown = {
+  ...stateBase,
+  running: false,
+  sessions: [{ ...stateBase.sessions[0], running: false, running_subagents: 0 }],
+  user_prompts: ['写 md'],
+  messages: [
+    { role: 'user', content: '写 md', tool_calls: [], tool_call_id: null, image_count: 0 },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c1', name: 'write_file', arguments: '{"path":"test.md","content":"x"}' }], tool_call_id: null, image_count: 0 },
+    { role: 'tool', content: 'done', tool_calls: [], tool_call_id: 'c1', image_count: 0 },
+    { role: 'assistant', content: '已写入 test.md。', tool_calls: [], tool_call_id: null, image_count: 0 },
+  ],
+};
+
+const markdown = '# 标题\n\n**加粗** 和 `code`\n\n- 列表项\n';
+
+function startServer(stub, checkScript) {
+  const server = http.createServer((req, res) => {
+    res.setHeader('Connection', 'close');
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/plugin-ui.mjs') {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+      res.end(stub);
+      return;
+    }
+    if (url.pathname === '/' || url.pathname === '/check.html') {
+      const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(html.replace('</body>', `<script>${checkScript}</script></body>`));
+      return;
+    }
+    const file = path.join(webDir, url.pathname.replace(/^\/+/, ''));
+    if (!file.startsWith(webDir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      res.writeHead(404);
+      res.end('not found');
+      return;
+    }
+    const ext = path.extname(file);
+    const types = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml' };
+    res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream' });
+    res.end(fs.readFileSync(file));
+  });
+  server.keepAliveTimeout = 100;
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+
+function runCheck(browser, stub, checkScript, expected) {
+  return new Promise(async (resolve, reject) => {
+    const server = await startServer(stub, checkScript);
+    const port = server.address().port;
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-ui-dom-'));
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const cleanup = () => {
+      server.close();
+      fs.rmSync(profile, { recursive: true, force: true });
+    };
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    try {
+      const child = spawn(
+        browser,
+        [
+          '--headless=new',
+          '--disable-gpu',
+          '--no-first-run',
+          `--user-data-dir=${profile}`,
+          '--virtual-time-budget=3500',
+          '--dump-dom',
+          `http://127.0.0.1:${port}/check.html`,
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        fail(new Error(`browser timed out; stderr=${stderr.slice(0, 600)}`));
+      }, 30000);
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        fail(error);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (settled) return;
+        try {
+          if (!stdout) {
+            throw new Error(
+              `browser produced no DOM (code=${code}, stderr=${stderr.slice(0, 600)})`,
+            );
+          }
+          const body = stdout.match(/<body[^>]*>/)?.[0] ?? '';
+          for (const [name, value] of Object.entries(expected)) {
+            const pattern = new RegExp(`data-${name}="${value}"`);
+            assert.ok(pattern.test(body), `${name} expected ${value}, got: ${body}`);
+          }
+          settled = true;
+          cleanup();
+          resolve();
+        } catch (error) {
+          fail(error);
+        }
+      });
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+const browser = findBrowser();
+if (!browser) {
+  console.log('ui-dom tests skipped: no Chromium/Edge browser found');
+  process.exit(0);
+}
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    subagentChildren: { ok: true, children: [], pending: [{ label: '子代理任务', prompt: '子代理任务', session_id: '42' }] },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    body.dataset.waiting = String(Boolean(document.querySelector('.agent-session-waiting svg')));
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const rows = [...document.querySelectorAll('.agent-popover-row.agent-popover-clickable')];
+    body.dataset.pending = String(rows.length >= 1);
+    rows[0]?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    body.dataset.child = String(Boolean(document.querySelector('.agent-chat-tab.active')?.textContent?.includes('子代理任务')));
+  }, 1200);`,
+  { waiting: 'true', pending: 'true', child: 'true' },
+);
+console.log('ui-dom waiting/subagent test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    filePreview: { ok: true, kind: 'text', path: 'test.md', name: 'test.md', size: markdown.length, mime: 'text/markdown', text: markdown },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const chip = document.querySelector('.agent-file-name');
+    body.dataset.chip = String(Boolean(chip));
+    chip?.click();
+    await new Promise((r) => setTimeout(r, 800));
+    body.dataset.md = String(Boolean(document.querySelector('.agent-file-markdown h1')));
+    body.dataset.raw = String(Boolean(document.querySelector('.agent-file-preview-text')));
+  }, 1200);`,
+  { chip: 'true', md: 'true', raw: 'false' },
+);
+console.log('ui-dom markdown preview test passed');
