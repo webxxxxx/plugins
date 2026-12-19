@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.24.3",
+      "date": "2026-12-19",
+      "changes": [
+        "修复 Windows 服务（Session 0）模式下打开项目文件夹：通过活动控制台用户令牌在交互桌面启动 Explorer；同会话直接启动且不再带 CREATE_NO_WINDOW。"
+      ]
+    },
+    {
       "version": "0.24.2",
       "date": "2026-12-19",
       "changes": [
