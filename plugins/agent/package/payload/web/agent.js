@@ -398,7 +398,13 @@ function appendErrorNode(container, message) {
 function showError(message) {
   const container = transientContainer();
   if (!container) return;
-  appendErrorNode(container, message);
+  const text = escapeText(message);
+  const duplicate = [...container.querySelectorAll('.agent-error')].some(
+    (node) => node.textContent === text,
+  );
+  if (!duplicate) {
+    appendErrorNode(container, message);
+  }
   followBottom();
 }
 
@@ -4269,7 +4275,7 @@ async function openFilePath(filePath) {
     renderChatTabs();
     renderActiveChat();
   } catch (error) {
-    showError(`打开文件失败：${error.message ?? error}`);
+    showToast(`打开文件失败：${error.message ?? error}`, 6000);
   }
 }
 
@@ -4298,7 +4304,7 @@ async function downloadFilePath(filePath) {
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch (error) {
-    showError(`下载文件失败：${error.message ?? error}`);
+    showToast(`下载文件失败：${error.message ?? error}`, 6000);
   }
 }
 
@@ -4311,7 +4317,7 @@ async function revealFilePath(filePath) {
       { timeoutMs: 15000 },
     );
   } catch (error) {
-    showError(`定位文件失败：${error.message ?? error}`);
+    showToast(`定位文件失败：${error.message ?? error}`, 6000);
   }
 }
 
