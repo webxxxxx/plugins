@@ -1007,39 +1007,43 @@ impl SessionInner {
                     continue;
                 }
             };
+            if let Some(reason) =
+                crate::tools::host::host_tool_disabled_reason(&call.name)
+            {
+                let message = format!(
+                    "工具已禁用：{}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。",
+                    call.name
+                );
+                if let Err(error) = self.record_tool_result(turn_id, &call.id, message).await {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
+                continue;
+            }
             let Some(tool) = self.deps.tools.get(&call.name) else {
-                let message = if let Some(reason) =
-                    crate::tools::host::host_tool_disabled_reason(&call.name)
-                {
+                let available: Vec<String> = self
+                    .deps
+                    .tools
+                    .specs_for_access(
+                        &self.workspace,
+                        self.access == SessionAccess::ReadOnly,
+                        &self.deps.tool_groups,
+                    )
+                    .into_iter()
+                    .map(|spec| spec.name)
+                    .collect();
+                let suggestions = suggest_tool_names(&call.name, &available, 3);
+                let message = if suggestions.is_empty() {
                     format!(
-                        "工具已禁用：{}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。",
+                        "未知工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
                         call.name
                     )
                 } else {
-                    let available: Vec<String> = self
-                        .deps
-                        .tools
-                        .specs_for_access(
-                            &self.workspace,
-                            self.access == SessionAccess::ReadOnly,
-                            &self.deps.tool_groups,
-                        )
-                        .into_iter()
-                        .map(|spec| spec.name)
-                        .collect();
-                    let suggestions = suggest_tool_names(&call.name, &available, 3);
-                    if suggestions.is_empty() {
-                        format!(
-                            "未知工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
-                            call.name
-                        )
-                    } else {
-                        format!(
-                            "未知工具：{}。最接近的可用工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
-                            call.name,
-                            suggestions.join("、")
-                        )
-                    }
+                    format!(
+                        "未知工具：{}。最接近的可用工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
+                        call.name,
+                        suggestions.join("、")
+                    )
                 };
                 if let Err(error) = self.record_tool_result(turn_id, &call.id, message).await {
                     send_store_error(tx, turn_id, error).await;

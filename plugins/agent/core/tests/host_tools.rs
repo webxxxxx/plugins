@@ -979,6 +979,22 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
                 &[],
             ),
             entry(
+                "svcd.flow_run_submit",
+                "svcd",
+                "submit flow",
+                json!({"type": "object", "properties": {}}),
+                ToolPermission::Write,
+                &[],
+            ),
+            entry(
+                "mcp.call",
+                "mcp",
+                "raw forwarding",
+                json!({"type": "object", "properties": {}}),
+                ToolPermission::Write,
+                &[],
+            ),
+            entry(
                 "svcd.services",
                 "svcd",
                 "services",
@@ -989,7 +1005,13 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
         ],
         temp.path(),
     ));
-    let tools = meta_tools(catalog, Arc::clone(&client));
+    let blocked_resident = catalog
+        .clone()
+        .resident_tools(
+            Arc::clone(&client),
+            &["svcd.stop".to_string(), "svcd.flow_run_submit".to_string()],
+        );
+    let tools = meta_tools(Arc::clone(&catalog), Arc::clone(&client));
     let context = tool_context(temp.path());
     let result = search(&tools, &context, json!({"query": "svcd"})).await;
     let names: Vec<&str> = result["tools"]
@@ -1001,18 +1023,37 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
     assert_eq!(names, vec!["svcd.services"]);
     let describe = find_tool(&tools, "host_tools_describe");
     let call = find_tool(&tools, "host_tools_call");
-    for blocked in ["svcd.stop", "svcd.flow_def_put"] {
+    for blocked in [
+        "svcd.stop",
+        "svcd.flow_def_put",
+        "svcd.flow_run_submit",
+        "mcp.call",
+    ] {
         let error = describe
             .execute(&context, json!({"name": blocked}))
             .await
             .expect_err("blocked describe");
         assert!(error.to_string().contains("已禁用"), "{error}");
+        assert!(error.to_string().contains("最接近的允许宿主工具"), "{error}");
         let error = call
             .execute(&context, json!({"name": blocked, "arguments": {}}))
             .await
             .expect_err("blocked call");
         assert!(error.to_string().contains("已禁用"), "{error}");
     }
+    for tool in &blocked_resident {
+        let error = tool
+            .execute(&context, json!({}))
+            .await
+            .expect_err("disabled resident tool");
+        assert!(error.to_string().contains("已禁用"), "{error}");
+    }
+    let error = describe
+        .execute(&context, json!({"name": "svcd.servcies"}))
+        .await
+        .expect_err("misspelled host tool");
+    assert!(error.to_string().contains("最接近的可用宿主工具"), "{error}");
+    assert!(error.to_string().contains("svcd.services"), "{error}");
     assert_eq!(calls.load(Ordering::SeqCst), 0, "disabled tools never call host");
 
     let legacy = HostMcpTool::new(
@@ -1093,6 +1134,7 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
             ToolCall::new("unknown", "host_tools_serch", "{}"),
             ToolCall::new("disabled", "svcd.stop", r#"{"id":"agent"}"#),
             ToolCall::new("flow_disabled", "svcd.flow_def_put", "{}"),
+            ToolCall::new("mcp_disabled", "mcp.call", "{}"),
         ],
     });
     let client = Arc::new(SvcdPluginClient::new().with_host_caller(|_, _, _| {
@@ -1105,6 +1147,13 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
     ) {
         config = config.with_tool(tool);
     }
+    config = config.with_tool(Arc::new(PluginTool::new(
+        Arc::clone(&client),
+        "svcd.stop",
+        "svcd.stop",
+        "dummy disabled tool",
+        json!({"type": "object", "properties": {}}),
+    )));
     let core = Core::new(config);
     let session = core
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
@@ -1134,7 +1183,11 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
         .find(|(id, _)| id == "unknown")
         .expect("unknown result");
     assert!(unknown.1.contains("未知工具"), "{}", unknown.1);
-    assert!(unknown.1.contains("host_tools_search"), "{}", unknown.1);
+    assert!(
+        unknown.1.contains("最接近的可用工具：host_tools_search"),
+        "{}",
+        unknown.1
+    );
     let disabled = tool_messages
         .iter()
         .find(|(id, _)| id == "disabled")
@@ -1147,6 +1200,12 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
         .expect("flow disabled result");
     assert!(flow.1.contains("已禁用"), "{}", flow.1);
     assert!(flow.1.contains("flow"), "{}", flow.1);
+    let mcp = tool_messages
+        .iter()
+        .find(|(id, _)| id == "mcp_disabled")
+        .expect("mcp.call disabled result");
+    assert!(mcp.1.contains("已禁用"), "{}", mcp.1);
+    assert!(mcp.1.contains("mcp.call"), "{}", mcp.1);
 }
 
 #[tokio::test]

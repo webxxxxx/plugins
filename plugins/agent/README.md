@@ -85,7 +85,7 @@
 | `workspace` | 空 | 工作区目录；空为插件 `data/workspace`，相对路径相对 data 目录 |
 | `skills_root` | 空 | Skills 根目录；空为随包 `payload/skills`（递归加载其中 SKILL.md） |
 | `web_tools` | `true` | 向模型注册 `web_search` / `web_fetch`，通过本机 svcd 调用已安装的 web-search / web-fetch 插件 |
-| `host_tools` | `true` | 经宿主 local MCP server 开放宿主工具目录（排除 `agent.*`、`*.start`、svcd 生命周期操作与 `mcp.call`）；工具对所有项目工作区可用，权限按 `readOnlyHint` 分类 |
+| `host_tools` | `true` | 经宿主 local MCP server 开放宿主工具目录（排除 `agent.*`、`*.start`、svcd 生命周期操作、`mcp.call` 与 flow 写执行能力）；工具对所有项目工作区可用，权限按 `readOnlyHint` 分类 |
 | `tool_groups` | 空（全部） | 启用工具组：`core`、`web`、`host_read`、`svcd`、`flow`、插件/服务 id；含 core/web 时对应内置与 Web 工具可见，宿主工具按自身组过滤 |
 | `resident_host_tools` | `["svcd.services"]` | 直接注册到模型工具列表的常驻宿主工具（canonical 或可读名），上限 8 个，其余走目录搜索 |
 | `host_tool_projects` | 空（不限制） | 项目级宿主工具分配：`{projects, all_projects, groups, plugins}` 数组；配置后未匹配项目不加载宿主工具 |

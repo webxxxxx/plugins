@@ -933,7 +933,7 @@ fn build_system_prompt(
 - 子代理继承父会话的审批策略（模式/自动审批/已记住工具）；read 子代理共享父 workspace，write 子代理使用独立 workspace，两者的写/执行权限均由父会话策略决定。调用 subagent 时填写简洁 name（如“Standards 审查 #965-#966”）作为子会话与任务标题。\n\
 - 文件与命令工具默认以当前项目工作区为根目录；只有在运行时权限说明显示当前为 full_access（完全权限）模式时，才允许访问工作区之外的路径，其他模式不要访问工作区之外的路径。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
-- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，先搜索工具目录；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/install/uninstall/upgrade）、agent 自身能力与 mcp.call 不可用。\n\
+- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，先搜索工具目录；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.call 不可用。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
     if host_tools_available {
@@ -986,7 +986,7 @@ fn build_runtime_context(
         ""
     };
     format!(
-        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；宿主工具目录：{}；审批超时：{} 秒{}",
+        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；宿主工具目录：{}；工具规则：先搜索目录/读操作优先/写操作确认/生命周期与 mcp.call 不可用；审批超时：{} 秒{}",
         preset.name,
         platform,
         if auto_approve { "开启" } else { "关闭" },
@@ -8747,6 +8747,7 @@ mod tests {
         let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));
         assert!(runtime.contains("宿主工具目录：已启用"));
+        assert!(runtime.contains("工具规则：先搜索目录"));
         assert!(runtime.contains("默认自动审批：关闭"));
         let unavailable_prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), false);
         assert!(!unavailable_prompt.contains("host_tools_search"));

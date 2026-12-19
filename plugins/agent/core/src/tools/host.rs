@@ -669,7 +669,7 @@ impl Tool for HostToolsDescribeTool {
         reject_unknown_keys(object, &["name"])?;
         let name = required_nonempty_string(object, "name")?;
         if let Some(reason) = host_tool_disabled_reason(name) {
-            return Err(disabled_error(name, reason));
+            return Err(disabled_error(&self.catalog, name, reason));
         }
         let Some(entry) = self.catalog.find(name) else {
             return Err(not_found_error(&self.catalog, name));
@@ -752,7 +752,7 @@ impl Tool for HostToolsCallTool {
         reject_unknown_keys(object, &["name", "arguments"])?;
         let name = required_nonempty_string(object, "name")?;
         if let Some(reason) = host_tool_disabled_reason(name) {
-            return Err(disabled_error(name, reason));
+            return Err(disabled_error(&self.catalog, name, reason));
         }
         let Some(entry) = self.catalog.find(name) else {
             return Err(not_found_error(&self.catalog, name));
@@ -841,6 +841,13 @@ impl Tool for HostToolResidentTool {
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
         ensure_workspace(&self.catalog, context)?;
+        if let Some(reason) = host_tool_disabled_reason(&self.entry.name) {
+            return Err(disabled_error(
+                &self.catalog,
+                &self.entry.display_name,
+                reason,
+            ));
+        }
         if !self.applies_to(&context.workspace) {
             return Err(ToolError::Failed(format!(
                 "宿主工具 {} 未在当前项目、预设或工具组中启用",
@@ -850,12 +857,6 @@ impl Tool for HostToolResidentTool {
         if context.read_only && self.entry.read_only() == false {
             return Err(ToolError::Failed(format!(
                 "只读会话仅允许只读宿主工具：{}",
-                self.entry.display_name
-            )));
-        }
-        if let Some(reason) = host_tool_disabled_reason(&self.entry.name) {
-            return Err(ToolError::Failed(format!(
-                "工具已禁用：{}（{reason}）",
                 self.entry.display_name
             )));
         }
@@ -902,9 +903,28 @@ fn optional_nonempty_string(
     }
 }
 
-fn disabled_error(name: &str, reason: &str) -> ToolError {
+fn nearest_allowed_names(catalog: &HostToolCatalog, requested: &str) -> Vec<String> {
+    let mut available: Vec<String> = Vec::new();
+    for entry in catalog.entries() {
+        if host_tool_allowed(&entry.name) {
+            available.push(entry.name.clone());
+            if entry.display_name != entry.name {
+                available.push(entry.display_name.clone());
+            }
+        }
+    }
+    crate::tool::suggest_tool_names(requested, &available, 3)
+}
+
+fn disabled_error(catalog: &HostToolCatalog, name: &str, reason: &str) -> ToolError {
+    let nearest = nearest_allowed_names(catalog, name);
+    let suffix = if nearest.is_empty() {
+        String::new()
+    } else {
+        format!("最接近的允许宿主工具：{}。", nearest.join("、"))
+    };
     ToolError::Failed(format!(
-        "工具已禁用：{name}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。"
+        "工具已禁用：{name}（{reason}）。{suffix}宿主能力请先调用 host_tools_search 搜索允许的工具。"
     ))
 }
 
@@ -918,8 +938,14 @@ fn not_found_error(catalog: &HostToolCatalog, name: &str) -> ToolError {
             alternative.replaced_by
         ));
     }
+    let nearest = nearest_allowed_names(catalog, name);
+    let suffix = if nearest.is_empty() {
+        String::new()
+    } else {
+        format!("最接近的可用宿主工具：{}。", nearest.join("、"))
+    };
     ToolError::Failed(format!(
-        "未找到宿主工具：{name}。请先调用 host_tools_search 搜索可用工具（query 支持 canonical 名、可读名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.call 工具不在目录中。"
+        "未找到宿主工具：{name}。{suffix}请先调用 host_tools_search 搜索可用工具（query 支持 canonical 名、可读名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.call/flow 写执行工具不在目录中。"
     ))
 }
 
