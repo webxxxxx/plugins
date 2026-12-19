@@ -39,6 +39,7 @@ pub const CAPABILITIES: &[&str] = &[
     "file_download",
     "reveal_path",
     "presets_list",
+    "model_save",
     "preset_save",
     "preset_delete",
     "preset_activate",
@@ -372,15 +373,21 @@ struct Preset {
     #[serde(default)]
     description: String,
     #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    base_url: Option<String>,
+    system_prompt: Option<String>,
     #[serde(default)]
     skills_root: Option<String>,
     #[serde(default)]
     auto_approve: Option<bool>,
     #[serde(default)]
     approval_timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ModelConfig {
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -678,9 +685,8 @@ fn standard_preset() -> Preset {
     Preset {
         id: "standard".to_string(),
         name: "Standard".to_string(),
-        description: "沿用插件配置的模型、技能与审批策略".to_string(),
-        model: None,
-        base_url: None,
+        description: "沿用插件配置的技能、附加提示词与审批策略".to_string(),
+        system_prompt: None,
         skills_root: None,
         auto_approve: None,
         approval_timeout_secs: None,
@@ -711,8 +717,22 @@ fn load_presets(data_dir: &Path) -> PresetState {
                 if state.active.trim().is_empty() {
                     state.active = "standard".to_string();
                 }
+                let before = state.presets.len();
+                state.presets.retain(|preset| {
+                    !(preset.name == "自定义模型配置"
+                        && preset.description == "沿用插件配置的模型、技能与审批策略"
+                        && preset.system_prompt.is_none()
+                        && preset.skills_root.is_none()
+                        && preset.auto_approve.is_none()
+                        && preset.approval_timeout_secs.is_none())
+                });
+                let mut changed = state.presets.len() != before;
                 if find_preset(&state, &state.active).is_none() {
                     state.active = "standard".to_string();
+                    changed = true;
+                }
+                if changed {
+                    let _ = save_presets(data_dir, &state);
                 }
                 state
             }
@@ -745,6 +765,31 @@ fn save_presets(data_dir: &Path, state: &PresetState) -> Result<(), String> {
         .map_err(|error| format!("保存预设失败：{error}"))
 }
 
+fn load_model_config(data_dir: &Path) -> ModelConfig {
+    let path = data_dir.join("model-config.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<ModelConfig>(&text) {
+            Ok(config) => config,
+            Err(error) => {
+                log_warn!("模型配置文件格式无效，按默认处理：{error}");
+                ModelConfig::default()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ModelConfig::default(),
+        Err(error) => {
+            log_warn!("读取模型配置文件失败：{error}");
+            ModelConfig::default()
+        }
+    }
+}
+
+fn save_model_config(data_dir: &Path, model_config: &ModelConfig) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(model_config)
+        .map_err(|error| format!("序列化模型配置失败：{error}"))?;
+    std::fs::write(data_dir.join("model-config.json"), text)
+        .map_err(|error| format!("保存模型配置失败：{error}"))
+}
+
 fn load_mcp(data_dir: &Path) -> McpState {
     let path = data_dir.join("mcp.json");
     match std::fs::read_to_string(&path) {
@@ -770,8 +815,8 @@ fn save_mcp(data_dir: &Path, state: &McpState) -> Result<(), String> {
         .map_err(|error| format!("保存 MCP 配置失败：{error}"))
 }
 
-fn preset_effective_model(config: &Config, preset: &Preset) -> String {
-    preset
+fn model_config_effective_model(config: &Config, model_config: &ModelConfig) -> String {
+    model_config
         .model
         .as_deref()
         .map(str::trim)
@@ -780,8 +825,8 @@ fn preset_effective_model(config: &Config, preset: &Preset) -> String {
         .unwrap_or_else(|| config.model.trim().to_string())
 }
 
-fn preset_effective_base_url(config: &Config, preset: &Preset) -> String {
-    preset
+fn model_config_effective_base_url(config: &Config, model_config: &ModelConfig) -> String {
+    model_config
         .base_url
         .as_deref()
         .map(str::trim)
@@ -865,6 +910,15 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
     if !custom.is_empty() {
         prompt.push_str("\n\n[用户自定义系统提示]\n");
         prompt.push_str(custom);
+    }
+    if let Some(preset_prompt) = preset
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        prompt.push_str("\n\n[预设附加指令]\n");
+        prompt.push_str(preset_prompt);
     }
     let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
     let timeout = preset
@@ -1063,6 +1117,7 @@ fn build_core(
     data_dir: &Path,
     base_skills_root: &Option<PathBuf>,
     preset: &Preset,
+    model_config: &ModelConfig,
     context: &CoreBuildContext<'_>,
 ) -> Result<Core, String> {
     let store = Arc::clone(&context.store);
@@ -1071,8 +1126,8 @@ fn build_core(
     let runtime = context.runtime;
     let mcp = context.mcp;
     let workspace = context.workspace;
-    let base_url = preset_effective_base_url(config, preset);
-    let model = preset_effective_model(config, preset);
+    let base_url = model_config_effective_base_url(config, model_config);
+    let model = model_config_effective_model(config, model_config);
     let api_key = config.resolved_api_key();
     let skills_root = preset_effective_skills_root(base_skills_root, data_dir, preset);
     if let Some(root) = &skills_root {
@@ -1120,6 +1175,7 @@ pub struct AgentPlugin {
     state: Arc<Mutex<InnerState>>,
     session_overrides: StdMutex<SessionOverrides>,
     presets: StdMutex<PresetState>,
+    model_config: StdMutex<ModelConfig>,
     mcp: StdMutex<McpState>,
     session_index: StdMutex<HashMap<String, SessionIndexEntry>>,
     jobs: Arc<JobManager>,
@@ -1142,6 +1198,7 @@ impl AgentPlugin {
         let workspace = config.workspace_path(data_dir);
         let store = Arc::new(JsonlSessionStore::new(data_dir.join("sessions")));
         let preset_state = load_presets(data_dir);
+        let model_config = load_model_config(data_dir);
         let active = active_preset_from(&preset_state);
         let auto_approve = active.auto_approve.unwrap_or(config.auto_approve);
         let timeout_secs = active
@@ -1178,6 +1235,7 @@ impl AgentPlugin {
             data_dir,
             &skills_root,
             &active,
+            &model_config,
             &CoreBuildContext {
                 store: Arc::clone(&store),
                 bridge: Arc::clone(&bridge),
@@ -1202,6 +1260,7 @@ impl AgentPlugin {
             })),
             session_overrides: StdMutex::new(session_overrides),
             presets: StdMutex::new(preset_state),
+            model_config: StdMutex::new(model_config),
             mcp: StdMutex::new(mcp),
             session_index,
             jobs,
@@ -1229,11 +1288,19 @@ impl AgentPlugin {
     }
 
     fn effective_model(&self) -> String {
-        preset_effective_model(&self.config, &self.current_preset())
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned");
+        model_config_effective_model(&self.config, &model_config)
     }
 
     fn effective_base_url(&self) -> String {
-        preset_effective_base_url(&self.config, &self.current_preset())
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned");
+        model_config_effective_base_url(&self.config, &model_config)
     }
 
     fn effective_skills_root(&self) -> Option<PathBuf> {
@@ -2162,10 +2229,8 @@ impl AgentPlugin {
             .ok_or_else(|| format!("会话不存在：{root_id}"))?
             .messages;
         let (direct, pending_refs) = subagent_references(&root_messages);
-        let parent_calls: HashMap<String, Option<String>> = subagent_call_specs(&root_messages)
-            .into_iter()
-            .map(|(prompt, name)| (prompt, name))
-            .collect();
+        let parent_calls: HashMap<String, Option<String>> =
+            subagent_call_specs(&root_messages).into_iter().collect();
         let running = {
             let state = self.state.lock().await;
             session_running(&state, root_id)
@@ -2625,6 +2690,11 @@ impl AgentPlugin {
         } else {
             state.active.clone()
         };
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned")
+            .clone();
         let standard = standard_preset();
         let mut presets = vec![json!({
             "id": standard.id,
@@ -2632,8 +2702,7 @@ impl AgentPlugin {
             "description": standard.description,
             "builtin": true,
             "active": active == "standard",
-            "model": null,
-            "base_url": null,
+            "system_prompt": null,
             "skills_root": null,
             "auto_approve": null,
             "approval_timeout_secs": null,
@@ -2645,8 +2714,7 @@ impl AgentPlugin {
                 "description": preset.description,
                 "builtin": false,
                 "active": preset.id == active,
-                "model": preset.model,
-                "base_url": preset.base_url,
+                "system_prompt": preset.system_prompt,
                 "skills_root": preset.skills_root,
                 "auto_approve": preset.auto_approve,
                 "approval_timeout_secs": preset.approval_timeout_secs,
@@ -2655,6 +2723,12 @@ impl AgentPlugin {
         Ok(json!({
             "ok": true,
             "active": active,
+            "model": model_config_effective_model(&self.config, &model_config),
+            "base_url": model_config_effective_base_url(&self.config, &model_config),
+            "model_config": {
+                "model": model_config.model,
+                "base_url": model_config.base_url,
+            },
             "presets": presets,
             "defaults": {
                 "model": self.config.model.trim(),
@@ -2676,8 +2750,7 @@ impl AgentPlugin {
                 key.as_str(),
                 "id" | "name"
                     | "description"
-                    | "model"
-                    | "base_url"
+                    | "system_prompt"
                     | "skills_root"
                     | "auto_approve"
                     | "approval_timeout_secs"
@@ -2701,23 +2774,12 @@ impl AgentPlugin {
             .unwrap_or("")
             .trim()
             .to_string();
-        let model = object
-            .get("model")
+        let system_prompt = object
+            .get("system_prompt")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
-        let base_url = object
-            .get("base_url")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        if let Some(url) = &base_url {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err("base_url 必须以 http:// 或 https:// 开头".to_string());
-            }
-        }
         let skills_root = object
             .get("skills_root")
             .and_then(Value::as_str)
@@ -2786,8 +2848,7 @@ impl AgentPlugin {
             id: id.clone(),
             name,
             description,
-            model,
-            base_url,
+            system_prompt,
             skills_root,
             auto_approve,
             approval_timeout_secs,
@@ -2801,11 +2862,17 @@ impl AgentPlugin {
         let is_active = state.active == id;
         if is_active {
             let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
+            let model_config = self
+                .model_config
+                .lock()
+                .expect("model config lock poisoned")
+                .clone();
             let new_core = build_core(
                 &self.config,
                 &self.data_dir,
                 &self.skills_root,
                 &preset,
+                &model_config,
                 &CoreBuildContext {
                     store: Arc::clone(&self.store),
                     bridge: Arc::clone(&self.bridge),
@@ -2823,17 +2890,12 @@ impl AgentPlugin {
         Ok(json!({"ok": true, "preset": preset}).to_string())
     }
 
-    fn apply_active_preset(
+    fn replace_core_and_resume_active(
         &self,
-        state: &mut PresetState,
-        preset: &Preset,
         core: Core,
-    ) -> Result<(), String> {
-        let auto = preset.auto_approve.unwrap_or(self.config.auto_approve);
-        let timeout = preset
-            .approval_timeout_secs
-            .unwrap_or(self.config.approval_timeout_secs);
-        let session_id = self.runtime.block_on(async {
+        error_prefix: &str,
+    ) -> Result<Option<SessionId>, String> {
+        self.runtime.block_on(async {
             let mut inner = self.state.lock().await;
             if inner
                 .active
@@ -2849,7 +2911,7 @@ impl AgentPlugin {
                 let session = core
                     .resume_session(session_id)
                     .await
-                    .map_err(|error| format!("切换预设后恢复当前会话失败：{error}"))?;
+                    .map_err(|error| format!("{error_prefix}{error}"))?;
                 if let Some(active) = inner.active.take() {
                     active.session.close();
                     drop(active);
@@ -2867,8 +2929,79 @@ impl AgentPlugin {
             } else {
                 inner.core = core;
             }
-            Ok::<Option<SessionId>, String>(active_id)
-        })?;
+            Ok(active_id)
+        })
+    }
+
+    fn model_save(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "model" | "base_url") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let model = object
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let base_url = object
+            .get("base_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if let Some(url) = &base_url {
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("base_url 必须以 http:// 或 https:// 开头".to_string());
+            }
+        }
+        let next = ModelConfig { model, base_url };
+        let preset = self.current_preset();
+        let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let core = build_core(
+            &self.config,
+            &self.data_dir,
+            &self.skills_root,
+            &preset,
+            &next,
+            &CoreBuildContext {
+                store: Arc::clone(&self.store),
+                bridge: Arc::clone(&self.bridge),
+                jobs: Arc::clone(&self.jobs),
+                runtime: &self.runtime,
+                mcp: &mcp_state,
+                workspace: &self.workspace,
+            },
+        )?;
+        self.replace_core_and_resume_active(core, "保存模型配置后恢复当前会话失败：")?;
+        save_model_config(&self.data_dir, &next)?;
+        *self.model_config.lock().expect("model config lock poisoned") = next.clone();
+        Ok(json!({
+            "ok": true,
+            "active_preset": preset.id,
+            "model": model_config_effective_model(&self.config, &next),
+            "base_url": model_config_effective_base_url(&self.config, &next),
+            "model_config": next,
+        })
+        .to_string())
+    }
+
+    fn apply_active_preset(
+        &self,
+        state: &mut PresetState,
+        preset: &Preset,
+        core: Core,
+    ) -> Result<(), String> {
+        let auto = preset.auto_approve.unwrap_or(self.config.auto_approve);
+        let timeout = preset
+            .approval_timeout_secs
+            .unwrap_or(self.config.approval_timeout_secs);
+        let session_id =
+            self.replace_core_and_resume_active(core, "切换预设后恢复当前会话失败：")?;
         let mut updated = state.clone();
         updated.active = preset.id.clone();
         save_presets(&self.data_dir, &updated)?;
@@ -2899,11 +3032,17 @@ impl AgentPlugin {
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();
         let preset = find_preset(&state, id).ok_or_else(|| format!("预设不存在：{id}"))?;
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned")
+            .clone();
         let core = build_core(
             &self.config,
             &self.data_dir,
             &self.skills_root,
             &preset,
+            &model_config,
             &CoreBuildContext {
                 store: Arc::clone(&self.store),
                 bridge: Arc::clone(&self.bridge),
@@ -3231,12 +3370,18 @@ impl AgentPlugin {
 
     fn rebuild_core_for_new_sessions(&self) -> Result<(), String> {
         let preset = self.current_preset();
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned")
+            .clone();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let core = build_core(
             &self.config,
             &self.data_dir,
             &self.skills_root,
             &preset,
+            &model_config,
             &CoreBuildContext {
                 store: Arc::clone(&self.store),
                 bridge: Arc::clone(&self.bridge),
@@ -5098,6 +5243,7 @@ impl Plugin for AgentPlugin {
             "attachment_upload" => self.attachment_upload(arguments),
             "session_set_options" => self.session_set_options(arguments),
             "presets_list" => self.presets_list_json(),
+            "model_save" => self.model_save(arguments),
             "preset_save" => self.preset_save(arguments),
             "preset_delete" => self.preset_delete(arguments),
             "preset_activate" => self.preset_activate(arguments),
@@ -6765,8 +6911,7 @@ mod tests {
             &json!({
                 "name": "Fast",
                 "description": "快速预设",
-                "model": "mock-fast",
-                "base_url": "http://127.0.0.1:1/v1",
+                "system_prompt": "Fast preset rules",
                 "auto_approve": true,
                 "approval_timeout_secs": 30
             }),
@@ -6780,8 +6925,33 @@ mod tests {
         assert_eq!(state["session_id"], default_session);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["active_preset"], preset_id);
-        assert_eq!(status["model"], "mock-fast");
+        assert_eq!(status["model"], "mock-model");
         assert_eq!(status["auto_approve"], true);
+        let saved_model = call_json(
+            &mut plugin,
+            "model_save",
+            &json!({
+                "model": "mock-fast",
+                "base_url": "http://127.0.0.1:1/v2"
+            }),
+        );
+        assert_eq!(saved_model["active_preset"], preset_id);
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["model"], "mock-fast");
+        assert_eq!(status["base_url"], "http://127.0.0.1:1/v2");
+        let listed = call_json(&mut plugin, "presets_list", &json!({}));
+        assert_eq!(listed["active"], preset_id);
+        assert_eq!(listed["model"], "mock-fast");
+        assert_eq!(listed["base_url"], "http://127.0.0.1:1/v2");
+        assert_eq!(
+            listed["presets"]
+                .as_array()
+                .expect("presets")
+                .iter()
+                .filter(|preset| preset["name"] == "自定义模型配置")
+                .count(),
+            0
+        );
         let ToolOutcome::Error(_) = plugin.call("preset_delete", &json!({"id": preset_id})) else {
             panic!("active preset must not be deletable");
         };
@@ -6895,6 +7065,9 @@ mod tests {
         assert_eq!(status["model"], "mock-fast");
         assert_eq!(status["auto_approve"], true);
         call_json(&mut restored, "preset_activate", &json!({"id": "standard"}));
+        let status = call_json(&mut restored, "status", &json!({}));
+        assert_eq!(status["active_preset"], "standard");
+        assert_eq!(status["model"], "mock-fast");
         call_json(&mut restored, "preset_delete", &json!({"id": preset_id}));
         let list = call_json(&mut restored, "sessions_list", &json!({}));
         assert!(list["sessions"]
@@ -6902,6 +7075,77 @@ mod tests {
             .expect("sessions")
             .iter()
             .any(|item| item["id"] == default_session));
+    }
+
+    #[test]
+    fn legacy_generated_model_preset_is_removed_on_load() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let presets = json!({
+            "active": "custom-1",
+            "presets": [
+                {
+                    "id": "custom-1",
+                    "name": "自定义模型配置",
+                    "description": "沿用插件配置的模型、技能与审批策略",
+                    "model": "deepseek-flash",
+                    "base_url": null,
+                    "skills_root": null,
+                    "auto_approve": null,
+                    "approval_timeout_secs": null
+                },
+                {
+                    "id": "custom-2",
+                    "name": "Review",
+                    "description": "审查预设",
+                    "system_prompt": "Review only.",
+                    "skills_root": null,
+                    "auto_approve": null,
+                    "approval_timeout_secs": null
+                }
+            ]
+        });
+        std::fs::write(
+            temp.path().join("presets.json"),
+            serde_json::to_string_pretty(&presets).expect("presets json"),
+        )
+        .expect("write presets");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        let listed = call_json(&mut plugin, "presets_list", &json!({}));
+        assert_eq!(listed["active"], "standard");
+        let ids: Vec<&str> = listed["presets"]
+            .as_array()
+            .expect("presets")
+            .iter()
+            .filter_map(|preset| preset["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["standard", "custom-2"]);
+        let saved = call_json(
+            &mut plugin,
+            "model_save",
+            &json!({"model": "deepseek-flash", "base_url": "http://127.0.0.1:1/v9"}),
+        );
+        assert_eq!(saved["active_preset"], "standard");
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["active_preset"], "standard");
+        assert_eq!(status["model"], "deepseek-flash");
+        assert_eq!(status["base_url"], "http://127.0.0.1:1/v9");
+        let listed = call_json(&mut plugin, "presets_list", &json!({}));
+        assert_eq!(listed["presets"].as_array().expect("presets").len(), 2);
+        drop(plugin);
+
+        let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored");
+        let status = call_json(&mut restored, "status", &json!({}));
+        assert_eq!(status["model"], "deepseek-flash");
+        assert_eq!(status["base_url"], "http://127.0.0.1:1/v9");
+        assert_eq!(
+            call_json(&mut restored, "presets_list", &json!({}))["active"],
+            "standard"
+        );
     }
 
     #[test]
@@ -7348,13 +7592,15 @@ mod tests {
             auto_approve: false,
             ..Config::default()
         };
-        let preset = standard_preset();
+        let mut preset = standard_preset();
+        preset.system_prompt = Some("PRESET_RULES".to_string());
         let prompt = build_system_prompt(&config, &preset, &Some(skills));
         assert!(prompt.contains("read_only"));
         assert!(prompt.contains("可用技能目录"));
         assert!(prompt.contains("custom: 自定义技能"));
         assert!(prompt.contains("参数提示：task"));
         assert!(prompt.contains("CUSTOM_RULES"));
+        assert!(prompt.contains("PRESET_RULES"));
         assert!(prompt.contains("当前预设：Standard"));
         let runtime = build_runtime_context(&config, &preset);
         assert!(runtime.contains("Web 工具：已启用"));

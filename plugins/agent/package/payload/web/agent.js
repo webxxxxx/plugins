@@ -4111,8 +4111,10 @@ function renderPresetForm(dom, editing) {
   );
   const name = settingsInput(preset.name, '预设名称');
   const description = settingsInput(preset.description, '说明这个预设的用途');
-  const model = settingsInput(preset.model, `继承：${defaults.model ?? ''}`);
-  const baseUrl = settingsInput(preset.base_url, `继承：${defaults.base_url ?? ''}`);
+  const systemPrompt = settingsTextarea(
+    preset.system_prompt,
+    '可选：附加到系统提示词的 Agent 人格/行为指令',
+  );
   const skillsRoot = settingsInput(
     preset.skills_root,
     defaults.skills_root ? `继承：${defaults.skills_root}` : '继承插件配置（留空）',
@@ -4133,8 +4135,7 @@ function renderPresetForm(dom, editing) {
   form.append(
     settingsField('名称', name),
     settingsField('描述', description),
-    settingsField('模型', model),
-    settingsField('Base URL', baseUrl),
+    settingsField('附加系统提示词', systemPrompt, '只影响该预设组装的 Agent，模型配置在「模型配置」中单独设置'),
     settingsField('技能目录', skillsRoot),
     settingsField('审批策略', autoApprove),
     settingsField('审批超时（秒）', timeout, '10–3600，留空继承插件配置'),
@@ -4149,8 +4150,7 @@ function renderPresetForm(dom, editing) {
     const args = {
       name: name.value.trim(),
       description: description.value.trim(),
-      model: model.value.trim() || null,
-      base_url: baseUrl.value.trim() || null,
+      system_prompt: systemPrompt.value.trim() || null,
       skills_root: skillsRoot.value.trim() || null,
       auto_approve: autoApprove.value === '' ? null : autoApprove.value === 'true',
       approval_timeout_secs: timeout.value.trim() ? Number(timeout.value.trim()) : null,
@@ -4175,7 +4175,7 @@ function renderPresetsTab(dom) {
   dom.content.append(
     settingsHeader(
       'Agent 预设',
-      '模型、技能与审批策略修改对新建会话生效，当前活动会话保持原配置；API Key 沿用插件配置。',
+      '预设定义 Agent 的组合（技能目录、附加系统提示词与审批行为）；切换预设只改变 Agent 能力，不改变模型配置。',
       [
         settingsActionButton('plus', '新建预设', () => {
           settingsState.editing = { isNew: true, preset: {} };
@@ -4203,7 +4203,8 @@ function renderPresetsTab(dom) {
     const meta = document.createElement('div');
     meta.className = 'agent-settings-card-meta';
     const tags = [preset.builtin ? '内置' : '自定义', preset.active ? '使用中' : ''];
-    if (preset.model) tags.push(`模型 ${preset.model}`);
+    if (preset.system_prompt) tags.push('附加提示词');
+    if (preset.skills_root) tags.push('自定义技能');
     if (preset.auto_approve === true) tags.push('自动审批');
     if (preset.auto_approve === false) tags.push('人工审批');
     meta.textContent = tags.filter(Boolean).join(' · ');
@@ -4264,41 +4265,24 @@ function renderPresetsTab(dom) {
 function renderModelTab(dom) {
   const data = settingsState.presets;
   if (!data) return;
-  const active = (data.presets ?? []).find((preset) => preset.active) ?? {};
   const defaults = data.defaults ?? {};
   dom.content.append(
     settingsHeader(
       '模型配置',
-      '修改当前生效的模型、Base URL 与审批策略；保存后会写入并激活对应预设。',
+      '全局模型与 Base URL；保存后立即应用到当前空闲会话和新会话，不会创建或切换 Agent 预设。',
       [],
     ),
   );
   const form = document.createElement('div');
   form.className = 'agent-settings-form';
-  const model = settingsInput(active.model ?? '', `继承：${defaults.model ?? ''}`);
-  const baseUrl = settingsInput(active.base_url ?? '', `继承：${defaults.base_url ?? ''}`);
-  const auto = settingsSelect(
-    [
-      { value: 'inherit', label: '跟随默认' },
-      { value: 'true', label: '开启' },
-      { value: 'false', label: '关闭' },
-    ],
-    active.auto_approve === true
-      ? 'true'
-      : active.auto_approve === false
-        ? 'false'
-        : 'inherit',
-  );
-  const timeout = settingsInput(
-    active.approval_timeout_secs ?? '',
-    `继承：${defaults.approval_timeout_secs ?? ''} 秒`,
-    'number',
+  const model = settingsInput(data.model ?? defaults.model ?? '', `继承：${defaults.model ?? ''}`);
+  const baseUrl = settingsInput(
+    data.base_url ?? defaults.base_url ?? '',
+    `继承：${defaults.base_url ?? ''}`,
   );
   form.append(
-    settingsField('模型', model, `默认：${defaults.model ?? ''}`),
-    settingsField('Base URL', baseUrl, `默认：${defaults.base_url ?? ''}`),
-    settingsField('审批策略', auto),
-    settingsField('审批超时（秒）', timeout, '10–3600，留空继承'),
+    settingsField('模型', model, `插件默认：${defaults.model ?? ''}；留空继承插件配置`),
+    settingsField('Base URL', baseUrl, `插件默认：${defaults.base_url ?? ''}；留空继承插件配置`),
   );
   const save = document.createElement('button');
   save.type = 'button';
@@ -4308,20 +4292,11 @@ function renderModelTab(dom) {
   save.setAttribute('aria-label', save.title);
   save.addEventListener('click', async () => {
     const args = {
-      name: active.builtin ? '自定义模型配置' : active.name || '自定义模型配置',
-      description: active.description || '模型配置',
       model: model.value.trim() || null,
       base_url: baseUrl.value.trim() || null,
-      skills_root: active.skills_root ?? null,
-      auto_approve: auto.value === 'inherit' ? null : auto.value === 'true',
-      approval_timeout_secs: timeout.value.trim() ? Number(timeout.value.trim()) : null,
     };
-    if (!active.builtin && active.id) args.id = active.id;
     try {
-      const savedRaw = await ui.invoke('preset_save', args, { timeoutMs: 15000 });
-      const saved = JSON.parse(savedRaw);
-      const id = saved.preset?.id ?? args.id;
-      if (id) await ui.invoke('preset_activate', { id }, { timeoutMs: 15000 });
+      await ui.invoke('model_save', args, { timeoutMs: 30000 });
       await refresh();
       await loadSettingsData();
     } catch (error) {

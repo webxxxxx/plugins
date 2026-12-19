@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.39.0",
+      "date": "2026-12-19",
+      "changes": [
+        "分离模型配置与 Agent 预设：模型/base_url 改为独立全局模型配置（data/model-config.json + model_save），修改模型不再创建或切换预设；Agent 预设按 DSH 作用只描述 Agent 组合（附加系统提示词 system_prompt、技能目录、审批策略与超时）。",
+        "设置页模型配置仅保留模型与 Base URL 并预填当前有效值；Agent 预设表单移除模型/Base URL、增加附加系统提示词；预设卡片不再显示模型标签；自动清理旧版前端自动生成的“自定义模型配置”预设。",
+        "预设切换保持全局模型配置；status/state/presets_list 返回有效模型配置，新增 model_save 能力及 manifest 声明。"
+      ]
+    },
+    {
       "version": "0.38.1",
       "date": "2026-12-19",
       "changes": [

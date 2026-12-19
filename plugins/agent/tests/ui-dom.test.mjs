@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status }) {
+function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -33,6 +33,7 @@ const subagentChildren = ${JSON.stringify(subagentChildren ?? { ok: true, childr
 const backgroundTasks = ${JSON.stringify(backgroundTasks ?? { ok: true, tasks: [], jobs: [] })};
 const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
 const status = ${JSON.stringify(status ?? null)};
+const presets = ${JSON.stringify(presets ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -60,7 +61,8 @@ export function pluginUI() {
         return JSON.stringify({ ok: true, removed_jobs: 1, cleared_tasks: 1 });
       }
       if (name === 'jobs_output') return JSON.stringify({ ok: true, job: { output: jobsOutput } });
-      if (name === 'presets_list') return JSON.stringify({ ok: true, active: 'standard', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
+      if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
+      if (name === 'model_save') return JSON.stringify({ ok: true });
       if (name === 'mcp_list') return JSON.stringify({ ok: true, servers: [], core_servers: [], projects: ['proj-a'] });
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify({ ok: true, commands: [], skills: [] });
@@ -659,3 +661,60 @@ await runCheck(
   { sendidle: 'true', sendgray: 'true', norole: 'true', chip: 'true', md: 'true', raw: 'false' },
 );
 console.log('ui-dom markdown preview test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    presets: {
+      ok: true,
+      active: 'standard',
+      model: 'deepseek-flash',
+      base_url: 'http://127.0.0.1:1/v1',
+      model_config: { model: 'deepseek-flash', base_url: null },
+      presets: [
+        {
+          id: 'standard',
+          name: 'Standard',
+          description: '沿用插件配置的技能、附加提示词与审批策略',
+          builtin: true,
+          active: true,
+          system_prompt: null,
+          skills_root: null,
+          auto_approve: null,
+          approval_timeout_secs: null,
+        },
+      ],
+      defaults: {
+        model: 'deepseek-chat',
+        base_url: 'https://api.deepseek.com/v1',
+        skills_root: '',
+        auto_approve: false,
+        approval_timeout_secs: 300,
+      },
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
+    nav.find((node) => node.textContent.includes('模型配置'))?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const labels = [...document.querySelectorAll('.agent-settings-field .agent-settings-label')].map(
+      (node) => node.textContent,
+    );
+    const inputs = [...document.querySelectorAll('.agent-settings-form input')];
+    body.dataset.modeltab = String(
+      labels.length === 2 && labels[0] === '模型' && labels[1] === 'Base URL' && inputs[0]?.value === 'deepseek-flash',
+    );
+    document.querySelector('.agent-settings-primary')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const calls = globalThis.__pluginCalls ?? [];
+    body.dataset.modelsave = String(
+      calls.includes('model_save') && !calls.includes('preset_save') && !calls.includes('preset_activate'),
+    );
+  }, 1200);`,
+  { modeltab: 'true', modelsave: 'true' },
+);
+console.log('ui-dom model config separation test passed');
