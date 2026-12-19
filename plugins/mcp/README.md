@@ -79,6 +79,11 @@ map 形状不再接受；模板与表单都写数组。
 
 ## 能力
 
+### `mcp.servers`
+
+入参 `{}`，出参 `{ "servers": [{ "name", "transport", "timeout_ms" }], "cache_ttl_s": 300 }`；
+只返回 server 标识与传输类型，不返回 URL/headers/env/command 等可能含凭据的字段。上层插件可用它把宿主已配置的 MCP server 分配给项目。
+
 ### `mcp.tools`
 
 入参 `{ server, refresh? }`，出参：

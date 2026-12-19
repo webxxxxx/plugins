@@ -1,11 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JobManager,
+    ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, JobManager,
     JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session,
     SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     SkillCatalog, SvcdPluginClient, TurnId, Usage,
@@ -568,15 +568,152 @@ fn build_runtime_context(config: &Config, preset: &Preset) -> String {
     )
 }
 
+fn sanitize_tool_fragment(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '_' | '-') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "tool".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn unique_mcp_tool_name(server: &str, tool: &str, used: &mut HashSet<String>) -> String {
+    let base = format!(
+        "mcp__{}__{}",
+        sanitize_tool_fragment(server),
+        sanitize_tool_fragment(tool)
+    );
+    let mut candidate = base.chars().take(64).collect::<String>();
+    let mut suffix = 2_u32;
+    while used.contains(&candidate) {
+        let suffix_text = format!("_{suffix}");
+        let keep = 64_usize.saturating_sub(suffix_text.len());
+        let mut trimmed: String = base.chars().take(keep).collect();
+        trimmed.push_str(&suffix_text);
+        candidate = trimmed;
+        suffix += 1;
+    }
+    used.insert(candidate.clone());
+    candidate
+}
+
+fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> {
+    let mut names: Vec<String> = if server.all_projects {
+        match project_names(workspace) {
+            Ok(mut names) => {
+                names.push(".".to_string());
+                names
+            }
+            Err(_) => vec![".".to_string()],
+        }
+    } else {
+        server.projects.clone()
+    };
+    let mut allowed = Vec::new();
+    for name in names.drain(..) {
+        let path = if name == "." {
+            workspace.to_path_buf()
+        } else {
+            workspace.join(&name)
+        };
+        if let Ok(canonical) = std::fs::canonicalize(&path) {
+            if canonical.is_dir() && !allowed.contains(&canonical) {
+                allowed.push(canonical);
+            }
+        }
+    }
+    allowed
+}
+
+fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<HostMcpTool> {
+    let client = Arc::new(SvcdPluginClient::new());
+    let mut used = HashSet::new();
+    let mut tools = Vec::new();
+    for server in mcp.servers.iter().filter(|server| server.enabled) {
+        let allowed = mcp_allowed_workspaces(workspace, server);
+        if allowed.is_empty() {
+            continue;
+        }
+        let value = match runtime.block_on(client.call("mcp.tools", json!({"server": server.name})))
+        {
+            Ok(value) => value,
+            Err(error) => {
+                log_warn!("读取 MCP server {} 工具失败：{error}", server.name);
+                continue;
+            }
+        };
+        let value = match value {
+            Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+            value => value,
+        };
+        let Some(items) = value.get("tools").and_then(Value::as_array) else {
+            log_warn!("MCP server {} 返回工具清单格式无效", server.name);
+            continue;
+        };
+        for item in items {
+            let Some(remote_name) = item
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+            else {
+                continue;
+            };
+            let description = item
+                .get("description")
+                .or_else(|| item.get("desc"))
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or(remote_name);
+            let schema = item
+                .get("inputSchema")
+                .cloned()
+                .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+            let tool_name = unique_mcp_tool_name(&server.name, remote_name, &mut used);
+            tools.push(HostMcpTool::new(
+                Arc::clone(&client),
+                server.name.clone(),
+                remote_name.to_string(),
+                tool_name,
+                format!("MCP [{}] {}", server.name, description),
+                schema,
+                allowed.clone(),
+            ));
+        }
+    }
+    tools
+}
+
+struct CoreBuildContext<'a> {
+    store: Arc<JsonlSessionStore>,
+    bridge: Arc<ApprovalBridge>,
+    jobs: Arc<JobManager>,
+    runtime: &'a Runtime,
+    mcp: &'a McpState,
+    workspace: &'a Path,
+}
+
 fn build_core(
     config: &Config,
     data_dir: &Path,
     base_skills_root: &Option<PathBuf>,
     preset: &Preset,
-    store: Arc<JsonlSessionStore>,
-    bridge: Arc<ApprovalBridge>,
-    jobs: Arc<JobManager>,
+    context: &CoreBuildContext<'_>,
 ) -> Result<Core, String> {
+    let store = Arc::clone(&context.store);
+    let bridge = Arc::clone(&context.bridge);
+    let jobs = Arc::clone(&context.jobs);
+    let runtime = context.runtime;
+    let mcp = context.mcp;
+    let workspace = context.workspace;
     let base_url = preset_effective_base_url(config, preset);
     let model = preset_effective_model(config, preset);
     let api_key = config.resolved_api_key();
@@ -601,6 +738,9 @@ fn build_core(
     if config.web_tools {
         let client = Arc::new(SvcdPluginClient::new());
         core_config = core_config.with_web_plugin_tools(client);
+    }
+    for tool in load_mcp_tools(runtime, mcp, workspace) {
+        core_config = core_config.with_tool(Arc::new(tool));
     }
     core_config = core_config
         .with_system_prompt(build_system_prompt(config, preset, &skills_root))
@@ -651,15 +791,6 @@ impl AgentPlugin {
             Duration::from_secs(timeout_secs),
         ));
         let jobs = Arc::new(JobManager::default());
-        let core = build_core(
-            &config,
-            data_dir,
-            &skills_root,
-            &active,
-            Arc::clone(&store),
-            Arc::clone(&bridge),
-            Arc::clone(&jobs),
-        )?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -667,6 +798,20 @@ impl AgentPlugin {
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
         let session_overrides = load_session_overrides(data_dir);
         let mcp = load_mcp(data_dir);
+        let core = build_core(
+            &config,
+            data_dir,
+            &skills_root,
+            &active,
+            &CoreBuildContext {
+                store: Arc::clone(&store),
+                bridge: Arc::clone(&bridge),
+                jobs: Arc::clone(&jobs),
+                runtime: &runtime,
+                mcp: &mcp,
+                workspace: &workspace,
+            },
+        )?;
         Ok(Self {
             config,
             data_dir: data_dir.to_path_buf(),
@@ -1862,14 +2007,20 @@ impl AgentPlugin {
         }
         let is_active = state.active == id;
         if is_active {
+            let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
             let new_core = build_core(
                 &self.config,
                 &self.data_dir,
                 &self.skills_root,
                 &preset,
-                Arc::clone(&self.store),
-                Arc::clone(&self.bridge),
-                Arc::clone(&self.jobs),
+                &CoreBuildContext {
+                    store: Arc::clone(&self.store),
+                    bridge: Arc::clone(&self.bridge),
+                    jobs: Arc::clone(&self.jobs),
+                    runtime: &self.runtime,
+                    mcp: &mcp_state,
+                    workspace: &self.workspace,
+                },
             )?;
             self.apply_active_preset(&mut state, &preset, new_core)?;
         } else {
@@ -1947,14 +2098,20 @@ impl AgentPlugin {
             .ok_or_else(|| "id must be a non-empty string".to_string())?;
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();
         let preset = find_preset(&state, id).ok_or_else(|| format!("预设不存在：{id}"))?;
+        let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let core = build_core(
             &self.config,
             &self.data_dir,
             &self.skills_root,
             &preset,
-            Arc::clone(&self.store),
-            Arc::clone(&self.bridge),
-            Arc::clone(&self.jobs),
+            &CoreBuildContext {
+                store: Arc::clone(&self.store),
+                bridge: Arc::clone(&self.bridge),
+                jobs: Arc::clone(&self.jobs),
+                runtime: &self.runtime,
+                mcp: &mcp_state,
+                workspace: &self.workspace,
+            },
         )?;
         self.apply_active_preset(&mut state, &preset, core)?;
         Ok(json!({"ok": true, "active": preset.id}).to_string())
@@ -1995,12 +2152,55 @@ impl AgentPlugin {
     fn mcp_list_json(&self) -> Result<String, String> {
         let state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let projects = project_names(&self.workspace)?;
+        let client = SvcdPluginClient::new();
+        let (core_servers, core_error) =
+            match self.runtime.block_on(client.call("mcp.servers", json!({}))) {
+                Ok(value) => {
+                    let value = match value {
+                        Value::String(text) => {
+                            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null)
+                        }
+                        value => value,
+                    };
+                    (
+                        value.get("servers").cloned().unwrap_or_else(|| json!([])),
+                        Value::Null,
+                    )
+                }
+                Err(error) => (json!([]), Value::String(error.to_string())),
+            };
         Ok(json!({
             "ok": true,
             "servers": state.servers,
+            "core_servers": core_servers,
+            "core_error": core_error,
             "projects": projects,
         })
         .to_string())
+    }
+
+    fn rebuild_core_for_new_sessions(&self) -> Result<(), String> {
+        let preset = self.current_preset();
+        let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let core = build_core(
+            &self.config,
+            &self.data_dir,
+            &self.skills_root,
+            &preset,
+            &CoreBuildContext {
+                store: Arc::clone(&self.store),
+                bridge: Arc::clone(&self.bridge),
+                jobs: Arc::clone(&self.jobs),
+                runtime: &self.runtime,
+                mcp: &mcp_state,
+                workspace: &self.workspace,
+            },
+        )?;
+        self.runtime.block_on(async {
+            let mut state = self.state.lock().await;
+            state.core = core;
+        });
+        Ok(())
     }
 
     fn mcp_save(&self, arguments: &Value) -> Result<String, String> {
@@ -2032,9 +2232,8 @@ impl AgentPlugin {
         let command = object
             .get("command")
             .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| "command must be a non-empty string".to_string())?
+            .unwrap_or("")
+            .trim()
             .to_string();
         let description = object
             .get("description")
@@ -2134,6 +2333,7 @@ impl AgentPlugin {
         }
         save_mcp(&self.data_dir, &state)?;
         *self.mcp.lock().expect("mcp lock poisoned") = state;
+        self.rebuild_core_for_new_sessions()?;
         Ok(json!({"ok": true, "server": server}).to_string())
     }
 
@@ -2160,6 +2360,7 @@ impl AgentPlugin {
         }
         save_mcp(&self.data_dir, &state)?;
         *self.mcp.lock().expect("mcp lock poisoned") = state;
+        self.rebuild_core_for_new_sessions()?;
         Ok(json!({"ok": true}).to_string())
     }
 
@@ -4876,6 +5077,42 @@ mod tests {
             .any(|job| job["id"] == started.id));
         let removed = call_json(&mut plugin, "jobs_remove", &json!({"id": started.id}));
         assert_eq!(removed["removed"], true);
+    }
+
+    #[test]
+    fn mcp_allowed_workspaces_and_tool_names_follow_contract() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("workspace");
+        std::fs::create_dir_all(root.join("proj-a")).expect("proj a");
+        std::fs::create_dir_all(root.join("proj-b")).expect("proj b");
+        let server = McpServer {
+            id: "mcp-1".to_string(),
+            name: "local".to_string(),
+            description: String::new(),
+            command: String::new(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            projects: vec!["proj-a".to_string()],
+            all_projects: false,
+            enabled: true,
+        };
+        let allowed = mcp_allowed_workspaces(&root, &server);
+        assert_eq!(allowed.len(), 1);
+        assert!(allowed[0].ends_with("proj-a"));
+        let mut all = server.clone();
+        all.all_projects = true;
+        all.projects.clear();
+        let allowed_all = mcp_allowed_workspaces(&root, &all);
+        assert!(allowed_all.iter().any(|path| path.ends_with("proj-a")));
+        assert!(allowed_all.iter().any(|path| path.ends_with("proj-b")));
+        let mut names = HashSet::new();
+        let first = unique_mcp_tool_name("local", "echo", &mut names);
+        let second = unique_mcp_tool_name("local", "echo", &mut names);
+        assert_eq!(first, "mcp__local__echo");
+        assert!(second.ends_with("_2"));
+        assert!(second.len() <= 64);
+        let long = unique_mcp_tool_name(&"s".repeat(100), &"t".repeat(100), &mut names);
+        assert!(long.len() <= 64);
     }
 
     #[test]

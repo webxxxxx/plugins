@@ -187,6 +187,42 @@ impl App {
         }
     }
 
+    fn servers(&mut self, arguments: &Value) -> Result<ToolOutcome, McpError> {
+        if arguments
+            .as_object()
+            .is_none_or(|object| !object.is_empty())
+        {
+            return Err(McpError::InvalidArguments {
+                capability: "mcp.servers".to_string(),
+                detail: "arguments must be an empty object".to_string(),
+            });
+        }
+        let config = self.load_config()?;
+        let servers: Vec<Value> = config
+            .servers
+            .values()
+            .map(|spec| {
+                let transport = match &spec.transport {
+                    TransportSpec::Http { .. } => "http",
+                    TransportSpec::Stdio { .. } => "stdio",
+                };
+                json!({
+                    "name": spec.name,
+                    "transport": transport,
+                    "timeout_ms": spec.timeout_ms,
+                })
+            })
+            .collect();
+        let value = json!({
+            "servers": servers,
+            "cache_ttl_s": config.cache_ttl_s,
+        });
+        let text = serde_json::to_string(&value).map_err(|error| {
+            McpError::protocol("mcp", format!("could not serialize servers: {error}"))
+        })?;
+        Ok(ToolOutcome::Text(text))
+    }
+
     fn tools(&mut self, arguments: &Value) -> Result<ToolOutcome, McpError> {
         let server = required_string(arguments, "server", "mcp.tools")?;
         let refresh = optional_bool(arguments, "refresh", "mcp.tools")?.unwrap_or(false);
@@ -362,10 +398,11 @@ fn map_transport_error(
 }
 
 impl Plugin for App {
-    const CAPABILITIES: &'static [&'static str] = &["tools", "call"];
+    const CAPABILITIES: &'static [&'static str] = &["servers", "tools", "call"];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         let outcome = match name {
+            "servers" => self.servers(arguments),
             "tools" => self.tools(arguments),
             "call" => self.call_tool(arguments),
             other => Err(McpError::InvalidArguments {
@@ -456,6 +493,33 @@ mod tests {
         let mut app = App::new(Some(path.clone()), None, SelfBind::parse("127.0.0.1:8787"));
         let error = app.tools(&json!({"server": "gh"})).err().expect("loopback");
         assert!(matches!(error, McpError::Loopback { .. }));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn servers_lists_names_and_transports_without_credentials() {
+        let path = write_config(
+            r#"{"servers":[
+                {"name":"gh","transport":"http","url":"https://example.com/mcp","headers":{"Authorization":"Bearer SECRET_TOKEN"}},
+                {"name":"local","transport":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"SECRET_ENV"}}
+            ],"cache_ttl_s":120}"#,
+        );
+        let mut app = App::new(Some(path.clone()), None, SelfBind::empty());
+        let ToolOutcome::Text(text) = app.servers(&json!({})).expect("servers") else {
+            panic!("text outcome");
+        };
+        assert!(!text.contains("SECRET"));
+        let value: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(value["cache_ttl_s"], 120);
+        let servers = value["servers"].as_array().expect("servers");
+        assert_eq!(servers.len(), 2);
+        assert!(servers
+            .iter()
+            .any(|server| server["name"] == "gh" && server["transport"] == "http"));
+        assert!(servers
+            .iter()
+            .any(|server| server["name"] == "local" && server["transport"] == "stdio"));
+        assert!(app.servers(&json!({"extra": true})).is_err());
         let _ = std::fs::remove_file(path);
     }
 

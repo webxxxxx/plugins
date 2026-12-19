@@ -4,6 +4,11 @@
   "generated_at": "2026-12-18T07:22:57Z",
   "releases": [
     {
+      "version": "0.1.6",
+      "released": "2026-12-19T07:55:00Z",
+      "notes": "新增 mcp.servers 能力：列出已配置 server 的名称/传输/超时，供上层插件做项目分配，不暴露凭据。"
+    },
+    {
       "version": "0.1.4",
       "released": "2026-12-13T09:58:16Z",
       "notes": "- feat(secret,openai,mcp): secret 改成系统组件，配置页编辑分组，openai/mcp 用 ${secret:组.项} 取值"

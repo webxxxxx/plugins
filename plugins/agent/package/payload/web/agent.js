@@ -2932,26 +2932,29 @@ function renderPresetsTab(dom) {
 function renderMcpForm(dom, editing) {
   const server = editing.server ?? {};
   const projects = settingsState.mcp?.projects ?? [];
+  const coreServers = settingsState.mcp?.core_servers ?? [];
   const form = document.createElement('div');
   form.className = 'agent-settings-form';
   form.append(
-    settingsHeader(editing.isNew ? '添加 MCP 服务器' : '编辑 MCP 服务器', '', [
+    settingsHeader(editing.isNew ? '分配 MCP 服务器到项目' : '编辑 MCP 项目分配', '', [
       settingsActionButton('close', '取消编辑', () => {
         settingsState.editing = null;
         renderSettings();
       }),
     ]),
   );
-  const name = settingsInput(server.name, '服务器名称');
+  const name =
+    editing.isNew && coreServers.length > 0
+      ? settingsSelect(
+          coreServers.map((item) => ({
+            value: item.name,
+            label: `${item.name}（${item.transport}）`,
+          })),
+          server.name || coreServers[0].name,
+        )
+      : settingsInput(server.name, '服务器名称');
+  if (!editing.isNew) name.readOnly = true;
   const description = settingsInput(server.description, '用途说明');
-  const command = settingsInput(server.command, '启动命令，例如 node / npx');
-  const args = settingsTextarea((server.args ?? []).join('\n'), '每行一个参数');
-  const env = settingsTextarea(
-    Object.entries(server.env ?? {})
-      .map(([key, value]) => `${key}=${value}`)
-      .join('\n'),
-    '每行一个 KEY=value',
-  );
   const allProjects = document.createElement('input');
   allProjects.type = 'checkbox';
   allProjects.checked = Boolean(server.all_projects);
@@ -2973,11 +2976,8 @@ function renderMcpForm(dom, editing) {
     projectList.append(label);
   }
   form.append(
-    settingsField('名称', name),
+    settingsField('核心 server', name, '来自系统组件 MCP 出站客户端的 servers 配置'),
     settingsField('描述', description),
-    settingsField('命令', command),
-    settingsField('参数', args),
-    settingsField('环境变量', env),
     settingsField('启用', enabled),
     settingsField('所有项目使用', allProjects),
     settingsField('指定项目使用', projectList),
@@ -2985,26 +2985,13 @@ function renderMcpForm(dom, editing) {
   const save = document.createElement('button');
   save.type = 'button';
   save.className = 'agent-settings-primary';
-  save.append(iconSvg('check', 14), document.createTextNode('保存 MCP'));
-  save.title = '保存 MCP 配置';
-  save.setAttribute('aria-label', '保存 MCP 配置');
+  save.append(iconSvg('check', 14), document.createTextNode('保存分配'));
+  save.title = '保存 MCP 项目分配';
+  save.setAttribute('aria-label', '保存 MCP 项目分配');
   save.addEventListener('click', async () => {
-    const args = args.value
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const envMap = {};
-    for (const line of env.value.split(/\r?\n/)) {
-      const index = line.indexOf('=');
-      if (index === -1) continue;
-      envMap[line.slice(0, index).trim()] = line.slice(index + 1);
-    }
     const payload = {
       name: name.value.trim(),
       description: description.value.trim(),
-      command: command.value.trim(),
-      args,
-      env: envMap,
       projects: projectBoxes.filter((box) => box.checked).map((box) => box.value),
       all_projects: allProjects.checked,
       enabled: enabled.checked,
@@ -3025,21 +3012,88 @@ function renderMcpForm(dom, editing) {
 function renderMcpTab(dom) {
   const data = settingsState.mcp;
   if (!data) return;
+  const coreServers = Array.isArray(data.core_servers) ? data.core_servers : [];
+  const assignments = new Map((data.servers ?? []).map((server) => [server.name, server]));
   dom.content.append(
     settingsHeader(
       'MCP 管理',
-      '管理 MCP 服务器并指定哪些项目使用；可勾选“所有项目”或单独选择项目。',
+      '复用系统组件 MCP 出站客户端的 server；这里只配置哪些项目可以使用，具体传输/凭据在系统组件配置中维护。',
       [
-        settingsActionButton('plus', '添加 MCP 服务器', () => {
-          settingsState.editing = { isNew: true, server: {} };
+        settingsActionButton('plus', '新增 MCP 项目分配', () => {
+          settingsState.editing = { isNew: true, server: { name: '' } };
           renderSettings();
         }),
       ],
     ),
   );
+  if (data.core_error) {
+    const warning = document.createElement('div');
+    warning.className = 'agent-settings-empty';
+    warning.textContent = `读取宿主 MCP 核心失败：${data.core_error}`;
+    dom.content.append(warning);
+  }
   const list = document.createElement('div');
   list.className = 'agent-settings-list';
+  for (const core of coreServers) {
+    const server = assignments.get(core.name);
+    const card = document.createElement('div');
+    card.className = 'agent-settings-card';
+    const info = document.createElement('div');
+    info.className = 'agent-settings-card-info';
+    const title = document.createElement('div');
+    title.className = 'agent-settings-card-title';
+    title.textContent = core.name;
+    const desc = document.createElement('div');
+    desc.className = 'agent-settings-card-desc';
+    desc.textContent = `${core.transport || '未知传输'}${server?.description ? ` · ${server.description}` : ''}`;
+    const meta = document.createElement('div');
+    meta.className = 'agent-settings-card-meta';
+    const scope = !server
+      ? '未分配给项目'
+      : server.all_projects
+        ? '所有项目'
+        : (server.projects ?? []).length > 0
+          ? (server.projects ?? []).join('、')
+          : '未指定项目';
+    meta.textContent = `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}`;
+    info.append(title, desc, meta);
+    const actions = document.createElement('div');
+    actions.className = 'agent-settings-actions';
+    actions.append(
+      settingsActionButton('edit', '编辑 MCP 项目分配', () => {
+        settingsState.editing = {
+          isNew: !server,
+          server: server ?? { name: core.name, description: core.transport || '' },
+        };
+        renderSettings();
+      }),
+    );
+    if (server) {
+      actions.append(
+        settingsActionButton('trash', '移除 MCP 项目分配', async () => {
+          const result = await openAgentDialog({
+            title: '移除 MCP 项目分配',
+            message: `移除“${core.name}”的项目分配？不会修改宿主 MCP 核心配置。`,
+            confirmIcon: 'trash',
+            confirmTitle: '移除',
+            danger: true,
+          });
+          if (!result.confirmed) return;
+          try {
+            await ui.invoke('mcp_delete', { id: server.id }, { timeoutMs: 15000 });
+            await loadSettingsData();
+          } catch (error) {
+            showError(`移除 MCP 项目分配失败：${error.message ?? error}`);
+          }
+        }),
+      );
+    }
+    card.append(info, actions);
+    list.append(card);
+  }
+  const coreNames = new Set(coreServers.map((server) => server.name));
   for (const server of data.servers ?? []) {
+    if (coreNames.has(server.name)) continue;
     const card = document.createElement('div');
     card.className = 'agent-settings-card';
     const info = document.createElement('div');
@@ -3049,7 +3103,7 @@ function renderMcpTab(dom) {
     title.textContent = server.name;
     const desc = document.createElement('div');
     desc.className = 'agent-settings-card-desc';
-    desc.textContent = [server.command, ...(server.args ?? [])].join(' ');
+    desc.textContent = '项目分配存在，但宿主 MCP 核心当前未报告该 server';
     const meta = document.createElement('div');
     meta.className = 'agent-settings-card-meta';
     const scope = server.all_projects
@@ -3062,34 +3116,27 @@ function renderMcpTab(dom) {
     const actions = document.createElement('div');
     actions.className = 'agent-settings-actions';
     actions.append(
-      settingsActionButton('edit', '编辑 MCP 服务器', () => {
+      settingsActionButton('edit', '编辑 MCP 项目分配', () => {
         settingsState.editing = { isNew: false, server };
         renderSettings();
       }),
-      settingsActionButton('trash', '删除 MCP 服务器', async () => {
-        const result = await openAgentDialog({
-          title: '删除 MCP 服务器',
-          message: `删除“${server.name}”的配置？`,
-          confirmIcon: 'trash',
-          confirmTitle: '删除',
-          danger: true,
-        });
-        if (!result.confirmed) return;
+      settingsActionButton('trash', '移除 MCP 项目分配', async () => {
         try {
           await ui.invoke('mcp_delete', { id: server.id }, { timeoutMs: 15000 });
           await loadSettingsData();
         } catch (error) {
-          showError(`删除 MCP 配置失败：${error.message ?? error}`);
+          showError(`移除 MCP 项目分配失败：${error.message ?? error}`);
         }
       }),
     );
     card.append(info, actions);
     list.append(card);
   }
-  if (!(data.servers ?? []).length) {
+  if (coreServers.length === 0 && (data.servers ?? []).length === 0) {
     const empty = document.createElement('div');
     empty.className = 'agent-settings-empty';
-    empty.textContent = '暂无 MCP 服务器配置';
+    empty.textContent =
+      '宿主 MCP 核心暂无已配置 server；请先在系统组件 MCP 出站客户端中添加 servers，或手动新增项目分配。';
     list.append(empty);
   }
   dom.content.append(list);

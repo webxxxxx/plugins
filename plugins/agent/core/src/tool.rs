@@ -131,6 +131,11 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// 该工具是否对指定工作区可用；默认全部可用。
+    fn applies_to(&self, _workspace: &std::path::Path) -> bool {
+        true
+    }
+
     /// 执行工具。
     async fn execute(
         &self,
@@ -175,5 +180,14 @@ impl ToolRegistry {
     /// 返回全部工具定义，按名称排序。
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.tools.values().map(|tool| tool.spec()).collect()
+    }
+
+    /// 返回对指定工作区可用的工具定义，按名称排序。
+    pub fn specs_for(&self, workspace: &std::path::Path) -> Vec<ToolSpec> {
+        self.tools
+            .values()
+            .filter(|tool| tool.applies_to(workspace))
+            .map(|tool| tool.spec())
+            .collect()
     }
 }

@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.23.0",
+      "date": "2026-12-19",
+      "changes": [
+        "MCP 运行时接入宿主 mcp core：插件通过 mcp.servers 获取已配置 server，按项目分配后调用 mcp.tools 发现工具并通过 mcp.call 执行；工具名 mcp__<server>__<tool>，仅在绑定项目工作区对模型可见/可调用。",
+        "设置页 MCP 管理改为“把宿主核心里的 server 分配给项目”，不再在 agent 插件里重复维护 command/args/env；MCP 配置变更后重建 Core，新会话/非活动会话使用最新工具组合，当前活动会话保持旧组合（业务数据文档已说明）。",
+        "agent-core 新增 Tool::applies_to 与 ToolRegistry::specs_for，用于按工作区过滤工具；HostMcpTool 封装 mcp.call、输出上限与参数校验；宿主 mcp core 新增 mcp.servers 能力（0.1.6）。"
+      ]
+    },
+    {
       "version": "0.22.0",
       "date": "2026-12-19",
       "changes": [
