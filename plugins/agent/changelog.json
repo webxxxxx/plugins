@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.11",
+      "date": "2026-12-20",
+      "changes": [
+        "修复 /compact、/clear 写入 user_prompts/user_message_times/user_attachments 但 transcript 无对应用户消息导致的会话标签错位、最后提问与 /handoff 输入丢失：chat 仅 turn_id>0 追加用户元数据，前端对上下文命令按命令反馈不乐观追加用户气泡；state 读取时自动移除历史错位的 /compact、/clear 元数据条目并持久化。"
+      ]
+    },
+    {
       "version": "0.41.10",
       "date": "2026-12-20",
       "changes": [

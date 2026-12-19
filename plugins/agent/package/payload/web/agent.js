@@ -6231,14 +6231,17 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
   view.liveProcess = null;
   view.liveReasoning = null;
   view.lastTurnError = null;
-  if (visible) {
+  const contextCommand = text === '/compact' || text === '/clear';
+  if (visible && !contextCommand) {
     const now = Date.now();
     view.userTimes = [...(view.userTimes ?? []), now];
     view.lastUserAt = now;
     view.userPrompts = [...(view.userPrompts ?? []), text];
     view.userAttachments = [...(view.userAttachments ?? []), attachments];
     appendUser(text, undefined, now, attachments);
-  } else appendStreamingContent(`执行 ${text}`, 'agent-compaction');
+  } else {
+    appendStreamingContent(`执行 ${text}`, 'agent-compaction');
+  }
   updateChrome();
   try {
     const raw = await ui.invoke(
