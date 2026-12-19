@@ -5603,7 +5603,7 @@ async function createProject() {
     message: '项目名称对应工作空间下的文件夹名。',
     input: true,
     placeholder: '例如：my-project',
-    confirmIcon: 'folderPlus',
+    confirmIcon: 'check',
     confirmTitle: '创建项目',
   });
   if (!result.confirmed) return;
