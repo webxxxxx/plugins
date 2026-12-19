@@ -67,6 +67,8 @@ const view = {
   mainMessagesOffset: 0,
   mainMessagesTotal: 0,
   mainUserTurnsBefore: 0,
+  historyLoading: false,
+  historyGeneration: 0,
   turnAnchors: null,
   virtualList: null,
   followBottom: true,
@@ -2522,6 +2524,98 @@ async function ensureHistoryForTurn(turnNumber) {
     if (view.mainMessagesOffset >= previousOffset) break;
   }
   paintMessages(view.mainMessages, null, { autoScroll: false });
+}
+
+async function loadOlderMessages() {
+  if (
+    view.historyLoading ||
+    view.activeTab !== 'main' ||
+    view.mainMessagesOffset <= 0
+  ) {
+    return false;
+  }
+  const sessionId = view.sessionId;
+  if (!sessionId) return false;
+  const generation = view.historyGeneration;
+  const currentOffset = view.mainMessagesOffset;
+  view.historyLoading = true;
+  try {
+    const start = Math.max(0, currentOffset - 80);
+    const raw = await ui.invoke(
+      'session_view',
+      {
+        session_id: sessionId,
+        offset: start,
+        limit: currentOffset - start,
+      },
+      { timeoutMs: 30000 },
+    );
+    const data = JSON.parse(raw);
+    if (
+      view.sessionId !== sessionId ||
+      view.historyGeneration !== generation ||
+      view.activeTab !== 'main' ||
+      view.mainMessagesOffset !== currentOffset
+    ) {
+      return false;
+    }
+    const older = Array.isArray(data.messages) ? data.messages : [];
+    if (older.length === 0) return false;
+    const scroller = byId('messages_scroll');
+    const previousScrollTop = scroller ? scroller.scrollTop : 0;
+    const previousHeight = scroller ? scroller.scrollHeight : 0;
+    view.mainMessages = [...older, ...view.mainMessages];
+    view.mainMessagesOffset = Number(data.messages_offset ?? start);
+    view.mainMessagesTotal = Number(
+      data.messages_total ?? view.mainMessages.length,
+    );
+    view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
+    paintMessages(view.mainMessages, null, { autoScroll: false });
+    if (scroller) {
+      const added = Math.max(0, scroller.scrollHeight - previousHeight);
+      scroller.scrollTop = previousScrollTop + added;
+      view.followBottom = false;
+      updateScrollBottomButton();
+      scheduleVirtualUpdate();
+    }
+    updateActiveTurn();
+    const rail = view.turnRail;
+    const oldestLoadedTurn = view.mainUserTurnsBefore + 1;
+    let railGuard = 0;
+    while (
+      rail.hasMore &&
+      rail.turns[0] &&
+      oldestLoadedTurn < rail.turns[0].turn &&
+      railGuard < 5
+    ) {
+      railGuard += 1;
+      const before = rail.turns[0].turn;
+      await loadOlderTurns(before);
+      if (rail.turns[0]?.turn === before) break;
+    }
+    return true;
+  } catch (error) {
+    if (view.sessionId === sessionId) {
+      showError(`加载更早对话失败：${error.message ?? error}`);
+    }
+    return false;
+  } finally {
+    if (view.historyGeneration === generation) view.historyLoading = false;
+  }
+}
+
+function maybeLoadOlderMessages() {
+  if (
+    view.historyLoading ||
+    view.activeTab !== 'main' ||
+    view.mainMessagesOffset <= 0
+  ) {
+    return;
+  }
+  const scroller = byId('messages_scroll');
+  if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) return;
+  if (scroller.scrollTop > 48) return;
+  loadOlderMessages();
 }
 
 async function handleTurnMarkClick(mark) {
@@ -5760,6 +5854,10 @@ function handleTextSelection() {
 function applyState(data) {
   const previousSession = view.sessionId;
   view.sessionId = data.session_id ?? null;
+  if (previousSession !== view.sessionId) {
+    view.historyGeneration += 1;
+    view.historyLoading = false;
+  }
   if (view.sessionId) view.unreadDoneSessions.delete(String(view.sessionId));
   if (previousSession && data.session_id && previousSession !== data.session_id) {
     view.followBottom = true;
@@ -6676,8 +6774,22 @@ function bindEvents() {
     }, 800);
   };
   messagesScroll?.addEventListener('touchstart', markMobileScrollIntent, { passive: true });
-  messagesScroll?.addEventListener('touchmove', markMobileScrollIntent, { passive: true });
-  messagesScroll?.addEventListener('wheel', markMobileScrollIntent, { passive: true });
+  messagesScroll?.addEventListener(
+    'touchmove',
+    () => {
+      markMobileScrollIntent();
+      maybeLoadOlderMessages();
+    },
+    { passive: true },
+  );
+  messagesScroll?.addEventListener(
+    'wheel',
+    () => {
+      markMobileScrollIntent();
+      maybeLoadOlderMessages();
+    },
+    { passive: true },
+  );
   messagesScroll?.addEventListener(
     'scroll',
     () => {
@@ -6693,6 +6805,7 @@ function bindEvents() {
         if (vl) vl.stickToBottom = atBottom;
       }
       updateScrollBottomButton();
+      maybeLoadOlderMessages();
       scheduleVirtualUpdate();
       if (railTimer !== null) return;
       railTimer = window.setTimeout(() => {
