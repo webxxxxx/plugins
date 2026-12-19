@@ -56,6 +56,8 @@ const view = {
   pendingApprovals: [],
   queuedPrompts: [],
   queueCounter: 0,
+  cancelling: false,
+  stopRequested: false,
   sessionMenu: null,
   atMenu: null,
   compactions: [],
@@ -983,9 +985,11 @@ function updateChrome() {
       : childActive
         ? '子会话 · 只读'
         : view.running
-          ? (view.queuedPrompts?.length
+          ? view.cancelling
+            ? '停止中…'
+            : view.queuedPrompts?.length
               ? `运行中… · 已排队 ${view.queuedPrompts.length}`
-              : '运行中…')
+              : '运行中…'
           : view.apiKeySource === 'missing'
             ? '就绪 · 未配置 API Key'
             : '就绪',
@@ -1005,7 +1009,12 @@ function updateChrome() {
   }
   if (readonlyActive) hideSlashMenu();
   if (send) send.disabled = readonlyActive;
-  if (cancel) cancel.disabled = !view.running || readonlyActive;
+  if (cancel) {
+    cancel.disabled = !view.running || readonlyActive || Boolean(view.cancelling);
+    const cancelTitle = view.cancelling ? '正在停止…' : '停止';
+    cancel.title = cancelTitle;
+    cancel.setAttribute('aria-label', cancelTitle);
+  }
   if (compact) compact.disabled = view.running || readonlyActive;
   if (newSession) newSession.disabled = view.running;
   updateHeaderControls();
@@ -5005,9 +5014,16 @@ async function toggleArchive(session) {
 }
 
 async function cancelRun() {
+  if (!view.running || view.cancelling) return;
+  view.cancelling = true;
+  view.stopRequested = true;
+  updateChrome();
   try {
     await ui.invoke('cancel', {}, { timeoutMs: 15000 });
   } catch (error) {
+    view.cancelling = false;
+    view.stopRequested = false;
+    updateChrome();
     showError(`停止失败：${error.message ?? error}`);
   }
 }
@@ -5088,17 +5104,19 @@ function handleAgentEvent(params) {
     case 'model_error':
     case 'error':
       view.running = false;
+      view.cancelling = false;
       view.liveSubagents = new Map();
       updateChrome();
-      showTurnError(`错误：${event.message ?? '未知错误'}`);
-      window.setTimeout(drainQueuedPrompt, 300);
+      if (!view.stopRequested) {
+        showTurnError(`错误：${event.message ?? '未知错误'}`);
+      }
       break;
     case 'cancelled':
       view.running = false;
+      view.cancelling = false;
       view.liveSubagents = new Map();
       updateChrome();
       appendStreamingContent('已停止', 'agent-cancelled');
-      window.setTimeout(drainQueuedPrompt, 150);
       break;
     case 'compaction':
       appendStreamingContent(
@@ -5151,6 +5169,10 @@ function handleMessage(method, params) {
       const previousSession = view.sessionId;
       view.stream = null;
       view.running = Boolean(params.running);
+      if (!view.running) {
+        view.cancelling = false;
+        view.stopRequested = false;
+      }
       if (params.session_id) view.sessionId = params.session_id;
       if (previousSession && params.session_id && previousSession !== params.session_id) {
         view.childTabs = [];
@@ -5172,8 +5194,11 @@ function handleMessage(method, params) {
       refreshHeaderData();
       break;
     }
-    case 'turn_done':
+    case 'turn_done': {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
+      const stoppedByUser = Boolean(view.stopRequested || view.cancelling);
+      view.stopRequested = false;
+      view.cancelling = false;
       view.stream = null;
       view.running = false;
       view.liveSubagents = new Map();
@@ -5188,8 +5213,11 @@ function handleMessage(method, params) {
       }
       refreshSessions();
       refreshHeaderData();
-      window.setTimeout(drainQueuedPrompt, 300);
+      if (!stoppedByUser) {
+        window.setTimeout(drainQueuedPrompt, 300);
+      }
       break;
+    }
     case 'job_settled': {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
       const job = params.job ?? {};
