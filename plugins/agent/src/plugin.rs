@@ -1039,6 +1039,23 @@ fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> 
     allowed
 }
 
+/// 读取 MCP 工具上的 `annotations.readOnlyHint`；缺失或类型不对都按写处理。
+fn mcp_tool_is_read_only(item: &Value) -> bool {
+    item.get("annotations")
+        .and_then(|annotations| annotations.get("readOnlyHint"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// MCP 工具的动作级权限分类：只有明确的 `readOnlyHint=true` 才放行为只读。
+fn mcp_tool_permission(item: &Value) -> ToolPermission {
+    if mcp_tool_is_read_only(item) {
+        ToolPermission::ReadOnly
+    } else {
+        ToolPermission::Write
+    }
+}
+
 fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<HostMcpTool> {
     let client = Arc::new(SvcdPluginClient::new());
     let mut used = HashSet::new();
@@ -1092,16 +1109,7 @@ fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<Ho
                 .get("inputSchema")
                 .cloned()
                 .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
-            let read_only = item
-                .get("annotations")
-                .and_then(|annotations| annotations.get("readOnlyHint"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let permission = if read_only {
-                ToolPermission::ReadOnly
-            } else {
-                ToolPermission::Write
-            };
+            let permission = mcp_tool_permission(item);
             let tool_name = unique_mcp_tool_name(&server.name, remote_name, &mut used);
             tools.push(HostMcpTool::new(
                 Arc::clone(&client),
@@ -3530,11 +3538,7 @@ impl AgentPlugin {
                             let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
                                 continue;
                             };
-                            let read_only = tool
-                                .get("annotations")
-                                .and_then(|annotations| annotations.get("readOnlyHint"))
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
+                            let read_only = mcp_tool_is_read_only(&tool);
                             let allowed = match assignment {
                                 Some(server) => mcp_tool_allowed(server, tool_name),
                                 None => !is_reserved_mcp_tool(tool_name),
@@ -8459,6 +8463,31 @@ mod tests {
         server.allow_tools.clear();
         server.deny_tools.clear();
         assert!(!mcp_tool_allowed(&server, "read_file"));
+    }
+
+    #[test]
+    fn mcp_tool_permission_uses_read_only_hint_and_defaults_to_write() {
+        assert_eq!(
+            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": true}})),
+            ToolPermission::ReadOnly
+        );
+        assert_eq!(
+            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": false}})),
+            ToolPermission::Write
+        );
+        assert_eq!(
+            mcp_tool_permission(&json!({"annotations": {}})),
+            ToolPermission::Write
+        );
+        assert_eq!(
+            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": "true"}})),
+            ToolPermission::Write
+        );
+        assert_eq!(
+            mcp_tool_permission(&json!({"annotations": null})),
+            ToolPermission::Write
+        );
+        assert_eq!(mcp_tool_permission(&json!({})), ToolPermission::Write);
     }
 
     #[test]

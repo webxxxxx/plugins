@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.15",
+      "date": "2026-12-20",
+      "changes": [
+        "宿主 MCP tools/list 投影 annotations.readOnlyHint 后打通 Agent 权限映射：抽取 mcp_tool_is_read_only 与 mcp_tool_permission 供工具加载和诊断共用，明确 readOnlyHint=true 映射只读、缺失/非布尔/未知按写；manifest 全部能力声明 read/write effect。"
+      ]
+    },
+    {
       "version": "0.41.14",
       "date": "2026-12-20",
       "changes": [
