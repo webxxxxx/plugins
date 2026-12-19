@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.20.1",
+      "date": "2026-12-19",
+      "changes": [
+        "修复 project_reveal 未接入 capability dispatch 导致调用无法到达与 dead_code 报错的问题。"
+      ]
+    },
+    {
       "version": "0.20.0",
       "date": "2026-12-19",
       "changes": [
