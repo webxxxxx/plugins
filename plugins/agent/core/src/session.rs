@@ -19,7 +19,7 @@ use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
 use crate::event::{AgentEvent, ModelEvent};
 use crate::ids::{SessionId, TurnId};
-use crate::message::{Message, Role, Usage};
+use crate::message::{ImageInput, Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
@@ -177,6 +177,15 @@ impl Session {
     /// 为压缩事件）；`/name`、`/skill:name` 保留原始用户输入作为会话消息，只把技能正文
     /// 作为上下文注入发给模型（页面可作为折叠上下文行查看，不会冒充用户输入）；普通文本直接开回合。
     pub async fn run(&self, prompt: impl Into<String>) -> Result<Run, CoreError> {
+        self.run_with_images(prompt, Vec::new()).await
+    }
+
+    /// 运行一个带图片内容的用户回合。
+    pub async fn run_with_images(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<ImageInput>,
+    ) -> Result<Run, CoreError> {
         let prompt = prompt.into();
         let trimmed = prompt.trim_start().to_string();
         if trimmed.starts_with('/') {
@@ -192,13 +201,14 @@ impl Session {
                     let skill = catalog.skill(&invocation.skill_name)?;
                     let hidden = vec![Message::system(render_skill_content(skill))];
                     return self
-                        .run_with_context(prompt, hidden, CancelToken::new())
+                        .run_with_context(prompt, hidden, CancelToken::new(), images)
                         .await;
                 }
                 None => {}
             }
         }
-        self.run_with_cancel(prompt, CancelToken::new()).await
+        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images)
+            .await
     }
 
     fn completed_run(&self, events: Vec<AgentEvent>) -> Run {
@@ -220,7 +230,8 @@ impl Session {
         prompt: impl Into<String>,
         cancel: CancelToken,
     ) -> Result<Run, CoreError> {
-        self.run_with_context(prompt, Vec::new(), cancel).await
+        self.run_with_context(prompt, Vec::new(), cancel, Vec::new())
+            .await
     }
 
     async fn run_with_context(
@@ -228,6 +239,7 @@ impl Session {
         prompt: impl Into<String>,
         hidden_context: Vec<Message>,
         cancel: CancelToken,
+        images: Vec<ImageInput>,
     ) -> Result<Run, CoreError> {
         let (turn_id, tx, rx) = {
             let mut state = self
@@ -244,7 +256,7 @@ impl Session {
             (turn_id, tx, rx)
         };
         let inner = Arc::clone(&self.inner);
-        let user_message = Message::user(prompt.into());
+        let user_message = Message::user_with_images(prompt.into(), images);
         let task_cancel = cancel.clone();
 
         tokio::spawn(async move {
@@ -953,6 +965,7 @@ impl SessionInner {
             content,
             tool_calls,
             tool_call_id: message.tool_call_id.clone(),
+            images: message.images.clone(),
         };
         self.deps
             .store

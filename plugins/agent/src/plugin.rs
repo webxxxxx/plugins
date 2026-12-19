@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, JobManager,
-    JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session,
-    SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
+    ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput,
+    JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
+    Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
 use async_trait::async_trait;
@@ -3757,15 +3757,37 @@ impl AgentPlugin {
                     .replace('\\', "/");
                 attachment.size = metadata.len();
             }
+            let mut images: Vec<ImageInput> = Vec::new();
+            let mut text_attachments: Vec<&AttachmentInfo> = Vec::new();
+            for attachment in &attachments {
+                if attachment.kind == "image" || attachment.mime.starts_with("image/") {
+                    if attachment.size > 8 * 1024 * 1024 {
+                        return Err(format!("图片附件过大：{}（最大 8MB）", attachment.name));
+                    }
+                    let file = workspace_canon.join(&attachment.path);
+                    let bytes = std::fs::read(&file)
+                        .map_err(|error| format!("读取图片附件失败：{error}"))?;
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    images.push(ImageInput::new(
+                        attachment.mime.clone(),
+                        format!("data:{};base64,{}", attachment.mime, encoded),
+                    ));
+                } else {
+                    text_attachments.push(attachment);
+                }
+            }
             let mut model_prompt = prompt;
-            if !attachments.is_empty() {
+            if !images.is_empty() && model_prompt.trim().is_empty() {
+                model_prompt.push_str("请查看用户上传的图片。");
+            }
+            if !text_attachments.is_empty() {
                 if !model_prompt.trim().is_empty() {
                     model_prompt.push_str("\n\n");
                 } else {
                     model_prompt.push_str("请查看用户上传的附件。\n\n");
                 }
                 model_prompt.push_str("[用户上传的附件]\n");
-                for attachment in &attachments {
+                for attachment in &text_attachments {
                     model_prompt.push_str(&format!(
                         "- {} ({}, {}, {} bytes): {}\n",
                         attachment.name,
@@ -3792,7 +3814,7 @@ impl AgentPlugin {
                 active.running = true;
                 active.generation
             };
-            let run = match session.run(model_prompt).await {
+            let run = match session.run_with_images(model_prompt, images).await {
                 Ok(run) => run,
                 Err(error) => {
                     let mut state = self.state.lock().await;
@@ -4517,6 +4539,28 @@ mod tests {
         format!("http://{address}/v1")
     }
 
+    fn start_image_model() -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+        let address = listener.local_addr().expect("mock address");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(1) {
+                let mut stream = stream.expect("accept");
+                let request = read_request(&mut stream);
+                let _ = sender.send(request);
+                let body = text_sse("done");
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        (format!("http://{address}/v1"), receiver)
+    }
+
     fn start_mock_model() -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
@@ -4626,6 +4670,47 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn plugin_chat_sends_image_attachment_as_image_url_content() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (base_url, receiver) = start_image_model();
+        let config = Config {
+            base_url,
+            model: "mock-model".to_string(),
+            auto_approve: true,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = state["session_id"].as_str().expect("session").to_string();
+        let upload = call_json(
+            &mut plugin,
+            "attachment_upload",
+            &json!({
+                "session_id": session_id,
+                "name": "pixel.png",
+                "mime": "image/png",
+                "data_base64": base64::engine::general_purpose::STANDARD.encode([1_u8, 2, 3, 4])
+            }),
+        );
+        assert_eq!(upload["attachment"]["kind"], "image");
+        call_json(
+            &mut plugin,
+            "chat",
+            &json!({"prompt": "look", "attachments": [upload["attachment"]]}),
+        );
+        let state = wait_idle(&mut plugin);
+        let request = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("model request");
+        assert!(request.contains("\"type\":\"image_url\""), "{request}");
+        assert!(
+            request.contains("data:image/png;base64,AQIDBA=="),
+            "{request}"
+        );
+        assert_eq!(state["messages"][0]["image_count"], 1);
     }
 
     #[test]

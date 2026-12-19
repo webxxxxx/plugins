@@ -304,6 +304,7 @@ async fn resume_repairs_interrupted_tool_calls_for_next_request() {
                         ToolCall::new("call-2", "read_file", r#"{"path":"a.txt"}"#),
                     ],
                     tool_call_id: None,
+                    images: Vec::new(),
                 },
             },
         )
@@ -321,6 +322,7 @@ async fn resume_repairs_interrupted_tool_calls_for_next_request() {
                     },
                     tool_calls: Vec::new(),
                     tool_call_id: Some("call-1".to_string()),
+                    images: Vec::new(),
                 },
             },
         )

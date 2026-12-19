@@ -16,7 +16,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::approval::ApprovalDecision;
 use crate::core::SessionAccess;
 use crate::ids::{SessionId, TurnId};
-use crate::message::{Message, Role, Usage};
+use crate::message::{ImageInput, Message, Role, Usage};
 use crate::tool::{ToolCall, ToolPermission};
 
 const RECORD_VERSION: u64 = 1;
@@ -67,6 +67,8 @@ pub struct StoredMessage {
     pub content: StoredContent,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
+    #[serde(default)]
+    pub images: Vec<ImageInput>,
 }
 
 /// 会话日志记录。
@@ -429,6 +431,7 @@ impl SessionStore for JsonlSessionStore {
                 content,
                 tool_calls: message.tool_calls.clone(),
                 tool_call_id: message.tool_call_id.clone(),
+                images: message.images.clone(),
             });
         }
 

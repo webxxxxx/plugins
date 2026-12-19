@@ -37,6 +37,7 @@ pub fn message_json(message: &Message) -> Value {
         "content": message.content,
         "tool_calls": tool_calls,
         "tool_call_id": message.tool_call_id,
+        "image_count": message.images.len(),
     })
 }
 
@@ -198,6 +199,7 @@ mod tests {
             content: String::new(),
             tool_calls: vec![ToolCall::new("call-1", "exec", "{\"argv\":[\"echo\"]}")],
             tool_call_id: None,
+            images: Vec::new(),
         };
         let value = message_json(&message);
         assert_eq!(value["tool_calls"][0]["name"], "exec");

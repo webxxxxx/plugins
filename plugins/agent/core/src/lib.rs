@@ -32,7 +32,7 @@ pub use error::{CoreError, ModelError};
 pub use event::{AgentEvent, ModelEvent};
 pub use ids::{SessionId, TurnId};
 pub use jobs::{JobManager, JobSnapshot};
-pub use message::{FinishReason, Message, Role, Usage};
+pub use message::{FinishReason, ImageInput, Message, Role, Usage};
 pub use provider::{
     ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
 };

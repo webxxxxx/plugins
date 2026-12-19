@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
+    ImageInput,
     ToolPermission,
     ApprovalDecision, ApprovalHandler, ApprovalRequest, BlobRef, Core, CoreConfig, FinishReason,
     JsonlSessionStore, LoadedSession, Message, ModelError, ModelEvent, ModelProvider, ModelRequest,
@@ -48,6 +49,7 @@ fn text_message(role: Role, content: &str) -> StoredMessage {
         },
         tool_calls: Vec::new(),
         tool_call_id: None,
+        images: Vec::new(),
     }
 }
 
@@ -66,6 +68,7 @@ fn blob_record(turn: u64, tool_call_id: &str, blob_id: BlobRef, bytes: usize) ->
             content: StoredContent::Blob { blob_id, bytes },
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.to_string()),
+            images: Vec::new(),
         },
     }
 }
@@ -784,4 +787,43 @@ async fn jsonl_store_lists_sessions_newest_first() {
         store.list_sessions().expect("list sessions"),
         vec![newer, older]
     );
+}
+
+#[tokio::test]
+async fn stored_messages_preserve_image_inputs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path());
+    let session_id = SessionId::from(9);
+    store
+        .create_session(meta(session_id, temp.path()))
+        .await
+        .expect("create session");
+    let data_url = "data:image/png;base64,AQIDBA==".to_string();
+    store
+        .append(
+            session_id,
+            SessionRecord::Message {
+                turn_id: TurnId::from(1),
+                message: StoredMessage {
+                    role: Role::User,
+                    content: StoredContent::Text {
+                        text: "look".to_string(),
+                    },
+                    tool_calls: Vec::new(),
+                    tool_call_id: None,
+                    images: vec![ImageInput::new("image/png", data_url.clone())],
+                },
+            },
+        )
+        .await
+        .expect("append image message");
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load session")
+        .expect("session exists");
+    assert_eq!(loaded.messages.len(), 1);
+    assert_eq!(loaded.messages[0].images.len(), 1);
+    assert_eq!(loaded.messages[0].images[0].data_url, data_url);
+    assert_eq!(loaded.messages[0].images[0].mime, "image/png");
 }
