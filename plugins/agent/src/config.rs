@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 11] = [
+const CONFIG_KEYS: [&str; 12] = [
     "base_url",
     "api_key",
     "model",
@@ -20,6 +20,7 @@ const CONFIG_KEYS: [&str; 11] = [
     "approval_timeout_secs",
     "web_tools",
     "max_concurrent_sessions",
+    "context_window",
     "system_prompt",
     "workspace_instructions",
 ];
@@ -36,6 +37,7 @@ pub struct Config {
     pub approval_timeout_secs: u64,
     pub web_tools: bool,
     pub max_concurrent_sessions: usize,
+    pub context_window: u64,
     pub system_prompt: String,
     pub workspace_instructions: bool,
 }
@@ -52,6 +54,7 @@ impl Default for Config {
             approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
             web_tools: true,
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
+            context_window: 128_000,
             system_prompt: String::new(),
             workspace_instructions: true,
         }
@@ -127,6 +130,15 @@ impl Config {
                 return Err("max_concurrent_sessions must be between 1 and 16".to_string());
             }
             config.max_concurrent_sessions = max as usize;
+        }
+        if let Some(value) = object.get("context_window") {
+            let window = value
+                .as_u64()
+                .ok_or_else(|| "context_window must be an integer".to_string())?;
+            if !(4096..=2_000_000).contains(&window) {
+                return Err("context_window must be between 4096 and 2000000".to_string());
+            }
+            config.context_window = window;
         }
         if let Some(value) = object.get("system_prompt") {
             config.system_prompt = value

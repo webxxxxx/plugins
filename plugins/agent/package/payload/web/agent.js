@@ -3310,7 +3310,6 @@ function renderMessages(messages, options = {}) {
       if (changed) scheduleVirtualUpdate();
     });
   }
-  renderCompactionCards(tail);
   renderPendingApprovals(tail);
   if (view.lastTurnError) appendErrorNode(tail, view.lastTurnError);
   if (blocks.length === 0) appendEmpty(tail);
@@ -3460,19 +3459,6 @@ function renderPendingApprovals(container) {
       continue;
     }
     container.append(createApprovalCard(request));
-  }
-}
-
-function renderCompactionCards(container) {
-  for (const compaction of view.compactions ?? []) {
-    const details = document.createElement('details');
-    details.className = 'agent-compaction-card';
-    const summary = document.createElement('summary');
-    summary.textContent = `上下文已压缩 · 保留最近 ${compaction.retained_from ?? 0} 条`;
-    const body = document.createElement('pre');
-    body.textContent = compaction.content ?? '';
-    details.append(summary, body);
-    container.append(details);
   }
 }
 

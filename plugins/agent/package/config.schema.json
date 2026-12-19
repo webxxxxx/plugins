@@ -69,6 +69,15 @@
       "description": "允许同时运行的会话数量上限（1–16，默认 4）；每个会话独立占用一个运行回合，切换会话不会中断后台会话。"
     },
     {
+      "key": "context_window",
+      "label": "上下文窗口（tokens）",
+      "type": "integer",
+      "min": 4096,
+      "max": 2000000,
+      "default": 128000,
+      "description": "模型上下文窗口大小（tokens），用于自动压缩阈值（3/4）与近期保留预算（1/4）。OpenAI 兼容协议标准不返回上下文长度，需按供应商/模型手动配置。"
+    },
+    {
       "key": "system_prompt",
       "label": "附加系统提示",
       "type": "string",

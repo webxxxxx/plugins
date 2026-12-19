@@ -78,6 +78,7 @@
 | `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
 | `max_concurrent_sessions` | `4` | 允许同时运行的会话数量上限（1–16）；切换会话时后台会话继续运行 |
+| `context_window` | `128000` | 模型上下文窗口 tokens；压缩阈值默认取 3/4，近期保留预算取 1/4 |
 | `shared_workspace`（Core 固定开启） | `true` | agent 插件允许多个会话共享同一项目工作区并行运行 |
 | `approval_timeout_secs` | `300` | 等待 UI 审批的超时；超时按拒绝处理 |
 
@@ -86,9 +87,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.35.4-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.35.5-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.35.4-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.35.5-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 
