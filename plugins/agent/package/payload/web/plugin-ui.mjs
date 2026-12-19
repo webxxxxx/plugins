@@ -243,7 +243,13 @@ export function pluginUI(options = {}) {
    * is the signal to refetch state with `invoke`.
    */
   function subscribe({ onMessage, onReset, onError } = {}) {
+    let disconnected = false;
     const source = new EventSource(url(EVENTS));
+    source.onopen = () => {
+      if (!disconnected) return;
+      disconnected = false;
+      onReset?.({ reason: 'reconnect' });
+    };
     source.onmessage = (event) => {
       const message = parse(event.data);
       if (message && typeof message.method === 'string') {
@@ -252,7 +258,10 @@ export function pluginUI(options = {}) {
       }
     };
     source.addEventListener('reset', (event) => onReset?.(parse(event.data) ?? {}));
-    source.onerror = (event) => onError?.(event);
+    source.onerror = (event) => {
+      disconnected = true;
+      onError?.(event);
+    };
     return {
       close: () => source.close(),
       get readyState() {

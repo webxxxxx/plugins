@@ -2095,19 +2095,27 @@ impl AgentPlugin {
             .ok_or_else(|| format!("会话不存在：{root_id}"))?
             .messages;
         let (direct, pending_refs) = subagent_references(&root_messages);
-        let pending: Vec<Value> = pending_refs
-            .into_iter()
-            .map(|reference| {
-                let title = subagent_title(reference.name.as_deref(), &reference.prompt);
-                json!({
-                    "label": title,
-                    "title": title,
-                    "name": reference.name,
-                    "prompt": reference.prompt,
-                    "status": "running",
+        let running = {
+            let state = self.state.lock().await;
+            session_running(&state, root_id)
+        };
+        let pending: Vec<Value> = if running {
+            pending_refs
+                .into_iter()
+                .map(|reference| {
+                    let title = subagent_title(reference.name.as_deref(), &reference.prompt);
+                    json!({
+                        "label": title,
+                        "title": title,
+                        "name": reference.name,
+                        "prompt": reference.prompt,
+                        "status": "running",
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut queue: Vec<(String, SessionId, u64, String, Option<String>)> = direct
             .into_iter()
             .filter_map(|reference| {
@@ -2372,18 +2380,20 @@ impl AgentPlugin {
                     "session_id": session_id.to_string(),
                 }));
             }
-            for (index, reference) in pending.iter().enumerate() {
-                let title = subagent_title(reference.name.as_deref(), &reference.prompt);
-                tasks.push(json!({
-                    "id": format!("pending-subagent-{index}"),
-                    "kind": "subagent",
-                    "label": title,
-                    "title": title,
-                    "name": reference.name,
-                    "prompt": reference.prompt,
-                    "status": "running",
-                    "detail": reference.prompt,
-                }));
+            if running {
+                for (index, reference) in pending.iter().enumerate() {
+                    let title = subagent_title(reference.name.as_deref(), &reference.prompt);
+                    tasks.push(json!({
+                        "id": format!("pending-subagent-{index}"),
+                        "kind": "subagent",
+                        "label": title,
+                        "title": title,
+                        "name": reference.name,
+                        "prompt": reference.prompt,
+                        "status": "running",
+                        "detail": reference.prompt,
+                    }));
+                }
             }
             for reference in &children {
                 let Some(child_id) = reference.id.as_deref() else {
@@ -6401,6 +6411,56 @@ mod tests {
             )
             .starts_with("Investigate a question")
         );
+    }
+
+    #[test]
+    fn background_tasks_ignore_dangling_pending_when_idle() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = parse_session_id(state["session_id"].as_str().expect("session id"))
+            .expect("parse session");
+        plugin
+            .runtime
+            .block_on(plugin.store.append(
+                session_id,
+                SessionRecord::Message {
+                    turn_id: TurnId::from(1),
+                    message: StoredMessage {
+                        role: Role::Assistant,
+                        content: StoredContent::Text {
+                            text: String::new(),
+                        },
+                        tool_calls: vec![agent_core::ToolCall::new(
+                            "call-stale",
+                            "subagent",
+                            r#"{"prompt":"stale task","access":"read"}"#,
+                        )],
+                        tool_call_id: None,
+                        images: Vec::new(),
+                    },
+                },
+            ))
+            .expect("append dangling assistant");
+        let subagents = call_json(&mut plugin, "subagent_children", &json!({}));
+        assert!(subagents["pending"]
+            .as_array()
+            .expect("pending")
+            .is_empty());
+        let tasks = call_json(&mut plugin, "background_tasks", &json!({}));
+        assert!(!tasks["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .any(|task| task["id"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("pending-subagent")));
     }
 
     #[test]
