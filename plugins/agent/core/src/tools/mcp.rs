@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 use crate::tools::plugin::SvcdPluginClient;
 
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
@@ -19,6 +19,7 @@ pub struct HostMcpTool {
     description: String,
     parameters: Value,
     allowed_workspaces: Vec<PathBuf>,
+    permission: ToolPermission,
 }
 
 impl HostMcpTool {
@@ -31,6 +32,7 @@ impl HostMcpTool {
         description: impl Into<String>,
         parameters: Value,
         allowed_workspaces: Vec<PathBuf>,
+        permission: ToolPermission,
     ) -> Self {
         let parameters = if parameters.is_object() {
             parameters
@@ -45,6 +47,7 @@ impl HostMcpTool {
             description: description.into(),
             parameters,
             allowed_workspaces,
+            permission,
         }
     }
 
@@ -63,8 +66,8 @@ impl Tool for HostMcpTool {
         )
     }
 
-    fn requires_write(&self) -> bool {
-        true
+    fn permission(&self) -> ToolPermission {
+        self.permission
     }
 
     fn applies_to(&self, workspace: &Path) -> bool {

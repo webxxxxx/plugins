@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::jobs::JobManager;
-use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use crate::tool::{ToolPermission, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 use super::path::resolve_workspace_path;
 
@@ -61,8 +61,15 @@ impl Tool for JobTool {
         )
     }
 
-    fn requires_write(&self) -> bool {
-        true
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::Execute
+    }
+
+    fn permission_for(&self, arguments: &serde_json::Value) -> ToolPermission {
+        match arguments.get("action").and_then(serde_json::Value::as_str) {
+            Some("list") | Some("output") => ToolPermission::ReadOnly,
+            _ => ToolPermission::Execute,
+        }
     }
 
     async fn execute(

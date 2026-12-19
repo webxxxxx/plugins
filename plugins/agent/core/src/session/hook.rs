@@ -176,6 +176,7 @@ impl SessionInner {
             tool_name: tool_name.clone(),
             arguments: arguments.clone(),
             requires_write: true,
+            permission: crate::tool::ToolPermission::Execute,
         };
         let decision = tokio::select! {
             _ = spec.cancel.cancelled() => return Err(CoreError::Cancelled),

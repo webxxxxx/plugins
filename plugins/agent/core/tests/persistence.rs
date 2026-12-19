@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
+    ToolPermission,
     ApprovalDecision, ApprovalHandler, ApprovalRequest, BlobRef, Core, CoreConfig, FinishReason,
     JsonlSessionStore, LoadedSession, Message, ModelError, ModelEvent, ModelProvider, ModelRequest,
     ModelStream, Redactor, Role, SessionAccess, SessionId, SessionMeta, SessionOptions,
@@ -474,6 +475,10 @@ struct LargeEchoTool {
 
 #[async_trait]
 impl Tool for LargeEchoTool {
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::Write
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "large_echo",

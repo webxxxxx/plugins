@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use walkdir::WalkDir;
 
-use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 use super::path::{resolve_read_root_path, resolve_workspace_path};
 
@@ -101,8 +101,8 @@ impl Tool for WriteFileTool {
         )
     }
 
-    fn requires_write(&self) -> bool {
-        true
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::Write
     }
 
     async fn execute(
@@ -160,8 +160,8 @@ impl Tool for EditFileTool {
         )
     }
 
-    fn requires_write(&self) -> bool {
-        true
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::Write
     }
 
     async fn execute(

@@ -416,8 +416,10 @@ async fn l1_skill_tool_loads_body_on_demand_and_supports_nested_calls() {
     );
     assert_eq!(tool_result(&requests[2], "skill_2").content, tdd_body);
     let approvals = approvals.lock().expect("approvals lock");
-    assert_eq!(approvals.len(), 2);
-    assert!(approvals.iter().all(|request| request.tool_name == "Skill"));
+    assert!(
+        approvals.is_empty(),
+        "Skill 为只读工具，应自动放行而不是进入审批"
+    );
     session.close();
 }
 

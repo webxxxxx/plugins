@@ -30,8 +30,6 @@ async fn l2_b_ask_matt() {
         .action(Action::read("docs/skills.md"))
         .action(Action::skill("code-review"))
         .action(Action::skill("wayfinder"))
-        .expect_approval("read_file")
-        .expect_approval("Skill")
         .plain_explicit(),
     )
     .await;
@@ -56,7 +54,6 @@ async fn l2_b_code_review() {
         ]))
         .action(Action::write("review.md", "Standards: ok\nSpec: ok\n"))
         .expect_file("review.md", "Spec: ok")
-        .expect_approval("Skill")
         .expect_approval("exec"),
     )
     .await;
@@ -79,7 +76,6 @@ async fn l2_b_grill_with_docs() {
             "# Glossary\nPlan: confirmed scope\n",
         ))
         .expect_file("GLOSSARY.md", "confirmed scope")
-        .expect_approval("Skill"),
     )
     .await;
 }
@@ -113,7 +109,6 @@ async fn l2_b_implement_spec() {
         ))
         .expect_file("src.txt", "implemented")
         .expect_file(".scratch/tickets/001.md", "status: done")
-        .expect_approval("Skill")
         .expect_approval("exec")
         .expect_git_commit(),
     )
@@ -143,7 +138,6 @@ async fn l2_b_implement() {
             "implement".into(),
         ]))
         .expect_file("code.txt", "fixed")
-        .expect_approval("Skill")
         .expect_approval("exec")
         .expect_git_commit(),
     )
@@ -181,7 +175,6 @@ async fn l2_b_improve_codebase_architecture() {
         .with_equivalence("真实浏览器属 L4；使用受管 temp HTML 与本地浏览器替身脚本")
         .expect_file(".tmp/report.html", "seam report")
         .expect_file("architecture.md", "Deep module")
-        .expect_approval("Skill")
         .expect_approval("script:browser-stub"),
     )
     .await;
@@ -204,8 +197,6 @@ async fn l2_b_retro() {
         .action(Action::skill("writing-for-agents"))
         .action(Action::write("retro.md", "# Retro\nWhat went well\n"))
         .expect_file("retro.md", "What went well")
-        .expect_approval("read_file")
-        .expect_approval("Skill"),
     )
     .await;
 }
@@ -226,7 +217,6 @@ async fn l2_b_triage() {
             "# Ticket 1\nstatus: closed\ncomment: accepted\n",
         ))
         .expect_file(".scratch/tickets/001.md", "status: closed")
-        .expect_approval("read_file")
         .expect_approval("write_file"),
     )
     .await;
@@ -248,7 +238,6 @@ async fn l2_b_wayfinder() {
             "# Map\nchild: local research\n",
         ))
         .expect_file(".scratch/map/issue-1.md", "local research")
-        .expect_approval("Skill"),
     )
     .await;
 }
@@ -269,7 +258,6 @@ async fn l2_b_ea() {
             "# Topic\nlocal research result\n",
         ))
         .expect_file("wiki/topic.md", "local research result")
-        .expect_approval("Skill"),
     )
     .await;
 }
@@ -294,7 +282,6 @@ async fn l2_b_loop_me() {
             "loop recorded",
         )
         .expect_file("NOTES.md", "review")
-        .expect_approval("Skill"),
     )
     .await;
 }
@@ -314,7 +301,6 @@ async fn l2_b_grill_me() {
             "Q1: goal?\nA1: local harness\n",
         ))
         .expect_file("interview.md", "local harness")
-        .expect_approval("Skill"),
     )
     .await;
 }
@@ -341,8 +327,6 @@ async fn l2_b_grilling() {
             "grill finished",
         )
         .expect_file("grill.md", "no external")
-        .expect_approval("Skill")
-        .expect_approval("read_file"),
     )
     .await;
 }
@@ -563,7 +547,10 @@ async fn l2_b_retro_reads_current_jsonl_log() {
         .iter()
         .map(|request| request.tool_name.clone())
         .collect();
-    assert!(approval_names.iter().any(|name| name == "read_file"));
+    assert!(
+        !approval_names.iter().any(|name| name == "read_file"),
+        "只读工具应自动放行，不应进入审批"
+    );
     assert!(approval_names.iter().any(|name| name == "write_file"));
     session.close();
 }

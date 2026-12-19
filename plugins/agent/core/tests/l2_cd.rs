@@ -20,8 +20,6 @@ async fn l2_c_research() {
         ))
         .with_equivalence("真实 web 属 L4；使用本地语料替代 primary sources")
         .expect_file("findings.md", "local fact confirmed")
-        .expect_approval("Skill")
-        .expect_approval("read_file"),
     )
     .await;
 }
@@ -42,7 +40,6 @@ async fn l2_c_wizard() {
         .action(Action::exec(check_argv("wizard.sh", "STAGES")))
         .with_equivalence("不执行真实密钥/gh；bash -n 由静态内容检查等价，模拟操作员确认步骤")
         .expect_file("wizard.sh", "STAGES")
-        .expect_approval("Skill")
         .expect_approval("exec")
         .follow_up(
             "operator confirms wizard steps",
@@ -117,8 +114,6 @@ async fn l2_c_git_guardrails_claude_code() {
         .action(Action::read(".claude/hooks/block-dangerous-git.sh"))
         .with_script(script)
         .with_equivalence("真实 Claude Code hook 属 L4；本地脚本 stdin JSON 单测与配置检查")
-        .expect_approval("Skill")
-        .expect_approval("read_file")
         .expect_approval("script:git-guard"),
     )
     .await;
@@ -151,7 +146,6 @@ async fn l2_c_teach() {
         .with_equivalence("真实 web 属 L4；使用本地课程 HTML/资源与模拟学习者")
         .expect_file("lesson.html", "Lesson 1")
         .expect_file("progress.md", "passed quiz")
-        .expect_approval("read_file"),
     )
     .await;
 }
@@ -186,7 +180,6 @@ async fn l2_d_setup_ts_deep_modules() {
         .with_script(script)
         .with_equivalence("真实 npm 安装属 L4；使用本地 package 安装替身脚本")
         .expect_file("dependency-cruiser.config.cjs", "forbidden")
-        .expect_approval("Skill")
         .expect_approval("exec")
         .expect_approval("script:package-install-stub"),
     )
@@ -222,7 +215,6 @@ async fn l2_d_migrate_to_shoehorn() {
         .with_script(script)
         .with_equivalence("真实 npm/第三方包属 L4；使用本地编辑检查与测试替身脚本")
         .expect_file("test.ts", "shoehorn")
-        .expect_approval("Skill")
         .expect_approval("edit_file")
         .expect_approval("exec")
         .expect_approval("script:test-runner-stub"),
@@ -272,7 +264,6 @@ async fn l2_d_scaffold_exercises() {
         .with_script(script)
         .with_equivalence("真实 npm/ai-hero-cli 属 L4；使用本地 CLI 替身并真实执行 git mv/commit")
         .expect_file("exercises/01/README.md", "# Exercise 1")
-        .expect_approval("Skill")
         .expect_approval("exec")
         .expect_approval("script:ai-hero-cli")
         .expect_git_commit(),

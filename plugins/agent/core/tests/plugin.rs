@@ -205,7 +205,7 @@ async fn core_runs_spk_plugin_tools_with_approval() {
             })),
     );
     let session = core
-        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
         .await
         .expect("open session");
     let events: Vec<AgentEvent> = session

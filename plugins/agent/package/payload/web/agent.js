@@ -2461,7 +2461,14 @@ function createApprovalCard(request) {
   title.textContent = `工具审批 · ${request.tool_name ?? '未知工具'}`;
   const meta = document.createElement('div');
   meta.className = 'agent-approval-meta';
-  meta.textContent = request.requires_write ? '该调用会写入工作区' : '该调用只读';
+  const permission =
+    request.permission ?? (request.requires_write ? 'write' : 'read_only');
+  meta.textContent =
+    permission === 'execute'
+      ? '该调用会执行命令'
+      : permission === 'write'
+        ? '该调用会写入工作区'
+        : '该调用只读';
   const pre = document.createElement('pre');
   try {
     pre.textContent = JSON.stringify(request.arguments ?? {}, null, 2);
@@ -2472,12 +2479,19 @@ function createApprovalCard(request) {
   actions.className = 'agent-approval-actions';
   const approve = setIconButton(document.createElement('button'), 'check', '批准');
   approve.classList.add('approve');
+  const remember = setIconButton(
+    document.createElement('button'),
+    'check',
+    '本会话始终允许此工具',
+  );
+  remember.classList.add('approve');
   const deny = setIconButton(document.createElement('button'), 'close', '拒绝');
   deny.classList.add('deny');
   const finish = (error) => {
     if (error) {
       meta.textContent = `审批失败：${error.message ?? error}`;
       approve.disabled = false;
+      remember.disabled = false;
       deny.disabled = false;
       return;
     }
@@ -2486,19 +2500,23 @@ function createApprovalCard(request) {
     );
     node.remove();
   };
-  const decide = async (decision) => {
+  const decide = async (decision, rememberFlag = false) => {
     approve.disabled = true;
+    remember.disabled = true;
     deny.disabled = true;
     try {
-      await ui.invoke('approve', { tool_call_id: request.tool_call_id, decision });
+      const payload = { tool_call_id: request.tool_call_id, decision };
+      if (rememberFlag) payload.remember = true;
+      await ui.invoke('approve', payload);
       finish();
     } catch (error) {
       finish(error);
     }
   };
   approve.addEventListener('click', () => decide('approve'));
+  remember.addEventListener('click', () => decide('approve', true));
   deny.addEventListener('click', () => decide('deny'));
-  actions.append(approve, deny);
+  actions.append(approve, remember, deny);
   node.append(title, meta, pre, actions);
   return node;
 }

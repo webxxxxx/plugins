@@ -8,7 +8,7 @@ use crate::core::SessionAccess;
 use crate::error::CoreError;
 use crate::event::AgentEvent;
 use crate::subagent::SubagentSpec;
-use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 /// 模型可见的 `subagent` 工具：启动只读或独立写子代理，并把结果与事件回传。
 pub struct SubagentTool;
@@ -63,6 +63,18 @@ impl Tool for SubagentTool {
                 "additionalProperties": false
             }),
         )
+    }
+
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::Write
+    }
+
+    fn permission_for(&self, arguments: &Value) -> ToolPermission {
+        if arguments.get("access").and_then(Value::as_str) == Some("read") {
+            ToolPermission::ReadOnly
+        } else {
+            ToolPermission::Write
+        }
     }
 
     async fn execute(

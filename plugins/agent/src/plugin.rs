@@ -8,7 +8,7 @@ use agent_core::{
     ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, JobManager,
     JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session,
     SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
-    SkillCatalog, SvcdPluginClient, TurnId, Usage,
+    SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -28,6 +28,7 @@ pub const CAPABILITIES: &[&str] = &[
     "history_turns",
     "subagent_children",
     "session_view",
+    "session_audit",
     "background_tasks",
     "file_preview",
     "file_download",
@@ -80,6 +81,7 @@ struct PendingApproval {
     tool_name: String,
     arguments: Value,
     requires_write: bool,
+    permission: ToolPermission,
 }
 
 struct PendingApprovalEntry {
@@ -92,6 +94,7 @@ struct ApprovalBridge {
     auto_approve: AtomicBool,
     timeout_secs: AtomicU64,
     policies: StdMutex<HashMap<SessionId, SessionPolicy>>,
+    remembered: StdMutex<HashMap<SessionId, HashSet<String>>>,
 }
 
 impl ApprovalBridge {
@@ -101,6 +104,7 @@ impl ApprovalBridge {
             auto_approve: AtomicBool::new(auto_approve),
             timeout_secs: AtomicU64::new(timeout.as_secs().max(1)),
             policies: StdMutex::new(HashMap::new()),
+            remembered: StdMutex::new(HashMap::new()),
         }
     }
 
@@ -116,6 +120,24 @@ impl ApprovalBridge {
             .lock()
             .expect("approval policy lock poisoned")
             .remove(&session_id);
+        self.remembered
+            .lock()
+            .expect("approval memory lock poisoned")
+            .remove(&session_id);
+    }
+
+    fn remember_pending(&self, tool_call_id: &str) -> bool {
+        let pending = self.pending.lock().expect("approval lock poisoned");
+        let Some(entry) = pending.get(tool_call_id) else {
+            return false;
+        };
+        self.remembered
+            .lock()
+            .expect("approval memory lock poisoned")
+            .entry(entry.request.session_id)
+            .or_default()
+            .insert(entry.request.tool_name.clone());
+        true
     }
 
     fn set_policy(&self, auto_approve: bool, timeout: Duration) {
@@ -152,6 +174,7 @@ impl ApprovalBridge {
                     "tool_name": entry.request.tool_name,
                     "arguments": entry.request.arguments,
                     "requires_write": entry.request.requires_write,
+                    "permission": entry.request.permission,
                 })
             })
             .collect();
@@ -182,6 +205,15 @@ impl ApprovalHandler for ApprovalBridge {
         if session_mode.as_deref() == Some("full_access") {
             return ApprovalDecision::Approve;
         }
+        if self
+            .remembered
+            .lock()
+            .expect("approval memory lock poisoned")
+            .get(&request.session_id)
+            .is_some_and(|tools| tools.contains(&request.tool_name))
+        {
+            return ApprovalDecision::Approve;
+        }
         let auto_approve =
             session_auto.unwrap_or_else(|| self.auto_approve.load(Ordering::Relaxed));
         if auto_approve {
@@ -200,6 +232,7 @@ impl ApprovalHandler for ApprovalBridge {
                     tool_name: request.tool_name.clone(),
                     arguments: request.arguments.clone(),
                     requires_write: request.requires_write,
+                    permission: request.permission,
                 },
             },
         );
@@ -213,6 +246,7 @@ impl ApprovalHandler for ApprovalBridge {
                     "tool_name": request.tool_name,
                     "arguments": request.arguments,
                     "requires_write": request.requires_write,
+                    "permission": request.permission,
                 },
             }),
         );
@@ -789,6 +823,16 @@ fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<Ho
                 .get("inputSchema")
                 .cloned()
                 .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+            let read_only = item
+                .get("annotations")
+                .and_then(|annotations| annotations.get("readOnlyHint"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let permission = if read_only {
+                ToolPermission::ReadOnly
+            } else {
+                ToolPermission::Write
+            };
             let tool_name = unique_mcp_tool_name(&server.name, remote_name, &mut used);
             tools.push(HostMcpTool::new(
                 Arc::clone(&client),
@@ -798,6 +842,7 @@ fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<Ho
                 format!("MCP [{}] {}", server.name, description),
                 schema,
                 allowed.clone(),
+                permission,
             ));
         }
     }
@@ -2262,6 +2307,43 @@ impl AgentPlugin {
         save_presets(&self.data_dir, &state)?;
         *self.presets.lock().expect("preset lock poisoned") = state;
         Ok(json!({"ok": true}).to_string())
+    }
+
+    fn session_audit(&self, arguments: &Value) -> Result<String, String> {
+        let session_id = parse_session_argument(arguments, &["session_id"])?;
+        let loaded = self
+            .runtime
+            .block_on(self.store.load_session(session_id))
+            .map_err(|error| format!("读取会话失败：{error}"))?
+            .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+        let entries: Vec<Value> = loaded
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                SessionRecord::ToolAudit {
+                    turn_id,
+                    tool_call_id,
+                    tool_name,
+                    permission,
+                    decision,
+                    auto_allowed,
+                } => Some(json!({
+                    "turn_id": turn_id.get(),
+                    "tool_call_id": tool_call_id,
+                    "tool_name": tool_name,
+                    "permission": permission,
+                    "decision": decision,
+                    "auto_allowed": auto_allowed,
+                })),
+                _ => None,
+            })
+            .collect();
+        Ok(json!({
+            "ok": true,
+            "session_id": session_id.to_string(),
+            "entries": entries,
+        })
+        .to_string())
     }
 
     fn mcp_list_json(&self) -> Result<String, String> {
@@ -3774,7 +3856,7 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if key != "tool_call_id" && key != "decision" {
+            if key != "tool_call_id" && key != "decision" && key != "remember" {
                 return Err(format!("unknown argument: {key}"));
             }
         }
@@ -3788,6 +3870,16 @@ impl AgentPlugin {
             Some("deny") => ApprovalDecision::Deny,
             _ => return Err("decision must be approve or deny".to_string()),
         };
+        let remember = object
+            .get("remember")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if remember && decision != ApprovalDecision::Approve {
+            return Err("只有批准时才能记住本会话授权".to_string());
+        }
+        if remember && !self.bridge.remember_pending(tool_call_id) {
+            return Err(format!("没有待处理的审批：{tool_call_id}"));
+        }
         if !self.bridge.resolve(tool_call_id, decision) {
             return Err(format!("没有待处理的审批：{tool_call_id}"));
         }
@@ -3819,6 +3911,7 @@ impl Plugin for AgentPlugin {
             "jobs_remove" => self.jobs_remove(arguments),
             "subagent_children" => self.subagent_children(arguments),
             "session_view" => self.session_view(arguments),
+            "session_audit" => self.session_audit(arguments),
             "background_tasks" => self.background_tasks(arguments),
             "file_preview" => self.file_preview(arguments),
             "file_download" => self.file_download(arguments),
@@ -4515,6 +4608,16 @@ mod tests {
             "hello\n"
         );
         assert_eq!(state["usage"], usage_json(&Usage::new(7, 7)));
+        let audit = call_json(
+            &mut plugin,
+            "session_audit",
+            &json!({"session_id": state["session_id"]}),
+        );
+        assert!(audit["entries"]
+            .as_array()
+            .expect("audit")
+            .iter()
+            .any(|entry| entry["tool_name"] == "write_file" && entry["permission"] == "write"));
         assert!(state["last_user_at"].as_u64().is_some());
         assert_eq!(
             state["user_message_times"]
@@ -5001,6 +5104,7 @@ mod tests {
             tool_name: "write_file".to_string(),
             arguments: json!({}),
             requires_write: true,
+            permission: ToolPermission::Write,
         };
         assert!(matches!(
             plugin
@@ -5080,6 +5184,7 @@ mod tests {
                     tool_name: "write_file".to_string(),
                     arguments: json!({"path": "a.txt"}),
                     requires_write: true,
+                    permission: ToolPermission::Write,
                 })
                 .await;
         });
@@ -5263,6 +5368,49 @@ mod tests {
             .any(|job| job["id"] == started.id));
         let removed = call_json(&mut plugin, "jobs_remove", &json!({"id": started.id}));
         assert_eq!(removed["removed"], true);
+    }
+
+    #[test]
+    fn approval_memory_auto_allows_remembered_tool() {
+        let bridge = ApprovalBridge::new(false, Duration::from_secs(1));
+        let session_id = SessionId::from(7);
+        let (sender, _receiver) = oneshot::channel();
+        bridge
+            .pending
+            .lock()
+            .expect("approval lock poisoned")
+            .insert(
+                "remember-call".to_string(),
+                PendingApprovalEntry {
+                    sender,
+                    request: PendingApproval {
+                        session_id,
+                        tool_call_id: "remember-call".to_string(),
+                        tool_name: "write_file".to_string(),
+                        arguments: json!({}),
+                        requires_write: true,
+                        permission: ToolPermission::Write,
+                    },
+                },
+            );
+        assert!(bridge.remember_pending("remember-call"));
+        let request = ApprovalRequest {
+            session_id,
+            workspace: std::path::PathBuf::from("."),
+            tool_call_id: "next-call".to_string(),
+            tool_name: "write_file".to_string(),
+            arguments: json!({}),
+            requires_write: true,
+            permission: ToolPermission::Write,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        assert_eq!(
+            runtime.block_on(bridge.decide(request)),
+            ApprovalDecision::Approve
+        );
     }
 
     #[test]

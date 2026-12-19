@@ -17,7 +17,7 @@ use crate::approval::ApprovalDecision;
 use crate::core::SessionAccess;
 use crate::ids::{SessionId, TurnId};
 use crate::message::{Message, Role, Usage};
-use crate::tool::ToolCall;
+use crate::tool::{ToolCall, ToolPermission};
 
 const RECORD_VERSION: u64 = 1;
 
@@ -86,6 +86,15 @@ pub enum SessionRecord {
         arguments: Value,
         decision: ApprovalDecision,
     },
+    /// 工具动作级权限审计：每次工具调用（含只读自动放行）都记录。
+    ToolAudit {
+        turn_id: TurnId,
+        tool_call_id: String,
+        tool_name: String,
+        permission: ToolPermission,
+        decision: ApprovalDecision,
+        auto_allowed: bool,
+    },
     /// 上下文压缩摘要（由上下文压缩流程写入）。
     Summary {
         turn_id: TurnId,
@@ -103,6 +112,7 @@ impl SessionRecord {
         match self {
             SessionRecord::Message { turn_id, .. }
             | SessionRecord::Approval { turn_id, .. }
+            | SessionRecord::ToolAudit { turn_id, .. }
             | SessionRecord::Summary { turn_id, .. }
             | SessionRecord::Usage { turn_id, .. } => *turn_id,
         }
@@ -552,7 +562,7 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
             break;
         };
         let record = match kind {
-            "message" | "approval" | "summary" | "usage" => {
+            "message" | "approval" | "tool_audit" | "summary" | "usage" => {
                 match serde_json::from_value::<SessionRecord>(value) {
                     Ok(record) => Some(record),
                     Err(_) => break,
