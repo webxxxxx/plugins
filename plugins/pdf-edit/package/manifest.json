@@ -105,6 +105,46 @@
           "pages"
         ]
       }
+    },
+    {
+      "name": "edit",
+      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。02 阶段原样另存，内容改写见后续能力。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "输入 PDF 路径；配置了 read_root 时相对路径从该目录解析"
+          },
+          "out": {
+            "type": "string",
+            "description": "输出路径（可相对 write_root）；缺省为 write_root/<原文件名>"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "目标已存在时是否允许覆盖（默认 false）"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "out": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "out"
+        ]
+      }
     }
   ]
 }
