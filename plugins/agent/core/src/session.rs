@@ -29,7 +29,9 @@ use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
-use crate::tool::{ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry};
+use crate::tool::{
+    suggest_tool_names, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry,
+};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 
@@ -1005,21 +1007,63 @@ impl SessionInner {
                     continue;
                 }
             };
-            let Some(tool) = self
-                .deps
-                .tools
-                .get(&call.name)
-                .filter(|tool| tool.applies_to(&self.workspace))
-            else {
+            let Some(tool) = self.deps.tools.get(&call.name) else {
+                let message = if let Some(reason) =
+                    crate::tools::host::host_tool_disabled_reason(&call.name)
+                {
+                    format!(
+                        "工具已禁用：{}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。",
+                        call.name
+                    )
+                } else {
+                    let available: Vec<String> = self
+                        .deps
+                        .tools
+                        .specs_for_access(
+                            &self.workspace,
+                            self.access == SessionAccess::ReadOnly,
+                            &self.deps.tool_groups,
+                        )
+                        .into_iter()
+                        .map(|spec| spec.name)
+                        .collect();
+                    let suggestions = suggest_tool_names(&call.name, &available, 3);
+                    if suggestions.is_empty() {
+                        format!(
+                            "未知工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
+                            call.name
+                        )
+                    } else {
+                        format!(
+                            "未知工具：{}。最接近的可用工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
+                            call.name,
+                            suggestions.join("、")
+                        )
+                    }
+                };
+                if let Err(error) = self.record_tool_result(turn_id, &call.id, message).await {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
+                continue;
+            };
+            if !tool.applies_to(&self.workspace) {
                 if let Err(error) = self
-                    .record_tool_result(turn_id, &call.id, format!("未知工具：{}", call.name))
+                    .record_tool_result(
+                        turn_id,
+                        &call.id,
+                        format!(
+                            "工具未在当前项目、预设或访问模式启用：{}。请调整工具组/白名单（或只读模式）后用 host_tools_search 搜索可用工具。",
+                            call.name
+                        ),
+                    )
                     .await
                 {
                     send_store_error(tx, turn_id, error).await;
                     return ToolLoopControl::Stop;
                 }
                 continue;
-            };
+            }
             let permission = tool.permission_for(&arguments);
             // 子代理不按只读会话硬拒绝，写/执行权限由父会话继承的审批策略决定。
             if permission.requires_write()

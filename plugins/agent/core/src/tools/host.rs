@@ -14,6 +14,58 @@ const MAX_DESCRIPTION_CHARS: usize = 160;
 const MAX_SEARCH_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_CALL_OUTPUT_BYTES: usize = 64 * 1024;
 const TRUNCATED_MARKER: &str = "\n[输出已截断]";
+const FLOW_READ_ONLY_TOOLS: &[&str] = &[
+    "svcd.flow_def",
+    "svcd.flow_def_validate",
+    "svcd.flow_defs",
+    "svcd.flow_descriptors",
+    "svcd.flow_logs",
+    "svcd.flow_run",
+    "svcd.flow_run_definition",
+    "svcd.flow_run_input",
+    "svcd.flow_runs_list",
+    "svcd.flow_targets",
+];
+
+/// 宿主工具禁用原因：被 Agent 排除的生命周期/自身/mcp.call 与 flow 写执行能力。
+pub fn host_tool_disabled_reason(name: &str) -> Option<&'static str> {
+    if name.starts_with("agent.") {
+        return Some("agent 自身能力不允许通过宿主工具调用（防递归）");
+    }
+    if name == "mcp.call" {
+        return Some("mcp.call 原始转发入口已禁用，请使用 host_tools_search / host_tools_describe / host_tools_call");
+    }
+    if name.ends_with(".start") {
+        return Some("宿主生命周期操作已禁用（*.start）");
+    }
+    if let Some(capability) = name.strip_prefix("svcd.") {
+        if matches!(
+            capability,
+            "start"
+                | "stop"
+                | "restart"
+                | "enable"
+                | "disable"
+                | "reload"
+                | "install"
+                | "uninstall"
+                | "restart_daemon"
+                | "shutdown"
+                | "upgrade"
+        ) {
+            return Some("宿主生命周期操作已禁用（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）");
+        }
+    }
+    if name.starts_with("svcd.flow_") && !FLOW_READ_ONLY_TOOLS.contains(&name) {
+        return Some("flow 定义/执行写能力已禁用，避免通过 flow 间接绕过生命周期限制");
+    }
+    None
+}
+
+/// 宿主工具是否允许进入 Agent 目录或调用层。
+pub fn host_tool_allowed(name: &str) -> bool {
+    host_tool_disabled_reason(name).is_none()
+}
 
 /// 因原生/已启用工具取代而未进入目录的宿主工具，用于说明替代关系。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,6 +266,9 @@ impl HostToolCatalog {
         workspace: &Path,
         read_only: bool,
     ) -> bool {
+        if !host_tool_allowed(&entry.name) {
+            return false;
+        }
         if read_only && entry.read_only() == false {
             return false;
         }
@@ -488,6 +543,7 @@ impl Tool for HostToolsSearchTool {
                     .as_deref()
                     .is_none_or(|plugin| entry.plugin.eq_ignore_ascii_case(plugin))
             })
+            .filter(|entry| host_tool_allowed(&entry.name))
             .filter(|entry| read_only.is_none_or(|read_only| entry.read_only() == read_only))
             .filter(|entry| {
                 self.catalog
@@ -612,6 +668,9 @@ impl Tool for HostToolsDescribeTool {
             .ok_or_else(|| invalid_args("host_tools_describe 参数必须是 JSON 对象"))?;
         reject_unknown_keys(object, &["name"])?;
         let name = required_nonempty_string(object, "name")?;
+        if let Some(reason) = host_tool_disabled_reason(name) {
+            return Err(disabled_error(name, reason));
+        }
         let Some(entry) = self.catalog.find(name) else {
             return Err(not_found_error(&self.catalog, name));
         };
@@ -692,6 +751,9 @@ impl Tool for HostToolsCallTool {
             .ok_or_else(|| invalid_args("host_tools_call 参数必须是 JSON 对象"))?;
         reject_unknown_keys(object, &["name", "arguments"])?;
         let name = required_nonempty_string(object, "name")?;
+        if let Some(reason) = host_tool_disabled_reason(name) {
+            return Err(disabled_error(name, reason));
+        }
         let Some(entry) = self.catalog.find(name) else {
             return Err(not_found_error(&self.catalog, name));
         };
@@ -791,6 +853,12 @@ impl Tool for HostToolResidentTool {
                 self.entry.display_name
             )));
         }
+        if let Some(reason) = host_tool_disabled_reason(&self.entry.name) {
+            return Err(ToolError::Failed(format!(
+                "工具已禁用：{}（{reason}）",
+                self.entry.display_name
+            )));
+        }
         if !arguments.is_object() {
             return Err(invalid_args("宿主工具参数必须是 JSON 对象"));
         }
@@ -832,6 +900,12 @@ fn optional_nonempty_string(
         }
         Some(_) => Err(invalid_args(format!("{key} 必须是非空字符串"))),
     }
+}
+
+fn disabled_error(name: &str, reason: &str) -> ToolError {
+    ToolError::Failed(format!(
+        "工具已禁用：{name}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。"
+    ))
 }
 
 fn not_found_error(catalog: &HostToolCatalog, name: &str) -> ToolError {

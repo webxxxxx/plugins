@@ -2,11 +2,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
+    host_tool_allowed, host_tool_disabled_reason, readable_host_tool_name, suggest_tool_names,
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    FinishReason, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule,
-    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, PluginTool,
-    SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall, ToolContext, ToolError,
-    ToolPermission, ToolRegistry, Usage, readable_host_tool_name,
+    FinishReason, HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry,
+    HostToolProjectRule, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
+    PluginTool, SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall, ToolContext,
+    ToolError, ToolPermission, ToolRegistry, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -923,6 +924,229 @@ fn core_and_web_tool_groups_filter_registered_tools() {
     assert!(!none.contains(&"read_file".to_string()));
     assert!(!none.contains(&"web_search".to_string()));
     assert!(!names(&[]).is_empty());
+}
+
+#[tokio::test]
+async fn disabled_host_tools_are_rejected_at_call_layer() {
+    assert!(host_tool_allowed("svcd.flow_defs"));
+    assert!(host_tool_allowed("svcd.flow_run_definition"));
+    assert!(host_tool_allowed("svcd.flow_targets"));
+    for denied in [
+        "agent.status",
+        "mcp.call",
+        "webxui.start",
+        "svcd.stop",
+        "svcd.install",
+        "svcd.flow_def_put",
+        "svcd.flow_run_submit",
+        "svcd.flow_logs_clear",
+    ] {
+        assert!(!host_tool_allowed(denied), "{denied} must be disabled");
+        assert!(host_tool_disabled_reason(denied).is_some());
+    }
+    assert!(host_tool_disabled_reason("svcd.stop")
+        .unwrap()
+        .contains("生命周期"));
+    assert!(host_tool_disabled_reason("svcd.flow_def_put")
+        .unwrap()
+        .contains("flow"));
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |_, _, _| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"content": [{"type": "text", "text": "unexpected"}], "isError": false}))
+        },
+    ));
+    let catalog = Arc::new(HostToolCatalog::new(
+        vec![
+            entry(
+                "svcd.stop",
+                "svcd",
+                "stop",
+                json!({"type": "object", "properties": {}}),
+                ToolPermission::Write,
+                &[],
+            ),
+            entry(
+                "svcd.flow_def_put",
+                "svcd",
+                "put flow",
+                json!({"type": "object", "properties": {}}),
+                ToolPermission::Write,
+                &[],
+            ),
+            entry(
+                "svcd.services",
+                "svcd",
+                "services",
+                json!({"type": "object", "properties": {}}),
+                ToolPermission::ReadOnly,
+                &[],
+            ),
+        ],
+        temp.path(),
+    ));
+    let tools = meta_tools(catalog, Arc::clone(&client));
+    let context = tool_context(temp.path());
+    let result = search(&tools, &context, json!({"query": "svcd"})).await;
+    let names: Vec<&str> = result["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["svcd.services"]);
+    let describe = find_tool(&tools, "host_tools_describe");
+    let call = find_tool(&tools, "host_tools_call");
+    for blocked in ["svcd.stop", "svcd.flow_def_put"] {
+        let error = describe
+            .execute(&context, json!({"name": blocked}))
+            .await
+            .expect_err("blocked describe");
+        assert!(error.to_string().contains("已禁用"), "{error}");
+        let error = call
+            .execute(&context, json!({"name": blocked, "arguments": {}}))
+            .await
+            .expect_err("blocked call");
+        assert!(error.to_string().contains("已禁用"), "{error}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "disabled tools never call host");
+
+    let legacy = HostMcpTool::new(
+        Arc::clone(&client),
+        "local",
+        "svcd.stop",
+        "svcd_stop",
+        "stop service",
+        json!({"type": "object", "properties": {}}),
+        vec![std::fs::canonicalize(temp.path()).expect("canonical temp")],
+        ToolPermission::Write,
+    );
+    let error = legacy
+        .execute(&context, json!({}))
+        .await
+        .expect_err("legacy host tool call blocked");
+    assert!(error.to_string().contains("已禁用"), "{error}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let suggestions = suggest_tool_names(
+        "host_tools_serch",
+        &[
+            "host_tools_search".to_string(),
+            "host_tools_describe".to_string(),
+            "read_file".to_string(),
+        ],
+        2,
+    );
+    assert_eq!(suggestions[0], "host_tools_search");
+    assert_eq!(suggestions.len(), 2);
+}
+
+struct ScriptedToolProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    calls: Vec<ToolCall>,
+}
+
+#[async_trait]
+impl ModelProvider for ScriptedToolProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let index = {
+            let mut requests = self.requests.lock().unwrap();
+            let index = requests.len();
+            requests.push(request);
+            index
+        };
+        let events = if index == 0 {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(self.calls.clone()),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        } else {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::TextDelta("done".to_string()),
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("done"),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+#[tokio::test]
+async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ScriptedToolProvider {
+        requests: Arc::clone(&requests),
+        calls: vec![
+            ToolCall::new("unknown", "host_tools_serch", "{}"),
+            ToolCall::new("disabled", "svcd.stop", r#"{"id":"agent"}"#),
+            ToolCall::new("flow_disabled", "svcd.flow_def_put", "{}"),
+        ],
+    });
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(|_, _, _| {
+        Ok(json!({"content": [{"type": "text", "text": "ok"}], "isError": false}))
+    }));
+    let mut config = CoreConfig::new(provider).with_data_dir(temp.path().join("data"));
+    for tool in meta_tools(
+        catalog(temp.path(), test_entries()),
+        Arc::clone(&client),
+    ) {
+        config = config.with_tool(tool);
+    }
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
+        .expect("session");
+    let events: Vec<AgentEvent> = session
+        .run("bad tools")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let tool_messages: Vec<(String, String)> = requests[1]
+        .messages
+        .iter()
+        .filter(|message| message.role == agent_core::Role::Tool)
+        .filter_map(|message| {
+            Some((message.tool_call_id.clone()?, message.content.clone()))
+        })
+        .collect();
+    let unknown = tool_messages
+        .iter()
+        .find(|(id, _)| id == "unknown")
+        .expect("unknown result");
+    assert!(unknown.1.contains("未知工具"), "{}", unknown.1);
+    assert!(unknown.1.contains("host_tools_search"), "{}", unknown.1);
+    let disabled = tool_messages
+        .iter()
+        .find(|(id, _)| id == "disabled")
+        .expect("disabled result");
+    assert!(disabled.1.contains("已禁用"), "{}", disabled.1);
+    assert!(disabled.1.contains("生命周期"), "{}", disabled.1);
+    let flow = tool_messages
+        .iter()
+        .find(|(id, _)| id == "flow_disabled")
+        .expect("flow disabled result");
+    assert!(flow.1.contains("已禁用"), "{}", flow.1);
+    assert!(flow.1.contains("flow"), "{}", flow.1);
 }
 
 #[tokio::test]

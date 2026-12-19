@@ -50,13 +50,14 @@ pub use store::{
 };
 pub use subagent::{SubagentHandle, SubagentResult, SubagentSpawner, SubagentSpec};
 pub use tool::{
-    Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput, ToolPermission, ToolRegistry, ToolSpec,
+    suggest_tool_names, Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput,
+    ToolPermission, ToolRegistry, ToolSpec,
 };
 pub use tools::exec::ExecTool;
 pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
 pub use tools::host::{
-    readable_host_tool_name, HostToolAlternative, HostToolCatalog, HostToolEntry,
-    HostToolProjectRule,
+    host_tool_allowed, host_tool_disabled_reason, readable_host_tool_name, HostToolAlternative,
+    HostToolCatalog, HostToolEntry, HostToolProjectRule,
 };
 pub use tools::mcp::HostMcpTool;
 pub use tools::plugin::{HostCaller, PluginError, PluginTool, SvcdPluginClient};
