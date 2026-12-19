@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "minSvcd": "0.2.6",
-  "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话与后台活动入口、右侧历史轮次导航、文件高亮预览下载、工具审批与 Matt skills；前端工作台参考 DSH",
+  "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 配置管理、右侧历史导航、文件预览、工具审批与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -50,6 +50,412 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "presets_list",
+      "desc": "列出内置与自定义 Agent 预设、active 预设与默认配置",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "preset_save",
+      "desc": "新建或更新自定义 Agent 预设（model/base_url/skills_root/auto_approve/approval_timeout_secs）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "preset_delete",
+      "desc": "删除自定义预设（内置 standard 与 active 预设不可删除）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "preset_activate",
+      "desc": "切换 active 预设并重建新会话使用的 Core；已有活动会话保持原有依赖",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "mcp_list",
+      "desc": "列出 MCP 服务器配置与项目列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "mcp_save",
+      "desc": "新建或更新 MCP 服务器配置与项目分配（运行时接入见 #991）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "mcp_delete",
+      "desc": "删除 MCP 服务器配置",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
       }
     },
     {
@@ -199,6 +605,42 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project_rename",
+      "desc": "重命名项目文件夹并更新项目内会话工作区元数据；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "new_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "new_name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project_delete",
+      "desc": "删除项目文件夹及其下会话日志/元数据；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
           }
         },
         "required": [
