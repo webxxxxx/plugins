@@ -4194,8 +4194,8 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
         WTSGetActiveConsoleSessionId, WTSQueryUserToken,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateProcessAsUserW, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
-        STARTUPINFOW,
+        CreateProcessAsUserW, CreateProcessWithTokenW, CREATE_NO_WINDOW,
+        CREATE_UNICODE_ENVIRONMENT, LOGON_WITH_PROFILE, PROCESS_INFORMATION, STARTUPINFOW,
     };
 
     struct Handle(HANDLE);
@@ -4232,9 +4232,10 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
     }
     let raw_token = Handle(raw_token);
     let privilege_diag = format!(
-        "{}; {}",
+        "{}; {}; {}",
         enable_windows_privilege("SeAssignPrimaryTokenPrivilege"),
-        enable_windows_privilege("SeIncreaseQuotaPrivilege")
+        enable_windows_privilege("SeIncreaseQuotaPrivilege"),
+        enable_windows_privilege("SeImpersonatePrivilege")
     );
     let mut env: *mut std::ffi::c_void = std::ptr::null_mut();
     if unsafe { CreateEnvironmentBlock(&mut env, raw_token.0, 0) } == 0 {
@@ -4312,27 +4313,58 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
         Ok(()) => return Ok(()),
         Err(error) => error,
     };
-    let mut primary_token: HANDLE = std::ptr::null_mut();
-    if unsafe {
-        DuplicateTokenEx(
-            raw_token.0,
-            TOKEN_ALL_ACCESS,
-            std::ptr::null(),
-            SecurityImpersonation,
-            TokenPrimary,
-            &mut primary_token,
-        )
-    } == 0
-    {
-        return Err(format!(
-            "{raw_error}；DuplicateTokenEx 失败：{}；{privilege_diag}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let primary_token = Handle(primary_token);
-    try_spawn(primary_token.0).map_err(|duplicated_error| {
-        format!("{raw_error}；{duplicated_error}；{privilege_diag}；session={session}")
-    })
+    let duplicated_error = {
+        let mut primary_token: HANDLE = std::ptr::null_mut();
+        if unsafe {
+            DuplicateTokenEx(
+                raw_token.0,
+                TOKEN_ALL_ACCESS,
+                std::ptr::null(),
+                SecurityImpersonation,
+                TokenPrimary,
+                &mut primary_token,
+            )
+        } == 0
+        {
+            format!("DuplicateTokenEx 失败：{}", std::io::Error::last_os_error())
+        } else {
+            let primary_token = Handle(primary_token);
+            match try_spawn(primary_token.0) {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
+            }
+        }
+    };
+    let token_error = {
+        let mut process = PROCESS_INFORMATION::default();
+        let mut command_line = command_line.clone();
+        let ok = unsafe {
+            CreateProcessWithTokenW(
+                raw_token.0,
+                LOGON_WITH_PROFILE,
+                application.as_ptr(),
+                command_line.as_mut_ptr(),
+                CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                env.0,
+                std::ptr::null(),
+                &startup,
+                &mut process,
+            )
+        };
+        if ok == 0 {
+            format!(
+                "CreateProcessWithTokenW 失败：{}",
+                std::io::Error::last_os_error()
+            )
+        } else {
+            let _process = Handle(process.hProcess);
+            let _thread = Handle(process.hThread);
+            return Ok(());
+        }
+    };
+    Err(format!(
+        "{raw_error}；{duplicated_error}；{token_error}；{privilege_diag}；session={session}"
+    ))
 }
 
 fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
