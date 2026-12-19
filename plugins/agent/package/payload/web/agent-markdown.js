@@ -1,6 +1,8 @@
 // 安全的自包含 Markdown 渲染组件。
 // 只输出受控的 HTML 标签；所有文本先转义，URL 走白名单，不接受原始 HTML。
 
+const COPY_ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+
 const ESCAPES = {
   '&': '&amp;',
   '<': '&lt;',
@@ -203,7 +205,7 @@ function renderBlocks(lines, depth = 0) {
         index += 1;
       }
       if (index < lines.length) index += 1;
-      html += `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(language || 'text')}</span><button type="button" class="md-copy" title="复制代码">复制</button></div><pre><code>${escapeHtml(code.join('\n'))}</code></pre></div>`;
+      html += `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(language || 'text')}</span><button type="button" class="md-copy" title="复制代码" aria-label="复制代码">${COPY_ICON}</button></div><pre><code>${escapeHtml(code.join('\n'))}</code></pre></div>`;
       continue;
     }
     const heading = line.match(/^\s*(#{1,6})\s+(.*?)\s*#*\s*$/);

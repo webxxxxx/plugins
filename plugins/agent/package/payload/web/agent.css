@@ -443,3 +443,22 @@ body {
 .agent-settings-primary:hover { background: #1d4ed8; }
 .agent-settings-projects { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 8px 9px; border: 1px solid #e3e8ef; border-radius: 8px; }
 .agent-settings-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #374151; }
+
+/* 文件标签页与图标操作 */
+.agent-toolbar-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.agent-toolbar-primary { border-radius: 10px; padding: 0 12px; min-width: 44px; }
+.agent-project-create { width: 28px; height: 28px; margin: 6px 8px 4px; padding: 4px; display: inline-flex; align-items: center; justify-content: center; border: 1px dashed #b9c4d6; background: #f8fafc; color: #4b5563; border-radius: 7px; cursor: pointer; }
+.agent-session-action { width: 22px; height: 22px; padding: 2px; border-radius: 5px; }
+.agent-archived-toggle { width: 28px; height: 28px; margin: 6px 8px; padding: 4px; border: 1px dashed #cfd6e2; background: transparent; color: #6b7280; border-radius: 7px; cursor: pointer; }
+.agent-header-action { padding: 5px 7px; }
+.agent-chat-tab-close { width: 22px; height: 22px; padding: 3px; }
+.agent-approval-actions button { width: 30px; height: 30px; padding: 5px; display: inline-flex; align-items: center; justify-content: center; }
+.agent-content .md-copy { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; }
+.agent-file-page { display: flex; flex-direction: column; gap: 12px; max-width: 900px; width: 100%; margin: 0 auto; }
+.agent-file-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e5e7eb; padding-bottom: 10px; }
+.agent-file-page-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.agent-file-page-title { font-size: 14px; font-weight: 600; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-file-page-meta { font-size: 11px; color: #8a909a; }
+.agent-file-page-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.agent-file-page-body { border: 1px solid #e5e7eb; border-radius: 10px; background: #fafbfc; padding: 12px; overflow: auto; min-height: 120px; }
+.agent-file-page-body img { display: block; max-width: 100%; max-height: 64vh; margin: 0 auto; border-radius: 8px; object-fit: contain; }
