@@ -46,6 +46,7 @@
 | `subagent_children` | 解析 subagent 工具结果，返回子会话树与运行中子代理 |
 | `session_view` | 按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 使用 |
 | `background_tasks` | 汇总主会话运行回合、运行中子代理与完成子会话任务 |
+| `background_tasks_clear` | 清空已完成的后台命令 job 与已完成子代理任务（子会话记录保留） |
 | `file_preview` | 预览项目工作区文件：文本返回文本、图片返回 data URL、其它返回 other |
 | `file_download` | 返回项目工作区文件的 base64 供下载（≤20MB） |
 | `reveal_path` | 在宿主资源管理器中定位项目工作区内的文件 |
@@ -87,9 +88,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.36.3-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.36.4-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.36.3-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.36.4-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

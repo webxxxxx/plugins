@@ -365,6 +365,11 @@ body {
 .agent-header-popover { position: fixed; z-index: 80; width: min(360px, calc(100vw - 24px)); max-height: min(420px, 60vh); overflow: auto; background: #ffffff; border: 1px solid #e1e6ee; border-radius: 12px; box-shadow: 0 12px 36px rgba(15, 23, 42, .18); padding: 6px; }
 .agent-header-popover[hidden] { display: none; }
 .agent-popover-title { font-size: 12px; font-weight: 600; color: #6b7280; padding: 6px 8px 4px; }
+.agent-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; }
+.agent-popover-head .agent-popover-title { padding: 6px 4px 4px; }
+.agent-popover-clear { border: 0; background: transparent; color: #4f8df7; font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.agent-popover-clear:hover:not(:disabled) { background: #f2f6ff; color: #3b7bea; }
+.agent-popover-clear:disabled { color: #c0c6cf; cursor: not-allowed; }
 .agent-popover-empty { font-size: 12px; color: #9aa3b2; padding: 8px 10px 10px; }
 .agent-popover-row { display: flex; align-items: flex-start; gap: 6px; width: 100%; border: 0; background: transparent; text-align: left; padding: 7px 10px; border-radius: 8px; color: #1f2937; font: inherit; }
 .agent-popover-row.running { background: #f4f8ff; }

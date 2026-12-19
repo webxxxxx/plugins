@@ -509,20 +509,50 @@ function closeHeaderPopover() {
 }
 
 function renderHeaderPopover() {
-  const ui = view.headerUi;
-  if (!ui || !ui.open) return;
-  ui.popover.replaceChildren();
+  const headerUi = view.headerUi;
+  if (!headerUi || !headerUi.open) return;
+  const scrollTop = headerUi.popover.scrollTop;
+  headerUi.popover.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'agent-popover-head';
   const title = document.createElement('div');
   title.className = 'agent-popover-title';
-  title.textContent = ui.open === 'subagents' ? '子会话' : '后台任务';
-  ui.popover.append(title);
-  if (ui.open === 'subagents') {
+  title.textContent = headerUi.open === 'subagents' ? '子会话' : '后台任务';
+  head.append(title);
+  if (headerUi.open === 'tasks') {
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'agent-popover-clear';
+    clear.textContent = '清空';
+    clear.title = '清空已完成的后台任务';
+    const hasCompleted =
+      view.tasks.some((task) => task.status !== 'running') ||
+      view.jobs.some((job) => job.status !== 'running' && job.status !== 'stopping');
+    clear.disabled = !hasCompleted;
+    clear.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      if (clear.disabled) return;
+      clear.disabled = true;
+      try {
+        await ui.invoke('background_tasks_clear', { session_id: view.sessionId }, { timeoutMs: 15000 });
+        headerUi.expandedJobs.clear();
+        headerUi.jobOutputs.clear();
+        await refreshHeaderData();
+      } catch (error) {
+        clear.disabled = false;
+        showError(`清空后台任务失败：${error.message ?? error}`);
+      }
+    });
+    head.append(clear);
+  }
+  headerUi.popover.append(head);
+  if (headerUi.open === 'subagents') {
     const { children, pending } = view.subagents;
     if (children.length === 0 && pending.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'agent-popover-empty';
       empty.textContent = '暂无子会话';
-      ui.popover.append(empty);
+      headerUi.popover.append(empty);
     }
     for (const item of pending) {
       const id = item.session_id || item.id;
@@ -551,7 +581,7 @@ function renderHeaderPopover() {
           openChildTab({ id, title: item.label || item.prompt || '子代理' }),
         );
       }
-      ui.popover.append(row);
+      headerUi.popover.append(row);
     }
     for (const child of children) {
       const row = document.createElement('button');
@@ -571,7 +601,7 @@ function renderHeaderPopover() {
       text.append(label, detail);
       row.append(dot, text, iconSvg('chevronRight', 12));
       row.addEventListener('click', () => openChildTab(child));
-      ui.popover.append(row);
+      headerUi.popover.append(row);
     }
   } else {
     const tasks = view.tasks;
@@ -580,20 +610,30 @@ function renderHeaderPopover() {
       const empty = document.createElement('div');
       empty.className = 'agent-popover-empty';
       empty.textContent = '暂无后台任务';
-      ui.popover.append(empty);
+      headerUi.popover.append(empty);
     }
     for (const task of tasks) {
       const clickable = Boolean(task.session_id) && task.kind === 'subagent';
-      const row = document.createElement(clickable ? 'button' : 'div');
+      const runningTask = task.status === 'running';
+      const row = document.createElement('div');
+      row.className = `agent-popover-row${clickable ? ' agent-popover-clickable' : ''}`;
       if (clickable) {
-        row.type = 'button';
-        row.className = 'agent-popover-row agent-popover-clickable';
-      } else {
-        row.className = 'agent-popover-row';
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.addEventListener('click', (event) => {
+          if (event.target instanceof Element && event.target.closest('.agent-task-stop')) return;
+          openChildTab({ id: task.session_id, title: task.label });
+        });
+        row.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openChildTab({ id: task.session_id, title: task.label });
+          }
+        });
       }
-      if (task.status === 'running') row.classList.add('running');
+      if (runningTask) row.classList.add('running');
       const dot = document.createElement('span');
-      dot.className = `agent-session-dot${task.status === 'running' ? ' running' : ''}`;
+      dot.className = `agent-session-dot${runningTask ? ' running' : ''}`;
       const text = document.createElement('div');
       text.className = 'agent-popover-row-main';
       const label = document.createElement('span');
@@ -603,26 +643,36 @@ function renderHeaderPopover() {
       detail.className = 'agent-popover-detail';
       detail.textContent = [
         task.kind === 'session' ? '主会话' : task.kind === 'subagent' ? '子会话' : task.kind,
-        task.status === 'running' ? '运行中' : '已完成',
+        runningTask ? '运行中' : '已完成',
         task.detail || '',
       ]
         .filter(Boolean)
         .join(' · ');
       text.append(label, detail);
       row.append(dot, text);
-      if (clickable) {
-        row.append(iconSvg('chevronRight', 12));
-        row.addEventListener('click', () =>
-          openChildTab({ id: task.session_id, title: task.label }),
+      if (clickable) row.append(iconSvg('chevronRight', 12));
+      if (runningTask) {
+        const stop = setIconButton(
+          document.createElement('button'),
+          'stop',
+          '停止任务',
         );
+        stop.classList.add('agent-job-action', 'agent-task-stop');
+        stop.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          stop.disabled = true;
+          await cancelRun();
+          await refreshHeaderData();
+        });
+        row.append(stop);
       }
-      ui.popover.append(row);
+      headerUi.popover.append(row);
     }
     if (jobs.length > 0) {
       const jobsTitle = document.createElement('div');
       jobsTitle.className = 'agent-popover-title';
       jobsTitle.textContent = '后台命令';
-      ui.popover.append(jobsTitle);
+      headerUi.popover.append(jobsTitle);
     }
     for (const job of jobs) {
       const row = document.createElement('div');
@@ -655,18 +705,36 @@ function renderHeaderPopover() {
       const body = document.createElement('pre');
       body.className = 'agent-job-output';
       details.append(body);
-      details.addEventListener('toggle', async () => {
-        if (!details.open || body.dataset.loaded === '1') return;
-        body.textContent = '读取输出中…';
+      const cachedOutput = headerUi.jobOutputs.get(job.id);
+      if (cachedOutput !== undefined) body.textContent = cachedOutput;
+      const refreshOutput = async () => {
+        if (body.dataset.loading === '1') return;
+        body.dataset.loading = '1';
+        if (cachedOutput === undefined && !body.textContent) body.textContent = '读取输出中…';
         try {
           const raw = await ui.invoke('jobs_output', { id: job.id }, { timeoutMs: 15000 });
           const data = JSON.parse(raw);
-          body.textContent = data.job?.output ?? '';
-          body.dataset.loaded = '1';
+          const output = data.job?.output ?? '';
+          headerUi.jobOutputs.set(job.id, output);
+          if (body.textContent !== output) body.textContent = output;
         } catch (error) {
-          body.textContent = `读取输出失败：${error.message ?? error}`;
+          if (cachedOutput === undefined) {
+            body.textContent = `读取输出失败：${error.message ?? error}`;
+          }
+        } finally {
+          delete body.dataset.loading;
+        }
+      };
+      details.addEventListener('toggle', () => {
+        if (details.open) {
+          headerUi.expandedJobs.add(job.id);
+          refreshOutput();
+        } else {
+          headerUi.expandedJobs.delete(job.id);
         }
       });
+      details.open = headerUi.expandedJobs.has(job.id);
+      if (details.open) refreshOutput();
       row.append(details);
       if (job.status === 'running' || job.status === 'stopping') {
         const stop = setIconButton(
@@ -703,9 +771,10 @@ function renderHeaderPopover() {
         });
         row.append(remove);
       }
-      ui.popover.append(row);
+      headerUi.popover.append(row);
     }
   }
+  headerUi.popover.scrollTop = scrollTop;
 }
 
 function toggleHeaderPopover(kind) {
@@ -757,6 +826,8 @@ function ensureHeaderControls() {
     taskButton,
     popover,
     open: null,
+    expandedJobs: new Set(),
+    jobOutputs: new Map(),
   };
   return view.headerUi;
 }

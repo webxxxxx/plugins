@@ -34,6 +34,7 @@ pub const CAPABILITIES: &[&str] = &[
     "file_suggest",
     "retry_turn",
     "background_tasks",
+    "background_tasks_clear",
     "file_preview",
     "file_download",
     "reveal_path",
@@ -359,6 +360,9 @@ struct SessionOverride {
     forked_from: Option<String>,
     #[serde(default)]
     approved_tools: Vec<String>,
+    /// 已在后台任务弹窗中清空的已完成子代理任务 id。
+    #[serde(default)]
+    dismissed_tasks: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2322,6 +2326,17 @@ impl AgentPlugin {
             };
             let title = session_title_from_messages(&loaded.messages);
             let (children, pending) = subagent_references(&loaded.messages);
+            let dismissed_tasks = {
+                let overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides
+                    .sessions
+                    .get(&session_id.to_string())
+                    .map(|entry| entry.dismissed_tasks.clone())
+                    .unwrap_or_default()
+            };
             let mut tasks = Vec::new();
             if running {
                 tasks.push(json!({
@@ -2343,6 +2358,9 @@ impl AgentPlugin {
                 }));
             }
             for (child_id, prompt) in &children {
+                if dismissed_tasks.iter().any(|id| id == child_id) {
+                    continue;
+                }
                 let Ok(parsed) = parse_session_id(child_id) else {
                     continue;
                 };
@@ -2379,6 +2397,67 @@ impl AgentPlugin {
                 "tasks": tasks,
                 "jobs": jobs,
                 "running_count": running_count,
+            })
+            .to_string())
+        })
+    }
+
+    fn background_tasks_clear(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        self.runtime.block_on(async {
+            let session_id = match requested {
+                Some(id) => id,
+                None => self.ensure_session().await?.id(),
+            };
+            let mut removed_jobs = 0usize;
+            for job in self.jobs.list_for(Some(session_id)) {
+                if matches!(job.status.as_str(), "running" | "stopping") {
+                    continue;
+                }
+                if self.jobs.remove_for(Some(session_id), &job.id)? {
+                    removed_jobs += 1;
+                }
+            }
+            let mut cleared_tasks = 0usize;
+            if let Some(loaded) = self
+                .store
+                .load_session(session_id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?
+            {
+                let (children, _) = subagent_references(&loaded.messages);
+                if !children.is_empty() {
+                    let mut overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    let entry = overrides
+                        .sessions
+                        .entry(session_id.to_string())
+                        .or_default();
+                    for (child_id, _) in children {
+                        if !entry.dismissed_tasks.iter().any(|id| id == &child_id) {
+                            entry.dismissed_tasks.push(child_id);
+                            cleared_tasks += 1;
+                        }
+                    }
+                }
+            }
+            if cleared_tasks > 0 {
+                self.save_session_overrides()?;
+            }
+            Ok(json!({
+                "ok": true,
+                "removed_jobs": removed_jobs,
+                "cleared_tasks": cleared_tasks,
             })
             .to_string())
         })
@@ -4881,6 +4960,7 @@ impl Plugin for AgentPlugin {
             "session_audit" => self.session_audit(arguments),
             "retry_turn" => self.retry_turn(arguments),
             "background_tasks" => self.background_tasks(arguments),
+            "background_tasks_clear" => self.background_tasks_clear(arguments),
             "file_preview" => self.file_preview(arguments),
             "file_download" => self.file_download(arguments),
             "reveal_path" => self.reveal_path(arguments),
@@ -5705,6 +5785,7 @@ async fn pump_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::{StoredContent, StoredMessage};
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::thread;
@@ -6920,6 +7001,7 @@ mod tests {
         let state = call_json(&mut plugin, "state", &json!({}));
         let active_session = parse_session_id(state["session_id"].as_str().expect("session id"))
             .expect("parse session");
+        let second_echo = echo.clone();
         let started = plugin
             .runtime
             .block_on(plugin.jobs.start(
@@ -6946,13 +7028,98 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        let child_id = SessionId::from(424242);
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .create_session(SessionMeta {
+                    id: child_id,
+                    workspace: temp.path().join("workspace").join("default"),
+                    access: SessionAccess::ReadOnly,
+                })
+                .await
+                .expect("create child session");
+            plugin
+                .store
+                .append(
+                    active_session,
+                    SessionRecord::Message {
+                        turn_id: TurnId::from(1),
+                        message: StoredMessage {
+                            role: Role::Assistant,
+                            content: StoredContent::Text {
+                                text: String::new(),
+                            },
+                            tool_calls: vec![agent_core::ToolCall::new(
+                                "call-1",
+                                "subagent",
+                                r#"{"prompt":"research task","access":"read"}"#,
+                            )],
+                            tool_call_id: None,
+                            images: Vec::new(),
+                        },
+                    },
+                )
+                .await
+                .expect("append assistant message");
+            plugin
+                .store
+                .append(
+                    active_session,
+                    SessionRecord::Message {
+                        turn_id: TurnId::from(1),
+                        message: StoredMessage {
+                            role: Role::Tool,
+                            content: StoredContent::Text {
+                                text: json!({"session_id": "424242", "output": "ok"}).to_string(),
+                            },
+                            tool_calls: Vec::new(),
+                            tool_call_id: Some("call-1".to_string()),
+                            images: Vec::new(),
+                        },
+                    },
+                )
+                .await
+                .expect("append tool message");
+        });
         let tasks = call_json(&mut plugin, "background_tasks", &json!({}));
         assert!(tasks["jobs"]
             .as_array()
             .expect("jobs")
             .iter()
             .any(|job| job["id"] == started.id));
-        let removed = call_json(&mut plugin, "jobs_remove", &json!({"id": started.id}));
+        assert!(tasks["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .any(|task| task["id"] == "424242" && task["status"] == "done"));
+        let cleared = call_json(&mut plugin, "background_tasks_clear", &json!({}));
+        assert_eq!(cleared["removed_jobs"], 1);
+        assert_eq!(cleared["cleared_tasks"], 1);
+        let after_clear = call_json(&mut plugin, "background_tasks", &json!({}));
+        assert!(after_clear["jobs"].as_array().expect("jobs").is_empty());
+        assert!(!after_clear["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .any(|task| task["id"] == "424242"));
+        let started2 = plugin
+            .runtime
+            .block_on(plugin.jobs.start(
+                Some(active_session),
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                second_echo,
+            ))
+            .expect("start second job");
+        for _ in 0..200 {
+            let output = call_json(&mut plugin, "jobs_output", &json!({"id": started2.id}));
+            if output["job"]["status"] == "settled" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let removed = call_json(&mut plugin, "jobs_remove", &json!({"id": started2.id}));
         assert_eq!(removed["removed"], true);
     }
 
