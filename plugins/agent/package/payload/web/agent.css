@@ -1315,3 +1315,14 @@ body {
   gap: 16px;
 }
 .agent-virtual-tail:empty { display: none; }
+
+
+/* 虚拟滚动接管离屏渲染，避免 content-visibility 造成高度反馈与跳动 */
+.agent-msg,
+.agent-process,
+.agent-process-item,
+.agent-tool-card,
+.agent-tool-result {
+  content-visibility: visible !important;
+  contain-intrinsic-size: auto !important;
+}
