@@ -1227,3 +1227,16 @@ body {
   width: 100%;
   box-sizing: border-box;
 }
+
+
+/* 设置图标去掉边框 */
+.agent-settings-entry {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.agent-settings-entry:hover {
+  border: 0 !important;
+  background: #f2f6ff !important;
+  color: #4f8df7 !important;
+}
