@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -37,6 +37,7 @@ const presets = ${JSON.stringify(presets ?? null)};
 const historyOlder = ${JSON.stringify(historyOlder ?? null)};
 const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
 const slashSuggestions = ${JSON.stringify(slashSuggestions ?? null)};
+const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -70,7 +71,10 @@ export function pluginUI() {
       if (name === 'mcp_list') return JSON.stringify({ ok: true, servers: [], core_servers: [], projects: ['proj-a'] });
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify(slashSuggestions ?? { ok: true, commands: [], skills: [] });
-      if (name === 'file_preview') return JSON.stringify(filePreview ?? { ok: false });
+      if (name === 'file_preview') {
+        if (filePreviewError) throw new Error(filePreviewError);
+        return JSON.stringify(filePreview ?? { ok: false });
+      }
       if (name === 'file_suggest') {
         const all = fileSuggest ?? [];
         const query = String(args.query ?? '').trim().toLowerCase();
@@ -849,6 +853,29 @@ await runCheck(
   { slashclick: 'true' },
 );
 console.log('ui-dom slash click autocomplete test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    filePreviewError: '文件不存在：handoff-2026-12-20-0110.md',
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const link = document.querySelector('.agent-file-name');
+    for (let index = 0; index < 3; index += 1) {
+      link?.click();
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    body.dataset.fileerror = String(
+      Boolean(document.querySelector('.agent-toast')?.textContent?.includes('打开文件失败')) &&
+        document.querySelectorAll('.agent-toast').length === 1 &&
+        document.querySelectorAll('.agent-error').length === 0,
+    );
+  }, 1200);`,
+  { fileerror: 'true' },
+);
+console.log('ui-dom file error dedupe test passed');
 
 await runCheck(
   browser,
