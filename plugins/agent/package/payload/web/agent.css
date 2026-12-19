@@ -601,3 +601,10 @@ body {
 .agent-job-summary .agent-popover-label { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-job-output { margin: 4px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 7px; padding: 8px; font-size: 11px; }
 .agent-job-action { width: 24px; height: 24px; padding: 4px; flex: 0 0 auto; color: #6b7280; }
+
+
+/* 运行中会话等待图标 */
+.agent-session-waiting { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; flex: 0 0 auto; color: #2563eb; margin-right: 3px; }
+.agent-session-waiting svg { animation: agent-spin 0.9s linear infinite; }
+@keyframes agent-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .agent-session-waiting svg { animation: none; } }

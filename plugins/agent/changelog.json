@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.24.0",
+      "date": "2026-12-19",
+      "changes": [
+        "运行中（含子会话运行中）会话标题左侧显示旋转等待图标，替代普通状态点。",
+        "agent-core 新增 AgentEvent::SubagentStarted 与 ToolContext 事件通道，SubagentTool spawn 后上报子代理会话 id；UI 实时记录运行中子代理 id 并合并到子会话弹层，点击运行中/已完成子代理均在新标签页打开子会话（运行中 Tab 借现有轮询刷新）。"
+      ]
+    },
+    {
       "version": "0.23.1",
       "date": "2026-12-19",
       "changes": [

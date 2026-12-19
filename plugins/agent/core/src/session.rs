@@ -833,6 +833,7 @@ impl SessionInner {
                     Arc::clone(&self.deps),
                     self.workspace.clone(),
                 ))),
+                event_tx: Some(tx.clone()),
             };
             let result = tokio::select! {
                 _ = cancel.cancelled() => {

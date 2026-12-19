@@ -64,6 +64,7 @@ const view = {
   subagents: { children: [], pending: [] },
   tasks: [],
   jobs: [],
+  liveSubagents: new Map(),
   headerUi: null,
   chatTabs: null,
   pollTimer: null,
@@ -147,6 +148,7 @@ const ICON_PATHS = {
   shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35',
+  loader: 'M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M7.76 7.76l2.83 2.83',
   pin: 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9',
   fork: 'M6 3v12a3 3 0 0 0 3 3h6M18 3v6M4 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM16 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM10 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
 };
@@ -347,10 +349,14 @@ function renderHeaderPopover() {
       ui.popover.append(empty);
     }
     for (const item of pending) {
-      const row = document.createElement('div');
-      row.className = 'agent-popover-row running';
+      const id = item.session_id || item.id;
+      const clickable = Boolean(id);
+      const row = document.createElement(clickable ? 'button' : 'div');
+      if (clickable) row.type = 'button';
+      row.className = `agent-popover-row running${clickable ? ' agent-popover-clickable' : ''}`;
       const dot = document.createElement('span');
-      dot.className = 'agent-session-dot running';
+      dot.className = 'agent-session-waiting';
+      dot.append(iconSvg('loader', 12));
       const text = document.createElement('div');
       text.className = 'agent-popover-row-main';
       const label = document.createElement('span');
@@ -358,9 +364,15 @@ function renderHeaderPopover() {
       label.textContent = '子代理运行中';
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
-      detail.textContent = item.label || '';
+      detail.textContent = item.label || item.prompt || '';
       text.append(label, detail);
       row.append(dot, text);
+      if (clickable) {
+        row.append(iconSvg('chevronRight', 12));
+        row.addEventListener('click', () =>
+          openChildTab({ id, title: item.label || item.prompt || '子代理' }),
+        );
+      }
       ui.popover.append(row);
     }
     for (const child of children) {
@@ -614,10 +626,30 @@ async function refreshHeaderData() {
     if (view.sessionId !== sessionId) return;
     const subagents = JSON.parse(subRaw);
     const tasks = JSON.parse(taskRaw);
-    view.subagents = {
-      children: Array.isArray(subagents.children) ? subagents.children : [],
-      pending: Array.isArray(subagents.pending) ? subagents.pending : [],
-    };
+    const children = Array.isArray(subagents.children) ? subagents.children : [];
+    const backendPending = Array.isArray(subagents.pending) ? subagents.pending : [];
+    const live = view.liveSubagents ?? new Map();
+    const pending = backendPending.map((item) => {
+      const key = item.label || item.prompt || '';
+      const known = live.get(key);
+      const id = item.session_id || item.id || known?.id || null;
+      return { ...item, id, session_id: id };
+    });
+    for (const [key, info] of [...live]) {
+      if (pending.some((item) => (item.label || item.prompt || '') === key || (info.id && item.id === info.id))) {
+        continue;
+      }
+      if (children.some((child) => child.id === info.id)) {
+        live.delete(key);
+        continue;
+      }
+      if (view.running) {
+        pending.push(info);
+      } else {
+        live.delete(key);
+      }
+    }
+    view.subagents = { children, pending };
     view.tasks = Array.isArray(tasks.tasks) ? tasks.tasks : [];
     view.jobs = Array.isArray(tasks.jobs) ? tasks.jobs : [];
     updateHeaderControls();
@@ -1305,10 +1337,15 @@ function renderSessions() {
       top.className = 'agent-session-top';
       const running =
         Boolean(session.running) || Number(session.running_subagents ?? 0) > 0;
-      const statusDot = document.createElement('span');
-      statusDot.className = `agent-session-dot${running ? ' running' : ''}`;
+      let statusDot;
       if (running) {
+        statusDot = document.createElement('span');
+        statusDot.className = 'agent-session-waiting';
         statusDot.title = session.running ? '会话运行中' : '子会话运行中';
+        statusDot.append(iconSvg('loader', 12));
+      } else {
+        statusDot = document.createElement('span');
+        statusDot.className = 'agent-session-dot';
       }
       const title = document.createElement('span');
       title.className = 'agent-session-title';
@@ -4385,17 +4422,42 @@ function handleAgentEvent(params) {
       appendStreamingTool({ name: event.name, arguments: event.arguments });
       if (event.name === 'subagent') window.setTimeout(refreshHeaderData, 250);
       break;
+    case 'subagent_started': {
+      const id = event.session_id;
+      const prompt = event.prompt || '';
+      if (!id) break;
+      view.liveSubagents.set(prompt, {
+        id,
+        session_id: id,
+        label: prompt,
+        prompt,
+      });
+      if (!view.subagents.pending.some((item) => (item.session_id || item.id) === id)) {
+        view.subagents.pending = [
+          ...view.subagents.pending,
+          { id, session_id: id, label: prompt, prompt },
+        ];
+      }
+      updateHeaderControls();
+      if (view.headerUi?.open === 'subagents') {
+        renderHeaderPopover();
+        positionHeaderPopover();
+      }
+      break;
+    }
     case 'refusal':
       appendStreamingContent(`模型拒绝：${event.text ?? ''}`, 'agent-error');
       break;
     case 'model_error':
     case 'error':
       view.running = false;
+      view.liveSubagents = new Map();
       updateChrome();
       showTurnError(`错误：${event.message ?? '未知错误'}`);
       break;
     case 'cancelled':
       view.running = false;
+      view.liveSubagents = new Map();
       updateChrome();
       appendStreamingContent('已停止', 'agent-cancelled');
       break;
@@ -4456,6 +4518,7 @@ function handleMessage(method, params) {
         view.activeTab = 'main';
         view.childMessages.clear();
         view.childTitles.clear();
+        view.liveSubagents = new Map();
       }
       if (params.usage) view.usage = params.usage;
       view.mainMessages = params.messages ?? [];
@@ -4472,6 +4535,7 @@ function handleMessage(method, params) {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
       view.stream = null;
       view.running = false;
+      view.liveSubagents = new Map();
       if (params.usage) view.usage = params.usage;
       view.mainMessages = params.messages ?? [];
       updateChrome();
