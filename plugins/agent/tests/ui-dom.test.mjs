@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -38,6 +38,7 @@ const historyOlder = ${JSON.stringify(historyOlder ?? null)};
 const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
 const slashSuggestions = ${JSON.stringify(slashSuggestions ?? null)};
 const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
+const sessionSearch = ${JSON.stringify(sessionSearch ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -71,6 +72,9 @@ export function pluginUI() {
       if (name === 'mcp_list') return JSON.stringify({ ok: true, servers: [], core_servers: [], projects: ['proj-a'] });
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify(slashSuggestions ?? { ok: true, commands: [], skills: [] });
+      if (name === 'session_search') {
+        return JSON.stringify(sessionSearch ?? { ok: true, sessions: [] });
+      }
       if (name === 'file_preview') {
         if (filePreviewError) throw new Error(filePreviewError);
         return JSON.stringify(filePreview ?? { ok: false });
@@ -876,6 +880,52 @@ await runCheck(
   { fileerror: 'true' },
 );
 console.log('ui-dom file error dedupe test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    sessionSearch: {
+      ok: true,
+      sessions: [
+        {
+          id: 'session-1',
+          title: '写 md',
+          snippet: '…已写入 test.md。…',
+          matched_in: 'content',
+          turn: 1,
+          project: 'proj-a',
+          archived: false,
+          pinned: false,
+          workspace: 'D:\\work\\proj-a',
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="搜索会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const input = document.querySelector('.agent-session-search-input');
+    if (input) {
+      input.value = 'test.md';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    const row = document.querySelector('.agent-search-row');
+    row?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const mark = document.querySelector('mark.agent-search-hit');
+    body.dataset.searchlocate = String(
+      Boolean(row) &&
+        Boolean(mark) &&
+        mark.textContent === 'test.md' &&
+        mark.closest('.agent-virtual-block') !== null,
+    );
+  }, 1200);`,
+  { searchlocate: 'true' },
+);
+console.log('ui-dom session search locate test passed');
 
 await runCheck(
   browser,

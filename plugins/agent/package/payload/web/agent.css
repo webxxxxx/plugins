@@ -1616,3 +1616,6 @@ body.agent-mobile-sidebar-open .agent-mobile-more-menu { display: none !importan
   .agent-settings-card { flex-wrap: wrap; align-items: flex-start; }
   .agent-settings-card-desc { white-space: normal; }
 }
+
+/* 会话搜索命中关键字高亮 */
+.agent-search-hit { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 1px; }

@@ -2008,8 +2008,14 @@ function renderSearchResults(container, results) {
       .join(' · ');
     row.append(title, snippet, meta);
     row.addEventListener('click', () => {
-      if (result.id === view.sessionId) return;
-      switchSession(result.id);
+      const query = (view.sessionQuery || '').trim();
+      const turn = Number(result.turn) > 0 ? Number(result.turn) : null;
+      if (result.id === view.sessionId) {
+        closeMobileSidebar();
+        locateSearchMatch(turn, query);
+        return;
+      }
+      switchSession(result.id, { turn, query });
     });
     container.append(row);
   }
@@ -6531,13 +6537,124 @@ async function deleteSession(session) {
   }
 }
 
-async function switchSession(id) {
+function clearSearchHighlights() {
+  const container = messagesEl();
+  if (!container) return;
+  container.querySelectorAll('mark.agent-search-hit').forEach((mark) => {
+    const parent = mark.parentNode;
+    if (!parent) return;
+    parent.replaceChild(document.createTextNode(mark.textContent ?? ''), mark);
+    parent.normalize();
+  });
+}
+
+function highlightSearchKeyword(query, turnNumber) {
+  const needle = String(query ?? '').trim();
+  if (!needle) return;
+  const container = messagesEl();
+  if (!container) return;
+  let scope = container;
+  if (Number.isFinite(turnNumber)) {
+    const anchor = container.querySelector(`[data-agent-turn="${turnNumber}"]`);
+    scope = anchor?.closest('.agent-virtual-block') ?? container;
+  }
+  const lowerNeedle = needle.toLowerCase();
+  const walker = document.createTreeWalker(
+    scope,
+    NodeFilter.SHOW_TEXT,
+    (node) => {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      if (parent.closest('script, style, .agent-file-chip, .md-copy')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return node.nodeValue && node.nodeValue.trim()
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_REJECT;
+    },
+  );
+  let found = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const text = node.nodeValue ?? '';
+    const index = text.toLowerCase().indexOf(lowerNeedle);
+    if (index < 0) continue;
+    const fragment = document.createDocumentFragment();
+    if (index > 0) fragment.append(document.createTextNode(text.slice(0, index)));
+    const mark = document.createElement('mark');
+    mark.className = 'agent-search-hit';
+    mark.textContent = text.slice(index, index + needle.length);
+    fragment.append(mark);
+    if (index + needle.length < text.length) {
+      fragment.append(document.createTextNode(text.slice(index + needle.length)));
+    }
+    node.replaceWith(fragment);
+    found = mark;
+    break;
+  }
+  if (!found) return;
+  let details = found.closest('details');
+  while (details) {
+    details.open = true;
+    details = details.parentElement?.closest('details');
+  }
+  const scroller = byId('messages_scroll');
+  if (!scroller) {
+    found.scrollIntoView({ block: 'center' });
+    return;
+  }
+  const markRect = found.getBoundingClientRect();
+  const scrollerRect = scroller.getBoundingClientRect();
+  const targetTop =
+    scroller.scrollTop +
+    (markRect.top - scrollerRect.top) -
+    scroller.clientHeight / 2 +
+    markRect.height / 2;
+  view.followBottom = false;
+  if (view.virtualList) view.virtualList.stickToBottom = false;
+  scroller.scrollTo({ top: Math.max(0, targetTop), behavior: 'auto' });
+  updateScrollBottomButton();
+  scheduleVirtualUpdate();
+  updateActiveTurn();
+}
+
+async function locateSearchMatch(turnNumber, query) {
+  clearSearchHighlights();
+  if (Number.isFinite(turnNumber) && turnNumber > 0) {
+    let hasTurn;
+    if (view.virtualList) {
+      hasTurn = view.virtualList.blocks.some(
+        (block) => block.userTurn === turnNumber || block.turnNumber === turnNumber,
+      );
+    } else {
+      hasTurn = Boolean(
+        messagesEl()?.querySelector(`[data-agent-turn="${turnNumber}"]`),
+      );
+    }
+    if (!hasTurn) {
+      try {
+        await ensureHistoryForTurn(turnNumber);
+      } catch (error) {
+        showError(`加载历史消息失败：${error.message ?? error}`);
+        return;
+      }
+    }
+    scrollToTurn(turnNumber);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+  if (query) highlightSearchKeyword(query, turnNumber);
+}
+
+async function switchSession(id, options = {}) {
   try {
     await ui.invoke('session_switch', { session_id: id }, { timeoutMs: 30000 });
     closeMobileSidebar();
     clearUnreadDone(id);
     view.stream = null;
     await refresh({ skipStatic: true });
+    if (options.turn || options.query) {
+      await locateSearchMatch(options.turn, options.query);
+    }
   } catch (error) {
     showError(`切换会话失败：${error.message ?? error}`);
   }
