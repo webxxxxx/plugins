@@ -726,15 +726,9 @@ impl SessionInner {
                 if attempt == 0 {
                     continue;
                 }
-                let _ = tx
-                    .send(AgentEvent::Error {
-                        turn_id,
-                        error: CoreError::Model(ModelError::Protocol(
-                            "压缩摘要包含工具调用标记".to_string(),
-                        )),
-                    })
-                    .await;
-                return ToolLoopControl::Stop;
+                let fallback = fallback_summary(old_messages, summary.as_deref());
+                summary_result = Some((fallback, summary_usage));
+                break;
             }
             summary_result = Some((candidate, summary_usage));
             break;
@@ -1061,6 +1055,47 @@ impl SessionInner {
         self.persist_message(turn_id, &message).await?;
         self.history.lock().await.push(message);
         Ok(())
+    }
+}
+
+fn sanitize_summary_text(text: &str) -> String {
+    text.replace("DSML", "摘要")
+        .replace("<tool_call", "[")
+        .replace("</tool_call", "]")
+        .replace("\"tool_calls\"", "")
+}
+
+/// 摘要模型多次输出工具调用标记时的确定性降级摘要，避免中断用户回合。
+fn fallback_summary(old_messages: &[Message], previous: Option<&str>) -> String {
+    let mut out = String::new();
+    if let Some(prev) = previous {
+        let prev = sanitize_summary_text(prev.trim());
+        if !prev.is_empty() {
+            out.push_str(&prev);
+            out.push('\n');
+        }
+    }
+    out.push_str("自动摘要输出包含工具调用标记，已改用确定性摘要：\n");
+    for message in old_messages {
+        if message.role == Role::User {
+            let text = sanitize_summary_text(message.content.trim());
+            if !text.is_empty() {
+                let snippet: String = text.chars().take(300).collect();
+                out.push_str(&format!("- 用户：{}\n", snippet.replace('\n', " ")));
+            }
+        } else if message.role == Role::Assistant && !message.content.trim().is_empty() {
+            let text = sanitize_summary_text(message.content.trim());
+            let snippet: String = text.chars().take(160).collect();
+            out.push_str(&format!("- 助手：{}\n", snippet.replace('\n', " ")));
+        }
+        if out.chars().count() > 6000 {
+            break;
+        }
+    }
+    if out.trim().is_empty() {
+        "（自动摘要失败，已跳过旧上下文细节）".to_string()
+    } else {
+        out
     }
 }
 
