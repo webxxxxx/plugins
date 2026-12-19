@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.36.0",
+      "date": "2026-12-19",
+      "changes": [
+        "web_search/web_fetch 改为只读工具：只读会话与 read 子代理可调用网络工具，不再被“只读会话不允许执行写工具”拦截，也不再进入审批。",
+        "子代理会话继承父会话的 mode、auto_approve 与已记住工具（核心 ApprovalRequest 新增 root_session_id）；子代理审批请求、待审批列表与记住授权归属父会话。",
+        "子代理工具说明与系统提示明确：read 子代理仍为只读工作区（可读文件与用网络工具，不能写文件或执行命令），需要写文件时使用 write 子代理。"
+      ]
+    },
+    {
       "version": "0.35.9",
       "date": "2026-12-19",
       "changes": [

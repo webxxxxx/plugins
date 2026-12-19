@@ -158,10 +158,11 @@ pub struct PluginTool {
     name: String,
     description: String,
     parameters: Value,
+    permission: ToolPermission,
 }
 
 impl PluginTool {
-    /// 创建一个通用插件工具。
+    /// 创建一个通用插件工具；默认按写工具审批。
     pub fn new(
         client: Arc<SvcdPluginClient>,
         address: impl Into<String>,
@@ -175,7 +176,14 @@ impl PluginTool {
             name: name.into(),
             description: description.into(),
             parameters,
+            permission: ToolPermission::Write,
         }
+    }
+
+    /// 设置工具的动作级权限分类。
+    pub fn with_permission(mut self, permission: ToolPermission) -> Self {
+        self.permission = permission;
+        self
     }
 
     /// 创建调用 `web-search.search` 的 `web_search` 工具。
@@ -200,6 +208,7 @@ impl PluginTool {
                 "additionalProperties": false
             }),
         )
+        .with_permission(ToolPermission::ReadOnly)
     }
 
     /// 创建调用 `web-fetch.fetch` 的 `web_fetch` 工具。
@@ -218,6 +227,7 @@ impl PluginTool {
                 "additionalProperties": false
             }),
         )
+        .with_permission(ToolPermission::ReadOnly)
     }
 
     /// 目标插件能力地址 `<plugin>.<capability>`。
@@ -229,7 +239,7 @@ impl PluginTool {
 #[async_trait]
 impl Tool for PluginTool {
     fn permission(&self) -> ToolPermission {
-        ToolPermission::Write
+        self.permission
     }
 
     fn spec(&self) -> ToolSpec {

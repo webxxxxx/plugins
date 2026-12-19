@@ -66,6 +66,7 @@ struct SessionRunState {
 
 pub(crate) struct SessionInner {
     id: SessionId,
+    root_session_id: Option<SessionId>,
     registration: u64,
     workspace: PathBuf,
     access: SessionAccess,
@@ -80,7 +81,12 @@ pub(crate) struct SessionInner {
 }
 
 impl Session {
-    pub(crate) fn new(meta: SessionMeta, deps: Arc<SessionDeps>, registration: u64) -> Self {
+    pub(crate) fn new(
+        meta: SessionMeta,
+        deps: Arc<SessionDeps>,
+        registration: u64,
+        root_session_id: Option<SessionId>,
+    ) -> Self {
         Self::from_parts(
             meta,
             deps,
@@ -88,6 +94,7 @@ impl Session {
             1,
             RestoredContext::default(),
             registration,
+            root_session_id,
         )
     }
 
@@ -99,7 +106,7 @@ impl Session {
         restored: RestoredContext,
         registration: u64,
     ) -> Self {
-        Self::from_parts(meta, deps, messages, next_turn, restored, registration)
+        Self::from_parts(meta, deps, messages, next_turn, restored, registration, None)
     }
 
     fn from_parts(
@@ -109,6 +116,7 @@ impl Session {
         next_turn: u64,
         restored: RestoredContext,
         registration: u64,
+        root_session_id: Option<SessionId>,
     ) -> Self {
         let SessionMeta {
             id,
@@ -118,6 +126,7 @@ impl Session {
         let system_messages = crate::context::build_system_messages(&workspace, access, &deps);
         let inner = Arc::new(SessionInner {
             id,
+            root_session_id,
             registration,
             workspace,
             access,
@@ -286,7 +295,14 @@ impl Session {
         if self.is_closed() {
             return Err(CoreError::SessionClosed);
         }
-        crate::subagent::spawn(Arc::clone(&self.inner.deps), &self.inner.workspace, spec).await
+        let root_session_id = self.inner.root_session_id.unwrap_or(self.inner.id);
+        crate::subagent::spawn(
+            Arc::clone(&self.inner.deps),
+            &self.inner.workspace,
+            root_session_id,
+            spec,
+        )
+        .await
     }
 
     /// 关闭会话：取消所有进行中的回合并释放 writer lease。
@@ -876,6 +892,7 @@ impl SessionInner {
 
                 let request = ApprovalRequest {
                     session_id: self.id,
+                    root_session_id: self.root_session_id,
                     workspace: self.workspace.clone(),
                     tool_call_id: call.id.clone(),
                     tool_name: call.name.clone(),
@@ -924,6 +941,7 @@ impl SessionInner {
                 subagent_spawner: Some(Arc::new(SessionSubagentSpawner::new(
                     Arc::clone(&self.deps),
                     self.workspace.clone(),
+                    self.root_session_id.unwrap_or(self.id),
                 ))),
                 event_tx: Some(tx.clone()),
                 read_roots: self.deps.read_roots.clone(),

@@ -83,6 +83,7 @@ struct SessionPolicy {
 #[derive(Debug, Clone)]
 struct PendingApproval {
     session_id: SessionId,
+    root_session_id: Option<SessionId>,
     tool_call_id: String,
     tool_name: String,
     arguments: Value,
@@ -135,7 +136,10 @@ impl ApprovalBridge {
     fn remember_pending(&self, tool_call_id: &str) -> Option<(SessionId, String)> {
         let pending = self.pending.lock().expect("approval lock poisoned");
         let entry = pending.get(tool_call_id)?;
-        let session_id = entry.request.session_id;
+        let session_id = entry
+            .request
+            .root_session_id
+            .unwrap_or(entry.request.session_id);
         let tool_name = entry.request.tool_name.clone();
         self.remembered
             .lock()
@@ -168,7 +172,10 @@ impl ApprovalBridge {
         self.pending
             .lock()
             .expect("approval lock poisoned")
-            .retain(|_, entry| entry.request.session_id != session_id);
+            .retain(|_, entry| {
+                entry.request.session_id != session_id
+                    && entry.request.root_session_id != Some(session_id)
+            });
     }
 
     fn resolve(&self, tool_call_id: &str, decision: ApprovalDecision) -> bool {
@@ -187,10 +194,17 @@ impl ApprovalBridge {
         let pending = self.pending.lock().expect("approval lock poisoned");
         let mut items: Vec<Value> = pending
             .values()
-            .filter(|entry| entry.request.session_id == session_id)
+            .filter(|entry| {
+                entry.request.session_id == session_id
+                    || entry.request.root_session_id == Some(session_id)
+            })
             .map(|entry| {
                 json!({
-                    "session_id": entry.request.session_id.to_string(),
+                    "session_id": entry
+                        .request
+                        .root_session_id
+                        .unwrap_or(entry.request.session_id)
+                        .to_string(),
                     "tool_call_id": entry.request.tool_call_id,
                     "tool_name": entry.request.tool_name,
                     "arguments": entry.request.arguments,
@@ -212,27 +226,40 @@ impl ApprovalBridge {
 #[async_trait]
 impl ApprovalHandler for ApprovalBridge {
     async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
-        let (session_auto, session_mode) = {
+        let policy = {
             let policies = self.policies.lock().expect("approval policy lock poisoned");
-            let policy = policies.get(&request.session_id);
-            (
-                policy.and_then(|policy| policy.auto_approve),
-                policy.and_then(|policy| policy.mode.clone()),
-            )
+            policies
+                .get(&request.session_id)
+                .or_else(|| {
+                    request
+                        .root_session_id
+                        .and_then(|root| policies.get(&root))
+                })
+                .cloned()
         };
+        let session_auto = policy.as_ref().and_then(|policy| policy.auto_approve);
+        let session_mode = policy.as_ref().and_then(|policy| policy.mode.clone());
         if session_mode.as_deref() == Some("read_only") && request.requires_write {
             return ApprovalDecision::Deny;
         }
         if session_mode.as_deref() == Some("full_access") {
             return ApprovalDecision::Approve;
         }
-        if self
-            .remembered
-            .lock()
-            .expect("approval memory lock poisoned")
-            .get(&request.session_id)
-            .is_some_and(|tools| tools.contains(&request.tool_name))
-        {
+        let remembered = {
+            let remembered = self
+                .remembered
+                .lock()
+                .expect("approval memory lock poisoned");
+            remembered
+                .get(&request.session_id)
+                .or_else(|| {
+                    request
+                        .root_session_id
+                        .and_then(|root| remembered.get(&root))
+                })
+                .is_some_and(|tools| tools.contains(&request.tool_name))
+        };
+        if remembered {
             return ApprovalDecision::Approve;
         }
         let auto_approve =
@@ -241,7 +268,10 @@ impl ApprovalHandler for ApprovalBridge {
             return ApprovalDecision::Approve;
         }
         let tool_call_id = request.tool_call_id.clone();
-        let session_id = request.session_id.to_string();
+        let session_id = request
+            .root_session_id
+            .unwrap_or(request.session_id)
+            .to_string();
         let (sender, receiver) = oneshot::channel();
         self.pending.lock().expect("approval lock poisoned").insert(
             tool_call_id.clone(),
@@ -249,6 +279,7 @@ impl ApprovalHandler for ApprovalBridge {
                 sender,
                 request: PendingApproval {
                     session_id: request.session_id,
+                    root_session_id: request.root_session_id,
                     tool_call_id: request.tool_call_id.clone(),
                     tool_name: request.tool_name.clone(),
                     arguments: request.arguments.clone(),
@@ -806,6 +837,7 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
 遵循以下约束：\n\
 - 只修改与用户请求相关的文件；编辑前先读取相关文件，保持改动最小且可验证。\n\
 - 工具调用受运行时审批与 Agent 模式控制：read_only 仅允许查看，写操作会被拒绝；workspace_write 的写操作按本会话自动审批设置；full_access 自动批准。\n\
+- 子代理沿用父会话的审批策略；read 子代理共享父 workspace 但仍是只读会话（可读文件与调用网络工具，不能写文件或执行命令），需要子代理写文件时使用 write 子代理并提供独立工作区。\n\
 - 文件与命令工具在当前项目工作区内执行，不要访问工作区之外的路径。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
@@ -6436,6 +6468,7 @@ mod tests {
         let parsed_session = parse_session_id(&session_id).expect("session id");
         let write_request = ApprovalRequest {
             session_id: parsed_session,
+            root_session_id: None,
             workspace: temp.path().join("workspace").join("default"),
             tool_call_id: "call-1".to_string(),
             tool_name: "write_file".to_string(),
@@ -6517,6 +6550,7 @@ mod tests {
         assert_eq!(state["agent_mode"], "read_only");
         let request = ApprovalRequest {
             session_id: parse_session_id(&session_id).expect("session id"),
+            root_session_id: None,
             workspace: temp.path().join("workspace").join("default"),
             tool_call_id: "call-after-restart".to_string(),
             tool_name: "write_file".to_string(),
@@ -6581,6 +6615,124 @@ mod tests {
     }
 
     #[test]
+    fn subagent_requests_inherit_root_session_policy() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            auto_approve: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent_session = state["session_id"].as_str().expect("parent session");
+        let parent_id = parse_session_id(parent_session).expect("parent id");
+        let child_id = parse_session_id("9990000000000000001").expect("child id");
+        let request = || ApprovalRequest {
+            session_id: child_id,
+            root_session_id: Some(parent_id),
+            workspace: temp.path().join("workspace").join("default"),
+            tool_call_id: "child-call".to_string(),
+            tool_name: "write_file".to_string(),
+            arguments: json!({}),
+            requires_write: true,
+            permission: ToolPermission::Write,
+        };
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": parent_session, "mode": "full_access", "auto_approve": false}),
+        );
+        assert!(matches!(
+            plugin.runtime.block_on(plugin.bridge.decide(request())),
+            ApprovalDecision::Approve
+        ));
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": parent_session, "mode": "workspace_write", "auto_approve": true}),
+        );
+        assert!(matches!(
+            plugin.runtime.block_on(plugin.bridge.decide(request())),
+            ApprovalDecision::Approve
+        ));
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": parent_session, "mode": "read_only", "auto_approve": true}),
+        );
+        assert!(matches!(
+            plugin.runtime.block_on(plugin.bridge.decide(request())),
+            ApprovalDecision::Deny
+        ));
+    }
+
+    #[test]
+    fn subagent_pending_approval_routes_to_root_and_remembers_on_root() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            auto_approve: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent_session = state["session_id"].as_str().expect("parent session");
+        let parent_id = parse_session_id(parent_session).expect("parent id");
+        let child_id = parse_session_id("9990000000000000002").expect("child id");
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": parent_session, "mode": "workspace_write", "auto_approve": false}),
+        );
+        let request = ApprovalRequest {
+            session_id: child_id,
+            root_session_id: Some(parent_id),
+            workspace: temp.path().join("workspace").join("default"),
+            tool_call_id: "child-pending".to_string(),
+            tool_name: "write_file".to_string(),
+            arguments: json!({"path": "a.txt"}),
+            requires_write: true,
+            permission: ToolPermission::Write,
+        };
+        let bridge = Arc::clone(&plugin.bridge);
+        plugin.runtime.spawn(async move {
+            let _ = bridge.decide(request).await;
+        });
+        let mut pending = Vec::new();
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(10));
+            pending = plugin.bridge.pending_for_session(parent_id);
+            if !pending.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(pending.len(), 1, "child approval must appear on parent");
+        assert_eq!(pending[0]["session_id"], parent_session);
+        assert_eq!(pending[0]["tool_call_id"], "child-pending");
+        call_json(
+            &mut plugin,
+            "approve",
+            &json!({"tool_call_id": "child-pending", "decision": "approve", "remember": true}),
+        );
+        let follow_up = ApprovalRequest {
+            session_id: child_id,
+            root_session_id: Some(parent_id),
+            workspace: temp.path().join("workspace").join("default"),
+            tool_call_id: "child-follow-up".to_string(),
+            tool_name: "write_file".to_string(),
+            arguments: json!({}),
+            requires_write: true,
+            permission: ToolPermission::Write,
+        };
+        assert!(matches!(
+            plugin.runtime.block_on(plugin.bridge.decide(follow_up)),
+            ApprovalDecision::Approve
+        ));
+    }
+
+    #[test]
     fn plugin_state_exposes_compactions_and_pending_approvals() {
         let temp = tempfile::tempdir().expect("tempdir");
         let config = Config {
@@ -6608,6 +6760,7 @@ mod tests {
             let _ = bridge
                 .decide(ApprovalRequest {
                     session_id,
+                    root_session_id: None,
                     workspace: temp.path().join("workspace").join("default"),
                     tool_call_id: "pending-call".to_string(),
                     tool_name: "write_file".to_string(),
@@ -6818,6 +6971,7 @@ mod tests {
                     sender,
                     request: PendingApproval {
                         session_id,
+                        root_session_id: None,
                         tool_call_id: "remember-call".to_string(),
                         tool_name: "write_file".to_string(),
                         arguments: json!({}),
@@ -6829,6 +6983,7 @@ mod tests {
         assert!(bridge.remember_pending("remember-call").is_some());
         let request = ApprovalRequest {
             session_id,
+            root_session_id: None,
             workspace: std::path::PathBuf::from("."),
             tool_call_id: "next-call".to_string(),
             tool_name: "write_file".to_string(),
