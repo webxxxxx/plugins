@@ -44,6 +44,8 @@ const view = {
   quoteButton: null,
   quoteText: '',
   lastTurnError: null,
+  pendingApprovals: [],
+  compactions: [],
   slashData: null,
   slashMenu: null,
   slashItems: [],
@@ -1922,6 +1924,8 @@ function renderMessages(messages, options = {}) {
   }
   flushContexts();
   if (rendered === 0) appendEmpty();
+  renderCompactionCards(container);
+  renderPendingApprovals(container);
   if (view.lastTurnError) appendErrorNode(container, view.lastTurnError);
   updateActiveTurn();
   positionTurnRail();
@@ -1967,11 +1971,10 @@ function appendStreamingContent(text, className) {
   scrollToBottom();
 }
 
-function appendApproval(request) {
-  const container = messagesEl();
-  if (!container) return;
+function createApprovalCard(request) {
   const node = document.createElement('div');
   node.className = 'agent-approval';
+  node.dataset.approvalId = request.tool_call_id || '';
   const title = document.createElement('div');
   title.className = 'agent-approval-title';
   title.textContent = `工具审批 · ${request.tool_name ?? '未知工具'}`;
@@ -1997,6 +2000,9 @@ function appendApproval(request) {
       deny.disabled = false;
       return;
     }
+    view.pendingApprovals = view.pendingApprovals.filter(
+      (item) => item.tool_call_id !== request.tool_call_id,
+    );
     node.remove();
   };
   const decide = async (decision) => {
@@ -2013,8 +2019,43 @@ function appendApproval(request) {
   deny.addEventListener('click', () => decide('deny'));
   actions.append(approve, deny);
   node.append(title, meta, pre, actions);
-  container.append(node);
+  return node;
+}
+
+function appendApproval(request) {
+  const container = messagesEl();
+  if (!container) return;
+  if (
+    request?.tool_call_id &&
+    container.querySelector(`[data-approval-id="${CSS.escape(request.tool_call_id)}"]`)
+  ) {
+    return;
+  }
+  container.append(createApprovalCard(request));
   scrollToBottom();
+}
+
+function renderPendingApprovals(container) {
+  for (const request of view.pendingApprovals ?? []) {
+    if (!request?.tool_call_id) continue;
+    if (container.querySelector(`[data-approval-id="${CSS.escape(request.tool_call_id)}"]`)) {
+      continue;
+    }
+    container.append(createApprovalCard(request));
+  }
+}
+
+function renderCompactionCards(container) {
+  for (const compaction of view.compactions ?? []) {
+    const details = document.createElement('details');
+    details.className = 'agent-compaction-card';
+    const summary = document.createElement('summary');
+    summary.textContent = `上下文已压缩 · 保留最近 ${compaction.retained_from ?? 0} 条`;
+    const body = document.createElement('pre');
+    body.textContent = compaction.content ?? '';
+    details.append(summary, body);
+    container.append(details);
+  }
 }
 
 function formatFileSize(size) {
@@ -3344,6 +3385,8 @@ function applyState(data) {
     view.childLastUserAt.clear();
     view.lastTurnError = null;
     view.pendingAttachments = [];
+    view.pendingApprovals = [];
+    view.compactions = [];
   }
   view.running = Boolean(data.running);
   view.workspace = data.workspace ?? '';
@@ -3364,6 +3407,10 @@ function applyState(data) {
     data.session_auto_approve === undefined ? null : data.session_auto_approve;
   view.agentMode = data.agent_mode || 'workspace_write';
   view.defaultAutoApprove = Boolean(data.auto_approve);
+  view.pendingApprovals = Array.isArray(data.pending_approvals)
+    ? data.pending_approvals
+    : [];
+  view.compactions = Array.isArray(data.compactions) ? data.compactions : [];
   if (Array.isArray(data.sessions)) view.sessions = data.sessions;
   if (Array.isArray(data.projects)) view.projects = data.projects;
   if (data.project !== undefined) view.project = data.project ?? null;
@@ -3680,12 +3727,27 @@ function handleMessage(method, params) {
       break;
     case 'approval_request':
       if (!view.sessionId || params.session_id === view.sessionId) {
-        appendApproval(params.request ?? {});
+        const request = params.request ?? {};
+        if (
+          request.tool_call_id &&
+          !view.pendingApprovals.some((item) => item.tool_call_id === request.tool_call_id)
+        ) {
+          view.pendingApprovals = [...view.pendingApprovals, request];
+        }
+        appendApproval(request);
       }
       break;
-    case 'approval_timeout':
+    case 'approval_timeout': {
+      view.pendingApprovals = view.pendingApprovals.filter(
+        (item) => item.tool_call_id !== params.tool_call_id,
+      );
+      const node = messagesEl()?.querySelector(
+        `[data-approval-id="${CSS.escape(params.tool_call_id || '')}"]`,
+      );
+      node?.remove();
       appendStreamingContent('审批超时，已按拒绝处理。', 'agent-compaction');
       break;
+    }
     case 'transcript': {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
       const previousSession = view.sessionId;

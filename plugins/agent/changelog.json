@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.14.0",
+      "date": "2026-12-19",
+      "changes": [
+        "state 返回 pending_approvals 与 compactions：刷新/重连/重渲染后恢复待审批卡片与持久化压缩卡片。",
+        "审批事件与状态同步（去重、超时移除、处理成功后清理）；压缩摘要从会话 JSONL Summary 记录恢复为可折叠卡片。"
+      ]
+    },
+    {
       "version": "0.13.1",
       "date": "2026-12-19",
       "changes": [
