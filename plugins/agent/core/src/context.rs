@@ -223,6 +223,7 @@ const WORKSPACE_RULE_MAX_BYTES: usize = 64 * 1024;
 pub(crate) fn build_system_messages(
     workspace: &std::path::Path,
     access: crate::core::SessionAccess,
+    inherited_permissions: bool,
     deps: &crate::session::SessionDeps,
 ) -> Vec<Message> {
     let enabled = deps.system_prompt.is_some()
@@ -240,13 +241,18 @@ pub(crate) fn build_system_messages(
     {
         messages.push(Message::system(prompt));
     }
-    let mut runtime = format!(
-        "[运行时上下文]\n工作区：{}\n访问模式：{}",
-        workspace.display(),
+    let access_label = if inherited_permissions {
+        "子代理（继承父会话审批策略）"
+    } else {
         match access {
             crate::core::SessionAccess::ReadOnly => "只读（read_only）",
             crate::core::SessionAccess::ReadWrite => "读写（read_write）",
         }
+    };
+    let mut runtime = format!(
+        "[运行时上下文]\n工作区：{}\n访问模式：{}",
+        workspace.display(),
+        access_label
     );
     if let Some(extra) = deps
         .runtime_context
