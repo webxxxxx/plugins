@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.9",
+      "date": "2026-12-20",
+      "changes": [
+        "修复 / 补全菜单鼠标点击不填入：hover 与上下键只更新选中 class/aria-selected，不再重建菜单 DOM，避免点击过程中节点替换导致 click 丢失。"
+      ]
+    },
+    {
       "version": "0.41.8",
       "date": "2026-12-20",
       "changes": [

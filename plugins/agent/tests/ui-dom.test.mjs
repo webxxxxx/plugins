@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest }) {
+function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -36,6 +36,7 @@ const status = ${JSON.stringify(status ?? null)};
 const presets = ${JSON.stringify(presets ?? null)};
 const historyOlder = ${JSON.stringify(historyOlder ?? null)};
 const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
+const slashSuggestions = ${JSON.stringify(slashSuggestions ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -68,7 +69,7 @@ export function pluginUI() {
       if (name === 'model_save') return JSON.stringify({ ok: true });
       if (name === 'mcp_list') return JSON.stringify({ ok: true, servers: [], core_servers: [], projects: ['proj-a'] });
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
-      if (name === 'slash_suggestions') return JSON.stringify({ ok: true, commands: [], skills: [] });
+      if (name === 'slash_suggestions') return JSON.stringify(slashSuggestions ?? { ok: true, commands: [], skills: [] });
       if (name === 'file_preview') return JSON.stringify(filePreview ?? { ok: false });
       if (name === 'file_suggest') {
         const all = fileSuggest ?? [];
@@ -809,6 +810,45 @@ await runCheck(
   { atquery: 'true', atautocomplete: 'true' },
 );
 console.log('ui-dom @ typing autocomplete test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    slashSuggestions: {
+      ok: true,
+      commands: [
+        { name: 'clear', token: '/clear', insert: '/clear', description: '清空当前会话上下文', icon: 'trash' },
+        { name: 'compact', token: '/compact', insert: '/compact', description: '压缩较早的对话历史', icon: 'compact' },
+      ],
+      skills: [],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    if (textarea) {
+      textarea.value = '/';
+      textarea.setSelectionRange(1, 1);
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await new Promise((r) => setTimeout(r, 250));
+    const rows = [...document.querySelectorAll('.agent-slash-row')];
+    const target = rows.find((row) => row.textContent.includes('/compact'));
+    target?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    await new Promise((r) => setTimeout(r, 50));
+    const stable = target?.isConnected === true;
+    target?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.slashclick = String(
+      stable &&
+        textarea?.value === '/compact ' &&
+        document.querySelector('.agent-slash-menu')?.hidden === true,
+    );
+  }, 1200);`,
+  { slashclick: 'true' },
+);
+console.log('ui-dom slash click autocomplete test passed');
 
 await runCheck(
   browser,
