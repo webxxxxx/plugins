@@ -1450,12 +1450,20 @@ impl AgentPlugin {
         {
             let state = self.state.lock().await;
             if let Some(active) = &state.active {
-                return Ok(Arc::clone(&active.session));
+                let session = Arc::clone(&active.session);
+                let id = active.id;
+                drop(state);
+                self.sync_session_policy(id);
+                return Ok(session);
             }
         }
         let mut state = self.state.lock().await;
         if let Some(active) = &state.active {
-            return Ok(Arc::clone(&active.session));
+            let session = Arc::clone(&active.session);
+            let id = active.id;
+            drop(state);
+            self.sync_session_policy(id);
+            return Ok(session);
         }
         if let Some(id) = self.read_active_session() {
             match state.core.resume_session(id).await {
@@ -1470,6 +1478,8 @@ impl AgentPlugin {
                         generation,
                         _core_guard: state.core.clone(),
                     });
+                    drop(state);
+                    self.sync_session_policy(id);
                     return Ok(session);
                 }
                 Err(error) => log_warn!("恢复活动会话失败，改开新会话：{error}"),
@@ -2553,14 +2563,11 @@ impl AgentPlugin {
         preset: &Preset,
         core: Core,
     ) -> Result<(), String> {
-        state.active = preset.id.clone();
-        save_presets(&self.data_dir, state)?;
         let auto = preset.auto_approve.unwrap_or(self.config.auto_approve);
         let timeout = preset
             .approval_timeout_secs
             .unwrap_or(self.config.approval_timeout_secs);
-        self.bridge.set_policy(auto, Duration::from_secs(timeout));
-        self.runtime.block_on(async {
+        let session_id = self.runtime.block_on(async {
             let mut inner = self.state.lock().await;
             if inner
                 .active
@@ -2570,17 +2577,18 @@ impl AgentPlugin {
             {
                 return Err("当前会话正在运行，请先停止或等待完成".to_string());
             }
-            let previous = inner.active.take();
-            if let Some(active) = previous {
-                let session_id = active.id;
-                active.session.close();
-                drop(active);
-                inner.core = core;
-                let session = inner
-                    .core
+            let active_id = inner.active.as_ref().map(|active| active.id);
+            if let Some(session_id) = active_id {
+                // 先在旧会话仍然存活时恢复新核心中的会话，失败时保持原核心与原会话不变。
+                let session = core
                     .resume_session(session_id)
                     .await
                     .map_err(|error| format!("切换预设后恢复当前会话失败：{error}"))?;
+                if let Some(active) = inner.active.take() {
+                    active.session.close();
+                    drop(active);
+                }
+                inner.core = core;
                 inner.next_generation = inner.next_generation.wrapping_add(1);
                 let generation = inner.next_generation;
                 inner.active = Some(ActiveSession {
@@ -2593,9 +2601,17 @@ impl AgentPlugin {
             } else {
                 inner.core = core;
             }
-            Ok::<(), String>(())
+            Ok::<Option<SessionId>, String>(active_id)
         })?;
-        *self.presets.lock().expect("preset lock poisoned") = state.clone();
+        let mut updated = state.clone();
+        updated.active = preset.id.clone();
+        save_presets(&self.data_dir, &updated)?;
+        self.bridge.set_policy(auto, Duration::from_secs(timeout));
+        *self.presets.lock().expect("preset lock poisoned") = updated.clone();
+        *state = updated;
+        if let Some(session_id) = session_id {
+            self.sync_session_policy(session_id);
+        }
         Ok(())
     }
 
@@ -6470,6 +6486,98 @@ mod tests {
         assert_eq!(state["agent_mode"], "workspace_write");
         assert!(state["session_auto_approve"].is_null());
         assert_eq!(state["user_prompts"][0], "看看附件");
+    }
+
+    #[test]
+    fn restored_session_keeps_read_only_policy() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            auto_approve: true,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = state["session_id"]
+            .as_str()
+            .expect("session id")
+            .to_string();
+        let options = call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": session_id, "mode": "read_only", "auto_approve": true}),
+        );
+        assert_eq!(options["mode"], "read_only");
+        drop(plugin);
+
+        let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored");
+        let state = call_json(&mut restored, "state", &json!({}));
+        assert_eq!(state["session_id"], session_id);
+        assert_eq!(state["agent_mode"], "read_only");
+        let request = ApprovalRequest {
+            session_id: parse_session_id(&session_id).expect("session id"),
+            workspace: temp.path().join("workspace").join("default"),
+            tool_call_id: "call-after-restart".to_string(),
+            tool_name: "write_file".to_string(),
+            arguments: json!({}),
+            requires_write: true,
+            permission: ToolPermission::Write,
+        };
+        assert!(matches!(
+            restored.runtime.block_on(restored.bridge.decide(request)),
+            ApprovalDecision::Deny
+        ));
+    }
+
+    #[test]
+    fn preset_switch_rejected_while_active_running_keeps_state() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            auto_approve: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        call_json(&mut plugin, "state", &json!({}));
+        let saved = call_json(
+            &mut plugin,
+            "preset_save",
+            &json!({
+                "name": "Auto",
+                "description": "自动审批预设",
+                "auto_approve": true
+            }),
+        );
+        let preset_id = saved["preset"]["id"]
+            .as_str()
+            .expect("preset id")
+            .to_string();
+        plugin.runtime.block_on(async {
+            let mut state = plugin.state.lock().await;
+            state.active.as_mut().expect("active session").running = true;
+        });
+        let ToolOutcome::Error(message) = plugin.call("preset_activate", &json!({"id": preset_id}))
+        else {
+            panic!("preset switch must fail while active session is running");
+        };
+        assert!(message.contains("正在运行"), "unexpected error: {message}");
+        assert_eq!(
+            call_json(&mut plugin, "presets_list", &json!({}))["active"],
+            "standard"
+        );
+        assert!(!plugin
+            .bridge
+            .auto_approve
+            .load(std::sync::atomic::Ordering::Relaxed));
+        drop(plugin);
+
+        let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored");
+        assert_eq!(
+            call_json(&mut restored, "presets_list", &json!({}))["active"],
+            "standard"
+        );
     }
 
     #[test]
