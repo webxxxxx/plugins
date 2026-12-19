@@ -4713,6 +4713,23 @@ impl AgentPlugin {
         })
     }
 
+    async fn search_match_turn(&self, session_id: SessionId, needle: &str) -> Option<u64> {
+        let loaded = self.store.load_session(session_id).await.ok()??;
+        let mut turn = 0_u64;
+        for message in &loaded.messages {
+            if message.role == Role::User {
+                turn += 1;
+            }
+            if message.role == Role::System {
+                continue;
+            }
+            if message.content.to_lowercase().contains(needle) {
+                return Some(turn.max(1));
+            }
+        }
+        None
+    }
+
     fn session_search(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -4797,11 +4814,17 @@ impl AgentPlugin {
                 let Some(snippet) = snippet else {
                     continue;
                 };
+                let turn = if matched_in == Some("content") {
+                    self.search_match_turn(meta.id, &needle).await
+                } else {
+                    None
+                };
                 results.push(json!({
                     "id": id_text,
                     "title": title,
                     "snippet": snippet,
                     "matched_in": matched_in,
+                    "turn": turn,
                     "project": project_for_workspace(&self.workspace, &meta.workspace),
                     "workspace": meta.workspace.display().to_string(),
                     "archived": entry.is_some_and(|entry| entry.archived),
@@ -8161,12 +8184,30 @@ mod tests {
         let hits = search["sessions"].as_array().expect("search results");
         assert!(hits.iter().any(|item| item["id"] == source_id));
         assert!(hits.iter().any(|item| item["id"] == fork_id));
+        let content_search = call_json(
+            &mut plugin,
+            "session_search",
+            &json!({"query": "done"}),
+        );
+        let content_hits = content_search["sessions"]
+            .as_array()
+            .expect("content search results");
+        assert!(content_hits.iter().any(|item| {
+            item["id"] == source_id
+                && item["matched_in"] == "content"
+                && item["turn"] == 1
+        }));
+        assert!(content_hits.iter().any(|item| {
+            item["id"] == fork_id
+                && item["matched_in"] == "content"
+                && item["turn"] == 1
+        }));
         let title_search = call_json(&mut plugin, "session_search", &json!({"query": "分叉"}));
         assert!(title_search["sessions"]
             .as_array()
             .expect("title results")
             .iter()
-            .any(|item| item["id"] == fork_id && item["matched_in"] == "title"));
+            .any(|item| item["id"] == fork_id && item["matched_in"] == "title" && item["turn"].is_null()));
         call_json(
             &mut plugin,
             "session_pin",
