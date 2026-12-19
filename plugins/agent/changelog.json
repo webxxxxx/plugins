@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.38.1",
+      "date": "2026-12-19",
+      "changes": [
+        "修复子代理会话出现在左侧会话列表：core SessionMeta 持久化子会话 root_session_id；会话列表同时按 meta、父 transcript 子会话 id、以及旧数据 prompt 精确匹配过滤所有子会话。",
+        "孤儿子会话仍会由主会话 subagent_children 返回并在主会话弹窗中显示，可打开只读子会话 tab；session-index 增加版本号与首条用户 prompt/subagent 调用 prompt 索引，旧缓存自动重建。"
+      ]
+    },
+    {
       "version": "0.38.0",
       "date": "2026-12-19",
       "changes": [

@@ -50,6 +50,9 @@ pub struct SessionMeta {
     pub id: SessionId,
     pub workspace: PathBuf,
     pub access: SessionAccess,
+    /// 子代理所属根会话；顶层会话为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_session_id: Option<SessionId>,
 }
 
 /// 持久化消息中的内容引用。

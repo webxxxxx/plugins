@@ -374,6 +374,7 @@ pub(crate) async fn open_session_with_kind(
         id,
         workspace: options.workspace,
         access: options.access,
+        root_session_id,
     };
     if let Err(error) = deps.store.create_session(meta.clone()).await {
         deps.registry.release(registration);

@@ -287,6 +287,7 @@ async fn resume_repairs_interrupted_tool_calls_for_next_request() {
         id: session_id,
         workspace: temp.path().to_path_buf(),
         access: SessionAccess::ReadOnly,
+        root_session_id: None,
     };
     store.create_session(meta).await.expect("create session");
     store
