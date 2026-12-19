@@ -18,7 +18,7 @@
 - 显式技能命令（`/ask-matt`、`/skill:name`）会把原始命令保留为用户消息；技能正文以隐藏上下文（DSH 风格 `<skill_content>`）注入模型，并在界面显示为可折叠的“已注入技能”上下文行，不会冒充用户输入。
 - 对话内容由 `agent-markdown.js` 安全渲染 Markdown：标题、段落、粗斜体、行内代码、围栏代码块（语言标签与复制按钮）、列表、引用、表格、链接、图片；所有文本转义、URL 白名单，支持流式刷新。
 - 文件高亮与预览：`write_file`/`edit_file` 写入的文件名在工具卡片与 assistant 文本中高亮；点击文本/图片在聊天区顶部独立文件标签页中预览（多文件可切换/关闭，含下载/定位图标），其它文件直接下载；Markdown 中的相对文件链接按项目工作区解析并以同样方式打开；路径严格限制在当前项目工作区内。
-- 运行中插话（Steering）：长耗时回合运行期间输入纯文本并发送会作为插话立即显示在聊天区，通过 `chat(steer=true)` 加入当前回合的 steering 队列，在下一个模型步骤前作为 user 消息持久化并交给模型（无需等待回合完成）；模型无工具调用准备收尾时也会先处理待处理插话。插话会追加会话 user 元数据并保持回合连贯；带附件的发送仍进入待发送队列。无运行中回合时返回 NotRunning。
+- 运行中插话（Steering）：长耗时回合运行期间发送的消息先进入待发送队列；每条队列消息带“插话”图标（闪电），点击后该条消息移出队列、立即乐观显示在聊天区并通过 `chat(steer=true)` 加入当前回合 steering 队列，在下一个模型步骤前作为 user 消息持久化并交给模型（无需等待回合完成）；模型无工具调用准备收尾时也会先处理待处理插话。带附件的队列消息禁用插话并提示暂不支持；无运行中回合时点击插话按普通发送处理。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
 - 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡下方只显示发送时间与复制图标（不再提供单条消息编辑/重发/回退按钮）；只读子会话/文件页不显示引用操作。
 - 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠；运行中显示最新步骤的工具目标/命令摘要（exec 显示 argv、文件工具显示路径、搜索显示模式与范围），已完成组显示按次数排序的前三类活动摘要（不显示步数），展开正文限高 min(400px, 50vh) 内部滚动；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
@@ -93,9 +93,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.41.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.41.1-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.41.0-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.41.1-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

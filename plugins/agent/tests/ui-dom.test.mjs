@@ -307,6 +307,11 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 250));
     const resetSend = document.querySelector('[data-a2ui-id="send_button"]');
     body.dataset.sendreset = String(resetSend?.dataset.agentAction === 'stop' && !resetSend?.disabled);
+    const queueRow = document.querySelector('.agent-queue-row');
+    const steerButton = queueRow?.querySelector('.agent-queue-steer');
+    body.dataset.queue = String(Boolean(queueRow) && Boolean(steerButton));
+    steerButton?.click();
+    await new Promise((r) => setTimeout(r, 250));
     const chatCall = [...(globalThis.__pluginArgs ?? [])]
       .reverse()
       .find((call) => call.name === 'chat');
@@ -318,7 +323,7 @@ await runCheck(
         ),
     );
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true', send: 'true', sendstop: 'true', cancelremoved: 'true', sendsend: 'true', sendreset: 'true', menu: 'true', pin: 'true', steer: 'true' },
+  { waiting: 'true', pending: 'true', child: 'true', send: 'true', sendstop: 'true', cancelremoved: 'true', sendsend: 'true', sendreset: 'true', menu: 'true', pin: 'true', queue: 'true', steer: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
 
