@@ -926,3 +926,24 @@ body {
 .agent-project-row.active:hover .agent-project-toggle svg { color: #4f8df7 !important; }
 .agent-project-row:hover .agent-project-title { color: #111827; }
 .agent-project-title { font-weight: 500; }
+
+
+/* 顶部标题/状态与发送按钮细节 */
+[data-a2ui-id="session_title"] {
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+}
+[data-a2ui-id="status_text"] { display: none !important; }
+[data-a2ui-id="header"] { padding: 11px 24px 10px !important; }
+[data-a2ui-id="send_button"] {
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  max-width: 30px !important;
+  aspect-ratio: 1 / 1;
+  padding: 0 !important;
+  border-radius: 9px !important;
+  flex: 0 0 30px;
+}
+[data-a2ui-id="send_button"] svg { width: 15px; height: 15px; }

@@ -4613,7 +4613,7 @@ async function refreshSessions() {
   }
 }
 
-async function refresh() {
+async function refresh({ skipStatic = false } = {}) {
   try {
     const raw = await ui.invoke('state', {}, { timeoutMs: 30000 });
     const data = JSON.parse(raw);
@@ -4623,14 +4623,14 @@ async function refresh() {
     if (view.activeTab === 'main') {
       paintMessages(view.mainMessages);
       resetTurnRailState();
-      await loadTurnRail({ reset: true });
     } else {
       renderActiveChat();
     }
     updateChrome();
-    await refreshHeaderData();
-    await loadSlashSuggestions();
-    await loadPresetsCache(true);
+    const tasks = [loadTurnRail({ reset: true }), refreshHeaderData()];
+    if (!skipStatic || !view.slashData) tasks.push(loadSlashSuggestions());
+    if (!skipStatic || !view.presetsCache) tasks.push(loadPresetsCache(true));
+    await Promise.allSettled(tasks);
   } catch (error) {
     setText('status_text', `连接失败：${error.message ?? error}`);
     showError(`加载状态失败：${error.message ?? error}`);
@@ -5004,7 +5004,7 @@ async function switchSession(id) {
   try {
     await ui.invoke('session_switch', { session_id: id }, { timeoutMs: 30000 });
     view.stream = null;
-    await refresh();
+    await refresh({ skipStatic: true });
   } catch (error) {
     showError(`切换会话失败：${error.message ?? error}`);
   }
