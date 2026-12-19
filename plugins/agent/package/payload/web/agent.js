@@ -16,6 +16,9 @@ const view = {
   apiKeySource: 'missing',
   usage: null,
   sessions: [],
+  projects: [],
+  project: null,
+  selectedProject: null,
   showArchived: false,
   stream: null,
   turnRail: {
@@ -131,57 +134,125 @@ function renderSessions() {
   const list = sessionList();
   if (!list) return;
   list.replaceChildren();
+  const createProjectButton = document.createElement('button');
+  createProjectButton.type = 'button';
+  createProjectButton.className = 'agent-project-create';
+  createProjectButton.textContent = '＋ 新建项目';
+  createProjectButton.title = '在工作空间根目录下创建项目文件夹';
+  createProjectButton.addEventListener('click', createProject);
+  list.append(createProjectButton);
+
   const visible = view.sessions.filter((session) => view.showArchived || !session.archived);
-  if (visible.length === 0) {
+  const knownProjects = new Set(view.projects.map((project) => project.name));
+  const groups = view.projects.map((project) => ({
+    name: project.name,
+    path: project.path,
+    count: project.session_count ?? 0,
+    legacy: false,
+    sessions: visible.filter((session) => session.project === project.name),
+  }));
+  const ungrouped = visible.filter(
+    (session) => !session.project || !knownProjects.has(session.project),
+  );
+  if (ungrouped.length > 0) {
+    groups.push({
+      name: null,
+      path: '根目录遗留会话',
+      count: ungrouped.length,
+      legacy: true,
+      sessions: ungrouped,
+    });
+  }
+  if (groups.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'agent-session-empty';
-    empty.textContent = view.sessions.length === 0 ? '暂无会话' : '没有未归档会话';
+    empty.textContent = view.sessions.length === 0 ? '暂无项目与会话' : '没有未归档会话';
     list.append(empty);
   }
-  for (const session of visible) {
-    const active = session.id === view.sessionId || session.active;
-    const row = document.createElement('div');
-    row.className = [
-      'agent-session-row',
-      active ? 'active' : '',
-      session.archived ? 'archived' : '',
+  for (const group of groups) {
+    const header = document.createElement('div');
+    header.className = [
+      'agent-project-row',
+      !group.legacy && view.selectedProject === group.name ? 'active' : '',
+      group.legacy ? 'legacy' : '',
     ]
       .filter(Boolean)
       .join(' ');
-    const top = document.createElement('div');
-    top.className = 'agent-session-top';
-    const title = document.createElement('span');
-    title.className = 'agent-session-title';
-    title.textContent = session.title || '新会话';
-    title.title = session.title || '新会话';
-    const actions = document.createElement('span');
-    actions.className = 'agent-session-actions';
-    actions.append(
-      makeActionButton('✎', '重命名会话', () => renameSession(session), view.running),
-      makeActionButton(
-        session.archived ? '取消归档' : '归档',
-        session.archived ? '取消归档会话' : '归档会话',
-        () => toggleArchive(session),
-        view.running || active,
-      ),
-    );
-    top.append(title, actions);
-    const meta = document.createElement('span');
-    meta.className = 'agent-session-meta';
-    meta.textContent = session.running
-      ? '运行中…'
-      : session.archived
-        ? `已归档 · ${shortSession(session.id)}`
-        : shortSession(session.id);
-    row.append(top, meta);
-    row.addEventListener('click', () => {
-      if (view.running) {
-        showError('当前会话正在运行，请先停止或等待完成');
-        return;
-      }
-      if (session.id !== view.sessionId) switchSession(session.id);
-    });
-    list.append(row);
+    const icon = document.createElement('span');
+    icon.className = 'agent-project-icon';
+    icon.textContent = '▾';
+    const name = document.createElement('span');
+    name.className = 'agent-project-title';
+    name.textContent = group.name || '未分组';
+    name.title = group.path || '未分组';
+    const count = document.createElement('span');
+    count.className = 'agent-project-count';
+    count.textContent = String(group.count);
+    header.append(icon, name, count);
+    if (!group.legacy) {
+      header.addEventListener('click', () => {
+        if (view.selectedProject === group.name) return;
+        view.selectedProject = group.name;
+        renderSessions();
+      });
+    }
+    list.append(header);
+
+    const rows = document.createElement('div');
+    rows.className = 'agent-project-sessions';
+    for (const session of group.sessions) {
+      const active = session.id === view.sessionId || session.active;
+      const row = document.createElement('div');
+      row.className = [
+        'agent-session-row',
+        active ? 'active' : '',
+        session.archived ? 'archived' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const top = document.createElement('div');
+      top.className = 'agent-session-top';
+      const title = document.createElement('span');
+      title.className = 'agent-session-title';
+      title.textContent = session.title || '新会话';
+      title.title = session.title || '新会话';
+      const actions = document.createElement('span');
+      actions.className = 'agent-session-actions';
+      actions.append(
+        makeActionButton('✎', '重命名会话', () => renameSession(session), view.running),
+        makeActionButton(
+          session.archived ? '取消归档' : '归档',
+          session.archived ? '取消归档会话' : '归档会话',
+          () => toggleArchive(session),
+          view.running || active,
+        ),
+        makeActionButton('删', '删除会话', () => deleteSession(session), view.running),
+      );
+      top.append(title, actions);
+      const meta = document.createElement('span');
+      meta.className = 'agent-session-meta';
+      meta.textContent = session.running
+        ? '运行中…'
+        : session.archived
+          ? `已归档 · ${shortSession(session.id)}`
+          : shortSession(session.id);
+      row.append(top, meta);
+      row.addEventListener('click', () => {
+        if (view.running) {
+          showError('当前会话正在运行，请先停止或等待完成');
+          return;
+        }
+        if (session.id !== view.sessionId) switchSession(session.id);
+      });
+      rows.append(row);
+    }
+    if (group.sessions.length === 0) {
+      const emptyRow = document.createElement('div');
+      emptyRow.className = 'agent-project-empty';
+      emptyRow.textContent = '暂无会话';
+      rows.append(emptyRow);
+    }
+    list.append(rows);
   }
   const archivedCount = view.sessions.filter((session) => session.archived).length;
   if (archivedCount > 0) {
@@ -862,6 +933,22 @@ function applyState(data) {
   view.apiKeySource = data.api_key ?? 'missing';
   view.usage = data.usage ?? null;
   if (Array.isArray(data.sessions)) view.sessions = data.sessions;
+  if (Array.isArray(data.projects)) view.projects = data.projects;
+  if (data.project !== undefined) view.project = data.project ?? null;
+  if (data.selected_project) {
+    view.selectedProject = data.selected_project;
+  } else if (view.project) {
+    view.selectedProject = view.project;
+  }
+  if (
+    view.selectedProject &&
+    !view.projects.some((project) => project.name === view.selectedProject)
+  ) {
+    view.selectedProject = view.projects[0]?.name ?? null;
+  }
+  if (!view.selectedProject && view.projects.length > 0) {
+    view.selectedProject = view.projects[0].name;
+  }
   updateChrome();
 }
 
@@ -918,12 +1005,52 @@ async function sendPrompt(prompt, { visible = true } = {}) {
 async function newSession() {
   if (view.running) return;
   try {
-    await ui.invoke('session_new', {}, { timeoutMs: 30000 });
+    const args = view.selectedProject ? { project: view.selectedProject } : {};
+    await ui.invoke('session_new', args, { timeoutMs: 30000 });
     view.stream = null;
     view.usage = null;
     await refresh();
   } catch (error) {
     showError(`新建会话失败：${error.message ?? error}`);
+  }
+}
+
+async function createProject() {
+  const name = window.prompt('新建项目（工作空间下的文件夹名）');
+  if (name === null) return;
+  try {
+    const raw = await ui.invoke('project_create', { name }, { timeoutMs: 15000 });
+    const data = JSON.parse(raw);
+    await refresh();
+    if (data.project?.name) {
+      view.selectedProject = data.project.name;
+      renderSessions();
+    }
+  } catch (error) {
+    showError(`新建项目失败：${error.message ?? error}`);
+  }
+}
+
+async function deleteSession(session) {
+  if (view.running) return;
+  const title = session.title || '新会话';
+  if (
+    !window.confirm(
+      `删除会话“${title}”？会永久删除会话日志，无法恢复。`,
+    )
+  ) {
+    return;
+  }
+  try {
+    await ui.invoke(
+      'session_delete',
+      { session_id: session.id },
+      { timeoutMs: 30000 },
+    );
+    view.stream = null;
+    await refresh();
+  } catch (error) {
+    showError(`删除会话失败：${error.message ?? error}`);
   }
 }
 

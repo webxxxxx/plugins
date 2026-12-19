@@ -314,3 +314,16 @@ body {
   .agent-turn-mark::before { transition: none; }
   .agent-turn-mark.is-busy::before { animation: none; }
 }
+
+/* 项目分组与会话删除 */
+.agent-project-create { margin: 6px 8px 4px; border: 1px dashed #b9c4d6; background: #f8fafc; color: #4b5563; border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer; text-align: left; }
+.agent-project-create:hover { background: #eef3fb; color: #1d4ed8; border-color: #93b4ef; }
+.agent-project-row { display: flex; align-items: center; gap: 5px; padding: 6px 8px 4px; margin-top: 2px; border-radius: 6px; cursor: pointer; color: #374151; font-size: 12px; font-weight: 600; }
+.agent-project-row:hover { background: #f1f5f9; }
+.agent-project-row.active { background: #e8f0ff; color: #1d4ed8; }
+.agent-project-row.legacy { cursor: default; color: #6b7280; }
+.agent-project-icon { font-size: 10px; color: #9aa3b2; width: 10px; }
+.agent-project-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-project-count { flex: 0 0 auto; font-size: 10px; color: #8a909a; font-weight: 500; }
+.agent-project-sessions { padding-left: 8px; margin-left: 8px; border-left: 1px solid #e8ecf2; }
+.agent-project-empty { color: #9aa3b2; font-size: 11px; padding: 5px 10px 7px; }
