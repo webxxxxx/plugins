@@ -1150,6 +1150,12 @@ function renderSessions() {
       const actions = document.createElement('span');
       actions.className = 'agent-project-actions';
       actions.append(
+        makeActionButton(
+          'folder',
+          '打开项目文件夹',
+          () => revealProject(group),
+          !view.revealSupported,
+        ),
         makeActionButton('edit', '重命名项目', () => renameProject(group), view.running),
         makeActionButton('trash', '删除项目', () => deleteProject(group), view.running),
       );
@@ -4000,6 +4006,14 @@ async function newSession() {
     await refresh();
   } catch (error) {
     showError(`新建会话失败：${error.message ?? error}`);
+  }
+}
+
+async function revealProject(project) {
+  try {
+    await ui.invoke('project_reveal', { name: project.name }, { timeoutMs: 15000 });
+  } catch (error) {
+    showError(`打开项目文件夹失败：${error.message ?? error}`);
   }
 }
 
