@@ -29,6 +29,7 @@ pub const CAPABILITIES: &[&str] = &[
     "subagent_children",
     "session_view",
     "session_audit",
+    "retry_turn",
     "background_tasks",
     "file_preview",
     "file_download",
@@ -126,18 +127,30 @@ impl ApprovalBridge {
             .remove(&session_id);
     }
 
-    fn remember_pending(&self, tool_call_id: &str) -> bool {
+    fn remember_pending(&self, tool_call_id: &str) -> Option<(SessionId, String)> {
         let pending = self.pending.lock().expect("approval lock poisoned");
-        let Some(entry) = pending.get(tool_call_id) else {
-            return false;
-        };
+        let entry = pending.get(tool_call_id)?;
+        let session_id = entry.request.session_id;
+        let tool_name = entry.request.tool_name.clone();
         self.remembered
             .lock()
             .expect("approval memory lock poisoned")
-            .entry(entry.request.session_id)
+            .entry(session_id)
             .or_default()
-            .insert(entry.request.tool_name.clone());
-        true
+            .insert(tool_name.clone());
+        Some((session_id, tool_name))
+    }
+
+    fn set_remembered(&self, session_id: SessionId, tools: &[String]) {
+        let mut remembered = self
+            .remembered
+            .lock()
+            .expect("approval memory lock poisoned");
+        if tools.is_empty() {
+            remembered.remove(&session_id);
+        } else {
+            remembered.insert(session_id, tools.iter().cloned().collect());
+        }
     }
 
     fn set_policy(&self, auto_approve: bool, timeout: Duration) {
@@ -305,6 +318,8 @@ struct SessionOverride {
     pinned: bool,
     #[serde(default)]
     forked_from: Option<String>,
+    #[serde(default)]
+    approved_tools: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -947,13 +962,26 @@ impl AgentPlugin {
             auto_approve,
             Duration::from_secs(timeout_secs),
         ));
-        let jobs = Arc::new(JobManager::default());
+        let jobs = Arc::new(JobManager::with_persistence(data_dir.join("jobs")));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
         let session_overrides = load_session_overrides(data_dir);
+        let mut job_rx = jobs.subscribe();
+        runtime.spawn(async move {
+            while let Ok(job) = job_rx.recv().await {
+                emit(
+                    "notifications/message",
+                    json!({
+                        "type": "job_settled",
+                        "session_id": job.session_id,
+                        "job": job,
+                    }),
+                );
+            }
+        });
         let mcp = load_mcp(data_dir);
         let core = build_core(
             &config,
@@ -1028,18 +1056,31 @@ impl AgentPlugin {
     }
 
     fn sync_session_policy(&self, session_id: SessionId) {
-        let policy = {
+        let (policy, approved_tools) = {
             let overrides = self
                 .session_overrides
                 .lock()
                 .expect("session override lock poisoned");
             let entry = overrides.sessions.get(&session_id.to_string());
-            SessionPolicy {
-                auto_approve: entry.and_then(|entry| entry.auto_approve),
-                mode: entry.and_then(|entry| entry.mode.clone()),
-            }
+            (
+                SessionPolicy {
+                    auto_approve: entry.and_then(|entry| entry.auto_approve),
+                    mode: entry.and_then(|entry| entry.mode.clone()),
+                },
+                entry
+                    .map(|entry| entry.approved_tools.clone())
+                    .unwrap_or_default(),
+            )
         };
         self.bridge.set_session_policy(session_id, policy);
+        self.bridge.set_remembered(session_id, &approved_tools);
+    }
+
+    fn active_session_id(&self) -> Option<SessionId> {
+        self.runtime.block_on(async {
+            let state = self.state.lock().await;
+            state.active.as_ref().map(|active| active.id)
+        })
     }
 
     fn active_path(&self) -> PathBuf {
@@ -1967,7 +2008,7 @@ impl AgentPlugin {
                 .iter()
                 .filter(|task| task["status"].as_str() == Some("running"))
                 .count();
-            let jobs = self.jobs.list();
+            let jobs = self.jobs.list_for(Some(session_id));
             let running_count = running_count
                 + jobs
                     .iter()
@@ -3626,13 +3667,18 @@ impl AgentPlugin {
         let object = arguments
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        if !object.is_empty() {
-            return Err(format!(
-                "unknown argument: {}",
-                object.keys().next().cloned().unwrap_or_default()
-            ));
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
         }
-        Ok(json!({"ok": true, "jobs": self.jobs.list()}).to_string())
+        let requested = optional_session_id(object)?;
+        let session_id = requested.or_else(|| self.active_session_id());
+        let jobs = match session_id {
+            Some(id) => self.jobs.list_for(Some(id)),
+            None => Vec::new(),
+        };
+        Ok(json!({"ok": true, "jobs": jobs}).to_string())
     }
 
     fn jobs_output(&self, arguments: &Value) -> Result<String, String> {
@@ -3649,7 +3695,10 @@ impl AgentPlugin {
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| "id must be a non-empty string".to_string())?;
-        let Some(job) = self.jobs.output(id) else {
+        let session_id = self
+            .active_session_id()
+            .ok_or_else(|| "没有活动会话".to_string())?;
+        let Some(job) = self.jobs.output_for(Some(session_id), id) else {
             return Err(format!("后台任务不存在：{id}"));
         };
         Ok(json!({"ok": true, "job": job}).to_string())
@@ -3657,7 +3706,10 @@ impl AgentPlugin {
 
     fn jobs_kill(&self, arguments: &Value) -> Result<String, String> {
         let id = job_id_argument(arguments)?;
-        let Some(job) = self.jobs.kill(&id)? else {
+        let session_id = self
+            .active_session_id()
+            .ok_or_else(|| "没有活动会话".to_string())?;
+        let Some(job) = self.jobs.kill_for(Some(session_id), &id)? else {
             return Err(format!("后台任务不存在：{id}"));
         };
         Ok(json!({"ok": true, "job": job}).to_string())
@@ -3665,8 +3717,49 @@ impl AgentPlugin {
 
     fn jobs_remove(&self, arguments: &Value) -> Result<String, String> {
         let id = job_id_argument(arguments)?;
-        let removed = self.jobs.remove(&id)?;
+        let session_id = self
+            .active_session_id()
+            .ok_or_else(|| "没有活动会话".to_string())?;
+        let removed = self.jobs.remove_for(Some(session_id), &id)?;
         Ok(json!({"ok": true, "removed": removed}).to_string())
+    }
+
+    fn retry_turn(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        let active = self
+            .active_session_id()
+            .ok_or_else(|| "没有活动会话".to_string())?;
+        let session_id = requested.unwrap_or(active);
+        if session_id != active {
+            return Err("请先切换到该会话再重试".to_string());
+        }
+        let (prompt, attachments) = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let entry = overrides.sessions.get(&session_id.to_string());
+            (
+                entry
+                    .and_then(|entry| entry.user_prompts.last().cloned())
+                    .unwrap_or_default(),
+                entry
+                    .and_then(|entry| entry.user_attachments.last().cloned())
+                    .unwrap_or_default(),
+            )
+        };
+        if prompt.trim().is_empty() && attachments.is_empty() {
+            return Err("没有可重试的用户输入".to_string());
+        }
+        self.chat(&json!({"prompt": prompt, "attachments": attachments}))
     }
 
     fn chat(&self, arguments: &Value) -> Result<String, String> {
@@ -3899,8 +3992,24 @@ impl AgentPlugin {
         if remember && decision != ApprovalDecision::Approve {
             return Err("只有批准时才能记住本会话授权".to_string());
         }
-        if remember && !self.bridge.remember_pending(tool_call_id) {
-            return Err(format!("没有待处理的审批：{tool_call_id}"));
+        if remember {
+            let Some((session_id, tool_name)) = self.bridge.remember_pending(tool_call_id) else {
+                return Err(format!("没有待处理的审批：{tool_call_id}"));
+            };
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides
+                    .sessions
+                    .entry(session_id.to_string())
+                    .or_default();
+                if !entry.approved_tools.iter().any(|item| item == &tool_name) {
+                    entry.approved_tools.push(tool_name);
+                }
+            }
+            self.save_session_overrides()?;
         }
         if !self.bridge.resolve(tool_call_id, decision) {
             return Err(format!("没有待处理的审批：{tool_call_id}"));
@@ -3934,6 +4043,7 @@ impl Plugin for AgentPlugin {
             "subagent_children" => self.subagent_children(arguments),
             "session_view" => self.session_view(arguments),
             "session_audit" => self.session_audit(arguments),
+            "retry_turn" => self.retry_turn(arguments),
             "background_tasks" => self.background_tasks(arguments),
             "file_preview" => self.file_preview(arguments),
             "file_download" => self.file_download(arguments),
@@ -5420,13 +5530,17 @@ mod tests {
                 "echo plugin-job-ok".to_string(),
             ]
         };
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let active_session = parse_session_id(state["session_id"].as_str().expect("session id"))
+            .expect("parse session");
         let started = plugin
             .runtime
-            .block_on(
-                plugin
-                    .jobs
-                    .start(temp.path().to_path_buf(), temp.path().to_path_buf(), echo),
-            )
+            .block_on(plugin.jobs.start(
+                Some(active_session),
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                echo,
+            ))
             .expect("start job");
         let jobs = call_json(&mut plugin, "jobs_list", &json!({}));
         assert!(jobs["jobs"]
@@ -5478,7 +5592,7 @@ mod tests {
                     },
                 },
             );
-        assert!(bridge.remember_pending("remember-call"));
+        assert!(bridge.remember_pending("remember-call").is_some());
         let request = ApprovalRequest {
             session_id,
             workspace: std::path::PathBuf::from("."),

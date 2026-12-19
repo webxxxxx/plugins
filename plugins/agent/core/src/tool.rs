@@ -91,6 +91,8 @@ pub struct ToolContext {
     pub event_tx: Option<tokio::sync::mpsc::Sender<crate::event::AgentEvent>>,
     /// 允许 `read_file` 只读访问的额外资源根（技能目录）。
     pub read_roots: Vec<PathBuf>,
+    /// 当前工具调用所属会话；用于后台任务会话隔离。
+    pub session_id: Option<crate::ids::SessionId>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -105,6 +107,7 @@ impl std::fmt::Debug for ToolContext {
             )
             .field("event_tx", &self.event_tx.as_ref().map(|_| "<configured>"))
             .field("read_roots", &self.read_roots.len())
+            .field("session_id", &self.session_id)
             .finish()
     }
 }

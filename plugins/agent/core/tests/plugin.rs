@@ -69,6 +69,7 @@ fn test_context() -> ToolContext {
         subagent_spawner: None,
         event_tx: None,
         read_roots: Vec::new(),
+        session_id: None,
     }
 }
 

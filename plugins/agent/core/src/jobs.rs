@@ -5,11 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::task::AbortHandle;
 
+use crate::ids::SessionId;
 use crate::tools::exec::kill_process_tree;
 
 const DEFAULT_MAX_JOBS: usize = 32;
@@ -27,6 +28,7 @@ enum JobStatus {
     Running,
     Stopping,
     Settled,
+    Interrupted,
 }
 
 impl JobStatus {
@@ -35,6 +37,7 @@ impl JobStatus {
             JobStatus::Running => "running",
             JobStatus::Stopping => "stopping",
             JobStatus::Settled => "settled",
+            JobStatus::Interrupted => "interrupted",
         }
     }
 }
@@ -54,6 +57,7 @@ struct OutputBuffer {
 
 struct JobEntry {
     id: String,
+    session_id: Option<SessionId>,
     command: Vec<String>,
     workspace: PathBuf,
     cwd: PathBuf,
@@ -73,7 +77,7 @@ impl JobEntry {
             Some(format_job_output(
                 &output.stdout,
                 &output.stderr,
-                state.status != JobStatus::Running && state.status != JobStatus::Stopping,
+                matches!(state.status, JobStatus::Settled | JobStatus::Interrupted),
                 output.truncated,
                 state.exit_code,
             ))
@@ -82,6 +86,7 @@ impl JobEntry {
         };
         JobSnapshot {
             id: self.id.clone(),
+            session_id: self.session_id.map(|id| id.to_string()),
             command: self.command.clone(),
             workspace: self.workspace.display().to_string(),
             cwd: self.cwd.display().to_string(),
@@ -120,9 +125,11 @@ impl Drop for JobEntry {
 }
 
 /// 后台任务快照；`output` 仅在读取输出或指定包含输出时返回。
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct JobSnapshot {
     pub id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub command: Vec<String>,
     pub workspace: String,
     pub cwd: String,
@@ -140,6 +147,8 @@ struct JobInner {
     next_id: AtomicU64,
     max_jobs: usize,
     max_output_bytes: usize,
+    persist_dir: Option<PathBuf>,
+    settled_tx: tokio::sync::broadcast::Sender<JobSnapshot>,
 }
 
 impl Drop for JobInner {
@@ -172,22 +181,70 @@ impl Default for JobManager {
     }
 }
 
+fn parse_job_session(text: &str) -> Option<SessionId> {
+    let raw = text.strip_prefix("session-")?;
+    raw.parse::<u64>().ok().map(SessionId::from)
+}
+
 impl JobManager {
     /// 创建管理器；`max_jobs` 与 `max_output_bytes` 至少为 1。
     pub fn new(max_jobs: usize, max_output_bytes: usize) -> Self {
+        let (settled_tx, _) = tokio::sync::broadcast::channel(64);
         Self {
             inner: Arc::new(JobInner {
                 jobs: Mutex::new(HashMap::new()),
                 next_id: AtomicU64::new(0),
                 max_jobs: max_jobs.max(1),
                 max_output_bytes: max_output_bytes.max(1),
+                persist_dir: None,
+                settled_tx,
             }),
         }
+    }
+
+    /// 创建带持久化目录的管理器；加载已有任务快照，运行中任务标记为 interrupted。
+    pub fn with_persistence(dir: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        let (settled_tx, _) = tokio::sync::broadcast::channel(64);
+        let mut jobs = HashMap::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let Ok(snapshot) = serde_json::from_str::<JobSnapshot>(&text) else {
+                    continue;
+                };
+                if let Some(job) = job_from_snapshot(snapshot, DEFAULT_MAX_OUTPUT_BYTES) {
+                    jobs.insert(job.id.clone(), Arc::new(job));
+                }
+            }
+        }
+        Self {
+            inner: Arc::new(JobInner {
+                jobs: Mutex::new(jobs),
+                next_id: AtomicU64::new(0),
+                max_jobs: DEFAULT_MAX_JOBS,
+                max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+                persist_dir: Some(dir),
+                settled_tx,
+            }),
+        }
+    }
+
+    /// 订阅任务结束通知。
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<JobSnapshot> {
+        self.inner.settled_tx.subscribe()
     }
 
     /// 启动一个后台命令；工作目录必须已经由调用方解析并校验。
     pub async fn start(
         &self,
+        session_id: Option<SessionId>,
         workspace: PathBuf,
         cwd: PathBuf,
         argv: Vec<String>,
@@ -215,6 +272,7 @@ impl JobManager {
         let id = format!("job-{started_at_ms}-{counter}");
         let entry = Arc::new(JobEntry {
             id: id.clone(),
+            session_id,
             command: argv,
             workspace,
             cwd,
@@ -243,6 +301,7 @@ impl JobManager {
         let stdout_task = tokio::spawn(pump_stream(stdout, Arc::clone(&entry), false));
         let stderr_task = tokio::spawn(pump_stream(stderr, Arc::clone(&entry), true));
         let watcher_entry = Arc::clone(&entry);
+        let inner = Arc::clone(&self.inner);
         let watcher = tokio::spawn(async move {
             let status = child.wait().await;
             let readers = async {
@@ -252,40 +311,65 @@ impl JobManager {
             let _ = tokio::time::timeout(Duration::from_millis(500), readers).await;
             watcher_entry.pid.store(0, Ordering::Relaxed);
             watcher_entry.settle(status.ok().and_then(|status| status.code()));
+            let snapshot = watcher_entry.snapshot(true);
+            persist_snapshot(&inner, &snapshot);
+            let _ = inner.settled_tx.send(snapshot);
         });
         if let Ok(mut abort) = entry.abort.lock() {
             *abort = Some(watcher.abort_handle());
         }
+        let snapshot = entry.snapshot(true);
+        persist_snapshot(&self.inner, &snapshot);
         Ok(entry.snapshot(false))
     }
 
-    /// 列出全部任务（按开始时间倒序，不含输出正文）。
-    pub fn list(&self) -> Vec<JobSnapshot> {
+    /// 列出任务（按开始时间倒序，不含输出正文）；`session_id` 为 None 时返回全部。
+    pub fn list_for(&self, session_id: Option<SessionId>) -> Vec<JobSnapshot> {
         let jobs = self.inner.jobs.lock().expect("job map lock poisoned");
-        let mut snapshots: Vec<JobSnapshot> =
-            jobs.values().map(|entry| entry.snapshot(false)).collect();
+        let mut snapshots: Vec<JobSnapshot> = jobs
+            .values()
+            .filter(|entry| session_id.is_none() || entry.session_id == session_id)
+            .map(|entry| entry.snapshot(false))
+            .collect();
         snapshots.sort_by(|left, right| right.started_at_ms.cmp(&left.started_at_ms));
         snapshots
     }
 
-    /// 读取任务状态与输出。
-    pub fn output(&self, id: &str) -> Option<JobSnapshot> {
-        let jobs = self.inner.jobs.lock().expect("job map lock poisoned");
-        jobs.get(id).map(|entry| entry.snapshot(true))
+    /// 列出全部任务（按开始时间倒序，不含输出正文）。
+    pub fn list(&self) -> Vec<JobSnapshot> {
+        self.list_for(None)
     }
 
-    /// 停止任务；已结束的任务原样返回状态。
-    pub fn kill(&self, id: &str) -> Result<Option<JobSnapshot>, String> {
-        let entry = {
-            let jobs = self.inner.jobs.lock().expect("job map lock poisoned");
-            jobs.get(id).cloned()
-        };
-        let Some(entry) = entry else {
+    fn entry_for(&self, id: &str, session_id: Option<SessionId>) -> Option<Arc<JobEntry>> {
+        let jobs = self.inner.jobs.lock().expect("job map lock poisoned");
+        jobs.get(id)
+            .filter(|entry| session_id.is_none() || entry.session_id == session_id)
+            .cloned()
+    }
+
+    /// 读取任务状态与输出；按会话过滤。
+    pub fn output_for(&self, session_id: Option<SessionId>, id: &str) -> Option<JobSnapshot> {
+        self.entry_for(id, session_id)
+            .map(|entry| entry.snapshot(true))
+    }
+
+    /// 读取任务状态与输出。
+    pub fn output(&self, id: &str) -> Option<JobSnapshot> {
+        self.output_for(None, id)
+    }
+
+    /// 停止任务；按会话过滤，已结束的任务原样返回状态。
+    pub fn kill_for(
+        &self,
+        session_id: Option<SessionId>,
+        id: &str,
+    ) -> Result<Option<JobSnapshot>, String> {
+        let Some(entry) = self.entry_for(id, session_id) else {
             return Ok(None);
         };
         let (status, pid) = {
             let mut state = entry.state.lock().expect("job state lock poisoned");
-            if state.status == JobStatus::Settled {
+            if matches!(state.status, JobStatus::Settled | JobStatus::Interrupted) {
                 return Ok(Some(entry.snapshot(false)));
             }
             state.status = JobStatus::Stopping;
@@ -298,18 +382,32 @@ impl JobManager {
         Ok(Some(entry.snapshot(false)))
     }
 
-    /// 删除已结束任务；运行中的任务返回错误。
-    pub fn remove(&self, id: &str) -> Result<bool, String> {
+    /// 停止任务；已结束的任务原样返回状态。
+    pub fn kill(&self, id: &str) -> Result<Option<JobSnapshot>, String> {
+        self.kill_for(None, id)
+    }
+
+    /// 删除已结束任务；按会话过滤，运行中的任务返回错误。
+    pub fn remove_for(&self, session_id: Option<SessionId>, id: &str) -> Result<bool, String> {
         let mut jobs = self.inner.jobs.lock().expect("job map lock poisoned");
         let Some(entry) = jobs.get(id) else {
             return Ok(false);
         };
-        let settled = entry.state.lock().expect("job state lock poisoned").status == JobStatus::Settled;
-        if !settled {
+        if session_id.is_some() && entry.session_id != session_id {
+            return Ok(false);
+        }
+        let status = entry.state.lock().expect("job state lock poisoned").status;
+        if !matches!(status, JobStatus::Settled | JobStatus::Interrupted) {
             return Err("任务仍在运行，需先停止或等待结束".to_string());
         }
         jobs.remove(id);
+        remove_persisted(&self.inner, id);
         Ok(true)
+    }
+
+    /// 删除已结束任务；运行中的任务返回错误。
+    pub fn remove(&self, id: &str) -> Result<bool, String> {
+        self.remove_for(None, id)
     }
 
     fn cleanup_for_capacity(&self) -> Result<(), String> {
@@ -320,7 +418,10 @@ impl JobManager {
         let mut settled: Vec<(String, u64)> = jobs
             .iter()
             .filter(|(_, entry)| {
-                entry.state.lock().expect("job state lock poisoned").status == JobStatus::Settled
+                matches!(
+                    entry.state.lock().expect("job state lock poisoned").status,
+                    JobStatus::Settled | JobStatus::Interrupted
+                )
             })
             .map(|(id, entry)| (id.clone(), entry.started_at_ms))
             .collect();
@@ -330,12 +431,75 @@ impl JobManager {
                 break;
             }
             jobs.remove(&id);
+            remove_persisted(&self.inner, &id);
         }
         if jobs.len() >= self.inner.max_jobs {
             return Err("后台任务数量已达上限，请先结束并清理旧任务".to_string());
         }
         Ok(())
     }
+}
+
+fn persist_snapshot(inner: &JobInner, snapshot: &JobSnapshot) {
+    let Some(dir) = &inner.persist_dir else {
+        return;
+    };
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        eprintln!("持久化后台任务失败：{error}");
+        return;
+    }
+    let path = dir.join(format!("{}.json", snapshot.id));
+    match serde_json::to_string_pretty(snapshot) {
+        Ok(text) => {
+            if let Err(error) = std::fs::write(&path, text) {
+                eprintln!("写入后台任务快照失败：{error}");
+            }
+        }
+        Err(error) => eprintln!("序列化后台任务失败：{error}"),
+    }
+}
+
+fn remove_persisted(inner: &JobInner, id: &str) {
+    if let Some(dir) = &inner.persist_dir {
+        let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
+    }
+}
+
+fn job_from_snapshot(snapshot: JobSnapshot, max_output_bytes: usize) -> Option<JobEntry> {
+    let session_id = snapshot.session_id.as_deref().and_then(parse_job_session);
+    let status = match snapshot.status.as_str() {
+        "settled" => JobStatus::Settled,
+        "running" | "stopping" => JobStatus::Interrupted,
+        "interrupted" => JobStatus::Interrupted,
+        _ => return None,
+    };
+    let output_text = snapshot.output.unwrap_or_default();
+    let total = output_text.len().min(max_output_bytes);
+    let stdout = output_text.as_bytes()[..total].to_vec();
+    Some(JobEntry {
+        id: snapshot.id,
+        session_id,
+        command: snapshot.command,
+        workspace: PathBuf::from(snapshot.workspace),
+        cwd: PathBuf::from(snapshot.cwd),
+        started_at_ms: snapshot.started_at_ms,
+        max_output_bytes,
+        state: Mutex::new(JobState {
+            status,
+            finished_at_ms: snapshot.finished_at_ms.or_else(|| {
+                matches!(status, JobStatus::Interrupted).then_some(now_ms())
+            }),
+            exit_code: snapshot.exit_code,
+        }),
+        output: Mutex::new(OutputBuffer {
+            stdout,
+            stderr: Vec::new(),
+            total,
+            truncated: snapshot.stdout_truncated || snapshot.stderr_truncated,
+        }),
+        pid: AtomicU64::new(0),
+        abort: Mutex::new(None),
+    })
 }
 
 async fn pump_stream<R>(reader: Option<R>, entry: Arc<JobEntry>, _stderr: bool)

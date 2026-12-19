@@ -20,6 +20,7 @@ fn test_context(workspace: &Path) -> ToolContext {
         subagent_spawner: None,
         event_tx: None,
         read_roots: Vec::new(),
+        session_id: None,
     }
 }
 
@@ -254,6 +255,7 @@ async fn exec_cancel_aborts_running_command() {
         subagent_spawner: None,
         event_tx: None,
         read_roots: Vec::new(),
+        session_id: None,
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();
