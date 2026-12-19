@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "id": "web-fetch",
+  "name": "Web Fetch",
+  "version": "0.1.0",
+  "desc": "工具型插件：匿名抓取 HTTP(S) URL，返回状态码、最终 URL 与文本/Markdown 正文；只跟随同源重定向，支持字节与输出上限",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/web-fetch",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/web-fetch/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.2.6",
+  "protocol": 1,
+  "modes": [
+    "tool"
+  ],
+  "exec": {
+    "path": "payload/bin/web-fetch",
+    "ready": "exec"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/web-fetch",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "fetch",
+      "desc": "抓取一个 HTTP(S) URL，返回外部不可信数据提示、最终 URL、HTTP 状态码与 Markdown/文本正文；非 2xx 也作为结果返回，二进制或不受支持的内容类型返回错误。",
+      "hook": {
+        "path": "payload/bin/web-fetch",
+        "args": [
+          "fetch"
+        ],
+        "timeout": 60
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "description": "要抓取的 HTTP(S) URL；禁止内嵌用户名/密码"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "string",
+        "description": "面向模型的抓取结果文本：外部内容提示、最终 URL、HTTP 状态码、Markdown/文本正文与截断提示"
+      }
+    }
+  ]
+}

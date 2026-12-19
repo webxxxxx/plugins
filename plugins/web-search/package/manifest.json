@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "id": "web-search",
+  "name": "Web Search",
+  "version": "0.1.0",
+  "desc": "工具型插件：通过 DeepSeek Search API 搜索 Web，返回带来源 URL、标题、摘要、日期与引用指引的文本结果；API Key 可在配置中填写，也可回退到 DEEPSEEK_API_KEY",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/web-search",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/web-search/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.2.6",
+  "protocol": 1,
+  "modes": [
+    "tool"
+  ],
+  "exec": {
+    "path": "payload/bin/web-search",
+    "ready": "exec"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/web-search",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "search",
+      "desc": "搜索 Web：queries 是一次调用中的查询词数组，返回外部不可信数据提示、来源列表与引用要求。结果会按 URL 去重并按来源轮转合并。",
+      "hook": {
+        "path": "payload/bin/web-search",
+        "args": [
+          "search"
+        ],
+        "timeout": 60
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queries": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "要搜索的查询词列表；完全相同的重复查询会合并"
+          }
+        },
+        "required": [
+          "queries"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "string",
+        "description": "面向模型的搜索结果文本：外部内容提示、来源 Markdown 列表、截断提示与引用指引"
+      }
+    }
+  ]
+}

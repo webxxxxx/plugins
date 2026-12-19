@@ -1,0 +1,43 @@
+{
+  "schema": 2,
+  "title": "Web Fetch",
+  "format": "json",
+  "fields": [
+    {
+      "key": "timeout_ms",
+      "label": "请求超时（毫秒）",
+      "type": "integer",
+      "min": 1,
+      "max": 300000,
+      "default": 30000,
+      "description": "单次 HTTP 请求的超时时间。"
+    },
+    {
+      "key": "max_response_bytes",
+      "label": "响应体字节上限",
+      "type": "integer",
+      "min": 1,
+      "max": 20000000,
+      "default": 5000000,
+      "description": "超过后停止读取并标记内容截断。"
+    },
+    {
+      "key": "max_output_chars",
+      "label": "输出字符上限",
+      "type": "integer",
+      "min": 1,
+      "max": 1000000,
+      "default": 200000,
+      "description": "Markdown/文本正文在结果中的字符上限。"
+    },
+    {
+      "key": "max_redirects",
+      "label": "同源重定向上限",
+      "type": "integer",
+      "min": 0,
+      "max": 20,
+      "default": 5,
+      "description": "只跟随同源重定向；超过跳数或跨源重定向会失败。"
+    }
+  ]
+}

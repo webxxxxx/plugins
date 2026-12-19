@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "web-search",
+  "generated_at": "2026-12-19T00:00:00Z",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "released": "2026-12-19T00:00:00Z",
+      "notes": "- 新增 tool 模式 Web 搜索插件：DeepSeek Search API、多查询合并、来源引用与外部内容提示"
+    }
+  ]
+}
