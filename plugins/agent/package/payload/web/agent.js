@@ -83,6 +83,12 @@ const view = {
   stopRequested: false,
   sessionMenu: null,
   atMenu: null,
+  atMenuCleanup: null,
+  atMenuFiles: [],
+  atMenuIndex: 0,
+  atMenuToken: null,
+  atMenuTimer: null,
+  atMenuRequest: 0,
   compactions: [],
   slashData: null,
   slashMenu: null,
@@ -1757,7 +1763,7 @@ function openSessionMenu(anchor, session) {
   };
 }
 
-function closeAtMenu() {
+function destroyAtMenu() {
   if (view.atMenu) {
     view.atMenu.remove();
     view.atMenu = null;
@@ -1766,6 +1772,46 @@ function closeAtMenu() {
     view.atMenuCleanup();
     view.atMenuCleanup = null;
   }
+  view.atMenuFiles = [];
+  view.atMenuIndex = 0;
+}
+
+function closeAtMenu() {
+  if (view.atMenuTimer !== null && view.atMenuTimer !== undefined) {
+    window.clearTimeout(view.atMenuTimer);
+    view.atMenuTimer = null;
+  }
+  view.atMenuRequest = (view.atMenuRequest ?? 0) + 1;
+  view.atMenuToken = null;
+  destroyAtMenu();
+}
+
+function currentAtToken(input) {
+  if (!input) return null;
+  const value = input.value ?? '';
+  const cursor = input.selectionStart ?? value.length;
+  const before = value.slice(0, cursor);
+  const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
+  if (!match) return null;
+  const query = match[1];
+  return {
+    start: cursor - query.length - 1,
+    end: cursor,
+    query,
+  };
+}
+
+function updateAtSelection() {
+  const menu = view.atMenu;
+  if (!menu) return;
+  const buttons = [...menu.querySelectorAll('button')];
+  buttons.forEach((button, index) => {
+    button.classList.toggle('selected', index === view.atMenuIndex);
+  });
+  const current = buttons[view.atMenuIndex];
+  if (current?.scrollIntoView) {
+    current.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function insertAtReference(file) {
@@ -1773,8 +1819,18 @@ function insertAtReference(file) {
   if (!input) return;
   const insert = `@${file} `;
   const value = input.value;
-  const start = input.selectionStart ?? value.length;
-  const end = input.selectionEnd ?? value.length;
+  let start = input.selectionStart ?? value.length;
+  let end = input.selectionEnd ?? value.length;
+  const token = view.atMenuToken;
+  if (
+    token &&
+    token.start >= 0 &&
+    token.end <= value.length &&
+    value.slice(token.start, token.end).startsWith('@')
+  ) {
+    start = token.start;
+    end = token.end;
+  }
   input.value = `${value.slice(0, start)}${insert}${value.slice(end)}`;
   const position = start + insert.length;
   input.focus();
@@ -1783,28 +1839,38 @@ function insertAtReference(file) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-async function openAtMenu(anchor) {
-  closeAtMenu();
+async function openAtMenu(anchor, query = '') {
+  const request = (view.atMenuRequest = (view.atMenuRequest ?? 0) + 1);
+  destroyAtMenu();
   try {
-    const raw = await ui.invoke('file_suggest', { query: '' }, { timeoutMs: 15000 });
+    const raw = await ui.invoke(
+      'file_suggest',
+      { query },
+      { timeoutMs: 15000 },
+    );
+    if (view.atMenuRequest !== request) return;
     const data = JSON.parse(raw);
     const files = Array.isArray(data.files) ? data.files : [];
     const menu = document.createElement('div');
     menu.className = 'agent-at-menu';
     if (files.length === 0) {
-      menu.textContent = '工作区暂无可引用文件';
+      const empty = document.createElement('div');
+      empty.className = 'agent-at-empty';
+      empty.textContent = query ? '没有匹配的文件' : '工作区暂无可引用文件';
+      menu.append(empty);
     } else {
-      for (const file of files) {
+      files.forEach((file, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = `@${file}`;
         button.addEventListener('click', (event) => {
           event.stopPropagation();
+          view.atMenuIndex = index;
           insertAtReference(file);
           closeAtMenu();
         });
         menu.append(button);
-      }
+      });
     }
     document.body.append(menu);
     const rect = anchor.getBoundingClientRect();
@@ -1817,6 +1883,9 @@ async function openAtMenu(anchor) {
     menu.style.left = `${Math.max(8, left)}px`;
     menu.style.top = `${Math.max(8, top)}px`;
     view.atMenu = menu;
+    view.atMenuFiles = files;
+    view.atMenuIndex = 0;
+    updateAtSelection();
     const onDocumentClick = () => closeAtMenu();
     const onKeydown = (event) => {
       if (event.key === 'Escape') closeAtMenu();
@@ -1828,8 +1897,77 @@ async function openAtMenu(anchor) {
       document.removeEventListener('keydown', onKeydown);
     };
   } catch (error) {
-    showError(`读取工作区文件失败：${error.message ?? error}`);
+    if (view.atMenuRequest === request) {
+      showError(`读取工作区文件失败：${error.message ?? error}`);
+    }
   }
+}
+
+function updateAtMenu() {
+  const input = promptInput();
+  if (!input || input.disabled || view.activeTab !== 'main') {
+    closeAtMenu();
+    return;
+  }
+  const token = currentAtToken(input);
+  if (!token) {
+    closeAtMenu();
+    return;
+  }
+  view.atMenuToken = token;
+  const anchor = view.composerUi?.at || input;
+  if (view.atMenuTimer !== null && view.atMenuTimer !== undefined) {
+    window.clearTimeout(view.atMenuTimer);
+  }
+  const scheduled = { start: token.start, end: token.end, query: token.query };
+  view.atMenuTimer = window.setTimeout(() => {
+    view.atMenuTimer = null;
+    const current = currentAtToken(promptInput());
+    if (
+      !current ||
+      current.start !== scheduled.start ||
+      current.end !== scheduled.end ||
+      current.query !== scheduled.query
+    ) {
+      return;
+    }
+    view.atMenuToken = current;
+    openAtMenu(anchor, current.query);
+  }, 120);
+}
+
+function handleAtKeydown(event) {
+  if (!view.atMenu) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeAtMenu();
+    return true;
+  }
+  if (!view.atMenuToken) return false;
+  const files = view.atMenuFiles ?? [];
+  if (files.length === 0) return false;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    view.atMenuIndex = (view.atMenuIndex + 1) % files.length;
+    updateAtSelection();
+    return true;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    view.atMenuIndex = (view.atMenuIndex - 1 + files.length) % files.length;
+    updateAtSelection();
+    return true;
+  }
+  if (event.key === 'Enter' || event.key === 'Tab') {
+    event.preventDefault();
+    const file = files[view.atMenuIndex] ?? files[0];
+    if (file) {
+      insertAtReference(file);
+      closeAtMenu();
+    }
+    return true;
+  }
+  return false;
 }
 
 function renderSearchResults(container, results) {
@@ -5338,7 +5476,8 @@ function ensureComposerToolbar() {
   at.textContent = '@';
   at.addEventListener('click', (event) => {
     event.stopPropagation();
-    openAtMenu(at);
+    view.atMenuToken = null;
+    openAtMenu(at, '');
   });
   const preset = document.createElement('button');
   preset.type = 'button';
@@ -6724,6 +6863,7 @@ function bindEvents() {
     await submit();
   });
   input?.addEventListener('keydown', (event) => {
+    if (handleAtKeydown(event)) return;
     if (handleSlashKeydown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -6734,12 +6874,16 @@ function bindEvents() {
     autoSize(input);
     updateSendButton();
     updateSlashMenu();
+    updateAtMenu();
   });
   input?.addEventListener('keyup', (event) => {
     if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) return;
     updateSlashMenu();
   });
-  input?.addEventListener('click', () => updateSlashMenu());
+  input?.addEventListener('click', () => {
+    updateSlashMenu();
+    updateAtMenu();
+  });
   input?.addEventListener('paste', (event) => {
     const files = [...(event.clipboardData?.items ?? [])]
       .filter((item) => item.kind === 'file')
@@ -6754,6 +6898,7 @@ function bindEvents() {
   });
   window.addEventListener('resize', () => {
     hideSlashMenu();
+    closeAtMenu();
     applyMobileLayout();
   });
   newSessionButton?.addEventListener('click', newSession);

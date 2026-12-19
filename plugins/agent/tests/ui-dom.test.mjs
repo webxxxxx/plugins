@@ -70,7 +70,14 @@ export function pluginUI() {
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify({ ok: true, commands: [], skills: [] });
       if (name === 'file_preview') return JSON.stringify(filePreview ?? { ok: false });
-      if (name === 'file_suggest') return JSON.stringify({ ok: true, files: fileSuggest ?? [] });
+      if (name === 'file_suggest') {
+        const all = fileSuggest ?? [];
+        const query = String(args.query ?? '').trim().toLowerCase();
+        return JSON.stringify({
+          ok: true,
+          files: all.filter((file) => !query || String(file).toLowerCase().includes(query)),
+        });
+      }
       if (name === 'session_view') {
         if (historyOlder && args.session_id === state.session_id) {
           return JSON.stringify({
@@ -765,6 +772,43 @@ await runCheck(
   { atmenu: 'true' },
 );
 console.log('ui-dom @ menu layout test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    fileSuggest: ['file-1.ts', 'other-2.ts', 'nested/file-1-extra.ts'],
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    if (textarea) {
+      textarea.value = '@file-1';
+      textarea.setSelectionRange(7, 7);
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await new Promise((r) => setTimeout(r, 350));
+    const calls = globalThis.__pluginArgs ?? [];
+    const suggestCall = [...calls].reverse().find((call) => call.name === 'file_suggest');
+    const menu = document.querySelector('.agent-at-menu');
+    const rows = [...(menu?.querySelectorAll('button') ?? [])];
+    body.dataset.atquery = String(
+      suggestCall?.args?.query === 'file-1' &&
+        rows.length === 2 &&
+        rows.every((row) => row.textContent.includes('file-1')),
+    );
+    textarea?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.atautocomplete = String(
+      textarea?.value === '@file-1.ts ' &&
+        !document.querySelector('.agent-at-menu'),
+    );
+  }, 1200);`,
+  { atquery: 'true', atautocomplete: 'true' },
+);
+console.log('ui-dom @ typing autocomplete test passed');
 
 await runCheck(
   browser,
