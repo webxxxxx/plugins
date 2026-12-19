@@ -1263,3 +1263,9 @@ body {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
+
+
+/* 当前打开会话与 hover 使用同一高亮颜色 */
+.agent-session-row.active,
+.agent-session-row:hover,
+.agent-session-row.active:hover { background: #e8ebef !important; }
