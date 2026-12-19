@@ -1497,6 +1497,17 @@ function closeMobileSidebar() {
   applyMobileLayout();
 }
 
+function collapseMobileComposer() {
+  if (!view.mobileComposerOpen) return;
+  view.mobileComposerOpen = false;
+  hideSlashMenu();
+  const input = promptInput();
+  if (input && document.activeElement === input) input.blur();
+  applyMobileLayout();
+  updateScrollBottomButton();
+  scheduleVirtualUpdate();
+}
+
 function updateChrome() {
   const active = view.sessions.find((session) => session.id === view.sessionId);
   const fileActive = activeFileTab();
@@ -6659,11 +6670,28 @@ function bindEvents() {
   refreshButton?.addEventListener('click', refresh);
   const messagesScroll = byId('messages_scroll');
   let railTimer = null;
+  let mobileScrollIntent = false;
+  let mobileScrollIntentTimer = null;
+  const markMobileScrollIntent = () => {
+    if (!isMobileLayout()) return;
+    mobileScrollIntent = true;
+    window.clearTimeout(mobileScrollIntentTimer);
+    mobileScrollIntentTimer = window.setTimeout(() => {
+      mobileScrollIntent = false;
+    }, 800);
+  };
+  messagesScroll?.addEventListener('touchstart', markMobileScrollIntent, { passive: true });
+  messagesScroll?.addEventListener('touchmove', markMobileScrollIntent, { passive: true });
+  messagesScroll?.addEventListener('wheel', markMobileScrollIntent, { passive: true });
   messagesScroll?.addEventListener(
     'scroll',
     () => {
       const vl = view.virtualList;
       const scroller = byId('messages_scroll');
+      if (isMobileLayout() && view.mobileComposerOpen && mobileScrollIntent) {
+        mobileScrollIntent = false;
+        collapseMobileComposer();
+      }
       if (scroller) {
         const atBottom = isNearScrollBottom(scroller);
         view.followBottom = atBottom;

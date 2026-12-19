@@ -856,9 +856,51 @@ await runCheck(
         findButton()?.hidden === true &&
         scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4,
     );
+    document.querySelector('.agent-mobile-composer-trigger')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    if (input) {
+      input.value = 'draft 草稿';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.mobilecomposeropen = String(
+      body.classList.contains('agent-mobile-composer-open') &&
+        getComputedStyle(composer)?.display === 'flex',
+    );
+    if (scroller) {
+      scroller.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      scroller.scrollTop = 20;
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    const trigger = document.querySelector('.agent-mobile-composer-trigger');
+    body.dataset.mobilecomposerscroll = String(
+      !body.classList.contains('agent-mobile-composer-open') &&
+        getComputedStyle(composer)?.display === 'none' &&
+        getComputedStyle(trigger)?.display !== 'none' &&
+        input?.value === 'draft 草稿',
+    );
+    trigger?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.mobilecomposerdraft = String(
+      body.classList.contains('agent-mobile-composer-open') &&
+        input?.value === 'draft 草稿',
+    );
   }, 1200);`,
-  { mobilescroll: 'true', mobilescrollback: 'true' },
-  4500,
+  {
+    mobilescroll: 'true',
+    mobilescrollback: 'true',
+    mobilecomposeropen: 'true',
+    mobilecomposerscroll: 'true',
+    mobilecomposerdraft: 'true',
+  },
+  5500,
   '390,844',
 );
 console.log('ui-dom mobile scroll bottom test passed');
