@@ -84,9 +84,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.31.2-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.31.3-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.31.2-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.31.3-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

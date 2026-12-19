@@ -4783,11 +4783,9 @@ foreach ($w in $shell.Windows()) {{\n\
 if ($found) {{\n\
   try {{ $found.Visible = $true }} catch {{}}\n\
   try {{\n\
-    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SvcdForeground {{ [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool BringWindowToTop(IntPtr hWnd); }}'\n\
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SvcdForeground {{ [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool BringWindowToTop(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); [DllImport(\"user32.dll\")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId); [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach); [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId(); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); public static void Force(IntPtr h) {{ uint pid; uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out pid); uint cur = GetCurrentThreadId(); AttachThreadInput(cur, fgThread, true); keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); ShowWindow(h, 9); BringWindowToTop(h); SetForegroundWindow(h); SwitchToThisWindow(h, true); AttachThreadInput(cur, fgThread, false); }} }}'\n\
     $h = [IntPtr]$found.HWND\n\
-    [SvcdForeground]::ShowWindow($h, 9) | Out-Null\n\
-    [SvcdForeground]::BringWindowToTop($h) | Out-Null\n\
-    [SvcdForeground]::SetForegroundWindow($h) | Out-Null\n\
+    [SvcdForeground]::Force($h)\n\
   }} catch {{}}\n\
 }} else {{\n\
   if ($isFile) {{ Start-Process explorer.exe -ArgumentList \"/select,`\"$filePath`\"\" }}\n\

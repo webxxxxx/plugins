@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.31.3",
+      "date": "2026-12-19",
+      "changes": [
+        "打开目录已打开时强制置前：AttachThreadInput + Alt keybd_event + ShowWindow/BringWindowToTop/SetForegroundWindow/SwitchToThisWindow。"
+      ]
+    },
+    {
       "version": "0.31.2",
       "date": "2026-12-19",
       "changes": [
