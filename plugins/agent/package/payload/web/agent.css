@@ -483,3 +483,19 @@ body {
 .agent-slash-name { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-weight: 600; color: #1d4ed8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-slash-kind { flex: 0 0 auto; font-size: 10px; color: #6b7280; background: #f1f4f8; border-radius: 4px; padding: 1px 5px; }
 .agent-slash-desc { font-size: 11px; color: #8a909a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 思考过程分组 */
+.agent-process { align-self: stretch; border: 1px solid #e5e7eb; border-radius: 10px; background: #fafbfc; padding: 8px 12px; font-size: 12px; color: #4b5563; }
+.agent-process-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: #6b7280; }
+.agent-process-summary::-webkit-details-marker { display: none; }
+.agent-process-summary::before { content: '▸'; font-size: 10px; color: #9aa3b2; width: 10px; }
+.agent-process[open] > .agent-process-summary::before { content: '▾'; }
+.agent-process-title { font-weight: 600; color: #374151; flex: 0 0 auto; }
+.agent-process-latest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8a909a; font-size: 11px; }
+.agent-process-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e8ecf2; }
+.agent-process-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.agent-process-item .agent-tool-card,
+.agent-process-item .agent-tool-result,
+.agent-process-item .agent-skill-row,
+.agent-process-item .agent-context-row { margin: 0; }
+.agent-reasoning-body { white-space: pre-wrap; word-break: break-word; color: #6b7280; font-size: 12px; padding: 6px 8px; background: #ffffff; border-radius: 6px; border-left: 2px solid #dfe3ea; }
