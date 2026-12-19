@@ -64,7 +64,8 @@ fn main() -> ExitCode {
         .unwrap_or_else(|| PathBuf::from("data").join(ID));
     let exe = env::current_exe().ok();
     let skills_root = config.skills_root_path(&data_dir, exe.as_deref());
-    let plugin = match AgentPlugin::new(config, &data_dir, skills_root) {
+    let peer = context.peer();
+    let plugin = match AgentPlugin::new_with_peer(config, &data_dir, skills_root, peer) {
         Ok(plugin) => plugin,
         Err(error) => {
             eprintln!("{ID}: {error}");

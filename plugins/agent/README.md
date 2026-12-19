@@ -32,7 +32,7 @@
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent` 与可配置 Skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。
 - Web 工具：`web_tools=true` 时注册 `web_search` / `web_fetch`，分别调用本机 svcd 的 `web-search.search` / `web-fetch.fetch`（需先安装对应 SPK 插件）；两者按只读工具自动放行，不进入审批，只读会话与 read 子代理也可调用；不可用时工具返回明确错误，不阻塞基本对话。
 - MCP 工具权限：MCP 工具按宿主 `tools/list` 的 `annotations.readOnlyHint` 分类，`true` 映射只读自动放行，`false`、缺失或非布尔值都按写工具进入审批；工具加载与 MCP 诊断共用同一判定。
-- 宿主工具：`host_tools=true`（默认）时通过系统组件 MCP 的 `local` server 拉取宿主工具并注册为 `HostMcpTool`（`mcp.call` server=local 调用），开放宿主插件能力、flow 与 svcd 非生命周期管理工具；排除 `agent.*` 自身能力、所有 `*.start`、`svcd.start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade` 与 `mcp.call`。工具对所有项目工作区可用，只读提示缺失按写处理；关闭后不加载任何宿主 local 工具。设置页 MCP 面板与诊断会显示 local 桥接状态。
+- 宿主工具：`host_tools=true`（默认）时通过系统组件 MCP 的 `local` server 拉取宿主工具并注册为 `HostMcpTool`（`mcp.call` server=local 调用），开放宿主插件能力、flow 与 svcd 非生命周期管理工具；排除 `agent.*` 自身能力、所有 `*.start`、`svcd.start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade` 与 `mcp.call`。工具对所有项目工作区可用，只读提示缺失按写处理；关闭后不加载任何宿主 local 工具。宿主内通过插件桥 `svcd.call`（SDK Peer）调用宿主能力，避免 LAN 认证下 HTTP 401；HTTP 仅作为无宿主/测试回退。设置页 MCP 面板与诊断会显示 local 桥接状态。
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束与可用技能目录；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。

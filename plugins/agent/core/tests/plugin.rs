@@ -7,8 +7,8 @@ use std::thread;
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
     FinishReason, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
-    PluginTool, SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall, ToolContext,
-    ToolError, Usage,
+    PluginError, PluginTool, SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall,
+    ToolContext, ToolError, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -100,6 +100,29 @@ async fn plugin_tool_calls_svcd_and_extracts_text() {
     assert!(lower.contains("authorization: bearer secret-password"));
     assert!(request.contains("\"name\":\"web-search.search\""));
     assert!(request.contains("\"queries\":[\"rust\"]"));
+}
+
+#[tokio::test]
+async fn plugin_client_uses_injected_host_caller_without_http() {
+    let client = SvcdPluginClient::new().with_host_caller(|service, capability, arguments| {
+        assert_eq!(service, "mcp");
+        assert_eq!(capability, "tools");
+        assert_eq!(arguments, json!({"server": "local"}));
+        Ok(json!({"tools": []}))
+    });
+    let value = client
+        .call("mcp.tools", json!({"server": "local"}))
+        .await
+        .expect("host caller");
+    assert_eq!(value, json!({"tools": []}));
+
+    let failing = SvcdPluginClient::new()
+        .with_host_caller(|_, _, _| Err(PluginError::Failed("denied".to_string())));
+    let error = failing
+        .call("mcp.tools", json!({"server": "local"}))
+        .await
+        .expect_err("caller error propagates");
+    assert_eq!(error, PluginError::Failed("denied".to_string()));
 }
 
 #[tokio::test]
