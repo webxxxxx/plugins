@@ -382,3 +382,86 @@ async fn resume_repairs_interrupted_tool_calls_for_next_request() {
         1
     );
 }
+
+
+#[tokio::test]
+async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_persisted() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    std::fs::write(workspace.join("AGENTS.md"), "RULES_TEXT\n").expect("rules");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider {
+        requests: Arc::clone(&requests),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_system_prompt("SYSTEM_TEXT")
+            .with_runtime_context("RUNTIME_TEXT")
+            .with_workspace_instructions(true),
+    );
+    let session = core
+        .open_session(SessionOptions::new(
+            workspace.clone(),
+            SessionAccess::ReadWrite,
+        ))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let _: Vec<AgentEvent> = session.run("hi").await.expect("run").collect().await;
+    let first = requests.lock().expect("requests").remove(0);
+    let systems: Vec<&Message> = first
+        .iter()
+        .filter(|message| message.role == Role::System)
+        .collect();
+    assert_eq!(systems.len(), 3);
+    assert_eq!(systems[0].content, "SYSTEM_TEXT");
+    assert!(systems[1].content.contains("[运行时上下文]"));
+    assert!(systems[1].content.contains(&workspace.display().to_string()));
+    assert!(systems[1].content.contains("读写（read_write）"));
+    assert!(systems[1].content.contains("RUNTIME_TEXT"));
+    assert!(systems[2].content.contains("[工作区规则]"));
+    assert!(systems[2].content.contains("RULES_TEXT"));
+
+    let store = JsonlSessionStore::new(temp.path().join("data"));
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load session")
+        .expect("session exists");
+    assert!(loaded
+        .messages
+        .iter()
+        .all(|message| message.role != Role::System));
+    session.close();
+    let resumed = core.resume_session(session_id).await.expect("resume");
+    let _: Vec<AgentEvent> = resumed
+        .run("again")
+        .await
+        .expect("run again")
+        .collect()
+        .await;
+    let second = requests.lock().expect("requests").remove(0);
+    assert_eq!(
+        second
+            .iter()
+            .filter(|message| message.role == Role::System)
+            .count(),
+        3
+    );
+    assert_eq!(
+        second
+            .iter()
+            .filter(|message| message.content.contains("SYSTEM_TEXT"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        second
+            .iter()
+            .filter(|message| message.content.contains("RULES_TEXT"))
+            .count(),
+        1
+    );
+}

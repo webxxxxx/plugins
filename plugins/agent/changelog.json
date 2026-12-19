@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.18.0",
+      "date": "2026-12-19",
+      "changes": [
+        "对齐 DSH 的系统提示与运行时上下文：CoreConfig 支持 system_prompt/runtime_context/workspace_instructions，作为隐藏 system 消息注入模型请求，不写入会话 JSONL、不显示为用户消息。",
+        "Core 注入工作区路径与访问模式（只读/读写）、工作区根目录 AGENTS.md/GLAD.md 规则；会话恢复与压缩后保持稳定、不重复。",
+        "插件内置系统提示包含工具/审批/模式约束、当前预设与可用技能目录；新增配置 system_prompt（附加提示）与 workspace_instructions（注入工作区规则，默认开启）。"
+      ]
+    },
+    {
       "version": "0.17.0",
       "date": "2026-12-19",
       "changes": [

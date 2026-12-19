@@ -9,7 +9,7 @@ pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/v1";
 pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 
-const CONFIG_KEYS: [&str; 8] = [
+const CONFIG_KEYS: [&str; 10] = [
     "base_url",
     "api_key",
     "model",
@@ -18,6 +18,8 @@ const CONFIG_KEYS: [&str; 8] = [
     "auto_approve",
     "approval_timeout_secs",
     "web_tools",
+    "system_prompt",
+    "workspace_instructions",
 ];
 
 /// 插件配置。所有路径都在运行时落到插件 data 目录或显式绝对路径。
@@ -31,6 +33,8 @@ pub struct Config {
     pub auto_approve: bool,
     pub approval_timeout_secs: u64,
     pub web_tools: bool,
+    pub system_prompt: String,
+    pub workspace_instructions: bool,
 }
 
 impl Default for Config {
@@ -44,6 +48,8 @@ impl Default for Config {
             auto_approve: false,
             approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
             web_tools: true,
+            system_prompt: String::new(),
+            workspace_instructions: true,
         }
     }
 }
@@ -109,6 +115,17 @@ impl Config {
                 .as_bool()
                 .ok_or_else(|| "web_tools must be a boolean".to_string())?;
         }
+        if let Some(value) = object.get("system_prompt") {
+            config.system_prompt = value
+                .as_str()
+                .ok_or_else(|| "system_prompt must be a string".to_string())?
+                .to_string();
+        }
+        if let Some(value) = object.get("workspace_instructions") {
+            config.workspace_instructions = value
+                .as_bool()
+                .ok_or_else(|| "workspace_instructions must be a boolean".to_string())?;
+        }
         config.validate()?;
         Ok(config)
     }
@@ -162,7 +179,7 @@ impl Config {
 
     pub fn summary(&self) -> String {
         format!(
-            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}",
+            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; system_prompt_chars={}; workspace_instructions={}",
             self.base_url.trim(),
             self.model.trim(),
             if self.workspace.trim().is_empty() {
@@ -178,7 +195,9 @@ impl Config {
             self.api_key_source(),
             self.auto_approve,
             self.approval_timeout_secs,
-            self.web_tools
+            self.web_tools,
+            self.system_prompt.chars().count(),
+            self.workspace_instructions
         )
     }
 
@@ -250,6 +269,15 @@ mod tests {
         );
         assert!(Config::parse_value(&json!({"web_tools": "yes"})).is_err());
         assert!(Config::default().web_tools);
+        assert!(Config::default().workspace_instructions);
+        let custom = Config::parse_value(&json!({
+            "system_prompt": "CUSTOM_PROMPT",
+            "workspace_instructions": false
+        }))
+        .expect("system prompt config");
+        assert_eq!(custom.system_prompt, "CUSTOM_PROMPT");
+        assert!(!custom.workspace_instructions);
+        assert!(Config::parse_value(&json!({"workspace_instructions": "yes"})).is_err());
         assert!(Config::parse_value(&json!({"base_url": "ftp://example"})).is_err());
         assert!(Config::parse_value(&json!({"approval_timeout_secs": 1})).is_err());
     }
