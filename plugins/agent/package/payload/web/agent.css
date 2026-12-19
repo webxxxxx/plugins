@@ -1289,3 +1289,29 @@ body {
   content-visibility: auto;
   contain-intrinsic-size: auto 32px;
 }
+
+
+/* 消息虚拟滚动 */
+[data-a2ui-id="messages"].agent-virtualized {
+  display: block !important;
+}
+.agent-virtual-canvas {
+  position: relative;
+  width: 100%;
+}
+.agent-virtual-block {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 16px;
+  box-sizing: border-box;
+}
+.agent-virtual-tail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.agent-virtual-tail:empty { display: none; }
