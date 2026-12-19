@@ -4332,6 +4332,143 @@ fn current_windows_session() -> Option<u32> {
     (ok != 0).then_some(session)
 }
 
+#[cfg(target_os = "windows")]
+fn session_user_sid(session: u32) -> Result<String, String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_USER};
+    use windows_sys::Win32::System::RemoteDesktop::WTSQueryUserToken;
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if WTSQueryUserToken(session, &mut token) == 0 {
+            return Err(format!(
+                "WTSQueryUserToken 失败：{}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let mut needed = 0_u32;
+        let _ = GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        if needed == 0 {
+            CloseHandle(token);
+            return Err("无法获取用户 SID 长度".to_string());
+        }
+        let mut buffer = vec![0_u8; needed as usize];
+        if GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr() as *mut std::ffi::c_void,
+            needed,
+            &mut needed,
+        ) == 0
+        {
+            let error = std::io::Error::last_os_error();
+            CloseHandle(token);
+            return Err(format!("GetTokenInformation 失败：{error}"));
+        }
+        CloseHandle(token);
+        let user = std::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_USER);
+        let mut text: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+            return Err(format!(
+                "ConvertSidToStringSidW 失败：{}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let length = (0..).take_while(|index| *text.add(*index) != 0).count();
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        LocalFree(text as _);
+        Ok(sid)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let sid = session_user_sid(session)?;
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let explorer = root.join("explorer.exe");
+    let args = if path.is_dir() {
+        format!("/separate,\"{}\"", path.display())
+    } else {
+        format!("/select,\"{}\"", path.display())
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let task_name = format!("svcd-reveal-{stamp}");
+    let xml_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.xml"));
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <RegistrationInfo><Author>svcd</Author></RegistrationInfo>\r\n  <Triggers />\r\n  <Principals><Principal id=\"Author\"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n  <Settings><Enabled>true</Enabled><AllowStartOnDemand>true</AllowStartOnDemand><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy></Settings>\r\n  <Actions Context=\"Author\"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>\r\n</Task>",
+        sid = xml_escape(&sid),
+        command = xml_escape(&explorer.display().to_string()),
+        arguments = xml_escape(&args),
+    );
+    let mut bytes = Vec::with_capacity(xml.len() * 2 + 2);
+    bytes.extend_from_slice(&[0xff, 0xfe]);
+    for unit in xml.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&xml_path, bytes).map_err(|error| format!("写入任务 XML 失败：{error}"))?;
+    let cleanup = |delete_task: bool| {
+        if delete_task {
+            let _ = std::process::Command::new("schtasks.exe")
+                .args(["/Delete", "/TN", &task_name, "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+        let _ = std::fs::remove_file(&xml_path);
+    };
+    let create = std::process::Command::new("schtasks.exe")
+        .args([
+            "/Create",
+            "/TN",
+            &task_name,
+            "/XML",
+            &xml_path.to_string_lossy(),
+            "/F",
+            "/Z",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| format!("执行 schtasks /Create 失败：{error}"))?;
+    if !create.status.success() {
+        cleanup(false);
+        return Err(format!(
+            "schtasks /Create 失败：{}",
+            String::from_utf8_lossy(&create.stderr).trim()
+        ));
+    }
+    let run = std::process::Command::new("schtasks.exe")
+        .args(["/Run", "/TN", &task_name])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| {
+            cleanup(true);
+            format!("执行 schtasks /Run 失败：{error}")
+        })?;
+    cleanup(!run.status.success());
+    if !run.status.success() {
+        return Err(format!(
+            "schtasks /Run 失败：{}",
+            String::from_utf8_lossy(&run.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
 /// 把 explorer 启动到当前登录用户的交互桌面。
 ///
 /// svcd 以 Windows 服务（LocalSystem）运行时插件进程位于 Session 0；
@@ -4620,9 +4757,12 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
             return Ok(());
         }
     };
-    Err(format!(
-        "{raw_error}；{duplicated_error}；{direct_error}；{token_error}；{privilege_diag}；session={session}"
-    ))
+    match reveal_via_scheduled_task(path, session) {
+        Ok(()) => Ok(()),
+        Err(task_error) => Err(format!(
+            "{raw_error}；{duplicated_error}；{direct_error}；{token_error}；scheduled-task={task_error}；{privilege_diag}；session={session}"
+        )),
+    }
 }
 
 fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
