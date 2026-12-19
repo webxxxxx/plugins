@@ -103,3 +103,10 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 插件单测：`cargo test`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；Markdown 组件测试：`node tests/markdown.test.mjs`。
 
 端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，设置 `base_url`/`model`/`auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
+
+
+## 测试与部署
+
+- 核心与插件测试：在 `plugins/agent` 运行 `cargo test`，在 `plugins/agent/core` 运行 `cargo test`。
+- UI DOM 回归（需要本机 Edge/Chrome）：`node plugins/agent/tests/ui-dom.test.mjs`。
+- 自动部署（默认 agent）：`node tools/deploy-plugin.mjs agent`。

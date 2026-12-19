@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use agent_core::{
     Core, CoreConfig, FinishReason, JobManager, JobSnapshot, Message, ModelError, ModelEvent,
-    ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions, Usage,
+    ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionId, SessionOptions, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -191,4 +191,42 @@ async fn jobs_tool_is_registered_for_model_requests() {
         .expect("tools lock")
         .iter()
         .any(|name| name == "jobs"));
+}
+
+#[tokio::test]
+async fn jobs_are_isolated_by_session_persisted_and_notify() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().join("jobs");
+    let manager = JobManager::with_persistence(dir.clone());
+    let mut receiver = manager.subscribe();
+    let session = SessionId::from(7);
+    let other = SessionId::from(8);
+    let started = manager
+        .start(
+            Some(session),
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+            echo_command("persist-ok"),
+        )
+        .await
+        .expect("start job");
+    assert!(manager.list_for(Some(other)).is_empty());
+    let settled = wait_settled(&manager, &started.id).await;
+    assert_eq!(settled.exit_code, Some(0));
+    let notified = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .expect("settled notification")
+        .expect("job snapshot");
+    assert_eq!(notified.id, started.id);
+    assert!(manager.output_for(Some(other), &started.id).is_none());
+    assert!(manager
+        .kill_for(Some(other), &started.id)
+        .expect("kill other")
+        .is_none());
+    let reloaded = JobManager::with_persistence(dir);
+    let jobs = reloaded.list_for(Some(session));
+    assert!(jobs
+        .iter()
+        .any(|job| job.id == started.id && job.status == "settled"));
+    assert!(reloaded.list_for(Some(other)).is_empty());
 }
