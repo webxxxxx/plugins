@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.33.2",
+      "date": "2026-12-19",
+      "changes": [
+        "打开资源文件夹不再闪烁黑框：Task Scheduler 改由 wscript 无控制台启动临时 VBS，VBS 以 Run(..., 0, False) 隐藏运行 PowerShell 脚本；非 Session 0 路径加 CREATE_NO_WINDOW。"
+      ]
+    },
+    {
       "version": "0.33.1",
       "date": "2026-12-19",
       "changes": [

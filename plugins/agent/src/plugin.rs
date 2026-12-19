@@ -4840,18 +4840,36 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let sid = session_user_sid(session)?;
-    let (command, args) = reveal_powershell_command(path);
+    let (powershell, powershell_args) = reveal_powershell_command(path);
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let wscript = root.join("System32").join("wscript.exe");
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
     let task_name = format!("svcd-reveal-{stamp}");
     let xml_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.xml"));
+    let vbs_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.vbs"));
+    let command_line =
+        format!("\"{}\" {}", powershell.display(), powershell_args).replace('"', "\"\"");
+    let vbs = format!(
+        "Set shell = CreateObject(\"WScript.Shell\")\r\nshell.Run \"{command_line}\", 0, False\r\n"
+    );
+    let mut vbs_bytes = Vec::with_capacity(vbs.len() * 2 + 2);
+    vbs_bytes.extend_from_slice(&[0xff, 0xfe]);
+    for unit in vbs.encode_utf16() {
+        vbs_bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&vbs_path, vbs_bytes)
+        .map_err(|error| format!("写入隐藏启动脚本失败：{error}"))?;
+    let arguments = format!("//B //Nologo \"{}\"", vbs_path.display());
     let xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <RegistrationInfo><Author>svcd</Author></RegistrationInfo>\r\n  <Triggers />\r\n  <Principals><Principal id=\"Author\"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n  <Settings><Enabled>true</Enabled><AllowStartOnDemand>true</AllowStartOnDemand><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy></Settings>\r\n  <Actions Context=\"Author\"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>\r\n</Task>",
         sid = xml_escape(&sid),
-        command = xml_escape(&command.display().to_string()),
-        arguments = xml_escape(&args),
+        command = xml_escape(&wscript.display().to_string()),
+        arguments = xml_escape(&arguments),
     );
     let mut bytes = Vec::with_capacity(xml.len() * 2 + 2);
     bytes.extend_from_slice(&[0xff, 0xfe]);
@@ -4867,6 +4885,7 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
                 .output();
         }
         let _ = std::fs::remove_file(&xml_path);
+        let _ = std::fs::remove_file(&vbs_path);
     };
     let create = std::process::Command::new("schtasks.exe")
         .args([
@@ -4904,12 +4923,14 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
     }
     let _ = std::fs::remove_file(&xml_path);
     let cleanup_task = task_name.clone();
+    let cleanup_vbs = vbs_path.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(2500));
         let _ = std::process::Command::new("schtasks.exe")
             .args(["/Delete", "/TN", &cleanup_task, "/F"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
+        let _ = std::fs::remove_file(&cleanup_vbs);
     });
     Ok(())
 }
@@ -4936,9 +4957,12 @@ fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
         if current_windows_session() == Some(0) {
             return reveal_in_interactive_session(&path);
         }
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let (command, arguments) = reveal_powershell_command(&path);
         std::process::Command::new(command)
             .args(arguments.split_whitespace())
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|error| format!("打开资源管理器失败：{error}"))?;
         Ok(())
