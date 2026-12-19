@@ -55,6 +55,7 @@ const view = {
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
+  sessionMenu: null,
   compactions: [],
   slashData: null,
   slashMenu: null,
@@ -138,6 +139,7 @@ const ICON_PATHS = {
   download: 'M12 3v12M7 10l5 5 5-5M4 20h16',
   locate: 'M14 3h7v7M10 21H3v-7M21 3l-9 9M3 21l9-9',
   copy: 'M9 9h11v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+  more: 'M12 5h.01M12 12h.01M12 19h.01',
   file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6ZM14 2v6h6',
   chevronDown: 'M6 9l6 6 6-6',
   chevronRight: 'M9 6l6 6-6 6',
@@ -1071,6 +1073,72 @@ async function copySessionId(session, button) {
   }
 }
 
+function closeSessionMenu() {
+  if (view.sessionMenu) {
+    view.sessionMenu.remove();
+    view.sessionMenu = null;
+  }
+  if (view.sessionMenuCleanup) {
+    view.sessionMenuCleanup();
+    view.sessionMenuCleanup = null;
+  }
+}
+
+function openSessionMenu(anchor, session) {
+  closeSessionMenu();
+  const menu = document.createElement('div');
+  menu.className = 'agent-session-menu';
+  menu.setAttribute('role', 'menu');
+  const item = (icon, label, handler, { active = false, disabled = false } = {}) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `agent-session-menu-item${active ? ' active' : ''}`;
+    button.setAttribute('role', 'menuitem');
+    button.disabled = disabled;
+    const text = document.createElement('span');
+    text.textContent = label;
+    button.append(iconSvg(icon, 13), text);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeSessionMenu();
+      handler();
+    });
+    return button;
+  };
+  menu.append(
+    item(
+      'pin',
+      session.pinned ? '取消置顶会话' : '置顶会话',
+      () => togglePinSession(session),
+      { active: session.pinned, disabled: view.running },
+    ),
+    item('fork', '分叉会话', () => forkSession(session), { disabled: view.running }),
+    item('copy', '复制会话 ID', () => copySessionId(session)),
+  );
+  document.body.append(menu);
+  const rect = anchor.getBoundingClientRect();
+  const width = menu.offsetWidth || 140;
+  const height = menu.offsetHeight || 104;
+  let left = rect.right - width;
+  let top = rect.bottom + 4;
+  if (left < 8) left = 8;
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+  if (top + height > window.innerHeight - 8) top = rect.top - height - 4;
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+  view.sessionMenu = menu;
+  const onDocumentClick = () => closeSessionMenu();
+  const onKeydown = (event) => {
+    if (event.key === 'Escape') closeSessionMenu();
+  };
+  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onKeydown);
+  view.sessionMenuCleanup = () => {
+    document.removeEventListener('click', onDocumentClick);
+    document.removeEventListener('keydown', onKeydown);
+  };
+}
+
 function renderSearchResults(container, results) {
   container.replaceChildren();
   if (!results || results.length === 0) {
@@ -1363,22 +1431,14 @@ function renderSessions() {
       title.title = session.title || '新会话';
       const actions = document.createElement('span');
       actions.className = 'agent-session-actions';
-      const copyButton = makeActionButton('copy', '复制会话 ID', () => {});
-      copyButton.replaceWith(copyButton);
-      copyButton.addEventListener('click', (event) => {
+      const moreButton = makeActionButton('more', '更多操作', () => {}, false);
+      moreButton.setAttribute('aria-haspopup', 'menu');
+      moreButton.addEventListener('click', (event) => {
         event.stopPropagation();
-        copySessionId(session, copyButton);
+        openSessionMenu(moreButton, session);
       });
       actions.append(
         makeActionButton('edit', '重命名会话', () => renameSession(session), view.running),
-        makeActionButton(
-          'pin',
-          session.pinned ? '取消置顶会话' : '置顶会话',
-          () => togglePinSession(session),
-          view.running,
-        ),
-        makeActionButton('fork', '分叉会话', () => forkSession(session), view.running),
-        copyButton,
         makeActionButton(
           'archive',
           session.archived ? '取消归档会话' : '归档会话',
@@ -1386,6 +1446,7 @@ function renderSessions() {
           view.running || active,
         ),
         makeActionButton('trash', '删除会话', () => deleteSession(session), view.running),
+        moreButton,
       );
       top.append(statusDot, title, actions);
       const meta = document.createElement('span');

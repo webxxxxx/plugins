@@ -67,7 +67,7 @@ const stateBase = {
   running: true,
   usage: null,
   projects: [{ name: 'proj-a', path: 'D:\\work\\proj-a', session_count: 1 }],
-  sessions: [{ id: 'session-1', title: '运行中会话', archived: false, pinned: false, active: true, running: true, running_subagents: 1, subagent_count: 0, last_user_at: Date.now(), project: 'proj-a' }],
+  sessions: [{ id: 'session-1', title: '运行中会话', archived: false, pinned: true, active: true, running: true, running_subagents: 1, subagent_count: 0, last_user_at: Date.now(), project: 'proj-a' }],
   user_prompts: [],
   user_attachments: [],
   compactions: [],
@@ -216,8 +216,12 @@ await runCheck(
     rows[0]?.click();
     await new Promise((r) => setTimeout(r, 300));
     body.dataset.child = String(Boolean(document.querySelector('.agent-chat-tab.active')?.textContent?.includes('子代理任务')));
+    document.querySelector('[title="更多操作"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    body.dataset.menu = String(Boolean(document.querySelector('.agent-session-menu')));
+    body.dataset.pin = String(Boolean(document.querySelector('.agent-session-menu-item.active svg')));
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true', send: 'true' },
+  { waiting: 'true', pending: 'true', child: 'true', send: 'true', menu: 'true', pin: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
 
