@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.33.5",
+      "date": "2026-12-19",
+      "changes": [
+        "补齐 package/manifest.json 中 7 个新能力声明（session_audit/session_export/session_rewind/file_suggest/retry_turn/mcp_diagnostics/mcp_toggle_tool），修复 @ 引用 unknown tool 错误。"
+      ]
+    },
+    {
       "version": "0.33.4",
       "date": "2026-12-19",
       "changes": [
