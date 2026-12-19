@@ -365,7 +365,9 @@ function renderHeaderPopover() {
       row.className = `agent-popover-row running${clickable ? ' agent-popover-clickable' : ''}`;
       const dot = document.createElement('span');
       dot.className = 'agent-session-waiting';
-      dot.append(iconSvg('loader', 12));
+      const spinner = document.createElement('span');
+      spinner.className = 'agent-session-spinner';
+      dot.append(spinner);
       const text = document.createElement('div');
       text.className = 'agent-popover-row-main';
       const label = document.createElement('span');
@@ -1519,10 +1521,16 @@ function renderSessions() {
         statusDot = document.createElement('span');
         statusDot.className = 'agent-session-waiting';
         statusDot.title = session.running ? '会话运行中' : '子会话运行中';
-        statusDot.append(iconSvg('loader', 12));
+        const spinner = document.createElement('span');
+        spinner.className = 'agent-session-spinner';
+        statusDot.append(spinner);
+      } else if (active) {
+        statusDot = document.createElement('span');
+        statusDot.className = 'agent-session-dot done';
+        statusDot.title = '运行已结束';
       } else {
         statusDot = document.createElement('span');
-        statusDot.className = 'agent-session-dot';
+        statusDot.className = 'agent-session-dot idle';
       }
       const title = document.createElement('span');
       title.className = 'agent-session-title';
