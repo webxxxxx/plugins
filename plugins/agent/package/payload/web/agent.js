@@ -740,13 +740,13 @@ async function refreshHeaderData() {
 
 function ensureChatTabs() {
   if (view.chatTabs?.isConnected) return view.chatTabs;
-  const main = byId('main');
   const header = byId('header');
-  if (!main || !header) return null;
+  const actions = byId('header_actions');
+  if (!header) return null;
   const tabs = document.createElement('div');
   tabs.className = 'agent-chat-tabs';
   tabs.hidden = true;
-  main.insertBefore(tabs, header.nextSibling);
+  header.insertBefore(tabs, actions ?? null);
   view.chatTabs = tabs;
   return tabs;
 }
@@ -765,6 +765,7 @@ function renderChatTabs() {
   if (!tabs) return;
   const show = view.childTabs.length > 0 || view.fileTabs.length > 0;
   tabs.hidden = !show;
+  byId('header')?.classList.toggle('has-chat-tabs', show);
   tabs.replaceChildren();
   if (!show) return;
   const mainTitle =
