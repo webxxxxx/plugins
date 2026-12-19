@@ -905,7 +905,12 @@ fn skill_catalog_lines(skills_root: &Option<PathBuf>) -> Vec<String> {
     }
 }
 
-fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<PathBuf>) -> String {
+fn build_system_prompt(
+    config: &Config,
+    preset: &Preset,
+    skills_root: &Option<PathBuf>,
+    host_tools_available: bool,
+) -> String {
     let mut prompt = String::from(
         "你是 DeepSeek Harness 中的编程 Agent，在用户项目工作区内通过工具完成任务。\n\
 遵循以下约束：\n\
@@ -916,7 +921,7 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
-    if config.host_tools {
+    if host_tools_available {
         prompt.push_str("\n\n宿主工具目录：涉及宿主插件能力、flow 或 svcd 管理工具时，先调用 host_tools_search 搜索，再用 host_tools_describe 查看 inputSchema，最后用 host_tools_call 调用；不要凭记忆猜 canonical 工具名。生命周期操作、agent 自身能力与 mcp.call 不可用。读操作优先，写操作先确认用户意图。");
     }
     let catalog = skill_catalog_lines(skills_root);
@@ -953,7 +958,11 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
     prompt
 }
 
-fn build_runtime_context(config: &Config, preset: &Preset) -> String {
+fn build_runtime_context(
+    config: &Config,
+    preset: &Preset,
+    host_tools_available: bool,
+) -> String {
     let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
     let platform = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
     let shell_hint = if cfg!(target_os = "windows") {
@@ -971,7 +980,7 @@ fn build_runtime_context(config: &Config, preset: &Preset) -> String {
         } else {
             "未启用"
         },
-        if config.host_tools {
+        if host_tools_available {
             "已启用（host_tools_search / host_tools_describe / host_tools_call）"
         } else {
             "未启用"
@@ -1240,7 +1249,7 @@ fn load_host_tool_catalog_with_client(
         });
         let permission = mcp_tool_permission(item);
         let plugin = name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name);
-        let tags = item
+        let mut tags: Vec<String> = item
             .get("tags")
             .and_then(Value::as_array)
             .map(|tags| {
@@ -1250,6 +1259,15 @@ fn load_host_tool_catalog_with_client(
                     .collect()
             })
             .unwrap_or_default();
+        if tags.is_empty() {
+            tags = name
+                .split(|character: char| matches!(character, '.' | '_' | '-'))
+                .filter(|part| !part.is_empty())
+                .map(str::to_lowercase)
+                .collect();
+            tags.sort();
+            tags.dedup();
+        }
         entries.push(HostToolEntry::new(
             name,
             plugin,
@@ -1311,12 +1329,14 @@ fn build_core(
     if config.web_tools {
         core_config = core_config.with_web_plugin_tools(Arc::clone(&host_client));
     }
-    if let Some(catalog) = load_host_tool_catalog_with_client(
+    let host_catalog = load_host_tool_catalog_with_client(
         runtime,
         workspace,
         config.host_tools,
         Arc::clone(&host_client),
-    ) {
+    );
+    let host_tools_available = host_catalog.is_some();
+    if let Some(catalog) = host_catalog {
         for tool in Arc::new(catalog).meta_tools(Arc::clone(&host_client)) {
             core_config = core_config.with_tool(tool);
         }
@@ -1333,8 +1353,13 @@ fn build_core(
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
         .with_context_policy(ContextPolicy::new(config.context_window))
-        .with_system_prompt(build_system_prompt(config, preset, &skills_root))
-        .with_runtime_context(build_runtime_context(config, preset))
+        .with_system_prompt(build_system_prompt(
+            config,
+            preset,
+            &skills_root,
+            host_tools_available,
+        ))
+        .with_runtime_context(build_runtime_context(config, preset, host_tools_available))
         .with_workspace_instructions(config.workspace_instructions);
     Ok(Core::new(core_config))
 }
@@ -8336,7 +8361,7 @@ mod tests {
         };
         let mut preset = standard_preset();
         preset.system_prompt = Some("PRESET_RULES".to_string());
-        let prompt = build_system_prompt(&config, &preset, &Some(skills));
+        let prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), true);
         assert!(prompt.contains("read_only"));
         assert!(prompt.contains("可用技能目录"));
         assert!(prompt.contains("custom: 自定义技能"));
@@ -8347,10 +8372,14 @@ mod tests {
         assert!(prompt.contains("host_tools_search"));
         assert!(prompt.contains("host_tools_describe"));
         assert!(prompt.contains("host_tools_call"));
-        let runtime = build_runtime_context(&config, &preset);
+        let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));
         assert!(runtime.contains("宿主工具目录：已启用"));
         assert!(runtime.contains("默认自动审批：关闭"));
+        let unavailable_prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), false);
+        assert!(!unavailable_prompt.contains("host_tools_search"));
+        let unavailable_runtime = build_runtime_context(&config, &preset, false);
+        assert!(unavailable_runtime.contains("宿主工具目录：未启用"));
     }
 
     #[test]
@@ -8893,6 +8922,11 @@ mod tests {
         assert_eq!(read.description, "List webxui pages");
         assert_eq!(read.input_schema["type"], "object");
         assert_eq!(read.tags, vec!["webxui".to_string(), "pages".to_string()]);
+        assert_eq!(
+            catalog.find("file.read").expect("derived tags entry").tags,
+            vec!["file".to_string(), "read".to_string()],
+            "real catalogs without tags derive searchable tags from canonical segments"
+        );
         assert_eq!(
             catalog.find("svcd.config_write").expect("write entry").permission,
             ToolPermission::Write

@@ -116,6 +116,24 @@ fn canonical_workspace(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+fn ensure_workspace(catalog: &HostToolCatalog, context: &ToolContext) -> Result<(), ToolError> {
+    if catalog.applies_to(&context.workspace) {
+        Ok(())
+    } else {
+        Err(ToolError::Failed(
+            "宿主工具未在当前项目启用；请切换到工作区根目录或已分配的项目后重试".to_string(),
+        ))
+    }
+}
+
+fn normalized_target_name(arguments: &Value) -> Option<&str> {
+    arguments
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
 struct HostToolsSearchTool {
     catalog: Arc<HostToolCatalog>,
 }
@@ -163,11 +181,7 @@ impl Tool for HostToolsSearchTool {
         context: &ToolContext,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
-        if !self.applies_to(&context.workspace) {
-            return Err(ToolError::Failed(
-                "宿主工具未在当前项目启用；请切换到工作区根目录或已分配的项目后重试".to_string(),
-            ));
-        }
+        ensure_workspace(&self.catalog, context)?;
         let object = arguments
             .as_object()
             .ok_or_else(|| invalid_args("host_tools_search 参数必须是 JSON 对象"))?;
@@ -309,11 +323,7 @@ impl Tool for HostToolsDescribeTool {
         context: &ToolContext,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
-        if !self.applies_to(&context.workspace) {
-            return Err(ToolError::Failed(
-                "宿主工具未在当前项目启用；请切换到工作区根目录或已分配的项目后重试".to_string(),
-            ));
-        }
+        ensure_workspace(&self.catalog, context)?;
         let object = arguments
             .as_object()
             .ok_or_else(|| invalid_args("host_tools_describe 参数必须是 JSON 对象"))?;
@@ -371,12 +381,10 @@ impl Tool for HostToolsCallTool {
     }
 
     fn permission_for(&self, arguments: &Value) -> ToolPermission {
-        arguments
-            .get("name")
-            .and_then(Value::as_str)
+        normalized_target_name(arguments)
             .and_then(|name| self.catalog.find(name))
             .map(|entry| entry.permission)
-            .unwrap_or(ToolPermission::ReadOnly)
+            .unwrap_or(ToolPermission::Write)
     }
 
     fn applies_to(&self, workspace: &Path) -> bool {
@@ -388,11 +396,7 @@ impl Tool for HostToolsCallTool {
         context: &ToolContext,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
-        if !self.applies_to(&context.workspace) {
-            return Err(ToolError::Failed(
-                "宿主工具未在当前项目启用；请切换到工作区根目录或已分配的项目后重试".to_string(),
-            ));
-        }
+        ensure_workspace(&self.catalog, context)?;
         let object = arguments
             .as_object()
             .ok_or_else(|| invalid_args("host_tools_call 参数必须是 JSON 对象"))?;
@@ -648,13 +652,15 @@ fn validate_schema(schema: &Value, value: &Value) -> Result<(), String> {
                 }
             }
             Some(additional) if additional.is_object() => {
-                if let Some(properties) = properties {
-                    for (key, property_value) in object {
-                        if !properties.contains_key(key) {
-                            validate_schema(additional, property_value)
-                                .map_err(|detail| format!("{key}: {detail}"))?;
-                        }
+                for (key, property_value) in object {
+                    if properties
+                        .as_ref()
+                        .is_some_and(|properties| properties.contains_key(key))
+                    {
+                        continue;
                     }
+                    validate_schema(additional, property_value)
+                        .map_err(|detail| format!("{key}: {detail}"))?;
                 }
             }
             _ => {}

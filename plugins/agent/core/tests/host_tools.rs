@@ -288,9 +288,23 @@ async fn call_validates_schema_permission_and_host_request() {
         ToolPermission::Write
     );
     assert_eq!(
+        call.permission_for(&json!({"name": " webxui.publish_page "})),
+        ToolPermission::Write,
+        "whitespace around name must not downgrade a write target"
+    );
+    assert_eq!(
+        call.permission_for(&json!({"name": " webxui.list_pages "})),
+        ToolPermission::ReadOnly
+    );
+    assert_eq!(
         call.permission_for(&json!({"name": "svcd.stop"})),
-        ToolPermission::ReadOnly,
-        "unknown/excluded target has no side effect and fails in execute"
+        ToolPermission::Write,
+        "unknown/excluded target defaults to conservative write permission"
+    );
+    assert_eq!(
+        call.permission_for(&json!({})),
+        ToolPermission::Write,
+        "malformed target defaults to conservative write permission"
     );
 
     for (arguments, expected) in [
@@ -331,7 +345,7 @@ async fn call_validates_schema_permission_and_host_request() {
         .execute(
             &context,
             json!({
-                "name": "webxui.list_pages",
+                "name": " webxui.list_pages ",
                 "arguments": {"project": "p", "limit": 2}
             }),
         )
