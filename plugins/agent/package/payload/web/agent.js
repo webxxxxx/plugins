@@ -3522,6 +3522,7 @@ function setupToolbarIcons() {
   }
   const input = promptInput();
   if (input) input.title = '输入指令，Enter 发送，Shift+Enter 换行';
+  byId('session_caption_wrap')?.remove();
   ensureComposerToolbar();
 }
 
