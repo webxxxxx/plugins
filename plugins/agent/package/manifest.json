@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 配置、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
@@ -824,6 +824,54 @@
         },
         "required": [
           "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_pin",
+      "desc": "置顶/取消置顶会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pinned"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_fork",
+      "desc": "复制会话历史前缀创建分叉会话并切换到新会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_search",
+      "desc": "按标题或消息内容搜索会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
         ],
         "additionalProperties": false
       }

@@ -44,6 +44,9 @@ const view = {
   activePreset: 'standard',
   imagePreviews: new Map(),
   imageLightbox: null,
+  sessionQuery: '',
+  sessionSearchResults: null,
+  sessionSearchTimer: null,
   childUserTimes: new Map(),
   childLastUserAt: new Map(),
   quoteButton: null,
@@ -141,6 +144,8 @@ const ICON_PATHS = {
   paperclip: 'M21.44 11.05l-9.19 9.19a5 5 0 0 1-7.07-7.07l9.19-9.19a3 3 0 0 1 4.24 4.24l-9.2 9.19a1 1 0 0 1-1.41-1.41l8.48-8.48',
   shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  pin: 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9',
+  fork: 'M6 3v12a3 3 0 0 0 3 3h6M18 3v6M4 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM16 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM10 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
 };
 
 function iconSvg(name, size = 14) {
@@ -891,6 +896,90 @@ function makeActionButton(icon, title, handler, disabled = false) {
   return button;
 }
 
+function togglePinSession(session) {
+  if (view.running) return;
+  ui.invoke(
+    'session_pin',
+    { session_id: session.id, pinned: !session.pinned },
+    { timeoutMs: 15000 },
+  )
+    .then(() => refresh())
+    .catch((error) => showError(`置顶会话失败：${error.message ?? error}`));
+}
+
+async function forkSession(session) {
+  if (view.running) return;
+  try {
+    await ui.invoke('session_fork', { session_id: session.id }, { timeoutMs: 60000 });
+    view.stream = null;
+    await refresh();
+  } catch (error) {
+    showError(`分叉会话失败：${error.message ?? error}`);
+  }
+}
+
+async function copySessionId(session, button) {
+  try {
+    await navigator.clipboard.writeText(session.id);
+    if (button) {
+      button.replaceChildren(iconSvg('check', 14));
+      button.title = '已复制会话 ID';
+      button.setAttribute('aria-label', '已复制会话 ID');
+      window.setTimeout(() => {
+        if (!button.isConnected) return;
+        button.replaceChildren(iconSvg('copy', 14));
+        button.title = '复制会话 ID';
+        button.setAttribute('aria-label', '复制会话 ID');
+      }, 1200);
+    }
+  } catch {
+    showError('复制会话 ID 失败');
+  }
+}
+
+function renderSearchResults(container, results) {
+  container.replaceChildren();
+  if (!results || results.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'agent-session-empty';
+    empty.textContent = '没有匹配的会话';
+    container.append(empty);
+    return;
+  }
+  for (const result of results) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'agent-search-row';
+    row.title = result.workspace || '';
+    const title = document.createElement('span');
+    title.className = 'agent-search-title';
+    title.textContent = result.title || '新会话';
+    const snippet = document.createElement('span');
+    snippet.className = 'agent-search-snippet';
+    snippet.textContent = result.snippet || '';
+    const meta = document.createElement('span');
+    meta.className = 'agent-search-meta';
+    meta.textContent = [
+      result.project || '未分组',
+      result.archived ? '已归档' : '',
+      result.pinned ? '已置顶' : '',
+      result.matched_in === 'title' ? '标题匹配' : '内容匹配',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    row.append(title, snippet, meta);
+    row.addEventListener('click', () => {
+      if (view.running) {
+        showError('当前会话正在运行，请先停止或等待完成');
+        return;
+      }
+      if (result.id === view.sessionId) return;
+      switchSession(result.id);
+    });
+    container.append(row);
+  }
+}
+
 function renderSessions() {
   const list = sessionList();
   if (!list) return;
@@ -903,6 +992,89 @@ function renderSessions() {
   createProjectButton.setAttribute('aria-label', '新建项目');
   createProjectButton.addEventListener('click', createProject);
   list.append(createProjectButton);
+
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'agent-session-search';
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'agent-session-search-input';
+  searchInput.placeholder = '搜索会话标题或内容';
+  searchInput.setAttribute('aria-label', '搜索会话标题或内容');
+  searchInput.value = view.sessionQuery || '';
+  const searchClear = setIconButton(document.createElement('button'), 'close', '清除搜索');
+  searchClear.classList.add('agent-session-search-clear');
+  searchClear.hidden = !searchInput.value.trim();
+  searchWrap.append(searchInput, searchClear);
+  list.append(searchWrap);
+  const groupsBox = document.createElement('div');
+  groupsBox.className = 'agent-session-groups';
+  const resultsBox = document.createElement('div');
+  resultsBox.className = 'agent-search-results';
+  resultsBox.hidden = true;
+  list.append(groupsBox, resultsBox);
+
+  const runSearch = async (query) => {
+    try {
+      const raw = await ui.invoke('session_search', { query }, { timeoutMs: 30000 });
+      const data = JSON.parse(raw);
+      if ((view.sessionQuery || '').trim() !== query) return;
+      view.sessionSearchResults = data.sessions ?? [];
+      renderSearchResults(resultsBox, view.sessionSearchResults);
+    } catch (error) {
+      resultsBox.replaceChildren();
+      const node = document.createElement('div');
+      node.className = 'agent-session-empty';
+      node.textContent = `搜索失败：${error.message ?? error}`;
+      resultsBox.append(node);
+    }
+  };
+
+  searchInput.addEventListener('input', () => {
+    view.sessionQuery = searchInput.value;
+    const query = searchInput.value.trim();
+    searchClear.hidden = !query;
+    window.clearTimeout(view.sessionSearchTimer);
+    if (!query) {
+      view.sessionSearchResults = null;
+      resultsBox.hidden = true;
+      resultsBox.replaceChildren();
+      groupsBox.hidden = false;
+      return;
+    }
+    groupsBox.hidden = true;
+    resultsBox.hidden = false;
+    resultsBox.replaceChildren();
+    const loading = document.createElement('div');
+    loading.className = 'agent-session-empty';
+    loading.textContent = '搜索中…';
+    resultsBox.append(loading);
+    view.sessionSearchTimer = window.setTimeout(() => runSearch(query), 250);
+  });
+  searchClear.addEventListener('click', () => {
+    window.clearTimeout(view.sessionSearchTimer);
+    view.sessionQuery = '';
+    view.sessionSearchResults = null;
+    searchInput.value = '';
+    searchClear.hidden = true;
+    resultsBox.hidden = true;
+    resultsBox.replaceChildren();
+    groupsBox.hidden = false;
+    searchInput.focus();
+  });
+  const initialQuery = (view.sessionQuery || '').trim();
+  if (initialQuery) {
+    groupsBox.hidden = true;
+    resultsBox.hidden = false;
+    if (Array.isArray(view.sessionSearchResults)) {
+      renderSearchResults(resultsBox, view.sessionSearchResults);
+    } else {
+      const loading = document.createElement('div');
+      loading.className = 'agent-session-empty';
+      loading.textContent = '搜索中…';
+      resultsBox.append(loading);
+      runSearch(initialQuery);
+    }
+  }
 
   const visible = view.sessions.filter((session) => view.showArchived || !session.archived);
   const knownProjects = new Set(view.projects.map((project) => project.name));
@@ -929,7 +1101,7 @@ function renderSessions() {
     const empty = document.createElement('div');
     empty.className = 'agent-session-empty';
     empty.textContent = view.sessions.length === 0 ? '暂无项目与会话' : '没有未归档会话';
-    list.append(empty);
+    groupsBox.append(empty);
   }
   for (const group of groups) {
     const header = document.createElement('div');
@@ -947,7 +1119,10 @@ function renderSessions() {
     toggle.className = 'agent-project-toggle';
     toggle.title = collapsed ? '展开分组' : '折叠分组';
     toggle.setAttribute('aria-expanded', String(!collapsed));
-    toggle.setAttribute('aria-label', collapsed ? `展开 ${group.name || '未分组'}` : `折叠 ${group.name || '未分组'}`);
+    toggle.setAttribute(
+      'aria-label',
+      collapsed ? `展开 ${group.name || '未分组'}` : `折叠 ${group.name || '未分组'}`,
+    );
     toggle.replaceChildren(iconSvg(collapsed ? 'chevronRight' : 'chevronDown', 12));
     const toggleGroup = () => {
       if (view.collapsedProjects.has(collapseKey)) view.collapsedProjects.delete(collapseKey);
@@ -989,7 +1164,7 @@ function renderSessions() {
       view.selectedProject = group.name;
       renderSessions();
     });
-    list.append(header);
+    groupsBox.append(header);
     if (collapsed) continue;
 
     const rows = document.createElement('div');
@@ -1001,6 +1176,7 @@ function renderSessions() {
         'agent-session-row',
         active ? 'active' : '',
         session.archived ? 'archived' : '',
+        session.pinned ? 'pinned' : '',
       ]
         .filter(Boolean)
         .join(' ');
@@ -1019,8 +1195,22 @@ function renderSessions() {
       title.title = session.title || '新会话';
       const actions = document.createElement('span');
       actions.className = 'agent-session-actions';
+      const copyButton = makeActionButton('copy', '复制会话 ID', () => {});
+      copyButton.replaceWith(copyButton);
+      copyButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        copySessionId(session, copyButton);
+      });
       actions.append(
         makeActionButton('edit', '重命名会话', () => renameSession(session), view.running),
+        makeActionButton(
+          'pin',
+          session.pinned ? '取消置顶会话' : '置顶会话',
+          () => togglePinSession(session),
+          view.running,
+        ),
+        makeActionButton('fork', '分叉会话', () => forkSession(session), view.running),
+        copyButton,
         makeActionButton(
           'archive',
           session.archived ? '取消归档会话' : '归档会话',
@@ -1036,6 +1226,7 @@ function renderSessions() {
       if (session.running) metaParts.push('运行中…');
       else if (Number(session.running_subagents ?? 0) > 0) metaParts.push('子会话运行中…');
       if (session.archived) metaParts.push('已归档');
+      if (session.pinned) metaParts.push('已置顶');
       if (Number(session.subagent_count ?? 0) > 0) {
         metaParts.push(`子会话 ${session.subagent_count}`);
       }
@@ -1057,7 +1248,7 @@ function renderSessions() {
       emptyRow.textContent = '暂无会话';
       rows.append(emptyRow);
     }
-    list.append(rows);
+    groupsBox.append(rows);
   }
   const archivedCount = view.sessions.filter((session) => session.archived).length;
   if (archivedCount > 0) {
@@ -1073,7 +1264,7 @@ function renderSessions() {
       view.showArchived = !view.showArchived;
       renderSessions();
     });
-    list.append(toggle);
+    groupsBox.append(toggle);
   }
 }
 

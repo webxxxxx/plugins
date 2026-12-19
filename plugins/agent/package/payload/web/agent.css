@@ -565,3 +565,18 @@ body {
 .agent-project-row:hover .agent-project-actions,
 .agent-project-row:focus-within .agent-project-actions { opacity: 1; visibility: visible; }
 .agent-project-actions .agent-session-action { width: 20px; height: 20px; padding: 2px; }
+
+/* 会话搜索、置顶/分叉与工作区分组 */
+.agent-session-search { position: relative; display: flex; align-items: center; margin: 4px 8px 6px; }
+.agent-session-search-input { width: 100%; box-sizing: border-box; border: 1px solid #d9dfe8; border-radius: 7px; padding: 5px 26px 5px 8px; font-size: 11px; color: #374151; background: #ffffff; outline: none; }
+.agent-session-search-input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .14); }
+.agent-session-search-clear { position: absolute; right: 3px; width: 22px; height: 22px; padding: 4px; color: #9aa3b2; }
+.agent-session-search-clear[hidden] { display: none; }
+.agent-search-row { display: flex; flex-direction: column; gap: 2px; width: 100%; border: 0; background: transparent; text-align: left; padding: 7px 10px; border-radius: 7px; cursor: pointer; font: inherit; color: inherit; }
+.agent-search-row:hover { background: #f1f5f9; }
+.agent-search-title { font-size: 12px; font-weight: 600; color: #1f2937; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-search-snippet { font-size: 11px; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-search-meta { font-size: 10px; color: #9aa3b2; }
+.agent-session-row.pinned .agent-session-title { color: #1d4ed8; font-weight: 600; }
+.agent-session-actions { gap: 1px; }
+.agent-session-actions .agent-session-action { width: 20px; height: 20px; padding: 2px; }
