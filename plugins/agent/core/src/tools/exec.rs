@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 use super::path::resolve_workspace_path;
 
@@ -81,8 +81,8 @@ impl Tool for ExecTool {
         )
     }
 
-    fn requires_write(&self) -> bool {
-        true
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::Execute
     }
 
     async fn execute(

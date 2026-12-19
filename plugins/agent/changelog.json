@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.25.0",
+      "date": "2026-12-19",
+      "changes": [
+        "动作级权限：ToolPermission（read_only/write/execute），只读工具自动放行不弹审批；子代理 read 只读、write 需审批；jobs list/output 只读；exec 为 execute。",
+        "MCP 工具按 tools/list annotations.readOnlyHint 分类为只读或写；新增 session_audit 审计记录每次工具调用的权限与决定。",
+        "审批记忆：approve 支持 remember，本会话记住已批准工具名后自动放行；UI 增加“本会话始终允许此工具”按钮并按权限显示动作说明。"
+      ]
+    },
+    {
       "version": "0.24.5",
       "date": "2026-12-19",
       "changes": [

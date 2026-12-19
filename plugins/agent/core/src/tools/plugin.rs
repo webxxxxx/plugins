@@ -6,7 +6,7 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use thiserror::Error;
 
-use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use crate::tool::{ToolPermission, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 const DEFAULT_SVCD_URL: &str = "http://127.0.0.1:8787";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -228,6 +228,10 @@ impl PluginTool {
 
 #[async_trait]
 impl Tool for PluginTool {
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::Write
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             self.name.clone(),

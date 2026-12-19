@@ -28,7 +28,7 @@ use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
-use crate::tool::{ToolCall, ToolContext, ToolError, ToolRegistry};
+use crate::tool::{ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 
@@ -793,7 +793,21 @@ impl SessionInner {
                 }
                 continue;
             };
-            if tool.requires_write() && self.access == SessionAccess::ReadOnly {
+            let permission = tool.permission_for(&arguments);
+            if permission.requires_write() && self.access == SessionAccess::ReadOnly {
+                if let Err(error) = self
+                    .persist_tool_audit(
+                        turn_id,
+                        &call,
+                        permission,
+                        ApprovalDecision::Deny,
+                        false,
+                    )
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
                 if let Err(error) = self
                     .record_tool_result(
                         turn_id,
@@ -807,49 +821,74 @@ impl SessionInner {
                 }
                 continue;
             }
-            let Some(handler) = &self.deps.approval_handler else {
-                let _ = tx
-                    .send(AgentEvent::Error {
+            if permission == ToolPermission::ReadOnly {
+                // 只读工具自动放行，不占用审批通道，但仍写入权限审计。
+                if let Err(error) = self
+                    .persist_tool_audit(
                         turn_id,
-                        error: CoreError::ApprovalHandlerMissing,
-                    })
-                    .await;
-                return ToolLoopControl::Stop;
-            };
-
-            let request = ApprovalRequest {
-                session_id: self.id,
-                workspace: self.workspace.clone(),
-                tool_call_id: call.id.clone(),
-                tool_name: call.name.clone(),
-                arguments: arguments.clone(),
-                requires_write: tool.requires_write(),
-            };
-            let decision = tokio::select! {
-                _ = cancel.cancelled() => {
-                    send_cancelled(tx, turn_id).await;
+                        &call,
+                        permission,
+                        ApprovalDecision::Approve,
+                        true,
+                    )
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
                     return ToolLoopControl::Stop;
                 }
-                decision = handler.decide(request) => decision,
-            };
-            if let Err(error) = self
-                .persist_approval(turn_id, &call, &arguments, decision)
-                .await
-            {
-                send_store_error(tx, turn_id, error).await;
-                return ToolLoopControl::Stop;
-            }
-            if decision == ApprovalDecision::Deny {
-                let _ = tx
-                    .send(AgentEvent::Error {
-                        turn_id,
-                        error: CoreError::ApprovalDenied {
-                            tool_name: call.name.clone(),
-                            tool_call_id: call.id.clone(),
-                        },
-                    })
-                    .await;
-                return ToolLoopControl::Stop;
+            } else {
+                let Some(handler) = &self.deps.approval_handler else {
+                    let _ = tx
+                        .send(AgentEvent::Error {
+                            turn_id,
+                            error: CoreError::ApprovalHandlerMissing,
+                        })
+                        .await;
+                    return ToolLoopControl::Stop;
+                };
+
+                let request = ApprovalRequest {
+                    session_id: self.id,
+                    workspace: self.workspace.clone(),
+                    tool_call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    arguments: arguments.clone(),
+                    requires_write: permission.requires_write(),
+                    permission,
+                };
+                let decision = tokio::select! {
+                    _ = cancel.cancelled() => {
+                        send_cancelled(tx, turn_id).await;
+                        return ToolLoopControl::Stop;
+                    }
+                    decision = handler.decide(request) => decision,
+                };
+                if let Err(error) = self
+                    .persist_approval(turn_id, &call, &arguments, decision)
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
+                if let Err(error) = self
+                    .persist_tool_audit(turn_id, &call, permission, decision, false)
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
+                if decision == ApprovalDecision::Deny {
+                    let _ = tx
+                        .send(AgentEvent::Error {
+                            turn_id,
+                            error: CoreError::ApprovalDenied {
+                                tool_name: call.name.clone(),
+                                tool_call_id: call.id.clone(),
+                            },
+                        })
+                        .await;
+                    return ToolLoopControl::Stop;
+                }
             }
 
             let context = ToolContext {
@@ -922,6 +961,31 @@ impl SessionInner {
                 SessionRecord::Message {
                     turn_id,
                     message: stored,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn persist_tool_audit(
+        &self,
+        turn_id: TurnId,
+        call: &ToolCall,
+        permission: ToolPermission,
+        decision: ApprovalDecision,
+        auto_allowed: bool,
+    ) -> Result<(), SessionStoreError> {
+        self.deps
+            .store
+            .append(
+                self.id,
+                SessionRecord::ToolAudit {
+                    turn_id,
+                    tool_call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    permission,
+                    decision,
+                    auto_allowed,
                 },
             )
             .await?;

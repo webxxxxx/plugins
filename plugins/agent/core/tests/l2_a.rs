@@ -19,7 +19,6 @@ async fn l2_a_codebase_design() {
             "# Design\n\nDeep module: parser hides format details\n",
         ))
         .expect_file("docs/design.md", "Deep module")
-        .expect_approval("Skill")
         .expect_approval("write_file"),
     )
     .await;
@@ -63,7 +62,6 @@ async fn l2_a_diagnosing_bugs() {
             "ERRORED=y",
         ))
         .expect_file("bug.txt", "fixed")
-        .expect_approval("Skill")
         .expect_approval("edit_file")
         .expect_approval("exec")
         .expect_approval("script:hitl-loop"),
@@ -91,7 +89,6 @@ async fn l2_a_domain_modeling() {
         ))
         .expect_file("GLOSSARY.md", "confirmed purchase")
         .expect_file("docs/adr/0001-order.md", "ADR 1")
-        .expect_approval("Skill")
         .expect_approval("write_file"),
     )
     .await;
@@ -125,7 +122,6 @@ async fn l2_a_pr() {
         ]))
         .action(Action::write("PR.md", "# PR\n\nChanges: change.txt\n"))
         .expect_file("PR.md", "Changes: change.txt")
-        .expect_approval("Skill")
         .expect_approval("exec")
         .expect_approval("write_file")
         .expect_git_commit(),
@@ -152,7 +148,6 @@ async fn l2_a_prototype() {
         ))
         .expect_file("prototype/index.html", "<body>prototype</body>")
         .expect_file("prototype/logic.md", "state -> event -> state")
-        .expect_approval("Skill")
         .expect_approval("write_file"),
     )
     .await;
@@ -200,7 +195,6 @@ async fn l2_a_tdd() {
         .action(Action::write("tdd-note.md", "red green refactor\n"))
         .expect_file("code.txt", "fixed")
         .expect_file("tdd-note.md", "red green refactor")
-        .expect_approval("Skill")
         .expect_approval("exec")
         .expect_approval("edit_file"),
     )
@@ -268,7 +262,6 @@ async fn l2_a_perfect_docs() {
         .action(Action::edit("docs/guide.md", "old", "new"))
         .action(Action::exec(check_argv("docs/guide.md", "new")))
         .expect_file("docs/guide.md", "new")
-        .expect_approval("Skill")
         .expect_approval("edit_file")
         .expect_approval("exec"),
     )
@@ -291,7 +284,6 @@ async fn l2_a_software_factory() {
             "# Factory plan\ntrigger: untriaged tickets\n",
         ))
         .expect_file("factory-plan.md", "untriaged tickets")
-        .expect_approval("read_file")
         .expect_approval("write_file"),
     )
     .await;
@@ -433,7 +425,6 @@ async fn l2_a_wait_what() {
         )
         .fixture("GLOSSARY.md", "# Glossary\nWidget: a local component\n")
         .action(Action::read("GLOSSARY.md"))
-        .expect_approval("read_file")
         .plain_explicit(),
     )
     .await;
@@ -453,7 +444,6 @@ async fn l2_a_writing_for_agents() {
             "---\nname: example\ndescription: writing for agents\n---\n# Guide\n",
         ))
         .expect_file("output.md", "description: writing for agents")
-        .expect_approval("Skill")
         .expect_approval("write_file"),
     )
     .await;

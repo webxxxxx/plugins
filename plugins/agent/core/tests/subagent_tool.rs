@@ -149,11 +149,10 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
     }));
 
     let approvals = approvals.lock().expect("approvals");
-    assert_eq!(approvals.len(), 1);
-    assert_eq!(approvals[0].tool_name, "subagent");
-    assert!(!approvals[0].requires_write);
-    assert_eq!(approvals[0].arguments["prompt"], "inspect the workspace");
-    assert_eq!(approvals[0].arguments["access"], "read");
+    assert!(
+        approvals.is_empty(),
+        "read 子代理调用应为只读动作，不进入审批"
+    );
     parent.close();
 }
 
@@ -233,7 +232,7 @@ async fn model_calls_subagent_tool_for_write_subagent_in_worktree() {
             })),
     );
     let parent = core
-        .open_session(SessionOptions::new(&repo, SessionAccess::ReadOnly))
+        .open_session(SessionOptions::new(&repo, SessionAccess::ReadWrite))
         .await
         .expect("open parent");
     let events: Vec<AgentEvent> = parent
@@ -303,7 +302,7 @@ async fn model_subagent_tool_rejects_overlapping_write_workspace_without_spawnin
             })),
     );
     let parent = core
-        .open_session(SessionOptions::new(&repo, SessionAccess::ReadOnly))
+        .open_session(SessionOptions::new(&repo, SessionAccess::ReadWrite))
         .await
         .expect("open parent");
     let _: Vec<AgentEvent> = parent

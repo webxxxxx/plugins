@@ -29,6 +29,25 @@ impl ToolSpec {
     }
 }
 
+/// 工具调用的动作级权限分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolPermission {
+    /// 只读：自动放行，不弹审批。
+    ReadOnly,
+    /// 写工作区：需要审批（或被本会话记住）。
+    Write,
+    /// 执行命令/后台任务：需要审批（或被本会话记住）。
+    Execute,
+}
+
+impl ToolPermission {
+    /// 是否属于写/执行动作。
+    pub fn requires_write(self) -> bool {
+        !matches!(self, Self::ReadOnly)
+    }
+}
+
 /// 请求中的工具选择策略。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolChoice {
@@ -133,9 +152,19 @@ pub trait Tool: Send + Sync {
     /// 提供给模型的工具定义。
     fn spec(&self) -> ToolSpec;
 
-    /// 该工具是否会写工作区；默认不写。
+    /// 该工具的默认动作级权限；默认只读。
+    fn permission(&self) -> ToolPermission {
+        ToolPermission::ReadOnly
+    }
+
+    /// 按本次调用参数判定动作级权限；默认沿用工具默认权限。
+    fn permission_for(&self, _arguments: &Value) -> ToolPermission {
+        self.permission()
+    }
+
+    /// 该工具是否会写工作区；由动作级权限推导。
     fn requires_write(&self) -> bool {
-        false
+        self.permission().requires_write()
     }
 
     /// 该工具是否对指定工作区可用；默认全部可用。

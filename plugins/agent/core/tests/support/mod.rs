@@ -643,6 +643,7 @@ pub async fn run_scene(scene: Scene) {
             "tool_call_id": request.tool_call_id.clone(),
             "arguments": request.arguments.clone(),
             "requires_write": request.requires_write,
+            "permission": request.permission,
         })).collect::<Vec<_>>(),
         "fixtures": scene.fixture.iter().map(|(path, content)| json!({
             "path": path,

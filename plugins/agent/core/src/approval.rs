@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::SessionId;
+use crate::tool::ToolPermission;
 
 /// 一次工具调用的审批请求。
 #[derive(Debug, Clone)]
@@ -15,6 +16,7 @@ pub struct ApprovalRequest {
     pub tool_name: String,
     pub arguments: Value,
     pub requires_write: bool,
+    pub permission: ToolPermission,
 }
 
 /// 审批决定。

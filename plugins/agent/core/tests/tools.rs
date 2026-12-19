@@ -6,7 +6,7 @@ use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
     CoreError, EditFileTool, ExecTool, FinishReason, GlobTool, GrepTool, Message, ModelError,
     ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Role, SessionAccess,
-    SessionOptions, Tool, ToolCall, ToolContext, ToolError, ToolRegistry, ToolSpec, Usage,
+    SessionOptions, SubagentTool, Tool, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry, ToolSpec, Usage,
     WriteFileTool,
 };
 use async_trait::async_trait;
@@ -569,4 +569,30 @@ async fn read_file_allows_absolute_skill_resources_only_under_read_roots() {
         .await
         .expect_err("outside denied");
     assert!(matches!(denied, ToolError::OutsideWorkspace(_)), "{denied:?}");
+}
+
+#[test]
+fn tool_permissions_are_action_level() {
+    let registry = ToolRegistry::builtin();
+    assert_eq!(
+        registry.get("read_file").expect("read_file").permission(),
+        ToolPermission::ReadOnly
+    );
+    assert_eq!(
+        registry.get("write_file").expect("write_file").permission(),
+        ToolPermission::Write
+    );
+    assert_eq!(
+        registry.get("exec").expect("exec").permission(),
+        ToolPermission::Execute
+    );
+    let subagent = SubagentTool::new();
+    assert_eq!(
+        subagent.permission_for(&json!({"prompt": "x", "access": "read"})),
+        ToolPermission::ReadOnly
+    );
+    assert_eq!(
+        subagent.permission_for(&json!({"prompt": "x", "access": "write"})),
+        ToolPermission::Write
+    );
 }

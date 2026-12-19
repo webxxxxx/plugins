@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use agent_core::{
+    ToolPermission,
     CancelToken, HostMcpTool, SvcdPluginClient, Tool, ToolContext, ToolError, ToolRegistry,
 };
 use serde_json::json;
@@ -21,6 +22,7 @@ async fn host_mcp_tool_is_only_visible_and_callable_in_allowed_workspaces() {
         "MCP [local] echo",
         json!({"type": "object", "properties": {"text": {"type": "string"}}}),
         allowed,
+        ToolPermission::ReadOnly,
     );
     assert!(tool.applies_to(&workspace_a));
     assert!(!tool.applies_to(&workspace_b));
