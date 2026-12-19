@@ -1353,6 +1353,8 @@ pub struct AgentPlugin {
     jobs: Arc<JobManager>,
     runtime: Runtime,
     host_client: Arc<SvcdPluginClient>,
+    /// 宿主内 Peer 只有在 SDK 安装 stdio sink 后才可用；首次能力调用前重建 core 加载宿主工具。
+    host_tools_pending: bool,
 }
 
 impl AgentPlugin {
@@ -1366,6 +1368,7 @@ impl AgentPlugin {
             data_dir,
             skills_root,
             Arc::new(SvcdPluginClient::new()),
+            false,
         )
     }
 
@@ -1382,7 +1385,7 @@ impl AgentPlugin {
                     .map_err(|error| PluginError::Failed(error.to_string()))
             },
         ));
-        Self::new_with_host_client(config, data_dir, skills_root, host_client)
+        Self::new_with_host_client(config, data_dir, skills_root, host_client, true)
     }
 
     fn new_with_host_client(
@@ -1390,6 +1393,7 @@ impl AgentPlugin {
         data_dir: &Path,
         skills_root: Option<PathBuf>,
         host_client: Arc<SvcdPluginClient>,
+        defer_host_tools: bool,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir)
             .map_err(|error| format!("创建插件 data 目录失败 {}: {error}", data_dir.display()))?;
@@ -1439,8 +1443,16 @@ impl AgentPlugin {
             }
         });
         let mcp = load_mcp(data_dir);
+        let host_tools_pending = defer_host_tools && config.host_tools;
+        let initial_config = if host_tools_pending {
+            let mut initial = config.clone();
+            initial.host_tools = false;
+            Some(initial)
+        } else {
+            None
+        };
         let core = build_core(
-            &config,
+            initial_config.as_ref().unwrap_or(&config),
             data_dir,
             &skills_root,
             &active,
@@ -1476,7 +1488,18 @@ impl AgentPlugin {
             jobs,
             runtime,
             host_client,
+            host_tools_pending,
         })
+    }
+
+    fn ensure_deferred_host_tools(&mut self) {
+        if !self.host_tools_pending {
+            return;
+        }
+        self.host_tools_pending = false;
+        if let Err(error) = self.rebuild_core_for_new_sessions() {
+            log_warn!("加载宿主工具失败：{error}");
+        }
     }
 
     fn transcript_mtime_ms(&self, session_id: SessionId) -> Option<u64> {
@@ -5553,6 +5576,7 @@ impl Plugin for AgentPlugin {
     const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        self.ensure_deferred_host_tools();
         let result = match name {
             "status" => self.status_json(),
             "state" => self.state_json(),
@@ -8872,6 +8896,42 @@ mod tests {
             read.spec().parameters["type"], "object",
             "schema is forwarded"
         );
+    }
+
+    #[test]
+    fn deferred_host_tools_load_on_first_capability_call() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let calls = Arc::new(StdMutex::new(0_usize));
+        let counter = Arc::clone(&calls);
+        let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+            move |service, capability, _arguments| {
+                assert_eq!(service, "mcp");
+                assert_eq!(capability, "tools");
+                *counter.lock().expect("counter lock poisoned") += 1;
+                Ok(json!({
+                    "tools": [{
+                        "name": "svcd.services",
+                        "description": "List services",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    }]
+                }))
+            },
+        ));
+        let mut plugin = AgentPlugin::new_with_host_client(
+            Config::default(),
+            temp.path(),
+            None,
+            client,
+            true,
+        )
+        .expect("plugin");
+        assert!(plugin.host_tools_pending);
+        assert_eq!(*calls.lock().expect("counter lock poisoned"), 0);
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["ok"], true);
+        assert!(!plugin.host_tools_pending);
+        assert_eq!(*calls.lock().expect("counter lock poisoned"), 1);
     }
 
     #[test]
