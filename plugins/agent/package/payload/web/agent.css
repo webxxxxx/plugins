@@ -524,3 +524,38 @@ body {
 .agent-compaction-card { align-self: stretch; border: 1px solid #e5e7eb; border-radius: 10px; background: #fafbfc; padding: 8px 12px; font-size: 12px; color: #6b7280; }
 .agent-compaction-card summary { cursor: pointer; font-weight: 600; color: #4b5563; }
 .agent-compaction-card pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; background: #ffffff; border-radius: 6px; padding: 8px; font-size: 11px; }
+
+/* 图片附件缩略图与放大层 */
+.agent-attachment-image { position: relative; width: 64px; height: 64px; border-radius: 12px; border: 1px solid #d9dfe8; background: #f8fafc; }
+.agent-image-thumb { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 11px; overflow: hidden; background: #f1f5f9; color: #6b7280; display: flex; align-items: center; justify-content: center; cursor: zoom-in; }
+.agent-image-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.agent-image-thumb.compact { width: 62px; height: 62px; }
+.agent-image-placeholder { font-size: 10px; color: #9aa3b2; }
+.agent-image-remove { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; padding: 5px; border-radius: 999px; border: 0; background: #4b5563; color: #ffffff; box-shadow: 0 2px 8px rgba(15, 23, 42, .25); cursor: pointer; }
+.agent-image-remove:hover { background: #1f2937; }
+.agent-user-image { display: inline-flex; border-radius: 12px; overflow: hidden; border: 1px solid #d9dfe8; }
+.agent-user-image .agent-image-thumb { width: 150px; height: 110px; border-radius: 11px; }
+.agent-image-lightbox { position: fixed; inset: 0; z-index: 130; display: flex; align-items: center; justify-content: center; padding: 40px; background: rgba(15, 23, 42, .78); }
+.agent-image-lightbox[hidden] { display: none; }
+.agent-image-lightbox-img { max-width: min(92vw, 1400px); max-height: 88vh; border-radius: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); background: #ffffff; }
+.agent-image-lightbox-close { position: fixed; top: 18px; right: 22px; width: 38px; height: 38px; padding: 8px; border-radius: 999px; border: 0; background: rgba(255, 255, 255, .94); color: #1f2937; box-shadow: 0 6px 20px rgba(0, 0, 0, .3); cursor: pointer; }
+.agent-image-lightbox-close:hover { background: #ffffff; color: #111827; }
+
+/* Agent 预设菜单 */
+.agent-preset-button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 8px; padding: 5px 8px; font-size: 12px; cursor: pointer; }
+.agent-preset-button:hover:not(:disabled) { background: #f1f5f9; color: #1d4ed8; }
+.agent-preset-label { white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.agent-preset-menu { position: fixed; z-index: 116; min-width: 240px; max-width: min(320px, calc(100vw - 16px)); max-height: min(420px, 70vh); overflow: auto; padding: 6px; border: 1px solid #e1e6ee; border-radius: 12px; background: #ffffff; box-shadow: 0 12px 34px rgba(15, 23, 42, .18); }
+.agent-preset-menu[hidden] { display: none; }
+.agent-preset-menu-title { font-size: 11px; font-weight: 600; color: #8a909a; padding: 6px 8px 4px; }
+.agent-preset-option { display: flex; align-items: flex-start; gap: 8px; width: 100%; border: 0; background: transparent; color: #1f2937; text-align: left; padding: 8px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+.agent-preset-option:hover, .agent-preset-option.selected { background: #eef4ff; color: #1d4ed8; }
+.agent-preset-option > svg { flex: 0 0 auto; margin-top: 2px; }
+.agent-preset-option-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agent-preset-option-name { font-weight: 600; }
+.agent-preset-option-desc { color: #8a909a; font-size: 11px; line-height: 1.35; }
+.agent-preset-menu-divider { height: 1px; background: #e8ecf2; margin: 6px 4px; }
+.agent-auto-options { display: flex; gap: 4px; padding: 2px 4px 4px; }
+.agent-auto-option { flex: 1 1 auto; border: 1px solid #d9dfe8; background: #ffffff; color: #4b5563; border-radius: 7px; padding: 5px 6px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.agent-auto-option:hover { background: #f1f5f9; }
+.agent-auto-option.selected { background: #e8f0ff; color: #1d4ed8; border-color: #93b4ef; }
