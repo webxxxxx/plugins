@@ -123,7 +123,8 @@ impl Session {
             workspace,
             access,
         } = meta;
-        let system_messages = crate::context::build_system_messages(&workspace, access, &deps);
+        let system_messages =
+            crate::context::build_system_messages(&workspace, access, root_session_id.is_some(), &deps);
         let inner = Arc::new(SessionInner {
             id,
             root_session_id,
@@ -837,7 +838,11 @@ impl SessionInner {
                 continue;
             };
             let permission = tool.permission_for(&arguments);
-            if permission.requires_write() && self.access == SessionAccess::ReadOnly {
+            // 子代理不按只读会话硬拒绝，写/执行权限由父会话继承的审批策略决定。
+            if permission.requires_write()
+                && self.access == SessionAccess::ReadOnly
+                && self.root_session_id.is_none()
+            {
                 if let Err(error) = self
                     .persist_tool_audit(
                         turn_id,

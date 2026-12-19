@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.37.0",
+      "date": "2026-12-19",
+      "changes": [
+        "子代理会话不再在核心层按只读会话硬拒绝写/执行工具：read 子代理共享父 workspace，写与执行权限按继承的父会话 mode/auto_approve/已记住工具审批（父会话 read_only 拒绝，full_access/自动审批放行）。",
+        "子代理运行时上下文不再标注“只读（read_only）”，改为“子代理（继承父会话审批策略）”；subagent 工具说明与系统提示同步更新。"
+      ]
+    },
+    {
       "version": "0.36.5",
       "date": "2026-12-19",
       "changes": [

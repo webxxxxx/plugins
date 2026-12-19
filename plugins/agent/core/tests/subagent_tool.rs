@@ -156,6 +156,70 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
     parent.close();
 }
 
+#[tokio::test]
+async fn read_subagent_inherits_parent_approval_policy() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "sub_call",
+            "subagent",
+            r#"{"prompt":"write from child","access":"read"}"#,
+        )]),
+        Step::Tool(vec![ToolCall::new(
+            "write_call",
+            "write_file",
+            r#"{"path":"child.txt","content":"child wrote\n"}"#,
+        )]),
+        Step::Text("child wrote".to_string()),
+        Step::Text("parent done".to_string()),
+    ]));
+    let requests = Arc::clone(&provider.requests);
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
+    );
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open parent");
+    let events: Vec<AgentEvent> = parent
+        .run("delegate read child write")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("child.txt")).expect("child file"),
+        "child wrote\n"
+    );
+    let approvals = approvals.lock().expect("approvals");
+    let names: Vec<&str> = approvals
+        .iter()
+        .map(|request| request.tool_name.as_str())
+        .collect();
+    assert_eq!(names, vec!["write_file"]);
+    let write_approval = approvals
+        .iter()
+        .find(|request| request.tool_name == "write_file")
+        .expect("write approval");
+    assert_eq!(write_approval.root_session_id, Some(parent.id()));
+    assert_ne!(write_approval.session_id, parent.id());
+    let requests = requests.lock().expect("requests");
+    let result = tool_message(requests.last().expect("last request"), "sub_call");
+    let payload: Value = serde_json::from_str(&result.content).expect("subagent JSON result");
+    assert_eq!(payload["access"], "read");
+    parent.close();
+}
+
 fn create_dir(path: &Path) {
     std::fs::create_dir_all(path).expect("create dir");
 }
