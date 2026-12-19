@@ -499,3 +499,24 @@ body {
 .agent-process-item .agent-skill-row,
 .agent-process-item .agent-context-row { margin: 0; }
 .agent-reasoning-body { white-space: pre-wrap; word-break: break-word; color: #6b7280; font-size: 12px; padding: 6px 8px; background: #ffffff; border-radius: 6px; border-left: 2px solid #dfe3ea; }
+
+/* 输入框附件、自动审批与 Agent 模式 */
+.agent-composer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 24px 4px; }
+.agent-composer-icon { width: 30px; height: 30px; padding: 6px; border-radius: 8px; border: 1px solid #d9dfe8; background: #ffffff; color: #4b5563; }
+.agent-composer-icon:hover:not(:disabled) { background: #eef4ff; color: #1d4ed8; border-color: #b9cdf3; }
+.agent-composer-icon.active { background: #e8f0ff; color: #1d4ed8; border-color: #93b4ef; }
+.agent-mode-button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 8px; padding: 5px 8px; font-size: 12px; cursor: pointer; }
+.agent-mode-button:hover:not(:disabled) { background: #f1f5f9; color: #1d4ed8; }
+.agent-mode-label { white-space: nowrap; }
+.agent-mode-menu { position: fixed; z-index: 115; min-width: 190px; padding: 6px; border: 1px solid #e1e6ee; border-radius: 12px; background: #ffffff; box-shadow: 0 12px 34px rgba(15, 23, 42, .18); }
+.agent-mode-menu[hidden] { display: none; }
+.agent-mode-option { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: #1f2937; text-align: left; padding: 8px 9px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+.agent-mode-option:hover, .agent-mode-option.selected { background: #eef4ff; color: #1d4ed8; }
+.agent-mode-option span { flex: 1 1 auto; }
+.agent-attachment-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.agent-attachment-chips[hidden] { display: none; }
+.agent-attachment-chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid #d9dfe8; background: #f8fafc; border-radius: 8px; padding: 2px 4px 2px 6px; max-width: 260px; }
+.agent-attachment-chip .agent-file-chip { min-width: 0; }
+.agent-attachment-chip .agent-file-name { font-size: 11px; max-width: 180px; }
+.agent-attachment-remove { width: 20px; height: 20px; padding: 3px; }
+.agent-user-attachments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 100%; }

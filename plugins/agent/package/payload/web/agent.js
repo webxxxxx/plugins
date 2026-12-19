@@ -31,6 +31,14 @@ const view = {
   childTitles: new Map(),
   userTimes: [],
   lastUserAt: null,
+  userPrompts: [],
+  userAttachments: [],
+  pendingAttachments: [],
+  sessionAutoApprove: null,
+  defaultAutoApprove: false,
+  agentMode: 'workspace_write',
+  composerUi: null,
+  modeMenu: null,
   childUserTimes: new Map(),
   childLastUserAt: new Map(),
   quoteButton: null,
@@ -123,6 +131,9 @@ const ICON_PATHS = {
   play: 'M8 5l11 7-11 7V5Z',
   quote: 'M9 11H5V7h4v4Zm10 0h-4V7h4v4ZM5 11c0 4 2 6 5 7M15 11c0 4 2 6 5 7',
   sparkles: 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3ZM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z',
+  paperclip: 'M21.44 11.05l-9.19 9.19a5 5 0 0 1-7.07-7.07l9.19-9.19a3 3 0 0 1 4.24 4.24l-9.2 9.19a1 1 0 0 1-1.41-1.41l8.48-8.48',
+  shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
 };
 
 function iconSvg(name, size = 14) {
@@ -848,6 +859,7 @@ function updateChrome() {
   updateHeaderControls();
   renderChatTabs();
   renderSessions();
+  renderComposerToolbar();
   if (view.running && !view.pollTimer) {
     view.pollTimer = window.setInterval(() => {
       refreshHeaderData();
@@ -1439,7 +1451,7 @@ function formatMessageTime(value) {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
 }
 
-function appendUser(content, turnNumber, time) {
+function appendUser(content, turnNumber, time, attachments = []) {
   const container = messagesEl();
   if (!container) return;
   const wrap = document.createElement('div');
@@ -1494,7 +1506,17 @@ function appendUser(content, turnNumber, time) {
     }
   });
   meta.append(copyButton);
-  wrap.append(node, meta);
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    const attachmentsRow = document.createElement('div');
+    attachmentsRow.className = 'agent-user-attachments';
+    for (const attachment of attachments) {
+      if (!attachment?.path) continue;
+      attachmentsRow.append(createFileChip(attachment.path, attachment.name || baseName(attachment.path)));
+    }
+    wrap.append(node, attachmentsRow, meta);
+  } else {
+    wrap.append(node, meta);
+  }
   container.append(wrap);
   scrollToBottom();
 }
@@ -1785,7 +1807,12 @@ function paintMessages(messages, childId = null) {
   const lastUserAt = childId
     ? view.childLastUserAt.get(childId) ?? null
     : view.lastUserAt ?? null;
-  renderMessages(messages, { userTimes, lastUserAt });
+  renderMessages(messages, {
+    userTimes,
+    lastUserAt,
+    userPrompts: childId ? [] : view.userPrompts ?? [],
+    userAttachments: childId ? [] : view.userAttachments ?? [],
+  });
 }
 
 function renderMessages(messages, options = {}) {
@@ -1799,6 +1826,8 @@ function renderMessages(messages, options = {}) {
   const toolNames = new Map();
   const turnFiles = writtenFilesByTurn(messages ?? []);
   const userTimes = Array.isArray(options.userTimes) ? options.userTimes : [];
+  const userPrompts = Array.isArray(options.userPrompts) ? options.userPrompts : [];
+  const userAttachments = Array.isArray(options.userAttachments) ? options.userAttachments : [];
   const lastUserAt = options.lastUserAt ?? null;
   const totalUsers = (messages ?? []).filter((message) => message.role === 'user').length;
   let userIndex = 0;
@@ -1834,7 +1863,9 @@ function renderMessages(messages, options = {}) {
       currentProcess = null;
       let time = userTimes[userIndex - 1];
       if (time === undefined && userIndex === totalUsers) time = lastUserAt;
-      appendUser(message.content, turnNumber, time);
+      const displayContent = userPrompts[userIndex - 1] ?? message.content;
+      const attachments = userAttachments[userIndex - 1] ?? [];
+      appendUser(displayContent, turnNumber, time, attachments);
       flushContexts();
       rendered += 1;
       continue;
@@ -2692,6 +2723,238 @@ function renderSettings() {
   else renderProjectsTab(dom);
 }
 
+const AGENT_MODE_LABELS = {
+  read_only: '仅可查看',
+  workspace_write: '工作区内修改',
+  full_access: '完全权限',
+};
+
+function ensureModeMenu() {
+  if (view.modeMenu?.isConnected) return view.modeMenu;
+  const menu = document.createElement('div');
+  menu.className = 'agent-mode-menu';
+  menu.hidden = true;
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Agent 模式');
+  document.body.append(menu);
+  view.modeMenu = menu;
+  document.addEventListener('click', (event) => {
+    if (!view.modeMenu || view.modeMenu.hidden) return;
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target) return;
+    if (view.composerUi?.mode?.contains(target) || view.modeMenu.contains(target)) return;
+    hideModeMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hideModeMenu();
+  });
+  window.addEventListener('resize', hideModeMenu);
+  return menu;
+}
+
+function hideModeMenu() {
+  if (!view.modeMenu) return;
+  view.modeMenu.hidden = true;
+  view.modeMenu.replaceChildren();
+}
+
+function renderModeMenu() {
+  const menu = ensureModeMenu();
+  menu.replaceChildren();
+  const options = [
+    { value: 'read_only', label: '仅可查看', icon: 'eye' },
+    { value: 'workspace_write', label: '工作区内修改', icon: 'shield' },
+    { value: 'full_access', label: '完全权限', icon: 'shield' },
+  ];
+  for (const option of options) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `agent-mode-option${view.agentMode === option.value ? ' selected' : ''}`;
+    row.setAttribute('role', 'menuitemradio');
+    row.setAttribute('aria-checked', String(view.agentMode === option.value));
+    row.title = `Agent 模式：${option.label}`;
+    row.append(iconSvg(option.icon, 14));
+    const label = document.createElement('span');
+    label.textContent = option.label;
+    row.append(label);
+    if (view.agentMode === option.value) row.append(iconSvg('check', 14));
+    row.addEventListener('click', () => {
+      hideModeMenu();
+      updateSessionOptions({ mode: option.value });
+    });
+    menu.append(row);
+  }
+  menu.hidden = false;
+  const button = view.composerUi?.mode;
+  if (button) {
+    const rect = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 220))}px`;
+    const height = menu.offsetHeight || 130;
+    if (rect.top - height - 8 >= 8) {
+      menu.style.top = 'auto';
+      menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+    } else {
+      menu.style.bottom = 'auto';
+      menu.style.top = `${rect.bottom + 6}px`;
+    }
+  }
+}
+
+function toggleModeMenu() {
+  if (view.modeMenu && !view.modeMenu.hidden) {
+    hideModeMenu();
+    return;
+  }
+  renderModeMenu();
+}
+
+function renderComposerToolbar() {
+  const ui = view.composerUi;
+  if (!ui) return;
+  const modeLabel = AGENT_MODE_LABELS[view.agentMode] || AGENT_MODE_LABELS.workspace_write;
+  ui.modeLabel.textContent = modeLabel;
+  const modeTitle = `Agent 模式：${modeLabel}`;
+  ui.mode.title = modeTitle;
+  ui.mode.setAttribute('aria-label', modeTitle);
+  const effectiveAuto =
+    view.agentMode === 'full_access'
+      ? true
+      : view.sessionAutoApprove ?? view.defaultAutoApprove;
+  ui.auto.classList.toggle('active', Boolean(effectiveAuto));
+  const autoTitle =
+    view.sessionAutoApprove === null || view.sessionAutoApprove === undefined
+      ? `自动审批：跟随默认（${view.defaultAutoApprove ? '开启' : '关闭'}）`
+      : `自动审批：${view.sessionAutoApprove ? '已开启' : '已关闭'}`;
+  ui.auto.title = autoTitle;
+  ui.auto.setAttribute('aria-label', autoTitle);
+  const readonly = view.activeTab !== 'main';
+  ui.attach.disabled = readonly;
+  ui.auto.disabled = readonly;
+  ui.mode.disabled = readonly;
+  ui.chips.replaceChildren();
+  ui.chips.hidden = view.pendingAttachments.length === 0;
+  for (const attachment of view.pendingAttachments) {
+    const chip = document.createElement('span');
+    chip.className = 'agent-attachment-chip';
+    chip.append(createFileChip(attachment.path, attachment.name || '附件'));
+    const remove = setIconButton(document.createElement('button'), 'close', '移除附件');
+    remove.classList.add('agent-attachment-remove');
+    remove.addEventListener('click', (event) => {
+      event.stopPropagation();
+      view.pendingAttachments = view.pendingAttachments.filter((item) => item !== attachment);
+      renderComposerToolbar();
+    });
+    chip.append(remove);
+    ui.chips.append(chip);
+  }
+}
+
+function ensureComposerToolbar() {
+  if (view.composerUi?.root?.isConnected) return view.composerUi;
+  const composer = byId('composer');
+  const inputRow = byId('input_row');
+  if (!composer) return null;
+  const root = document.createElement('div');
+  root.className = 'agent-composer-toolbar';
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.multiple = true;
+  fileInput.hidden = true;
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files?.length) uploadFiles([...fileInput.files]);
+    fileInput.value = '';
+  });
+  const attach = setIconButton(document.createElement('button'), 'paperclip', '上传附件');
+  attach.classList.add('agent-composer-icon');
+  attach.addEventListener('click', () => fileInput.click());
+  const auto = setIconButton(document.createElement('button'), 'shield', '自动审批');
+  auto.classList.add('agent-composer-icon', 'agent-auto-approve');
+  auto.addEventListener('click', () => {
+    const effective =
+      view.agentMode === 'full_access'
+        ? true
+        : view.sessionAutoApprove ?? view.defaultAutoApprove;
+    updateSessionOptions({ auto_approve: !effective });
+  });
+  const mode = document.createElement('button');
+  mode.type = 'button';
+  mode.className = 'agent-mode-button';
+  mode.append(iconSvg('shield', 14));
+  const modeLabel = document.createElement('span');
+  modeLabel.className = 'agent-mode-label';
+  mode.append(modeLabel, iconSvg('chevronDown', 12));
+  mode.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleModeMenu();
+  });
+  const chips = document.createElement('div');
+  chips.className = 'agent-attachment-chips';
+  chips.hidden = true;
+  root.append(fileInput, attach, auto, mode, chips);
+  if (inputRow?.parentElement === composer) inputRow.after(root);
+  else composer.append(root);
+  view.composerUi = { root, fileInput, attach, auto, mode, modeLabel, chips };
+  renderComposerToolbar();
+  return view.composerUi;
+}
+
+async function uploadFiles(files) {
+  if (!view.sessionId) {
+    showError('请先选择会话再上传附件');
+    return;
+  }
+  for (const file of files) {
+    if (file.size > 20 * 1024 * 1024) {
+      showError(`附件过大（最大 20MB）：${file.name}`);
+      continue;
+    }
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(reader.error || new Error('读取附件失败'));
+        reader.readAsDataURL(file);
+      });
+      const comma = dataUrl.indexOf(',');
+      const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+      const name = file.name || `screenshot-${Date.now()}.png`;
+      const raw = await ui.invoke(
+        'attachment_upload',
+        {
+          session_id: view.sessionId,
+          name,
+          mime: file.type || 'application/octet-stream',
+          data_base64: base64,
+        },
+        { timeoutMs: 60000 },
+      );
+      const data = JSON.parse(raw);
+      if (data.attachment) {
+        view.pendingAttachments.push(data.attachment);
+        renderComposerToolbar();
+      }
+    } catch (error) {
+      showError(`上传附件失败：${error.message ?? error}`);
+    }
+  }
+}
+
+async function updateSessionOptions(patch) {
+  try {
+    const raw = await ui.invoke(
+      'session_set_options',
+      { session_id: view.sessionId, ...patch },
+      { timeoutMs: 15000 },
+    );
+    const data = JSON.parse(raw);
+    view.sessionAutoApprove = data.auto_approve === undefined ? null : data.auto_approve;
+    view.agentMode = data.mode || 'workspace_write';
+    renderComposerToolbar();
+  } catch (error) {
+    showError(`更新会话设置失败：${error.message ?? error}`);
+  }
+}
+
 function setupToolbarIcons() {
   const configure = (id, icon, title, primary = false) => {
     const button = byId(id);
@@ -2714,6 +2977,7 @@ function setupToolbarIcons() {
   }
   const input = promptInput();
   if (input) input.title = '输入指令，Enter 发送，Shift+Enter 换行';
+  ensureComposerToolbar();
 }
 
 function setupSidebarFooter() {
@@ -3077,6 +3341,7 @@ function applyState(data) {
     view.childUserTimes.clear();
     view.childLastUserAt.clear();
     view.lastTurnError = null;
+    view.pendingAttachments = [];
   }
   view.running = Boolean(data.running);
   view.workspace = data.workspace ?? '';
@@ -3089,6 +3354,14 @@ function applyState(data) {
     ? data.user_message_times
     : [];
   view.lastUserAt = data.last_user_at ?? null;
+  view.userPrompts = Array.isArray(data.user_prompts) ? data.user_prompts : [];
+  view.userAttachments = Array.isArray(data.user_attachments)
+    ? data.user_attachments
+    : [];
+  view.sessionAutoApprove =
+    data.session_auto_approve === undefined ? null : data.session_auto_approve;
+  view.agentMode = data.agent_mode || 'workspace_write';
+  view.defaultAutoApprove = Boolean(data.auto_approve);
   if (Array.isArray(data.sessions)) view.sessions = data.sessions;
   if (Array.isArray(data.projects)) view.projects = data.projects;
   if (data.project !== undefined) view.project = data.project ?? null;
@@ -3147,7 +3420,8 @@ async function refresh() {
 
 async function sendPrompt(prompt, { visible = true } = {}) {
   const text = String(prompt ?? '').trim();
-  if (!text || view.running) return;
+  const attachments = visible ? [...view.pendingAttachments] : [];
+  if ((!text && attachments.length === 0) || view.running) return;
   view.running = true;
   view.stream = null;
   view.liveProcess = null;
@@ -3157,12 +3431,31 @@ async function sendPrompt(prompt, { visible = true } = {}) {
     const now = Date.now();
     view.userTimes = [...(view.userTimes ?? []), now];
     view.lastUserAt = now;
-    appendUser(text, undefined, now);
+    view.userPrompts = [...(view.userPrompts ?? []), text];
+    view.userAttachments = [...(view.userAttachments ?? []), attachments];
+    appendUser(text, undefined, now, attachments);
   } else appendStreamingContent(`执行 ${text}`, 'agent-compaction');
   updateChrome();
   try {
-    const raw = await ui.invoke('chat', { prompt: text }, { timeoutMs: 30000 });
+    const raw = await ui.invoke(
+      'chat',
+      {
+        prompt: text,
+        attachments: attachments.map((attachment) => ({
+          name: attachment.name,
+          path: attachment.path,
+          mime: attachment.mime,
+          kind: attachment.kind,
+          size: attachment.size,
+        })),
+      },
+      { timeoutMs: 30000 },
+    );
     const data = JSON.parse(raw);
+    if (visible) {
+      view.pendingAttachments = [];
+      renderComposerToolbar();
+    }
     if (!view.sessionId && data.session_id) {
       view.sessionId = data.session_id;
       await refreshSessions();
@@ -3464,7 +3757,7 @@ function bindEvents() {
 
   const submit = () => {
     const value = input?.value ?? '';
-    if (!value.trim() || view.running) return;
+    if ((!value.trim() && view.pendingAttachments.length === 0) || view.running) return;
     if (input) input.value = '';
     autoSize(input);
     sendPrompt(value);
@@ -3486,6 +3779,15 @@ function bindEvents() {
     updateSlashMenu();
   });
   input?.addEventListener('click', () => updateSlashMenu());
+  input?.addEventListener('paste', (event) => {
+    const files = [...(event.clipboardData?.items ?? [])]
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (files.length === 0) return;
+    event.preventDefault();
+    uploadFiles(files);
+  });
   input?.addEventListener('blur', () => {
     window.setTimeout(hideSlashMenu, 120);
   });

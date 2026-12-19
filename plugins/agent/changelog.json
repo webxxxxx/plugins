@@ -1,6 +1,16 @@
 {
   "versions": [
     {
+      "version": "0.13.0",
+      "date": "2026-12-19",
+      "changes": [
+        "输入框工具栏支持上传附件（多选）与粘贴截图，附件保存到会话 workspace/attachments，用户消息下方显示附件 chips 并可预览/移除。",
+        "会话级自动审批：全局配置/预设 auto_approve 仅作默认值；输入框工具栏可切换本会话自动审批覆盖，审批桥按 session 策略生效并持久化。",
+        "新增 Agent 模式选择（仅可查看/工作区内修改/完全权限）：read_only 拒绝写操作、full_access 自动批准、workspace_write 按自动审批；工具栏图标 + 中文菜单。",
+        "会话/项目/预设/MCP 删除均使用图标按钮与 tooltip；附件原文与附件列表持久化，模型可见附件清单。"
+      ]
+    },
+    {
       "version": "0.12.0",
       "date": "2026-12-19",
       "changes": [
