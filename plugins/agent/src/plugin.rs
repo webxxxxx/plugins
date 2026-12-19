@@ -4122,6 +4122,51 @@ fn current_windows_session() -> Option<u32> {
 /// 直接在 Session 0 启动 explorer.exe 不会出现在用户桌面。这里通过活动
 /// 控制台会话的用户令牌 CreateProcessAsUserW，在 `winsta0\default` 启动。
 #[cfg(target_os = "windows")]
+fn enable_windows_privilege(name: &str) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let wide: Vec<u16> = std::ffi::OsStr::new(name)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut token,
+        ) == 0
+        {
+            return;
+        }
+        let mut luid = std::mem::zeroed();
+        if LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid) != 0 {
+            let privileges = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: luid,
+                    Attributes: SE_PRIVILEGE_ENABLED,
+                }],
+            };
+            AdjustTokenPrivileges(
+                token,
+                0,
+                &privileges,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+        CloseHandle(token);
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -4226,6 +4271,8 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
         lpDesktop: desktop.as_mut_ptr(),
         ..Default::default()
     };
+    enable_windows_privilege("SeAssignPrimaryTokenPrivilege");
+    enable_windows_privilege("SeIncreaseQuotaPrivilege");
     let mut process = PROCESS_INFORMATION::default();
     let ok = unsafe {
         CreateProcessAsUserW(
