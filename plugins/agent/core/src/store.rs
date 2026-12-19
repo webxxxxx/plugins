@@ -256,13 +256,7 @@ impl JsonlSessionStore {
         self.root.join("blobs")
     }
 
-    async fn delete_orphaned_blobs(
-        &self,
-        deleted_refs: &HashSet<String>,
-    ) -> Result<(), SessionStoreError> {
-        if deleted_refs.is_empty() {
-            return Ok(());
-        }
+    async fn delete_orphaned_blobs(&self) -> Result<(), SessionStoreError> {
         let sessions_dir = self.root.join("sessions");
         let mut referenced = HashSet::new();
         match tokio::fs::read_dir(&sessions_dir).await {
@@ -290,17 +284,36 @@ impl JsonlSessionStore {
         }
 
         let blobs_dir = self.blobs_dir();
-        for blob_id in deleted_refs {
-            if referenced.contains(blob_id) || !valid_blob_id(blob_id) {
+        let mut entries = match tokio::fs::read_dir(&blobs_dir).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(io_error(error)),
+        };
+        while let Some(entry) = entries.next_entry().await.map_err(io_error)? {
+            if !entry.file_type().await.map_err(io_error)?.is_file() {
                 continue;
             }
-            match tokio::fs::remove_file(blobs_dir.join(blob_id)).await {
+            let Some(blob_id) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !valid_blob_id(&blob_id) || referenced.contains(&blob_id) {
+                continue;
+            }
+            match tokio::fs::remove_file(entry.path()).await {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(io_error(error)),
             }
         }
         Ok(())
+    }
+}
+
+impl JsonlSessionStore {
+    /// 清理没有被任何会话 transcript 引用的孤儿 blob（含历史遗留）。
+    pub async fn cleanup_orphaned_blobs(&self) -> Result<(), SessionStoreError> {
+        let _guard = self.io_lock.lock().await;
+        self.delete_orphaned_blobs().await
     }
 }
 
@@ -452,30 +465,13 @@ impl SessionStore for JsonlSessionStore {
             .lock()
             .expect("valid tail lock poisoned")
             .remove(&session_id);
-        let transcript = self.transcript_path(session_id);
-        let deleted_refs: HashSet<String> = match tokio::fs::read(&transcript).await {
-            Ok(bytes) => {
-                let (records, _) = parse_transcript(&bytes);
-                records
-                    .iter()
-                    .flat_map(|record| {
-                        record
-                            .blob_refs()
-                            .into_iter()
-                            .map(|blob_id| blob_id.as_str().to_string())
-                    })
-                    .collect()
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashSet::new(),
-            Err(error) => return Err(io_error(error)),
-        };
         let dir = self.session_dir(session_id);
         let existed = match tokio::fs::remove_dir_all(&dir).await {
             Ok(()) => true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(io_error(error)),
         };
-        self.delete_orphaned_blobs(&deleted_refs).await?;
+        self.delete_orphaned_blobs().await?;
         Ok(existed)
     }
 

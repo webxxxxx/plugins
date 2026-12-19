@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.2",
+      "date": "2026-12-19",
+      "changes": [
+        "会话存储新增全量孤儿 blob 清理：扫描所有剩余会话 transcript 的 blob 引用，删除 blobs 目录中未被引用的合法 blob 文件；delete_session、session_rewind 截断日志后及插件启动时执行清理，删除会话相关 blob 与历史遗留孤儿 blob 都会清除。"
+      ]
+    },
+    {
       "version": "0.41.1",
       "date": "2026-12-19",
       "changes": [

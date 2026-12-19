@@ -1239,6 +1239,12 @@ impl AgentPlugin {
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
         let session_overrides = load_session_overrides(data_dir);
         let session_index = StdMutex::new(load_session_index(data_dir));
+        let cleanup_store = Arc::clone(&store);
+        runtime.spawn(async move {
+            if let Err(error) = cleanup_store.cleanup_orphaned_blobs().await {
+                log_warn!("清理孤儿 blob 失败：{error}");
+            }
+        });
         let mut job_rx = jobs.subscribe();
         runtime.spawn(async move {
             while let Ok(job) = job_rx.recv().await {
@@ -3200,6 +3206,10 @@ impl AgentPlugin {
             std::fs::write(&temp, body).map_err(|error| format!("写入会话日志失败：{error}"))?;
             std::fs::rename(&temp, &transcript)
                 .map_err(|error| format!("替换会话日志失败：{error}"))?;
+            self.store
+                .cleanup_orphaned_blobs()
+                .await
+                .map_err(|error| format!("清理会话 blob 失败：{error}"))?;
             {
                 let mut overrides = self
                     .session_overrides
@@ -7021,6 +7031,65 @@ mod tests {
                 .as_str()
                 .unwrap_or("")
                 .starts_with("pending-subagent")));
+    }
+
+    #[test]
+    fn plugin_session_delete_cleans_session_blobs() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = parse_session_id(state["session_id"].as_str().expect("session"))
+            .expect("session id");
+        let blob_id = plugin.runtime.block_on(async {
+            let blob = plugin
+                .store
+                .write_blob(b"big tool output")
+                .await
+                .expect("write blob");
+            plugin
+                .store
+                .append(
+                    session_id,
+                    SessionRecord::Message {
+                        turn_id: TurnId::from(1),
+                        message: StoredMessage {
+                            role: Role::Tool,
+                            content: StoredContent::Blob {
+                                blob_id: blob.clone(),
+                                bytes: 15,
+                            },
+                            tool_calls: Vec::new(),
+                            tool_call_id: Some("call-blob".to_string()),
+                            images: Vec::new(),
+                        },
+                    },
+                )
+                .await
+                .expect("append blob message");
+            blob
+        });
+        assert!(plugin
+            .store
+            .root()
+            .join("blobs")
+            .join(blob_id.as_str())
+            .is_file());
+        call_json(
+            &mut plugin,
+            "session_delete",
+            &json!({"session_id": session_id.to_string()}),
+        );
+        assert!(!plugin
+            .store
+            .root()
+            .join("blobs")
+            .join(blob_id.as_str())
+            .is_file());
     }
 
     #[test]
