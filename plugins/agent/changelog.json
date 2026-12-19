@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.16",
+      "date": "2026-12-20",
+      "changes": [
+        "新增 host_tools 配置（默认开启，可在配置模板/设置页关闭）：通过宿主 local MCP server 拉取宿主工具并注册为 HostMcpTool；开放宿主插件能力、flow 与 svcd 非生命周期工具，排除 agent.*、所有 *.start、svcd 生命周期操作与 mcp.call；所有项目工作区可用，权限按 annotations.readOnlyHint 映射（缺失按写）。MCP 设置页与诊断展示 local 桥接状态。"
+      ]
+    },
+    {
       "version": "0.41.15",
       "date": "2026-12-20",
       "changes": [

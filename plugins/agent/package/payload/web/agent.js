@@ -4865,7 +4865,7 @@ function renderMcpTab(dom) {
   dom.content.append(
     settingsHeader(
       'MCP 管理',
-      '复用系统组件 MCP 出站客户端的 server；这里只配置哪些项目可以使用，具体传输/凭据在系统组件配置中维护。',
+      '复用系统组件 MCP 出站客户端的 server；这里只配置哪些项目可以使用，具体传输/凭据在系统组件配置中维护。宿主桥接 local server 由配置项 host_tools 控制，不按项目分配。',
       [
         settingsActionButton('search', 'MCP 诊断', async () => {
           try {
@@ -4900,11 +4900,21 @@ function renderMcpTab(dom) {
     info.className = 'agent-settings-card-info';
     const title = document.createElement('div');
     title.className = 'agent-settings-card-title';
-    title.textContent = reserved ? `${core.name}（宿主桥接保留，已禁用）` : core.name;
+    const hostBridgeLocal = reserved && core.name === 'local';
+    const hostToolsOn = hostBridgeLocal && data.host_tools !== false;
+    title.textContent = reserved
+      ? hostBridgeLocal
+        ? `local（宿主工具桥接，${hostToolsOn ? '已启用' : '已关闭'}）`
+        : `${core.name}（宿主桥接保留，已禁用）`
+      : core.name;
     const desc = document.createElement('div');
     desc.className = 'agent-settings-card-desc';
     desc.textContent = reserved
-      ? '宿主桥接 server 不会暴露给 agent，也不能分配给项目。'
+      ? hostBridgeLocal
+        ? hostToolsOn
+          ? '由配置项 host_tools 控制，全部项目可用；共享宿主插件能力、flow 与 svcd 管理工具，排除 agent 自身、*.start、svcd 生命周期与 mcp.call，不能按项目分配。'
+          : '宿主工具已在配置中关闭（host_tools=false）；关闭后不会向模型加载任何宿主 local 工具。'
+        : '宿主桥接 server 不会暴露给 agent，也不能分配给项目。'
       : `${core.transport || '未知传输'}${server?.description ? ` · ${server.description}` : ''}`;
     const meta = document.createElement('div');
     meta.className = 'agent-settings-card-meta';
@@ -4927,7 +4937,11 @@ function renderMcpTab(dom) {
           .filter(Boolean)
           .join(' · ')
       : '';
-    meta.textContent = `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}${policy ? ` · ${policy}` : ''}`;
+    meta.textContent = hostBridgeLocal
+      ? hostToolsOn
+        ? '全部项目可用 · host_tools 已启用'
+        : '已关闭 · host_tools=false'
+      : `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}${policy ? ` · ${policy}` : ''}`;
     info.append(title, desc, meta);
     const actions = document.createElement('div');
     actions.className = 'agent-settings-actions';

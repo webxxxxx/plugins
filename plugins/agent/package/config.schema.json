@@ -60,6 +60,13 @@
       "description": "启用后向模型注册 web_search / web_fetch 工具，通过本机 svcd 调用已安装的 web-search / web-fetch 插件能力。"
     },
     {
+      "key": "host_tools",
+      "label": "启用宿主工具",
+      "type": "bool",
+      "default": true,
+      "description": "启用后通过宿主 local MCP server 向模型开放宿主插件能力、flow 与 svcd 管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.call。关闭后不加载任何宿主 local 工具。"
+    },
+    {
       "key": "max_concurrent_sessions",
       "label": "最大并发会话数",
       "type": "integer",

@@ -438,8 +438,10 @@ struct McpServer {
     deny_tools: Vec<String>,
 }
 
-/// 宿主内置桥接 server 暴露宿主全部能力，禁止分配给 agent 项目。
-const RESERVED_MCP_SERVERS: &[&str] = &["local"];
+/// 宿主 MCP 出站组件里预留给宿主工具桥接的 server 名；由 `host_tools` 统一控制，不按项目分配。
+const HOST_TOOL_SERVER: &str = "local";
+/// 宿主内置桥接 server：允许经 host_tools 暴露宿主工具，但禁止按项目分配。
+const RESERVED_MCP_SERVERS: &[&str] = &[HOST_TOOL_SERVER];
 /// 保留能力命名空间：任何 MCP server 都不能向 agent 暴露这些工具。
 const RESERVED_MCP_TOOL_PREFIXES: &[&str] = &[
     "agent.", "mcp.", "secret.", "svc.", "plugin.", "flow.", "store.", "openai.",
@@ -1011,20 +1013,9 @@ fn unique_mcp_tool_name(server: &str, tool: &str, used: &mut HashSet<String>) ->
     candidate
 }
 
-fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> {
-    let mut names: Vec<String> = if server.all_projects {
-        match project_names(workspace) {
-            Ok(mut names) => {
-                names.push(".".to_string());
-                names
-            }
-            Err(_) => vec![".".to_string()],
-        }
-    } else {
-        server.projects.clone()
-    };
+fn canonical_workspaces(workspace: &Path, names: Vec<String>) -> Vec<PathBuf> {
     let mut allowed = Vec::new();
-    for name in names.drain(..) {
+    for name in names {
         let path = if name == "." {
             workspace.to_path_buf()
         } else {
@@ -1037,6 +1028,30 @@ fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> 
         }
     }
     allowed
+}
+
+fn all_workspace_names(workspace: &Path) -> Vec<String> {
+    match project_names(workspace) {
+        Ok(mut names) => {
+            names.push(".".to_string());
+            names
+        }
+        Err(_) => vec![".".to_string()],
+    }
+}
+
+fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> {
+    let names = if server.all_projects {
+        all_workspace_names(workspace)
+    } else {
+        server.projects.clone()
+    };
+    canonical_workspaces(workspace, names)
+}
+
+/// 宿主工具对工作区根目录与全部项目目录可用。
+fn host_tool_workspaces(workspace: &Path) -> Vec<PathBuf> {
+    canonical_workspaces(workspace, all_workspace_names(workspace))
 }
 
 /// 读取 MCP 工具上的 `annotations.readOnlyHint`；缺失或类型不对都按写处理。
@@ -1056,6 +1071,67 @@ fn mcp_tool_permission(item: &Value) -> ToolPermission {
     }
 }
 
+fn decode_mcp_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        value => value,
+    }
+}
+
+fn mcp_item_description<'a>(item: &'a Value, fallback: &'a str) -> &'a str {
+    item.get("description")
+        .or_else(|| item.get("desc"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or(fallback)
+}
+
+fn mcp_tools_from_items(
+    client: Arc<SvcdPluginClient>,
+    server: &str,
+    items: &[Value],
+    allowed: Vec<PathBuf>,
+    workspace_root: Option<&Path>,
+    used: &mut HashSet<String>,
+    allow: impl Fn(&str) -> bool,
+) -> Vec<HostMcpTool> {
+    let mut tools = Vec::new();
+    for item in items {
+        let Some(remote_name) = item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty())
+        else {
+            continue;
+        };
+        if !allow(remote_name) {
+            continue;
+        }
+        let description = mcp_item_description(item, remote_name);
+        let schema = item
+            .get("inputSchema")
+            .cloned()
+            .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+        let permission = mcp_tool_permission(item);
+        let tool_name = unique_mcp_tool_name(server, remote_name, used);
+        let mut tool = HostMcpTool::new(
+            Arc::clone(&client),
+            server.to_string(),
+            remote_name.to_string(),
+            tool_name,
+            format!("MCP [{}] {}", server, description),
+            schema,
+            allowed.clone(),
+            permission,
+        );
+        if let Some(root) = workspace_root {
+            tool = tool.with_workspace_root(root);
+        }
+        tools.push(tool);
+    }
+    tools
+}
+
 fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<HostMcpTool> {
     load_mcp_tools_with_client(runtime, mcp, workspace, Arc::new(SvcdPluginClient::new()))
 }
@@ -1071,7 +1147,7 @@ fn load_mcp_tools_with_client(
     for server in mcp.servers.iter().filter(|server| server.enabled) {
         if is_reserved_mcp_server(&server.name) {
             log_warn!(
-                "跳过保留 MCP server：{}（宿主桥接不允许暴露给 agent）",
+                "跳过保留 MCP server：{}（宿主桥接由 host_tools 统一加载）",
                 server.name
             );
             continue;
@@ -1088,50 +1164,85 @@ fn load_mcp_tools_with_client(
                 continue;
             }
         };
-        let value = match value {
-            Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
-            value => value,
-        };
+        let value = decode_mcp_value(value);
         let Some(items) = value.get("tools").and_then(Value::as_array) else {
             log_warn!("MCP server {} 返回工具清单格式无效", server.name);
             continue;
         };
-        for item in items {
-            let Some(remote_name) = item
-                .get("name")
-                .and_then(Value::as_str)
-                .filter(|name| !name.trim().is_empty())
-            else {
-                continue;
-            };
-            if !mcp_tool_allowed(server, remote_name) {
-                continue;
-            }
-            let description = item
-                .get("description")
-                .or_else(|| item.get("desc"))
-                .and_then(Value::as_str)
-                .filter(|text| !text.trim().is_empty())
-                .unwrap_or(remote_name);
-            let schema = item
-                .get("inputSchema")
-                .cloned()
-                .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
-            let permission = mcp_tool_permission(item);
-            let tool_name = unique_mcp_tool_name(&server.name, remote_name, &mut used);
-            tools.push(HostMcpTool::new(
-                Arc::clone(&client),
-                server.name.clone(),
-                remote_name.to_string(),
-                tool_name,
-                format!("MCP [{}] {}", server.name, description),
-                schema,
-                allowed.clone(),
-                permission,
-            ));
-        }
+        tools.extend(mcp_tools_from_items(
+            Arc::clone(&client),
+            &server.name,
+            items,
+            allowed,
+            None,
+            &mut used,
+            |name| mcp_tool_allowed(server, name),
+        ));
     }
     tools
+}
+
+/// 宿主工具过滤：排除 agent 自身能力、生命周期操作与 `mcp.call` 原始转发入口。
+fn host_tool_allowed(name: &str) -> bool {
+    if name.starts_with("agent.") || name == "mcp.call" || name.ends_with(".start") {
+        return false;
+    }
+    if let Some(capability) = name.strip_prefix("svcd.") {
+        return !matches!(
+            capability,
+            "start"
+                | "stop"
+                | "restart"
+                | "enable"
+                | "disable"
+                | "reload"
+                | "install"
+                | "uninstall"
+                | "restart_daemon"
+                | "shutdown"
+                | "upgrade"
+        );
+    }
+    true
+}
+
+fn load_host_mcp_tools(runtime: &Runtime, workspace: &Path, enabled: bool) -> Vec<HostMcpTool> {
+    if !enabled {
+        return Vec::new();
+    }
+    load_host_mcp_tools_with_client(runtime, workspace, Arc::new(SvcdPluginClient::new()))
+}
+
+fn load_host_mcp_tools_with_client(
+    runtime: &Runtime,
+    workspace: &Path,
+    client: Arc<SvcdPluginClient>,
+) -> Vec<HostMcpTool> {
+    let allowed = host_tool_workspaces(workspace);
+    let value = match runtime.block_on(
+        client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            log_warn!("读取宿主工具失败：{error}");
+            return Vec::new();
+        }
+    };
+    let value = decode_mcp_value(value);
+    let Some(items) = value.get("tools").and_then(Value::as_array) else {
+        log_warn!("宿主 local server 返回工具清单格式无效");
+        return Vec::new();
+    };
+    let mut used = HashSet::new();
+    mcp_tools_from_items(
+        client,
+        HOST_TOOL_SERVER,
+        items,
+        allowed,
+        Some(workspace),
+        &mut used,
+        host_tool_allowed,
+    )
 }
 
 struct CoreBuildContext<'a> {
@@ -1181,6 +1292,9 @@ fn build_core(
     if config.web_tools {
         let client = Arc::new(SvcdPluginClient::new());
         core_config = core_config.with_web_plugin_tools(client);
+    }
+    for tool in load_host_mcp_tools(runtime, workspace, config.host_tools) {
+        core_config = core_config.with_tool(Arc::new(tool));
     }
     for tool in load_mcp_tools(runtime, mcp, workspace) {
         core_config = core_config.with_tool(Arc::new(tool));
@@ -3452,6 +3566,7 @@ impl AgentPlugin {
             "projects": projects,
             "reserved_servers": RESERVED_MCP_SERVERS,
             "reserved_tool_prefixes": RESERVED_MCP_TOOL_PREFIXES,
+            "host_tools": self.config.host_tools,
         })
         .to_string())
     }
@@ -3501,10 +3616,7 @@ impl AgentPlugin {
             .runtime
             .block_on(client.call("mcp.servers", json!({})))
             .map_err(|error| format!("读取 MCP server 列表失败：{error}"))?;
-        let servers_value = match servers_value {
-            Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
-            value => value,
-        };
+        let servers_value = decode_mcp_value(servers_value);
         let assignments = self.mcp.lock().expect("mcp lock poisoned").clone();
         let mut servers = Vec::new();
         for item in servers_value
@@ -3523,20 +3635,16 @@ impl AgentPlugin {
                 .find(|server| server.name == name);
             let mut tools = Vec::new();
             let mut error = None;
-            if reserved {
-                error = Some("宿主桥接保留 server，未向 agent 暴露工具".to_string());
+            let host_bridge = reserved && self.config.host_tools;
+            if reserved && !self.config.host_tools {
+                error = Some("宿主工具已在配置中关闭（host_tools=false）".to_string());
             } else {
                 match self
                     .runtime
                     .block_on(client.call("mcp.tools", json!({"server": name})))
                 {
                     Ok(value) => {
-                        let value = match value {
-                            Value::String(text) => {
-                                serde_json::from_str::<Value>(&text).unwrap_or(Value::Null)
-                            }
-                            value => value,
-                        };
+                        let value = decode_mcp_value(value);
                         for tool in value
                             .get("tools")
                             .and_then(Value::as_array)
@@ -3546,14 +3654,18 @@ impl AgentPlugin {
                             let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
                                 continue;
                             };
+                            if host_bridge && !host_tool_allowed(tool_name) {
+                                continue;
+                            }
                             let read_only = mcp_tool_is_read_only(&tool);
                             let allowed = match assignment {
                                 Some(server) => mcp_tool_allowed(server, tool_name),
+                                None if host_bridge => true,
                                 None => !is_reserved_mcp_tool(tool_name),
                             };
                             tools.push(json!({
                                 "name": tool_name,
-                                "desc": tool.get("desc").and_then(Value::as_str).unwrap_or(""),
+                                "desc": mcp_item_description(&tool, tool_name),
                                 "read_only": read_only,
                                 "allowed": allowed,
                             }));
@@ -8557,6 +8669,178 @@ mod tests {
         assert_eq!(permission("mcp__demo__write_echo"), ToolPermission::Write);
         assert_eq!(permission("mcp__demo__missing_hint"), ToolPermission::Write);
         assert_eq!(permission("mcp__demo__non_bool_hint"), ToolPermission::Write);
+    }
+
+    #[test]
+    fn host_tool_filter_excludes_self_lifecycle_and_raw_forwarding() {
+        for allowed in [
+            "webxui.list_pages",
+            "file.read",
+            "mcp.tools",
+            "svcd.services",
+            "svcd.config_write",
+            "svcd.flow_runs_start",
+            "svcd.auth_password",
+            "svcd.bundle",
+        ] {
+            assert!(host_tool_allowed(allowed), "{allowed} should be allowed");
+        }
+        for denied in [
+            "agent.status",
+            "agent.start",
+            "webxui.start",
+            "mcp.call",
+            "svcd.start",
+            "svcd.stop",
+            "svcd.restart",
+            "svcd.enable",
+            "svcd.disable",
+            "svcd.reload",
+            "svcd.install",
+            "svcd.uninstall",
+            "svcd.restart_daemon",
+            "svcd.shutdown",
+            "svcd.upgrade",
+        ] {
+            assert!(!host_tool_allowed(denied), "{denied} should be denied");
+        }
+    }
+
+    #[test]
+    fn load_host_tools_filters_and_maps_permissions_from_mock_host() {
+        use agent_core::Tool;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
+        let address = listener.local_addr().expect("mock address");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let request = read_request(&mut stream);
+            let body = json!({
+                "tools": [
+                    {
+                        "name": "webxui.list_pages",
+                        "description": "List webxui pages",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "svcd.config_write",
+                        "description": "Write plugin config",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": false}
+                    },
+                    {
+                        "name": "file.read",
+                        "description": "Read a file",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "agent.status",
+                        "description": "self",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "webxui.start",
+                        "description": "start",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "svcd.stop",
+                        "description": "stop",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "mcp.call",
+                        "description": "raw forwarding",
+                        "inputSchema": {"type": "object"}
+                    }
+                ]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write mock response");
+            stream.flush().expect("flush");
+            request
+        });
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(temp.path().join("proj-a")).expect("project a");
+        std::fs::create_dir_all(temp.path().join("proj-b")).expect("project b");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let client = Arc::new(
+            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
+        );
+        let tools = load_host_mcp_tools_with_client(&runtime, temp.path(), client);
+        let request = server.join().expect("mock host");
+        assert!(request.contains("\"name\":\"mcp.tools\""), "{request}");
+        assert!(request.contains("\"server\":\"local\""), "{request}");
+        let names: Vec<String> = tools.iter().map(|tool| tool.spec().name).collect();
+        assert_eq!(
+            names,
+            vec![
+                "mcp__local__webxui_list_pages".to_string(),
+                "mcp__local__svcd_config_write".to_string(),
+                "mcp__local__file_read".to_string()
+            ]
+        );
+        let permission = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.spec().name == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"))
+                .permission()
+        };
+        assert_eq!(
+            permission("mcp__local__webxui_list_pages"),
+            ToolPermission::ReadOnly
+        );
+        assert_eq!(
+            permission("mcp__local__svcd_config_write"),
+            ToolPermission::Write
+        );
+        assert_eq!(permission("mcp__local__file_read"), ToolPermission::Write);
+        let read = tools
+            .iter()
+            .find(|tool| tool.spec().name == "mcp__local__webxui_list_pages")
+            .expect("read tool");
+        assert!(read.applies_to(&temp.path().join("proj-a")));
+        assert!(read.applies_to(&temp.path().join("proj-b")));
+        assert!(read.applies_to(temp.path()));
+        let project_c = temp.path().join("proj-c");
+        std::fs::create_dir_all(&project_c).expect("project c created later");
+        assert!(
+            read.applies_to(&project_c),
+            "host tools cover projects created after core build"
+        );
+        let outside = tempfile::tempdir().expect("outside dir");
+        assert!(!read.applies_to(outside.path()));
+        assert!(read
+            .spec()
+            .description
+            .contains("List webxui pages"));
+        assert_eq!(
+            read.spec().parameters["type"], "object",
+            "schema is forwarded"
+        );
+    }
+
+    #[test]
+    fn load_host_tools_can_be_disabled() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let temp = tempfile::tempdir().expect("tempdir");
+        assert!(load_host_mcp_tools(&runtime, temp.path(), false).is_empty());
     }
 
     #[test]

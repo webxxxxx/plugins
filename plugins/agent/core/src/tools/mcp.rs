@@ -19,6 +19,8 @@ pub struct HostMcpTool {
     description: String,
     parameters: Value,
     allowed_workspaces: Vec<PathBuf>,
+    /// 宿主桥接工具允许工作区根目录及其下直接项目目录，运行期新建项目无需重建工具。
+    workspace_root: Option<PathBuf>,
     permission: ToolPermission,
 }
 
@@ -47,8 +49,15 @@ impl HostMcpTool {
             description: description.into(),
             parameters,
             allowed_workspaces,
+            workspace_root: None,
             permission,
         }
+    }
+
+    /// 允许工作区根目录及其任意直接子项目目录（宿主桥接工具覆盖运行期新建项目）。
+    pub fn with_workspace_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.workspace_root = Some(root.into());
+        self
     }
 
     fn canonical_workspace(&self, workspace: &Path) -> PathBuf {
@@ -72,9 +81,17 @@ impl Tool for HostMcpTool {
 
     fn applies_to(&self, workspace: &Path) -> bool {
         let workspace = self.canonical_workspace(workspace);
-        self.allowed_workspaces
+        if self
+            .allowed_workspaces
             .iter()
             .any(|allowed| allowed == &workspace)
+        {
+            return true;
+        }
+        self.workspace_root.as_ref().is_some_and(|root| {
+            let root = self.canonical_workspace(root);
+            workspace == root || workspace.parent() == Some(root.as_path())
+        })
     }
 
     async fn execute(

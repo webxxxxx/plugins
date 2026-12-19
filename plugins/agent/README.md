@@ -32,6 +32,7 @@
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent` 与可配置 Skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。
 - Web 工具：`web_tools=true` 时注册 `web_search` / `web_fetch`，分别调用本机 svcd 的 `web-search.search` / `web-fetch.fetch`（需先安装对应 SPK 插件）；两者按只读工具自动放行，不进入审批，只读会话与 read 子代理也可调用；不可用时工具返回明确错误，不阻塞基本对话。
 - MCP 工具权限：MCP 工具按宿主 `tools/list` 的 `annotations.readOnlyHint` 分类，`true` 映射只读自动放行，`false`、缺失或非布尔值都按写工具进入审批；工具加载与 MCP 诊断共用同一判定。
+- 宿主工具：`host_tools=true`（默认）时通过系统组件 MCP 的 `local` server 拉取宿主工具并注册为 `HostMcpTool`（`mcp.call` server=local 调用），开放宿主插件能力、flow 与 svcd 非生命周期管理工具；排除 `agent.*` 自身能力、所有 `*.start`、`svcd.start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade` 与 `mcp.call`。工具对所有项目工作区可用，只读提示缺失按写处理；关闭后不加载任何宿主 local 工具。设置页 MCP 面板与诊断会显示 local 桥接状态。
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束与可用技能目录；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。
@@ -82,6 +83,7 @@
 | `workspace` | 空 | 工作区目录；空为插件 `data/workspace`，相对路径相对 data 目录 |
 | `skills_root` | 空 | Skills 根目录；空为随包 `payload/skills`（递归加载其中 SKILL.md） |
 | `web_tools` | `true` | 向模型注册 `web_search` / `web_fetch`，通过本机 svcd 调用已安装的 web-search / web-fetch 插件 |
+| `host_tools` | `true` | 经宿主 local MCP server 开放宿主插件能力、flow 与 svcd 管理工具（排除 `agent.*`、`*.start`、svcd 生命周期操作与 `mcp.call`）；工具对所有项目工作区可用，权限按 `readOnlyHint` 分类 |
 | `system_prompt` | 空 | 附加到内置系统提示后的自定义指令；作为隐藏上下文进入模型请求，不写入会话 transcript |
 | `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
@@ -95,9 +97,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.41.15-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.41.16-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.41.15-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.41.16-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 
