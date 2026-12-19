@@ -3731,14 +3731,31 @@ fn reveal_supported() -> bool {
     ))
 }
 
+/// Windows canonicalize returns a verbatim `\\?\` path that Explorer rejects.
+fn reveal_display_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let argument = format!("/select,{}", path.display());
-        std::process::Command::new("explorer.exe")
-            .arg(argument)
+        let path = reveal_display_path(path);
+        let mut command = std::process::Command::new("explorer.exe");
+        if path.is_dir() {
+            command.arg(&path);
+        } else {
+            command.arg(format!("/select,{}", path.display()));
+        }
+        command
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|error| format!("打开资源管理器失败：{error}"))?;
@@ -5155,6 +5172,22 @@ mod tests {
             .expect("messages")
             .iter()
             .any(|message| message["role"] == "assistant" && message["content"] == "done"));
+    }
+
+    #[test]
+    fn reveal_display_path_strips_windows_verbatim_prefix() {
+        assert_eq!(
+            reveal_display_path(Path::new(r"\\?\D:\work\proj")),
+            PathBuf::from(r"D:\work\proj")
+        );
+        assert_eq!(
+            reveal_display_path(Path::new(r"\\?\UNC\server\share\proj")),
+            PathBuf::from(r"\\server\share\proj")
+        );
+        assert_eq!(
+            reveal_display_path(Path::new(r"D:\work\proj")),
+            PathBuf::from(r"D:\work\proj")
+        );
     }
 
     #[test]
