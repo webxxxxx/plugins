@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JsonlSessionStore,
@@ -30,8 +31,17 @@ pub const CAPABILITIES: &[&str] = &[
     "file_preview",
     "file_download",
     "reveal_path",
+    "presets_list",
+    "preset_save",
+    "preset_delete",
+    "preset_activate",
+    "mcp_list",
+    "mcp_save",
+    "mcp_delete",
     "projects_list",
     "project_create",
+    "project_rename",
+    "project_delete",
     "sessions_list",
     "session_new",
     "session_delete",
@@ -47,17 +57,23 @@ pub const CAPABILITIES: &[&str] = &[
 /// 等待 UI 审批的桥；key 是一次工具调用的 id。
 struct ApprovalBridge {
     pending: StdMutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
-    auto_approve: bool,
-    timeout: Duration,
+    auto_approve: AtomicBool,
+    timeout_secs: AtomicU64,
 }
 
 impl ApprovalBridge {
     fn new(auto_approve: bool, timeout: Duration) -> Self {
         Self {
             pending: StdMutex::new(HashMap::new()),
-            auto_approve,
-            timeout,
+            auto_approve: AtomicBool::new(auto_approve),
+            timeout_secs: AtomicU64::new(timeout.as_secs().max(1)),
         }
+    }
+
+    fn set_policy(&self, auto_approve: bool, timeout: Duration) {
+        self.auto_approve.store(auto_approve, Ordering::Relaxed);
+        self.timeout_secs
+            .store(timeout.as_secs().max(1), Ordering::Relaxed);
     }
 
     fn clear_pending(&self) {
@@ -80,7 +96,7 @@ impl ApprovalBridge {
 #[async_trait]
 impl ApprovalHandler for ApprovalBridge {
     async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
-        if self.auto_approve {
+        if self.auto_approve.load(Ordering::Relaxed) {
             return ApprovalDecision::Approve;
         }
         let tool_call_id = request.tool_call_id.clone();
@@ -103,7 +119,8 @@ impl ApprovalHandler for ApprovalBridge {
                 },
             }),
         );
-        match tokio::time::timeout(self.timeout, receiver).await {
+        let timeout = Duration::from_secs(self.timeout_secs.load(Ordering::Relaxed).max(1));
+        match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(decision)) => decision,
             Ok(Err(_)) => ApprovalDecision::Deny,
             Err(_) => {
@@ -131,6 +148,63 @@ struct SessionOverride {
     title: Option<String>,
     #[serde(default)]
     archived: bool,
+    #[serde(default)]
+    last_user_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Preset {
+    id: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    skills_root: Option<String>,
+    #[serde(default)]
+    auto_approve: Option<bool>,
+    #[serde(default)]
+    approval_timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct PresetState {
+    #[serde(default)]
+    active: String,
+    #[serde(default)]
+    presets: Vec<Preset>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct McpServer {
+    id: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: HashMap<String, String>,
+    #[serde(default)]
+    projects: Vec<String>,
+    #[serde(default)]
+    all_projects: bool,
+    #[serde(default = "default_mcp_enabled")]
+    enabled: bool,
+}
+
+fn default_mcp_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct McpState {
+    #[serde(default)]
+    servers: Vec<McpServer>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -152,6 +226,175 @@ struct InnerState {
     next_generation: u64,
 }
 
+fn standard_preset() -> Preset {
+    Preset {
+        id: "standard".to_string(),
+        name: "Standard".to_string(),
+        description: "沿用插件配置的模型、技能与审批策略".to_string(),
+        model: None,
+        base_url: None,
+        skills_root: None,
+        auto_approve: None,
+        approval_timeout_secs: None,
+    }
+}
+
+fn find_preset(state: &PresetState, id: &str) -> Option<Preset> {
+    if id == "standard" {
+        return Some(standard_preset());
+    }
+    state.presets.iter().find(|preset| preset.id == id).cloned()
+}
+
+fn active_preset_from(state: &PresetState) -> Preset {
+    let id = if state.active.trim().is_empty() {
+        "standard"
+    } else {
+        state.active.as_str()
+    };
+    find_preset(state, id).unwrap_or_else(standard_preset)
+}
+
+fn load_presets(data_dir: &Path) -> PresetState {
+    let path = data_dir.join("presets.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<PresetState>(&text) {
+            Ok(mut state) => {
+                if state.active.trim().is_empty() {
+                    state.active = "standard".to_string();
+                }
+                if find_preset(&state, &state.active).is_none() {
+                    state.active = "standard".to_string();
+                }
+                state
+            }
+            Err(error) => {
+                log_warn!("预设文件格式无效，按默认处理：{error}");
+                PresetState {
+                    active: "standard".to_string(),
+                    presets: Vec::new(),
+                }
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => PresetState {
+            active: "standard".to_string(),
+            presets: Vec::new(),
+        },
+        Err(error) => {
+            log_warn!("读取预设文件失败：{error}");
+            PresetState {
+                active: "standard".to_string(),
+                presets: Vec::new(),
+            }
+        }
+    }
+}
+
+fn save_presets(data_dir: &Path, state: &PresetState) -> Result<(), String> {
+    let text =
+        serde_json::to_string_pretty(state).map_err(|error| format!("序列化预设失败：{error}"))?;
+    std::fs::write(data_dir.join("presets.json"), text)
+        .map_err(|error| format!("保存预设失败：{error}"))
+}
+
+fn load_mcp(data_dir: &Path) -> McpState {
+    let path = data_dir.join("mcp.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<McpState>(&text) {
+            Ok(state) => state,
+            Err(error) => {
+                log_warn!("MCP 配置格式无效，按空处理：{error}");
+                McpState::default()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => McpState::default(),
+        Err(error) => {
+            log_warn!("读取 MCP 配置失败：{error}");
+            McpState::default()
+        }
+    }
+}
+
+fn save_mcp(data_dir: &Path, state: &McpState) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(state)
+        .map_err(|error| format!("序列化 MCP 配置失败：{error}"))?;
+    std::fs::write(data_dir.join("mcp.json"), text)
+        .map_err(|error| format!("保存 MCP 配置失败：{error}"))
+}
+
+fn preset_effective_model(config: &Config, preset: &Preset) -> String {
+    preset
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| config.model.trim().to_string())
+}
+
+fn preset_effective_base_url(config: &Config, preset: &Preset) -> String {
+    preset
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| config.base_url.trim().to_string())
+}
+
+fn preset_effective_skills_root(
+    base: &Option<PathBuf>,
+    data_dir: &Path,
+    preset: &Preset,
+) -> Option<PathBuf> {
+    if let Some(raw) = preset
+        .skills_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let path = PathBuf::from(raw);
+        Some(if path.is_absolute() {
+            path
+        } else {
+            data_dir.join(path)
+        })
+    } else {
+        base.clone()
+    }
+}
+
+fn build_core(
+    config: &Config,
+    data_dir: &Path,
+    base_skills_root: &Option<PathBuf>,
+    preset: &Preset,
+    store: Arc<JsonlSessionStore>,
+    bridge: Arc<ApprovalBridge>,
+) -> Result<Core, String> {
+    let base_url = preset_effective_base_url(config, preset);
+    let model = preset_effective_model(config, preset);
+    let api_key = config.resolved_api_key();
+    let skills_root = preset_effective_skills_root(base_skills_root, data_dir, preset);
+    if let Some(root) = &skills_root {
+        if !root.is_dir() {
+            return Err(format!("skills_root 不存在或不是目录：{}", root.display()));
+        }
+    }
+    let provider = OpenAiProvider::new(OpenAiProviderConfig::new(base_url, api_key.clone(), model))
+        .map_err(|error| format!("模型 provider 配置无效：{error}"))?;
+    let mut core_config = CoreConfig::new(Arc::new(provider))
+        .with_session_store(store as Arc<dyn SessionStore>)
+        .with_approval_handler(bridge as Arc<dyn ApprovalHandler>);
+    if let Some(root) = &skills_root {
+        core_config = core_config.with_skill_root(root.clone());
+    }
+    if !api_key.is_empty() {
+        core_config = core_config.with_secret(api_key);
+    }
+    Ok(Core::new(core_config))
+}
+
 /// 可安装的编程 agent SPK 插件：多会话管理 + 流式事件 + UI 审批。
 pub struct AgentPlugin {
     config: Config,
@@ -162,6 +405,8 @@ pub struct AgentPlugin {
     bridge: Arc<ApprovalBridge>,
     state: Arc<Mutex<InnerState>>,
     session_overrides: StdMutex<SessionOverrides>,
+    presets: StdMutex<PresetState>,
+    mcp: StdMutex<McpState>,
     runtime: Runtime,
 }
 
@@ -179,34 +424,32 @@ impl AgentPlugin {
             }
         }
         let workspace = config.workspace_path(data_dir);
-        let api_key = config.resolved_api_key();
-        let provider = OpenAiProvider::new(OpenAiProviderConfig::new(
-            config.base_url.clone(),
-            api_key.clone(),
-            config.model.clone(),
-        ))
-        .map_err(|error| format!("模型 provider 配置无效：{error}"))?;
         let store = Arc::new(JsonlSessionStore::new(data_dir.join("sessions")));
+        let preset_state = load_presets(data_dir);
+        let active = active_preset_from(&preset_state);
+        let auto_approve = active.auto_approve.unwrap_or(config.auto_approve);
+        let timeout_secs = active
+            .approval_timeout_secs
+            .unwrap_or(config.approval_timeout_secs);
         let bridge = Arc::new(ApprovalBridge::new(
-            config.auto_approve,
-            Duration::from_secs(config.approval_timeout_secs),
+            auto_approve,
+            Duration::from_secs(timeout_secs),
         ));
-        let mut core_config = CoreConfig::new(Arc::new(provider))
-            .with_session_store(Arc::clone(&store) as Arc<dyn SessionStore>)
-            .with_approval_handler(Arc::clone(&bridge) as Arc<dyn ApprovalHandler>);
-        if let Some(root) = &skills_root {
-            core_config = core_config.with_skill_root(root.clone());
-        }
-        if !api_key.is_empty() {
-            core_config = core_config.with_secret(api_key);
-        }
-        let core = Core::new(core_config);
+        let core = build_core(
+            &config,
+            data_dir,
+            &skills_root,
+            &active,
+            Arc::clone(&store),
+            Arc::clone(&bridge),
+        )?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
         let session_overrides = load_session_overrides(data_dir);
+        let mcp = load_mcp(data_dir);
         Ok(Self {
             config,
             data_dir: data_dir.to_path_buf(),
@@ -220,8 +463,48 @@ impl AgentPlugin {
                 next_generation: 1,
             })),
             session_overrides: StdMutex::new(session_overrides),
+            presets: StdMutex::new(preset_state),
+            mcp: StdMutex::new(mcp),
             runtime,
         })
+    }
+
+    fn transcript_mtime_ms(&self, session_id: SessionId) -> Option<u64> {
+        let path = self
+            .store
+            .root()
+            .join("sessions")
+            .join(session_id.to_string())
+            .join("transcript.jsonl");
+        let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+        modified
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_millis() as u64)
+    }
+
+    fn current_preset(&self) -> Preset {
+        let state = self.presets.lock().expect("preset lock poisoned");
+        active_preset_from(&state)
+    }
+
+    fn effective_model(&self) -> String {
+        preset_effective_model(&self.config, &self.current_preset())
+    }
+
+    fn effective_base_url(&self) -> String {
+        preset_effective_base_url(&self.config, &self.current_preset())
+    }
+
+    fn effective_skills_root(&self) -> Option<PathBuf> {
+        let preset = self.current_preset();
+        preset_effective_skills_root(&self.skills_root, &self.data_dir, &preset)
+    }
+
+    fn effective_auto_approve(&self) -> bool {
+        self.current_preset()
+            .auto_approve
+            .unwrap_or(self.config.auto_approve)
     }
 
     fn active_path(&self) -> PathBuf {
@@ -449,6 +732,9 @@ impl AgentPlugin {
             };
             let (subagent_count, running_subagents) =
                 subagent_counts.get(&meta.id).copied().unwrap_or((0, 0));
+            let last_user_at = entry
+                .and_then(|entry| entry.last_user_at)
+                .or_else(|| self.transcript_mtime_ms(meta.id));
             sessions.push(json!({
                 "id": id_text,
                 "title": title,
@@ -457,6 +743,7 @@ impl AgentPlugin {
                 "running": active_id == Some(meta.id) && active_running,
                 "running_subagents": if active_id == Some(meta.id) { running_subagents } else { 0 },
                 "subagent_count": subagent_count,
+                "last_user_at": last_user_at,
                 "workspace": meta.workspace.display().to_string(),
                 "project": project_for_workspace(&self.workspace, &meta.workspace),
             }));
@@ -489,11 +776,12 @@ impl AgentPlugin {
         Ok(json!({
             "ok": true,
             "workspace": self.workspace.to_string_lossy(),
-            "model": self.config.model.trim(),
-            "base_url": self.config.base_url.trim(),
+            "model": self.effective_model(),
+            "base_url": self.effective_base_url(),
             "api_key": self.config.api_key_source(),
-            "auto_approve": self.config.auto_approve,
-            "skills_root": self.skills_root.as_ref().map(|path| path.to_string_lossy().to_string()),
+            "auto_approve": self.effective_auto_approve(),
+            "active_preset": self.current_preset().id,
+            "skills_root": self.effective_skills_root().map(|path| path.to_string_lossy().to_string()),
             "reveal_supported": reveal_supported(),
             "session_id": session_id.map(|value| value.to_string()),
             "running": running,
@@ -534,11 +822,12 @@ impl AgentPlugin {
                 "project": active_project,
                 "selected_project": selected_project,
                 "projects": projects,
-                "model": self.config.model.trim(),
-                "base_url": self.config.base_url.trim(),
+                "model": self.effective_model(),
+                "base_url": self.effective_base_url(),
                 "api_key": self.config.api_key_source(),
-                "auto_approve": self.config.auto_approve,
-                "skills_root": self.skills_root.as_ref().map(|path| path.to_string_lossy().to_string()),
+                "auto_approve": self.effective_auto_approve(),
+                "active_preset": self.current_preset().id,
+                "skills_root": self.effective_skills_root().map(|path| path.to_string_lossy().to_string()),
                 "reveal_supported": reveal_supported(),
                 "running": running,
                 "messages": messages,
@@ -1046,6 +1335,624 @@ impl AgentPlugin {
         })
     }
 
+    fn presets_list_json(&self) -> Result<String, String> {
+        let state = self.presets.lock().expect("preset lock poisoned").clone();
+        let active = if state.active.trim().is_empty() {
+            "standard".to_string()
+        } else {
+            state.active.clone()
+        };
+        let standard = standard_preset();
+        let mut presets = vec![json!({
+            "id": standard.id,
+            "name": standard.name,
+            "description": standard.description,
+            "builtin": true,
+            "active": active == "standard",
+            "model": null,
+            "base_url": null,
+            "skills_root": null,
+            "auto_approve": null,
+            "approval_timeout_secs": null,
+        })];
+        for preset in &state.presets {
+            presets.push(json!({
+                "id": preset.id,
+                "name": preset.name,
+                "description": preset.description,
+                "builtin": false,
+                "active": preset.id == active,
+                "model": preset.model,
+                "base_url": preset.base_url,
+                "skills_root": preset.skills_root,
+                "auto_approve": preset.auto_approve,
+                "approval_timeout_secs": preset.approval_timeout_secs,
+            }));
+        }
+        Ok(json!({
+            "ok": true,
+            "active": active,
+            "presets": presets,
+            "defaults": {
+                "model": self.config.model.trim(),
+                "base_url": self.config.base_url.trim(),
+                "skills_root": self.skills_root.as_ref().map(|path| path.to_string_lossy().to_string()),
+                "auto_approve": self.config.auto_approve,
+                "approval_timeout_secs": self.config.approval_timeout_secs,
+            },
+        })
+        .to_string())
+    }
+
+    fn preset_save(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(
+                key.as_str(),
+                "id" | "name"
+                    | "description"
+                    | "model"
+                    | "base_url"
+                    | "skills_root"
+                    | "auto_approve"
+                    | "approval_timeout_secs"
+            ) {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "name must be a non-empty string".to_string())?
+            .to_string();
+        if name.chars().count() > 80 {
+            return Err("name 不能超过 80 个字符".to_string());
+        }
+        let description = object
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let model = object
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let base_url = object
+            .get("base_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if let Some(url) = &base_url {
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("base_url 必须以 http:// 或 https:// 开头".to_string());
+            }
+        }
+        let skills_root = object
+            .get("skills_root")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if let Some(raw) = &skills_root {
+            let path = PathBuf::from(raw);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                self.data_dir.join(path)
+            };
+            if !path.is_dir() {
+                return Err(format!("skills_root 不存在或不是目录：{}", path.display()));
+            }
+        }
+        let auto_approve = match object.get("auto_approve") {
+            None => None,
+            Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_bool()
+                    .ok_or_else(|| "auto_approve must be a boolean".to_string())?,
+            ),
+        };
+        let approval_timeout_secs = match object.get("approval_timeout_secs") {
+            None => None,
+            Some(Value::Null) => None,
+            Some(value) => {
+                let seconds = value
+                    .as_u64()
+                    .ok_or_else(|| "approval_timeout_secs must be an integer".to_string())?;
+                if !(10..=3600).contains(&seconds) {
+                    return Err("approval_timeout_secs must be between 10 and 3600".to_string());
+                }
+                Some(seconds)
+            }
+        };
+        let requested_id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if requested_id.as_deref() == Some("standard") {
+            return Err("内置 standard 预设不能修改".to_string());
+        }
+        let id = requested_id.unwrap_or_else(|| {
+            format!(
+                "custom-{}",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+            )
+        });
+        if !id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        }) || id.len() > 60
+            || id.starts_with('-')
+        {
+            return Err("预设 id 只能包含字母、数字、- 和 _".to_string());
+        }
+        let preset = Preset {
+            id: id.clone(),
+            name,
+            description,
+            model,
+            base_url,
+            skills_root,
+            auto_approve,
+            approval_timeout_secs,
+        };
+        let mut state = self.presets.lock().expect("preset lock poisoned").clone();
+        if let Some(existing) = state.presets.iter_mut().find(|item| item.id == id) {
+            *existing = preset.clone();
+        } else {
+            state.presets.push(preset.clone());
+        }
+        let is_active = state.active == id;
+        if is_active {
+            let new_core = build_core(
+                &self.config,
+                &self.data_dir,
+                &self.skills_root,
+                &preset,
+                Arc::clone(&self.store),
+                Arc::clone(&self.bridge),
+            )?;
+            self.apply_active_preset(&mut state, &preset, new_core)?;
+        } else {
+            save_presets(&self.data_dir, &state)?;
+            *self.presets.lock().expect("preset lock poisoned") = state;
+        }
+        Ok(json!({"ok": true, "preset": preset}).to_string())
+    }
+
+    fn apply_active_preset(
+        &self,
+        state: &mut PresetState,
+        preset: &Preset,
+        core: Core,
+    ) -> Result<(), String> {
+        state.active = preset.id.clone();
+        save_presets(&self.data_dir, state)?;
+        let auto = preset.auto_approve.unwrap_or(self.config.auto_approve);
+        let timeout = preset
+            .approval_timeout_secs
+            .unwrap_or(self.config.approval_timeout_secs);
+        self.bridge.set_policy(auto, Duration::from_secs(timeout));
+        self.runtime.block_on(async {
+            let mut inner = self.state.lock().await;
+            inner.core = core;
+        });
+        *self.presets.lock().expect("preset lock poisoned") = state.clone();
+        Ok(())
+    }
+
+    fn preset_activate(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "id must be a non-empty string".to_string())?;
+        let mut state = self.presets.lock().expect("preset lock poisoned").clone();
+        let preset = find_preset(&state, id).ok_or_else(|| format!("预设不存在：{id}"))?;
+        let core = build_core(
+            &self.config,
+            &self.data_dir,
+            &self.skills_root,
+            &preset,
+            Arc::clone(&self.store),
+            Arc::clone(&self.bridge),
+        )?;
+        self.apply_active_preset(&mut state, &preset, core)?;
+        Ok(json!({"ok": true, "active": preset.id}).to_string())
+    }
+
+    fn preset_delete(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "id must be a non-empty string".to_string())?;
+        if id == "standard" {
+            return Err("内置 standard 预设不能删除".to_string());
+        }
+        let mut state = self.presets.lock().expect("preset lock poisoned").clone();
+        if state.active == id {
+            return Err("不能删除当前 active 的预设".to_string());
+        }
+        let before = state.presets.len();
+        state.presets.retain(|preset| preset.id != id);
+        if state.presets.len() == before {
+            return Err(format!("预设不存在：{id}"));
+        }
+        save_presets(&self.data_dir, &state)?;
+        *self.presets.lock().expect("preset lock poisoned") = state;
+        Ok(json!({"ok": true}).to_string())
+    }
+
+    fn mcp_list_json(&self) -> Result<String, String> {
+        let state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let projects = project_names(&self.workspace)?;
+        Ok(json!({
+            "ok": true,
+            "servers": state.servers,
+            "projects": projects,
+        })
+        .to_string())
+    }
+
+    fn mcp_save(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(
+                key.as_str(),
+                "id" | "name"
+                    | "description"
+                    | "command"
+                    | "args"
+                    | "env"
+                    | "projects"
+                    | "all_projects"
+                    | "enabled"
+            ) {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "name must be a non-empty string".to_string())?
+            .to_string();
+        let command = object
+            .get("command")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "command must be a non-empty string".to_string())?
+            .to_string();
+        let description = object
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let args = match object.get("args") {
+            None => Vec::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| "args must contain strings".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(_) => return Err("args must be an array of strings".to_string()),
+        };
+        let env = match object.get("env") {
+            None => HashMap::new(),
+            Some(Value::Object(map)) => {
+                let mut env = HashMap::new();
+                for (key, value) in map {
+                    let Some(value) = value.as_str() else {
+                        return Err("env values must be strings".to_string());
+                    };
+                    env.insert(key.clone(), value.to_string());
+                }
+                env
+            }
+            Some(_) => return Err("env must be an object of strings".to_string()),
+        };
+        let projects = match object.get("projects") {
+            None => Vec::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| "projects must contain strings".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(_) => return Err("projects must be an array of strings".to_string()),
+        };
+        let all_projects = match object.get("all_projects") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "all_projects must be a boolean".to_string())?,
+        };
+        if !all_projects {
+            for project in &projects {
+                let project = validate_project_name(project)?;
+                if !self.workspace.join(&project).is_dir() {
+                    return Err(format!("项目不存在：{project}"));
+                }
+            }
+        }
+        let enabled = match object.get("enabled") {
+            None => true,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "enabled must be a boolean".to_string())?,
+        };
+        let requested_id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let id = requested_id.unwrap_or_else(|| {
+            format!(
+                "mcp-{}",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+            )
+        });
+        let mut state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let server = McpServer {
+            id: id.clone(),
+            name,
+            description,
+            command,
+            args,
+            env,
+            projects: if all_projects { Vec::new() } else { projects },
+            all_projects,
+            enabled,
+        };
+        if let Some(existing) = state.servers.iter_mut().find(|item| item.id == id) {
+            *existing = server.clone();
+        } else {
+            state.servers.push(server.clone());
+        }
+        save_mcp(&self.data_dir, &state)?;
+        *self.mcp.lock().expect("mcp lock poisoned") = state;
+        Ok(json!({"ok": true, "server": server}).to_string())
+    }
+
+    fn mcp_delete(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "id must be a non-empty string".to_string())?;
+        let mut state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let before = state.servers.len();
+        state.servers.retain(|server| server.id != id);
+        if state.servers.len() == before {
+            return Err(format!("MCP 服务器不存在：{id}"));
+        }
+        save_mcp(&self.data_dir, &state)?;
+        *self.mcp.lock().expect("mcp lock poisoned") = state;
+        Ok(json!({"ok": true}).to_string())
+    }
+
+    fn project_rename(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "name" && key != "new_name" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "name must be a string".to_string())?;
+        let new_name = object
+            .get("new_name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "new_name must be a string".to_string())?;
+        let name = validate_project_name(name)?;
+        let new_name = validate_project_name(new_name)?;
+        if name == new_name {
+            return Ok(json!({"ok": true, "project": {"name": name}}).to_string());
+        }
+        let old_path = self.workspace.join(&name);
+        let new_path = self.workspace.join(&new_name);
+        if !old_path.is_dir() {
+            return Err(format!("项目不存在：{name}"));
+        }
+        if new_path.exists() {
+            return Err(format!("目标项目已存在：{new_name}"));
+        }
+        self.runtime.block_on(async {
+            let mut active_in_old = false;
+            {
+                let mut state = self.state.lock().await;
+                if let Some(active) = state.active.as_ref() {
+                    if project_for_workspace(&self.workspace, active.session.workspace()).as_deref()
+                        == Some(name.as_str())
+                    {
+                        if active.running {
+                            return Err("项目内会话正在运行，请先停止或等待完成".to_string());
+                        }
+                        active_in_old = true;
+                    }
+                }
+                if active_in_old {
+                    if let Some(old) = state.active.take() {
+                        old.session.close();
+                    }
+                }
+            }
+            if active_in_old {
+                self.bridge.clear_pending();
+            }
+            std::fs::rename(&old_path, &new_path)
+                .map_err(|error| format!("重命名项目目录失败：{error}"))?;
+            let metas = self
+                .store
+                .list_sessions()
+                .map_err(|error| format!("读取会话列表失败：{error}"))?;
+            for meta in metas {
+                if let Ok(relative) = meta.workspace.strip_prefix(&old_path) {
+                    let updated = SessionMeta {
+                        workspace: new_path.join(relative),
+                        ..meta.clone()
+                    };
+                    let meta_path = self
+                        .store
+                        .root()
+                        .join("sessions")
+                        .join(meta.id.to_string())
+                        .join("meta.json");
+                    let text = serde_json::to_string_pretty(&updated)
+                        .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
+                    std::fs::write(&meta_path, text)
+                        .map_err(|error| format!("更新会话工作区失败：{error}"))?;
+                }
+            }
+            if self.read_active_project().as_deref() == Some(name.as_str()) {
+                self.persist_project(&new_name);
+            }
+            Ok(json!({
+                "ok": true,
+                "project": {
+                    "name": new_name,
+                    "path": new_path.display().to_string(),
+                },
+            })
+            .to_string())
+        })
+    }
+
+    fn project_delete(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "name" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "name must be a string".to_string())?;
+        let name = validate_project_name(name)?;
+        let path = self.workspace.join(&name);
+        if !path.is_dir() {
+            return Err(format!("项目不存在：{name}"));
+        }
+        self.runtime.block_on(async {
+            let mut active_in_project = false;
+            {
+                let mut state = self.state.lock().await;
+                if let Some(active) = state.active.as_ref() {
+                    if project_for_workspace(&self.workspace, active.session.workspace()).as_deref()
+                        == Some(name.as_str())
+                    {
+                        if active.running {
+                            return Err("项目内会话正在运行，请先停止或等待完成".to_string());
+                        }
+                        active_in_project = true;
+                    }
+                }
+                if active_in_project {
+                    if let Some(old) = state.active.take() {
+                        old.session.close();
+                    }
+                }
+            }
+            if active_in_project {
+                self.bridge.clear_pending();
+                self.clear_active_file();
+            }
+            let metas = self
+                .store
+                .list_sessions()
+                .map_err(|error| format!("读取会话列表失败：{error}"))?;
+            let mut removed_ids = Vec::new();
+            for meta in metas {
+                if project_for_workspace(&self.workspace, &meta.workspace).as_deref()
+                    == Some(name.as_str())
+                {
+                    self.store
+                        .delete_session(meta.id)
+                        .await
+                        .map_err(|error| format!("删除项目内会话失败：{error}"))?;
+                    removed_ids.push(meta.id.to_string());
+                }
+            }
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                for id in &removed_ids {
+                    overrides.sessions.remove(id);
+                }
+            }
+            self.save_session_overrides()?;
+            std::fs::remove_dir_all(&path).map_err(|error| format!("删除项目目录失败：{error}"))?;
+            if self.read_active_project().as_deref() == Some(name.as_str()) {
+                let _ = std::fs::remove_file(self.project_file());
+            }
+            Ok(json!({"ok": true, "deleted": true, "project": name}).to_string())
+        })
+    }
+
     fn history_turns(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -1406,6 +2313,22 @@ impl AgentPlugin {
                 }
             };
             let turn_id = run.turn_id();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides
+                    .sessions
+                    .entry(session_id.to_string())
+                    .or_default()
+                    .last_user_at = Some(now);
+            }
+            self.save_session_overrides()?;
             Ok::<_, String>((session, run, generation, session_id, turn_id))
         })?;
         let (session, run, generation, session_id, turn_id) = started;
@@ -1467,6 +2390,13 @@ impl Plugin for AgentPlugin {
             "status" => self.status_json(),
             "state" => self.state_json(),
             "history_turns" => self.history_turns(arguments),
+            "presets_list" => self.presets_list_json(),
+            "preset_save" => self.preset_save(arguments),
+            "preset_delete" => self.preset_delete(arguments),
+            "preset_activate" => self.preset_activate(arguments),
+            "mcp_list" => self.mcp_list_json(),
+            "mcp_save" => self.mcp_save(arguments),
+            "mcp_delete" => self.mcp_delete(arguments),
             "subagent_children" => self.subagent_children(arguments),
             "session_view" => self.session_view(arguments),
             "background_tasks" => self.background_tasks(arguments),
@@ -1475,6 +2405,8 @@ impl Plugin for AgentPlugin {
             "reveal_path" => self.reveal_path(arguments),
             "projects_list" => self.projects_list_json(),
             "project_create" => self.project_create(arguments),
+            "project_rename" => self.project_rename(arguments),
+            "project_delete" => self.project_delete(arguments),
             "sessions_list" => self.sessions_list_json(),
             "session_new" => self.session_new(arguments),
             "session_delete" => self.session_delete(arguments),
@@ -2312,6 +3244,120 @@ mod tests {
             vec![("42".to_string(), "inspect project".to_string())]
         );
         assert_eq!(pending_prompts, vec!["review code".to_string()]);
+    }
+
+    #[test]
+    fn plugin_presets_mcp_and_project_management_follow_contract() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let default_session = state["session_id"].as_str().expect("session").to_string();
+
+        let presets = call_json(&mut plugin, "presets_list", &json!({}));
+        assert_eq!(presets["active"], "standard");
+        let saved = call_json(
+            &mut plugin,
+            "preset_save",
+            &json!({
+                "name": "Fast",
+                "description": "快速预设",
+                "model": "mock-fast",
+                "base_url": "http://127.0.0.1:1/v1",
+                "auto_approve": true,
+                "approval_timeout_secs": 30
+            }),
+        );
+        let preset_id = saved["preset"]["id"]
+            .as_str()
+            .expect("preset id")
+            .to_string();
+        call_json(&mut plugin, "preset_activate", &json!({"id": preset_id}));
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["active_preset"], preset_id);
+        assert_eq!(status["model"], "mock-fast");
+        assert_eq!(status["auto_approve"], true);
+        let ToolOutcome::Error(_) = plugin.call("preset_delete", &json!({"id": preset_id})) else {
+            panic!("active preset must not be deletable");
+        };
+        let ToolOutcome::Error(_) =
+            plugin.call("preset_save", &json!({"id": "standard", "name": "No"}))
+        else {
+            panic!("builtin preset must not be editable");
+        };
+
+        let project = call_json(&mut plugin, "project_create", &json!({"name": "proj-x"}));
+        assert_eq!(project["project"]["name"], "proj-x");
+        let session = call_json(&mut plugin, "session_new", &json!({"project": "proj-x"}));
+        let project_session = session["session_id"]
+            .as_str()
+            .expect("project session")
+            .to_string();
+        let mcp = call_json(
+            &mut plugin,
+            "mcp_save",
+            &json!({
+                "name": "mock-mcp",
+                "command": "node",
+                "args": ["server.js"],
+                "env": {"TOKEN": "x"},
+                "projects": ["proj-x"]
+            }),
+        );
+        let mcp_id = mcp["server"]["id"].as_str().expect("mcp id").to_string();
+        let mcp_list = call_json(&mut plugin, "mcp_list", &json!({}));
+        assert!(mcp_list["servers"]
+            .as_array()
+            .expect("servers")
+            .iter()
+            .any(|server| server["id"] == mcp_id && server["projects"][0] == "proj-x"));
+        let ToolOutcome::Error(_) = plugin.call(
+            "mcp_save",
+            &json!({"name": "bad", "command": "node", "projects": ["missing"]}),
+        ) else {
+            panic!("unknown project should be rejected");
+        };
+        call_json(&mut plugin, "mcp_delete", &json!({"id": mcp_id}));
+
+        let renamed = call_json(
+            &mut plugin,
+            "project_rename",
+            &json!({"name": "proj-x", "new_name": "proj-y"}),
+        );
+        assert_eq!(renamed["project"]["name"], "proj-y");
+        let sessions = call_json(&mut plugin, "sessions_list", &json!({}));
+        assert!(sessions["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .any(|item| item["id"] == project_session && item["project"] == "proj-y"));
+        let deleted = call_json(&mut plugin, "project_delete", &json!({"name": "proj-y"}));
+        assert_eq!(deleted["deleted"], true);
+        assert!(!temp.path().join("workspace").join("proj-y").exists());
+        let sessions = call_json(&mut plugin, "sessions_list", &json!({}));
+        assert!(sessions["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .all(|item| item["id"] != project_session));
+
+        let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored plugin");
+        let status = call_json(&mut restored, "status", &json!({}));
+        assert_eq!(status["active_preset"], preset_id);
+        assert_eq!(status["model"], "mock-fast");
+        assert_eq!(status["auto_approve"], true);
+        call_json(&mut restored, "preset_activate", &json!({"id": "standard"}));
+        call_json(&mut restored, "preset_delete", &json!({"id": preset_id}));
+        let list = call_json(&mut restored, "sessions_list", &json!({}));
+        assert!(list["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .any(|item| item["id"] == default_session));
     }
 
     #[test]

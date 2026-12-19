@@ -83,6 +83,135 @@ function formatSessionTime(value) {
     : `${date.getFullYear()}-${day}`;
 }
 
+const ICON_PATHS = {
+  settings: 'M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7ZM19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08A1.7 1.7 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z',
+  plus: 'M12 5v14M5 12h14',
+  close: 'M6 6l12 12M18 6L6 18',
+  edit: 'M4 20h4l10-10-4-4L4 16v4ZM13.5 6.5l4 4',
+  trash: 'M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6',
+  archive: 'M4 5h16v4H4zM6 9v10h12V9M10 13h4',
+  check: 'M20 6L9 17l-5-5',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  layers: 'M12 2l9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 17l9 5 9-5',
+  folder: 'M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z',
+  folderPlus: 'M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6ZM12 11v5M9.5 13.5h5',
+  refresh: 'M20 11a8 8 0 1 0 2 5M20 4v7h-7',
+  stop: 'M6 6h12v12H6z',
+  compact: 'M4 9h16M4 15h16M9 4l3 5 3-5M9 20l3-5 3 5',
+  send: 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7Z',
+  download: 'M12 3v12M7 10l5 5 5-5M4 20h16',
+  locate: 'M14 3h7v7M10 21H3v-7M21 3l-9 9M3 21l9-9',
+  copy: 'M9 9h11v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6ZM14 2v6h6',
+  chevronDown: 'M6 9l6 6 6-6',
+  chevronRight: 'M9 6l6 6-6 6',
+  upload: 'M12 21V9M7 14l5-5 5 5M4 4h16',
+  play: 'M8 5l11 7-11 7V5Z',
+};
+
+function iconSvg(name, size = 14) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICON_PATHS[name] ?? ICON_PATHS.file);
+  svg.append(path);
+  return svg;
+}
+
+function setIconButton(button, icon, title) {
+  button.type = 'button';
+  button.className = `${button.className || ''} agent-icon-button`.trim();
+  button.replaceChildren(iconSvg(icon));
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  return button;
+}
+
+function openAgentDialog({
+  title,
+  message = '',
+  input = false,
+  defaultValue = '',
+  placeholder = '',
+  confirmIcon = 'check',
+  confirmTitle = '确认',
+  danger = false,
+}) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'agent-dialog-overlay';
+    const card = document.createElement('div');
+    card.className = `agent-dialog${danger ? ' danger' : ''}`;
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    const header = document.createElement('div');
+    header.className = 'agent-dialog-header';
+    const heading = document.createElement('div');
+    heading.className = 'agent-dialog-title';
+    heading.textContent = title;
+    const close = setIconButton(document.createElement('button'), 'close', '关闭');
+    close.classList.add('agent-dialog-close');
+    header.append(heading, close);
+    const body = document.createElement('div');
+    body.className = 'agent-dialog-body';
+    if (message) {
+      const text = document.createElement('div');
+      text.className = 'agent-dialog-message';
+      text.textContent = message;
+      body.append(text);
+    }
+    let field = null;
+    if (input) {
+      field = document.createElement('input');
+      field.type = 'text';
+      field.className = 'agent-dialog-input';
+      field.value = defaultValue;
+      field.placeholder = placeholder;
+      body.append(field);
+    }
+    const footer = document.createElement('div');
+    footer.className = 'agent-dialog-actions';
+    const cancel = setIconButton(document.createElement('button'), 'close', '取消');
+    cancel.classList.add('agent-dialog-cancel');
+    const confirm = setIconButton(document.createElement('button'), confirmIcon, confirmTitle);
+    confirm.classList.add('agent-dialog-confirm');
+    footer.append(cancel, confirm);
+    card.append(header, body, footer);
+    overlay.append(card);
+    document.body.append(overlay);
+    const finish = (confirmed) => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve({ confirmed, value: field ? field.value : '' });
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      } else if (event.key === 'Enter' && input && document.activeElement === field) {
+        event.preventDefault();
+        finish(true);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) finish(false);
+    });
+    close.addEventListener('click', () => finish(false));
+    cancel.addEventListener('click', () => finish(false));
+    confirm.addEventListener('click', () => finish(true));
+    (field || confirm).focus();
+  });
+}
+
 function scrollToBottom() {
   const scroller = byId('messages_scroll');
   if (scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -1710,6 +1839,642 @@ async function revealFilePath(filePath) {
   }
 }
 
+const settingsState = {
+  tab: 'presets',
+  presets: null,
+  mcp: null,
+  projects: null,
+  editing: null,
+  error: '',
+};
+
+let settingsDom = null;
+
+function settingsActionButton(icon, title, handler, extraClass = '') {
+  const button = setIconButton(document.createElement('button'), icon, title);
+  button.classList.add('agent-settings-action');
+  if (extraClass) button.classList.add(extraClass);
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    handler();
+  });
+  return button;
+}
+
+function settingsHeader(title, subtitle, actions = []) {
+  const wrap = document.createElement('div');
+  wrap.className = 'agent-settings-tab-head';
+  const text = document.createElement('div');
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+  text.append(heading);
+  if (subtitle) {
+    const sub = document.createElement('p');
+    sub.textContent = subtitle;
+    text.append(sub);
+  }
+  const actionWrap = document.createElement('div');
+  actionWrap.className = 'agent-settings-actions';
+  for (const action of actions) actionWrap.append(action);
+  wrap.append(text, actionWrap);
+  return wrap;
+}
+
+function settingsField(label, control, hint) {
+  const field = document.createElement('label');
+  field.className = 'agent-settings-field';
+  const labelEl = document.createElement('span');
+  labelEl.className = 'agent-settings-label';
+  labelEl.textContent = label;
+  field.append(labelEl, control);
+  if (hint) {
+    const hintEl = document.createElement('span');
+    hintEl.className = 'agent-settings-hint';
+    hintEl.textContent = hint;
+    field.append(hintEl);
+  }
+  return field;
+}
+
+function settingsInput(value, placeholder = '', type = 'text') {
+  const input = document.createElement('input');
+  input.type = type;
+  input.className = 'agent-settings-input';
+  input.value = value ?? '';
+  input.placeholder = placeholder;
+  return input;
+}
+
+function settingsTextarea(value, placeholder = '') {
+  const area = document.createElement('textarea');
+  area.className = 'agent-settings-input agent-settings-textarea';
+  area.value = value ?? '';
+  area.placeholder = placeholder;
+  return area;
+}
+
+function settingsSelect(options, value) {
+  const select = document.createElement('select');
+  select.className = 'agent-settings-input';
+  for (const option of options) {
+    const node = document.createElement('option');
+    node.value = option.value;
+    node.textContent = option.label;
+    select.append(node);
+  }
+  select.value = value ?? '';
+  return select;
+}
+
+function ensureSettingsModal() {
+  if (settingsDom?.overlay?.isConnected) return settingsDom;
+  const overlay = document.createElement('div');
+  overlay.className = 'agent-settings-overlay';
+  overlay.hidden = true;
+  const card = document.createElement('div');
+  card.className = 'agent-settings-dialog';
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', '设置');
+  const header = document.createElement('div');
+  header.className = 'agent-settings-header';
+  const title = document.createElement('div');
+  title.className = 'agent-settings-title';
+  title.append(iconSvg('settings', 16), document.createTextNode('设置'));
+  const close = settingsActionButton('close', '关闭设置', closeSettings);
+  close.classList.add('agent-settings-close');
+  header.append(title, close);
+  const body = document.createElement('div');
+  body.className = 'agent-settings-body';
+  const nav = document.createElement('nav');
+  nav.className = 'agent-settings-nav';
+  const content = document.createElement('div');
+  content.className = 'agent-settings-content';
+  body.append(nav, content);
+  card.append(header, body);
+  overlay.append(card);
+  document.body.append(overlay);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) closeSettings();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (
+      event.key === 'Escape' &&
+      !overlay.hidden &&
+      !document.querySelector('.agent-dialog-overlay')
+    ) {
+      closeSettings();
+    }
+  });
+  settingsDom = { overlay, nav, content };
+  return settingsDom;
+}
+
+async function loadSettingsData() {
+  try {
+    const [presetsRaw, mcpRaw, projectsRaw] = await Promise.all([
+      ui.invoke('presets_list', {}, { timeoutMs: 15000 }),
+      ui.invoke('mcp_list', {}, { timeoutMs: 15000 }),
+      ui.invoke('projects_list', {}, { timeoutMs: 15000 }),
+    ]);
+    settingsState.presets = JSON.parse(presetsRaw);
+    settingsState.mcp = JSON.parse(mcpRaw);
+    settingsState.projects = JSON.parse(projectsRaw);
+    settingsState.error = '';
+  } catch (error) {
+    settingsState.error = `读取设置失败：${error.message ?? error}`;
+  }
+  renderSettings();
+}
+
+async function openSettings() {
+  const dom = ensureSettingsModal();
+  dom.overlay.hidden = false;
+  settingsState.error = '';
+  settingsState.editing = null;
+  await loadSettingsData();
+}
+
+function closeSettings() {
+  if (!settingsDom) return;
+  settingsDom.overlay.hidden = true;
+  settingsState.editing = null;
+}
+
+function renderSettingsNav() {
+  const { nav } = ensureSettingsModal();
+  nav.replaceChildren();
+  const entries = [
+    { id: 'presets', icon: 'settings', label: 'Agent 预设' },
+    { id: 'mcp', icon: 'layers', label: 'MCP 管理' },
+    { id: 'projects', icon: 'folder', label: '项目管理' },
+  ];
+  for (const entry of entries) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `agent-settings-nav-item${
+      settingsState.tab === entry.id && !settingsState.editing ? ' active' : ''
+    }`;
+    button.append(iconSvg(entry.icon, 14), document.createTextNode(entry.label));
+    button.addEventListener('click', () => {
+      settingsState.tab = entry.id;
+      settingsState.editing = null;
+      renderSettings();
+    });
+    nav.append(button);
+  }
+}
+
+function renderPresetForm(dom, editing) {
+  const preset = editing.preset ?? {};
+  const defaults = settingsState.presets?.defaults ?? {};
+  const form = document.createElement('div');
+  form.className = 'agent-settings-form';
+  form.append(
+    settingsHeader(editing.isNew ? '新建 Agent 预设' : '编辑 Agent 预设', '', [
+      settingsActionButton('close', '取消编辑', () => {
+        settingsState.editing = null;
+        renderSettings();
+      }),
+    ]),
+  );
+  const name = settingsInput(preset.name, '预设名称');
+  const description = settingsInput(preset.description, '说明这个预设的用途');
+  const model = settingsInput(preset.model, `继承：${defaults.model ?? ''}`);
+  const baseUrl = settingsInput(preset.base_url, `继承：${defaults.base_url ?? ''}`);
+  const skillsRoot = settingsInput(
+    preset.skills_root,
+    defaults.skills_root ? `继承：${defaults.skills_root}` : '继承插件配置（留空）',
+  );
+  const autoApprove = settingsSelect(
+    [
+      { value: '', label: '继承插件配置' },
+      { value: 'true', label: '自动审批' },
+      { value: 'false', label: '需要人工审批' },
+    ],
+    preset.auto_approve === true ? 'true' : preset.auto_approve === false ? 'false' : '',
+  );
+  const timeout = settingsInput(
+    preset.approval_timeout_secs ?? '',
+    `继承：${defaults.approval_timeout_secs ?? ''} 秒`,
+    'number',
+  );
+  form.append(
+    settingsField('名称', name),
+    settingsField('描述', description),
+    settingsField('模型', model),
+    settingsField('Base URL', baseUrl),
+    settingsField('技能目录', skillsRoot),
+    settingsField('审批策略', autoApprove),
+    settingsField('审批超时（秒）', timeout, '10–3600，留空继承插件配置'),
+  );
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'agent-settings-primary';
+  save.append(iconSvg('check', 14), document.createTextNode('保存预设'));
+  save.title = '保存预设';
+  save.setAttribute('aria-label', '保存预设');
+  save.addEventListener('click', async () => {
+    const args = {
+      name: name.value.trim(),
+      description: description.value.trim(),
+      model: model.value.trim() || null,
+      base_url: baseUrl.value.trim() || null,
+      skills_root: skillsRoot.value.trim() || null,
+      auto_approve: autoApprove.value === '' ? null : autoApprove.value === 'true',
+      approval_timeout_secs: timeout.value.trim() ? Number(timeout.value.trim()) : null,
+    };
+    if (!editing.isNew && preset.id) args.id = preset.id;
+    try {
+      await ui.invoke('preset_save', args, { timeoutMs: 15000 });
+      settingsState.editing = null;
+      await refresh();
+      await loadSettingsData();
+    } catch (error) {
+      showError(`保存预设失败：${error.message ?? error}`);
+    }
+  });
+  form.append(save);
+  dom.content.append(form);
+}
+
+function renderPresetsTab(dom) {
+  const data = settingsState.presets;
+  if (!data) return;
+  dom.content.append(
+    settingsHeader(
+      'Agent 预设',
+      '模型、技能与审批策略修改对新建会话生效，当前活动会话保持原配置；API Key 沿用插件配置。',
+      [
+        settingsActionButton('plus', '新建预设', () => {
+          settingsState.editing = { isNew: true, preset: {} };
+          renderSettings();
+        }),
+      ],
+    ),
+  );
+  const list = document.createElement('div');
+  list.className = 'agent-settings-list';
+  for (const preset of data.presets ?? []) {
+    const card = document.createElement('div');
+    card.className = `agent-settings-card${preset.active ? ' active' : ''}`;
+    const info = document.createElement('div');
+    info.className = 'agent-settings-card-info';
+    const name = document.createElement('div');
+    name.className = 'agent-settings-card-title';
+    name.textContent = preset.name;
+    const id = document.createElement('code');
+    id.textContent = preset.id;
+    name.append(' ', id);
+    const desc = document.createElement('div');
+    desc.className = 'agent-settings-card-desc';
+    desc.textContent = preset.description || '（无描述）';
+    const meta = document.createElement('div');
+    meta.className = 'agent-settings-card-meta';
+    const tags = [preset.builtin ? '内置' : '自定义', preset.active ? '使用中' : ''];
+    if (preset.model) tags.push(`模型 ${preset.model}`);
+    if (preset.auto_approve === true) tags.push('自动审批');
+    if (preset.auto_approve === false) tags.push('人工审批');
+    meta.textContent = tags.filter(Boolean).join(' · ');
+    info.append(name, desc, meta);
+    const actions = document.createElement('div');
+    actions.className = 'agent-settings-actions';
+    if (!preset.active) {
+      actions.append(
+        settingsActionButton('check', '设为默认预设', async () => {
+          try {
+            await ui.invoke('preset_activate', { id: preset.id }, { timeoutMs: 15000 });
+            await refresh();
+            await loadSettingsData();
+          } catch (error) {
+            showError(`切换预设失败：${error.message ?? error}`);
+          }
+        }),
+      );
+    }
+    if (!preset.builtin) {
+      actions.append(
+        settingsActionButton('edit', '编辑预设', () => {
+          settingsState.editing = { isNew: false, preset };
+          renderSettings();
+        }),
+        settingsActionButton(
+          'trash',
+          preset.active ? '当前预设不能删除' : '删除预设',
+          async () => {
+            const result = await openAgentDialog({
+              title: '删除预设',
+              message: `删除预设“${preset.name}”？`,
+              confirmIcon: 'trash',
+              confirmTitle: '删除',
+              danger: true,
+            });
+            if (!result.confirmed) return;
+            try {
+              await ui.invoke('preset_delete', { id: preset.id }, { timeoutMs: 15000 });
+              await loadSettingsData();
+            } catch (error) {
+              showError(`删除预设失败：${error.message ?? error}`);
+            }
+          },
+          preset.active ? 'disabled' : '',
+        ),
+      );
+    }
+    actions.querySelectorAll('.disabled').forEach((button) => {
+      button.disabled = true;
+    });
+    card.append(info, actions);
+    list.append(card);
+  }
+  dom.content.append(list);
+}
+
+function renderMcpForm(dom, editing) {
+  const server = editing.server ?? {};
+  const projects = settingsState.mcp?.projects ?? [];
+  const form = document.createElement('div');
+  form.className = 'agent-settings-form';
+  form.append(
+    settingsHeader(editing.isNew ? '添加 MCP 服务器' : '编辑 MCP 服务器', '', [
+      settingsActionButton('close', '取消编辑', () => {
+        settingsState.editing = null;
+        renderSettings();
+      }),
+    ]),
+  );
+  const name = settingsInput(server.name, '服务器名称');
+  const description = settingsInput(server.description, '用途说明');
+  const command = settingsInput(server.command, '启动命令，例如 node / npx');
+  const args = settingsTextarea((server.args ?? []).join('\n'), '每行一个参数');
+  const env = settingsTextarea(
+    Object.entries(server.env ?? {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join('\n'),
+    '每行一个 KEY=value',
+  );
+  const allProjects = document.createElement('input');
+  allProjects.type = 'checkbox';
+  allProjects.checked = Boolean(server.all_projects);
+  const enabled = document.createElement('input');
+  enabled.type = 'checkbox';
+  enabled.checked = server.enabled !== false;
+  const projectBoxes = [];
+  const projectList = document.createElement('div');
+  projectList.className = 'agent-settings-projects';
+  for (const project of projects) {
+    const label = document.createElement('label');
+    label.className = 'agent-settings-check';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = project;
+    box.checked = (server.projects ?? []).includes(project);
+    projectBoxes.push(box);
+    label.append(box, document.createTextNode(project));
+    projectList.append(label);
+  }
+  form.append(
+    settingsField('名称', name),
+    settingsField('描述', description),
+    settingsField('命令', command),
+    settingsField('参数', args),
+    settingsField('环境变量', env),
+    settingsField('启用', enabled),
+    settingsField('所有项目使用', allProjects),
+    settingsField('指定项目使用', projectList),
+  );
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'agent-settings-primary';
+  save.append(iconSvg('check', 14), document.createTextNode('保存 MCP'));
+  save.title = '保存 MCP 配置';
+  save.setAttribute('aria-label', '保存 MCP 配置');
+  save.addEventListener('click', async () => {
+    const args = args.value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const envMap = {};
+    for (const line of env.value.split(/\r?\n/)) {
+      const index = line.indexOf('=');
+      if (index === -1) continue;
+      envMap[line.slice(0, index).trim()] = line.slice(index + 1);
+    }
+    const payload = {
+      name: name.value.trim(),
+      description: description.value.trim(),
+      command: command.value.trim(),
+      args,
+      env: envMap,
+      projects: projectBoxes.filter((box) => box.checked).map((box) => box.value),
+      all_projects: allProjects.checked,
+      enabled: enabled.checked,
+    };
+    if (!editing.isNew && server.id) payload.id = server.id;
+    try {
+      await ui.invoke('mcp_save', payload, { timeoutMs: 15000 });
+      settingsState.editing = null;
+      await loadSettingsData();
+    } catch (error) {
+      showError(`保存 MCP 配置失败：${error.message ?? error}`);
+    }
+  });
+  form.append(save);
+  dom.content.append(form);
+}
+
+function renderMcpTab(dom) {
+  const data = settingsState.mcp;
+  if (!data) return;
+  dom.content.append(
+    settingsHeader(
+      'MCP 管理',
+      '管理 MCP 服务器并指定哪些项目使用；可勾选“所有项目”或单独选择项目。',
+      [
+        settingsActionButton('plus', '添加 MCP 服务器', () => {
+          settingsState.editing = { isNew: true, server: {} };
+          renderSettings();
+        }),
+      ],
+    ),
+  );
+  const list = document.createElement('div');
+  list.className = 'agent-settings-list';
+  for (const server of data.servers ?? []) {
+    const card = document.createElement('div');
+    card.className = 'agent-settings-card';
+    const info = document.createElement('div');
+    info.className = 'agent-settings-card-info';
+    const title = document.createElement('div');
+    title.className = 'agent-settings-card-title';
+    title.textContent = server.name;
+    const desc = document.createElement('div');
+    desc.className = 'agent-settings-card-desc';
+    desc.textContent = [server.command, ...(server.args ?? [])].join(' ');
+    const meta = document.createElement('div');
+    meta.className = 'agent-settings-card-meta';
+    const scope = server.all_projects
+      ? '所有项目'
+      : (server.projects ?? []).length > 0
+        ? (server.projects ?? []).join('、')
+        : '未指定项目';
+    meta.textContent = `${scope} · ${server.enabled === false ? '已停用' : '已启用'}`;
+    info.append(title, desc, meta);
+    const actions = document.createElement('div');
+    actions.className = 'agent-settings-actions';
+    actions.append(
+      settingsActionButton('edit', '编辑 MCP 服务器', () => {
+        settingsState.editing = { isNew: false, server };
+        renderSettings();
+      }),
+      settingsActionButton('trash', '删除 MCP 服务器', async () => {
+        const result = await openAgentDialog({
+          title: '删除 MCP 服务器',
+          message: `删除“${server.name}”的配置？`,
+          confirmIcon: 'trash',
+          confirmTitle: '删除',
+          danger: true,
+        });
+        if (!result.confirmed) return;
+        try {
+          await ui.invoke('mcp_delete', { id: server.id }, { timeoutMs: 15000 });
+          await loadSettingsData();
+        } catch (error) {
+          showError(`删除 MCP 配置失败：${error.message ?? error}`);
+        }
+      }),
+    );
+    card.append(info, actions);
+    list.append(card);
+  }
+  if (!(data.servers ?? []).length) {
+    const empty = document.createElement('div');
+    empty.className = 'agent-settings-empty';
+    empty.textContent = '暂无 MCP 服务器配置';
+    list.append(empty);
+  }
+  dom.content.append(list);
+}
+
+function renderProjectsTab(dom) {
+  const data = settingsState.projects;
+  if (!data) return;
+  dom.content.append(
+    settingsHeader('项目管理', '项目对应工作空间下的文件夹；可重命名或删除项目。', [
+      settingsActionButton('folderPlus', '新建项目', () => {
+        createProject().then(() => loadSettingsData());
+      }),
+    ]),
+  );
+  const list = document.createElement('div');
+  list.className = 'agent-settings-list';
+  for (const project of data.projects ?? []) {
+    const card = document.createElement('div');
+    card.className = 'agent-settings-card';
+    const info = document.createElement('div');
+    info.className = 'agent-settings-card-info';
+    const title = document.createElement('div');
+    title.className = 'agent-settings-card-title';
+    title.textContent = project.name;
+    const desc = document.createElement('div');
+    desc.className = 'agent-settings-card-desc';
+    desc.textContent = project.path;
+    const meta = document.createElement('div');
+    meta.className = 'agent-settings-card-meta';
+    meta.textContent = `${project.session_count ?? 0} 个会话`;
+    info.append(title, desc, meta);
+    const actions = document.createElement('div');
+    actions.className = 'agent-settings-actions';
+    actions.append(
+      settingsActionButton('edit', '重命名项目', async () => {
+        const result = await openAgentDialog({
+          title: '重命名项目',
+          message: '会同步更新该项目下会话的 workspace 路径。',
+          input: true,
+          defaultValue: project.name,
+          placeholder: '项目文件夹名',
+          confirmTitle: '保存',
+        });
+        if (!result.confirmed) return;
+        const newName = result.value.trim();
+        if (!newName) {
+          showError('项目名不能为空');
+          return;
+        }
+        try {
+          await ui.invoke(
+            'project_rename',
+            { name: project.name, new_name: newName },
+            { timeoutMs: 30000 },
+          );
+          await refresh();
+          await loadSettingsData();
+        } catch (error) {
+          showError(`重命名项目失败：${error.message ?? error}`);
+        }
+      }),
+      settingsActionButton('trash', '删除项目', async () => {
+        const result = await openAgentDialog({
+          title: '删除项目',
+          message: `删除项目“${project.name}”及其所有会话与文件夹？此操作不可恢复。`,
+          confirmIcon: 'trash',
+          confirmTitle: '删除项目',
+          danger: true,
+        });
+        if (!result.confirmed) return;
+        try {
+          await ui.invoke('project_delete', { name: project.name }, { timeoutMs: 60000 });
+          await refresh();
+          await loadSettingsData();
+        } catch (error) {
+          showError(`删除项目失败：${error.message ?? error}`);
+        }
+      }),
+    );
+    card.append(info, actions);
+    list.append(card);
+  }
+  if (!(data.projects ?? []).length) {
+    const empty = document.createElement('div');
+    empty.className = 'agent-settings-empty';
+    empty.textContent = '暂无项目，点击右上角新建项目';
+    list.append(empty);
+  }
+  dom.content.append(list);
+}
+
+function renderSettings() {
+  const dom = ensureSettingsModal();
+  renderSettingsNav();
+  dom.content.replaceChildren();
+  if (settingsState.error) {
+    const error = document.createElement('div');
+    error.className = 'agent-settings-error';
+    error.textContent = settingsState.error;
+    dom.content.append(error);
+    return;
+  }
+  if (settingsState.editing) {
+    if (settingsState.tab === 'presets') renderPresetForm(dom, settingsState.editing);
+    else renderMcpForm(dom, settingsState.editing);
+    return;
+  }
+  if (settingsState.tab === 'presets') renderPresetsTab(dom);
+  else if (settingsState.tab === 'mcp') renderMcpTab(dom);
+  else renderProjectsTab(dom);
+}
+
+function setupSidebarFooter() {
+  const footer = byId('sidebar_footer');
+  if (!footer) return;
+  footer.replaceChildren();
+  footer.classList.add('agent-sidebar-footer');
+  const button = setIconButton(document.createElement('button'), 'settings', '设置');
+  button.classList.add('agent-settings-entry');
+  button.addEventListener('click', openSettings);
+  footer.append(button);
+}
+
 function applyState(data) {
   const previousSession = view.sessionId;
   view.sessionId = data.session_id ?? null;
@@ -1817,8 +2582,20 @@ async function newSession() {
 }
 
 async function createProject() {
-  const name = window.prompt('新建项目（工作空间下的文件夹名）');
-  if (name === null) return;
+  const result = await openAgentDialog({
+    title: '新建项目',
+    message: '项目名称对应工作空间下的文件夹名。',
+    input: true,
+    placeholder: '例如：my-project',
+    confirmIcon: 'folderPlus',
+    confirmTitle: '创建项目',
+  });
+  if (!result.confirmed) return;
+  const name = result.value.trim();
+  if (!name) {
+    showError('项目名不能为空');
+    return;
+  }
   try {
     const raw = await ui.invoke('project_create', { name }, { timeoutMs: 15000 });
     const data = JSON.parse(raw);
@@ -1835,13 +2612,14 @@ async function createProject() {
 async function deleteSession(session) {
   if (view.running) return;
   const title = session.title || '新会话';
-  if (
-    !window.confirm(
-      `删除会话“${title}”？会永久删除会话日志，无法恢复。`,
-    )
-  ) {
-    return;
-  }
+  const result = await openAgentDialog({
+    title: '删除会话',
+    message: `删除会话“${title}”？会永久删除会话日志，无法恢复。`,
+    confirmIcon: 'trash',
+    confirmTitle: '删除',
+    danger: true,
+  });
+  if (!result.confirmed) return;
   try {
     await ui.invoke(
       'session_delete',
@@ -1868,8 +2646,19 @@ async function switchSession(id) {
 
 async function renameSession(session) {
   if (view.running) return;
-  const title = window.prompt('重命名会话', session.title || '');
-  if (title === null) return;
+  const result = await openAgentDialog({
+    title: '重命名会话',
+    input: true,
+    defaultValue: session.title || '',
+    placeholder: '会话名称',
+    confirmTitle: '保存',
+  });
+  if (!result.confirmed) return;
+  const title = result.value.trim();
+  if (!title) {
+    showError('会话名称不能为空');
+    return;
+  }
   try {
     await ui.invoke(
       'session_rename',
@@ -2153,5 +2942,6 @@ ui.subscribe({
 });
 
 bindEvents();
+setupSidebarFooter();
 updateChrome();
 refresh();

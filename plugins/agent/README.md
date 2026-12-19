@@ -8,7 +8,8 @@
 
 - 打开插件 UI（`/plugin-ui/agent/`）就是 DSH 风格工作台：左侧会话列表/工作区信息，中间消息流，底部输入框。
 - 输入任务后会调用 agent-core 的流式模型 provider；文本增量、工具调用、压缩、usage、错误与完成事件通过插件的 SSE 事件流实时推到页面。
-- 项目管理：工作空间根目录（配置 `workspace`）下的直接子文件夹即项目；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化），可创建项目（安全文件夹名校验）、选择项目并在该项目下新建会话；根目录遗留会话归入“未分组”；活动项目持久化。
+- 项目管理：工作空间根目录（配置 `workspace`）下的直接子文件夹即项目；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化），可创建项目（安全文件夹名校验）、选择项目并在该项目下新建会话；根目录遗留会话归入“未分组”；活动项目持久化；设置页支持项目重命名/删除。
+- 设置页：侧栏底部改为设置图标（原工作区/模型/tokens 状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard + 自定义预设，模型/base_url/技能/审批策略，对新建会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
 - 子会话与后台活动：顶栏提供“子会话”与“后台任务”入口；解析父会话 subagent 工具结果展示子会话树/运行中子代理，子会话从顶层列表隐藏；点击子会话在聊天框顶部独立只读 tab 中查看（可关闭、定时刷新）；会话行显示运行中/子会话运行中状态点与子会话数。
 - 多会话管理：会话列表、新建、切换、重命名、归档/取消归档与删除；活动会话与标题、最近一次用户输入时间元数据保存在插件 data，重启插件后可恢复并 resume；活动会话运行中时拒绝切换/新建/归档/删除，避免并发工作区 lease 冲突；删除活动会话会在同项目自动新建活动会话；侧栏会话行显示最近一次用户输入时间，不显示 session id。
 - 对话右侧历史导航条：固定间距刻度、当前轮次高亮、悬停/聚焦预览（用户输入 1 行 + 回复 3 行）、点击滚动跳转；默认显示最近 20 轮，点击最开头刻度时异步加载更早 10 轮并前置，可连续分页；窄屏隐藏。
@@ -27,6 +28,8 @@
 | `status` | 工作区、模型、Key 来源、skills 根、活动会话与运行状态 |
 | `state` | 读取当前会话完整消息、会话列表、项目列表与 usage；没有活动会话时恢复或新建 |
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
+| `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；激活后重建新会话 Core |
+| `mcp_list` / `mcp_save` / `mcp_delete` | MCP 服务器配置与项目分配管理（运行时常驻客户端接入见 #991） |
 | `subagent_children` | 解析 subagent 工具结果，返回子会话树与运行中子代理 |
 | `session_view` | 按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 使用 |
 | `background_tasks` | 汇总主会话运行回合、运行中子代理与完成子会话任务 |
@@ -35,6 +38,7 @@
 | `reveal_path` | 在宿主资源管理器中定位项目工作区内的文件 |
 | `projects_list` | 列出工作空间下的项目文件夹、路径、会话数与选中/活动项目 |
 | `project_create` | 创建项目文件夹（拒绝路径穿越、非法字符与 Windows 保留名） |
+| `project_rename` / `project_delete` | 重命名/删除项目并同步会话元数据与日志 |
 | `sessions_list` | 列出所有会话的标题、所属项目、归档/活动/运行状态 |
 | `session_new` | 关闭当前会话、清理待审批、在指定/当前/默认项目下新建会话 |
 | `session_delete` | 永久删除会话日志与元数据；当前活动会话删除后同项目新建 |
@@ -64,9 +68,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.6.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.7.0-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.6.0-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.7.0-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 
