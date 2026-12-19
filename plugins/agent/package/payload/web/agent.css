@@ -1269,3 +1269,11 @@ body {
 .agent-session-row.active,
 .agent-session-row:hover,
 .agent-session-row.active:hover { background: #e8ebef !important; }
+
+
+/* 会话条目之间留出间距 */
+.agent-project-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
