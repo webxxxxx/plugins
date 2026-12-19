@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.31.2",
+      "date": "2026-12-19",
+      "changes": [
+        "打开目录复用修复：用 LocationURL -> LocalPath 判定已打开目录；Task Scheduler /Run 后延迟 2.5 秒清理任务，避免 PowerShell 尚未启动就被取消。"
+      ]
+    },
+    {
       "version": "0.31.1",
       "date": "2026-12-19",
       "changes": [
