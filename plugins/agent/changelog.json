@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.34.3",
+      "date": "2026-12-19",
+      "changes": [
+        "打开目录隐藏启动临时文件改写插件 data/tmp（用户可读），修复 LocalSystem 使用 C:\\Windows\\Temp 导致 wscript 无法读取脚本、窗口不显示。"
+      ]
+    },
+    {
       "version": "0.34.2",
       "date": "2026-12-19",
       "changes": [
