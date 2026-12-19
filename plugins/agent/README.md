@@ -35,6 +35,7 @@
 - 宿主工具目录：`host_tools=true`（默认）时通过系统组件 MCP 的 `local` server 拉取宿主工具目录，不再把每个宿主工具的 schema 常驻注入模型；只注册 `host_tools_search` / `host_tools_describe` / `host_tools_call` 三个元工具，按需搜索、查看 inputSchema 并调用（内部走 `mcp.call` server=local）。开放宿主插件能力、flow 只读查询工具与 svcd 非生命周期管理工具；排除 `agent.*` 自身能力、所有 `*.start`、`svcd.start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade`、`mcp.call`，以及可定义/执行 flow 的写能力（避免通过 flow 间接绕过生命周期限制）。排除项不仅不进目录，在宿主目录 describe/call、旧 MCP 直通工具与会话直接调用层也会被拒绝并给出原因与搜索提示；未知工具会返回最接近的可用工具名并建议先 `host_tools_search`。搜索/调用只遍历过滤后的目录，结果有数量与长度上限，调用参数按 inputSchema 做保守校验并应用目标的读写权限与审批。宿主工具建立 canonical 名到可读名称的映射（如 `webxui_list_pages` / `svcd_services`，canonical 仍用于 `mcp.call`，describe/call 两者均接受），描述包含插件/服务显示名（通过 `svcd.services` 获取）、用途、只读/写与生命周期禁用/先搜索目录等约束，长度有界；inputSchema 统一规范化为对象 schema，异常 schema 降级为空对象并标注；宿主 `file.*` 与已启用的 `web-search.search` / `web-fetch.fetch` 不再进入目录，分别由原生文件工具和 `web_search` / `web_fetch` 取代，搜索与报错中会说明替代关系。工具对所有项目工作区可用（含运行期新建项目），只读提示缺失按写处理；关闭后不加载任何宿主 local 工具。宿主内通过插件桥 `svcd.call`（SDK Peer）调用宿主能力，避免 LAN 认证下 HTTP 401；HTTP 仅作为无宿主/测试回退。设置页 MCP 面板与诊断会显示 local 桥接状态。
 - 工具组与过滤：工具组包括核心编码 `core`（内置文件/命令/子代理/Skill/Jobs）、`web`（`web_search`/`web_fetch`）、宿主 `host_read`（由 readOnlyHint 确定的显式只读分组）、`svcd` 运维、`flow` 流程与各插件/服务 id 分组。配置 `tool_groups`（空=全部）控制启用组，`host_tool_projects` 可按项目名分配工具组/插件（`{projects, all_projects, groups, plugins}` 数组，未匹配项目不加载宿主工具；项目名匹配忽略 ASCII 大小写）；每个 Agent 预设可选 `tool_groups`（覆盖全局组；空数组表示全部组）与 `host_tools` 白名单（canonical/可读名；缺省不限制、空数组禁用全部宿主工具）；旧预设缺省 `tool_groups` 继承全局配置、缺省 `host_tools` 不限制，保存/切换预设会重建 core，设置页预设编辑可修改（输入 `（空）` 表示显式空列表）。只读会话（`read_only`）的模型工具列表只暴露只读能力，宿主目录搜索/描述/调用也只允许只读条目；写工具在写会话中按目标权限进入审批。
 - 常驻宿主工具：配置 `resident_host_tools`（默认 `["svcd.services"]`）把少量高频宿主工具以可读名直接注册到模型工具列表，仍受项目/预设/模式与审批约束；常驻数量上限 8 个，超出部分继续走 `host_tools_search` 目录，并在系统提示/运行时上下文提示启用工具组或使用搜索。
+- 动态激活（可选增强）：`host_tools_search` 命中结果在会话内自动激活为可读名直接工具（携带完整 inputSchema 进入下一模型步骤，同时保留 `host_tools_call` 兜底）；激活按会话隔离、不持久化、`Session::clear_activated_tools` 可清理，单会话上限 8 个（超出在搜索结果 `activation.limit_reached` 标明），激活前仍受目录/项目/预设/只读与权限策略约束；结果中逐工具返回 `activated` 标记与 `activation` 汇总。
 - 工具选择评测与指标：agent-core 新增 `tool_call_completed` 事件（仅工具名、成功、结果类别与耗时，不含参数），Agent 汇总 `status.tool_metrics`（total/success/failed/unknown/disabled/denied/invalid_arguments/scope_denied/cancelled/total_duration_ms 与最近 20 条脱敏轨迹）并写日志；场景评测命令：`cd plugins/agent/core && cargo test --test tool_selection_eval`（列出 webxui 页面、flow 查询/拒绝执行、读取日志、读写插件配置、查询 turso、web 工具替代关系、禁用生命周期与 flow 间接路径）。
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具与工具组/常驻宿主工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束与可用技能目录；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
@@ -103,9 +104,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.41.21-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.41.22-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.41.21-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.41.22-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

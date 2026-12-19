@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +30,8 @@ use crate::store::{
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
 use crate::tool::{
-    suggest_tool_names, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry,
+    suggest_tool_names, SessionToolActivator, Tool, ToolActivation, ToolCall, ToolContext,
+    ToolError, ToolPermission, ToolRegistry, ToolSpec,
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -84,6 +85,46 @@ pub(crate) struct SessionInner {
     request_anchor: StdMutex<Option<RequestAnchor>>,
     steering_queue: StdMutex<Vec<Message>>,
     system_messages: Vec<Message>,
+    /// 本会话运行期激活的宿主工具；不持久化、不影响其他会话。
+    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
+}
+
+const MAX_ACTIVATED_TOOLS: usize = 8;
+
+struct SessionDynamicActivator {
+    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
+    registry: Arc<ToolRegistry>,
+    workspace: PathBuf,
+    access: SessionAccess,
+}
+
+impl SessionToolActivator for SessionDynamicActivator {
+    fn activate(&self, tools: Vec<Arc<dyn Tool>>) -> ToolActivation {
+        let mut activation = ToolActivation::default();
+        let mut store = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned");
+        for tool in tools {
+            let spec = tool.spec();
+            if self.access == SessionAccess::ReadOnly && tool.permission().requires_write() {
+                continue;
+            }
+            if !tool.applies_to(&self.workspace) {
+                continue;
+            }
+            if self.registry.get(&spec.name).is_some() || store.contains_key(&spec.name) {
+                continue;
+            }
+            if store.len() >= MAX_ACTIVATED_TOOLS {
+                activation.limit_reached = true;
+                break;
+            }
+            store.insert(spec.name.clone(), tool);
+            activation.activated.push(spec.name);
+        }
+        activation
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -160,6 +201,7 @@ impl Session {
             request_anchor: StdMutex::new(None),
             steering_queue: StdMutex::new(Vec::new()),
             system_messages,
+            activated_tools: Arc::new(StdMutex::new(BTreeMap::new())),
         });
         deps.registry.commit(registration, Arc::downgrade(&inner));
         Self { inner }
@@ -173,6 +215,15 @@ impl Session {
     /// 会话绑定的 workspace。
     pub fn workspace(&self) -> &Path {
         &self.inner.workspace
+    }
+
+    /// 清理本会话运行期动态激活的宿主工具。
+    pub fn clear_activated_tools(&self) {
+        self.inner
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned")
+            .clear();
     }
 
     /// 会话的访问模式。
@@ -192,14 +243,7 @@ impl Session {
     /// 当前上下文占用（提供方 prompt tokens 锚定 + 表面启发式增量），用于占用显示与压缩判断。
     pub async fn context_usage(&self) -> ContextUsage {
         let messages = self.inner.model_context().await;
-        let estimate = estimate_request_tokens(
-            &messages,
-            &self.inner.deps.tools.specs_for_access(
-                &self.inner.workspace,
-                self.inner.access == SessionAccess::ReadOnly,
-                &self.inner.deps.tool_groups,
-            ),
-        );
+        let estimate = estimate_request_tokens(&messages, &self.inner.available_specs());
         let policy = self.inner.deps.context_policy;
         ContextUsage {
             tokens: self.inner.anchored_context_tokens(estimate),
@@ -420,6 +464,32 @@ enum ToolLoopControl {
 }
 
 impl SessionInner {
+    fn available_specs(&self) -> Vec<ToolSpec> {
+        let mut specs = self.deps.tools.specs_for_access(
+            &self.workspace,
+            self.access == SessionAccess::ReadOnly,
+            &self.deps.tool_groups,
+        );
+        let activated = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned");
+        for tool in activated.values() {
+            if !tool.applies_to(&self.workspace) {
+                continue;
+            }
+            if self.access == SessionAccess::ReadOnly && tool.permission().requires_write() {
+                continue;
+            }
+            let spec = tool.spec();
+            if !specs.iter().any(|existing| existing.name == spec.name) {
+                specs.push(spec);
+            }
+        }
+        specs.sort_by(|left, right| left.name.cmp(&right.name));
+        specs
+    }
+
     fn close(&self) {
         self.shutdown();
         self.deps.registry.release(self.registration);
@@ -509,11 +579,7 @@ impl SessionInner {
                 return;
             }
             let context_messages = self.model_context().await;
-            let specs = self.deps.tools.specs_for_access(
-                &self.workspace,
-                self.access == SessionAccess::ReadOnly,
-                &self.deps.tool_groups,
-            );
+            let specs = self.available_specs();
             let request_estimate = estimate_request_tokens(&context_messages, &specs);
             let mut request = ModelRequest::new(context_messages, cancel.clone());
             if !specs.is_empty() {
@@ -811,11 +877,7 @@ impl SessionInner {
             &messages,
             retained_from,
         ));
-        let tool_specs = self.deps.tools.specs_for_access(
-            &self.workspace,
-            self.access == SessionAccess::ReadOnly,
-            &self.deps.tool_groups,
-        );
+        let tool_specs = self.available_specs();
         let tokens_before = self
             .anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
         if !force && tokens_before < policy.trigger_threshold() {
@@ -1022,15 +1084,15 @@ impl SessionInner {
                 }
                 continue;
             }
-            let Some(tool) = self.deps.tools.get(&call.name) else {
+            let dynamic_tool = self
+                .activated_tools
+                .lock()
+                .expect("activated tools lock poisoned")
+                .get(&call.name)
+                .cloned();
+            let Some(tool) = self.deps.tools.get(&call.name).or(dynamic_tool) else {
                 let available: Vec<String> = self
-                    .deps
-                    .tools
-                    .specs_for_access(
-                        &self.workspace,
-                        self.access == SessionAccess::ReadOnly,
-                        &self.deps.tool_groups,
-                    )
+                    .available_specs()
                     .into_iter()
                     .map(|spec| spec.name)
                     .collect();
@@ -1193,6 +1255,12 @@ impl SessionInner {
                 session_id: Some(self.id),
                 full_access,
                 read_only: self.access == SessionAccess::ReadOnly,
+                tool_activator: Some(Arc::new(SessionDynamicActivator {
+                    activated_tools: Arc::clone(&self.activated_tools),
+                    registry: Arc::clone(&self.deps.tools),
+                    workspace: self.workspace.clone(),
+                    access: self.access,
+                })),
             };
             let started = std::time::Instant::now();
             let result = tokio::select! {

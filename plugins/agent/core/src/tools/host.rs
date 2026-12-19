@@ -386,6 +386,7 @@ impl HostToolCatalog {
         vec![
             Arc::new(HostToolsSearchTool {
                 catalog: Arc::clone(&self),
+                client: Arc::clone(&client),
             }),
             Arc::new(HostToolsDescribeTool {
                 catalog: Arc::clone(&self),
@@ -451,6 +452,7 @@ fn normalized_target_name(arguments: &Value) -> Option<&str> {
 
 struct HostToolsSearchTool {
     catalog: Arc<HostToolCatalog>,
+    client: Arc<SvcdPluginClient>,
 }
 
 #[async_trait]
@@ -591,11 +593,17 @@ impl Tool for HostToolsSearchTool {
             })
             .collect();
         let mut truncated = total_matched > tools.len();
-        let payload = |tools: &[Value], truncated: bool| {
+        let payload = |tools: &[Value], truncated: bool, activation: &Value| {
+            let activated_any = activation
+                .get("activated")
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty());
             let hint = if tools.is_empty() && !alternatives.is_empty() {
                 "没有匹配的宿主工具；其中部分宿主工具已由原生工具取代，请直接使用 alternatives 中的 replaced_by。"
             } else if tools.is_empty() {
                 "没有匹配的宿主工具；请尝试更短的关键词，或去掉 plugin/read_only 过滤后重试。"
+            } else if activated_any {
+                "命中工具已激活到当前会话，下一步可直接按 display_name 调用；也可用 host_tools_describe 查看 schema，或用 host_tools_call 兜底。"
             } else if truncated {
                 "结果已截断；可用更具体的关键词或 plugin 过滤缩小范围。查看 schema 用 host_tools_describe，调用用 host_tools_call。"
             } else {
@@ -611,11 +619,12 @@ impl Tool for HostToolsSearchTool {
                 "truncated": truncated,
                 "tools": tools,
                 "alternatives": alternatives,
+                "activation": activation,
                 "hint": hint,
             })
         };
         while tools.len() > 1
-            && serde_json::to_string(&payload(&tools, truncated))
+            && serde_json::to_string(&payload(&tools, truncated, &Value::Null))
                 .map(|text| text.len())
                 .unwrap_or(0)
                 > MAX_SEARCH_OUTPUT_BYTES
@@ -623,7 +632,31 @@ impl Tool for HostToolsSearchTool {
             tools.pop();
             truncated = true;
         }
-        let text = serde_json::to_string(&payload(&tools, truncated))
+        let mut activation = Value::Null;
+        if let Some(activator) = &context.tool_activator {
+            let names: Vec<String> = tools
+                .iter()
+                .filter_map(|item| item.get("name").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            let candidates =
+                Arc::clone(&self.catalog).resident_tools(Arc::clone(&self.client), &names);
+            let outcome = activator.activate(candidates);
+            let activated: HashSet<String> = outcome.activated.iter().cloned().collect();
+            for item in &mut tools {
+                if let Some(object) = item.as_object_mut() {
+                    let is_activated = object
+                        .get("display_name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| activated.contains(name));
+                    object.insert("activated".to_string(), json!(is_activated));
+                }
+            }
+            activation = json!({
+                "activated": outcome.activated,
+                "limit_reached": outcome.limit_reached,
+            });
+        }
+        let text = serde_json::to_string(&payload(&tools, truncated, &activation))
             .map_err(|error| ToolError::Failed(format!("搜索结果序列化失败：{error}")))?;
         Ok(ToolOutput::success(text))
     }

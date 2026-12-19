@@ -32,6 +32,7 @@ fn context(workspace: &std::path::Path) -> ToolContext {
         session_id: None,
         full_access: false,
         read_only: false,
+        tool_activator: None,
     }
 }
 
