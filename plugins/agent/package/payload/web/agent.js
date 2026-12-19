@@ -588,16 +588,18 @@ function renderHeaderPopover() {
       text.className = 'agent-popover-row-main';
       const label = document.createElement('span');
       label.className = 'agent-popover-label';
-      label.textContent = '子代理运行中';
+      label.textContent = item.title || item.name || item.label || '子代理运行中';
+      label.title = label.textContent;
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
-      detail.textContent = item.label || item.prompt || '';
+      detail.textContent = item.prompt || '';
+      detail.title = detail.textContent;
       text.append(label, detail);
       row.append(dot, text);
       if (clickable) {
         row.append(iconSvg('chevronRight', 12));
         row.addEventListener('click', () =>
-          openChildTab({ id, title: item.label || item.prompt || '子代理' }),
+          openChildTab({ id, title: item.title || item.name || item.label || item.prompt || '子代理' }),
         );
       }
       headerUi.popover.append(row);
@@ -613,10 +615,12 @@ function renderHeaderPopover() {
       text.className = 'agent-popover-row-main';
       const label = document.createElement('span');
       label.className = 'agent-popover-label';
-      label.textContent = child.title || child.prompt || child.id;
+      label.textContent = child.title || child.name || child.prompt || child.id;
+      label.title = label.textContent;
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
-      detail.textContent = child.prompt || child.workspace || '';
+      detail.textContent = [child.access, child.prompt || child.workspace].filter(Boolean).join(' · ');
+      detail.title = detail.textContent;
       text.append(label, detail);
       row.append(dot, text, iconSvg('chevronRight', 12));
       row.addEventListener('click', () => openChildTab(child));
@@ -898,16 +902,28 @@ async function refreshHeaderData() {
     const backendPending = Array.isArray(subagents.pending) ? subagents.pending : [];
     const live = view.liveSubagents ?? new Map();
     const pending = backendPending.map((item) => {
-      const key = item.label || item.prompt || '';
+      const key = item.prompt || item.label || '';
       const known = live.get(key);
-      const id = item.session_id || item.id || known?.id || null;
-      return { ...item, id, session_id: id };
+      const id = item.session_id || item.id || known?.session_id || known?.id || null;
+      return {
+        ...item,
+        id,
+        session_id: id,
+        name: item.name ?? known?.name ?? null,
+        title: item.title || item.label || known?.title || '子代理运行中',
+      };
     });
     for (const [key, info] of [...live]) {
-      if (pending.some((item) => (item.label || item.prompt || '') === key || (info.id && item.id === info.id))) {
+      if (
+        pending.some(
+          (item) =>
+            (item.prompt && key && item.prompt === key) ||
+            (info.id && item.id && String(info.id) === String(item.id)),
+        )
+      ) {
         continue;
       }
-      if (children.some((child) => child.id === info.id)) {
+      if (info.id && children.some((child) => child.id === info.id)) {
         live.delete(key);
         continue;
       }
@@ -1039,16 +1055,18 @@ async function loadChildSession(id) {
     const raw = await ui.invoke('session_view', { session_id: id }, { timeoutMs: 30000 });
     const data = JSON.parse(raw);
     view.childMessages.set(id, data.messages ?? []);
-    view.childTitles.set(id, data.title || id);
+    const currentTab = view.childTabs.find((item) => item.id === id);
+    const title =
+      (currentTab?.title && currentTab.title !== id ? currentTab.title : data.title) || id;
+    view.childTitles.set(id, title);
     view.childUserTimes.set(
       id,
       Array.isArray(data.user_message_times) ? data.user_message_times : [],
     );
     view.childLastUserAt.set(id, data.last_user_at ?? null);
-    const tab = view.childTabs.find((item) => item.id === id);
-    if (tab) {
-      tab.title = data.title || tab.title;
-      tab.running = Boolean(data.running);
+    if (currentTab) {
+      currentTab.title = title;
+      currentTab.running = Boolean(data.running);
     }
     if (view.activeTab === id) {
       paintMessages(view.childMessages.get(id) ?? [], id);
@@ -6059,17 +6077,21 @@ function handleAgentEvent(params) {
     case 'subagent_started': {
       const id = event.session_id;
       const prompt = event.prompt || '';
+      const name = typeof event.name === 'string' ? event.name.trim() : '';
       if (!id) break;
+      const title = name || '子代理运行中';
       view.liveSubagents.set(prompt, {
         id,
         session_id: id,
-        label: prompt,
+        name: name || null,
+        title,
+        label: title,
         prompt,
       });
       if (!view.subagents.pending.some((item) => (item.session_id || item.id) === id)) {
         view.subagents.pending = [
           ...view.subagents.pending,
-          { id, session_id: id, label: prompt, prompt },
+          { id, session_id: id, name: name || null, title, label: title, prompt },
         ];
       }
       updateHeaderControls();

@@ -92,7 +92,7 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
         Step::Tool(vec![ToolCall::new(
             "sub_call",
             "subagent",
-            r#"{"prompt":"inspect the workspace","access":"read"}"#,
+            r#"{"prompt":"inspect the workspace","access":"read","name":"Inspect workspace"}"#,
         )]),
         Step::Text("child result".to_string()),
         Step::Text("parent done".to_string()),
@@ -137,7 +137,10 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
         AgentEvent::SubagentStarted {
             session_id,
             prompt,
-        } if session_id.to_string() == payload["session_id"] && prompt == "inspect the workspace"
+            name,
+        } if session_id.to_string() == payload["session_id"]
+            && prompt == "inspect the workspace"
+            && name.as_deref() == Some("Inspect workspace")
     )));
     assert!(payload["usage"]["total_tokens"].as_u64().unwrap_or(0) >= 2);
     let returned_events = payload["events"].as_array().expect("events array");

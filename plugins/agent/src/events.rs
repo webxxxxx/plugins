@@ -132,10 +132,15 @@ pub fn agent_event_json(event: &AgentEvent) -> Value {
             "summarized_messages": summarized_messages,
             "summary": summary,
         }),
-        AgentEvent::SubagentStarted { session_id, prompt } => json!({
+        AgentEvent::SubagentStarted {
+            session_id,
+            prompt,
+            name,
+        } => json!({
             "type": "subagent_started",
             "session_id": session_id.to_string(),
             "prompt": prompt,
+            "name": name,
         }),
         AgentEvent::TurnFinished { turn_id, usage } => json!({
             "type": "turn_finished",
@@ -186,10 +191,12 @@ mod tests {
         let subagent = agent_event_json(&AgentEvent::SubagentStarted {
             session_id: agent_core::SessionId::from(42),
             prompt: "inspect".into(),
+            name: Some("Inspect repo".into()),
         });
         assert_eq!(subagent["type"], "subagent_started");
         assert_eq!(subagent["session_id"], "session-42");
         assert_eq!(subagent["prompt"], "inspect");
+        assert_eq!(subagent["name"], "Inspect repo");
     }
 
     #[test]
