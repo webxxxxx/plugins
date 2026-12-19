@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.35.3",
+      "date": "2026-12-19",
+      "changes": [
+        "修复虚拟滚动来回跳动/卡顿：移除 content-visibility 引起的高度反馈；高度测量时同步修正上方块 scrollTop；用显式 stickToBottom 标志取代 48px 阈值，用户上滚不再被吸底；超大 turn 按 assistant 边界切成 ≤50 条消息的块（不拆工具调用对）。"
+      ]
+    },
+    {
       "version": "0.35.2",
       "date": "2026-12-19",
       "changes": [

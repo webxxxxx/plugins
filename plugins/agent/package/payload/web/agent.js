@@ -279,10 +279,13 @@ function scrollToBottom() {
   const scroller = byId('messages_scroll');
   if (!scroller) return;
   const vl = view.virtualList;
-  if (vl && vl.blocks.length > 0) {
-    const last = vl.blocks.length - 1;
-    if (!vl.mounted.has(last)) mountVirtualBlock(vl, last);
-    updateVirtualPositions(vl);
+  if (vl) {
+    vl.stickToBottom = true;
+    if (vl.blocks.length > 0) {
+      const last = vl.blocks.length - 1;
+      if (!vl.mounted.has(last)) mountVirtualBlock(vl, last);
+      updateVirtualPositions(vl);
+    }
   }
   scroller.scrollTop = scroller.scrollHeight;
 }
@@ -1974,6 +1977,7 @@ function scrollToTurn(turnNumber) {
     const blockTop = el.getBoundingClientRect().top;
     const anchorTop = anchor.getBoundingClientRect().top;
     const top = vl.offsets[index] + (anchorTop - blockTop) - 16;
+    vl.stickToBottom = false;
     const distance = Math.abs(top - scroll.scrollTop);
     scroll.scrollTo({
       top: Math.max(0, top),
@@ -2899,7 +2903,50 @@ function groupMessagesIntoBlocks(messages, turnOffset) {
     }
     current.messages.push(...pendingSystem);
   }
-  return blocks;
+  return blocks.flatMap(splitLargeTurnBlock);
+}
+
+const MAX_MESSAGES_PER_BLOCK = 50;
+
+function splitLargeTurnBlock(block) {
+  const messages = block.messages ?? [];
+  if (block.userTurn == null || messages.length <= MAX_MESSAGES_PER_BLOCK) {
+    return [block];
+  }
+  const chunks = [];
+  let current = [];
+  let openCalls = new Set();
+  let first = true;
+  const flush = () => {
+    if (current.length === 0) return;
+    chunks.push({
+      turnNumber: block.turnNumber,
+      userTurn: first ? block.userTurn : null,
+      messages: current,
+    });
+    first = false;
+    current = [];
+  };
+  for (const message of messages) {
+    if (
+      !first &&
+      current.length >= MAX_MESSAGES_PER_BLOCK &&
+      openCalls.size === 0 &&
+      message.role === 'assistant'
+    ) {
+      flush();
+    }
+    current.push(message);
+    if (message.role === 'assistant' && message.tool_calls?.length) {
+      for (const call of message.tool_calls) {
+        if (call.id) openCalls.add(call.id);
+      }
+    } else if (message.role === 'tool' && message.tool_call_id) {
+      openCalls.delete(message.tool_call_id);
+    }
+  }
+  flush();
+  return chunks.length > 0 ? chunks : [block];
 }
 
 function estimateVirtualBlockHeight(block) {
@@ -2941,26 +2988,16 @@ function measureVirtualBlock(vl, index, height, initial = false) {
   const oldHeight = vl.heights[index] || 80;
   if (vl.measured[index] && Math.abs(nextHeight - oldHeight) < 1) return;
   const scroll = vl.scroll;
-  const stickToBottom =
-    scroll &&
-    scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 48;
   const above = scroll && vl.offsets[index] + oldHeight <= scroll.scrollTop + 1;
   vl.heights[index] = nextHeight;
   vl.measured[index] = true;
   recomputeVirtualOffsets(vl);
   updateVirtualPositions(vl);
   if (scroll && !initial) {
-    if (stickToBottom) {
+    if (vl.stickToBottom) {
       scroll.scrollTop = scroll.scrollHeight;
-    } else if (above && !vl.adjusting) {
-      vl.adjusting = true;
-      const delta = nextHeight - oldHeight;
-      const applyAnchor = () => {
-        scroll.scrollTop += delta;
-        vl.adjusting = false;
-      };
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(applyAnchor);
-      else applyAnchor();
+    } else if (above) {
+      scroll.scrollTop += nextHeight - oldHeight;
     }
   }
   view.turnAnchors = null;
@@ -3241,6 +3278,7 @@ function renderMessages(messages, options = {}) {
     observer: null,
     raf: null,
     adjusting: false,
+    stickToBottom: options.autoScroll !== false,
     turnOffset,
     context: {
       userTimes,
@@ -6034,6 +6072,16 @@ function bindEvents() {
   messagesScroll?.addEventListener(
     'scroll',
     () => {
+      const vl = view.virtualList;
+      if (vl) {
+        const scroll = vl.scroll;
+        if (
+          scroll &&
+          scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 24
+        ) {
+          vl.stickToBottom = false;
+        }
+      }
       scheduleVirtualUpdate();
       if (railTimer !== null) return;
       railTimer = window.setTimeout(() => {
