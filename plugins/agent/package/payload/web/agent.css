@@ -990,3 +990,155 @@ body {
   box-sizing: border-box;
   align-self: center;
 }
+
+
+/* DSH 风格思考过程与工具调用 */
+.agent-process {
+  align-self: stretch;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 2px 0 !important;
+  font-size: 13px;
+  color: #6b7280;
+}
+.agent-process-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  list-style: none;
+  color: #6b7280;
+}
+.agent-process-summary::-webkit-details-marker { display: none; }
+.agent-process-summary::before { content: none !important; }
+.agent-process-chevron { display: inline-flex; align-items: center; color: #9ca3af; transition: transform .15s ease; }
+.agent-process[open] > .agent-process-summary .agent-process-chevron { transform: rotate(90deg); }
+.agent-process-title { font-weight: 500 !important; color: #6b7280 !important; font-size: 13px; flex: 0 0 auto; }
+.agent-process-latest { color: #9ca3af !important; font-size: 12px !important; }
+.agent-process-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 0 !important;
+  border-top: 0 !important;
+}
+.agent-process-item { gap: 4px; min-width: 0; }
+.agent-tool-card,
+.agent-tool-result,
+.agent-skill-row {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+  color: #6b7280 !important;
+}
+.agent-tool-card > summary,
+.agent-tool-result > summary,
+.agent-skill-row > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+  cursor: pointer;
+  font-weight: 400 !important;
+  color: #6b7280 !important;
+  list-style: none;
+}
+.agent-tool-card > summary::-webkit-details-marker,
+.agent-tool-result > summary::-webkit-details-marker,
+.agent-skill-row > summary::-webkit-details-marker,
+.agent-reasoning > summary::-webkit-details-marker { display: none; }
+.agent-tool-card > summary::before,
+.agent-tool-result > summary::before,
+.agent-skill-row > summary::before,
+.agent-reasoning > summary::before { content: none !important; }
+.agent-tool-chevron { display: inline-flex; align-items: center; color: #9ca3af; transition: transform .15s ease; flex: 0 0 auto; }
+.agent-tool-card[open] > summary .agent-tool-chevron,
+.agent-tool-result[open] > summary .agent-tool-chevron,
+.agent-skill-row[open] > summary .agent-tool-chevron { transform: rotate(90deg); }
+.agent-tool-icon { display: inline-flex; align-items: center; color: #8b93a1; flex: 0 0 auto; }
+.agent-tool-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6b7280; font-size: 13px; }
+.agent-tool-desc { color: #9ca3af; }
+.agent-tool-body {
+  margin: 4px 0 8px;
+  border: 1px solid #eef0f3;
+  border-radius: 12px;
+  background: #f8f9fb;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.agent-tool-io-label { font-size: 12px; color: #9ca3af; line-height: 1.4; }
+.agent-tool-card pre,
+.agent-tool-result pre,
+.agent-tool-card .agent-diff {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4b5563;
+}
+.agent-tool-divider { height: 1px; background: #e9edf2; margin: 4px 0 2px; }
+.agent-tool-content {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #4b5563;
+  max-height: 300px;
+  overflow: auto;
+}
+.agent-tool-content p { margin: 0 0 6px; }
+.agent-tool-files { margin: 0 0 2px; }
+.agent-file-name-highlight { color: #4f8df7 !important; font-weight: 500 !important; }
+.agent-step-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0 2px;
+  color: #6b7280;
+  font-size: 13px;
+}
+.agent-step-label svg { color: #8b93a1; }
+.agent-step-thinking .agent-content {
+  color: #6b7280;
+  font-size: 12.5px;
+  line-height: 1.65;
+  padding-left: 20px;
+}
+.agent-step-thinking .agent-content p { margin-bottom: 6px; }
+.agent-reasoning {
+  border: 0 !important;
+  padding: 0 !important;
+  color: #6b7280;
+  font-size: 12.5px;
+}
+.agent-reasoning > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  color: #6b7280;
+  list-style: none;
+  font-size: 13px;
+}
+.agent-reasoning > summary svg { color: #8b93a1; }
+.agent-reasoning-body {
+  background: transparent !important;
+  border-left: 0 !important;
+  padding: 2px 0 4px 20px !important;
+  color: #6b7280;
+  font-size: 12.5px;
+}

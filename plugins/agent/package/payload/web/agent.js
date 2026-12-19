@@ -162,6 +162,7 @@ const ICON_PATHS = {
   fork: 'M6 3v12a3 3 0 0 0 3 3h6M18 3v6M4 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM16 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM10 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   top: 'M12 19V5M5 12l7-7 7 7',
+  tool: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.1-2.1 2.5-3.3Z',
 };
 
 function iconSvg(name, size = 14) {
@@ -2455,7 +2456,10 @@ function createProcessGroup() {
   title.textContent = '思考过程';
   const latest = document.createElement('span');
   latest.className = 'agent-process-latest';
-  summary.append(title, latest);
+  const chevron = document.createElement('span');
+  chevron.className = 'agent-process-chevron';
+  chevron.append(iconSvg('chevronRight', 14));
+  summary.append(chevron, title, latest);
   const body = document.createElement('div');
   body.className = 'agent-process-body';
   details.append(summary, body);
@@ -2506,33 +2510,60 @@ function renderSystemContext(message) {
   return details;
 }
 
+function toolIconForCall(call) {
+  const name = call?.name || '';
+  if (name === 'Skill') return 'sparkles';
+  if (filePathFromCall(call)) return 'edit';
+  return 'tool';
+}
+
 function appendToolCard(container, call) {
   const details = document.createElement('details');
   details.className = 'agent-tool-card';
   const summary = document.createElement('summary');
+  const chevron = document.createElement('span');
+  chevron.className = 'agent-tool-chevron';
+  chevron.append(iconSvg('chevronRight', 13));
+  const icon = document.createElement('span');
+  icon.className = 'agent-tool-icon';
+  icon.append(iconSvg(toolIconForCall(call), 14));
+  const label = document.createElement('span');
+  label.className = 'agent-tool-label';
   const name = call.name || '未知';
+  const args = parseToolArguments(call);
   const filePath = filePathFromCall(call);
   if (name === 'Skill') {
-    const args = parseToolArguments(call);
     const skillName = args.name || '';
-    summary.textContent = skillName ? `加载技能 · ${skillName}` : '加载技能';
+    label.textContent = skillName ? `加载技能 · ${skillName}` : '加载技能';
   } else if (filePath) {
-    summary.append(document.createTextNode(name === 'write_file' ? '写入文件 · ' : '编辑文件 · '));
+    label.append(document.createTextNode(name === 'write_file' ? '写入文件 · ' : '编辑文件 · '));
     const highlighted = document.createElement('span');
     highlighted.className = 'agent-file-name-highlight';
     highlighted.textContent = baseName(filePath);
-    summary.append(highlighted);
+    label.append(highlighted);
   } else {
-    summary.textContent = `调用工具 ${name}`;
+    label.append(document.createTextNode(`工具调用 · ${name}`));
+    const description = typeof args.description === 'string' ? args.description.trim() : '';
+    if (description) {
+      const desc = document.createElement('span');
+      desc.className = 'agent-tool-desc';
+      desc.textContent = ` · ${description}`;
+      label.append(desc);
+    }
   }
-  details.append(summary);
+  summary.append(chevron, icon, label);
+  const body = document.createElement('div');
+  body.className = 'agent-tool-body';
   if (filePath) {
     const files = document.createElement('div');
     files.className = 'agent-tool-files';
     files.append(createFileChip(filePath));
-    details.append(files);
+    body.append(files);
   }
-  const args = parseToolArguments(call);
+  const inputLabel = document.createElement('div');
+  inputLabel.className = 'agent-tool-io-label';
+  inputLabel.textContent = '输入';
+  body.append(inputLabel);
   if (name === 'edit_file' && typeof args.old === 'string' && typeof args.new === 'string') {
     const diff = document.createElement('pre');
     diff.className = 'agent-diff';
@@ -2550,33 +2581,65 @@ function appendToolCard(container, call) {
       row.textContent = `+ ${line}`;
       diff.append(row);
     }
-    details.append(diff);
+    body.append(diff);
   } else {
     const pre = document.createElement('pre');
     pre.textContent =
       typeof call.arguments === 'string'
         ? call.arguments
         : JSON.stringify(call.arguments ?? {}, null, 2);
-    details.append(pre);
+    body.append(pre);
   }
+  details.append(summary, body);
   container.append(details);
+  return details;
+}
+
+function appendToolOutput(details, message, toolName) {
+  if (!details) return;
+  let body = details.querySelector('.agent-tool-body');
+  if (!body) {
+    body = document.createElement('div');
+    body.className = 'agent-tool-body';
+    details.append(body);
+  }
+  const divider = document.createElement('div');
+  divider.className = 'agent-tool-divider';
+  const label = document.createElement('div');
+  label.className = 'agent-tool-io-label';
+  label.textContent = toolName === 'Skill' ? '技能正文' : '输出';
+  const content = document.createElement('div');
+  content.className = 'agent-tool-content';
+  content.innerHTML = renderMarkdown(message.content);
+  body.append(divider, label, content);
 }
 
 function appendToolResult(container, message, toolName) {
   const details = document.createElement('details');
-  details.className = toolName === 'Skill' ? 'agent-skill-row' : 'agent-tool-result';
+  details.className = 'agent-tool-result';
   const summary = document.createElement('summary');
-  if (toolName === 'Skill') {
-    summary.textContent = '技能正文';
-  } else {
-    summary.textContent = `工具结果 ${message.tool_call_id || ''}`;
-  }
-  details.append(summary);
+  const chevron = document.createElement('span');
+  chevron.className = 'agent-tool-chevron';
+  chevron.append(iconSvg('chevronRight', 13));
+  const icon = document.createElement('span');
+  icon.className = 'agent-tool-icon';
+  icon.append(iconSvg('tool', 14));
+  const label = document.createElement('span');
+  label.className = 'agent-tool-label';
+  label.textContent = `输出 · ${toolName || '工具'}`;
+  summary.append(chevron, icon, label);
+  const body = document.createElement('div');
+  body.className = 'agent-tool-body';
+  const outputLabel = document.createElement('div');
+  outputLabel.className = 'agent-tool-io-label';
+  outputLabel.textContent = '输出';
   const content = document.createElement('div');
   content.className = 'agent-tool-content';
   content.innerHTML = renderMarkdown(message.content);
-  details.append(content);
+  body.append(outputLabel, content);
+  details.append(summary, body);
   container.append(details);
+  return details;
 }
 
 function appendAssistantMessage(container, message, filePaths = []) {
@@ -2621,6 +2684,7 @@ function renderMessages(messages, options = {}) {
   if (!container) return;
   const pendingContexts = [];
   const toolNames = new Map();
+  const toolCards = new Map();
   const turnFiles = writtenFilesByTurn(messages ?? []);
   const userTimes = Array.isArray(options.userTimes) ? options.userTimes : [];
   const userPrompts = Array.isArray(options.userPrompts) ? options.userPrompts : [];
@@ -2674,16 +2738,21 @@ function renderMessages(messages, options = {}) {
       }
       if (message.content) {
         const wrapper = document.createElement('div');
+        wrapper.className = 'agent-step-thinking';
+        const label = document.createElement('div');
+        label.className = 'agent-step-label';
+        label.append(iconSvg('sparkles', 14), document.createTextNode('思考'));
         const content = document.createElement('div');
         content.className = 'agent-content';
         content.innerHTML = renderMarkdown(message.content);
         highlightFileLinks(content, turnFiles.get(turnNumber) ?? []);
-        wrapper.append(content);
+        wrapper.append(label, content);
         addStep('思考', wrapper);
       }
       for (const call of message.tool_calls ?? []) {
         const wrapper = document.createElement('div');
-        appendToolCard(wrapper, call);
+        const card = appendToolCard(wrapper, call);
+        toolCards.set(call.id, card);
         addStep(toolCallStepLabel(call), wrapper);
       }
       continue;
@@ -2691,6 +2760,11 @@ function renderMessages(messages, options = {}) {
     if (message.role === 'tool') {
       flushContexts();
       const toolName = toolNames.get(message.tool_call_id);
+      const card = toolCards.get(message.tool_call_id);
+      if (card) {
+        appendToolOutput(card, message, toolName);
+        continue;
+      }
       const wrapper = document.createElement('div');
       appendToolResult(wrapper, message, toolName);
       addStep(toolResultStepLabel(message, toolName), wrapper);
@@ -5164,12 +5238,12 @@ function handleAgentEvent(params) {
         const details = document.createElement('details');
         details.className = 'agent-reasoning';
         const summary = document.createElement('summary');
-        summary.textContent = '模型推理';
+        summary.append(iconSvg('sparkles', 14), document.createTextNode('思考'));
         const body = document.createElement('div');
         body.className = 'agent-reasoning-body';
         details.append(summary, body);
         wrapper.append(details);
-        addProcessStep(group, '模型推理', wrapper);
+        addProcessStep(group, '思考', wrapper);
         view.liveReasoning = { wrapper, body };
       }
       view.liveReasoning.body.textContent += event.delta ?? '';
