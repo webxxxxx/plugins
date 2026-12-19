@@ -31,13 +31,19 @@ pub enum PluginError {
     Protocol(String),
 }
 
-/// 通过 svcd 的 `POST /api/v1/call` 调用已安装 `.spk` 插件能力的客户端。
+/// 宿主内插件经 `svcd.call` Peer 调用其他服务能力的回调。
+pub type HostCaller =
+    Arc<dyn Fn(&str, &str, Value) -> Result<Value, PluginError> + Send + Sync>;
+
+/// 通过 svcd 的 `POST /api/v1/call` 调用已安装 `.spk` 插件能力的客户端；
+/// 在宿主进程内优先走注入的 `svcd.call` Peer，避免 LAN 认证下 HTTP 401。
 #[derive(Clone)]
 pub struct SvcdPluginClient {
     base_url: String,
     password: Option<String>,
     timeout: Duration,
     client: Client,
+    host_caller: Option<HostCaller>,
 }
 
 impl std::fmt::Debug for SvcdPluginClient {
@@ -59,7 +65,17 @@ impl SvcdPluginClient {
             password: None,
             timeout: DEFAULT_TIMEOUT,
             client: Client::new(),
+            host_caller: None,
         }
+    }
+
+    /// 注入宿主内 `svcd.call` Peer 调用；注入后 `call()` 不再走 HTTP。
+    pub fn with_host_caller(
+        mut self,
+        caller: impl Fn(&str, &str, Value) -> Result<Value, PluginError> + Send + Sync + 'static,
+    ) -> Self {
+        self.host_caller = Some(Arc::new(caller));
+        self
     }
 
     /// 设置 svcd HTTP 管理面地址（默认 `http://127.0.0.1:8787`）。
@@ -101,6 +117,16 @@ impl SvcdPluginClient {
             return Err(PluginError::Configuration(
                 "plugin arguments must be a JSON object".to_string(),
             ));
+        }
+        if let Some(caller) = &self.host_caller {
+            let caller = Arc::clone(caller);
+            let service = service.to_string();
+            let capability = capability.to_string();
+            return tokio::task::spawn_blocking(move || {
+                caller(&service, &capability, arguments)
+            })
+            .await
+            .map_err(|error| PluginError::Transport(format!("host call task failed: {error}")))?;
         }
         let endpoint = format!("{}/api/v1/call", self.base_url);
         let body = json!({ "name": name, "arguments": arguments });

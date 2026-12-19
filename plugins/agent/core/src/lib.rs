@@ -55,5 +55,5 @@ pub use tool::{
 pub use tools::exec::ExecTool;
 pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
 pub use tools::mcp::HostMcpTool;
-pub use tools::plugin::{PluginError, PluginTool, SvcdPluginClient};
+pub use tools::plugin::{HostCaller, PluginError, PluginTool, SvcdPluginClient};
 pub use tools::subagent::SubagentTool;

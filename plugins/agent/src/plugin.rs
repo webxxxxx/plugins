@@ -8,7 +8,7 @@ use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput,
     JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
-    ContextPolicy, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
+    ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -1132,10 +1132,6 @@ fn mcp_tools_from_items(
     tools
 }
 
-fn load_mcp_tools(runtime: &Runtime, mcp: &McpState, workspace: &Path) -> Vec<HostMcpTool> {
-    load_mcp_tools_with_client(runtime, mcp, workspace, Arc::new(SvcdPluginClient::new()))
-}
-
 fn load_mcp_tools_with_client(
     runtime: &Runtime,
     mcp: &McpState,
@@ -1206,18 +1202,15 @@ fn host_tool_allowed(name: &str) -> bool {
     true
 }
 
-fn load_host_mcp_tools(runtime: &Runtime, workspace: &Path, enabled: bool) -> Vec<HostMcpTool> {
-    if !enabled {
-        return Vec::new();
-    }
-    load_host_mcp_tools_with_client(runtime, workspace, Arc::new(SvcdPluginClient::new()))
-}
-
 fn load_host_mcp_tools_with_client(
     runtime: &Runtime,
     workspace: &Path,
+    enabled: bool,
     client: Arc<SvcdPluginClient>,
 ) -> Vec<HostMcpTool> {
+    if !enabled {
+        return Vec::new();
+    }
     let allowed = host_tool_workspaces(workspace);
     let value = match runtime.block_on(
         client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
@@ -1252,6 +1245,7 @@ struct CoreBuildContext<'a> {
     runtime: &'a Runtime,
     mcp: &'a McpState,
     workspace: &'a Path,
+    host_client: Arc<SvcdPluginClient>,
 }
 
 fn build_core(
@@ -1268,6 +1262,7 @@ fn build_core(
     let runtime = context.runtime;
     let mcp = context.mcp;
     let workspace = context.workspace;
+    let host_client = Arc::clone(&context.host_client);
     let base_url = model_config_effective_base_url(config, model_config);
     let model = model_config_effective_model(config, model_config);
     let api_key = config.resolved_api_key();
@@ -1290,13 +1285,22 @@ fn build_core(
         core_config = core_config.with_secret(api_key);
     }
     if config.web_tools {
-        let client = Arc::new(SvcdPluginClient::new());
-        core_config = core_config.with_web_plugin_tools(client);
+        core_config = core_config.with_web_plugin_tools(Arc::clone(&host_client));
     }
-    for tool in load_host_mcp_tools(runtime, workspace, config.host_tools) {
+    for tool in load_host_mcp_tools_with_client(
+        runtime,
+        workspace,
+        config.host_tools,
+        Arc::clone(&host_client),
+    ) {
         core_config = core_config.with_tool(Arc::new(tool));
     }
-    for tool in load_mcp_tools(runtime, mcp, workspace) {
+    for tool in load_mcp_tools_with_client(
+        runtime,
+        mcp,
+        workspace,
+        Arc::clone(&host_client),
+    ) {
         core_config = core_config.with_tool(Arc::new(tool));
     }
     core_config = core_config
@@ -1348,6 +1352,7 @@ pub struct AgentPlugin {
     session_index: StdMutex<HashMap<String, SessionIndexEntry>>,
     jobs: Arc<JobManager>,
     runtime: Runtime,
+    host_client: Arc<SvcdPluginClient>,
 }
 
 impl AgentPlugin {
@@ -1355,6 +1360,36 @@ impl AgentPlugin {
         config: Config,
         data_dir: &Path,
         skills_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        Self::new_with_host_client(
+            config,
+            data_dir,
+            skills_root,
+            Arc::new(SvcdPluginClient::new()),
+        )
+    }
+
+    /// 宿主内启动：用 `svcd.call` Peer 代替 HTTP 调用宿主能力，避免 LAN 认证下 401。
+    pub fn new_with_peer(
+        config: Config,
+        data_dir: &Path,
+        skills_root: Option<PathBuf>,
+        peer: svcd_plugin::Peer,
+    ) -> Result<Self, String> {
+        let host_client = Arc::new(SvcdPluginClient::new().with_host_caller(
+            move |service, capability, arguments| {
+                peer.call(service, capability, arguments)
+                    .map_err(|error| PluginError::Failed(error.to_string()))
+            },
+        ));
+        Self::new_with_host_client(config, data_dir, skills_root, host_client)
+    }
+
+    fn new_with_host_client(
+        config: Config,
+        data_dir: &Path,
+        skills_root: Option<PathBuf>,
+        host_client: Arc<SvcdPluginClient>,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir)
             .map_err(|error| format!("创建插件 data 目录失败 {}: {error}", data_dir.display()))?;
@@ -1417,6 +1452,7 @@ impl AgentPlugin {
                 runtime: &runtime,
                 mcp: &mcp,
                 workspace: &workspace,
+                host_client: Arc::clone(&host_client),
             },
         )?;
         Ok(Self {
@@ -1439,6 +1475,7 @@ impl AgentPlugin {
             session_index,
             jobs,
             runtime,
+            host_client,
         })
     }
 
@@ -3069,6 +3106,7 @@ impl AgentPlugin {
                     runtime: &self.runtime,
                     mcp: &mcp_state,
                     workspace: &self.workspace,
+                    host_client: Arc::clone(&self.host_client),
                 },
             )?;
             self.apply_active_preset(&mut state, &preset, new_core)?;
@@ -3164,6 +3202,7 @@ impl AgentPlugin {
                 runtime: &self.runtime,
                 mcp: &mcp_state,
                 workspace: &self.workspace,
+                host_client: Arc::clone(&self.host_client),
             },
         )?;
         self.replace_core_and_resume_active(core, "保存模型配置后恢复当前会话失败：")?;
@@ -3239,6 +3278,7 @@ impl AgentPlugin {
                 runtime: &self.runtime,
                 mcp: &mcp_state,
                 workspace: &self.workspace,
+                host_client: Arc::clone(&self.host_client),
             },
         )?;
         self.apply_active_preset(&mut state, &preset, core)?;
@@ -3522,7 +3562,7 @@ impl AgentPlugin {
     fn mcp_list_json(&self) -> Result<String, String> {
         let state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let projects = project_names(&self.workspace)?;
-        let client = SvcdPluginClient::new();
+        let client = Arc::clone(&self.host_client);
         let (core_servers, core_error) =
             match self.runtime.block_on(client.call("mcp.servers", json!({}))) {
                 Ok(value) => {
@@ -3592,6 +3632,7 @@ impl AgentPlugin {
                 runtime: &self.runtime,
                 mcp: &mcp_state,
                 workspace: &self.workspace,
+                host_client: Arc::clone(&self.host_client),
             },
         )?;
         self.runtime.block_on(async {
@@ -3611,7 +3652,7 @@ impl AgentPlugin {
                 object.keys().next().cloned().unwrap_or_default()
             ));
         }
-        let client = SvcdPluginClient::new();
+        let client = Arc::clone(&self.host_client);
         let servers_value = self
             .runtime
             .block_on(client.call("mcp.servers", json!({})))
@@ -8779,7 +8820,7 @@ mod tests {
         let client = Arc::new(
             SvcdPluginClient::new().with_base_url(format!("http://{address}")),
         );
-        let tools = load_host_mcp_tools_with_client(&runtime, temp.path(), client);
+        let tools = load_host_mcp_tools_with_client(&runtime, temp.path(), true, client);
         let request = server.join().expect("mock host");
         assert!(request.contains("\"name\":\"mcp.tools\""), "{request}");
         assert!(request.contains("\"server\":\"local\""), "{request}");
@@ -8840,7 +8881,14 @@ mod tests {
             .build()
             .expect("runtime");
         let temp = tempfile::tempdir().expect("tempdir");
-        assert!(load_host_mcp_tools(&runtime, temp.path(), false).is_empty());
+        let client = Arc::new(SvcdPluginClient::new().with_base_url("http://127.0.0.1:9"));
+        assert!(load_host_mcp_tools_with_client(
+            &runtime,
+            temp.path(),
+            false,
+            client
+        )
+        .is_empty());
     }
 
     #[test]
