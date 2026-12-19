@@ -58,6 +58,19 @@
       "type": "bool",
       "default": true,
       "description": "启用后向模型注册 web_search / web_fetch 工具，通过本机 svcd 调用已安装的 web-search / web-fetch 插件能力。"
+    },
+    {
+      "key": "system_prompt",
+      "label": "附加系统提示",
+      "type": "string",
+      "description": "附加到内置系统提示后的用户自定义指令；作为隐藏上下文进入模型请求，不写入会话 transcript。"
+    },
+    {
+      "key": "workspace_instructions",
+      "label": "注入工作区规则",
+      "type": "bool",
+      "default": true,
+      "description": "启用后读取当前项目工作区根目录的 AGENTS.md / GLAD.md 并作为隐藏上下文注入模型请求。"
     }
   ]
 }

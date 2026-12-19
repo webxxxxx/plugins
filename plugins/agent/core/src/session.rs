@@ -50,6 +50,9 @@ pub(crate) struct SessionDeps {
     pub(crate) registry: Arc<CoreRegistry>,
     pub(crate) context_policy: ContextPolicy,
     pub(crate) skills: Option<Arc<SkillCatalogSource>>,
+    pub(crate) system_prompt: Option<String>,
+    pub(crate) runtime_context: Option<String>,
+    pub(crate) workspace_instructions: bool,
 }
 
 struct SessionRunState {
@@ -71,6 +74,7 @@ pub(crate) struct SessionInner {
     turn_lock: Mutex<()>,
     context: StdMutex<ContextState>,
     session_usage: StdMutex<Usage>,
+    system_messages: Vec<Message>,
 }
 
 impl Session {
@@ -109,6 +113,7 @@ impl Session {
             workspace,
             access,
         } = meta;
+        let system_messages = crate::context::build_system_messages(&workspace, access, &deps);
         let inner = Arc::new(SessionInner {
             id,
             registration,
@@ -126,6 +131,7 @@ impl Session {
             turn_lock: Mutex::new(()),
             context: StdMutex::new(restored.context),
             session_usage: StdMutex::new(restored.session_usage),
+            system_messages,
         });
         deps.registry.commit(registration, Arc::downgrade(&inner));
         Self { inner }
@@ -540,7 +546,13 @@ impl SessionInner {
             let state = self.context.lock().expect("context lock poisoned");
             (state.summary.clone(), state.retained_from)
         };
-        assemble_context(summary.as_deref(), &history, retained_from)
+        let mut context = self.system_messages.clone();
+        context.extend(assemble_context(
+            summary.as_deref(),
+            &history,
+            retained_from,
+        ));
+        context
     }
 
     async fn maybe_compact(
@@ -563,7 +575,12 @@ impl SessionInner {
                 state.retained_from.min(messages.len()),
             )
         };
-        let before = assemble_context(summary.as_deref(), &messages, retained_from);
+        let mut before = self.system_messages.clone();
+        before.extend(assemble_context(
+            summary.as_deref(),
+            &messages,
+            retained_from,
+        ));
         let tokens_before = estimate_context_tokens(&before);
         if !force && tokens_before < policy.trigger_threshold() {
             return ToolLoopControl::Continue;

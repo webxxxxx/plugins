@@ -473,6 +473,89 @@ fn preset_effective_skills_root(
     }
 }
 
+fn skill_catalog_lines(skills_root: &Option<PathBuf>) -> Vec<String> {
+    let Some(root) = skills_root else {
+        return Vec::new();
+    };
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    match SkillCatalog::load_from_dir(root) {
+        Ok(catalog) => catalog
+            .list()
+            .into_iter()
+            .map(|summary| {
+                let mut line = format!("- {}: {}", summary.name, summary.description);
+                if let Some(hint) = summary
+                    .argument_hint
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    line.push_str(&format!("（参数提示：{hint}）"));
+                }
+                if summary.disable_model_invocation {
+                    line.push_str("（仅允许用户手动调用）");
+                }
+                line
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<PathBuf>) -> String {
+    let mut prompt = String::from(
+        "你是 DeepSeek Harness 中的编程 Agent，在用户项目工作区内通过工具完成任务。\n\
+遵循以下约束：\n\
+- 只修改与用户请求相关的文件；编辑前先读取相关文件，保持改动最小且可验证。\n\
+- 工具调用受运行时审批与 Agent 模式控制：read_only 仅允许查看，写操作会被拒绝；workspace_write 的写操作按本会话自动审批设置；full_access 自动批准。\n\
+- 文件与命令工具在当前项目工作区内执行，不要访问工作区之外的路径。\n\
+- 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
+- 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
+    );
+    let catalog = skill_catalog_lines(skills_root);
+    if !catalog.is_empty() {
+        prompt.push_str("\n\n可用技能目录（通过 Skill 工具加载正文）：\n");
+        prompt.push_str(&catalog.join("\n"));
+    } else {
+        prompt.push_str("\n\n当前没有可用技能目录。");
+    }
+    let custom = config.system_prompt.trim();
+    if !custom.is_empty() {
+        prompt.push_str("\n\n[用户自定义系统提示]\n");
+        prompt.push_str(custom);
+    }
+    let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
+    let timeout = preset
+        .approval_timeout_secs
+        .unwrap_or(config.approval_timeout_secs);
+    prompt.push_str(&format!(
+        "\n\n当前预设：{}；默认自动审批：{}；审批超时：{} 秒。",
+        preset.name,
+        if auto_approve { "开启" } else { "关闭" },
+        timeout
+    ));
+    prompt
+}
+
+fn build_runtime_context(config: &Config, preset: &Preset) -> String {
+    let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
+    format!(
+        "Agent 预设：{}；默认自动审批：{}；Web 工具：{}；审批超时：{} 秒",
+        preset.name,
+        if auto_approve { "开启" } else { "关闭" },
+        if config.web_tools {
+            "已启用"
+        } else {
+            "未启用"
+        },
+        preset
+            .approval_timeout_secs
+            .unwrap_or(config.approval_timeout_secs)
+    )
+}
+
 fn build_core(
     config: &Config,
     data_dir: &Path,
@@ -505,6 +588,10 @@ fn build_core(
         let client = Arc::new(SvcdPluginClient::new());
         core_config = core_config.with_web_plugin_tools(client);
     }
+    core_config = core_config
+        .with_system_prompt(build_system_prompt(config, preset, &skills_root))
+        .with_runtime_context(build_runtime_context(config, preset))
+        .with_workspace_instructions(config.workspace_instructions);
     Ok(Core::new(core_config))
 }
 
@@ -4198,6 +4285,34 @@ mod tests {
         assert_eq!(pending[0]["tool_call_id"], "pending-call");
         assert_eq!(pending[0]["tool_name"], "write_file");
         plugin.bridge.clear_pending();
+    }
+
+    #[test]
+    fn build_system_prompt_includes_constraints_catalog_and_custom_text() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let skills = temp.path().join("skills");
+        std::fs::create_dir_all(skills.join("custom")).expect("skills dir");
+        std::fs::write(
+            skills.join("custom").join("SKILL.md"),
+            "---\nname: custom\ndescription: 自定义技能\nargument-hint: task\n---\nbody\n",
+        )
+        .expect("skill file");
+        let config = Config {
+            system_prompt: "CUSTOM_RULES".to_string(),
+            auto_approve: false,
+            ..Config::default()
+        };
+        let preset = standard_preset();
+        let prompt = build_system_prompt(&config, &preset, &Some(skills));
+        assert!(prompt.contains("read_only"));
+        assert!(prompt.contains("可用技能目录"));
+        assert!(prompt.contains("custom: 自定义技能"));
+        assert!(prompt.contains("参数提示：task"));
+        assert!(prompt.contains("CUSTOM_RULES"));
+        assert!(prompt.contains("当前预设：Standard"));
+        let runtime = build_runtime_context(&config, &preset);
+        assert!(runtime.contains("Web 工具：已启用"));
+        assert!(runtime.contains("默认自动审批：关闭"));
     }
 
     #[test]

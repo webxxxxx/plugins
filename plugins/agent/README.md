@@ -27,6 +27,7 @@
 - 资源管理器定位：状态返回 `reveal_supported`；GUI 版在文件名/预览弹窗中显示定位图标，点击调用 `reveal_path`（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent` 与 Matt skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。
 - Web 工具：`web_tools=true` 时注册 `web_search` / `web_fetch`，分别调用本机 svcd 的 `web-search.search` / `web-fetch.fetch`（需先安装对应 SPK 插件）；不可用时工具返回明确错误，不阻塞基本对话。
+- 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束与可用技能目录；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。
 - UI 页面由 WebXUI SPK 的项目 `agent_console` 页面 `home` 通过语义 ops 绘制，AOT 导出到 `package/payload/web/index.html`；页面源快照保存在 `ui/agent_console.home.json`。`agent.js` / `agent.css` / `agent-markdown.js` 是插件自己的交互与渲染组件（流式 SSE、审批、Markdown、会话管理），不修改 WebXUI 页面布局源。
 
@@ -73,6 +74,8 @@
 | `workspace` | 空 | 工作区目录；空为插件 `data/workspace`，相对路径相对 data 目录 |
 | `skills_root` | 空 | Matt skills 根目录；空为随包 `payload/skills/matt-pocock-skills` |
 | `web_tools` | `true` | 向模型注册 `web_search` / `web_fetch`，通过本机 svcd 调用已安装的 web-search / web-fetch 插件 |
+| `system_prompt` | 空 | 附加到内置系统提示后的自定义指令；作为隐藏上下文进入模型请求，不写入会话 transcript |
+| `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
 | `approval_timeout_secs` | `300` | 等待 UI 审批的超时；超时按拒绝处理 |
 
@@ -81,9 +84,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.17.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.18.0-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.17.0-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.18.0-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

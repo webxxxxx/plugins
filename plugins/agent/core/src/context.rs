@@ -204,3 +204,89 @@ fn estimate_text_tokens(text: &str) -> u64 {
     }
     tokens
 }
+
+
+const WORKSPACE_RULE_FILES: [&str; 2] = ["AGENTS.md", "GLAD.md"];
+const WORKSPACE_RULE_MAX_BYTES: usize = 64 * 1024;
+
+/// 构建当前会话的隐藏系统上下文：静态系统提示、运行时上下文与工作区规则。
+/// 该上下文仅在每次模型请求前附加，不写入会话 JSONL，也不进入用户 transcript。
+pub(crate) fn build_system_messages(
+    workspace: &std::path::Path,
+    access: crate::core::SessionAccess,
+    deps: &crate::session::SessionDeps,
+) -> Vec<Message> {
+    let enabled = deps.system_prompt.is_some()
+        || deps.runtime_context.is_some()
+        || deps.workspace_instructions;
+    if !enabled {
+        return Vec::new();
+    }
+    let mut messages = Vec::new();
+    if let Some(prompt) = deps
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        messages.push(Message::system(prompt));
+    }
+    let mut runtime = format!(
+        "[运行时上下文]\n工作区：{}\n访问模式：{}",
+        workspace.display(),
+        match access {
+            crate::core::SessionAccess::ReadOnly => "只读（read_only）",
+            crate::core::SessionAccess::ReadWrite => "读写（read_write）",
+        }
+    );
+    if let Some(extra) = deps
+        .runtime_context
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        runtime.push('\n');
+        runtime.push_str(extra);
+    }
+    messages.push(Message::system(runtime));
+    if deps.workspace_instructions {
+        if let Some(rules) = load_workspace_instructions(workspace) {
+            messages.push(Message::system(rules));
+        }
+    }
+    messages
+}
+
+fn load_workspace_instructions(workspace: &std::path::Path) -> Option<String> {
+    let root = std::fs::canonicalize(workspace).ok()?;
+    let mut sections = Vec::new();
+    for name in WORKSPACE_RULE_FILES {
+        let path = root.join(name);
+        let Ok(canonical) = std::fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canonical.starts_with(&root) || !canonical.is_file() {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&canonical) else {
+            continue;
+        };
+        if bytes.is_empty() || bytes.len() > WORKSPACE_RULE_MAX_BYTES {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        sections.push(format!("### {name}\n{trimmed}"));
+    }
+    if sections.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "[工作区规则]\n以下规则来自当前项目工作区，需与系统指令一起遵守：\n{}",
+            sections.join("\n\n")
+        ))
+    }
+}

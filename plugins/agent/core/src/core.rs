@@ -42,6 +42,9 @@ pub struct CoreConfig {
     max_subagents: usize,
     context_policy: ContextPolicy,
     skill_source: Option<Arc<dyn SkillSource>>,
+    system_prompt: Option<String>,
+    runtime_context: Option<String>,
+    workspace_instructions: bool,
 }
 
 impl CoreConfig {
@@ -61,6 +64,9 @@ impl CoreConfig {
             max_subagents: DEFAULT_MAX_SUBAGENTS,
             context_policy: ContextPolicy::default(),
             skill_source: None,
+            system_prompt: None,
+            runtime_context: None,
+            workspace_instructions: false,
         }
     }
 
@@ -127,6 +133,24 @@ impl CoreConfig {
     /// 配置上下文预算与压缩策略。
     pub fn with_context_policy(mut self, context_policy: ContextPolicy) -> Self {
         self.context_policy = context_policy;
+        self
+    }
+
+    /// 注入静态系统提示；会作为隐藏上下文进入模型请求，不写入会话 transcript。
+    pub fn with_system_prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.system_prompt = Some(prompt.into());
+        self
+    }
+
+    /// 注入额外运行时上下文；Core 会连同工作区路径与访问模式一起隐藏注入。
+    pub fn with_runtime_context(mut self, context: impl Into<String>) -> Self {
+        self.runtime_context = Some(context.into());
+        self
+    }
+
+    /// 是否读取工作区根目录的 AGENTS.md / GLAD.md 并隐藏注入。
+    pub fn with_workspace_instructions(mut self, enabled: bool) -> Self {
+        self.workspace_instructions = enabled;
         self
     }
 
@@ -219,6 +243,9 @@ impl Core {
             registry,
             context_policy: config.context_policy,
             skills,
+            system_prompt: config.system_prompt,
+            runtime_context: config.runtime_context,
+            workspace_instructions: config.workspace_instructions,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),

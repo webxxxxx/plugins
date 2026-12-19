@@ -6,5 +6,7 @@
   "skills_root": "",
   "auto_approve": false,
   "approval_timeout_secs": 300,
-  "web_tools": true
+  "web_tools": true,
+  "system_prompt": "",
+  "workspace_instructions": true
 }
