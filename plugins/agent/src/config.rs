@@ -1,0 +1,268 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+pub const ID: &str = "agent";
+pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/v1";
+pub const DEFAULT_MODEL: &str = "deepseek-chat";
+pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
+
+const CONFIG_KEYS: [&str; 7] = [
+    "base_url",
+    "api_key",
+    "model",
+    "workspace",
+    "skills_root",
+    "auto_approve",
+    "approval_timeout_secs",
+];
+
+/// 插件配置。所有路径都在运行时落到插件 data 目录或显式绝对路径。
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub api_key: String,
+    pub base_url: String,
+    pub model: String,
+    pub workspace: String,
+    pub skills_root: String,
+    pub auto_approve: bool,
+    pub approval_timeout_secs: u64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            api_key: String::new(),
+            base_url: DEFAULT_BASE_URL.to_string(),
+            model: DEFAULT_MODEL.to_string(),
+            workspace: String::new(),
+            skills_root: String::new(),
+            auto_approve: false,
+            approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
+        }
+    }
+}
+
+impl Config {
+    /// 从活动配置或环境变量读取配置；`${secret:组.项}` 会由 secret 组件展开。
+    pub fn load(path: Option<&Path>) -> Result<Self, String> {
+        let Some(path) = path else {
+            return Ok(Self::default());
+        };
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let value = svcd_secret::expand_document(&text)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                Self::parse_value(&value).map_err(|error| format!("{}: {error}", path.display()))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
+    }
+
+    fn parse_value(value: &Value) -> Result<Self, String> {
+        let object = value
+            .as_object()
+            .ok_or_else(|| "config must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !CONFIG_KEYS.contains(&key.as_str()) {
+                return Err(format!("unknown config key: {key}"));
+            }
+        }
+        let mut config = Self::default();
+        if let Some(value) = object.get("api_key") {
+            config.api_key = string_value(value, "api_key")?;
+        }
+        if let Some(value) = object.get("base_url") {
+            config.base_url = string_value(value, "base_url")?;
+        }
+        if let Some(value) = object.get("model") {
+            config.model = string_value(value, "model")?;
+        }
+        if let Some(value) = object.get("workspace") {
+            config.workspace = string_value(value, "workspace")?;
+        }
+        if let Some(value) = object.get("skills_root") {
+            config.skills_root = string_value(value, "skills_root")?;
+        }
+        if let Some(value) = object.get("auto_approve") {
+            config.auto_approve = value
+                .as_bool()
+                .ok_or_else(|| "auto_approve must be a boolean".to_string())?;
+        }
+        if let Some(value) = object.get("approval_timeout_secs") {
+            let seconds = value
+                .as_u64()
+                .ok_or_else(|| "approval_timeout_secs must be an integer".to_string())?;
+            if !(10..=3600).contains(&seconds) {
+                return Err("approval_timeout_secs must be between 10 and 3600".to_string());
+            }
+            config.approval_timeout_secs = seconds;
+        }
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let base_url = self.base_url.trim();
+        if base_url.is_empty() {
+            return Err("base_url must not be empty".to_string());
+        }
+        if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
+            return Err("base_url must start with http:// or https://".to_string());
+        }
+        if base_url.chars().any(char::is_whitespace) {
+            return Err("base_url must not contain whitespace".to_string());
+        }
+        if self.model.trim().is_empty() {
+            return Err("model must not be empty".to_string());
+        }
+        if self.workspace.contains('\0') || self.skills_root.contains('\0') {
+            return Err("paths must not contain NUL".to_string());
+        }
+        Ok(())
+    }
+
+    /// 配置里的 key 优先；否则回退 `DEEPSEEK_API_KEY`；都没有返回空串（本地模型可无鉴权）。
+    pub fn resolved_api_key(&self) -> String {
+        let configured = self.api_key.trim();
+        if !configured.is_empty() {
+            return configured.to_string();
+        }
+        env::var("DEEPSEEK_API_KEY")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// 返回 key 来源，用于 status 展示（不输出密钥正文）。
+    pub fn api_key_source(&self) -> &'static str {
+        if !self.api_key.trim().is_empty() {
+            "config"
+        } else if env::var("DEEPSEEK_API_KEY")
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+        {
+            "env"
+        } else {
+            "missing"
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}",
+            self.base_url.trim(),
+            self.model.trim(),
+            if self.workspace.trim().is_empty() {
+                "(data/workspace)"
+            } else {
+                self.workspace.trim()
+            },
+            if self.skills_root.trim().is_empty() {
+                "(bundled)"
+            } else {
+                self.skills_root.trim()
+            },
+            self.api_key_source(),
+            self.auto_approve,
+            self.approval_timeout_secs
+        )
+    }
+
+    pub fn workspace_path(&self, data_dir: &Path) -> PathBuf {
+        let raw = self.workspace.trim();
+        if raw.is_empty() {
+            return data_dir.join("workspace");
+        }
+        let path = PathBuf::from(raw);
+        if path.is_absolute() {
+            path
+        } else {
+            data_dir.join(path)
+        }
+    }
+
+    /// 优先显式 skills_root；否则找随包携带的 payload/skills/matt-pocock-skills。
+    pub fn skills_root_path(&self, data_dir: &Path, exe: Option<&Path>) -> Option<PathBuf> {
+        let raw = self.skills_root.trim();
+        if !raw.is_empty() {
+            let path = PathBuf::from(raw);
+            return Some(if path.is_absolute() {
+                path
+            } else {
+                data_dir.join(path)
+            });
+        }
+        let exe = exe?;
+        let payload = exe.parent()?.parent()?;
+        let bundled = payload.join("skills").join("matt-pocock-skills");
+        if bundled.exists() {
+            Some(bundled)
+        } else {
+            None
+        }
+    }
+}
+
+fn string_value(value: &Value, key: &str) -> Result<String, String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("{key} must be a string"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_config_rejects_unknown_keys_and_bad_values() {
+        let ok = Config::parse_value(&json!({
+            "base_url": "http://127.0.0.1:8787/v1",
+            "model": "test-model",
+            "workspace": "workspace",
+            "auto_approve": true,
+            "approval_timeout_secs": 30
+        }))
+        .expect("valid config");
+        assert_eq!(ok.model, "test-model");
+        assert_eq!(ok.approval_timeout_secs, 30);
+        assert!(ok.auto_approve);
+        assert!(Config::parse_value(&json!({"unknown": true})).is_err());
+        assert!(Config::parse_value(&json!({"base_url": "ftp://example"})).is_err());
+        assert!(Config::parse_value(&json!({"approval_timeout_secs": 1})).is_err());
+    }
+
+    #[test]
+    fn paths_resolve_relative_to_plugin_data() {
+        let config = Config {
+            workspace: "project".to_string(),
+            skills_root: "skills".to_string(),
+            ..Config::default()
+        };
+        let data = Path::new("data-root");
+        assert_eq!(config.workspace_path(data), data.join("project"));
+        assert_eq!(
+            config.skills_root_path(data, None),
+            Some(data.join("skills"))
+        );
+        let empty = Config::default();
+        assert_eq!(empty.workspace_path(data), data.join("workspace"));
+        assert_eq!(empty.skills_root_path(data, None), None);
+    }
+
+    #[test]
+    fn api_key_source_never_prints_key() {
+        let config = Config {
+            api_key: "secret-token".to_string(),
+            ..Config::default()
+        };
+        assert_eq!(config.api_key_source(), "config");
+        assert!(!config.summary().contains("secret-token"));
+    }
+}

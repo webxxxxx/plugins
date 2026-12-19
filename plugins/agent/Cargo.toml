@@ -1,0 +1,30 @@
+[package]
+name = "agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "编程 agent 插件：agent-core 运行时与 WebXUI 工作台"
+
+[[bin]]
+name = "agent"
+path = "src/main.rs"
+
+[dependencies]
+agent-core = { path = "core" }
+async-trait = "0.1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+svcd-plugin = { path = "../../sdk/rust" }
+svcd-secret = { path = "../../sdk/secret" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
