@@ -1907,10 +1907,63 @@ impl AgentPlugin {
         .to_string())
     }
 
+    /// 修复历史命令（/compact、/clear）写入 user_prompts 元数据造成的数组错位。
+    async fn reconcile_user_metadata(&self, session_id: SessionId) {
+        let Ok(Some(loaded)) = self.store.load_session(session_id).await else {
+            return;
+        };
+        let actual_users = loaded
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .count();
+        let mut changed = false;
+        {
+            let mut overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let Some(entry) = overrides.sessions.get_mut(&session_id.to_string()) else {
+                return;
+            };
+            let mut index = 0;
+            while entry.user_prompts.len() > actual_users && index < entry.user_prompts.len() {
+                let prompt = entry.user_prompts[index].trim();
+                if prompt == "/compact" || prompt == "/clear" {
+                    entry.user_prompts.remove(index);
+                    if index < entry.user_message_times.len() {
+                        entry.user_message_times.remove(index);
+                    }
+                    if index < entry.user_attachments.len() {
+                        entry.user_attachments.remove(index);
+                    }
+                    changed = true;
+                } else {
+                    index += 1;
+                }
+            }
+            let len = entry.user_prompts.len();
+            if entry.user_message_times.len() != len {
+                entry.user_message_times.resize(len, 0);
+                changed = true;
+            }
+            if entry.user_attachments.len() != len {
+                entry.user_attachments.resize_with(len, Vec::new);
+                changed = true;
+            }
+        }
+        if changed {
+            if let Err(error) = self.save_session_overrides() {
+                log_warn!("修复会话用户元数据失败：{error}");
+            }
+        }
+    }
+
     fn state_json(&self) -> Result<String, String> {
         self.runtime.block_on(async {
             let session = self.ensure_session().await?;
             let session_id = session.id();
+            self.reconcile_user_metadata(session_id).await;
             let running = {
                 let state = self.state.lock().await;
                 session_running(&state, session_id)
@@ -5213,25 +5266,27 @@ impl AgentPlugin {
                 }
             };
             let turn_id = run.turn_id();
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            {
-                let mut overrides = self
-                    .session_overrides
-                    .lock()
-                    .expect("session override lock poisoned");
-                let entry = overrides
-                    .sessions
-                    .entry(session_id.to_string())
-                    .or_default();
-                entry.last_user_at = Some(now);
-                entry.user_message_times.push(now);
-                entry.user_prompts.push(original_prompt);
-                entry.user_attachments.push(attachments);
+            if turn_id.get() > 0 {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                {
+                    let mut overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    let entry = overrides
+                        .sessions
+                        .entry(session_id.to_string())
+                        .or_default();
+                    entry.last_user_at = Some(now);
+                    entry.user_message_times.push(now);
+                    entry.user_prompts.push(original_prompt);
+                    entry.user_attachments.push(attachments);
+                }
+                self.save_session_overrides()?;
             }
-            self.save_session_overrides()?;
             Ok(ChatStart::Started {
                 session,
                 run,
@@ -7124,6 +7179,64 @@ mod tests {
                 .as_str()
                 .unwrap_or("")
                 .starts_with("pending-subagent")));
+    }
+
+    #[test]
+    fn plugin_context_commands_do_not_add_user_metadata_and_reconcile_old_shift() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: start_text_model(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = state["session_id"].as_str().expect("session").to_string();
+        call_json(&mut plugin, "chat", &json!({"prompt": "hello"}));
+        wait_idle(&mut plugin);
+        call_json(&mut plugin, "chat", &json!({"prompt": "/compact"}));
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(20));
+            let current = call_json(&mut plugin, "state", &json!({}));
+            if current["running"] == false {
+                break;
+            }
+        }
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(
+            state["user_prompts"],
+            json!(["hello"]),
+            "context commands must not append user metadata"
+        );
+        assert_eq!(
+            state["user_message_times"].as_array().expect("times").len(),
+            1
+        );
+        // 模拟旧版本遗留的 /compact 错位条目，state 应自动修复。
+        {
+            let mut overrides = plugin
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let entry = overrides
+                .sessions
+                .get_mut(&session_id)
+                .expect("session override");
+            entry.user_prompts.push("/compact".to_string());
+            entry.user_message_times.push(123);
+            entry.user_attachments.push(Vec::new());
+        }
+        plugin.save_session_overrides().expect("save overrides");
+        let repaired = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(repaired["user_prompts"], json!(["hello"]));
+        assert_eq!(
+            repaired["user_message_times"].as_array().expect("times").len(),
+            1
+        );
+        assert_eq!(
+            repaired["user_attachments"].as_array().expect("attachments").len(),
+            1
+        );
     }
 
     #[test]
