@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_core::{
     ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, JsonlSessionStore,
     Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, Session, SessionAccess, SessionId,
-    SessionMeta, SessionOptions, SessionStore, TurnId, Usage,
+    SessionMeta, SessionOptions, SessionStore, SkillCatalog, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -38,6 +38,7 @@ pub const CAPABILITIES: &[&str] = &[
     "mcp_list",
     "mcp_save",
     "mcp_delete",
+    "slash_suggestions",
     "projects_list",
     "project_create",
     "project_rename",
@@ -1980,6 +1981,85 @@ impl AgentPlugin {
         })
     }
 
+    fn slash_suggestions(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "query" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let raw_query = match object.get("query") {
+            None => String::new(),
+            Some(value) => value
+                .as_str()
+                .ok_or_else(|| "query must be a string".to_string())?
+                .to_string(),
+        };
+        let mut query = raw_query.trim().trim_start_matches('/').to_string();
+        if let Some(rest) = query.strip_prefix("skill:") {
+            query = rest.to_string();
+        }
+        let query = query.to_ascii_lowercase();
+        let commands: Vec<Value> = [
+            ("clear", "/clear", "清空当前会话上下文", "trash"),
+            ("compact", "/compact", "压缩较早的对话历史", "compact"),
+        ]
+        .into_iter()
+        .filter(|(name, _, _, _)| name.starts_with(&query))
+        .map(|(name, token, description, icon)| {
+            json!({
+                "kind": "command",
+                "name": name,
+                "token": token,
+                "insert": token,
+                "description": description,
+                "icon": icon,
+            })
+        })
+        .collect();
+        let mut skills = Vec::new();
+        if let Some(root) = self.effective_skills_root() {
+            if root.is_dir() {
+                match SkillCatalog::load_from_dir(&root) {
+                    Ok(catalog) => {
+                        for summary in catalog.list() {
+                            if !summary.name.to_ascii_lowercase().starts_with(&query) {
+                                continue;
+                            }
+                            skills.push(json!({
+                                "kind": "skill",
+                                "name": summary.name,
+                                "token": format!("/{}", summary.name),
+                                "insert": format!("/{}", summary.name),
+                                "skill_insert": format!("/skill:{}", summary.name),
+                                "description": summary.description,
+                                "argument_hint": summary.argument_hint,
+                                "disable_model_invocation": summary.disable_model_invocation,
+                                "icon": "sparkles",
+                            }));
+                        }
+                    }
+                    Err(error) => log_warn!("读取技能目录失败：{error}"),
+                }
+            }
+        }
+        skills.sort_by(|left, right| {
+            left["name"]
+                .as_str()
+                .unwrap_or("")
+                .cmp(right["name"].as_str().unwrap_or(""))
+        });
+        Ok(json!({
+            "ok": true,
+            "query": raw_query,
+            "commands": commands,
+            "skills": skills,
+        })
+        .to_string())
+    }
+
     fn history_turns(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -2418,6 +2498,7 @@ impl Plugin for AgentPlugin {
             "status" => self.status_json(),
             "state" => self.state_json(),
             "history_turns" => self.history_turns(arguments),
+            "slash_suggestions" => self.slash_suggestions(arguments),
             "presets_list" => self.presets_list_json(),
             "preset_save" => self.preset_save(arguments),
             "preset_delete" => self.preset_delete(arguments),
@@ -3394,6 +3475,70 @@ mod tests {
             .expect("sessions")
             .iter()
             .any(|item| item["id"] == default_session));
+    }
+
+    #[test]
+    fn slash_suggestions_list_commands_and_effective_skills() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let skills = temp.path().join("skills");
+        std::fs::create_dir_all(skills.join("custom")).expect("skills dir");
+        std::fs::write(
+            skills.join("custom").join("SKILL.md"),
+            "---\nname: custom\ndescription: 自定义技能\nargument-hint: task\n---\nbody\n",
+        )
+        .expect("skill file");
+        let other_skills = temp.path().join("other-skills");
+        std::fs::create_dir_all(other_skills.join("other")).expect("other skills dir");
+        std::fs::write(
+            other_skills.join("other").join("SKILL.md"),
+            "---\nname: other\ndescription: 另一个技能\n---\nbody\n",
+        )
+        .expect("other skill file");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), Some(skills)).expect("plugin");
+        let all = call_json(&mut plugin, "slash_suggestions", &json!({}));
+        let commands = all["commands"].as_array().expect("commands");
+        assert_eq!(commands.len(), 2);
+        assert!(commands
+            .iter()
+            .any(|command| command["name"] == "compact" && command["insert"] == "/compact"));
+        let skills = all["skills"].as_array().expect("skills");
+        assert!(skills.iter().any(|skill| {
+            skill["name"] == "custom"
+                && skill["insert"] == "/custom"
+                && skill["argument_hint"] == "task"
+        }));
+        let compact = call_json(&mut plugin, "slash_suggestions", &json!({"query": "co"}));
+        assert_eq!(compact["commands"].as_array().expect("commands").len(), 1);
+        assert_eq!(compact["commands"][0]["name"], "compact");
+        let skill_query = call_json(
+            &mut plugin,
+            "slash_suggestions",
+            &json!({"query": "skill:cu"}),
+        );
+        assert_eq!(skill_query["commands"], json!([]));
+        assert_eq!(skill_query["skills"][0]["name"], "custom");
+        let ToolOutcome::Error(_) = plugin.call("slash_suggestions", &json!({"unknown": true}))
+        else {
+            panic!("unknown argument should fail");
+        };
+
+        let saved = call_json(
+            &mut plugin,
+            "preset_save",
+            &json!({
+                "name": "Other skills",
+                "skills_root": other_skills.display().to_string()
+            }),
+        );
+        let preset_id = saved["preset"]["id"].as_str().expect("preset id");
+        call_json(&mut plugin, "preset_activate", &json!({"id": preset_id}));
+        let switched = call_json(&mut plugin, "slash_suggestions", &json!({"query": "ot"}));
+        assert_eq!(switched["skills"][0]["name"], "other");
     }
 
     #[test]
