@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.32.1",
+      "date": "2026-12-19",
+      "changes": [
+        "侧栏品牌更名为 Webx Agent，更换为蓝色渐变圆角星标图标。",
+        "新建会话/发送按钮与 hover 配色提亮为 DSH 蓝系（#4f8df7 / hover #3b7bea，浅蓝 hover 背景）。"
+      ]
+    },
+    {
       "version": "0.32.0",
       "date": "2026-12-19",
       "changes": [

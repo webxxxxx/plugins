@@ -4135,7 +4135,27 @@ async function updateSessionOptions(patch) {
   }
 }
 
+function setupBrand() {
+  const icon = byId('brand_icon');
+  const text = byId('brand_text');
+  if (text) {
+    const content = text.querySelector('.wx-text-content') ?? text;
+    content.textContent = 'Webx Agent';
+  }
+  if (icon) {
+    const mark = document.createElement('span');
+    mark.className = 'agent-brand-mark';
+    mark.setAttribute('data-a2ui-id', 'brand_icon');
+    mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML =
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><defs><linearGradient id="webxBrandGradient" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6AA6FF"/><stop offset="1" stop-color="#3B7BEF"/></linearGradient></defs><rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="url(#webxBrandGradient)"/><path d="M12 5.9l1.6 3.8 4 .35-3 2.65.9 3.9L12 14.45l-3.5 2.15.9-3.9-3-2.65 4-.35L12 5.9Z" fill="#fff" fill-opacity=".96"/><circle cx="18" cy="6.2" r="1.1" fill="#DCEBFF"/></svg>';
+    icon.replaceWith(mark);
+  }
+  byId('brand_row')?.classList.add('agent-brand-row');
+}
+
 function setupToolbarIcons() {
+  setupBrand();
   const configure = (id, icon, title, primary = false) => {
     const button = byId(id);
     if (!button) return;

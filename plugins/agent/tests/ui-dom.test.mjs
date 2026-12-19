@@ -220,6 +220,12 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 150));
     body.dataset.menu = String(Boolean(document.querySelector('.agent-session-menu')));
     body.dataset.pin = String(Boolean(document.querySelector('.agent-session-menu-item.active svg')));
+    body.dataset.brand = String(
+      Boolean(
+        document.querySelector('[data-a2ui-id="brand_text"]')?.textContent?.includes('Webx Agent') &&
+          document.querySelector('.agent-brand-mark svg'),
+      ),
+    );
     document.querySelector('.agent-chat-tab')?.click();
     await new Promise((r) => setTimeout(r, 250));
     const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
