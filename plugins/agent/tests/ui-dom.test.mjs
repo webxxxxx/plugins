@@ -208,6 +208,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     body.dataset.waiting = String(Boolean(document.querySelector('.agent-session-waiting svg')));
+    body.dataset.send = String(!document.querySelector('[data-a2ui-id="send_button"]')?.disabled);
     document.querySelector('[title="查看子会话"]')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const rows = [...document.querySelectorAll('.agent-popover-row.agent-popover-clickable')];
@@ -216,7 +217,7 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 300));
     body.dataset.child = String(Boolean(document.querySelector('.agent-chat-tab.active')?.textContent?.includes('子代理任务')));
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true' },
+  { waiting: 'true', pending: 'true', child: 'true', send: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
 

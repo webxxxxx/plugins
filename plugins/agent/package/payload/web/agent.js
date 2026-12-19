@@ -54,6 +54,7 @@ const view = {
   quoteText: '',
   lastTurnError: null,
   pendingApprovals: [],
+  queuedPrompts: [],
   compactions: [],
   slashData: null,
   slashMenu: null,
@@ -976,7 +977,9 @@ function updateChrome() {
       : childActive
         ? '子会话 · 只读'
         : view.running
-          ? '运行中…'
+          ? (view.queuedPrompts?.length
+              ? `运行中… · 已排队 ${view.queuedPrompts.length}`
+              : '运行中…')
           : view.apiKeySource === 'missing'
             ? '就绪 · 未配置 API Key'
             : '就绪',
@@ -995,7 +998,7 @@ function updateChrome() {
         : '输入指令，Enter 发送，Shift+Enter 换行';
   }
   if (readonlyActive) hideSlashMenu();
-  if (send) send.disabled = view.running || readonlyActive;
+  if (send) send.disabled = readonlyActive;
   if (cancel) cancel.disabled = !view.running || readonlyActive;
   if (compact) compact.disabled = view.running || readonlyActive;
   if (newSession) newSession.disabled = view.running;
@@ -4209,10 +4212,26 @@ async function refresh() {
   }
 }
 
-async function sendPrompt(prompt, { visible = true } = {}) {
+async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
   const text = String(prompt ?? '').trim();
-  const attachments = visible ? [...view.pendingAttachments] : [];
-  if ((!text && attachments.length === 0) || view.running) return;
+  const attachments = visible
+    ? [...(queuedAttachments ?? view.pendingAttachments)]
+    : [];
+  if (!text && attachments.length === 0) return;
+  if (visible && view.running) {
+    view.queuedPrompts = [...(view.queuedPrompts ?? []), { text, attachments }];
+    if (queuedAttachments === undefined) {
+      view.pendingAttachments = [];
+      renderComposerToolbar();
+    }
+    appendStreamingContent(
+      `已排队，当前回合结束后发送：${text || `${attachments.length} 个附件`}`,
+      'agent-compaction',
+    );
+    updateChrome();
+    return;
+  }
+  if (view.running) return;
   view.running = true;
   view.stream = null;
   view.liveProcess = null;
@@ -4256,6 +4275,15 @@ async function sendPrompt(prompt, { visible = true } = {}) {
     updateChrome();
     showTurnError(`发送失败：${error.message ?? error}`);
   }
+}
+
+function drainQueuedPrompt() {
+  if (view.running) return;
+  const queue = view.queuedPrompts ?? [];
+  if (queue.length === 0) return;
+  const [next, ...rest] = queue;
+  view.queuedPrompts = rest;
+  sendPrompt(next.text, { visible: true, queuedAttachments: next.attachments });
 }
 
 async function newSession() {
@@ -4516,12 +4544,14 @@ function handleAgentEvent(params) {
       view.liveSubagents = new Map();
       updateChrome();
       showTurnError(`错误：${event.message ?? '未知错误'}`);
+      window.setTimeout(drainQueuedPrompt, 300);
       break;
     case 'cancelled':
       view.running = false;
       view.liveSubagents = new Map();
       updateChrome();
       appendStreamingContent('已停止', 'agent-cancelled');
+      window.setTimeout(drainQueuedPrompt, 150);
       break;
     case 'compaction':
       appendStreamingContent(
@@ -4581,6 +4611,7 @@ function handleMessage(method, params) {
         view.childMessages.clear();
         view.childTitles.clear();
         view.liveSubagents = new Map();
+        view.queuedPrompts = [];
       }
       if (params.usage) view.usage = params.usage;
       view.mainMessages = params.messages ?? [];
@@ -4609,6 +4640,7 @@ function handleMessage(method, params) {
       }
       refreshSessions();
       refreshHeaderData();
+      window.setTimeout(drainQueuedPrompt, 300);
       break;
     case 'job_settled': {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
@@ -4661,7 +4693,7 @@ function bindEvents() {
 
   const submit = () => {
     const value = input?.value ?? '';
-    if ((!value.trim() && view.pendingAttachments.length === 0) || view.running) return;
+    if (!value.trim() && view.pendingAttachments.length === 0) return;
     if (input) input.value = '';
     autoSize(input);
     sendPrompt(value);
