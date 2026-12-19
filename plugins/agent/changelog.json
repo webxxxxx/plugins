@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.34.4",
+      "date": "2026-12-19",
+      "changes": [
+        "侧栏设置按钮右侧显示当前插件版本号（vX.Y.Z），数据来自后端 status/state 的 Cargo 版本。"
+      ]
+    },
+    {
       "version": "0.34.3",
       "date": "2026-12-19",
       "changes": [
