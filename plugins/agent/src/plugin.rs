@@ -1249,45 +1249,104 @@ fn load_host_service_display_names(
     names
 }
 
-fn normalize_host_schema(raw: &Value) -> (Value, bool) {
-    let empty = || json!({"type": "object", "properties": {}});
-    let Some(object) = raw.as_object() else {
-        return (empty(), true);
+fn valid_json_schema_type(name: &str) -> bool {
+    matches!(
+        name,
+        "object" | "array" | "string" | "number" | "integer" | "boolean" | "null"
+    )
+}
+
+fn schema_plausible(schema: &Value, root: bool) -> bool {
+    if schema.is_boolean() {
+        return !root;
+    }
+    let Some(object) = schema.as_object() else {
+        return false;
     };
     if let Some(schema_type) = object.get("type") {
-        if schema_type.as_str() != Some("object") {
-            return (empty(), true);
+        match schema_type {
+            Value::String(name) => {
+                if !valid_json_schema_type(name) || (root && name != "object") {
+                    return false;
+                }
+            }
+            Value::Array(names) => {
+                if names.is_empty()
+                    || !names
+                        .iter()
+                        .all(|name| name.as_str().is_some_and(valid_json_schema_type))
+                    || (root && !names.iter().any(|name| name.as_str() == Some("object")))
+                {
+                    return false;
+                }
+            }
+            _ => return false,
         }
     }
     if let Some(properties) = object.get("properties") {
         let Some(properties) = properties.as_object() else {
-            return (empty(), true);
+            return false;
         };
-        if properties
+        if !properties
             .values()
-            .any(|property| !property.is_object() && !property.is_boolean())
+            .all(|property| schema_plausible(property, false))
         {
-            return (empty(), true);
+            return false;
         }
     }
     if let Some(required) = object.get("required") {
         let Some(required) = required.as_array() else {
-            return (empty(), true);
+            return false;
         };
         if !required.iter().all(Value::is_string) {
-            return (empty(), true);
+            return false;
         }
     }
     if let Some(enum_values) = object.get("enum") {
         if !enum_values.is_array() {
-            return (empty(), true);
+            return false;
         }
     }
     if let Some(additional) = object.get("additionalProperties") {
-        if !additional.is_boolean() && !additional.is_object() {
-            return (empty(), true);
+        if !additional.is_boolean() && !schema_plausible(additional, false) {
+            return false;
         }
     }
+    if let Some(items) = object.get("items") {
+        let plausible = match items {
+            Value::Array(items) => items.iter().all(|item| schema_plausible(item, false)),
+            other => schema_plausible(other, false),
+        };
+        if !plausible {
+            return false;
+        }
+    }
+    for key in ["allOf", "anyOf", "oneOf"] {
+        if let Some(list) = object.get(key) {
+            let Some(list) = list.as_array() else {
+                return false;
+            };
+            if list.is_empty() || !list.iter().all(|item| schema_plausible(item, false)) {
+                return false;
+            }
+        }
+    }
+    if let Some(not) = object.get("not") {
+        if !schema_plausible(not, false) {
+            return false;
+        }
+    }
+    true
+}
+
+fn normalize_host_schema(raw: &Value) -> (Value, bool) {
+    let empty = || json!({"type": "object", "properties": {}});
+    if !schema_plausible(raw, true) {
+        return (empty(), true);
+    }
+    let Some(object) = raw.as_object() else {
+        return (empty(), true);
+    };
     let mut normalized = object.clone();
     normalized.insert("type".to_string(), json!("object"));
     normalized
@@ -1303,7 +1362,6 @@ fn native_host_tool_replacement(canonical: &str, web_tools_enabled: bool) -> Opt
         "file.list" => Some("glob"),
         "web-search.search" if web_tools_enabled => Some("web_search"),
         "web-fetch.fetch" if web_tools_enabled => Some("web_fetch"),
-        _ if canonical.starts_with("file.") => Some("原生文件工具（read_file/write_file/edit_file/grep/glob）"),
         _ => None,
     }
 }
@@ -1362,7 +1420,7 @@ fn compose_host_tool_description(
     let effect = if read_only {
         "只读，自动放行"
     } else {
-        "写操作，需要审批"
+        "写操作，按会话权限与审批策略处理"
     };
     let schema_note = if schema_degraded {
         "；原 inputSchema 非法，已降级为空对象"
@@ -9200,7 +9258,7 @@ mod tests {
         let write = catalog.find("svcd.config_write").expect("write entry");
         assert_eq!(write.permission, ToolPermission::Write);
         assert_eq!(write.plugin_display, "宿主管理");
-        assert!(write.description.contains("写操作，需要审批"));
+        assert!(write.description.contains("写操作，按会话权限与审批策略处理"));
         assert_eq!(write.input_schema["type"], "object");
         assert_eq!(write.input_schema["required"], json!(["path"]));
         assert_eq!(write.input_schema["additionalProperties"], false);
@@ -9271,9 +9329,12 @@ mod tests {
             json!({"type": "string"}),
             json!({"type": "object", "properties": []}),
             json!({"type": "object", "properties": {"a": 1}}),
+            json!({"type": "object", "properties": {"a": {"type": 123}}}),
+            json!({"type": "object", "properties": {"a": {"required": "bad"}}}),
             json!({"type": "object", "required": [1]}),
             json!({"type": "object", "enum": "bad"}),
             json!({"type": "object", "additionalProperties": 1}),
+            json!({"type": "object", "allOf": []}),
         ] {
             let (schema, degraded) = normalize_host_schema(&invalid);
             assert!(degraded, "{invalid}");
@@ -9289,12 +9350,29 @@ mod tests {
         assert_eq!(schema["properties"]["a"]["type"], "string");
         assert_eq!(schema["required"], json!(["a"]));
         assert_eq!(schema["additionalProperties"], false);
+        let (schema, degraded) = normalize_host_schema(&json!({
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["a", "b"]},
+                "tags": {"type": "array", "items": {"type": "string"}}
+            },
+            "anyOf": [{"required": ["mode"]}, {"required": ["tags"]}]
+        }));
+        assert!(!degraded);
+        assert_eq!(
+            schema["properties"]["mode"]["enum"],
+            json!(["a", "b"])
+        );
+        assert_eq!(schema["properties"]["tags"]["items"]["type"], "string");
+        assert_eq!(schema["anyOf"][0]["required"], json!(["mode"]));
     }
 
     #[test]
     fn host_native_duplicate_replacement_respects_web_tools_flag() {
         assert_eq!(native_host_tool_replacement("file.read", true), Some("read_file"));
-        assert_eq!(native_host_tool_replacement("file.other", true), Some("原生文件工具（read_file/write_file/edit_file/grep/glob）"));
+        assert_eq!(native_host_tool_replacement("file.write", true), Some("write_file"));
+        assert_eq!(native_host_tool_replacement("file.list", true), Some("glob"));
+        assert_eq!(native_host_tool_replacement("file.other", true), None);
         assert_eq!(
             native_host_tool_replacement("web-search.search", true),
             Some("web_search")
@@ -9374,6 +9452,67 @@ mod tests {
             *calls.lock().expect("counter lock poisoned"),
             vec!["tools".to_string(), "call".to_string()]
         );
+    }
+
+    #[test]
+    fn host_web_tools_stay_in_catalog_when_native_web_tools_are_disabled() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
+        let address = listener.local_addr().expect("mock address");
+        let server = thread::spawn(move || {
+            let bodies = [
+                json!({
+                    "tools": [
+                        {
+                            "name": "web-search.search",
+                            "description": "搜索 Web",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "web-fetch.fetch",
+                            "description": "抓取网页",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        }
+                    ]
+                }),
+                json!({"services": [], "cores": [], "packages": []}),
+            ];
+            for body in bodies {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let _ = read_request(&mut stream);
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let client = Arc::new(
+            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
+        );
+        let catalog = load_host_tool_catalog_with_client(
+            &runtime,
+            temp.path(),
+            true,
+            false,
+            client,
+        )
+        .expect("host catalog");
+        server.join().expect("mock host");
+        assert!(catalog.alternatives().is_empty());
+        assert!(catalog.find("web-search.search").is_some());
+        assert!(catalog.find("web-fetch.fetch").is_some());
     }
 
     #[test]

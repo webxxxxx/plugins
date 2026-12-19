@@ -572,6 +572,11 @@ async fn catalog_supports_readable_names_alternatives_and_degraded_schema() {
     assert_eq!(result["alternatives"][0]["replaced_by"], "web_search");
     assert!(result["hint"].as_str().unwrap().contains("原生工具"));
 
+    let result = search(&tools, &context, json!({"query": "webxui_list_pages"})).await;
+    assert_eq!(result["total_matched"], 1);
+    assert_eq!(result["tools"][0]["name"], "webxui.list_pages");
+    assert_eq!(result["tools"][0]["display_name"], "webxui_list_pages");
+
     let result = search(&tools, &context, json!({"query": "webxui"})).await;
     assert_eq!(result["tools"][0]["name"], "webxui.list_pages");
     assert_eq!(result["tools"][0]["display_name"], "webxui_list_pages");
