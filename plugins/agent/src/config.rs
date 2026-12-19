@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 12] = [
+const CONFIG_KEYS: [&str; 13] = [
     "base_url",
     "api_key",
     "model",
@@ -19,6 +19,7 @@ const CONFIG_KEYS: [&str; 12] = [
     "auto_approve",
     "approval_timeout_secs",
     "web_tools",
+    "host_tools",
     "max_concurrent_sessions",
     "context_window",
     "system_prompt",
@@ -36,6 +37,8 @@ pub struct Config {
     pub auto_approve: bool,
     pub approval_timeout_secs: u64,
     pub web_tools: bool,
+    /// 是否经宿主 local MCP server 开放宿主插件/flow/svcd 工具。
+    pub host_tools: bool,
     pub max_concurrent_sessions: usize,
     pub context_window: u64,
     pub system_prompt: String,
@@ -53,6 +56,7 @@ impl Default for Config {
             auto_approve: false,
             approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
             web_tools: true,
+            host_tools: true,
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
             context_window: 128_000,
             system_prompt: String::new(),
@@ -121,6 +125,11 @@ impl Config {
             config.web_tools = value
                 .as_bool()
                 .ok_or_else(|| "web_tools must be a boolean".to_string())?;
+        }
+        if let Some(value) = object.get("host_tools") {
+            config.host_tools = value
+                .as_bool()
+                .ok_or_else(|| "host_tools must be a boolean".to_string())?;
         }
         if let Some(value) = object.get("max_concurrent_sessions") {
             let max = value
@@ -204,7 +213,7 @@ impl Config {
 
     pub fn summary(&self) -> String {
         format!(
-            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; system_prompt_chars={}; workspace_instructions={}",
+            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; host_tools={}; system_prompt_chars={}; workspace_instructions={}",
             self.base_url.trim(),
             self.model.trim(),
             if self.workspace.trim().is_empty() {
@@ -221,6 +230,7 @@ impl Config {
             self.auto_approve,
             self.approval_timeout_secs,
             self.web_tools,
+            self.host_tools,
             self.system_prompt.chars().count(),
             self.workspace_instructions
         )
@@ -294,6 +304,13 @@ mod tests {
         );
         assert!(Config::parse_value(&json!({"web_tools": "yes"})).is_err());
         assert!(Config::default().web_tools);
+        assert!(
+            !Config::parse_value(&json!({"host_tools": false}))
+                .expect("host_tools")
+                .host_tools
+        );
+        assert!(Config::parse_value(&json!({"host_tools": "yes"})).is_err());
+        assert!(Config::default().host_tools);
         assert!(Config::default().workspace_instructions);
         let custom = Config::parse_value(&json!({
             "system_prompt": "CUSTOM_PROMPT",

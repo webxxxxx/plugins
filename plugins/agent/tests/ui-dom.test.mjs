@@ -25,7 +25,9 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList }) {
+  const sessionSearchValue = sessionSearch ?? null;
+  const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -38,7 +40,8 @@ const historyOlder = ${JSON.stringify(historyOlder ?? null)};
 const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
 const slashSuggestions = ${JSON.stringify(slashSuggestions ?? null)};
 const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
-const sessionSearch = ${JSON.stringify(sessionSearch ?? null)};
+const sessionSearch = ${JSON.stringify(sessionSearchValue)};
+const mcpList = ${JSON.stringify(mcpListValue)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -69,7 +72,7 @@ export function pluginUI() {
       if (name === 'jobs_output') return JSON.stringify({ ok: true, job: { output: jobsOutput } });
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
       if (name === 'model_save') return JSON.stringify({ ok: true });
-      if (name === 'mcp_list') return JSON.stringify({ ok: true, servers: [], core_servers: [], projects: ['proj-a'] });
+      if (name === 'mcp_list') return JSON.stringify(mcpList);
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify(slashSuggestions ?? { ok: true, commands: [], skills: [] });
       if (name === 'session_search') {
@@ -1045,6 +1048,37 @@ await runCheck(
   { modeltab: 'true', modelsave: 'true' },
 );
 console.log('ui-dom model config separation test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    mcpList: {
+      ok: true,
+      servers: [],
+      core_servers: [{ name: 'local', transport: 'stdio', reserved: true }],
+      projects: ['proj-a'],
+      host_tools: true,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
+    nav.find((node) => node.textContent.includes('MCP 管理'))?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const text = document.body.textContent ?? '';
+    body.dataset.mcphost = String(
+      text.includes('local（宿主工具桥接，已启用）') &&
+        text.includes('host_tools') &&
+        text.includes('*.start') &&
+        text.includes('mcp.call'),
+    );
+  }, 1200);`,
+  { mcphost: 'true' },
+);
+console.log('ui-dom host tools settings test passed');
 
 await runCheck(
   browser,
