@@ -699,6 +699,117 @@ async fn l1_compact_context_compacts_on_demand() {
 }
 
 #[tokio::test]
+async fn l1_run_dispatches_clear_command_without_model_call() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(TextProvider {
+        requests: Arc::clone(&requests),
+        reply_text: "assistant-reply".to_string(),
+        summary_text: "summary".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(5, 5),
+    });
+    let core = Core::new(CoreConfig::new(provider).with_data_dir(temp.path().join("data")));
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("first-question")
+        .await
+        .expect("first run")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("/clear")
+        .await
+        .expect("clear run")
+        .collect()
+        .await;
+    assert!(events.is_empty(), "/clear 不应产生模型回合事件");
+    assert_eq!(requests.lock().expect("requests").len(), 1);
+    let _: Vec<AgentEvent> = session
+        .run("second-question")
+        .await
+        .expect("second run")
+        .collect()
+        .await;
+    let requests = requests.lock().expect("requests");
+    assert_eq!(requests.len(), 2);
+    let last = requests.last().expect("last request");
+    assert!(last.messages.iter().all(|message| {
+        !message.content.contains("first-question") && !message.content.contains("/clear")
+    }));
+    session.close();
+}
+
+#[tokio::test]
+async fn l1_run_dispatches_compact_command_and_returns_events() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(TextProvider {
+        requests: Arc::clone(&requests),
+        reply_text: "assistant-reply".to_string(),
+        summary_text: "MANUAL_SUMMARY".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(90_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    for prompt in ["turn-1", "turn-2", "turn-3"] {
+        let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
+    }
+    let events: Vec<AgentEvent> = session
+        .run("/compact")
+        .await
+        .expect("compact run")
+        .collect()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction {
+            summarized_messages: 5,
+            summary,
+            ..
+        } if summary == "MANUAL_SUMMARY"
+    )));
+    assert_eq!(requests.lock().expect("requests").len(), 4);
+    assert_eq!(session.usage(), Usage::new(16, 14));
+    let _: Vec<AgentEvent> = session
+        .run("turn-4")
+        .await
+        .expect("run after compact")
+        .collect()
+        .await;
+    let requests = requests.lock().expect("requests");
+    assert_eq!(requests.len(), 5);
+    let last = requests.last().expect("last request");
+    assert!(last.messages.iter().any(|message| {
+        message.role == Role::System && message.content.contains("MANUAL_SUMMARY")
+    }));
+    assert!(last
+        .messages
+        .iter()
+        .all(|message| !message.content.contains("/compact")));
+    session.close();
+}
+
+#[tokio::test]
 async fn l1_run_explicit_commands_inject_skill_body() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
