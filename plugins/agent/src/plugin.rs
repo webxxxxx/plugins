@@ -1767,8 +1767,38 @@ impl AgentPlugin {
         self.bridge.set_policy(auto, Duration::from_secs(timeout));
         self.runtime.block_on(async {
             let mut inner = self.state.lock().await;
-            inner.core = core;
-        });
+            if inner
+                .active
+                .as_ref()
+                .map(|active| active.running)
+                .unwrap_or(false)
+            {
+                return Err("当前会话正在运行，请先停止或等待完成".to_string());
+            }
+            let previous = inner.active.take();
+            if let Some(active) = previous {
+                let session_id = active.id;
+                active.session.close();
+                drop(active);
+                inner.core = core;
+                let session = inner
+                    .core
+                    .resume_session(session_id)
+                    .await
+                    .map_err(|error| format!("切换预设后恢复当前会话失败：{error}"))?;
+                inner.next_generation = inner.next_generation.wrapping_add(1);
+                let generation = inner.next_generation;
+                inner.active = Some(ActiveSession {
+                    id: session_id,
+                    session: Arc::new(session),
+                    running: false,
+                    generation,
+                });
+            } else {
+                inner.core = core;
+            }
+            Ok::<(), String>(())
+        })?;
         *self.presets.lock().expect("preset lock poisoned") = state.clone();
         Ok(())
     }
@@ -3878,6 +3908,8 @@ mod tests {
             .expect("preset id")
             .to_string();
         call_json(&mut plugin, "preset_activate", &json!({"id": preset_id}));
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], default_session);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["active_preset"], preset_id);
         assert_eq!(status["model"], "mock-fast");

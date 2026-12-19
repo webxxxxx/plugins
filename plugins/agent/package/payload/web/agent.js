@@ -39,6 +39,11 @@ const view = {
   agentMode: 'workspace_write',
   composerUi: null,
   modeMenu: null,
+  presetMenu: null,
+  presetsCache: null,
+  activePreset: 'standard',
+  imagePreviews: new Map(),
+  imageLightbox: null,
   childUserTimes: new Map(),
   childLastUserAt: new Map(),
   quoteButton: null,
@@ -1455,6 +1460,116 @@ function formatMessageTime(value) {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
 }
 
+function isImageAttachment(attachment) {
+  return (
+    attachment?.kind === 'image' ||
+    String(attachment?.mime ?? '').startsWith('image/')
+  );
+}
+
+function ensureImagePreview(path) {
+  if (!path) return Promise.resolve(null);
+  if (view.imagePreviews.has(path)) return Promise.resolve(view.imagePreviews.get(path));
+  const promise = ui
+    .invoke('file_preview', { session_id: view.sessionId, path }, { timeoutMs: 30000 })
+    .then((raw) => {
+      const data = JSON.parse(raw);
+      const url = data.kind === 'image' && data.data_url ? data.data_url : null;
+      view.imagePreviews.set(path, url);
+      return url;
+    })
+    .catch(() => {
+      view.imagePreviews.set(path, null);
+      return null;
+    });
+  view.imagePreviews.set(path, promise);
+  return promise;
+}
+
+function ensureImageLightbox() {
+  if (view.imageLightbox?.overlay?.isConnected) return view.imageLightbox;
+  const overlay = document.createElement('div');
+  overlay.className = 'agent-image-lightbox';
+  overlay.hidden = true;
+  const image = document.createElement('img');
+  image.className = 'agent-image-lightbox-img';
+  image.alt = '';
+  const close = setIconButton(document.createElement('button'), 'close', '关闭图片预览');
+  close.classList.add('agent-image-lightbox-close');
+  overlay.append(image, close);
+  document.body.append(overlay);
+  const closeLightbox = () => {
+    overlay.hidden = true;
+    image.removeAttribute('src');
+  };
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) closeLightbox();
+  });
+  close.addEventListener('click', closeLightbox);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !overlay.hidden) closeLightbox();
+  });
+  view.imageLightbox = { overlay, image, closeLightbox };
+  return view.imageLightbox;
+}
+
+function openImageLightbox(url, name) {
+  if (!url) return;
+  const lightbox = ensureImageLightbox();
+  lightbox.image.src = url;
+  lightbox.image.alt = name || '图片附件';
+  lightbox.overlay.hidden = false;
+}
+
+async function openImageAttachment(attachment) {
+  const url = await ensureImagePreview(attachment.path);
+  if (url) openImageLightbox(url, attachment.name);
+  else openFilePath(attachment.path);
+}
+
+function createImageThumb(attachment, extraClass = '') {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `agent-image-thumb ${extraClass}`.trim();
+  button.title = `点击放大：${attachment.name || '图片'}`;
+  button.setAttribute('aria-label', `放大图片 ${attachment.name || ''}`);
+  const placeholder = document.createElement('span');
+  placeholder.className = 'agent-image-placeholder';
+  placeholder.textContent = '图片';
+  button.append(placeholder);
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    openImageAttachment(attachment);
+  });
+  ensureImagePreview(attachment.path).then((url) => {
+    if (!button.isConnected) return;
+    if (!url) {
+      button.classList.add('failed');
+      placeholder.textContent = attachment.name || '无法预览';
+      return;
+    }
+    const image = document.createElement('img');
+    image.src = url;
+    image.alt = attachment.name || '图片附件';
+    button.replaceChildren(image);
+  });
+  return button;
+}
+
+function appendUserAttachments(container, attachments) {
+  for (const attachment of attachments) {
+    if (!attachment?.path) continue;
+    if (isImageAttachment(attachment)) {
+      const wrap = document.createElement('div');
+      wrap.className = 'agent-user-image';
+      wrap.append(createImageThumb(attachment));
+      container.append(wrap);
+    } else {
+      container.append(createFileChip(attachment.path, attachment.name || baseName(attachment.path)));
+    }
+  }
+}
+
 function appendUser(content, turnNumber, time, attachments = []) {
   const container = messagesEl();
   if (!container) return;
@@ -1513,10 +1628,7 @@ function appendUser(content, turnNumber, time, attachments = []) {
   if (Array.isArray(attachments) && attachments.length > 0) {
     const attachmentsRow = document.createElement('div');
     attachmentsRow.className = 'agent-user-attachments';
-    for (const attachment of attachments) {
-      if (!attachment?.path) continue;
-      attachmentsRow.append(createFileChip(attachment.path, attachment.name || baseName(attachment.path)));
-    }
+    appendUserAttachments(attachmentsRow, attachments);
     wrap.append(node, attachmentsRow, meta);
   } else {
     wrap.append(node, meta);
@@ -2766,6 +2878,158 @@ function renderSettings() {
   else renderProjectsTab(dom);
 }
 
+const AGENT_AUTO_LABELS = {
+  inherit: '跟随默认',
+  enabled: '开启',
+  disabled: '关闭',
+};
+
+function ensurePresetMenu() {
+  if (view.presetMenu?.isConnected) return view.presetMenu;
+  const menu = document.createElement('div');
+  menu.className = 'agent-preset-menu';
+  menu.hidden = true;
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Agent 预设');
+  document.body.append(menu);
+  view.presetMenu = menu;
+  document.addEventListener('click', (event) => {
+    if (!view.presetMenu || view.presetMenu.hidden) return;
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target) return;
+    if (view.composerUi?.preset?.contains(target) || view.presetMenu.contains(target)) return;
+    hidePresetMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hidePresetMenu();
+  });
+  window.addEventListener('resize', hidePresetMenu);
+  return menu;
+}
+
+function hidePresetMenu() {
+  if (!view.presetMenu) return;
+  view.presetMenu.hidden = true;
+  view.presetMenu.replaceChildren();
+}
+
+function viewportMenuPosition(menu, button) {
+  if (!button) return;
+  const rect = button.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 260))}px`;
+  const height = menu.offsetHeight || 220;
+  if (rect.top - height - 8 >= 8) {
+    menu.style.top = 'auto';
+    menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+  } else {
+    menu.style.bottom = 'auto';
+    menu.style.top = `${rect.bottom + 6}px`;
+  }
+}
+
+async function loadPresetsCache(force = false) {
+  if (view.presetsCache && !force) return view.presetsCache;
+  try {
+    const raw = await ui.invoke('presets_list', {}, { timeoutMs: 15000 });
+    const data = JSON.parse(raw);
+    view.presetsCache = data;
+    if (data.active) view.activePreset = data.active;
+    renderComposerToolbar();
+    if (view.presetMenu && !view.presetMenu.hidden) renderPresetMenu(data);
+    return data;
+  } catch {
+    return view.presetsCache;
+  }
+}
+
+function renderPresetMenu(data) {
+  const menu = ensurePresetMenu();
+  menu.replaceChildren();
+  const title = document.createElement('div');
+  title.className = 'agent-preset-menu-title';
+  title.textContent = 'Agent 预设';
+  menu.append(title);
+  for (const preset of data.presets ?? []) {
+    const active = preset.id === (data.active || view.activePreset);
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `agent-preset-option${active ? ' selected' : ''}`;
+    row.setAttribute('role', 'menuitemradio');
+    row.setAttribute('aria-checked', String(active));
+    row.title = `切换 Agent 预设：${preset.name}`;
+    row.append(iconSvg(active ? 'check' : 'sparkles', 14));
+    const info = document.createElement('span');
+    info.className = 'agent-preset-option-info';
+    const name = document.createElement('span');
+    name.className = 'agent-preset-option-name';
+    name.textContent = preset.name;
+    const desc = document.createElement('span');
+    desc.className = 'agent-preset-option-desc';
+    desc.textContent = preset.description || (preset.builtin ? '内置预设' : '自定义预设');
+    info.append(name, desc);
+    row.append(info);
+    row.addEventListener('click', () => {
+      hidePresetMenu();
+      activatePreset(preset.id);
+    });
+    menu.append(row);
+  }
+  const divider = document.createElement('div');
+  divider.className = 'agent-preset-menu-divider';
+  menu.append(divider);
+  const autoTitle = document.createElement('div');
+  autoTitle.className = 'agent-preset-menu-title';
+  autoTitle.textContent = '本会话自动审批';
+  menu.append(autoTitle);
+  const autoRow = document.createElement('div');
+  autoRow.className = 'agent-auto-options';
+  const current = view.sessionAutoApprove === undefined ? null : view.sessionAutoApprove;
+  const choices = [
+    { value: null, label: AGENT_AUTO_LABELS.inherit, title: `跟随默认（${view.defaultAutoApprove ? '开启' : '关闭'}）` },
+    { value: true, label: AGENT_AUTO_LABELS.enabled, title: '本会话开启自动审批' },
+    { value: false, label: AGENT_AUTO_LABELS.disabled, title: '本会话关闭自动审批' },
+  ];
+  for (const choice of choices) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `agent-auto-option${current === choice.value ? ' selected' : ''}`;
+    button.textContent = choice.label;
+    button.title = choice.title;
+    button.setAttribute('aria-pressed', String(current === choice.value));
+    button.addEventListener('click', () => {
+      hidePresetMenu();
+      updateSessionOptions({ auto_approve: choice.value });
+    });
+    autoRow.append(button);
+  }
+  menu.append(autoRow);
+  menu.hidden = false;
+  viewportMenuPosition(menu, view.composerUi?.preset);
+}
+
+async function togglePresetMenu() {
+  if (view.presetMenu && !view.presetMenu.hidden) {
+    hidePresetMenu();
+    return;
+  }
+  if (view.running) return;
+  const data = await loadPresetsCache(true);
+  if (data) renderPresetMenu(data);
+}
+
+async function activatePreset(id) {
+  if (view.running) return;
+  try {
+    const raw = await ui.invoke('preset_activate', { id }, { timeoutMs: 30000 });
+    const data = JSON.parse(raw);
+    view.activePreset = data.active || id;
+    view.presetsCache = null;
+    await refresh();
+  } catch (error) {
+    showError(`切换 Agent 预设失败：${error.message ?? error}`);
+  }
+}
+
 const AGENT_MODE_LABELS = {
   read_only: '仅可查看',
   workspace_write: '工作区内修改',
@@ -2828,19 +3092,7 @@ function renderModeMenu() {
     menu.append(row);
   }
   menu.hidden = false;
-  const button = view.composerUi?.mode;
-  if (button) {
-    const rect = button.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 220))}px`;
-    const height = menu.offsetHeight || 130;
-    if (rect.top - height - 8 >= 8) {
-      menu.style.top = 'auto';
-      menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-    } else {
-      menu.style.bottom = 'auto';
-      menu.style.top = `${rect.bottom + 6}px`;
-    }
-  }
+  viewportMenuPosition(menu, view.composerUi?.mode);
 }
 
 function toggleModeMenu() {
@@ -2859,24 +3111,37 @@ function renderComposerToolbar() {
   const modeTitle = `Agent 模式：${modeLabel}`;
   ui.mode.title = modeTitle;
   ui.mode.setAttribute('aria-label', modeTitle);
-  const effectiveAuto =
-    view.agentMode === 'full_access'
-      ? true
-      : view.sessionAutoApprove ?? view.defaultAutoApprove;
-  ui.auto.classList.toggle('active', Boolean(effectiveAuto));
-  const autoTitle =
-    view.sessionAutoApprove === null || view.sessionAutoApprove === undefined
-      ? `自动审批：跟随默认（${view.defaultAutoApprove ? '开启' : '关闭'}）`
-      : `自动审批：${view.sessionAutoApprove ? '已开启' : '已关闭'}`;
-  ui.auto.title = autoTitle;
-  ui.auto.setAttribute('aria-label', autoTitle);
+  const preset = (view.presetsCache?.presets ?? []).find(
+    (item) => item.id === view.activePreset,
+  );
+  const presetLabel = preset?.name || view.activePreset || 'Standard';
+  ui.presetLabel.textContent = presetLabel;
+  const presetTitle = `Agent 预设：${presetLabel}`;
+  ui.preset.title = presetTitle;
+  ui.preset.setAttribute('aria-label', presetTitle);
   const readonly = view.activeTab !== 'main';
   ui.attach.disabled = readonly;
-  ui.auto.disabled = readonly;
+  ui.preset.disabled = readonly || view.running;
   ui.mode.disabled = readonly;
   ui.chips.replaceChildren();
   ui.chips.hidden = view.pendingAttachments.length === 0;
   for (const attachment of view.pendingAttachments) {
+    if (isImageAttachment(attachment)) {
+      const chip = document.createElement('div');
+      chip.className = 'agent-attachment-image';
+      chip.title = attachment.name || '图片附件';
+      chip.append(createImageThumb(attachment, 'compact'));
+      const remove = setIconButton(document.createElement('button'), 'close', '移除附件');
+      remove.classList.add('agent-image-remove');
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        view.pendingAttachments = view.pendingAttachments.filter((item) => item !== attachment);
+        renderComposerToolbar();
+      });
+      chip.append(remove);
+      ui.chips.append(chip);
+      continue;
+    }
     const chip = document.createElement('span');
     chip.className = 'agent-attachment-chip';
     chip.append(createFileChip(attachment.path, attachment.name || '附件'));
@@ -2910,14 +3175,16 @@ function ensureComposerToolbar() {
   const attach = setIconButton(document.createElement('button'), 'paperclip', '上传附件');
   attach.classList.add('agent-composer-icon');
   attach.addEventListener('click', () => fileInput.click());
-  const auto = setIconButton(document.createElement('button'), 'shield', '自动审批');
-  auto.classList.add('agent-composer-icon', 'agent-auto-approve');
-  auto.addEventListener('click', () => {
-    const effective =
-      view.agentMode === 'full_access'
-        ? true
-        : view.sessionAutoApprove ?? view.defaultAutoApprove;
-    updateSessionOptions({ auto_approve: !effective });
+  const preset = document.createElement('button');
+  preset.type = 'button';
+  preset.className = 'agent-preset-button';
+  preset.append(iconSvg('sparkles', 14));
+  const presetLabel = document.createElement('span');
+  presetLabel.className = 'agent-preset-label';
+  preset.append(presetLabel, iconSvg('chevronDown', 12));
+  preset.addEventListener('click', (event) => {
+    event.stopPropagation();
+    togglePresetMenu();
   });
   const mode = document.createElement('button');
   mode.type = 'button';
@@ -2933,10 +3200,10 @@ function ensureComposerToolbar() {
   const chips = document.createElement('div');
   chips.className = 'agent-attachment-chips';
   chips.hidden = true;
-  root.append(fileInput, attach, auto, mode, chips);
+  root.append(fileInput, attach, preset, mode, chips);
   if (inputRow?.parentElement === composer) inputRow.after(root);
   else composer.append(root);
-  view.composerUi = { root, fileInput, attach, auto, mode, modeLabel, chips };
+  view.composerUi = { root, fileInput, attach, preset, presetLabel, mode, modeLabel, chips };
   renderComposerToolbar();
   return view.composerUi;
 }
@@ -3387,6 +3654,7 @@ function applyState(data) {
     view.pendingAttachments = [];
     view.pendingApprovals = [];
     view.compactions = [];
+    view.imagePreviews.clear();
   }
   view.running = Boolean(data.running);
   view.workspace = data.workspace ?? '';
@@ -3407,6 +3675,7 @@ function applyState(data) {
     data.session_auto_approve === undefined ? null : data.session_auto_approve;
   view.agentMode = data.agent_mode || 'workspace_write';
   view.defaultAutoApprove = Boolean(data.auto_approve);
+  view.activePreset = data.active_preset || view.activePreset || 'standard';
   view.pendingApprovals = Array.isArray(data.pending_approvals)
     ? data.pending_approvals
     : [];
@@ -3461,6 +3730,7 @@ async function refresh() {
     updateChrome();
     await refreshHeaderData();
     await loadSlashSuggestions();
+    await loadPresetsCache(true);
   } catch (error) {
     setText('status_text', `连接失败：${error.message ?? error}`);
     showError(`加载状态失败：${error.message ?? error}`);
