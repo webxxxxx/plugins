@@ -56,6 +56,7 @@ const view = {
   pendingApprovals: [],
   queuedPrompts: [],
   sessionMenu: null,
+  atMenu: null,
   compactions: [],
   slashData: null,
   slashMenu: null,
@@ -154,6 +155,7 @@ const ICON_PATHS = {
   loader: 'M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M7.76 7.76l2.83 2.83',
   pin: 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9',
   fork: 'M6 3v12a3 3 0 0 0 3 3h6M18 3v6M4 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM16 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM10 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
+  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
 };
 
 function iconSvg(name, size = 14) {
@@ -1032,6 +1034,17 @@ function makeActionButton(icon, title, handler, disabled = false) {
   return button;
 }
 
+async function rewindTurn(turn) {
+  if (view.running) throw new Error('当前会话正在运行，请先停止或等待完成');
+  await ui.invoke(
+    'session_rewind',
+    { session_id: view.sessionId, turn },
+    { timeoutMs: 30000 },
+  );
+  view.stream = null;
+  await refresh();
+}
+
 function togglePinSession(session) {
   if (view.running) return;
   ui.invoke(
@@ -1137,6 +1150,81 @@ function openSessionMenu(anchor, session) {
     document.removeEventListener('click', onDocumentClick);
     document.removeEventListener('keydown', onKeydown);
   };
+}
+
+function closeAtMenu() {
+  if (view.atMenu) {
+    view.atMenu.remove();
+    view.atMenu = null;
+  }
+  if (view.atMenuCleanup) {
+    view.atMenuCleanup();
+    view.atMenuCleanup = null;
+  }
+}
+
+function insertAtReference(file) {
+  const input = promptInput();
+  if (!input) return;
+  const insert = `@${file} `;
+  const value = input.value;
+  const start = input.selectionStart ?? value.length;
+  const end = input.selectionEnd ?? value.length;
+  input.value = `${value.slice(0, start)}${insert}${value.slice(end)}`;
+  const position = start + insert.length;
+  input.focus();
+  input.setSelectionRange(position, position);
+  autoSize(input);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+async function openAtMenu(anchor) {
+  closeAtMenu();
+  try {
+    const raw = await ui.invoke('file_suggest', { query: '' }, { timeoutMs: 15000 });
+    const data = JSON.parse(raw);
+    const files = Array.isArray(data.files) ? data.files : [];
+    const menu = document.createElement('div');
+    menu.className = 'agent-at-menu';
+    if (files.length === 0) {
+      menu.textContent = '工作区暂无可引用文件';
+    } else {
+      for (const file of files) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = `@${file}`;
+        button.addEventListener('click', (event) => {
+          event.stopPropagation();
+          insertAtReference(file);
+          closeAtMenu();
+        });
+        menu.append(button);
+      }
+    }
+    document.body.append(menu);
+    const rect = anchor.getBoundingClientRect();
+    const width = menu.offsetWidth || 280;
+    const height = menu.offsetHeight || 220;
+    let left = rect.left;
+    if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+    let top = rect.top - height - 6;
+    if (top < 8) top = rect.bottom + 6;
+    menu.style.left = `${Math.max(8, left)}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+    view.atMenu = menu;
+    const onDocumentClick = () => closeAtMenu();
+    const onKeydown = (event) => {
+      if (event.key === 'Escape') closeAtMenu();
+    };
+    document.addEventListener('click', onDocumentClick);
+    document.addEventListener('keydown', onKeydown);
+    view.atMenuCleanup = () => {
+      document.removeEventListener('click', onDocumentClick);
+      document.removeEventListener('keydown', onKeydown);
+    };
+  } catch (error) {
+    showError(`读取工作区文件失败：${error.message ?? error}`);
+  }
 }
 
 function renderSearchResults(container, results) {
@@ -2058,6 +2146,62 @@ function appendUser(content, turnNumber, time, attachments = []) {
     }
   });
   meta.append(copyButton);
+  if (Number.isFinite(turnNumber)) {
+    const action = (icon, title, handler) => {
+      const button = setIconButton(document.createElement('button'), icon, title);
+      button.classList.add('agent-user-copy');
+      button.disabled = view.running;
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        handler();
+      });
+      return button;
+    };
+    meta.append(
+      action('edit', '编辑并重发', async () => {
+        const result = await openAgentDialog({
+          title: '编辑消息',
+          input: true,
+          defaultValue: content,
+          confirmTitle: '保存并重发',
+        });
+        if (!result.confirmed) return;
+        const next = String(result.value ?? '').trim();
+        if (!next) return;
+        try {
+          await rewindTurn(turnNumber);
+          await sendPrompt(next, { visible: true, queuedAttachments: [] });
+        } catch (error) {
+          showError(`编辑重发失败：${error.message ?? error}`);
+        }
+      }),
+      action('refresh', '重发此消息', async () => {
+        if (view.running) return;
+        try {
+          await rewindTurn(turnNumber);
+          await sendPrompt(content, { visible: true, queuedAttachments: attachments });
+        } catch (error) {
+          showError(`重发失败：${error.message ?? error}`);
+        }
+      }),
+      action('undo', '回退到此消息之前', async () => {
+        if (view.running) return;
+        const result = await openAgentDialog({
+          title: '回退会话',
+          message: `回退到第 ${turnNumber} 条用户消息之前？后续回复会从会话中移除。`,
+          confirmIcon: 'undo',
+          confirmTitle: '回退',
+          danger: true,
+        });
+        if (!result.confirmed) return;
+        try {
+          await rewindTurn(turnNumber);
+        } catch (error) {
+          showError(`回退失败：${error.message ?? error}`);
+        }
+      }),
+    );
+  }
   if (Array.isArray(attachments) && attachments.length > 0) {
     const attachmentsRow = document.createElement('div');
     attachmentsRow.className = 'agent-user-attachments';
@@ -2871,6 +3015,7 @@ function renderSettingsNav() {
   nav.replaceChildren();
   const entries = [
     { id: 'presets', icon: 'settings', label: 'Agent 预设' },
+    { id: 'model', icon: 'sparkles', label: '模型配置' },
     { id: 'mcp', icon: 'layers', label: 'MCP 管理' },
     { id: 'projects', icon: 'folder', label: '项目管理' },
   ];
@@ -3053,6 +3198,77 @@ function renderPresetsTab(dom) {
     list.append(card);
   }
   dom.content.append(list);
+}
+
+function renderModelTab(dom) {
+  const data = settingsState.presets;
+  if (!data) return;
+  const active = (data.presets ?? []).find((preset) => preset.active) ?? {};
+  const defaults = data.defaults ?? {};
+  dom.content.append(
+    settingsHeader(
+      '模型配置',
+      '修改当前生效的模型、Base URL 与审批策略；保存后会写入并激活对应预设。',
+      [],
+    ),
+  );
+  const form = document.createElement('div');
+  form.className = 'agent-settings-form';
+  const model = settingsInput(active.model ?? '', `继承：${defaults.model ?? ''}`);
+  const baseUrl = settingsInput(active.base_url ?? '', `继承：${defaults.base_url ?? ''}`);
+  const auto = settingsSelect(
+    [
+      { value: 'inherit', label: '跟随默认' },
+      { value: 'true', label: '开启' },
+      { value: 'false', label: '关闭' },
+    ],
+    active.auto_approve === true
+      ? 'true'
+      : active.auto_approve === false
+        ? 'false'
+        : 'inherit',
+  );
+  const timeout = settingsInput(
+    active.approval_timeout_secs ?? '',
+    `继承：${defaults.approval_timeout_secs ?? ''} 秒`,
+    'number',
+  );
+  form.append(
+    settingsField('模型', model, `默认：${defaults.model ?? ''}`),
+    settingsField('Base URL', baseUrl, `默认：${defaults.base_url ?? ''}`),
+    settingsField('审批策略', auto),
+    settingsField('审批超时（秒）', timeout, '10–3600，留空继承'),
+  );
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'agent-settings-primary';
+  save.append(iconSvg('check', 14), document.createTextNode('保存并应用'));
+  save.title = '保存模型配置并应用';
+  save.setAttribute('aria-label', save.title);
+  save.addEventListener('click', async () => {
+    const args = {
+      name: active.builtin ? '自定义模型配置' : active.name || '自定义模型配置',
+      description: active.description || '模型配置',
+      model: model.value.trim() || null,
+      base_url: baseUrl.value.trim() || null,
+      skills_root: active.skills_root ?? null,
+      auto_approve: auto.value === 'inherit' ? null : auto.value === 'true',
+      approval_timeout_secs: timeout.value.trim() ? Number(timeout.value.trim()) : null,
+    };
+    if (!active.builtin && active.id) args.id = active.id;
+    try {
+      const savedRaw = await ui.invoke('preset_save', args, { timeoutMs: 15000 });
+      const saved = JSON.parse(savedRaw);
+      const id = saved.preset?.id ?? args.id;
+      if (id) await ui.invoke('preset_activate', { id }, { timeoutMs: 15000 });
+      await refresh();
+      await loadSettingsData();
+    } catch (error) {
+      showError(`保存模型配置失败：${error.message ?? error}`);
+    }
+  });
+  form.append(save);
+  dom.content.append(form);
 }
 
 function renderMcpForm(dom, editing) {
@@ -3409,6 +3625,7 @@ function renderSettings() {
     return;
   }
   if (settingsState.tab === 'presets') renderPresetsTab(dom);
+  else if (settingsState.tab === 'model') renderModelTab(dom);
   else if (settingsState.tab === 'mcp') renderMcpTab(dom);
   else renderProjectsTab(dom);
 }
@@ -3656,6 +3873,7 @@ function renderComposerToolbar() {
   ui.preset.setAttribute('aria-label', presetTitle);
   const readonly = view.activeTab !== 'main';
   ui.attach.disabled = readonly;
+  if (ui.at) ui.at.disabled = readonly;
   ui.preset.disabled = readonly || view.running;
   ui.mode.disabled = readonly;
   ui.chips.replaceChildren();
@@ -3710,6 +3928,16 @@ function ensureComposerToolbar() {
   const attach = setIconButton(document.createElement('button'), 'paperclip', '上传附件');
   attach.classList.add('agent-composer-icon');
   attach.addEventListener('click', () => fileInput.click());
+  const at = document.createElement('button');
+  at.type = 'button';
+  at.className = 'agent-composer-icon agent-at-button';
+  at.title = '引用工作区文件 (@)';
+  at.setAttribute('aria-label', at.title);
+  at.textContent = '@';
+  at.addEventListener('click', (event) => {
+    event.stopPropagation();
+    openAtMenu(at);
+  });
   const preset = document.createElement('button');
   preset.type = 'button';
   preset.className = 'agent-preset-button';
@@ -3735,10 +3963,10 @@ function ensureComposerToolbar() {
   const chips = document.createElement('div');
   chips.className = 'agent-attachment-chips';
   chips.hidden = true;
-  root.append(fileInput, attach, preset, mode, chips);
+  root.append(fileInput, attach, at, preset, mode, chips);
   if (inputRow?.parentElement === composer) inputRow.after(root);
   else composer.append(root);
-  view.composerUi = { root, fileInput, attach, preset, presetLabel, mode, modeLabel, chips };
+  view.composerUi = { root, fileInput, attach, at, preset, presetLabel, mode, modeLabel, chips };
   renderComposerToolbar();
   return view.composerUi;
 }
@@ -4273,6 +4501,74 @@ async function refresh() {
   }
 }
 
+async function handleLocalSlash(text) {
+  const match = /^\/([a-zA-Z]+)(?:\s+(.*))?$/.exec(String(text ?? '').trim());
+  if (!match) return false;
+  const command = match[1];
+  const arg = (match[2] ?? '').trim();
+  if (!['export', 'rewind', 'retry', 'new', 'model', 'help'].includes(command)) {
+    return false;
+  }
+  try {
+    if (command === 'help') {
+      appendStreamingContent(
+        '可用命令：/clear /compact /export [json] /rewind /retry /new /model /skill:<name>',
+        'agent-compaction',
+      );
+      return true;
+    }
+    if (command === 'new') {
+      await newSession();
+      return true;
+    }
+    if (command === 'model') {
+      await openSettings();
+      return true;
+    }
+    if (command === 'export') {
+      const format = arg === 'json' ? 'json' : 'markdown';
+      const raw = await ui.invoke(
+        'session_export',
+        { session_id: view.sessionId, format },
+        { timeoutMs: 30000 },
+      );
+      const data = JSON.parse(raw);
+      const blob = new Blob([data.content ?? ''], {
+        type: format === 'json' ? 'application/json' : 'text/markdown',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = data.filename || `session.${format === 'json' ? 'json' : 'md'}`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      appendStreamingContent(`已导出会话：${data.filename}`, 'agent-compaction');
+      return true;
+    }
+    if (command === 'rewind') {
+      const turns = (view.mainMessages ?? []).filter((message) => message.role === 'user').length;
+      if (!turns) {
+        showError('没有可回退的用户回合');
+        return true;
+      }
+      await rewindTurn(turns);
+      return true;
+    }
+    if (command === 'retry') {
+      await ui.invoke('retry_turn', {}, { timeoutMs: 30000 });
+      view.running = true;
+      updateChrome();
+      return true;
+    }
+  } catch (error) {
+    showError(`命令 /${command} 失败：${error.message ?? error}`);
+    return true;
+  }
+  return false;
+}
+
 async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
   const text = String(prompt ?? '').trim();
   const attachments = visible
@@ -4752,9 +5048,14 @@ function bindEvents() {
   const compact = byId('compact_button');
   const refreshButton = byId('refresh_button');
 
-  const submit = () => {
+  const submit = async () => {
     const value = input?.value ?? '';
     if (!value.trim() && view.pendingAttachments.length === 0) return;
+    if (await handleLocalSlash(value)) {
+      if (input) input.value = '';
+      autoSize(input);
+      return;
+    }
     if (input) input.value = '';
     autoSize(input);
     sendPrompt(value);

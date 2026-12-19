@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.29.0",
+      "date": "2026-12-19",
+      "changes": [
+        "交互补齐：用户消息支持编辑并重发/重发/回退（session_rewind 截断 transcript 并重开活动会话）；新增 file_suggest 与 @ 引用按钮；本地 slash 命令 /export /rewind /retry /new /model /help；新增模型配置设置 tab（保存并激活预设）。"
+      ]
+    },
+    {
       "version": "0.28.6",
       "date": "2026-12-19",
       "changes": [
