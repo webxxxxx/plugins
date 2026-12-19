@@ -23,6 +23,7 @@ fn test_context(workspace: &Path) -> ToolContext {
         session_id: None,
         full_access: false,
         read_only: false,
+        tool_activator: None,
     }
 }
 
@@ -260,6 +261,7 @@ async fn exec_cancel_aborts_running_command() {
         session_id: None,
         full_access: false,
         read_only: false,
+        tool_activator: None,
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();

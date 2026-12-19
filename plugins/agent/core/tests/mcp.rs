@@ -48,6 +48,7 @@ async fn host_mcp_tool_is_only_visible_and_callable_in_allowed_workspaces() {
         session_id: None,
         full_access: false,
         read_only: false,
+        tool_activator: None,
     };
     let error = registry
         .get("mcp__local__echo")
@@ -122,6 +123,7 @@ async fn host_mcp_tool_calls_mcp_call_over_http() {
         session_id: None,
         full_access: false,
         read_only: false,
+        tool_activator: None,
     };
     let output = tool
         .execute(&context, json!({"text": "hi"}))

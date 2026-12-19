@@ -225,6 +225,7 @@ impl SessionInner {
             session_id: None,
             full_access,
             read_only: false,
+            tool_activator: None,
         };
         let mut events = vec![
             HookEvent::Started {

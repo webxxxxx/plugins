@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.22",
+      "date": "2026-12-20",
+      "changes": [
+        "搜索命中后动态激活宿主工具（可选增强）：host_tools_search 将命中项在会话内激活为可读名直接工具，下一模型步骤携带完整 schema 并可直接调用（host_tools_call 保留兜底）；按会话隔离、不持久化、可 clear_activated_tools 清理，单会话上限 8 个并标记 limit_reached；激活仍经过目录/项目/预设/只读与权限过滤，搜索结果附带逐项 activated 与 activation 汇总。"
+      ]
+    },
+    {
       "version": "0.41.21",
       "date": "2026-12-20",
       "changes": [
