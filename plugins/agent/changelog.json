@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.37.2",
+      "date": "2026-12-19",
+      "changes": [
+        "修复停止回合后继续对话报 HTTP 400（assistant tool_calls 缺少对应 tool 结果）：核心在工具阶段因取消/审批拒绝/审批处理器缺失等中止时，为尚未返回结果的 tool_call 自动补齐合成 tool 结果并写入历史与 JSONL。"
+      ]
+    },
+    {
       "version": "0.37.1",
       "date": "2026-12-19",
       "changes": [

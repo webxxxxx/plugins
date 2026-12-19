@@ -492,6 +492,7 @@ impl SessionInner {
                             .await
                             .is_err()
                         {
+                            self.record_missing_tool_results(turn_id, &tool_calls).await;
                             return;
                         }
                         if self
@@ -499,6 +500,7 @@ impl SessionInner {
                             .await
                             .is_err()
                         {
+                            self.record_missing_tool_results(turn_id, &tool_calls).await;
                             return;
                         }
                         if tool_calls.is_empty() {
@@ -536,8 +538,9 @@ impl SessionInner {
             };
 
             if let ToolLoopControl::Stop =
-                self.run_tool_calls(turn_id, tool_calls, &cancel, &tx).await
+                self.run_tool_calls(turn_id, &tool_calls, &cancel, &tx).await
             {
+                self.record_missing_tool_results(turn_id, &tool_calls).await;
                 return;
             }
         }
@@ -804,7 +807,7 @@ impl SessionInner {
     async fn run_tool_calls(
         &self,
         turn_id: TurnId,
-        tool_calls: Vec<ToolCall>,
+        tool_calls: &[ToolCall],
         cancel: &CancelToken,
         tx: &mpsc::Sender<AgentEvent>,
     ) -> ToolLoopControl {
@@ -1079,6 +1082,31 @@ impl SessionInner {
         self.persist_message(turn_id, &message).await?;
         self.history.lock().await.push(message);
         Ok(())
+    }
+
+    async fn record_missing_tool_results(&self, turn_id: TurnId, tool_calls: &[ToolCall]) {
+        let missing: Vec<String> = {
+            let history = self.history.lock().await;
+            let recorded: std::collections::HashSet<String> = history
+                .iter()
+                .filter(|message| message.role == Role::Tool)
+                .filter_map(|message| message.tool_call_id.clone())
+                .collect();
+            tool_calls
+                .iter()
+                .filter(|call| !recorded.contains(&call.id))
+                .map(|call| call.id.clone())
+                .collect()
+        };
+        for call_id in missing {
+            let _ = self
+                .record_tool_result(
+                    turn_id,
+                    &call_id,
+                    "工具调用已中断，未返回结果（自动补齐）。".to_string(),
+                )
+                .await;
+        }
     }
 }
 
