@@ -36,7 +36,14 @@ fn the_manifest_capabilities_match_the_sdk() {
         .collect();
     served.sort();
     assert_eq!(declared, served);
-    assert_eq!(served, vec!["call".to_string(), "tools".to_string()]);
+    assert_eq!(
+        served,
+        vec![
+            "call".to_string(),
+            "servers".to_string(),
+            "tools".to_string()
+        ]
+    );
 }
 
 #[test]

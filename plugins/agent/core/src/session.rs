@@ -380,7 +380,7 @@ impl SessionInner {
             }
             let context_messages = self.model_context().await;
             let mut request = ModelRequest::new(context_messages, cancel.clone());
-            let specs = self.deps.tools.specs();
+            let specs = self.deps.tools.specs_for(&self.workspace);
             if !specs.is_empty() {
                 request = request.with_tools(specs);
             }
@@ -752,7 +752,12 @@ impl SessionInner {
                     continue;
                 }
             };
-            let Some(tool) = self.deps.tools.get(&call.name) else {
+            let Some(tool) = self
+                .deps
+                .tools
+                .get(&call.name)
+                .filter(|tool| tool.applies_to(&self.workspace))
+            else {
                 if let Err(error) = self
                     .record_tool_result(turn_id, &call.id, format!("未知工具：{}", call.name))
                     .await

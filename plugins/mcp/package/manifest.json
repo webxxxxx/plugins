@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "mcp",
   "name": "MCP 出站客户端",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "desc": "MCP 出站客户端：把外部 MCP server 的工具暴露成 mcp.tools / mcp.call；配置里的字符串（headers / env / url）可以用 ${secret:组.项} 从 secret 组件取值",
   "category": "tools",
   "author": {
@@ -26,6 +26,47 @@
     ]
   },
   "capabilities": [
+    {
+      "name": "servers",
+      "desc": "列出 mcp config 中已配置的 server 名称、传输类型与超时（不返回 URL/headers/env/command 等敏感配置）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "transport": {
+                  "type": "string"
+                },
+                "timeout_ms": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "transport"
+              ]
+            }
+          },
+          "cache_ttl_s": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "servers"
+        ]
+      }
+    },
     {
       "name": "tools",
       "desc": "列出一个外部 MCP server 的工具（按 server + 鉴权指纹有界缓存；refresh=true 强制重取）",
