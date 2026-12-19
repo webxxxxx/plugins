@@ -339,6 +339,11 @@ struct ActiveSession {
     session: Arc<Session>,
     running: bool,
     generation: u64,
+    /// Keep the Core that opened this Session alive while it is active.
+    /// Replacing `InnerState::core` (MCP config rebuild) otherwise drops the
+    /// old Core, whose `CoreInner::drop` shuts down its registry and closes the
+    /// active Session out from under the UI.
+    _core_guard: Core,
 }
 
 struct InnerState {
@@ -1000,6 +1005,7 @@ impl AgentPlugin {
             session: Arc::clone(&session),
             running: false,
             generation,
+            _core_guard: state.core.clone(),
         });
         drop(state);
         self.persist_active(id);
@@ -1030,6 +1036,7 @@ impl AgentPlugin {
                         session: Arc::clone(&session),
                         running: false,
                         generation,
+                        _core_guard: state.core.clone(),
                     });
                     return Ok(session);
                 }
@@ -2071,6 +2078,7 @@ impl AgentPlugin {
                     session: Arc::new(session),
                     running: false,
                     generation,
+                    _core_guard: inner.core.clone(),
                 });
             } else {
                 inner.core = core;
@@ -2972,6 +2980,7 @@ impl AgentPlugin {
                 session,
                 running: false,
                 generation,
+                _core_guard: state.core.clone(),
             });
             drop(state);
             self.persist_active(id);
@@ -3171,6 +3180,7 @@ impl AgentPlugin {
                 session,
                 running: false,
                 generation,
+                _core_guard: state.core.clone(),
             });
             drop(state);
             {
@@ -5113,6 +5123,38 @@ mod tests {
         assert!(second.len() <= 64);
         let long = unique_mcp_tool_name(&"s".repeat(100), &"t".repeat(100), &mut names);
         assert!(long.len() <= 64);
+    }
+
+    #[test]
+    fn rebuilding_core_keeps_the_active_session_usable() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: start_text_model(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = state["session_id"].as_str().expect("session").to_string();
+        // mcp_save rebuilds the Core for new sessions while the active session
+        // must stay alive on the old Core; no projects means no host MCP call.
+        call_json(
+            &mut plugin,
+            "mcp_save",
+            &json!({"name": "noop-mcp", "enabled": true, "projects": []}),
+        );
+        call_json(
+            &mut plugin,
+            "chat",
+            &json!({"prompt": "after core rebuild"}),
+        );
+        let state = wait_idle(&mut plugin);
+        assert_eq!(state["session_id"], session_id);
+        assert!(state["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .any(|message| message["role"] == "assistant" && message["content"] == "done"));
     }
 
     #[test]
