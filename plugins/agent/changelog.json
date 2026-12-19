@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.34.6",
+      "date": "2026-12-19",
+      "changes": [
+        "修复 turn rail 点击：超大单条消息先截断内容/工具参数再按帧预算裁剪，返回 messages_offset/messages_total/user_turns_before；前端按真实 turn 编号渲染并在缺失时通过 session_view 分页懒加载历史后滚动。",
+        "设置按钮靠左、版本号靠右（space-between）。"
+      ]
+    },
+    {
       "version": "0.34.5",
       "date": "2026-12-19",
       "changes": [
