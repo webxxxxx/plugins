@@ -22,7 +22,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Directories that never travel from a template into a project.
 const SKIP_DIRS: &[&str] = &[
-    "target", "dist", "out", "node_modules", ".git", ".idea", ".vscode",
+    "target",
+    "dist",
+    "out",
+    "node_modules",
+    ".git",
+    ".idea",
+    ".vscode",
 ];
 
 pub const LANGUAGES: &[&str] = &["rust", "c", "shell", "powershell", "script", "app"];
@@ -106,7 +112,10 @@ impl Repo {
                     format!("git clone {spec}: {error} (a repository spec needs git on PATH)")
                 })?;
             if !status.success() {
-                return Err(format!("git clone {spec} exited {}", status.code().unwrap_or(-1)));
+                return Err(format!(
+                    "git clone {spec} exited {}",
+                    status.code().unwrap_or(-1)
+                ));
             }
             check_repo_layout(&cache)?;
         }
@@ -158,7 +167,13 @@ fn repo_cache(spec: &str) -> PathBuf {
     }
     let slug: String = spec
         .chars()
-        .map(|value| if value.is_ascii_alphanumeric() { value } else { '-' })
+        .map(|value| {
+            if value.is_ascii_alphanumeric() {
+                value
+            } else {
+                '-'
+            }
+        })
         .collect();
     let slug: String = slug.trim_matches('-').chars().take(40).collect();
     let slug = slug.trim_matches('-');
@@ -290,11 +305,7 @@ pub fn parse_meta(base: &Value) -> Result<Meta, String> {
 ///
 /// `None` means no layer changed anything for this platform, so `package/` is
 /// packaged as it is.
-pub fn merged_manifest(
-    root: &Path,
-    base: &Value,
-    platform: &str,
-) -> Result<Option<Value>, String> {
+pub fn merged_manifest(root: &Path, base: &Value, platform: &str) -> Result<Option<Value>, String> {
     let mut merged = base.clone();
     let mut changed = false;
     for scope in [family(platform), platform] {
@@ -424,6 +435,10 @@ pub fn assert_icons(root: &Path, manifest: &Manifest) -> Result<(), String> {
 pub struct Recipe {
     #[serde(default)]
     pub build: Option<BuildSpec>,
+    /// `core` makes the host bundler keep the core package kind. Omitted or
+    /// `plugin` is an ordinary plugin package.
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -443,6 +458,18 @@ pub fn read_recipe(root: &Path) -> Result<Option<Recipe>, String> {
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|error| format!("parse {}: {}", path.display(), error))
+}
+
+/// Whether `build.json` asks the host bundler for a core package. Unknown
+/// kinds are rejected before any build work happens.
+pub fn core_kind_from_recipe(recipe: Option<&Recipe>) -> Result<bool, String> {
+    match recipe.and_then(|recipe| recipe.kind.as_deref()) {
+        None | Some("plugin") => Ok(false),
+        Some("core") => Ok(true),
+        Some(other) => Err(format!(
+            "build.json kind must be \"core\", \"plugin\", or omitted; got {other:?}"
+        )),
+    }
 }
 
 /// Expand `{name}`, `{version}` and `{platform}` in a recipe string.
@@ -559,7 +586,10 @@ fn build_from_recipe_impl(
     let mut command = Command::new(&program);
     command.args(&args).current_dir(root);
     command.env("SVCD_DEVICE", device);
-    for layer in [spec.env.get("*"), spec.env.get(platform)].into_iter().flatten() {
+    for layer in [spec.env.get("*"), spec.env.get(platform)]
+        .into_iter()
+        .flatten()
+    {
         for (key, value) in layer {
             command.env(
                 key,
@@ -607,7 +637,11 @@ fn build_from_recipe_impl(
         (built_name.clone(), false)
     };
 
-    let target = root.join("package").join("payload").join("bin").join(&final_name);
+    let target = root
+        .join("package")
+        .join("payload")
+        .join("bin")
+        .join(&final_name);
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("create {}: {}", parent.display(), error))?;
@@ -619,8 +653,7 @@ fn build_from_recipe_impl(
     if stale != target {
         let _ = fs::remove_file(&stale);
     }
-    fs::copy(&built, &target)
-        .map_err(|error| format!("copy {}: {}", built.display(), error))?;
+    fs::copy(&built, &target).map_err(|error| format!("copy {}: {}", built.display(), error))?;
     // Only rewrite `exec.path` when the artifact was renamed to carry the
     // manifest's name plus `.exe`.
     if renamed {
@@ -662,7 +695,8 @@ pub fn assert_payload(package_dir: &Path) -> Result<(), String> {
 
 fn count_files(dir: &Path) -> Result<usize, String> {
     let mut count = 0;
-    let entries = fs::read_dir(dir).map_err(|error| format!("read {}: {}", dir.display(), error))?;
+    let entries =
+        fs::read_dir(dir).map_err(|error| format!("read {}: {}", dir.display(), error))?;
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -745,7 +779,6 @@ pub fn languages_for(platforms: &[String]) -> Vec<&'static str> {
     available
 }
 
-
 /// The overlay a plugin declares for one name — a triple or a family.
 pub fn read_overlay(root: &Path, platform: &str) -> Result<Option<Value>, String> {
     let path = overlay_path(root, platform);
@@ -823,7 +856,8 @@ fn files_in(dir: &Path) -> Result<Vec<String>, String> {
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
-    let entries = fs::read_dir(dir).map_err(|error| format!("read {}: {}", dir.display(), error))?;
+    let entries =
+        fs::read_dir(dir).map_err(|error| format!("read {}: {}", dir.display(), error))?;
     let mut found = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| format!("read {}: {}", dir.display(), error))?;
@@ -910,11 +944,7 @@ fn materialize_scripts(
 /// `platforms/<triple>/components/` (outside `package/`, like every other
 /// per-platform input). The host bundler only reads `components/*.spk` at the
 /// bundle root, so the staged copy gets this platform's set and nothing else.
-fn materialize_components(
-    root: &Path,
-    package_dir: &Path,
-    platform: &str,
-) -> Result<(), String> {
+fn materialize_components(root: &Path, package_dir: &Path, platform: &str) -> Result<(), String> {
     let source = root.join("platforms").join(platform).join("components");
     if !source.is_dir() {
         return Ok(());
@@ -926,8 +956,8 @@ fn materialize_components(
     }
     fs::create_dir_all(&target)
         .map_err(|error| format!("create {}: {}", target.display(), error))?;
-    for entry in fs::read_dir(&source)
-        .map_err(|error| format!("read {}: {}", source.display(), error))?
+    for entry in
+        fs::read_dir(&source).map_err(|error| format!("read {}: {}", source.display(), error))?
     {
         let entry = entry.map_err(|error| format!("read {}: {}", source.display(), error))?;
         let path = entry.path();
@@ -942,8 +972,7 @@ fn materialize_components(
             ));
         }
         let copy = target.join(name.as_ref());
-        fs::copy(&path, &copy)
-            .map_err(|error| format!("copy {}: {}", path.display(), error))?;
+        fs::copy(&path, &copy).map_err(|error| format!("copy {}: {}", path.display(), error))?;
     }
     Ok(())
 }
@@ -1134,20 +1163,14 @@ pub fn stage_package(
             if let Some(check) = view.get_mut("configCheck") {
                 rewrite_entry_path(check, &declared, exec);
             }
-            if let Some(capabilities) = view
-                .get_mut("capabilities")
-                .and_then(Value::as_array_mut)
-            {
+            if let Some(capabilities) = view.get_mut("capabilities").and_then(Value::as_array_mut) {
                 for capability in capabilities {
                     if let Some(hook) = capability.get_mut("hook") {
                         rewrite_entry_path(hook, &declared, exec);
                     }
                 }
             }
-            if let Some(lifecycle) = view
-                .get_mut("lifecycle")
-                .and_then(Value::as_object_mut)
-            {
+            if let Some(lifecycle) = view.get_mut("lifecycle").and_then(Value::as_object_mut) {
                 for action in ["start", "started", "stop", "status"] {
                     if let Some(hook) = lifecycle.get_mut(action) {
                         rewrite_entry_path(hook, &declared, exec);
@@ -1210,11 +1233,10 @@ impl TempStage {
             .duration_since(UNIX_EPOCH)
             .map(|value| value.as_nanos())
             .unwrap_or(0);
-        let root = std::env::temp_dir().join(format!(
-            "plugin-tools-stage-{}-{stamp}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&root).map_err(|error| format!("create {}: {}", root.display(), error))?;
+        let root =
+            std::env::temp_dir().join(format!("plugin-tools-stage-{}-{stamp}", std::process::id()));
+        fs::create_dir_all(&root)
+            .map_err(|error| format!("create {}: {}", root.display(), error))?;
         Ok(TempStage { root })
     }
 
@@ -1277,8 +1299,21 @@ pub fn pack(
     out: Option<&Path>,
     exec: Option<&str>,
     fat: bool,
+    core_kind: bool,
 ) -> Result<PathBuf, String> {
-    pack_with(root, package_dir, package, key, out, exec, fat, None, None, false)
+    pack_with(
+        root,
+        package_dir,
+        package,
+        key,
+        out,
+        exec,
+        fat,
+        core_kind,
+        None,
+        None,
+        false,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1290,6 +1325,7 @@ fn pack_with(
     out: Option<&Path>,
     exec: Option<&str>,
     fat: bool,
+    core_kind: bool,
     host_bin: Option<&str>,
     timeout: Option<Duration>,
     quiet: bool,
@@ -1324,6 +1360,11 @@ fn pack_with(
     // 复合包的完整包开关：宿主只认 --fat，默认精简。
     if fat {
         args.push("--fat".into());
+    }
+    // 宿主 bundler 只认打包调用传入的 --kind；build.json 的 kind=core 要透传。
+    if core_kind {
+        args.push("--kind".into());
+        args.push("core".into());
     }
     match key {
         Some(key) => {
@@ -1361,9 +1402,7 @@ fn run_status(
         .spawn()
         .map_err(|error| format!("{label}: {error}"))?;
     let Some(timeout) = timeout else {
-        return child
-            .wait()
-            .map_err(|error| format!("{label}: {error}"));
+        return child.wait().map_err(|error| format!("{label}: {error}"));
     };
     let started = Instant::now();
     loop {
@@ -1527,7 +1566,11 @@ fn set_interpreter(project: &Path, windows: bool) -> Result<(), String> {
     })
 }
 
-fn write_overlay(project: &Path, platform: &str, manifest: &serde_json::Value) -> Result<(), String> {
+fn write_overlay(
+    project: &Path,
+    platform: &str,
+    manifest: &serde_json::Value,
+) -> Result<(), String> {
     let dir = project.join("platforms");
     fs::create_dir_all(&dir).map_err(|error| format!("create {}: {}", dir.display(), error))?;
     write_json(&dir.join(format!("{platform}.json")), manifest)
@@ -1641,6 +1684,7 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
     let meta = parse_meta(&base)?;
     let id = plugin_id_of(root, meta.id.as_deref())?;
     let recipe = read_recipe(root)?;
+    let core_kind = core_kind_from_recipe(recipe.as_ref())?;
     let project = read_project(root)?;
     let composite = composite_project(root);
     let fat = match request.fat {
@@ -1654,12 +1698,14 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
         );
     }
     let units = resolve_units(root, request.platform, request.device)?;
-    let units: Vec<_> =
-        if request.platform.is_some() && request.device.is_none() {
-            units.into_iter().filter(|unit| unit.device.is_none()).collect()
-        } else {
-            units
-        };
+    let units: Vec<_> = if request.platform.is_some() && request.device.is_none() {
+        units
+            .into_iter()
+            .filter(|unit| unit.device.is_none())
+            .collect()
+    } else {
+        units
+    };
     if (request.stage.is_some() || request.out.is_some()) && units.len() > 1 {
         return Err(
             "--stage/--out hold one package: pass --platform (and --device for a variant) to pick one unit"
@@ -1674,7 +1720,10 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
     let mut packages = Vec::new();
     for unit in &units {
         let platform = unit.platform.as_str();
-        let merged = match (merged_manifest(root, &base, platform)?, unit.device.as_deref()) {
+        let merged = match (
+            merged_manifest(root, &base, platform)?,
+            unit.device.as_deref(),
+        ) {
             (Some(merged), Some(device)) => Some(with_device_compat(merged, device)),
             (None, Some(device)) => Some(with_device_compat(base.clone(), device)),
             (merged, None) => merged,
@@ -1749,6 +1798,7 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
             if units.len() == 1 { request.out } else { None },
             exec.as_deref(),
             fat,
+            core_kind,
             host_bin,
             request.timeout,
             true,
@@ -1756,8 +1806,9 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
         if composite {
             if let Some(dir) = request.stage {
                 let marker = if fat { "fat\n" } else { "thin\n" };
-                fs::write(dir.join("bundle"), marker)
-                    .map_err(|error| format!("write {}: {}", dir.join("bundle").display(), error))?;
+                fs::write(dir.join("bundle"), marker).map_err(|error| {
+                    format!("write {}: {}", dir.join("bundle").display(), error)
+                })?;
             }
         }
         if request.verify {
@@ -1823,9 +1874,9 @@ pub fn valid_name(name: &str) -> bool {
         _ => return false,
     }
     name.len() <= 64
-        && name
-            .chars()
-            .all(|value| value.is_ascii_lowercase() || value.is_ascii_digit() || matches!(value, '-' | '_'))
+        && name.chars().all(|value| {
+            value.is_ascii_lowercase() || value.is_ascii_digit() || matches!(value, '-' | '_')
+        })
 }
 
 pub fn pascal(name: &str) -> String {
@@ -1861,7 +1912,8 @@ pub fn instantiate(
     desc: &str,
 ) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|error| format!("create {}: {}", to.display(), error))?;
-    let entries = fs::read_dir(from).map_err(|error| format!("read {}: {}", from.display(), error))?;
+    let entries =
+        fs::read_dir(from).map_err(|error| format!("read {}: {}", from.display(), error))?;
     for entry in entries.flatten() {
         let source = entry.path();
         let file_name = entry.file_name().to_string_lossy().to_string();
@@ -1921,7 +1973,8 @@ pub fn vendor_sdk(repo: &Repo, project: &Path, language: &str) -> Result<(), Str
     };
     match language {
         "shell" => {
-            fs::create_dir_all(&lib).map_err(|error| format!("create {}: {}", lib.display(), error))?;
+            fs::create_dir_all(&lib)
+                .map_err(|error| format!("create {}: {}", lib.display(), error))?;
             fs::copy(
                 repo.root.join("sdk").join("shell").join("svcd-plugin.sh"),
                 lib.join("svcd-plugin.sh"),
@@ -1931,29 +1984,38 @@ pub fn vendor_sdk(repo: &Repo, project: &Path, language: &str) -> Result<(), Str
         // `script` ships a POSIX script and a PowerShell one, so the project needs
         // both SDKs; each package gets only the half its scripts use.
         "script" => {
-            fs::create_dir_all(&lib).map_err(|error| format!("create {}: {}", lib.display(), error))?;
+            fs::create_dir_all(&lib)
+                .map_err(|error| format!("create {}: {}", lib.display(), error))?;
             fs::copy(
                 repo.root.join("sdk").join("shell").join("svcd-plugin.sh"),
                 lib.join("svcd-plugin.sh"),
             )
             .map_err(|error| format!("vendor shell sdk: {error}"))?;
             fs::copy(
-                repo.root.join("sdk").join("powershell").join("SvcdPlugin.ps1"),
+                repo.root
+                    .join("sdk")
+                    .join("powershell")
+                    .join("SvcdPlugin.ps1"),
                 lib.join("SvcdPlugin.ps1"),
             )
             .map_err(|error| format!("vendor powershell sdk: {error}"))?;
         }
         "powershell" => {
-            fs::create_dir_all(&lib).map_err(|error| format!("create {}: {}", lib.display(), error))?;
+            fs::create_dir_all(&lib)
+                .map_err(|error| format!("create {}: {}", lib.display(), error))?;
             fs::copy(
-                repo.root.join("sdk").join("powershell").join("SvcdPlugin.ps1"),
+                repo.root
+                    .join("sdk")
+                    .join("powershell")
+                    .join("SvcdPlugin.ps1"),
                 lib.join("SvcdPlugin.ps1"),
             )
             .map_err(|error| format!("vendor powershell sdk: {error}"))?;
         }
         "c" => {
             let src = project.join("src");
-            fs::create_dir_all(&src).map_err(|error| format!("create {}: {}", src.display(), error))?;
+            fs::create_dir_all(&src)
+                .map_err(|error| format!("create {}: {}", src.display(), error))?;
             fs::copy(
                 repo.root.join("sdk").join("c").join("svcd_plugin.h"),
                 src.join("svcd_plugin.h"),
@@ -1985,7 +2047,8 @@ pub fn vendor_sdk(repo: &Repo, project: &Path, language: &str) -> Result<(), Str
 /// Copy one SDK tree into a created project, skipping build output.
 fn copy_sdk_tree(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|error| format!("create {}: {}", to.display(), error))?;
-    let entries = fs::read_dir(from).map_err(|error| format!("read {}: {}", from.display(), error))?;
+    let entries =
+        fs::read_dir(from).map_err(|error| format!("read {}: {}", from.display(), error))?;
     for entry in entries.flatten() {
         let source = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
@@ -2011,7 +2074,8 @@ pub fn sync(repo: &Repo) -> Result<usize, String> {
         if !dir.is_dir() {
             continue;
         }
-        let entries = fs::read_dir(&dir).map_err(|error| format!("read {}: {}", dir.display(), error))?;
+        let entries =
+            fs::read_dir(&dir).map_err(|error| format!("read {}: {}", dir.display(), error))?;
         for entry in entries.flatten() {
             let package = entry.path().join("package");
             if !package.join("manifest.json").is_file() {
@@ -2066,7 +2130,9 @@ fn refresh_sdk(repo: &Path, lib: &Path) {
         ("SvcdPlugin.ps1", ["sdk", "powershell", "SvcdPlugin.ps1"]),
     ] {
         if lib.join(name).exists() {
-            let source = from.iter().fold(repo.to_path_buf(), |path, part| path.join(part));
+            let source = from
+                .iter()
+                .fold(repo.to_path_buf(), |path, part| path.join(part));
             let _ = fs::copy(source, lib.join(name));
         }
     }
@@ -2153,11 +2219,13 @@ impl Project {
 pub fn write_project(project: &Path, meta: &Project) -> Result<(), String> {
     let path = project.join(".plugin.json");
     let text = serde_json::to_string_pretty(meta).map_err(|error| error.to_string())?;
-    fs::write(&path, format!("{text}\n")).map_err(|error| format!("write {}: {}", path.display(), error))
+    fs::write(&path, format!("{text}\n"))
+        .map_err(|error| format!("write {}: {}", path.display(), error))
 }
 
 /// Read `.plugin.json` when it exists; a plugin without one declares nothing.
-pub fn read_project(project: &Path) -> Result<Project, String> {    let path = project.join(".plugin.json");
+pub fn read_project(project: &Path) -> Result<Project, String> {
+    let path = project.join(".plugin.json");
     if !path.exists() {
         return Ok(Project {
             name: String::new(),
@@ -2245,9 +2313,9 @@ pub fn resolve_units(
         match units.len() {
             0 => {
                 return Err(format!(
-                    "no build unit for --device {want}: .plugin.json declares no such variant on {}",
-                    platform.unwrap_or("the declared platforms")
-                ))
+                "no build unit for --device {want}: .plugin.json declares no such variant on {}",
+                platform.unwrap_or("the declared platforms")
+            ))
             }
             1 => {}
             _ => {
@@ -2384,7 +2452,14 @@ mod tests {
         ] {
             assert!(is_git_spec(url), "{url} should be a git spec");
         }
-        for path in [".", "..", "../plugins", "/opt/templates", "C:\\plugins", "templates"] {
+        for path in [
+            ".",
+            "..",
+            "../plugins",
+            "/opt/templates",
+            "C:\\plugins",
+            "templates",
+        ] {
             assert!(!is_git_spec(path), "{path} should be a local path");
         }
     }
@@ -2447,14 +2522,16 @@ mod tests {
             manifest["capabilities"][0]["hook"]["path"],
             "payload/bin/demo.exe"
         );
-        assert_eq!(manifest["lifecycle"]["stop"]["path"], "payload/bin/demo.exe");
+        assert_eq!(
+            manifest["lifecycle"]["stop"]["path"],
+            "payload/bin/demo.exe"
+        );
         // The authored manifest is untouched: other platforms still get it.
         let bytes = fs::read(root.join("package/manifest.json")).unwrap();
         let base: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(base["exec"]["path"], "payload/bin/demo");
         let _ = fs::remove_dir_all(root);
     }
-
 
     /// `configCheck` runs the plugin's own binary on a candidate config. Windows
     /// stages `demo.exe`, so a check that still named `demo` would point at a
@@ -2491,8 +2568,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let manifest: Value = serde_json::from_slice(&fs::read(staged.join("manifest.json")).unwrap())
-            .unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(staged.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["exec"]["path"], "payload/bin/demo.exe");
         assert_eq!(manifest["configCheck"]["path"], "payload/bin/demo.exe");
         // The arguments are the manifest's own and stay as written.
@@ -2515,8 +2592,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let manifest: Value = serde_json::from_slice(&fs::read(staged.join("manifest.json")).unwrap())
-            .unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(staged.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["configCheck"]["path"], "payload/bin/check.sh");
         let _ = fs::remove_dir_all(root);
     }
@@ -2585,16 +2662,33 @@ mod tests {
     #[test]
     fn placeholders_expand() {
         assert_eq!(
-            expand("target/release/{name}-{version}-{platform}", "hello", "1.0.0", "x86_64-pc-windows-msvc"),
+            expand(
+                "target/release/{name}-{version}-{platform}",
+                "hello",
+                "1.0.0",
+                "x86_64-pc-windows-msvc"
+            ),
             "target/release/hello-1.0.0-x86_64-pc-windows-msvc"
         );
         // `{device}` is the variant's id, empty for the universal package.
         assert_eq!(
-            expand_unit("out/{platform}/{device}", "wg", "1.0.0", "aarch64-unknown-linux-musl", "sr6110"),
+            expand_unit(
+                "out/{platform}/{device}",
+                "wg",
+                "1.0.0",
+                "aarch64-unknown-linux-musl",
+                "sr6110"
+            ),
             "out/aarch64-unknown-linux-musl/sr6110"
         );
         assert_eq!(
-            expand_unit("out/{platform}/{device}", "wg", "1.0.0", "aarch64-unknown-linux-musl", ""),
+            expand_unit(
+                "out/{platform}/{device}",
+                "wg",
+                "1.0.0",
+                "aarch64-unknown-linux-musl",
+                ""
+            ),
             "out/aarch64-unknown-linux-musl/"
         );
     }
@@ -2616,7 +2710,10 @@ mod tests {
 
     #[test]
     fn the_menus_list_values_only() {
-        assert_eq!(LANGUAGES, ["rust", "c", "shell", "powershell", "script", "app"]);
+        assert_eq!(
+            LANGUAGES,
+            ["rust", "c", "shell", "powershell", "script", "app"]
+        );
         assert_eq!(PLATFORMS.len(), 7);
         assert!(PLATFORMS.contains(&"x86_64-pc-windows-msvc"));
         assert!(PLATFORMS.contains(&"x86_64-unknown-linux-musl"));
@@ -2764,7 +2861,10 @@ mod tests {
     fn a_device_variant_replaces_the_compat_list() {
         let base = serde_json::json!({ "compat": { "devices": ["old"] }, "version": "1.0.0" });
         let narrowed = with_device_compat(base, "sr6110");
-        assert_eq!(narrowed["compat"], serde_json::json!({ "devices": ["sr6110"] }));
+        assert_eq!(
+            narrowed["compat"],
+            serde_json::json!({ "devices": ["sr6110"] })
+        );
         assert_eq!(narrowed["version"], "1.0.0");
     }
 
