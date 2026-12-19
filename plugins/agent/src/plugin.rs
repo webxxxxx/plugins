@@ -4551,6 +4551,48 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
             }
         }
     };
+    let direct_args = if path.is_dir() {
+        format!("/separate,\"{}\"", path.display())
+    } else {
+        format!("/select,\"{}\"", path.display())
+    };
+    let explorer_app = root.join("explorer.exe");
+    let direct_command = format!("\"{}\" {}", explorer_app.display(), direct_args);
+    let mut direct_command_line: Vec<u16> = std::ffi::OsStr::new(&direct_command)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let direct_application: Vec<u16> = explorer_app
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let direct_error = {
+        let mut process = PROCESS_INFORMATION::default();
+        let ok = unsafe {
+            CreateProcessWithTokenW(
+                raw_token.0,
+                LOGON_WITH_PROFILE,
+                direct_application.as_ptr(),
+                direct_command_line.as_mut_ptr(),
+                CREATE_UNICODE_ENVIRONMENT,
+                env.0,
+                std::ptr::null(),
+                &startup,
+                &mut process,
+            )
+        };
+        if ok == 0 {
+            format!(
+                "CreateProcessWithTokenW(explorer) 失败：{}",
+                std::io::Error::last_os_error()
+            )
+        } else {
+            let _process = Handle(process.hProcess);
+            let _thread = Handle(process.hThread);
+            return Ok(());
+        }
+    };
     let token_error = {
         let mut process = PROCESS_INFORMATION::default();
         let mut command_line = command_line.clone();
@@ -4579,7 +4621,7 @@ fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
         }
     };
     Err(format!(
-        "{raw_error}；{duplicated_error}；{token_error}；{privilege_diag}；session={session}"
+        "{raw_error}；{duplicated_error}；{direct_error}；{token_error}；{privilege_diag}；session={session}"
     ))
 }
 

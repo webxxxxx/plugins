@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.28.1",
+      "date": "2026-12-19",
+      "changes": [
+        "Session 0 打开文件夹：CreateProcessWithTokenW 优先直接启动 explorer.exe /separate，失败再回退 cmd start；保留诊断。"
+      ]
+    },
+    {
       "version": "0.28.0",
       "date": "2026-12-19",
       "changes": [
