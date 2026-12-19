@@ -1240,3 +1240,9 @@ body {
   background: #f2f6ff !important;
   color: #4f8df7 !important;
 }
+
+
+/* 当前打开会话高亮，hover 略深 */
+.agent-session-row.active { background: #f2f3f5 !important; }
+.agent-session-row:hover,
+.agent-session-row.active:hover { background: #e8ebef !important; }
