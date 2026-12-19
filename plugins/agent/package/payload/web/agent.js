@@ -47,6 +47,7 @@ const view = {
   sessionQuery: '',
   sessionSearchResults: null,
   sessionSearchTimer: null,
+  searchOpen: false,
   childUserTimes: new Map(),
   childLastUserAt: new Map(),
   quoteButton: null,
@@ -144,6 +145,7 @@ const ICON_PATHS = {
   paperclip: 'M21.44 11.05l-9.19 9.19a5 5 0 0 1-7.07-7.07l9.19-9.19a3 3 0 0 1 4.24 4.24l-9.2 9.19a1 1 0 0 1-1.41-1.41l8.48-8.48',
   shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35',
   pin: 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9',
   fork: 'M6 3v12a3 3 0 0 0 3 3h6M18 3v6M4 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM16 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM10 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
 };
@@ -984,35 +986,75 @@ function renderSessions() {
   const list = sessionList();
   if (!list) return;
   list.replaceChildren();
-  const createProjectButton = document.createElement('button');
-  createProjectButton.type = 'button';
-  createProjectButton.className = 'agent-project-create';
-  createProjectButton.textContent = '新建项目';
-  createProjectButton.title = '新建项目';
-  createProjectButton.setAttribute('aria-label', '新建项目');
-  createProjectButton.addEventListener('click', createProject);
-  list.append(createProjectButton);
+  const workspaceHeader = document.createElement('div');
+  workspaceHeader.className = 'agent-workspace-header';
+  const workspaceTitle = document.createElement('span');
+  workspaceTitle.className = 'agent-workspace-title';
+  workspaceTitle.textContent = '工作区';
+  const workspaceActions = document.createElement('span');
+  workspaceActions.className = 'agent-workspace-actions';
+  const searchButton = setIconButton(document.createElement('button'), 'search', '搜索会话');
+  searchButton.classList.add('agent-workspace-action');
+  searchButton.addEventListener('click', () => {
+    view.searchOpen = !view.searchOpen;
+    if (!view.searchOpen) {
+      window.clearTimeout(view.sessionSearchTimer);
+      view.sessionQuery = '';
+      view.sessionSearchResults = null;
+    }
+    renderSessions();
+    if (view.searchOpen) {
+      sessionList()?.querySelector('.agent-session-search-input')?.focus();
+    }
+  });
+  const newProjectButton = setIconButton(document.createElement('button'), 'folderPlus', '新建项目');
+  newProjectButton.classList.add('agent-workspace-action');
+  newProjectButton.addEventListener('click', createProject);
+  workspaceActions.append(searchButton, newProjectButton);
+  workspaceHeader.append(workspaceTitle, workspaceActions);
+  list.append(workspaceHeader);
 
-  const searchWrap = document.createElement('div');
-  searchWrap.className = 'agent-session-search';
-  const searchInput = document.createElement('input');
-  searchInput.type = 'search';
-  searchInput.className = 'agent-session-search-input';
-  searchInput.placeholder = '搜索会话标题或内容';
-  searchInput.setAttribute('aria-label', '搜索会话标题或内容');
-  searchInput.value = view.sessionQuery || '';
-  const searchClear = setIconButton(document.createElement('button'), 'close', '清除搜索');
-  searchClear.classList.add('agent-session-search-clear');
-  searchClear.hidden = !searchInput.value.trim();
-  searchWrap.append(searchInput, searchClear);
-  list.append(searchWrap);
+  let searchWrap = null;
+  if (view.searchOpen) {
+    searchWrap = document.createElement('div');
+    searchWrap.className = 'agent-session-search';
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'agent-session-search-input';
+    searchInput.placeholder = '搜索会话标题或内容';
+    searchInput.setAttribute('aria-label', '搜索会话标题或内容');
+    searchInput.value = view.sessionQuery || '';
+    const searchClear = setIconButton(document.createElement('button'), 'close', '清除搜索');
+    searchClear.classList.add('agent-session-search-clear');
+    searchClear.hidden = !searchInput.value.trim();
+    searchWrap.append(searchInput, searchClear);
+    list.append(searchWrap);
+  }
   const groupsBox = document.createElement('div');
   groupsBox.className = 'agent-session-groups';
   const resultsBox = document.createElement('div');
   resultsBox.className = 'agent-search-results';
   resultsBox.hidden = true;
   list.append(groupsBox, resultsBox);
+  if (view.searchOpen) {
+    const initialQuery = (view.sessionQuery || '').trim();
+    if (initialQuery) {
+      groupsBox.hidden = true;
+      resultsBox.hidden = false;
+      if (Array.isArray(view.sessionSearchResults)) {
+        renderSearchResults(resultsBox, view.sessionSearchResults);
+      } else {
+        const loading = document.createElement('div');
+        loading.className = 'agent-session-empty';
+        loading.textContent = '搜索中…';
+        resultsBox.append(loading);
+        runSearch(initialQuery);
+      }
+    }
+  }
 
+  const searchInput = searchWrap?.querySelector('.agent-session-search-input');
+  const searchClear = searchWrap?.querySelector('.agent-session-search-clear');
   const runSearch = async (query) => {
     try {
       const raw = await ui.invoke('session_search', { query }, { timeoutMs: 30000 });
@@ -1029,7 +1071,7 @@ function renderSessions() {
     }
   };
 
-  searchInput.addEventListener('input', () => {
+  searchInput?.addEventListener('input', () => {
     view.sessionQuery = searchInput.value;
     const query = searchInput.value.trim();
     searchClear.hidden = !query;
@@ -1050,7 +1092,7 @@ function renderSessions() {
     resultsBox.append(loading);
     view.sessionSearchTimer = window.setTimeout(() => runSearch(query), 250);
   });
-  searchClear.addEventListener('click', () => {
+  searchClear?.addEventListener('click', () => {
     window.clearTimeout(view.sessionSearchTimer);
     view.sessionQuery = '';
     view.sessionSearchResults = null;
@@ -1061,20 +1103,6 @@ function renderSessions() {
     groupsBox.hidden = false;
     searchInput.focus();
   });
-  const initialQuery = (view.sessionQuery || '').trim();
-  if (initialQuery) {
-    groupsBox.hidden = true;
-    resultsBox.hidden = false;
-    if (Array.isArray(view.sessionSearchResults)) {
-      renderSearchResults(resultsBox, view.sessionSearchResults);
-    } else {
-      const loading = document.createElement('div');
-      loading.className = 'agent-session-empty';
-      loading.textContent = '搜索中…';
-      resultsBox.append(loading);
-      runSearch(initialQuery);
-    }
-  }
 
   const visible = view.sessions.filter((session) => view.showArchived || !session.archived);
   const knownProjects = new Set(view.projects.map((project) => project.name));
@@ -1123,7 +1151,7 @@ function renderSessions() {
       'aria-label',
       collapsed ? `展开 ${group.name || '未分组'}` : `折叠 ${group.name || '未分组'}`,
     );
-    toggle.replaceChildren(iconSvg(collapsed ? 'chevronRight' : 'chevronDown', 12));
+    toggle.replaceChildren(iconSvg('folder', 14));
     const toggleGroup = () => {
       if (view.collapsedProjects.has(collapseKey)) view.collapsedProjects.delete(collapseKey);
       else view.collapsedProjects.add(collapseKey);
@@ -1137,15 +1165,12 @@ function renderSessions() {
     const name = document.createElement('span');
     name.className = 'agent-project-title';
     name.textContent = group.name || '未分组';
-    name.title = `${group.path || '未分组'}（双击展开/折叠会话列表）`;
+    name.title = `${group.path || '未分组'} · ${group.count} 个会话（双击展开/折叠会话列表）`;
     name.addEventListener('dblclick', (event) => {
       event.stopPropagation();
       toggleGroup();
     });
-    const count = document.createElement('span');
-    count.className = 'agent-project-count';
-    count.textContent = String(group.count);
-    header.append(toggle, name, count);
+    header.append(toggle, name);
     if (!group.legacy) {
       const actions = document.createElement('span');
       actions.className = 'agent-project-actions';
