@@ -22,6 +22,7 @@ fn test_context(workspace: &Path) -> ToolContext {
         read_roots: Vec::new(),
         session_id: None,
         full_access: false,
+        read_only: false,
     }
 }
 
@@ -258,6 +259,7 @@ async fn exec_cancel_aborts_running_command() {
         read_roots: Vec::new(),
         session_id: None,
         full_access: false,
+        read_only: false,
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();

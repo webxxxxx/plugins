@@ -33,6 +33,8 @@
 - Web 工具：`web_tools=true` 时注册 `web_search` / `web_fetch`，分别调用本机 svcd 的 `web-search.search` / `web-fetch.fetch`（需先安装对应 SPK 插件）；两者按只读工具自动放行，不进入审批，只读会话与 read 子代理也可调用；不可用时工具返回明确错误，不阻塞基本对话。
 - MCP 工具权限：MCP 工具按宿主 `tools/list` 的 `annotations.readOnlyHint` 分类，`true` 映射只读自动放行，`false`、缺失或非布尔值都按写工具进入审批；工具加载与 MCP 诊断共用同一判定。
 - 宿主工具目录：`host_tools=true`（默认）时通过系统组件 MCP 的 `local` server 拉取宿主工具目录，不再把每个宿主工具的 schema 常驻注入模型；只注册 `host_tools_search` / `host_tools_describe` / `host_tools_call` 三个元工具，按需搜索、查看 inputSchema 并调用（内部走 `mcp.call` server=local）。开放宿主插件能力、flow 与 svcd 非生命周期管理工具；排除 `agent.*` 自身能力、所有 `*.start`、`svcd.start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade` 与 `mcp.call`。搜索/调用只遍历过滤后的目录，结果有数量与长度上限，调用参数按 inputSchema 做保守校验并应用目标的读写权限与审批。宿主工具建立 canonical 名到可读名称的映射（如 `webxui_list_pages` / `svcd_services`，canonical 仍用于 `mcp.call`，describe/call 两者均接受），描述包含插件/服务显示名（通过 `svcd.services` 获取）、用途、只读/写与生命周期禁用/先搜索目录等约束，长度有界；inputSchema 统一规范化为对象 schema，异常 schema 降级为空对象并标注；宿主 `file.*` 与已启用的 `web-search.search` / `web-fetch.fetch` 不再进入目录，分别由原生文件工具和 `web_search` / `web_fetch` 取代，搜索与报错中会说明替代关系。工具对所有项目工作区可用（含运行期新建项目），只读提示缺失按写处理；关闭后不加载任何宿主 local 工具。宿主内通过插件桥 `svcd.call`（SDK Peer）调用宿主能力，避免 LAN 认证下 HTTP 401；HTTP 仅作为无宿主/测试回退。设置页 MCP 面板与诊断会显示 local 桥接状态。
+- 工具组与过滤：宿主工具按分组暴露（`host_read` 只读、`svcd` 运维、`flow` 流程、插件/服务 id 分组）；配置 `tool_groups`（空=全部）控制启用组，`host_tool_projects` 可按项目名分配工具组/插件（`{projects, all_projects, groups, plugins}` 数组，未匹配项目不加载宿主工具）；每个 Agent 预设可选 `tool_groups` 与 `host_tools` 白名单（旧预设缺省字段继承全局配置，保存/切换预设会重建 core），设置页预设编辑可修改。只读会话（`read_only`）的模型工具列表只暴露只读工具，宿主目录搜索/描述/调用也只允许只读条目；写工具在写会话中按目标权限进入审批。
+- 常驻宿主工具：配置 `resident_host_tools`（默认 `["svcd.services"]`）把少量高频宿主工具以可读名直接注册到模型工具列表，仍受项目/预设/模式与审批约束；常驻数量上限 8 个，超出部分继续走 `host_tools_search` 目录，并在系统提示/运行时上下文提示启用工具组或使用搜索。
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束与可用技能目录；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。
@@ -97,9 +99,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.41.18-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.41.19-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.41.18-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.41.19-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 

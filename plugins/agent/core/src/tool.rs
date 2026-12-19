@@ -95,6 +95,8 @@ pub struct ToolContext {
     pub session_id: Option<crate::ids::SessionId>,
     /// 完全权限模式：允许文件与命令工具访问工作区之外的路径。
     pub full_access: bool,
+    /// 当前会话是否只读：模型工具列表与宿主工具目录据此过滤写能力。
+    pub read_only: bool,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -111,6 +113,7 @@ impl std::fmt::Debug for ToolContext {
             .field("read_roots", &self.read_roots.len())
             .field("session_id", &self.session_id)
             .field("full_access", &self.full_access)
+            .field("read_only", &self.read_only)
             .finish()
     }
 }
@@ -226,9 +229,19 @@ impl ToolRegistry {
 
     /// 返回对指定工作区可用的工具定义，按名称排序。
     pub fn specs_for(&self, workspace: &std::path::Path) -> Vec<ToolSpec> {
+        self.specs_for_access(workspace, false)
+    }
+
+    /// 返回对指定工作区与访问模式可用的工具定义；只读会话仅暴露只读工具。
+    pub fn specs_for_access(
+        &self,
+        workspace: &std::path::Path,
+        read_only: bool,
+    ) -> Vec<ToolSpec> {
         self.tools
             .values()
             .filter(|tool| tool.applies_to(workspace))
+            .filter(|tool| !read_only || !tool.permission().requires_write())
             .map(|tool| tool.spec())
             .collect()
     }

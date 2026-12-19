@@ -4582,6 +4582,14 @@ function renderPresetForm(dom, editing) {
     `继承：${defaults.approval_timeout_secs ?? ''} 秒`,
     'number',
   );
+  const toolGroups = settingsInput(
+    Array.isArray(preset.tool_groups) ? preset.tool_groups.join(', ') : '',
+    '继承插件配置（留空）；逗号分隔，如 host_read, svcd, flow',
+  );
+  const hostTools = settingsInput(
+    Array.isArray(preset.host_tools) ? preset.host_tools.join(', ') : '',
+    '继承（留空）；逗号分隔 canonical 名或可读名',
+  );
   form.append(
     settingsField('名称', name),
     settingsField('描述', description),
@@ -4589,6 +4597,8 @@ function renderPresetForm(dom, editing) {
     settingsField('技能目录', skillsRoot),
     settingsField('审批策略', autoApprove),
     settingsField('审批超时（秒）', timeout, '10–3600，留空继承插件配置'),
+    settingsField('宿主工具组', toolGroups, '留空继承插件配置；仅对宿主工具目录与常驻宿主工具生效'),
+    settingsField('宿主工具白名单', hostTools, '留空不限制；逗号分隔 canonical 名或可读名'),
   );
   const save = document.createElement('button');
   save.type = 'button';
@@ -4604,6 +4614,12 @@ function renderPresetForm(dom, editing) {
       skills_root: skillsRoot.value.trim() || null,
       auto_approve: autoApprove.value === '' ? null : autoApprove.value === 'true',
       approval_timeout_secs: timeout.value.trim() ? Number(timeout.value.trim()) : null,
+      tool_groups: toolGroups.value.trim()
+        ? toolGroups.value.split(/[,，]/).map((item) => item.trim()).filter(Boolean)
+        : null,
+      host_tools: hostTools.value.trim()
+        ? hostTools.value.split(/[,，]/).map((item) => item.trim()).filter(Boolean)
+        : null,
     };
     if (!editing.isNew && preset.id) args.id = preset.id;
     try {
@@ -4657,6 +4673,12 @@ function renderPresetsTab(dom) {
     if (preset.skills_root) tags.push('自定义技能');
     if (preset.auto_approve === true) tags.push('自动审批');
     if (preset.auto_approve === false) tags.push('人工审批');
+    if (Array.isArray(preset.tool_groups)) {
+      tags.push(preset.tool_groups.length ? `工具组 ${preset.tool_groups.join('、')}` : '工具组（空）');
+    }
+    if (Array.isArray(preset.host_tools)) {
+      tags.push(preset.host_tools.length ? '宿主工具白名单' : '宿主工具（空）');
+    }
     meta.textContent = tags.filter(Boolean).join(' · ');
     info.append(name, desc, meta);
     const actions = document.createElement('div');

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -66,6 +67,32 @@ pub struct HostToolEntry {
     pub schema_degraded: bool,
 }
 
+/// 项目级宿主工具分配规则：按项目名匹配工具组/插件。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostToolProjectRule {
+    pub projects: Vec<String>,
+    pub all_projects: bool,
+    pub groups: Vec<String>,
+    pub plugins: Vec<String>,
+}
+
+impl HostToolProjectRule {
+    /// 创建项目分配规则。
+    pub fn new(
+        projects: Vec<String>,
+        all_projects: bool,
+        groups: Vec<String>,
+        plugins: Vec<String>,
+    ) -> Self {
+        Self {
+            projects,
+            all_projects,
+            groups,
+            plugins,
+        }
+    }
+}
+
 impl HostToolEntry {
     /// 创建目录项；可读名称默认由 canonical 名派生，插件显示名默认同插件 id。
     pub fn new(
@@ -110,6 +137,18 @@ impl HostToolEntry {
         self
     }
 
+    /// 工具所属分组：插件/服务名、host_read、svcd、flow。
+    pub fn group_names(&self) -> Vec<String> {
+        let mut groups = vec![self.plugin.clone()];
+        if self.plugin == "svcd" && self.name.starts_with("svcd.flow_") {
+            groups.push("flow".to_string());
+        }
+        if self.read_only() {
+            groups.push("host_read".to_string());
+        }
+        groups
+    }
+
     fn read_only(&self) -> bool {
         self.permission == ToolPermission::ReadOnly
     }
@@ -132,6 +171,9 @@ impl HostToolEntry {
 pub struct HostToolCatalog {
     entries: Vec<HostToolEntry>,
     alternatives: Vec<HostToolAlternative>,
+    groups: Vec<String>,
+    tools_allowlist: Option<Vec<String>>,
+    project_rules: Vec<HostToolProjectRule>,
     workspace_root: PathBuf,
 }
 
@@ -141,8 +183,111 @@ impl HostToolCatalog {
         Self {
             entries,
             alternatives: Vec::new(),
+            groups: Vec::new(),
+            tools_allowlist: None,
+            project_rules: Vec::new(),
             workspace_root: workspace_root.into(),
         }
+    }
+
+    /// 设置启用工具组与宿主工具白名单（None 表示不限制）。
+    pub fn with_filter(
+        mut self,
+        groups: Vec<String>,
+        tools_allowlist: Option<Vec<String>>,
+    ) -> Self {
+        self.groups = groups;
+        self.tools_allowlist = tools_allowlist;
+        self
+    }
+
+    /// 设置项目级宿主工具分配规则。
+    pub fn with_project_rules(mut self, project_rules: Vec<HostToolProjectRule>) -> Self {
+        self.project_rules = project_rules;
+        self
+    }
+
+    /// 目录项是否在当前工作区、工具组/白名单与访问模式下可用。
+    pub fn entry_allowed(
+        &self,
+        entry: &HostToolEntry,
+        workspace: &Path,
+        read_only: bool,
+    ) -> bool {
+        if read_only && entry.read_only() == false {
+            return false;
+        }
+        if let Some(allowlist) = &self.tools_allowlist {
+            if !allowlist.iter().any(|name| {
+                let name = name.trim();
+                name == entry.name || name == entry.display_name
+            }) {
+                return false;
+            }
+        }
+        if !groups_match(&self.groups, entry) {
+            return false;
+        }
+        if self.project_rules.is_empty() {
+            return true;
+        }
+        let Some(project) = self.project_name(workspace) else {
+            return false;
+        };
+        self.project_rules.iter().any(|rule| {
+            let project_matches = rule.all_projects
+                || rule
+                    .projects
+                    .iter()
+                    .any(|candidate| candidate == &project || candidate == "*");
+            if !project_matches {
+                return false;
+            }
+            let plugins_match = rule.plugins.is_empty()
+                || rule
+                    .plugins
+                    .iter()
+                    .any(|plugin| plugin.eq_ignore_ascii_case(&entry.plugin));
+            groups_match(&rule.groups, entry) && plugins_match
+        })
+    }
+
+    fn project_name(&self, workspace: &Path) -> Option<String> {
+        let workspace = canonical_workspace(workspace);
+        let root = canonical_workspace(&self.workspace_root);
+        if workspace == root {
+            return Some(".".to_string());
+        }
+        if workspace.parent() == Some(root.as_path()) {
+            return workspace
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string());
+        }
+        None
+    }
+
+    /// 创建常驻宿主工具（直接以可读名注册，仍受项目/预设/模式规则约束）。
+    pub fn resident_tools(
+        self: Arc<Self>,
+        client: Arc<SvcdPluginClient>,
+        names: &[String],
+    ) -> Vec<Arc<dyn Tool>> {
+        let mut seen = HashSet::new();
+        let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
+        for name in names {
+            let Some(entry) = self.find(name.trim()) else {
+                continue;
+            };
+            if !seen.insert(entry.name.clone()) {
+                continue;
+            }
+            tools.push(Arc::new(HostToolResidentTool {
+                catalog: Arc::clone(&self),
+                client: Arc::clone(&client),
+                entry: entry.clone(),
+            }));
+        }
+        tools
     }
 
     /// 附加被原生工具取代的宿主工具替代关系。
@@ -197,6 +342,35 @@ impl HostToolCatalog {
             }),
         ]
     }
+}
+
+fn groups_match(groups: &[String], entry: &HostToolEntry) -> bool {
+    groups.is_empty()
+        || entry.group_names().iter().any(|group| {
+            groups
+                .iter()
+                .any(|wanted| wanted.eq_ignore_ascii_case(group))
+        })
+}
+
+fn access_error(
+    catalog: &HostToolCatalog,
+    context: &ToolContext,
+    entry: &HostToolEntry,
+) -> Option<ToolError> {
+    if catalog.entry_allowed(entry, &context.workspace, context.read_only) {
+        return None;
+    }
+    if context.read_only && entry.read_only() == false {
+        return Some(ToolError::Failed(format!(
+            "只读会话仅允许只读宿主工具：{}",
+            entry.display_name
+        )));
+    }
+    Some(ToolError::Failed(format!(
+        "宿主工具 {} 未在当前项目、预设或工具组中启用；请调整工具组/白名单或使用 host_tools_search。",
+        entry.display_name
+    )))
 }
 
 fn canonical_workspace(path: &Path) -> PathBuf {
@@ -316,6 +490,10 @@ impl Tool for HostToolsSearchTool {
                     .is_none_or(|plugin| entry.plugin.eq_ignore_ascii_case(plugin))
             })
             .filter(|entry| read_only.is_none_or(|read_only| entry.read_only() == read_only))
+            .filter(|entry| {
+                self.catalog
+                    .entry_allowed(entry, &context.workspace, context.read_only)
+            })
             .filter_map(|entry| {
                 let score = match_score(entry, &query_lower, &tokens);
                 (score > 0).then_some((entry, score))
@@ -438,6 +616,9 @@ impl Tool for HostToolsDescribeTool {
         let Some(entry) = self.catalog.find(name) else {
             return Err(not_found_error(&self.catalog, name));
         };
+        if let Some(error) = access_error(&self.catalog, context, entry) {
+            return Err(error);
+        }
         let payload = json!({
             "ok": true,
             "name": entry.name,
@@ -515,6 +696,9 @@ impl Tool for HostToolsCallTool {
         let Some(entry) = self.catalog.find(name) else {
             return Err(not_found_error(&self.catalog, name));
         };
+        if let Some(error) = access_error(&self.catalog, context, entry) {
+            return Err(error);
+        }
         let target_arguments = match object.get("arguments") {
             None | Some(Value::Null) => json!({}),
             Some(Value::Object(map)) => Value::Object(map.clone()),
@@ -524,37 +708,94 @@ impl Tool for HostToolsCallTool {
                 ))
             }
         };
-        validate_schema(&entry.input_schema, &target_arguments).map_err(|detail| {
-            ToolError::InvalidArguments(format!(
-                "{} 的参数不符合 inputSchema：{detail}。可先调用 host_tools_describe 查看 inputSchema。",
+        invoke_host_tool(&self.client, entry, target_arguments).await
+    }
+}
+
+async fn invoke_host_tool(
+    client: &Arc<SvcdPluginClient>,
+    entry: &HostToolEntry,
+    arguments: Value,
+) -> Result<ToolOutput, ToolError> {
+    validate_schema(&entry.input_schema, &arguments).map_err(|detail| {
+        ToolError::InvalidArguments(format!(
+            "{} 的参数不符合 inputSchema：{detail}。可先调用 host_tools_describe 查看 inputSchema。",
+            entry.display_name
+        ))
+    })?;
+    let result = client
+        .call(
+            "mcp.call",
+            json!({
+                "server": "local",
+                "tool": entry.name,
+                "arguments": arguments,
+            }),
+        )
+        .await
+        .map_err(|error| {
+            ToolError::Failed(format!(
+                "调用宿主工具 {} 失败：{error}。可先用 host_tools_search 和 host_tools_describe 确认工具与参数。",
                 entry.display_name
             ))
         })?;
-        let result = self
-            .client
-            .call(
-                "mcp.call",
-                json!({
-                    "server": "local",
-                    "tool": entry.name,
-                    "arguments": target_arguments,
-                }),
-            )
-            .await
-            .map_err(|error| {
-                ToolError::Failed(format!(
-                    "调用宿主工具 {} 失败：{error}。可先用 host_tools_search 和 host_tools_describe 确认工具与参数。",
-                    entry.display_name
-                ))
-            })?;
-        let mut text = match result {
-            Value::String(text) => text,
-            Value::Null => String::new(),
-            value => serde_json::to_string_pretty(&value)
-                .map_err(|error| ToolError::Failed(format!("宿主工具结果序列化失败：{error}")))?,
-        };
-        truncate_output(&mut text, MAX_CALL_OUTPUT_BYTES);
-        Ok(ToolOutput::success(text))
+    let mut text = match result {
+        Value::String(text) => text,
+        Value::Null => String::new(),
+        value => serde_json::to_string_pretty(&value)
+            .map_err(|error| ToolError::Failed(format!("宿主工具结果序列化失败：{error}")))?,
+    };
+    truncate_output(&mut text, MAX_CALL_OUTPUT_BYTES);
+    Ok(ToolOutput::success(text))
+}
+
+struct HostToolResidentTool {
+    catalog: Arc<HostToolCatalog>,
+    client: Arc<SvcdPluginClient>,
+    entry: HostToolEntry,
+}
+
+#[async_trait]
+impl Tool for HostToolResidentTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            self.entry.display_name.clone(),
+            self.entry.description.clone(),
+            self.entry.input_schema.clone(),
+        )
+    }
+
+    fn permission(&self) -> ToolPermission {
+        self.entry.permission
+    }
+
+    fn applies_to(&self, workspace: &Path) -> bool {
+        self.catalog
+            .entry_allowed(&self.entry, workspace, false)
+    }
+
+    async fn execute(
+        &self,
+        context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        ensure_workspace(&self.catalog, context)?;
+        if !self.applies_to(&context.workspace) {
+            return Err(ToolError::Failed(format!(
+                "宿主工具 {} 未在当前项目、预设或工具组中启用",
+                self.entry.display_name
+            )));
+        }
+        if context.read_only && self.entry.read_only() == false {
+            return Err(ToolError::Failed(format!(
+                "只读会话仅允许只读宿主工具：{}",
+                self.entry.display_name
+            )));
+        }
+        if !arguments.is_object() {
+            return Err(invalid_args("宿主工具参数必须是 JSON 对象"));
+        }
+        invoke_host_tool(&self.client, &self.entry, arguments).await
     }
 }
 

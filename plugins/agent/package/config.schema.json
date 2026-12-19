@@ -67,6 +67,67 @@
       "description": "启用后通过宿主 local MCP server 拉取宿主工具目录，并注册 host_tools_search / host_tools_describe / host_tools_call 元工具按需搜索与调用宿主插件能力、flow 与 svcd 管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.call。关闭后不加载任何宿主 local 工具。"
     },
     {
+      "key": "tool_groups",
+      "label": "启用宿主工具组",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "启用哪些宿主工具组：host_read、svcd、flow、插件/服务 id；留空表示全部。项目级分配可在配置文件 host_tool_projects 中进一步限制。"
+    },
+    {
+      "key": "resident_host_tools",
+      "label": "常驻宿主工具",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": ["svcd.services"],
+      "description": "以可读名直接注册到模型工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认 svcd.services。上限 8 个，超出部分继续通过 host_tools_search 搜索调用。"
+    },
+    {
+      "key": "host_tool_projects",
+      "label": "项目级宿主工具分配",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "projects",
+            "label": "项目名",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "all_projects",
+            "label": "所有项目",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "key": "groups",
+            "label": "工具组",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "plugins",
+            "label": "插件",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "description": "按项目分配宿主工具组/插件；未配置时不限制项目，配置后未匹配的项目不加载宿主工具。"
+    },
+    {
       "key": "max_concurrent_sessions",
       "label": "最大并发会话数",
       "type": "integer",
