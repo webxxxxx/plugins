@@ -183,7 +183,7 @@ impl ApprovalHandler for AutoApprove {
 }
 
 #[tokio::test]
-async fn core_runs_spk_plugin_tools_with_approval() {
+async fn core_runs_spk_web_tools_as_read_only() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -206,7 +206,7 @@ async fn core_runs_spk_plugin_tools_with_approval() {
             })),
     );
     let session = core
-        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
         .await
         .expect("open session");
     let events: Vec<AgentEvent> = session
@@ -218,13 +218,10 @@ async fn core_runs_spk_plugin_tools_with_approval() {
     assert!(!events
         .iter()
         .any(|event| matches!(event, AgentEvent::Error { .. })));
-    let approval_names: Vec<String> = approvals
-        .lock()
-        .expect("approvals")
-        .iter()
-        .map(|request| request.tool_name.clone())
-        .collect();
-    assert_eq!(approval_names, vec!["web_search", "web_fetch"]);
+    assert!(
+        approvals.lock().expect("approvals").is_empty(),
+        "web 工具只读，不应进入审批"
+    );
     let requests = model_requests.lock().expect("model requests");
     assert_eq!(requests.len(), 2);
     let tool_messages: Vec<(String, String)> = requests[1]

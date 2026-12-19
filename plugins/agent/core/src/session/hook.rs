@@ -171,6 +171,7 @@ impl SessionInner {
         });
         let request = ApprovalRequest {
             session_id: self.id,
+            root_session_id: self.root_session_id,
             workspace: self.workspace.clone(),
             tool_call_id: tool_call_id.clone(),
             tool_name: tool_name.clone(),

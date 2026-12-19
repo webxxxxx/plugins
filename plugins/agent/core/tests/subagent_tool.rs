@@ -272,6 +272,20 @@ async fn model_calls_subagent_tool_for_write_subagent_in_worktree() {
         .map(|request| request.tool_name.as_str())
         .collect();
     assert_eq!(names, vec!["subagent", "write_file"]);
+    let spawn_approval = approvals
+        .iter()
+        .find(|request| request.tool_name == "subagent")
+        .expect("subagent approval");
+    assert_eq!(spawn_approval.root_session_id, None);
+    let write_approval = approvals
+        .iter()
+        .find(|request| request.tool_name == "write_file")
+        .expect("write approval");
+    assert_eq!(
+        write_approval.session_id.to_string(),
+        payload["session_id"].as_str().expect("child session id")
+    );
+    assert_eq!(write_approval.root_session_id, Some(parent.id()));
     parent.close();
 }
 

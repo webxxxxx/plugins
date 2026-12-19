@@ -11,6 +11,9 @@ use crate::tool::ToolPermission;
 #[derive(Debug, Clone)]
 pub struct ApprovalRequest {
     pub session_id: SessionId,
+    /// 子代理会话所属的顶层父会话；顶层会话自身为 `None`。
+    /// 审批策略按父会话继承，审批请求也归属到父会话展示。
+    pub root_session_id: Option<SessionId>,
     pub workspace: PathBuf,
     pub tool_call_id: String,
     pub tool_name: String,

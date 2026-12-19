@@ -107,13 +107,19 @@ pub trait SubagentSpawner: Send + Sync {
 pub(crate) struct SessionSubagentSpawner {
     deps: Arc<SessionDeps>,
     parent_workspace: PathBuf,
+    root_session_id: SessionId,
 }
 
 impl SessionSubagentSpawner {
-    pub(crate) fn new(deps: Arc<SessionDeps>, parent_workspace: PathBuf) -> Self {
+    pub(crate) fn new(
+        deps: Arc<SessionDeps>,
+        parent_workspace: PathBuf,
+        root_session_id: SessionId,
+    ) -> Self {
         Self {
             deps,
             parent_workspace,
+            root_session_id,
         }
     }
 }
@@ -121,13 +127,20 @@ impl SessionSubagentSpawner {
 #[async_trait]
 impl SubagentSpawner for SessionSubagentSpawner {
     async fn spawn(&self, spec: SubagentSpec) -> Result<SubagentHandle, CoreError> {
-        spawn(Arc::clone(&self.deps), &self.parent_workspace, spec).await
+        spawn(
+            Arc::clone(&self.deps),
+            &self.parent_workspace,
+            self.root_session_id,
+            spec,
+        )
+        .await
     }
 }
 
 pub(crate) async fn spawn(
     deps: Arc<SessionDeps>,
     parent_workspace: &Path,
+    root_session_id: SessionId,
     spec: SubagentSpec,
 ) -> Result<SubagentHandle, CoreError> {
     let workspace = match (spec.access, spec.workspace) {
@@ -149,6 +162,7 @@ pub(crate) async fn spawn(
         deps,
         SessionOptions::new(workspace, spec.access),
         SessionKind::Subagent,
+        Some(root_session_id),
     )
     .await?;
     let session_id = child.id();

@@ -283,7 +283,13 @@ impl Core {
 
     /// 打开一个新的会话；会先在会话存储中创建会话元数据。
     pub async fn open_session(&self, options: SessionOptions) -> Result<Session, CoreError> {
-        open_session_with_kind(Arc::clone(&self.inner.deps), options, SessionKind::TopLevel).await
+        open_session_with_kind(
+            Arc::clone(&self.inner.deps),
+            options,
+            SessionKind::TopLevel,
+            None,
+        )
+        .await
     }
 
     /// 从会话存储恢复一个已有会话。
@@ -355,6 +361,7 @@ pub(crate) async fn open_session_with_kind(
     deps: Arc<SessionDeps>,
     options: SessionOptions,
     kind: SessionKind,
+    root_session_id: Option<SessionId>,
 ) -> Result<Session, CoreError> {
     let id = generate_session_id();
     let lease = if deps.shared_workspace {
@@ -372,7 +379,7 @@ pub(crate) async fn open_session_with_kind(
         deps.registry.release(registration);
         return Err(error.into());
     }
-    Ok(Session::new(meta, deps, registration))
+    Ok(Session::new(meta, deps, registration, root_session_id))
 }
 
 fn lease_for(
