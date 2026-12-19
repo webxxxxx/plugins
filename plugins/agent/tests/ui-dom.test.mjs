@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder }) {
+function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -35,6 +35,7 @@ const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
 const status = ${JSON.stringify(status ?? null)};
 const presets = ${JSON.stringify(presets ?? null)};
 const historyOlder = ${JSON.stringify(historyOlder ?? null)};
+const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -69,6 +70,7 @@ export function pluginUI() {
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify({ ok: true, commands: [], skills: [] });
       if (name === 'file_preview') return JSON.stringify(filePreview ?? { ok: false });
+      if (name === 'file_suggest') return JSON.stringify({ ok: true, files: fileSuggest ?? [] });
       if (name === 'session_view') {
         if (historyOlder && args.session_id === state.session_id) {
           return JSON.stringify({
@@ -729,6 +731,40 @@ await runCheck(
   { historybefore: 'true', historyloaded: 'true' },
 );
 console.log('ui-dom auto load older history test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    fileSuggest: Array.from({ length: 60 }, (_, index) => `src/deep/nested/path/file-${index + 1}.ts`),
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-at-button')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const menu = document.querySelector('.agent-at-menu');
+    const buttons = [...(menu?.querySelectorAll('button') ?? [])];
+    const heights = buttons.map((button) => button.getBoundingClientRect().height);
+    const tops = buttons.map((button) => button.getBoundingClientRect().top);
+    const bottoms = buttons.map((button) => button.getBoundingClientRect().bottom);
+    let noOverlap = true;
+    for (let index = 1; index < buttons.length; index += 1) {
+      if (tops[index] < bottoms[index - 1] - 1) noOverlap = false;
+    }
+    const minHeight = heights.length ? Math.min(...heights) : 0;
+    const maxHeight = heights.length ? Math.max(...heights) : 0;
+    body.dataset.atmenu = String(
+      Boolean(menu) &&
+        buttons.length === 60 &&
+        minHeight >= 24 &&
+        maxHeight - minHeight <= 1 &&
+        noOverlap &&
+        menu.scrollHeight > menu.clientHeight,
+    );
+  }, 1200);`,
+  { atmenu: 'true' },
+);
+console.log('ui-dom @ menu layout test passed');
 
 await runCheck(
   browser,
