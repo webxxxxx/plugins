@@ -164,25 +164,49 @@ impl Session {
             .closed
     }
 
-    /// 运行一个用户回合，返回规范化事件流。
-    /// 开始一轮；显式 `/name`、`/skill:name` 会先注入技能正文。
+    /// 运行一个用户回合，返回规范化事件流；所有 slash 命令统一在这里分发。
+    ///
+    /// `/clear`、`/compact` 直接执行并返回已完成的事件流（`/clear` 为空，`/compact`
+    /// 为压缩事件）；`/name`、`/skill:name` 注入技能正文后正常开回合；普通文本直接开回合。
     pub async fn run(&self, prompt: impl Into<String>) -> Result<Run, CoreError> {
-        let mut prompt = prompt.into();
-        let trimmed = prompt.trim_start();
-        if trimmed.starts_with('/') && !matches!(trimmed.trim(), "/clear" | "/compact") {
-            if let Some(commands::SessionCommand::Skill(invocation)) =
-                self.resolve_command(trimmed)?
-            {
-                let catalog = self.skills()?;
-                let body = catalog.skill(&invocation.skill_name)?.body.clone();
-                prompt = if invocation.arguments.is_empty() {
-                    body
-                } else {
-                    format!("{body}\n\n用户输入：{}", invocation.arguments)
-                };
+        let prompt = prompt.into();
+        let trimmed = prompt.trim_start().to_string();
+        if trimmed.starts_with('/') {
+            match self.execute_command(&trimmed).await? {
+                Some(commands::CommandOutcome::ContextCleared) => {
+                    return Ok(self.completed_run(Vec::new()));
+                }
+                Some(commands::CommandOutcome::ContextCompacted(events)) => {
+                    return Ok(self.completed_run(events));
+                }
+                Some(commands::CommandOutcome::Skill(invocation)) => {
+                    let catalog = self.skills()?;
+                    let body = catalog.skill(&invocation.skill_name)?.body.clone();
+                    let prompt = if invocation.arguments.is_empty() {
+                        body
+                    } else {
+                        format!("{body}\n\n用户输入：{}", invocation.arguments)
+                    };
+                    return self.run_with_cancel(prompt, CancelToken::new()).await;
+                }
+                None => {}
             }
         }
         self.run_with_cancel(prompt, CancelToken::new()).await
+    }
+
+    fn completed_run(&self, events: Vec<AgentEvent>) -> Run {
+        let (tx, rx) = mpsc::channel(events.len().max(1));
+        for event in events {
+            let _ = tx.try_send(event);
+        }
+        drop(tx);
+        Run {
+            rx,
+            cancel: CancelToken::new(),
+            session_id: self.inner.id,
+            turn_id: TurnId::from(0),
+        }
     }
 
     pub(crate) async fn run_with_cancel(
