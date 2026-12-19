@@ -111,6 +111,15 @@ const stateProcess = {
   ],
 };
 
+const stateTall = {
+  ...stateMarkdown,
+  user_prompts: Array.from({ length: 24 }, (_, index) => `问题 ${index + 1}`),
+  messages: Array.from({ length: 24 }, (_, index) => [
+    { role: 'user', content: `问题 ${index + 1}`, tool_calls: [], tool_call_id: null, image_count: 0 },
+    { role: 'assistant', content: `回答 ${index + 1}：这里是较长的回复内容。`, tool_calls: [], tool_call_id: null, image_count: 0 },
+  ]).flat(),
+};
+
 function startServer(stub, checkScript) {
   const server = http.createServer((req, res) => {
     res.setHeader('Connection', 'close');
@@ -336,6 +345,32 @@ await runCheck(
   { processdetail: 'true', processtitle: 'true' },
 );
 console.log('ui-dom process step detail test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateTall }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const findButton = () => document.querySelector('.agent-scroll-bottom');
+    body.dataset.scrollinit = String(Boolean(scroller) && Boolean(findButton()) && findButton().hidden === true);
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    body.dataset.scrollshown = String(Boolean(findButton()) && findButton().hidden === false && findButton().textContent.includes('回到底部'));
+    findButton()?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    body.dataset.scrollback = String(
+      Boolean(scroller) &&
+        findButton()?.hidden === true &&
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4,
+    );
+  }, 1200);`,
+  { scrollinit: 'true', scrollshown: 'true', scrollback: 'true' },
+);
+console.log('ui-dom scroll bottom button test passed');
 
 await runCheck(
   browser,

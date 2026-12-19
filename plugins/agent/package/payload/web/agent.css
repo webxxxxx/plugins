@@ -1343,3 +1343,30 @@ body {
   box-shadow: none !important;
   cursor: not-allowed;
 }
+
+
+/* 消息区不在底部时悬浮的回到底部按钮 */
+.agent-scroll-bottom {
+  position: fixed;
+  z-index: 100;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid #e1e6ee;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 12px;
+  line-height: 1.2;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+  cursor: pointer;
+}
+.agent-scroll-bottom[hidden] { display: none; }
+.agent-scroll-bottom:hover {
+  background: #f2f6ff;
+  color: #3b7bea;
+  border-color: #d7e5ff;
+}
+.agent-scroll-bottom svg { flex: 0 0 auto; }

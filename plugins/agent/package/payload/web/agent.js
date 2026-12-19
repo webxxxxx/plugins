@@ -61,6 +61,8 @@ const view = {
   mainUserTurnsBefore: 0,
   turnAnchors: null,
   virtualList: null,
+  followBottom: true,
+  scrollBottomButton: null,
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
@@ -276,9 +278,61 @@ function openAgentDialog({
   });
 }
 
+const SCROLL_BOTTOM_THRESHOLD = 24;
+
+function isNearScrollBottom(scroller = byId('messages_scroll')) {
+  if (!scroller) return true;
+  return (
+    scroller.scrollTop + scroller.clientHeight >=
+    scroller.scrollHeight - SCROLL_BOTTOM_THRESHOLD
+  );
+}
+
+function ensureScrollBottomButton() {
+  if (view.scrollBottomButton?.isConnected) return view.scrollBottomButton;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'agent-scroll-bottom';
+  button.title = '回到底部';
+  button.setAttribute('aria-label', '回到底部');
+  button.hidden = true;
+  button.append(iconSvg('chevronDown', 14));
+  const label = document.createElement('span');
+  label.textContent = '回到底部';
+  button.append(label);
+  button.addEventListener('click', () => scrollToBottom());
+  document.body.append(button);
+  view.scrollBottomButton = button;
+  return button;
+}
+
+function positionScrollBottomButton() {
+  const button = view.scrollBottomButton;
+  const scroller = byId('messages_scroll');
+  if (!button || button.hidden || !scroller) return;
+  const rect = scroller.getBoundingClientRect();
+  button.style.left = `${rect.left + rect.width / 2}px`;
+  button.style.top = `${Math.max(rect.top + 8, rect.bottom - (button.offsetHeight || 30) - 12)}px`;
+}
+
+function updateScrollBottomButton() {
+  const button = ensureScrollBottomButton();
+  const scroller = byId('messages_scroll');
+  if (!button) return;
+  const visible = Boolean(
+    scroller &&
+      !activeFileTab() &&
+      scroller.scrollHeight > scroller.clientHeight + 1 &&
+      !isNearScrollBottom(scroller),
+  );
+  button.hidden = !visible;
+  if (visible) positionScrollBottomButton();
+}
+
 function scrollToBottom() {
   const scroller = byId('messages_scroll');
   if (!scroller) return;
+  view.followBottom = true;
   const vl = view.virtualList;
   if (vl) {
     vl.stickToBottom = true;
@@ -289,6 +343,15 @@ function scrollToBottom() {
     }
   }
   scroller.scrollTop = scroller.scrollHeight;
+  updateScrollBottomButton();
+}
+
+function followBottom() {
+  if (!view.followBottom) {
+    updateScrollBottomButton();
+    return;
+  }
+  scrollToBottom();
 }
 
 function appendErrorNode(container, message) {
@@ -302,7 +365,7 @@ function showError(message) {
   const container = transientContainer();
   if (!container) return;
   appendErrorNode(container, message);
-  scrollToBottom();
+  followBottom();
 }
 
 function showTurnError(message) {
@@ -1024,6 +1087,7 @@ function renderFilePage(tab) {
 async function setActiveTab(id) {
   if (view.activeTab === id) return;
   view.activeTab = id;
+  view.followBottom = true;
   if (id === 'main') {
     paintMessages(view.mainMessages ?? []);
     resetTurnRailState();
@@ -1970,6 +2034,8 @@ function scrollToTurn(turnNumber) {
     const anchorTop = anchor.getBoundingClientRect().top;
     const top = vl.offsets[index] + (anchorTop - blockTop) - 16;
     vl.stickToBottom = false;
+    view.followBottom = false;
+    updateScrollBottomButton();
     const distance = Math.abs(top - scroll.scrollTop);
     scroll.scrollTo({
       top: Math.max(0, top),
@@ -2724,7 +2790,7 @@ function addLiveProcessStep(label, node) {
   if (!group) return;
   addProcessStep(group, label, node);
   refreshVirtualLiveBlock();
-  scrollToBottom();
+  followBottom();
 }
 
 function renderSystemContext(message) {
@@ -3306,6 +3372,9 @@ function renderBlockElement(block, context) {
 }
 
 function renderMessages(messages, options = {}) {
+  const scroller = byId('messages_scroll');
+  const previousScrollTop = scroller ? scroller.scrollTop : 0;
+  const follow = options.autoScroll === false ? false : view.followBottom !== false;
   clearMessages();
   view.liveProcess = null;
   view.liveReasoning = null;
@@ -3339,7 +3408,7 @@ function renderMessages(messages, options = {}) {
     observer: null,
     raf: null,
     adjusting: false,
-    stickToBottom: options.autoScroll !== false,
+    stickToBottom: follow,
     turnOffset,
     context: {
       userTimes,
@@ -3374,13 +3443,19 @@ function renderMessages(messages, options = {}) {
   renderPendingApprovals(tail);
   if (view.lastTurnError) appendErrorNode(tail, view.lastTurnError);
   if (blocks.length === 0) appendEmpty(tail);
+  if (!follow && scroller) scroller.scrollTop = previousScrollTop;
   updateVirtualBlocks(vl);
   for (const [index, el] of [...vl.mounted]) {
     measureVirtualBlock(vl, index, el.getBoundingClientRect().height, true);
   }
   recomputeVirtualOffsets(vl);
   updateVirtualPositions(vl);
-  if (blocks.length > 0 && options.autoScroll !== false) scrollToBottom();
+  if (blocks.length > 0 && follow) {
+    scrollToBottom();
+  } else if (scroller) {
+    scroller.scrollTop = previousScrollTop;
+    updateScrollBottomButton();
+  }
   updateActiveTurn();
   positionTurnRail();
 }
@@ -3410,7 +3485,7 @@ function ensureStreamingAssistant() {
     text: '',
   };
   refreshVirtualLiveBlock();
-  scrollToBottom();
+  followBottom();
   return view.stream;
 }
 
@@ -3428,7 +3503,7 @@ function appendStreamingContent(text, className) {
   node.className = className;
   node.textContent = escapeText(text);
   container.append(node);
-  scrollToBottom();
+  followBottom();
 }
 
 function createApprovalCard(request) {
@@ -3510,7 +3585,7 @@ function appendApproval(request) {
     return;
   }
   container.append(createApprovalCard(request));
-  scrollToBottom();
+  followBottom();
 }
 
 function renderPendingApprovals(container) {
@@ -5300,6 +5375,7 @@ function applyState(data) {
   view.sessionId = data.session_id ?? null;
   if (view.sessionId) view.unreadDoneSessions.delete(String(view.sessionId));
   if (previousSession && data.session_id && previousSession !== data.session_id) {
+    view.followBottom = true;
     view.childTabs = [];
     view.fileTabs = [];
     view.activeTab = 'main';
@@ -5859,7 +5935,7 @@ function handleAgentEvent(params) {
       if (!stream) return;
       stream.text += event.delta ?? '';
       stream.content.innerHTML = renderMarkdown(stream.text);
-      scrollToBottom();
+      followBottom();
       break;
     }
     case 'reasoning_delta': {
@@ -5879,7 +5955,7 @@ function handleAgentEvent(params) {
         view.liveReasoning = { wrapper, body };
       }
       view.liveReasoning.body.textContent += event.delta ?? '';
-      scrollToBottom();
+      followBottom();
       break;
     }
     case 'model_done': {
@@ -6162,15 +6238,13 @@ function bindEvents() {
     'scroll',
     () => {
       const vl = view.virtualList;
-      if (vl) {
-        const scroll = vl.scroll;
-        if (
-          scroll &&
-          scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 24
-        ) {
-          vl.stickToBottom = false;
-        }
+      const scroller = byId('messages_scroll');
+      if (scroller) {
+        const atBottom = isNearScrollBottom(scroller);
+        view.followBottom = atBottom;
+        if (vl) vl.stickToBottom = atBottom;
       }
+      updateScrollBottomButton();
       scheduleVirtualUpdate();
       if (railTimer !== null) return;
       railTimer = window.setTimeout(() => {
@@ -6183,12 +6257,14 @@ function bindEvents() {
   window.addEventListener('resize', () => {
     positionTurnRail();
     updateActiveTurn();
+    updateScrollBottomButton();
     scheduleVirtualUpdate();
   });
   if (typeof ResizeObserver === 'function' && messagesScroll) {
     const observer = new ResizeObserver(() => {
       positionTurnRail();
       updateActiveTurn();
+      updateScrollBottomButton();
     });
     observer.observe(messagesScroll);
   }
