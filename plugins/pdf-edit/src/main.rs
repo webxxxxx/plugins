@@ -211,17 +211,18 @@ impl PdfEdit {
             .get("overwrite")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+
+        // 先拿锁，再检查目标是否存在 —— 避免两个并发 edit 都通过检查后再都写。
+        let _guard = match Self::lock_path(&target) {
+            Ok(g) => g,
+            Err(e) => return ToolOutcome::error(e),
+        };
         if target.exists() && !overwrite {
             return ToolOutcome::error(format!(
                 "目标 {} 已存在（需要 overwrite: true 才覆盖）",
                 target.display()
             ));
         }
-
-        let _guard = match Self::lock_path(&target) {
-            Ok(g) => g,
-            Err(e) => return ToolOutcome::error(e),
-        };
 
         // 原样另存（02 不做内容改写；03 起在这里接改写）。
         let mut editor = match pdf_oxide::editor::DocumentEditor::open(&path) {
