@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.27.5",
+      "date": "2026-12-19",
+      "changes": [
+        "Skills 根目录默认改为随包 payload/skills（递归加载其中所有技能），不再写死 matt-pocock-skills；更新配置页说明、manifest 描述与 README。"
+      ]
+    },
+    {
       "version": "0.27.4",
       "date": "2026-12-19",
       "changes": [
