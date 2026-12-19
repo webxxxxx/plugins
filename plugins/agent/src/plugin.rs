@@ -1938,7 +1938,7 @@ impl AgentPlugin {
             if !reveal_supported() {
                 return Err("当前平台不支持在资源管理器中定位文件".to_string());
             }
-            reveal_in_file_manager(&canonical)?;
+            reveal_in_file_manager(&canonical, &self.data_dir.join("tmp"))?;
             Ok(json!({"ok": true, "path": relative}).to_string())
         })
     }
@@ -3229,7 +3229,7 @@ impl AgentPlugin {
         if !canonical.starts_with(&root) {
             return Err("项目目录超出工作区范围".to_string());
         }
-        reveal_in_file_manager(&canonical)?;
+        reveal_in_file_manager(&canonical, &self.data_dir.join("tmp"))?;
         Ok(json!({"ok": true, "name": name, "path": canonical.display().to_string()}).to_string())
     }
 
@@ -4937,10 +4937,12 @@ fn reveal_powershell_command(path: &Path) -> (PathBuf, String) {
 }
 
 #[cfg(target_os = "windows")]
-fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
+fn reveal_via_scheduled_task(path: &Path, session: u32, temp_dir: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let sid = session_user_sid(session)?;
+    std::fs::create_dir_all(temp_dir)
+        .map_err(|error| format!("创建隐藏启动临时目录失败：{error}"))?;
     let root = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
@@ -4955,9 +4957,9 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
         .unwrap_or_default()
         .as_millis();
     let task_name = format!("svcd-reveal-{stamp}");
-    let xml_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.xml"));
-    let vbs_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.vbs"));
-    let ps1_path = std::env::temp_dir().join(format!("svcd-reveal-{stamp}.ps1"));
+    let xml_path = temp_dir.join(format!("svcd-reveal-{stamp}.xml"));
+    let vbs_path = temp_dir.join(format!("svcd-reveal-{stamp}.vbs"));
+    let ps1_path = temp_dir.join(format!("svcd-reveal-{stamp}.ps1"));
     let script = reveal_powershell_script(path);
     let mut ps1_bytes = Vec::with_capacity(script.len() * 2 + 2);
     ps1_bytes.extend_from_slice(&[0xff, 0xfe]);
@@ -5062,21 +5064,21 @@ fn reveal_via_scheduled_task(path: &Path, session: u32) -> Result<(), String> {
 /// 直接在 Session 0 启动 explorer.exe 不会出现在用户桌面。这里通过活动
 /// 控制台会话的用户令牌 CreateProcessAsUserW，在 `winsta0\default` 启动。
 #[cfg(target_os = "windows")]
-fn reveal_in_interactive_session(path: &Path) -> Result<(), String> {
+fn reveal_in_interactive_session(path: &Path, temp_dir: &Path) -> Result<(), String> {
     use windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
     let session = unsafe { WTSGetActiveConsoleSessionId() };
     if session == 0 || session == u32::MAX {
         return Err("没有活动控制台会话，无法找到交互桌面".to_string());
     }
-    reveal_via_scheduled_task(path, session)
+    reveal_via_scheduled_task(path, session, temp_dir)
 }
 
-fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
+fn reveal_in_file_manager(path: &Path, _temp_dir: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let path = reveal_display_path(path);
         if current_windows_session() == Some(0) {
-            return reveal_in_interactive_session(&path);
+            return reveal_in_interactive_session(&path, _temp_dir);
         }
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
