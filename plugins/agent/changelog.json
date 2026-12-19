@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.31.1",
+      "date": "2026-12-19",
+      "changes": [
+        "打开文件夹逻辑：通过 PowerShell 枚举 Explorer 窗口，已打开同一目录则恢复并置前，未打开才启动 explorer /separate 新窗口，避免重复打开。"
+      ]
+    },
+    {
       "version": "0.31.0",
       "date": "2026-12-19",
       "changes": [
