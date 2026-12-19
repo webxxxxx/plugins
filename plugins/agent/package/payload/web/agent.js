@@ -24,6 +24,7 @@ const view = {
   stream: null,
   collapsedProjects: new Set(loadCollapsedProjects()),
   childTabs: [],
+  fileTabs: [],
   activeTab: 'main',
   mainMessages: [],
   childMessages: new Map(),
@@ -328,7 +329,7 @@ function renderHeaderPopover() {
       detail.className = 'agent-popover-detail';
       detail.textContent = child.prompt || child.workspace || '';
       text.append(label, detail);
-      row.append(dot, text);
+      row.append(dot, text, iconSvg('chevronRight', 12));
       row.addEventListener('click', () => openChildTab(child));
       ui.popover.append(row);
     }
@@ -369,6 +370,7 @@ function renderHeaderPopover() {
       text.append(label, detail);
       row.append(dot, text);
       if (clickable) {
+        row.append(iconSvg('chevronRight', 12));
         row.addEventListener('click', () =>
           openChildTab({ id: task.session_id, title: task.label }),
         );
@@ -397,14 +399,10 @@ function ensureHeaderControls() {
   if (!actions) return null;
   const root = document.createElement('div');
   root.className = 'agent-header-controls';
-  const subButton = document.createElement('button');
-  subButton.type = 'button';
-  subButton.className = 'agent-header-action';
-  subButton.title = '查看子会话';
-  const taskButton = document.createElement('button');
-  taskButton.type = 'button';
-  taskButton.className = 'agent-header-action';
-  taskButton.title = '查看后台任务';
+  const subButton = setIconButton(document.createElement('button'), 'users', '查看子会话');
+  subButton.classList.add('agent-header-action');
+  const taskButton = setIconButton(document.createElement('button'), 'layers', '查看后台任务');
+  taskButton.classList.add('agent-header-action');
   root.append(subButton, taskButton);
   actions.prepend(root);
   const popover = document.createElement('div');
@@ -441,9 +439,9 @@ function updateHeaderControls() {
   const subagentCount =
     (view.subagents.children?.length ?? 0) + (view.subagents.pending?.length ?? 0);
   const runningSubagents = view.subagents.pending?.length ?? 0;
-  ui.subButton.replaceChildren();
+  ui.subButton.replaceChildren(iconSvg('users', 14));
   const subLabel = document.createElement('span');
-  subLabel.textContent = `子会话 ${subagentCount}`;
+  subLabel.textContent = String(subagentCount);
   ui.subButton.append(subLabel);
   if (runningSubagents > 0) {
     const dot = document.createElement('span');
@@ -451,9 +449,9 @@ function updateHeaderControls() {
     ui.subButton.append(dot);
   }
   const runningTasks = view.tasks.filter((task) => task.status === 'running').length;
-  ui.taskButton.replaceChildren();
+  ui.taskButton.replaceChildren(iconSvg('layers', 14));
   const taskLabel = document.createElement('span');
-  taskLabel.textContent = `后台任务 ${runningTasks > 0 ? runningTasks : view.tasks.length}`;
+  taskLabel.textContent = String(runningTasks > 0 ? runningTasks : view.tasks.length);
   ui.taskButton.append(taskLabel);
   if (runningTasks > 0) {
     const dot = document.createElement('span');
@@ -506,10 +504,19 @@ function ensureChatTabs() {
   return tabs;
 }
 
+function activeFileTab() {
+  return view.fileTabs.find((tab) => tab.key === view.activeTab) ?? null;
+}
+
+function activeChildTabId() {
+  if (view.activeTab === 'main' || activeFileTab()) return null;
+  return view.activeTab;
+}
+
 function renderChatTabs() {
   const tabs = ensureChatTabs();
   if (!tabs) return;
-  const show = view.childTabs.length > 0;
+  const show = view.childTabs.length > 0 || view.fileTabs.length > 0;
   tabs.hidden = !show;
   tabs.replaceChildren();
   if (!show) return;
@@ -544,14 +551,33 @@ function renderChatTabs() {
       dot.className = 'agent-session-dot running';
       button.append(dot);
     }
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'agent-chat-tab-close';
-    close.title = '关闭子会话标签';
-    close.textContent = '×';
+    button.addEventListener('click', () => setActiveTab(tab.id));
+    const close = setIconButton(document.createElement('button'), 'close', '关闭子会话标签');
+    close.classList.add('agent-chat-tab-close');
     close.addEventListener('click', (event) => {
       event.stopPropagation();
       closeChildTab(tab.id);
+    });
+    const holder = document.createElement('span');
+    holder.className = 'agent-chat-tab-holder';
+    holder.append(button, close);
+    tabs.append(holder);
+  }
+  for (const tab of view.fileTabs) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `agent-chat-tab${view.activeTab === tab.key ? ' active' : ''}`;
+    button.title = tab.path;
+    const label = document.createElement('span');
+    label.className = 'agent-chat-tab-label';
+    label.textContent = tab.name || tab.path;
+    button.append(iconSvg('file', 12), label);
+    button.addEventListener('click', () => setActiveFileTab(tab.key));
+    const close = setIconButton(document.createElement('button'), 'close', '关闭文件标签');
+    close.classList.add('agent-chat-tab-close');
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeFileTab(tab.key);
     });
     const holder = document.createElement('span');
     holder.className = 'agent-chat-tab-holder';
@@ -622,6 +648,80 @@ function closeChildTab(id) {
   }
 }
 
+function setActiveFileTab(key) {
+  const tab = view.fileTabs.find((item) => item.key === key);
+  if (!tab) return;
+  view.activeTab = key;
+  hideTurnRail();
+  renderActiveChat();
+}
+
+function closeFileTab(key) {
+  view.fileTabs = view.fileTabs.filter((tab) => tab.key !== key);
+  if (view.activeTab === key) {
+    setActiveTab('main');
+  } else {
+    renderChatTabs();
+  }
+}
+
+function renderFilePage(tab) {
+  const container = messagesEl();
+  if (!container) return;
+  container.replaceChildren();
+  const page = document.createElement('div');
+  page.className = 'agent-file-page';
+  const head = document.createElement('div');
+  head.className = 'agent-file-page-head';
+  const info = document.createElement('div');
+  info.className = 'agent-file-page-info';
+  const title = document.createElement('div');
+  title.className = 'agent-file-page-title';
+  title.textContent = tab.name || baseName(tab.path);
+  title.title = tab.path;
+  const meta = document.createElement('div');
+  meta.className = 'agent-file-page-meta';
+  meta.textContent = [
+    tab.data?.kind === 'image' ? '图片' : '文本',
+    formatFileSize(tab.data?.size),
+    tab.data?.mime || '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  info.append(title, meta);
+  const actions = document.createElement('div');
+  actions.className = 'agent-file-page-actions';
+  if (view.revealSupported) {
+    const reveal = setIconButton(
+      document.createElement('button'),
+      'locate',
+      '在资源管理器中定位',
+    );
+    reveal.addEventListener('click', () => revealFilePath(tab.path));
+    actions.append(reveal);
+  }
+  const download = setIconButton(document.createElement('button'), 'download', '下载文件');
+  download.addEventListener('click', () => downloadFilePath(tab.path));
+  actions.append(download);
+  head.append(info, actions);
+  const body = document.createElement('div');
+  body.className = 'agent-file-page-body';
+  if (tab.data?.kind === 'image' && tab.data.data_url) {
+    const image = document.createElement('img');
+    image.src = tab.data.data_url;
+    image.alt = tab.name || '图片预览';
+    body.append(image);
+  } else {
+    const pre = document.createElement('pre');
+    pre.className = 'agent-file-preview-text';
+    pre.textContent = tab.data?.text ?? '';
+    body.append(pre);
+  }
+  page.append(head, body);
+  container.append(page);
+  scrollToBottom();
+}
+
 async function setActiveTab(id) {
   if (view.activeTab === id) return;
   view.activeTab = id;
@@ -641,8 +741,12 @@ async function setActiveTab(id) {
 }
 
 function renderActiveChat() {
+  const fileTab = activeFileTab();
   if (view.activeTab === 'main') {
     renderMessages(view.mainMessages ?? []);
+  } else if (fileTab) {
+    hideTurnRail();
+    renderFilePage(fileTab);
   } else {
     hideTurnRail();
     renderMessages(view.childMessages.get(view.activeTab) ?? []);
@@ -653,7 +757,9 @@ function renderActiveChat() {
 
 function updateChrome() {
   const active = view.sessions.find((session) => session.id === view.sessionId);
-  const childActive = view.activeTab !== 'main';
+  const fileActive = activeFileTab();
+  const childActive = view.activeTab !== 'main' && !fileActive;
+  const readonlyActive = view.activeTab !== 'main';
   const childTitle = childActive
     ? view.childTitles.get(view.activeTab) ||
       view.childTabs.find((tab) => tab.id === view.activeTab)?.title ||
@@ -674,17 +780,23 @@ function updateChrome() {
   }
   setText(
     'session_title',
-    childActive ? childTitle : active?.title || (view.sessionId ? '会话' : '新会话'),
+    fileActive
+      ? fileActive.name || baseName(fileActive.path)
+      : childActive
+        ? childTitle
+        : active?.title || (view.sessionId ? '会话' : '新会话'),
   );
   setText(
     'status_text',
-    childActive
-      ? '子会话 · 只读'
-      : view.running
-        ? '运行中…'
-        : view.apiKeySource === 'missing'
-          ? '就绪 · 未配置 API Key'
-          : '就绪',
+    fileActive
+      ? '文件预览'
+      : childActive
+        ? '子会话 · 只读'
+        : view.running
+          ? '运行中…'
+          : view.apiKeySource === 'missing'
+            ? '就绪 · 未配置 API Key'
+            : '就绪',
   );
   const send = byId('send_button');
   const cancel = byId('cancel_button');
@@ -692,14 +804,16 @@ function updateChrome() {
   const newSession = byId('new_session');
   const input = promptInput();
   if (input) {
-    input.disabled = childActive;
-    input.placeholder = childActive
-      ? '子会话为只读视图，切回主会话后可继续输入'
-      : '输入指令，Enter 发送，Shift+Enter 换行';
+    input.disabled = readonlyActive;
+    input.placeholder = fileActive
+      ? '文件预览标签页，切回主会话后可继续输入'
+      : childActive
+        ? '子会话为只读视图，切回主会话后可继续输入'
+        : '输入指令，Enter 发送，Shift+Enter 换行';
   }
-  if (send) send.disabled = view.running || childActive;
-  if (cancel) cancel.disabled = !view.running || childActive;
-  if (compact) compact.disabled = view.running || childActive;
+  if (send) send.disabled = view.running || readonlyActive;
+  if (cancel) cancel.disabled = !view.running || readonlyActive;
+  if (compact) compact.disabled = view.running || readonlyActive;
   if (newSession) newSession.disabled = view.running;
   updateHeaderControls();
   renderChatTabs();
@@ -707,7 +821,7 @@ function updateChrome() {
   if (view.running && !view.pollTimer) {
     view.pollTimer = window.setInterval(() => {
       refreshHeaderData();
-      if (view.activeTab !== 'main') loadChildSession(view.activeTab);
+      if (activeChildTabId()) loadChildSession(activeChildTabId());
     }, 2000);
   }
   if (!view.running && view.pollTimer) {
@@ -717,12 +831,9 @@ function updateChrome() {
   }
 }
 
-function makeActionButton(label, title, handler, disabled = false) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'agent-session-action';
-  button.textContent = label;
-  button.title = title;
+function makeActionButton(icon, title, handler, disabled = false) {
+  const button = setIconButton(document.createElement('button'), icon, title);
+  button.classList.add('agent-session-action');
   button.disabled = disabled;
   button.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -735,11 +846,12 @@ function renderSessions() {
   const list = sessionList();
   if (!list) return;
   list.replaceChildren();
-  const createProjectButton = document.createElement('button');
-  createProjectButton.type = 'button';
-  createProjectButton.className = 'agent-project-create';
-  createProjectButton.textContent = '＋ 新建项目';
-  createProjectButton.title = '在工作空间根目录下创建项目文件夹';
+  const createProjectButton = setIconButton(
+    document.createElement('button'),
+    'folderPlus',
+    '新建项目',
+  );
+  createProjectButton.classList.add('agent-project-create');
   createProjectButton.addEventListener('click', createProject);
   list.append(createProjectButton);
 
@@ -787,7 +899,7 @@ function renderSessions() {
     toggle.title = collapsed ? '展开分组' : '折叠分组';
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.setAttribute('aria-label', collapsed ? `展开 ${group.name || '未分组'}` : `折叠 ${group.name || '未分组'}`);
-    toggle.textContent = collapsed ? '▸' : '▾';
+    toggle.replaceChildren(iconSvg(collapsed ? 'chevronRight' : 'chevronDown', 12));
     toggle.addEventListener('click', (event) => {
       event.stopPropagation();
       if (view.collapsedProjects.has(collapseKey)) view.collapsedProjects.delete(collapseKey);
@@ -846,14 +958,14 @@ function renderSessions() {
       const actions = document.createElement('span');
       actions.className = 'agent-session-actions';
       actions.append(
-        makeActionButton('✎', '重命名会话', () => renameSession(session), view.running),
+        makeActionButton('edit', '重命名会话', () => renameSession(session), view.running),
         makeActionButton(
-          session.archived ? '取消归档' : '归档',
+          'archive',
           session.archived ? '取消归档会话' : '归档会话',
           () => toggleArchive(session),
           view.running || active,
         ),
-        makeActionButton('删', '删除会话', () => deleteSession(session), view.running),
+        makeActionButton('trash', '删除会话', () => deleteSession(session), view.running),
       );
       top.append(statusDot, title, actions);
       const meta = document.createElement('span');
@@ -887,12 +999,12 @@ function renderSessions() {
   }
   const archivedCount = view.sessions.filter((session) => session.archived).length;
   if (archivedCount > 0) {
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'agent-archived-toggle';
-    toggle.textContent = view.showArchived
-      ? '隐藏已归档'
-      : `显示已归档 (${archivedCount})`;
+    const toggle = setIconButton(
+      document.createElement('button'),
+      'archive',
+      view.showArchived ? '隐藏已归档' : `显示已归档 (${archivedCount})`,
+    );
+    toggle.classList.add('agent-archived-toggle');
     toggle.addEventListener('click', () => {
       view.showArchived = !view.showArchived;
       renderSessions();
@@ -1352,7 +1464,7 @@ function createFileChip(filePath, label) {
     reveal.dataset.filePath = filePath;
     reveal.title = '在资源管理器中定位';
     reveal.setAttribute('aria-label', `在资源管理器中定位 ${filePath}`);
-    reveal.textContent = '↗';
+    reveal.replaceChildren(iconSvg('locate', 12));
     wrap.append(reveal);
   }
   return wrap;
@@ -1647,12 +1759,10 @@ function appendApproval(request) {
   }
   const actions = document.createElement('div');
   actions.className = 'agent-approval-actions';
-  const approve = document.createElement('button');
-  approve.className = 'approve';
-  approve.textContent = '批准';
-  const deny = document.createElement('button');
-  deny.className = 'deny';
-  deny.textContent = '拒绝';
+  const approve = setIconButton(document.createElement('button'), 'check', '批准');
+  approve.classList.add('approve');
+  const deny = setIconButton(document.createElement('button'), 'close', '拒绝');
+  deny.classList.add('deny');
   const finish = (error) => {
     if (error) {
       meta.textContent = `审批失败：${error.message ?? error}`;
@@ -1680,102 +1790,12 @@ function appendApproval(request) {
   scrollToBottom();
 }
 
-let fileModal = null;
-
 function formatFileSize(size) {
   const value = Number(size);
   if (!Number.isFinite(value) || value < 0) return '';
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function ensureFileModal() {
-  if (fileModal?.overlay?.isConnected) return fileModal;
-  const overlay = document.createElement('div');
-  overlay.className = 'agent-file-modal-overlay';
-  overlay.hidden = true;
-  const dialog = document.createElement('div');
-  dialog.className = 'agent-file-modal';
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  const header = document.createElement('div');
-  header.className = 'agent-file-modal-header';
-  const title = document.createElement('div');
-  title.className = 'agent-file-modal-title';
-  const name = document.createElement('span');
-  name.className = 'agent-file-modal-name';
-  const meta = document.createElement('span');
-  meta.className = 'agent-file-modal-meta';
-  title.append(name, meta);
-  const actions = document.createElement('div');
-  actions.className = 'agent-file-modal-actions';
-  const reveal = document.createElement('button');
-  reveal.type = 'button';
-  reveal.className = 'agent-file-modal-button';
-  reveal.textContent = '定位';
-  reveal.title = '在资源管理器中定位';
-  const download = document.createElement('button');
-  download.type = 'button';
-  download.className = 'agent-file-modal-button';
-  download.textContent = '下载';
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'agent-file-modal-button';
-  close.textContent = '关闭';
-  actions.append(reveal, download, close);
-  header.append(title, actions);
-  const body = document.createElement('div');
-  body.className = 'agent-file-modal-body';
-  dialog.append(header, body);
-  overlay.append(dialog);
-  document.body.append(overlay);
-  overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) closeFileModal();
-  });
-  close.addEventListener('click', closeFileModal);
-  reveal.addEventListener('click', () => {
-    if (fileModal?.path) revealFilePath(fileModal.path);
-  });
-  download.addEventListener('click', () => {
-    if (fileModal?.path) downloadFilePath(fileModal.path);
-  });
-  fileModal = { overlay, dialog, name, meta, reveal, download, close, body, path: null };
-  return fileModal;
-}
-
-function closeFileModal() {
-  if (!fileModal) return;
-  fileModal.overlay.hidden = true;
-  fileModal.body.replaceChildren();
-  fileModal.path = null;
-}
-
-function showFilePreview(data) {
-  const modal = ensureFileModal();
-  modal.path = data.path;
-  modal.name.textContent = data.name || baseName(data.path);
-  modal.meta.textContent = [
-    data.kind === 'image' ? '图片' : '文本',
-    formatFileSize(data.size),
-    data.mime || '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  modal.reveal.hidden = !view.revealSupported;
-  modal.body.replaceChildren();
-  if (data.kind === 'image' && data.data_url) {
-    const image = document.createElement('img');
-    image.src = data.data_url;
-    image.alt = data.name || '图片预览';
-    modal.body.append(image);
-  } else {
-    const pre = document.createElement('pre');
-    pre.className = 'agent-file-preview-text';
-    pre.textContent = data.text ?? '';
-    modal.body.append(pre);
-  }
-  modal.overlay.hidden = false;
 }
 
 async function openFilePath(filePath) {
@@ -1791,7 +1811,21 @@ async function openFilePath(filePath) {
       await downloadFilePath(filePath);
       return;
     }
-    showFilePreview(data);
+    const path = data.path || filePath;
+    const key = `file:${path}`;
+    let tab = view.fileTabs.find((item) => item.key === key);
+    if (tab) {
+      tab.data = data;
+      tab.name = data.name || baseName(path);
+    } else {
+      tab = { key, path, name: data.name || baseName(path), data };
+      view.fileTabs.push(tab);
+    }
+    closeHeaderPopover();
+    view.activeTab = key;
+    hideTurnRail();
+    renderChatTabs();
+    renderActiveChat();
   } catch (error) {
     showError(`打开文件失败：${error.message ?? error}`);
   }
@@ -2464,6 +2498,30 @@ function renderSettings() {
   else renderProjectsTab(dom);
 }
 
+function setupToolbarIcons() {
+  const configure = (id, icon, title, primary = false) => {
+    const button = byId(id);
+    if (!button) return;
+    button.replaceChildren(iconSvg(icon, 16));
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.classList.add('agent-toolbar-icon');
+    if (primary) button.classList.add('agent-toolbar-primary');
+  };
+  configure('send_button', 'send', '发送', true);
+  configure('cancel_button', 'stop', '停止');
+  configure('compact_button', 'compact', '压缩上下文');
+  configure('refresh_button', 'refresh', '刷新');
+  const newSession = byId('new_session');
+  if (newSession) {
+    newSession.replaceChildren(iconSvg('plus', 16), document.createTextNode('新建会话'));
+    newSession.title = '新建会话';
+    newSession.setAttribute('aria-label', '新建会话');
+  }
+  const input = promptInput();
+  if (input) input.title = '输入指令，Enter 发送，Shift+Enter 换行';
+}
+
 function setupSidebarFooter() {
   const footer = byId('sidebar_footer');
   if (!footer) return;
@@ -2480,6 +2538,7 @@ function applyState(data) {
   view.sessionId = data.session_id ?? null;
   if (previousSession && data.session_id && previousSession !== data.session_id) {
     view.childTabs = [];
+    view.fileTabs = [];
     view.activeTab = 'main';
     view.childMessages.clear();
     view.childTitles.clear();
@@ -2880,11 +2939,6 @@ function bindEvents() {
     });
     observer.observe(messagesScroll);
   }
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && fileModal && !fileModal.overlay.hidden) {
-      closeFileModal();
-    }
-  });
   messagesEl()?.addEventListener('click', async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const fileButton = target?.closest('.agent-file-name');
@@ -2915,14 +2969,22 @@ function bindEvents() {
     if (!code) return;
     try {
       await navigator.clipboard.writeText(code.textContent ?? '');
-      button.textContent = '已复制';
+      button.replaceChildren(iconSvg('check', 13));
+      button.title = '已复制';
+      button.setAttribute('aria-label', '已复制');
       setTimeout(() => {
-        button.textContent = '复制';
+        button.replaceChildren(iconSvg('copy', 13));
+        button.title = '复制代码';
+        button.setAttribute('aria-label', '复制代码');
       }, 1200);
     } catch {
-      button.textContent = '复制失败';
+      button.replaceChildren(iconSvg('close', 13));
+      button.title = '复制失败';
+      button.setAttribute('aria-label', '复制失败');
       setTimeout(() => {
-        button.textContent = '复制';
+        button.replaceChildren(iconSvg('copy', 13));
+        button.title = '复制代码';
+        button.setAttribute('aria-label', '复制代码');
       }, 1200);
     }
   });
@@ -2942,6 +3004,7 @@ ui.subscribe({
 });
 
 bindEvents();
+setupToolbarIcons();
 setupSidebarFooter();
 updateChrome();
 refresh();

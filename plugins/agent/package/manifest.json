@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 配置管理、右侧历史导航、文件预览、工具审批与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
