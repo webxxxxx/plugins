@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.31.0",
+      "date": "2026-12-19",
+      "changes": [
+        "修复停止：Session::cancel_runs 只取消 active runs/operations 不关闭会话；插件 cancel 改用它。",
+        "停止按钮即时进入“停止中…”并禁用；cancelled/error 清理状态且不再自动发送队列；用户主动停止的 turn_done 跳过队列自动续发；错误不再自动 drain 队列。"
+      ]
+    },
+    {
       "version": "0.30.1",
       "date": "2026-12-19",
       "changes": [

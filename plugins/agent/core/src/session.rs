@@ -297,6 +297,26 @@ impl Session {
     pub fn cancel(&self) {
         self.inner.close();
     }
+
+    /// 只取消进行中的回合/操作，保持会话可继续使用。
+    pub fn cancel_runs(&self) {
+        let tokens: Vec<CancelToken> = {
+            let state = self
+                .inner
+                .run_state
+                .lock()
+                .expect("run state lock poisoned");
+            state
+                .active_runs
+                .values()
+                .cloned()
+                .chain(state.active_operations.values().cloned())
+                .collect()
+        };
+        for token in tokens {
+            token.cancel();
+        }
+    }
 }
 
 impl Drop for Session {

@@ -4525,9 +4525,9 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             let state = self.state.lock().await;
             if let Some(active) = &state.active {
-                active.session.cancel();
+                active.session.cancel_runs();
             }
-            Ok(json!({"ok": true}).to_string())
+            Ok(json!({"ok": true, "cancelling": true}).to_string())
         })
     }
 

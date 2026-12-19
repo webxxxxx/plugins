@@ -220,6 +220,8 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 150));
     body.dataset.menu = String(Boolean(document.querySelector('.agent-session-menu')));
     body.dataset.pin = String(Boolean(document.querySelector('.agent-session-menu-item.active svg')));
+    document.querySelector('.agent-chat-tab')?.click();
+    await new Promise((r) => setTimeout(r, 250));
     const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
     if (textarea) {
       textarea.value = '排队消息';
@@ -228,11 +230,11 @@ await runCheck(
     }
     await new Promise((r) => setTimeout(r, 250));
     body.dataset.queue = String(document.querySelectorAll('.agent-queue-row').length === 1);
-    body.dataset.queueActions = String(
+    body.dataset.queueactions = String(
       document.querySelectorAll('.agent-queue-row .agent-queue-action').length >= 3,
     );
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true', send: 'true', menu: 'true', pin: 'true', queue: 'true', queueActions: 'true' },
+  { waiting: 'true', pending: 'true', child: 'true', send: 'true', menu: 'true', pin: 'true', queue: 'true', queueactions: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
 
