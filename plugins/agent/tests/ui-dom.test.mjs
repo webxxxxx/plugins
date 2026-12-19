@@ -913,6 +913,11 @@ await runCheck(
     }
     await new Promise((r) => setTimeout(r, 500));
     const row = document.querySelector('.agent-search-row');
+    const candidateMark = row?.querySelector('mark.agent-search-match');
+    body.dataset.searchmatch = String(
+      candidateMark?.textContent === 'test.md' &&
+        row?.querySelector('.agent-search-snippet')?.textContent.includes('test.md'),
+    );
     row?.click();
     await new Promise((r) => setTimeout(r, 300));
     const mark = document.querySelector('mark.agent-search-hit');
@@ -923,7 +928,7 @@ await runCheck(
         mark.closest('.agent-virtual-block') !== null,
     );
   }, 1200);`,
-  { searchlocate: 'true' },
+  { searchlocate: 'true', searchmatch: 'true' },
 );
 console.log('ui-dom session search locate test passed');
 

@@ -1976,7 +1976,34 @@ function handleAtKeydown(event) {
   return false;
 }
 
-function renderSearchResults(container, results) {
+function appendSearchHighlight(parent, text, query) {
+  const value = String(text ?? '');
+  const needle = String(query ?? '').trim();
+  if (!needle) {
+    parent.append(document.createTextNode(value));
+    return;
+  }
+  const lower = value.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  let index = 0;
+  while (index < value.length) {
+    const found = lower.indexOf(lowerNeedle, index);
+    if (found < 0) {
+      parent.append(document.createTextNode(value.slice(index)));
+      break;
+    }
+    if (found > index) {
+      parent.append(document.createTextNode(value.slice(index, found)));
+    }
+    const mark = document.createElement('mark');
+    mark.className = 'agent-search-match';
+    mark.textContent = value.slice(found, found + needle.length);
+    parent.append(mark);
+    index = found + needle.length;
+  }
+}
+
+function renderSearchResults(container, results, query = '') {
   container.replaceChildren();
   if (!results || results.length === 0) {
     const empty = document.createElement('div');
@@ -1992,10 +2019,10 @@ function renderSearchResults(container, results) {
     row.title = result.workspace || '';
     const title = document.createElement('span');
     title.className = 'agent-search-title';
-    title.textContent = result.title || '新会话';
+    appendSearchHighlight(title, result.title || '新会话', query);
     const snippet = document.createElement('span');
     snippet.className = 'agent-search-snippet';
-    snippet.textContent = result.snippet || '';
+    appendSearchHighlight(snippet, result.snippet || '', query);
     const meta = document.createElement('span');
     meta.className = 'agent-search-meta';
     meta.textContent = [
@@ -2082,7 +2109,7 @@ function renderSessions() {
       groupsBox.hidden = true;
       resultsBox.hidden = false;
       if (Array.isArray(view.sessionSearchResults)) {
-        renderSearchResults(resultsBox, view.sessionSearchResults);
+        renderSearchResults(resultsBox, view.sessionSearchResults, initialQuery);
       } else {
         const loading = document.createElement('div');
         loading.className = 'agent-session-empty';
@@ -2101,7 +2128,11 @@ function renderSessions() {
       const data = JSON.parse(raw);
       if ((view.sessionQuery || '').trim() !== query) return;
       view.sessionSearchResults = data.sessions ?? [];
-      renderSearchResults(resultsBox, view.sessionSearchResults);
+      renderSearchResults(
+        resultsBox,
+        view.sessionSearchResults,
+        (view.sessionQuery || '').trim(),
+      );
     } catch (error) {
       resultsBox.replaceChildren();
       const node = document.createElement('div');
