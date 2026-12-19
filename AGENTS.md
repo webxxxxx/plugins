@@ -16,29 +16,6 @@ Single-context: one root `GLOSSARY.md` plus ADRs in `docs/adr/`. See `docs/agent
 
 `research` 子代理在这个工作副本里干活，会切到自己的 `research/<name>` 分支并留在那儿。父会话每次 `git add` / `git commit` 之前先跑一次 `git branch --show-current`，确认自己在 `main` 上；子代理结束后也要检查 HEAD 是否回到了 `main`。
 
-## 并行开发：worktree 规则
-
-并行开发时，**不要在 `main` 的工作树上直接改**。每个人先建一个自己的 worktree，在各自的
-分支上改，完成后把分支合并回 `main`：
-
-1. 先把 `main` 更新到最新：`git fetch origin && git checkout main && git pull`。
-2. 在 `.worktrees/<issue no>` 建自己的 worktree（**目录名就是 issue 号**，如 `.worktrees/02`），
-   并从最新 `main` 开一条分支：
-   `git worktree add .worktrees/<issue no> -b <branch>`（`<branch>` 用
-   `feat/<issue no>-<slug>` / `fix/<issue no>-<slug>` 风格，比如 `.worktrees/02` 对应
-   `feat/02-write-boundary`）。
-3. 只在该 worktree / 分支上改并提交。
-4. 完成并验证后，把分支合并回 `main`：
-   `git checkout main && git pull && git merge <branch>`；有冲突先在分支上 rebase 或
-   在 main 上解冲突，再继续。合并后删掉那个 worktree（`git worktree remove .worktrees/<issue no>`）
-   并删已合并的分支。
-
-注意事项：
-
-- 不要在 `main` 的工作树上做任何改动——它只用来做合并和最后的同步。
-- `.worktrees/` 下已有其他 issue 的 worktree（如 `.worktrees/1023`）时，别动别人的，各用各的。
-- 合并之前先确认自己的分支基于最新 `main`（必要时 `git rebase main`）。
-
 ## 仓库结构
 
 - `sdk/rust`：协议壳 crate `svcd-plugin`；`sdk/c`：单头文件壳；`sdk/shell`：POSIX sh 壳；`sdk/powershell`：PS 壳；`sdk/web`：浏览器 toolkit（无构建步骤）
