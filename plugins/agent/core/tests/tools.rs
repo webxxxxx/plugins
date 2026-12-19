@@ -290,6 +290,18 @@ impl ApprovalHandler for DenyAll {
     }
 }
 
+struct HangingApproval {
+    entered: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl ApprovalHandler for HangingApproval {
+    async fn decide(&self, _request: ApprovalRequest) -> ApprovalDecision {
+        self.entered.notify_one();
+        std::future::pending::<ApprovalDecision>().await
+    }
+}
+
 struct ToolCallingProvider {
     requests: Arc<Mutex<Vec<ModelRequest>>>,
     tool_calls: Vec<ToolCall>,
@@ -462,6 +474,68 @@ async fn denied_approval_stops_without_executing() {
         } if *usage == Usage::new(1, 1) && *session_usage == Usage::new(1, 1)
     )));
     assert_eq!(session.usage(), Usage::new(1, 1));
+    session.close();
+}
+
+#[tokio::test]
+async fn cancel_during_tool_approval_records_synthetic_tool_result() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolCallingProvider {
+        requests: Arc::clone(&requests),
+        tool_calls: vec![write_call()],
+        final_text: "继续完成".to_string(),
+    });
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(HangingApproval {
+                entered: Arc::clone(&entered),
+            })),
+    );
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
+        .expect("open session");
+    let run = session.run("写文件").await.expect("run first turn");
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("approval should start");
+    run.cancel();
+    let events: Vec<AgentEvent> = tokio::time::timeout(Duration::from_secs(2), run.collect::<Vec<_>>())
+        .await
+        .expect("cancel should finish");
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Cancelled { .. })));
+    let events: Vec<AgentEvent> = session
+        .run("继续")
+        .await
+        .expect("run continuation")
+        .collect()
+        .await;
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::TurnFinished { .. })));
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2);
+    let messages = &requests[1].messages;
+    let assistant_index = messages
+        .iter()
+        .position(|message| message.role == Role::Assistant && !message.tool_calls.is_empty())
+        .expect("assistant tool_calls message");
+    assert_eq!(messages[assistant_index].tool_calls[0].id, "call_1");
+    let synthetic = &messages[assistant_index + 1];
+    assert_eq!(synthetic.role, Role::Tool);
+    assert_eq!(synthetic.tool_call_id.as_deref(), Some("call_1"));
+    assert!(synthetic.content.contains("中断"));
+    let continuation_index = messages
+        .iter()
+        .rposition(|message| message.role == Role::User && message.content == "继续")
+        .expect("continuation user message");
+    assert!(assistant_index + 1 < continuation_index);
+    assert!(!temp.path().join("hello.txt").exists());
     session.close();
 }
 
