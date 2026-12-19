@@ -63,6 +63,8 @@ const view = {
   virtualList: null,
   followBottom: true,
   scrollBottomButton: null,
+  toast: null,
+  toastTimer: null,
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
@@ -366,6 +368,23 @@ function showError(message) {
   if (!container) return;
   appendErrorNode(container, message);
   followBottom();
+}
+
+function showToast(message, duration = 4000) {
+  if (view.toast?.isConnected) view.toast.remove();
+  if (view.toastTimer) window.clearTimeout(view.toastTimer);
+  const toast = document.createElement('div');
+  toast.className = 'agent-toast';
+  toast.setAttribute('role', 'status');
+  toast.textContent = message;
+  toast.title = message;
+  document.body.append(toast);
+  view.toast = toast;
+  view.toastTimer = window.setTimeout(() => {
+    if (view.toast === toast) view.toast = null;
+    view.toastTimer = null;
+    toast.remove();
+  }, duration);
 }
 
 function showTurnError(message) {
@@ -6196,17 +6215,11 @@ function handleMessage(method, params) {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
       const job = params.job ?? {};
       const label = (job.command ?? []).join(' ') || job.id || '后台任务';
-      if (view.activeTab === 'main') {
-        appendStreamingContent(
-          `后台任务已结束：${label}${job.exit_code !== null && job.exit_code !== undefined ? `（exit ${job.exit_code}）` : ''}`,
-          'agent-compaction',
-        );
-      }
+      const shortLabel = label.length > 96 ? `${label.slice(0, 95)}…` : label;
+      showToast(
+        `后台任务已结束：${shortLabel}${job.exit_code !== null && job.exit_code !== undefined ? `（exit ${job.exit_code}）` : ''}`,
+      );
       refreshHeaderData();
-      if (view.headerUi?.open === 'tasks') {
-        renderHeaderPopover();
-        positionHeaderPopover();
-      }
       break;
     }
     case 'state':

@@ -1373,3 +1373,25 @@ body {
   border-color: #d7e5ff;
 }
 .agent-scroll-bottom svg { flex: 0 0 auto; }
+
+
+/* 后台任务结束等短暂提示 */
+.agent-toast {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 150;
+  max-width: min(720px, calc(100vw - 32px));
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #1f2937;
+  color: #ffffff;
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+}

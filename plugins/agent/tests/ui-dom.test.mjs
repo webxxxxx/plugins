@@ -61,7 +61,7 @@ export function pluginUI() {
       if (name === 'session_view') return JSON.stringify({ ok: true, session_id: '42', title: '子代理任务', messages: [{ role: 'user', content: '子代理任务', tool_calls: [], tool_call_id: null, image_count: 0 }], user_message_times: [Date.now()], last_user_at: Date.now(), running: true });
       return JSON.stringify({ ok: true });
     },
-    subscribe() { return { close() {} }; },
+    subscribe(handlers) { globalThis.__agentHandlers = [...(globalThis.__agentHandlers ?? []), handlers]; return { close() {} }; },
   };
 }`;
 }
@@ -166,7 +166,7 @@ function startServer(stub, checkScript) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-function runCheck(browser, stub, checkScript, expected) {
+function runCheck(browser, stub, checkScript, expected, budget = 3500) {
   return new Promise(async (resolve, reject) => {
     const server = await startServer(stub, checkScript);
     const port = server.address().port;
@@ -192,7 +192,7 @@ function runCheck(browser, stub, checkScript, expected) {
           '--disable-gpu',
           '--no-first-run',
           `--user-data-dir=${profile}`,
-          '--virtual-time-budget=3500',
+          `--virtual-time-budget=${budget}`,
           '--dump-dom',
           `http://127.0.0.1:${port}/check.html`,
         ],
@@ -425,6 +425,37 @@ await runCheck(
   { taskstop: 'true', jobopen: 'true', jobkeep: 'true', taskstopclick: 'true', popoverclear: 'true' },
 );
 console.log('ui-dom job popover test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateBase }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'job_settled',
+      session_id: 'session-1',
+      job: { id: 'job-9', command: ['cargo', 'build'], exit_code: 1 },
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    const toast = document.querySelector('.agent-toast');
+    body.dataset.jobtoast = String(
+      Boolean(toast) &&
+        toast.textContent.includes('后台任务已结束') &&
+        toast.textContent.includes('exit 1'),
+    );
+    body.dataset.jobnochat = String(
+      ![...document.querySelectorAll('.agent-compaction')].some((node) =>
+        node.textContent.includes('后台任务已结束'),
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 4200));
+    body.dataset.jobtoastgone = String(!document.querySelector('.agent-toast'));
+  }, 1000);`,
+  { jobtoast: 'true', jobnochat: 'true', jobtoastgone: 'true' },
+  6000,
+);
+console.log('ui-dom job settled toast test passed');
 
 await runCheck(
   browser,
