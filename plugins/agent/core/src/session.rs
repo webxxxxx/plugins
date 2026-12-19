@@ -997,6 +997,7 @@ impl SessionInner {
             let arguments: Value = match serde_json::from_str(&call.arguments) {
                 Ok(arguments) => arguments,
                 Err(error) => {
+                    send_tool_completed(tx, turn_id, &call, false, "invalid_arguments", 0).await;
                     if let Err(error) = self
                         .record_tool_result(turn_id, &call.id, format!("工具参数解析失败：{error}"))
                         .await
@@ -1014,6 +1015,7 @@ impl SessionInner {
                     "工具已禁用：{}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。",
                     call.name
                 );
+                send_tool_completed(tx, turn_id, &call, false, "disabled", 0).await;
                 if let Err(error) = self.record_tool_result(turn_id, &call.id, message).await {
                     send_store_error(tx, turn_id, error).await;
                     return ToolLoopControl::Stop;
@@ -1045,6 +1047,7 @@ impl SessionInner {
                         suggestions.join("、")
                     )
                 };
+                send_tool_completed(tx, turn_id, &call, false, "unknown", 0).await;
                 if let Err(error) = self.record_tool_result(turn_id, &call.id, message).await {
                     send_store_error(tx, turn_id, error).await;
                     return ToolLoopControl::Stop;
@@ -1066,6 +1069,7 @@ impl SessionInner {
                     send_store_error(tx, turn_id, error).await;
                     return ToolLoopControl::Stop;
                 }
+                send_tool_completed(tx, turn_id, &call, false, "scope_denied", 0).await;
                 continue;
             }
             let permission = tool.permission_for(&arguments);
@@ -1087,6 +1091,7 @@ impl SessionInner {
                     send_store_error(tx, turn_id, error).await;
                     return ToolLoopControl::Stop;
                 }
+                send_tool_completed(tx, turn_id, &call, false, "denied", 0).await;
                 if let Err(error) = self
                     .record_tool_result(
                         turn_id,
@@ -1158,6 +1163,7 @@ impl SessionInner {
                     return ToolLoopControl::Stop;
                 }
                 if decision == ApprovalDecision::Deny {
+                    send_tool_completed(tx, turn_id, &call, false, "denied", 0).await;
                     let _ = tx
                         .send(AgentEvent::Error {
                             turn_id,
@@ -1188,20 +1194,38 @@ impl SessionInner {
                 full_access,
                 read_only: self.access == SessionAccess::ReadOnly,
             };
+            let started = std::time::Instant::now();
             let result = tokio::select! {
                 _ = cancel.cancelled() => {
+                    send_tool_completed(
+                        tx,
+                        turn_id,
+                        &call,
+                        false,
+                        "cancelled",
+                        started.elapsed().as_millis() as u64,
+                    )
+                    .await;
                     send_cancelled(tx, turn_id).await;
                     return ToolLoopControl::Stop;
                 }
                 result = tool.execute(&context, arguments) => result,
             };
+            let duration_ms = started.elapsed().as_millis() as u64;
             let content = match result {
-                Ok(output) => output.content,
+                Ok(output) => {
+                    send_tool_completed(tx, turn_id, &call, true, "ok", duration_ms).await;
+                    output.content
+                }
                 Err(ToolError::Cancelled) => {
+                    send_tool_completed(tx, turn_id, &call, false, "cancelled", duration_ms).await;
                     send_cancelled(tx, turn_id).await;
                     return ToolLoopControl::Stop;
                 }
-                Err(error) => error.to_string(),
+                Err(error) => {
+                    send_tool_completed(tx, turn_id, &call, false, "failed", duration_ms).await;
+                    error.to_string()
+                }
             };
             if let Err(error) = self.record_tool_result(turn_id, &call.id, content).await {
                 send_store_error(tx, turn_id, error).await;
@@ -1406,6 +1430,26 @@ fn render_skill_content(skill: &crate::skills::Skill) -> String {
         "<skill_content name=\"{}\">\n<skill_resources>\nBase directory for this skill: {}\nResolve relative paths mentioned by this skill against the base directory before using them. Load referenced resources only as needed.\n</skill_resources>\n\n<skill_instructions>\n{}\n</skill_instructions>\n</skill_content>",
         skill.name, base, skill.body
     )
+}
+
+async fn send_tool_completed(
+    tx: &mpsc::Sender<AgentEvent>,
+    turn_id: TurnId,
+    call: &ToolCall,
+    success: bool,
+    kind: &str,
+    duration_ms: u64,
+) {
+    let _ = tx
+        .send(AgentEvent::ToolCallCompleted {
+            turn_id,
+            tool_call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            success,
+            kind: kind.to_string(),
+            duration_ms,
+        })
+        .await;
 }
 
 async fn send_store_error(

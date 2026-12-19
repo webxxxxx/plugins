@@ -108,6 +108,22 @@ pub fn agent_event_json(event: &AgentEvent) -> Value {
             "turn_id": turn_id.to_string(),
         }),
         AgentEvent::Model(event) => model_event_json(event),
+        AgentEvent::ToolCallCompleted {
+            turn_id,
+            tool_call_id,
+            tool_name,
+            success,
+            kind,
+            duration_ms,
+        } => json!({
+            "type": "tool_call_completed",
+            "turn_id": turn_id.to_string(),
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "success": success,
+            "kind": kind,
+            "duration_ms": duration_ms,
+        }),
         AgentEvent::Usage {
             turn_id,
             usage,
