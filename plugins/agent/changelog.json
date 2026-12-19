@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.27.2",
+      "date": "2026-12-19",
+      "changes": [
+        "修复服务 Session 0 启动 explorer 被拒：调用 CreateProcessAsUserW 前启用 SeAssignPrimaryTokenPrivilege 与 SeIncreaseQuotaPrivilege。"
+      ]
+    },
+    {
       "version": "0.27.1",
       "date": "2026-12-19",
       "changes": [
