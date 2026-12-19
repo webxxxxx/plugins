@@ -19,6 +19,9 @@ const view = {
   contextWindow: 0,
   compactionThreshold: 0,
   footerUi: null,
+  mobileUi: null,
+  mobileSidebarOpen: false,
+  mobileComposerOpen: false,
   revealSupported: false,
   sessions: [],
   projects: [],
@@ -142,6 +145,7 @@ function formatSessionTime(value) {
 }
 
 const ICON_PATHS = {
+  sidebar: 'M4 4h16v16H4zM9 4v16',
   settings: 'M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7ZM19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08A1.7 1.7 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z',
   plus: 'M12 5v14M5 12h14',
   close: 'M6 6l12 12M18 6L6 18',
@@ -1299,6 +1303,76 @@ function updateSidebarUsage() {
   node.classList.toggle('danger', threshold > 0 && tokens >= threshold);
 }
 
+const MOBILE_LAYOUT_QUERY = '(max-width: 760px)';
+
+function isMobileLayout() {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(MOBILE_LAYOUT_QUERY).matches
+  );
+}
+
+function applyMobileLayout() {
+  const mobile = isMobileLayout();
+  const sidebarOpen = mobile && Boolean(view.mobileSidebarOpen);
+  const composerOpen = !mobile || Boolean(view.mobileComposerOpen);
+  document.body.classList.toggle('agent-mobile-sidebar-open', sidebarOpen);
+  document.body.classList.toggle('agent-mobile-composer-open', composerOpen);
+  const toggle = view.mobileUi?.toggle;
+  if (toggle) {
+    const title = sidebarOpen ? '隐藏工作区' : '显示工作区';
+    toggle.replaceChildren(iconSvg(sidebarOpen ? 'close' : 'sidebar', 18));
+    toggle.title = title;
+    toggle.setAttribute('aria-label', title);
+    toggle.setAttribute('aria-expanded', String(sidebarOpen));
+  }
+  if (view.mobileUi?.start) {
+    view.mobileUi.start.disabled = view.activeTab !== 'main';
+  }
+}
+
+function ensureMobileUi() {
+  if (view.mobileUi?.toggle?.isConnected) return view.mobileUi;
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'agent-mobile-sidebar-toggle';
+  toggle.addEventListener('click', () => {
+    view.mobileSidebarOpen = !view.mobileSidebarOpen;
+    applyMobileLayout();
+  });
+  document.body.append(toggle);
+  const main = byId('main');
+  const bar = document.createElement('div');
+  bar.className = 'agent-mobile-composer-bar';
+  const start = document.createElement('button');
+  start.type = 'button';
+  start.className = 'agent-mobile-composer-trigger';
+  start.append(iconSvg('edit', 15), document.createTextNode('开始输入'));
+  start.addEventListener('click', () => {
+    view.mobileComposerOpen = true;
+    applyMobileLayout();
+    const input = promptInput();
+    if (input) {
+      input.focus();
+      autoSize(input);
+    }
+    if (view.followBottom !== false) scrollToBottom();
+    updateScrollBottomButton();
+    scheduleVirtualUpdate();
+  });
+  bar.append(start);
+  if (main) main.append(bar);
+  view.mobileUi = { toggle, bar, start };
+  applyMobileLayout();
+  return view.mobileUi;
+}
+
+function closeMobileSidebar() {
+  if (!view.mobileSidebarOpen) return;
+  view.mobileSidebarOpen = false;
+  applyMobileLayout();
+}
+
 function updateChrome() {
   const active = view.sessions.find((session) => session.id === view.sessionId);
   const fileActive = activeFileTab();
@@ -1362,6 +1436,7 @@ function updateChrome() {
   if (newSession) newSession.disabled = false;
   updateHeaderControls();
   updateSidebarUsage();
+  applyMobileLayout();
   renderChatTabs();
   renderSessions();
   renderComposerToolbar();
@@ -5219,6 +5294,7 @@ function setupToolbarIcons() {
   byId('session_caption_wrap')?.remove();
   byId('composer_footer')?.remove();
   ensureComposerToolbar();
+  ensureMobileUi();
 }
 
 function setupSidebarFooter() {
@@ -5949,6 +6025,7 @@ async function newSession() {
   try {
     const args = view.selectedProject ? { project: view.selectedProject } : {};
     await ui.invoke('session_new', args, { timeoutMs: 30000 });
+    closeMobileSidebar();
     view.stream = null;
     view.usage = null;
     await refresh();
@@ -6066,6 +6143,7 @@ async function deleteSession(session) {
 async function switchSession(id) {
   try {
     await ui.invoke('session_switch', { session_id: id }, { timeoutMs: 30000 });
+    closeMobileSidebar();
     clearUnreadDone(id);
     view.stream = null;
     await refresh({ skipStatic: true });
@@ -6446,7 +6524,10 @@ function bindEvents() {
   input?.addEventListener('blur', () => {
     window.setTimeout(hideSlashMenu, 120);
   });
-  window.addEventListener('resize', hideSlashMenu);
+  window.addEventListener('resize', () => {
+    hideSlashMenu();
+    applyMobileLayout();
+  });
   newSessionButton?.addEventListener('click', newSession);
   compact?.addEventListener('click', () =>
     sendPrompt('/compact', { visible: false }),

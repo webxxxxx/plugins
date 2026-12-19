@@ -183,7 +183,7 @@ function startServer(stub, checkScript) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-function runCheck(browser, stub, checkScript, expected, budget = 3500) {
+function runCheck(browser, stub, checkScript, expected, budget = 3500, windowSize = null) {
   return new Promise(async (resolve, reject) => {
     const server = await startServer(stub, checkScript);
     const port = server.address().port;
@@ -210,6 +210,7 @@ function runCheck(browser, stub, checkScript, expected, budget = 3500) {
           '--no-first-run',
           `--user-data-dir=${profile}`,
           `--virtual-time-budget=${budget}`,
+          ...(windowSize ? [`--window-size=${windowSize}`] : []),
           '--dump-dom',
           `http://127.0.0.1:${port}/check.html`,
         ],
@@ -718,3 +719,54 @@ await runCheck(
   { modeltab: 'true', modelsave: 'true' },
 );
 console.log('ui-dom model config separation test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const sidebar = document.querySelector('[data-a2ui-id="sidebar"]');
+    const main = document.querySelector('[data-a2ui-id="main"]');
+    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    const toggle = document.querySelector('.agent-mobile-sidebar-toggle');
+    const start = document.querySelector('.agent-mobile-composer-trigger');
+    const style = (node) => (node ? getComputedStyle(node) : null);
+    body.dataset.mobileinit = String(
+      style(sidebar)?.display === 'none' &&
+        style(main)?.display !== 'none' &&
+        style(composer)?.display === 'none' &&
+        style(toggle)?.display !== 'none' &&
+        Boolean(start) &&
+        style(start)?.display !== 'none' &&
+        !body.classList.contains('agent-mobile-sidebar-open') &&
+        !body.classList.contains('agent-mobile-composer-open'),
+    );
+    toggle?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    body.dataset.mobilesidebar = String(
+      body.classList.contains('agent-mobile-sidebar-open') &&
+        style(sidebar)?.display === 'flex' &&
+        style(main)?.display === 'none',
+    );
+    toggle?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    body.dataset.mobileback = String(
+      !body.classList.contains('agent-mobile-sidebar-open') &&
+        style(sidebar)?.display === 'none' &&
+        style(main)?.display !== 'none',
+    );
+    start?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    body.dataset.mobilecomposer = String(
+      body.classList.contains('agent-mobile-composer-open') &&
+        style(composer)?.display === 'flex' &&
+        style(document.querySelector('.agent-mobile-composer-bar'))?.display === 'none' &&
+        document.activeElement === input,
+    );
+  }, 1200);`,
+  { mobileinit: 'true', mobilesidebar: 'true', mobileback: 'true', mobilecomposer: 'true' },
+  4500,
+  '390,844',
+);
+console.log('ui-dom mobile layout test passed');
