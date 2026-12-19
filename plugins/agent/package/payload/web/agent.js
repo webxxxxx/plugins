@@ -1292,9 +1292,26 @@ function updateChrome() {
   renderSessions();
   renderComposerToolbar();
   if (view.running && !view.pollTimer) {
-    view.pollTimer = window.setInterval(() => {
+    view.pollTimer = window.setInterval(async () => {
       refreshHeaderData();
       if (activeChildTabId()) loadChildSession(activeChildTabId());
+      try {
+        const raw = await ui.invoke('status', {}, { timeoutMs: 10000 });
+        const data = JSON.parse(raw);
+        if (
+          view.running &&
+          data.session_id === view.sessionId &&
+          data.running === false
+        ) {
+          view.running = false;
+          view.cancelling = false;
+          view.stopRequested = false;
+          view.liveSubagents = new Map();
+          await refresh();
+        }
+      } catch {
+        // 插件重启或暂不可达时保留轮询，等待重连后的状态刷新。
+      }
     }, 2000);
   }
   if (!view.running && view.pollTimer) {
@@ -5526,6 +5543,11 @@ function applyState(data) {
     view.imagePreviews.clear();
   }
   view.running = Boolean(data.running);
+  if (!view.running) {
+    view.cancelling = false;
+    view.stopRequested = false;
+    view.liveSubagents = new Map();
+  }
   view.workspace = data.workspace ?? '';
   view.model = data.model ?? '';
   view.baseUrl = data.base_url ?? '';

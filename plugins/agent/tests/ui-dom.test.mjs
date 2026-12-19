@@ -25,19 +25,26 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput }) {
+function makeStub({ state, filePreview, subagentChildren, backgroundTasks, jobsOutput, status }) {
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
 const subagentChildren = ${JSON.stringify(subagentChildren ?? { ok: true, children: [], pending: [] })};
 const backgroundTasks = ${JSON.stringify(backgroundTasks ?? { ok: true, tasks: [], jobs: [] })};
 const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
+const status = ${JSON.stringify(status ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
     async invoke(name) {
       globalThis.__pluginCalls = [...(globalThis.__pluginCalls ?? []), name];
       if (name === 'state' || name === 'sessions_list') return JSON.stringify(state);
+      if (name === 'status') {
+        if (status && typeof status.running === 'boolean') {
+          state.running = status.running;
+        }
+        return JSON.stringify({ ok: true, session_id: state.session_id, ...(status ?? {}) });
+      }
       if (name === 'history_turns') return JSON.stringify({ ok: true, turns: [], has_more: false });
       if (name === 'subagent_children') return JSON.stringify(subagentChildren);
       if (name === 'background_tasks') {
@@ -311,6 +318,23 @@ await runCheck(
   { sendstopclick: 'true' },
 );
 console.log('ui-dom stop click test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateBase, status: { running: false } }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const initial = document.querySelector('[data-a2ui-id="send_button"]')?.dataset.agentAction;
+    await new Promise((r) => setTimeout(r, 2300));
+    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    body.dataset.runstate = String(
+      initial === 'stop' && send?.dataset.agentAction === 'send' && send?.disabled === true,
+    );
+  }, 1000);`,
+  { runstate: 'true' },
+  5000,
+);
+console.log('ui-dom running state sync test passed');
 
 await runCheck(
   browser,
