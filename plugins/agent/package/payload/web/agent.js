@@ -63,6 +63,7 @@ const view = {
   slashVisible: false,
   subagents: { children: [], pending: [] },
   tasks: [],
+  jobs: [],
   headerUi: null,
   chatTabs: null,
   pollTimer: null,
@@ -384,7 +385,8 @@ function renderHeaderPopover() {
     }
   } else {
     const tasks = view.tasks;
-    if (tasks.length === 0) {
+    const jobs = view.jobs;
+    if (tasks.length === 0 && jobs.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'agent-popover-empty';
       empty.textContent = '暂无后台任务';
@@ -423,6 +425,93 @@ function renderHeaderPopover() {
         row.addEventListener('click', () =>
           openChildTab({ id: task.session_id, title: task.label }),
         );
+      }
+      ui.popover.append(row);
+    }
+    if (jobs.length > 0) {
+      const jobsTitle = document.createElement('div');
+      jobsTitle.className = 'agent-popover-title';
+      jobsTitle.textContent = '后台命令';
+      ui.popover.append(jobsTitle);
+    }
+    for (const job of jobs) {
+      const row = document.createElement('div');
+      row.className = 'agent-popover-job';
+      const details = document.createElement('details');
+      details.className = 'agent-job-details';
+      const summary = document.createElement('summary');
+      summary.className = 'agent-job-summary';
+      const label = document.createElement('span');
+      label.className = 'agent-popover-label';
+      label.textContent = (job.command ?? []).join(' ') || job.id;
+      label.title = label.textContent;
+      const detail = document.createElement('span');
+      detail.className = 'agent-popover-detail';
+      detail.textContent = [
+        job.status === 'running'
+          ? '运行中'
+          : job.status === 'stopping'
+            ? '停止中'
+            : '已结束',
+        job.exit_code !== null && job.exit_code !== undefined
+          ? `exit ${job.exit_code}`
+          : '',
+        job.stdout_truncated ? '输出已截断' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      summary.append(label, detail);
+      details.append(summary);
+      const body = document.createElement('pre');
+      body.className = 'agent-job-output';
+      details.append(body);
+      details.addEventListener('toggle', async () => {
+        if (!details.open || body.dataset.loaded === '1') return;
+        body.textContent = '读取输出中…';
+        try {
+          const raw = await ui.invoke('jobs_output', { id: job.id }, { timeoutMs: 15000 });
+          const data = JSON.parse(raw);
+          body.textContent = data.job?.output ?? '';
+          body.dataset.loaded = '1';
+        } catch (error) {
+          body.textContent = `读取输出失败：${error.message ?? error}`;
+        }
+      });
+      row.append(details);
+      if (job.status === 'running' || job.status === 'stopping') {
+        const stop = setIconButton(
+          document.createElement('button'),
+          'stop',
+          job.status === 'running' ? '停止后台任务' : '正在停止后台任务',
+        );
+        stop.classList.add('agent-job-action');
+        stop.disabled = job.status === 'stopping';
+        stop.addEventListener('click', async () => {
+          stop.disabled = true;
+          try {
+            await ui.invoke('jobs_kill', { id: job.id }, { timeoutMs: 15000 });
+            await refreshHeaderData();
+          } catch (error) {
+            showError(`停止后台任务失败：${error.message ?? error}`);
+          }
+        });
+        row.append(stop);
+      } else {
+        const remove = setIconButton(
+          document.createElement('button'),
+          'trash',
+          '清理后台任务',
+        );
+        remove.classList.add('agent-job-action');
+        remove.addEventListener('click', async () => {
+          try {
+            await ui.invoke('jobs_remove', { id: job.id }, { timeoutMs: 15000 });
+            await refreshHeaderData();
+          } catch (error) {
+            showError(`清理后台任务失败：${error.message ?? error}`);
+          }
+        });
+        row.append(remove);
       }
       ui.popover.append(row);
     }
@@ -530,6 +619,7 @@ async function refreshHeaderData() {
       pending: Array.isArray(subagents.pending) ? subagents.pending : [],
     };
     view.tasks = Array.isArray(tasks.tasks) ? tasks.tasks : [];
+    view.jobs = Array.isArray(tasks.jobs) ? tasks.jobs : [];
     updateHeaderControls();
     if (view.headerUi?.open) {
       renderHeaderPopover();

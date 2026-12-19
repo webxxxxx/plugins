@@ -1,4 +1,5 @@
 pub mod exec;
+pub mod jobs;
 pub mod file;
 mod path;
 pub mod plugin;

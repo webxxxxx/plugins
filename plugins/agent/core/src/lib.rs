@@ -12,6 +12,7 @@ mod core;
 mod error;
 mod event;
 mod ids;
+mod jobs;
 mod message;
 mod provider;
 mod redact;
@@ -30,6 +31,7 @@ pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
 pub use error::{CoreError, ModelError};
 pub use event::{AgentEvent, ModelEvent};
 pub use ids::{SessionId, TurnId};
+pub use jobs::{JobManager, JobSnapshot};
 pub use message::{FinishReason, Message, Role, Usage};
 pub use provider::{
     ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
