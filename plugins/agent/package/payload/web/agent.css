@@ -1201,3 +1201,8 @@ body {
   text-align: left;
 }
 .agent-expand-toggle:hover { color: #4f8df7; background: #f2f6ff; }
+
+
+/* 侧栏设置按钮与版本号 */
+.agent-sidebar-footer { align-items: center !important; gap: 8px; }
+.agent-sidebar-version { font-size: 11px; color: #9ca3af; user-select: none; white-space: nowrap; }

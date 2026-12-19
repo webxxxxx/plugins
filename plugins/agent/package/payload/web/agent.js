@@ -55,6 +55,7 @@ const view = {
   childLastUserAt: new Map(),
   quoteButton: null,
   quoteText: '',
+  version: '',
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
@@ -4385,7 +4386,10 @@ function setupSidebarFooter() {
   const button = setIconButton(document.createElement('button'), 'settings', '设置');
   button.classList.add('agent-settings-entry');
   button.addEventListener('click', openSettings);
-  footer.append(button);
+  const version = document.createElement('span');
+  version.className = 'agent-sidebar-version';
+  version.textContent = view.version ? `v${view.version}` : '';
+  footer.append(button, version);
 }
 
 async function loadSlashSuggestions() {
@@ -4750,6 +4754,11 @@ function applyState(data) {
   view.baseUrl = data.base_url ?? '';
   view.apiKeySource = data.api_key ?? 'missing';
   view.revealSupported = Boolean(data.reveal_supported);
+  if (data.version) {
+    view.version = String(data.version);
+    const versionLabel = document.querySelector('.agent-sidebar-version');
+    if (versionLabel) versionLabel.textContent = `v${view.version}`;
+  }
   view.usage = data.usage ?? null;
   view.userTimes = Array.isArray(data.user_message_times)
     ? data.user_message_times
