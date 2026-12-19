@@ -1206,6 +1206,19 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
         .expect("mcp.call disabled result");
     assert!(mcp.1.contains("已禁用"), "{}", mcp.1);
     assert!(mcp.1.contains("mcp.call"), "{}", mcp.1);
+    let completed: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolCallCompleted {
+                kind, success, ..
+            } => {
+                assert!(!success, "failed tool call must not be reported as success");
+                Some(kind.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(completed, vec!["unknown", "disabled", "disabled", "disabled"]);
 }
 
 #[tokio::test]

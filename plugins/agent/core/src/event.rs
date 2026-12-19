@@ -47,6 +47,15 @@ pub enum AgentEvent {
     TurnStarted { turn_id: TurnId },
     /// 来自模型的事件。
     Model(ModelEvent),
+    /// 一次工具调用完成（不含参数，供日志与指标使用）。
+    ToolCallCompleted {
+        turn_id: TurnId,
+        tool_call_id: String,
+        tool_name: String,
+        success: bool,
+        kind: String,
+        duration_ms: u64,
+    },
     /// 本回合及会话累计 usage 更新。
     Usage {
         turn_id: TurnId,

@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.21",
+      "date": "2026-12-20",
+      "changes": [
+        "工具选择场景评测与日志指标：agent-core 新增 ToolCallCompleted 事件（工具名/成功/类别/耗时，不含参数），覆盖成功、失败、未知、禁用、审批拒绝、参数非法、范围拒绝与取消；Agent status 输出 tool_metrics 汇总与最近 20 条脱敏轨迹并记日志；新增 tool_selection_eval 场景测试覆盖 webxui、flow、日志、插件配置读写、turso、web 工具替代与禁用生命周期/flow 间接路径。"
+      ]
+    },
+    {
       "version": "0.41.20",
       "date": "2026-12-20",
       "changes": [

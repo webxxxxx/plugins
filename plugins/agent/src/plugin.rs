@@ -17,7 +17,7 @@ use base64::Engine as _;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use svcd_plugin::{emit, log_warn, Plugin, ToolOutcome};
+use svcd_plugin::{emit, log_info, log_warn, Plugin, ToolOutcome};
 use tokio::runtime::Runtime;
 use tokio::sync::{oneshot, Mutex};
 
@@ -340,6 +340,49 @@ impl ApprovalHandler for ApprovalBridge {
                 );
                 ApprovalDecision::Deny
             }
+        }
+    }
+}
+
+/// 工具调用统计；只记录工具名、结果类别与耗时，不记录参数，避免泄漏密钥。
+#[derive(Debug, Clone, Default, Serialize)]
+struct ToolCallMetrics {
+    total: u64,
+    success: u64,
+    failed: u64,
+    unknown: u64,
+    disabled: u64,
+    denied: u64,
+    invalid_arguments: u64,
+    scope_denied: u64,
+    cancelled: u64,
+    total_duration_ms: u64,
+    recent: Vec<Value>,
+}
+
+impl ToolCallMetrics {
+    fn record(&mut self, tool_name: &str, success: bool, kind: &str, duration_ms: u64) {
+        self.total += 1;
+        self.total_duration_ms = self.total_duration_ms.saturating_add(duration_ms);
+        match kind {
+            "ok" => self.success += 1,
+            "unknown" => self.unknown += 1,
+            "disabled" => self.disabled += 1,
+            "denied" => self.denied += 1,
+            "invalid_arguments" => self.invalid_arguments += 1,
+            "scope_denied" => self.scope_denied += 1,
+            "cancelled" => self.cancelled += 1,
+            _ => self.failed += 1,
+        }
+        self.recent.push(json!({
+            "tool": tool_name,
+            "success": success,
+            "kind": kind,
+            "duration_ms": duration_ms,
+        }));
+        if self.recent.len() > 20 {
+            let drop = self.recent.len() - 20;
+            self.recent.drain(0..drop);
         }
     }
 }
@@ -1726,6 +1769,7 @@ pub struct AgentPlugin {
     host_client: Arc<SvcdPluginClient>,
     /// 宿主内 Peer 只有在 SDK 安装 stdio sink 后才可用；首次能力调用前重建 core 加载宿主工具。
     host_tools_pending: bool,
+    tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
 }
 
 impl AgentPlugin {
@@ -1860,6 +1904,7 @@ impl AgentPlugin {
             runtime,
             host_client,
             host_tools_pending,
+            tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
         })
     }
 
@@ -2429,6 +2474,11 @@ impl AgentPlugin {
             "context_window": context.map(|usage| usage.window).unwrap_or(0),
             "compaction_threshold": context.map(|usage| usage.compaction_threshold).unwrap_or(0),
             "max_concurrent_sessions": self.config.max_concurrent_sessions,
+            "tool_metrics": self
+                .tool_metrics
+                .lock()
+                .expect("tool metrics lock poisoned")
+                .clone(),
         })
         .to_string())
     }
@@ -5888,6 +5938,7 @@ impl AgentPlugin {
                 let store = Arc::clone(&self.store);
                 let session_overrides = Arc::clone(&self.session_overrides);
                 let data_dir = self.data_dir.clone();
+                let tool_metrics = Arc::clone(&self.tool_metrics);
                 self.runtime.spawn(async move {
                     pump_run(
                         state,
@@ -5899,6 +5950,7 @@ impl AgentPlugin {
                         generation,
                         session_overrides,
                         data_dir,
+                        tool_metrics,
                     )
                     .await;
                 });
@@ -6915,8 +6967,29 @@ async fn pump_run(
     generation: u64,
     session_overrides: Arc<StdMutex<SessionOverrides>>,
     data_dir: PathBuf,
+    tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
 ) {
     while let Some(event) = run.next().await {
+        if let AgentEvent::ToolCallCompleted {
+            tool_name,
+            success,
+            kind,
+            duration_ms,
+            ..
+        } = &event
+        {
+            tool_metrics
+                .lock()
+                .expect("tool metrics lock poisoned")
+                .record(tool_name, *success, kind, *duration_ms);
+            log_info!(
+                "tool_call tool={} success={} kind={} duration_ms={}",
+                tool_name,
+                success,
+                kind,
+                duration_ms
+            );
+        }
         if let AgentEvent::Steered { message, .. } = &event {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -9008,6 +9081,31 @@ mod tests {
         }
         let removed = call_json(&mut plugin, "jobs_remove", &json!({"id": started2.id}));
         assert_eq!(removed["removed"], true);
+    }
+
+    #[test]
+    fn tool_call_metrics_record_outcomes_without_arguments() {
+        let mut metrics = ToolCallMetrics::default();
+        metrics.record("host_tools_search", true, "ok", 12);
+        metrics.record("svcd_stop", false, "disabled", 0);
+        metrics.record("host_tools_serch", false, "unknown", 0);
+        metrics.record("write_file", false, "denied", 0);
+        metrics.record("read_file", false, "failed", 3);
+        let value = serde_json::to_value(&metrics).expect("metrics json");
+        assert_eq!(value["total"], 5);
+        assert_eq!(value["success"], 1);
+        assert_eq!(value["disabled"], 1);
+        assert_eq!(value["unknown"], 1);
+        assert_eq!(value["denied"], 1);
+        assert_eq!(value["failed"], 1);
+        assert_eq!(value["total_duration_ms"], 15);
+        assert_eq!(value["recent"].as_array().unwrap().len(), 5);
+        assert!(!value.to_string().contains("secret"));
+        for index in 0..25 {
+            metrics.record(&format!("tool_{index}"), true, "ok", 1);
+        }
+        assert_eq!(metrics.recent.len(), 20, "recent trace is bounded");
+        assert_eq!(metrics.total, 30);
     }
 
     #[test]
