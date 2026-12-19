@@ -1101,8 +1101,6 @@ function updateChrome() {
             ? '就绪 · 未配置 API Key'
             : '就绪',
   );
-  const send = byId('send_button');
-  const cancel = byId('cancel_button');
   const compact = byId('compact_button');
   const newSession = byId('new_session');
   const input = promptInput();
@@ -1115,13 +1113,6 @@ function updateChrome() {
         : '输入指令，Enter 发送，Shift+Enter 换行';
   }
   if (readonlyActive) hideSlashMenu();
-  if (send) send.disabled = readonlyActive;
-  if (cancel) {
-    cancel.disabled = !view.running || readonlyActive || Boolean(view.cancelling);
-    const cancelTitle = view.cancelling ? '正在停止…' : '停止';
-    cancel.title = cancelTitle;
-    cancel.setAttribute('aria-label', cancelTitle);
-  }
   if (compact) compact.disabled = view.running || readonlyActive;
   if (newSession) newSession.disabled = false;
   updateHeaderControls();
@@ -4694,9 +4685,33 @@ function toggleModeMenu() {
   renderModeMenu();
 }
 
+function composerHasInput() {
+  const input = promptInput();
+  return Boolean(input && input.value.trim().length > 0) || view.pendingAttachments.length > 0;
+}
+
+function updateSendButton() {
+  const send = byId('send_button');
+  if (!send) return;
+  const readonly = view.activeTab !== 'main';
+  const hasInput = composerHasInput();
+  const showStop = !readonly && !hasInput && Boolean(view.running);
+  const action = showStop ? 'stop' : 'send';
+  if (send.dataset.agentAction !== action) {
+    send.dataset.agentAction = action;
+    send.replaceChildren(iconSvg(action, 16));
+  }
+  const cancelling = showStop && Boolean(view.cancelling);
+  send.disabled = readonly || cancelling || (!showStop && !hasInput);
+  const title = showStop ? (view.cancelling ? '正在停止…' : '停止') : '发送';
+  send.title = title;
+  send.setAttribute('aria-label', title);
+}
+
 function renderComposerToolbar() {
   const ui = view.composerUi;
   if (!ui) return;
+  updateSendButton();
   const modeLabel = AGENT_MODE_LABELS[view.agentMode] || AGENT_MODE_LABELS.workspace_write;
   const modeIconName = AGENT_MODE_ICONS[view.agentMode] || AGENT_MODE_ICONS.workspace_write;
   ui.modeLabel.textContent = modeLabel;
@@ -4912,7 +4927,7 @@ function setupToolbarIcons() {
     if (primary) button.classList.add('agent-toolbar-primary');
   };
   configure('send_button', 'send', '发送', true);
-  configure('cancel_button', 'stop', '停止');
+  byId('cancel_button')?.remove();
   configure('compact_button', 'compact', '压缩上下文');
   configure('refresh_button', 'refresh', '刷新');
   const newSession = byId('new_session');
@@ -6082,7 +6097,6 @@ function bindEvents() {
   const send = byId('send_button');
   const input = promptInput();
   const newSessionButton = byId('new_session');
-  const cancel = byId('cancel_button');
   const compact = byId('compact_button');
   const refreshButton = byId('refresh_button');
 
@@ -6092,13 +6106,21 @@ function bindEvents() {
     if (await handleLocalSlash(value)) {
       if (input) input.value = '';
       autoSize(input);
+      updateSendButton();
       return;
     }
     if (input) input.value = '';
     autoSize(input);
+    updateSendButton();
     sendPrompt(value);
   };
-  send?.addEventListener('click', submit);
+  send?.addEventListener('click', async () => {
+    if (!composerHasInput() && view.running) {
+      await cancelRun();
+      return;
+    }
+    await submit();
+  });
   input?.addEventListener('keydown', (event) => {
     if (handleSlashKeydown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -6108,6 +6130,7 @@ function bindEvents() {
   });
   input?.addEventListener('input', () => {
     autoSize(input);
+    updateSendButton();
     updateSlashMenu();
   });
   input?.addEventListener('keyup', (event) => {
@@ -6132,7 +6155,6 @@ function bindEvents() {
   compact?.addEventListener('click', () =>
     sendPrompt('/compact', { visible: false }),
   );
-  cancel?.addEventListener('click', cancelRun);
   refreshButton?.addEventListener('click', refresh);
   const messagesScroll = byId('messages_scroll');
   let railTimer = null;
