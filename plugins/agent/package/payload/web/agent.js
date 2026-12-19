@@ -60,6 +60,7 @@ const view = {
   mainMessagesTotal: 0,
   mainUserTurnsBefore: 0,
   turnAnchors: null,
+  virtualList: null,
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
@@ -276,7 +277,14 @@ function openAgentDialog({
 
 function scrollToBottom() {
   const scroller = byId('messages_scroll');
-  if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  if (!scroller) return;
+  const vl = view.virtualList;
+  if (vl && vl.blocks.length > 0) {
+    const last = vl.blocks.length - 1;
+    if (!vl.mounted.has(last)) mountVirtualBlock(vl, last);
+    updateVirtualPositions(vl);
+  }
+  scroller.scrollTop = scroller.scrollHeight;
 }
 
 function appendErrorNode(container, message) {
@@ -287,7 +295,7 @@ function appendErrorNode(container, message) {
 }
 
 function showError(message) {
-  const container = messagesEl();
+  const container = transientContainer();
   if (!container) return;
   appendErrorNode(container, message);
   scrollToBottom();
@@ -1905,8 +1913,13 @@ function updateActiveTurn() {
   const scroll = byId('messages_scroll');
   const container = messagesEl();
   if (!scroll || !container) return;
-  const anchors =
-    view.turnAnchors ?? (view.turnAnchors = [...container.querySelectorAll('[data-agent-turn]')]);
+  if (!view.turnAnchors) {
+    view.turnAnchors = [...container.querySelectorAll('[data-agent-turn]')].sort(
+      (left, right) =>
+        Number(left.dataset.agentTurn) - Number(right.dataset.agentTurn),
+    );
+  }
+  const anchors = view.turnAnchors;
   let active = null;
   if (anchors.length > 0) {
     const nearBottom =
@@ -1944,6 +1957,32 @@ function scrollToTurn(turnNumber) {
   const scroll = byId('messages_scroll');
   const container = messagesEl();
   if (!scroll || !container) return;
+  const reduceMotion =
+    typeof matchMedia === 'function' &&
+    matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const vl = view.virtualList;
+  if (vl) {
+    const index = vl.blocks.findIndex(
+      (block) => block.userTurn === turnNumber || block.turnNumber === turnNumber,
+    );
+    if (index < 0) return;
+    if (!vl.mounted.has(index)) mountVirtualBlock(vl, index);
+    const el = vl.mounted.get(index);
+    if (!el) return;
+    const anchor =
+      el.querySelector(`[data-agent-turn="${turnNumber}"]`) ?? el;
+    const blockTop = el.getBoundingClientRect().top;
+    const anchorTop = anchor.getBoundingClientRect().top;
+    const top = vl.offsets[index] + (anchorTop - blockTop) - 16;
+    const distance = Math.abs(top - scroll.scrollTop);
+    scroll.scrollTo({
+      top: Math.max(0, top),
+      behavior: reduceMotion || distance > 1200 ? 'auto' : 'smooth',
+    });
+    scheduleVirtualUpdate();
+    updateActiveTurn();
+    return;
+  }
   const anchor = container.querySelector(
     `[data-agent-turn="${turnNumber}"]`,
   );
@@ -1953,9 +1992,6 @@ function scrollToTurn(turnNumber) {
     scroll.getBoundingClientRect().top +
     scroll.scrollTop -
     16;
-  const reduceMotion =
-    typeof matchMedia === 'function' &&
-    matchMedia('(prefers-reduced-motion: reduce)').matches;
   scroll.scrollTo({
     top: Math.max(0, top),
     behavior: reduceMotion ? 'auto' : 'smooth',
@@ -1993,7 +2029,7 @@ async function ensureHistoryForTurn(turnNumber) {
     view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
     if (view.mainMessagesOffset >= previousOffset) break;
   }
-  paintMessages(view.mainMessages);
+  paintMessages(view.mainMessages, null, { autoScroll: false });
 }
 
 async function handleTurnMarkClick(mark) {
@@ -2004,7 +2040,15 @@ async function handleTurnMarkClick(mark) {
   if (turnNumber === oldest && rail.hasMore) {
     loadOlderTurns(turnNumber);
   }
-  if (!messagesEl()?.querySelector(`[data-agent-turn="${turnNumber}"]`)) {
+  let hasTurn;
+  if (view.virtualList) {
+    hasTurn = view.virtualList.blocks.some(
+      (block) => block.userTurn === turnNumber || block.turnNumber === turnNumber,
+    );
+  } else {
+    hasTurn = Boolean(messagesEl()?.querySelector(`[data-agent-turn="${turnNumber}"]`));
+  }
+  if (!hasTurn) {
     try {
       await ensureHistoryForTurn(turnNumber);
     } catch (error) {
@@ -2133,13 +2177,17 @@ function resetTurnRailState() {
 }
 
 function clearMessages() {
+  destroyVirtualList();
   const container = messagesEl();
-  if (container) container.replaceChildren();
+  if (container) {
+    container.replaceChildren();
+    container.classList.remove('agent-virtualized');
+  }
   view.turnAnchors = null;
 }
 
-function appendEmpty() {
-  const container = messagesEl();
+function appendEmpty(target = null) {
+  const container = target ?? transientContainer();
   if (!container) return;
   const empty = document.createElement('div');
   empty.className = 'agent-empty';
@@ -2272,9 +2320,7 @@ function appendUserAttachments(container, attachments) {
   }
 }
 
-function appendUser(content, turnNumber, time, attachments = []) {
-  const container = messagesEl();
-  if (!container) return;
+function buildUserMessageNode(content, turnNumber, time, attachments = []) {
   const wrap = document.createElement('div');
   wrap.className = 'agent-msg agent-user-wrap';
   if (Number.isFinite(turnNumber)) wrap.dataset.agentTurn = String(turnNumber);
@@ -2391,9 +2437,22 @@ function appendUser(content, turnNumber, time, attachments = []) {
   } else {
     wrap.append(node, meta);
   }
-  container.append(wrap);
+  return wrap;
+}
+
+function appendUser(content, turnNumber, time, attachments = [], target = null, { scroll = true } = {}) {
+  const wrap = buildUserMessageNode(content, turnNumber, time, attachments);
+  if (target) {
+    target.append(wrap);
+  } else if (view.virtualList) {
+    appendVirtualOptimisticUser(wrap);
+  } else {
+    const container = messagesEl();
+    if (!container) return;
+    container.append(wrap);
+  }
   view.turnAnchors = null;
-  scrollToBottom();
+  if (scroll) scrollToBottom();
 }
 
 function parseToolArguments(call) {
@@ -2573,9 +2632,14 @@ function addProcessStep(group, label, node) {
 }
 
 function ensureLiveProcessGroup() {
-  const container = messagesEl();
+  const container = liveBlockElement();
   if (!container) return null;
-  if (view.liveProcess?.details?.isConnected) return view.liveProcess;
+  if (
+    view.liveProcess?.details?.isConnected &&
+    view.liveProcess.details.parentElement === container
+  ) {
+    return view.liveProcess;
+  }
   const group = createProcessGroup();
   const streamNode = view.stream?.node;
   if (streamNode && streamNode.parentElement === container) {
@@ -2591,6 +2655,7 @@ function addLiveProcessStep(label, node) {
   const group = ensureLiveProcessGroup();
   if (!group) return;
   addProcessStep(group, label, node);
+  refreshVirtualLiveBlock();
   scrollToBottom();
 }
 
@@ -2775,7 +2840,7 @@ function appendAssistantMessage(container, message, filePaths = []) {
   container.append(node);
 }
 
-function paintMessages(messages, childId = null) {
+function paintMessages(messages, childId = null, renderOptions = {}) {
   const userTimes = childId
     ? view.childUserTimes.get(childId) ?? []
     : view.userTimes ?? [];
@@ -2788,35 +2853,267 @@ function paintMessages(messages, childId = null) {
     userTurnOffset: childId ? 0 : view.mainUserTurnsBefore,
     userPrompts: childId ? [] : view.userPrompts ?? [],
     userAttachments: childId ? [] : view.userAttachments ?? [],
+    ...renderOptions,
   });
 }
 
-function renderMessages(messages, options = {}) {
-  clearMessages();
-  view.liveProcess = null;
-  view.liveReasoning = null;
-  view.stream = null;
-  const container = messagesEl();
-  if (!container) return;
+function groupMessagesIntoBlocks(messages, turnOffset) {
+  const blocks = [];
+  let pendingSystem = [];
+  let current = null;
+  let turn = turnOffset;
+  for (const message of messages ?? []) {
+    if (message.role === 'system') {
+      pendingSystem.push(message);
+      continue;
+    }
+    if (message.role === 'user') {
+      turn += 1;
+      current = {
+        turnNumber: turn,
+        userTurn: turn,
+        messages: [message, ...pendingSystem],
+      };
+      pendingSystem = [];
+      blocks.push(current);
+      continue;
+    }
+    if (!current) {
+      current = {
+        turnNumber: turn,
+        userTurn: null,
+        messages: [...pendingSystem],
+      };
+      pendingSystem = [];
+      blocks.push(current);
+    } else if (pendingSystem.length > 0) {
+      current.messages.push(...pendingSystem);
+      pendingSystem = [];
+    }
+    current.messages.push(message);
+  }
+  if (pendingSystem.length > 0) {
+    if (!current) {
+      current = { turnNumber: turn, userTurn: null, messages: [] };
+      blocks.push(current);
+    }
+    current.messages.push(...pendingSystem);
+  }
+  return blocks;
+}
+
+function estimateVirtualBlockHeight(block) {
+  const count = block.messages?.length ?? 0;
+  return Math.min(420, Math.max(80, 70 + count * 28));
+}
+
+function destroyVirtualList() {
+  const vl = view.virtualList;
+  if (!vl) return;
+  if (vl.observer) vl.observer.disconnect();
+  if (vl.raf !== null && vl.raf !== undefined) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(vl.raf);
+    else clearTimeout(vl.raf);
+  }
+  view.virtualList = null;
+}
+
+function recomputeVirtualOffsets(vl) {
+  const offsets = new Array(vl.blocks.length + 1);
+  offsets[0] = 0;
+  for (let i = 0; i < vl.blocks.length; i += 1) {
+    offsets[i + 1] = offsets[i] + Math.max(1, vl.heights[i] || 0);
+  }
+  vl.offsets = offsets;
+}
+
+function updateVirtualPositions(vl) {
+  if (!vl?.canvas?.isConnected) return;
+  vl.canvas.style.height = `${vl.offsets[vl.offsets.length - 1] || 0}px`;
+  for (const [index, el] of vl.mounted) {
+    el.style.top = `${vl.offsets[index]}px`;
+  }
+}
+
+function measureVirtualBlock(vl, index, height, initial = false) {
+  if (!vl || index < 0 || index >= vl.blocks.length) return;
+  const nextHeight = Math.max(1, Math.ceil(height));
+  const oldHeight = vl.heights[index] || 80;
+  if (vl.measured[index] && Math.abs(nextHeight - oldHeight) < 1) return;
+  const scroll = vl.scroll;
+  const stickToBottom =
+    scroll &&
+    scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 48;
+  const above = scroll && vl.offsets[index] + oldHeight <= scroll.scrollTop + 1;
+  vl.heights[index] = nextHeight;
+  vl.measured[index] = true;
+  recomputeVirtualOffsets(vl);
+  updateVirtualPositions(vl);
+  if (scroll && !initial) {
+    if (stickToBottom) {
+      scroll.scrollTop = scroll.scrollHeight;
+    } else if (above && !vl.adjusting) {
+      vl.adjusting = true;
+      const delta = nextHeight - oldHeight;
+      const applyAnchor = () => {
+        scroll.scrollTop += delta;
+        vl.adjusting = false;
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(applyAnchor);
+      else applyAnchor();
+    }
+  }
+  view.turnAnchors = null;
+}
+
+function mountVirtualBlock(vl, index) {
+  if (vl.mounted.has(index)) return vl.mounted.get(index);
+  const block = vl.blocks[index];
+  let el;
+  if (block.prebuiltEl) {
+    el = document.createElement('div');
+    el.className = 'agent-virtual-block';
+    el.append(block.prebuiltEl);
+  } else {
+    el = renderBlockElement(block, vl.context);
+  }
+  el.dataset.virtualIndex = String(index);
+  el.style.position = 'absolute';
+  el.style.left = '0';
+  el.style.right = '0';
+  el.style.top = `${vl.offsets[index]}px`;
+  vl.canvas.append(el);
+  vl.mounted.set(index, el);
+  if (vl.observer) vl.observer.observe(el);
+  measureVirtualBlock(vl, index, el.getBoundingClientRect().height);
+  view.turnAnchors = null;
+  return el;
+}
+
+function unmountVirtualBlock(vl, index) {
+  const el = vl.mounted.get(index);
+  if (!el) return;
+  if (vl.observer) vl.observer.unobserve(el);
+  el.remove();
+  vl.mounted.delete(index);
+  view.turnAnchors = null;
+}
+
+function updateVirtualBlocks(vl = view.virtualList) {
+  if (!vl?.canvas?.isConnected) return;
+  const scroll = vl.scroll;
+  const scrollTop = scroll ? scroll.scrollTop : 0;
+  const viewport = scroll ? scroll.clientHeight || window.innerHeight : window.innerHeight;
+  const top = scrollTop - 600;
+  const bottom = scrollTop + viewport + 600;
+  const offsets = vl.offsets;
+  const lastIndex = vl.blocks.length - 1;
+  const keep = new Set();
+  if (lastIndex >= 0) keep.add(lastIndex);
+  for (let i = 0; i < vl.blocks.length; i += 1) {
+    if (offsets[i + 1] >= top && offsets[i] <= bottom) keep.add(i);
+  }
+  for (const index of [...vl.mounted.keys()]) {
+    if (!keep.has(index)) unmountVirtualBlock(vl, index);
+  }
+  let mountedAny = false;
+  for (const index of keep) {
+    if (!vl.mounted.has(index)) {
+      mountVirtualBlock(vl, index);
+      mountedAny = true;
+    }
+  }
+  updateVirtualPositions(vl);
+  if (mountedAny) scheduleVirtualUpdate();
+}
+
+function scheduleVirtualUpdate() {
+  const vl = view.virtualList;
+  if (!vl || vl.raf !== null) return;
+  const run = () => {
+    vl.raf = null;
+    if (view.virtualList === vl) updateVirtualBlocks(vl);
+  };
+  if (typeof requestAnimationFrame === 'function') vl.raf = requestAnimationFrame(run);
+  else vl.raf = setTimeout(run, 16);
+}
+
+function refreshVirtualLiveBlock() {
+  const vl = view.virtualList;
+  if (!vl) return;
+  const last = vl.blocks.length - 1;
+  if (last < 0) return;
+  const el = vl.mounted.get(last) ?? mountVirtualBlock(vl, last);
+  if (el) measureVirtualBlock(vl, last, el.getBoundingClientRect().height);
+  scheduleVirtualUpdate();
+}
+
+function liveBlockElement() {
+  const vl = view.virtualList;
+  if (!vl) return messagesEl();
+  let last = vl.blocks.length - 1;
+  if (last < 0) {
+    vl.blocks.push({ turnNumber: null, userTurn: null, messages: [] });
+    vl.heights.push(80);
+    vl.measured.push(false);
+    recomputeVirtualOffsets(vl);
+    last = 0;
+  }
+  if (!vl.mounted.has(last)) mountVirtualBlock(vl, last);
+  return vl.mounted.get(last) ?? messagesEl();
+}
+
+function transientContainer() {
+  const vl = view.virtualList;
+  if (vl?.tail?.isConnected) return vl.tail;
+  return messagesEl();
+}
+
+function appendVirtualOptimisticUser(wrap) {
+  const vl = view.virtualList;
+  if (!vl) {
+    messagesEl()?.append(wrap);
+    return;
+  }
+  vl.tail?.querySelector('.agent-empty')?.remove();
+  const block = { turnNumber: null, userTurn: null, messages: [], prebuiltEl: wrap };
+  const index = vl.blocks.length;
+  vl.blocks.push(block);
+  vl.heights.push(Math.max(60, Math.ceil(wrap.offsetHeight || 60) + 16));
+  vl.measured.push(false);
+  recomputeVirtualOffsets(vl);
+  const el = document.createElement('div');
+  el.className = 'agent-virtual-block';
+  el.append(wrap);
+  el.dataset.virtualIndex = String(index);
+  el.style.position = 'absolute';
+  el.style.left = '0';
+  el.style.right = '0';
+  el.style.top = `${vl.offsets[index]}px`;
+  vl.canvas.append(el);
+  vl.mounted.set(index, el);
+  if (vl.observer) vl.observer.observe(el);
+  updateVirtualPositions(vl);
+  view.turnAnchors = null;
+  measureVirtualBlock(vl, index, el.getBoundingClientRect().height);
+  scheduleVirtualUpdate();
+  scrollToBottom();
+}
+
+function renderBlockElement(block, context) {
+  const el = document.createElement('div');
+  el.className = 'agent-virtual-block';
+  if (block.userTurn != null) el.classList.add('agent-turn-block');
   const pendingContexts = [];
   const toolNames = new Map();
   const toolCards = new Map();
-  const turnFiles = writtenFilesByTurn(messages ?? []);
-  const userTimes = Array.isArray(options.userTimes) ? options.userTimes : [];
-  const userPrompts = Array.isArray(options.userPrompts) ? options.userPrompts : [];
-  const userAttachments = Array.isArray(options.userAttachments) ? options.userAttachments : [];
-  const lastUserAt = options.lastUserAt ?? null;
-  const turnOffset = Number(options.userTurnOffset ?? 0);
-  const totalUsers =
-    (messages ?? []).filter((message) => message.role === 'user').length + turnOffset;
-  let userIndex = turnOffset;
-  let rendered = 0;
-  let turnNumber = turnOffset;
   let currentProcess = null;
+  let rendered = 0;
+  const turnNumber = block.turnNumber ?? context.turnOffset;
   const ensureProcess = () => {
     if (!currentProcess) {
       currentProcess = createProcessGroup();
-      container.append(currentProcess.details);
+      el.append(currentProcess.details);
       rendered += 1;
     }
     return currentProcess;
@@ -2831,20 +3128,19 @@ function renderMessages(messages, options = {}) {
       addStep(contextStepLabel(message), wrapper);
     }
   };
-  for (const message of messages ?? []) {
+  for (const message of block.messages ?? []) {
     if (message.role === 'system') {
       pendingContexts.push(message);
       continue;
     }
     if (message.role === 'user') {
-      turnNumber += 1;
-      userIndex += 1;
       currentProcess = null;
-      let time = userTimes[userIndex - 1];
-      if (time === undefined && userIndex === totalUsers) time = lastUserAt;
-      const displayContent = userPrompts[userIndex - 1] ?? message.content;
-      const attachments = userAttachments[userIndex - 1] ?? [];
-      appendUser(displayContent, turnNumber, time, attachments);
+      const turn = block.userTurn ?? turnNumber;
+      let time = context.userTimes[turn - 1];
+      if (time === undefined && turn === context.totalUsers) time = context.lastUserAt;
+      const displayContent = context.userPrompts[turn - 1] ?? message.content;
+      const attachments = context.userAttachments[turn - 1] ?? [];
+      el.append(buildUserMessageNode(displayContent, turn, time, attachments));
       flushContexts();
       rendered += 1;
       continue;
@@ -2863,7 +3159,7 @@ function renderMessages(messages, options = {}) {
         const content = document.createElement('div');
         content.className = 'agent-content';
         content.innerHTML = renderMarkdown(message.content);
-        highlightFileLinks(content, turnFiles.get(turnNumber) ?? []);
+        highlightFileLinks(content, context.turnFiles.get(turnNumber) ?? []);
         wrapper.append(label, content);
         addStep('思考', wrapper);
       }
@@ -2893,8 +3189,8 @@ function renderMessages(messages, options = {}) {
       currentProcess = null;
       const wrapper = document.createElement('div');
       wrapper.className = 'agent-msg';
-      appendAssistantMessage(wrapper, message, turnFiles.get(turnNumber) ?? []);
-      container.append(wrapper);
+      appendAssistantMessage(wrapper, message, context.turnFiles.get(turnNumber) ?? []);
+      el.append(wrapper);
       rendered += 1;
     } else {
       const wrapper = document.createElement('div');
@@ -2903,24 +3199,104 @@ function renderMessages(messages, options = {}) {
       content.className = 'agent-content';
       content.innerHTML = renderMarkdown(message.content);
       wrapper.append(content);
-      container.append(wrapper);
+      el.append(wrapper);
       rendered += 1;
     }
   }
   flushContexts();
-  if (rendered === 0) appendEmpty();
-  renderCompactionCards(container);
-  renderPendingApprovals(container);
-  if (view.lastTurnError) appendErrorNode(container, view.lastTurnError);
+  return el;
+}
+
+function renderMessages(messages, options = {}) {
+  clearMessages();
+  view.liveProcess = null;
+  view.liveReasoning = null;
+  view.stream = null;
+  const container = messagesEl();
+  if (!container) return;
+  const userTimes = Array.isArray(options.userTimes) ? options.userTimes : [];
+  const userPrompts = Array.isArray(options.userPrompts) ? options.userPrompts : [];
+  const userAttachments = Array.isArray(options.userAttachments) ? options.userAttachments : [];
+  const lastUserAt = options.lastUserAt ?? null;
+  const turnOffset = Number(options.userTurnOffset ?? 0);
+  const totalUsers =
+    (messages ?? []).filter((message) => message.role === 'user').length + turnOffset;
+  const blocks = groupMessagesIntoBlocks(messages ?? [], turnOffset);
+  const turnFiles = writtenFilesByTurn(messages ?? []);
+  container.classList.add('agent-virtualized');
+  const canvas = document.createElement('div');
+  canvas.className = 'agent-virtual-canvas';
+  const tail = document.createElement('div');
+  tail.className = 'agent-virtual-tail';
+  container.append(canvas, tail);
+  const vl = {
+    blocks,
+    heights: blocks.map(estimateVirtualBlockHeight),
+    measured: blocks.map(() => false),
+    offsets: [],
+    mounted: new Map(),
+    canvas,
+    tail,
+    scroll: byId('messages_scroll'),
+    observer: null,
+    raf: null,
+    adjusting: false,
+    turnOffset,
+    context: {
+      userTimes,
+      lastUserAt,
+      userPrompts,
+      userAttachments,
+      turnFiles,
+      totalUsers,
+      turnOffset,
+    },
+  };
+  recomputeVirtualOffsets(vl);
+  updateVirtualPositions(vl);
+  view.virtualList = vl;
+  if (typeof ResizeObserver === 'function') {
+    vl.observer = new ResizeObserver((entries) => {
+      if (view.virtualList !== vl) return;
+      let changed = false;
+      for (const entry of entries) {
+        const target = entry.target;
+        const index = Number(target.dataset.virtualIndex);
+        if (!Number.isFinite(index)) continue;
+        const before = vl.heights[index];
+        const height =
+          entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        measureVirtualBlock(vl, index, height);
+        if (vl.heights[index] !== before) changed = true;
+      }
+      if (changed) scheduleVirtualUpdate();
+    });
+  }
+  renderCompactionCards(tail);
+  renderPendingApprovals(tail);
+  if (view.lastTurnError) appendErrorNode(tail, view.lastTurnError);
+  if (blocks.length === 0) appendEmpty(tail);
+  updateVirtualBlocks(vl);
+  for (const [index, el] of [...vl.mounted]) {
+    measureVirtualBlock(vl, index, el.getBoundingClientRect().height, true);
+  }
+  recomputeVirtualOffsets(vl);
+  updateVirtualPositions(vl);
+  if (blocks.length > 0 && options.autoScroll !== false) scrollToBottom();
   updateActiveTurn();
   positionTurnRail();
-  scrollToBottom();
 }
 
 function ensureStreamingAssistant() {
-  const container = messagesEl();
+  if (
+    view.stream?.node &&
+    view.stream.node.isConnected &&
+    view.stream.node.closest('.agent-virtual-block')
+  ) {
+    return view.stream;
+  }
+  const container = liveBlockElement();
   if (!container) return null;
-  if (view.stream?.node && view.stream.node.isConnected) return view.stream;
   const node = document.createElement('div');
   node.className = 'agent-msg agent-assistant';
   const role = document.createElement('div');
@@ -2935,6 +3311,7 @@ function ensureStreamingAssistant() {
     content,
     text: '',
   };
+  refreshVirtualLiveBlock();
   scrollToBottom();
   return view.stream;
 }
@@ -2947,7 +3324,7 @@ function appendStreamingTool(call) {
 }
 
 function appendStreamingContent(text, className) {
-  const container = messagesEl();
+  const container = transientContainer();
   if (!container) return;
   const node = document.createElement('div');
   node.className = className;
@@ -3026,7 +3403,7 @@ function createApprovalCard(request) {
 }
 
 function appendApproval(request) {
-  const container = messagesEl();
+  const container = transientContainer();
   if (!container) return;
   if (
     request?.tool_call_id &&
@@ -5657,6 +6034,7 @@ function bindEvents() {
   messagesScroll?.addEventListener(
     'scroll',
     () => {
+      scheduleVirtualUpdate();
       if (railTimer !== null) return;
       railTimer = window.setTimeout(() => {
         railTimer = null;
@@ -5668,6 +6046,7 @@ function bindEvents() {
   window.addEventListener('resize', () => {
     positionTurnRail();
     updateActiveTurn();
+    scheduleVirtualUpdate();
   });
   if (typeof ResizeObserver === 'function' && messagesScroll) {
     const observer = new ResizeObserver(() => {
