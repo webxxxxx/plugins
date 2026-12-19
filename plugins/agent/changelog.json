@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.24.2",
+      "date": "2026-12-19",
+      "changes": [
+        "修复 Windows 上项目“打开文件夹”/文件定位无反应：去掉 canonicalize 的 \\\\?\\ 前缀（含 UNC 归一化），目录直接 explorer 打开、文件继续 /select。"
+      ]
+    },
+    {
       "version": "0.24.1",
       "date": "2026-12-19",
       "changes": [
