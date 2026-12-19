@@ -247,6 +247,35 @@ console.log('ui-dom waiting/subagent test passed');
 await runCheck(
   browser,
   makeStub({
+    state: {
+      ...stateBase,
+      agent_mode: 'full_access',
+      running: false,
+      sessions: [{ ...stateBase.sessions[0], running: false, running_subagents: 0 }],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const button = document.querySelector('.agent-mode-button');
+    const buttonIcon = button?.querySelector('svg path')?.getAttribute('d') ?? '';
+    button?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const rows = [...document.querySelectorAll('.agent-mode-option')];
+    const icons = rows.map((row) => row.querySelector('svg path')?.getAttribute('d') ?? '');
+    const labels = rows.map((row) => row.querySelector('span')?.textContent ?? '');
+    const fullRow = rows.find((row) => row.textContent.includes('完全权限'));
+    const fullIcon = fullRow?.querySelector('svg path')?.getAttribute('d') ?? '';
+    body.dataset.modemenu = String(labels.includes('仅可查看') && labels.includes('工作区内修改') && labels.includes('完全权限'));
+    body.dataset.modeicons = String(icons.length === 3 && new Set(icons).size === 3);
+    body.dataset.modebutton = String(Boolean(buttonIcon) && buttonIcon === fullIcon);
+  }, 1200);`,
+  { modemenu: 'true', modeicons: 'true', modebutton: 'true' },
+);
+console.log('ui-dom mode icons test passed');
+
+await runCheck(
+  browser,
+  makeStub({
     state: stateMarkdown,
     filePreview: { ok: true, kind: 'text', path: 'test.md', name: 'test.md', size: markdown.length, mime: 'text/markdown', text: markdown },
   }),

@@ -162,6 +162,7 @@ const ICON_PATHS = {
   sparkles: 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3ZM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z',
   paperclip: 'M21.44 11.05l-9.19 9.19a5 5 0 0 1-7.07-7.07l9.19-9.19a3 3 0 0 1 4.24 4.24l-9.2 9.19a1 1 0 0 1-1.41-1.41l8.48-8.48',
   shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z',
+  unlock: 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM7 11V7a5 5 0 0 1 9.9-1',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35',
   loader: 'M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M7.76 7.76l2.83 2.83',
@@ -4551,6 +4552,12 @@ const AGENT_MODE_LABELS = {
   full_access: '完全权限',
 };
 
+const AGENT_MODE_ICONS = {
+  read_only: 'eye',
+  workspace_write: 'shield',
+  full_access: 'unlock',
+};
+
 function ensureModeMenu() {
   if (view.modeMenu?.isConnected) return view.modeMenu;
   const menu = document.createElement('div');
@@ -4584,9 +4591,9 @@ function renderModeMenu() {
   const menu = ensureModeMenu();
   menu.replaceChildren();
   const options = [
-    { value: 'read_only', label: '仅可查看', icon: 'eye' },
-    { value: 'workspace_write', label: '工作区内修改', icon: 'shield' },
-    { value: 'full_access', label: '完全权限', icon: 'shield' },
+    { value: 'read_only', label: '仅可查看', icon: AGENT_MODE_ICONS.read_only },
+    { value: 'workspace_write', label: '工作区内修改', icon: AGENT_MODE_ICONS.workspace_write },
+    { value: 'full_access', label: '完全权限', icon: AGENT_MODE_ICONS.full_access },
   ];
   for (const option of options) {
     const row = document.createElement('button');
@@ -4622,7 +4629,9 @@ function renderComposerToolbar() {
   const ui = view.composerUi;
   if (!ui) return;
   const modeLabel = AGENT_MODE_LABELS[view.agentMode] || AGENT_MODE_LABELS.workspace_write;
+  const modeIconName = AGENT_MODE_ICONS[view.agentMode] || AGENT_MODE_ICONS.workspace_write;
   ui.modeLabel.textContent = modeLabel;
+  if (ui.modeIcon) ui.modeIcon.replaceChildren(iconSvg(modeIconName, 14));
   const modeTitle = `Agent 模式：${modeLabel}`;
   ui.mode.title = modeTitle;
   ui.mode.setAttribute('aria-label', modeTitle);
@@ -4715,7 +4724,10 @@ function ensureComposerToolbar() {
   const mode = document.createElement('button');
   mode.type = 'button';
   mode.className = 'agent-mode-button';
-  mode.append(iconSvg('shield', 14));
+  const modeIcon = document.createElement('span');
+  modeIcon.className = 'agent-mode-icon';
+  modeIcon.append(iconSvg('shield', 14));
+  mode.append(modeIcon);
   const modeLabel = document.createElement('span');
   modeLabel.className = 'agent-mode-label';
   mode.append(modeLabel, iconSvg('chevronDown', 12));
@@ -4738,7 +4750,7 @@ function ensureComposerToolbar() {
     root.append(spacer, send);
   }
   box.append(root);
-  view.composerUi = { root, fileInput, attach, at, preset, presetLabel, mode, modeLabel, chips };
+  view.composerUi = { root, fileInput, attach, at, preset, presetLabel, mode, modeIcon, modeLabel, chips };
   renderComposerToolbar();
   return view.composerUi;
 }
