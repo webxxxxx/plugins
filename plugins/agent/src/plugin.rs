@@ -3290,7 +3290,14 @@ impl AgentPlugin {
             .unwrap_or("")
             .trim()
             .to_lowercase();
-        let root = self.workspace.clone();
+        let root = self.runtime.block_on(async {
+            let state = self.state.lock().await;
+            if let Some(active) = &state.active {
+                active.session.workspace().to_path_buf()
+            } else {
+                self.workspace.clone()
+            }
+        });
         let mut files = Vec::new();
         let mut stack = vec![root.clone()];
         let mut scanned = 0_usize;
@@ -3311,7 +3318,9 @@ impl AgentPlugin {
                 }
                 let path = entry.path();
                 if path.is_dir() {
-                    stack.push(path);
+                    if !is_internal_attachments_dir(path.strip_prefix(&root).unwrap_or(&path)) {
+                        stack.push(path);
+                    }
                 } else if let Ok(relative) = path.strip_prefix(&root) {
                     let relative = relative.to_string_lossy().replace('\\', "/");
                     if query.is_empty() || relative.to_lowercase().contains(&query) {
@@ -5887,6 +5896,19 @@ fn safe_attachment_name(value: &str) -> String {
     }
 }
 
+/// 当前项目/根工作区下的内部附件目录：`attachments/...` 或 `<project>/attachments/...`。
+fn is_internal_attachments_dir(relative: &Path) -> bool {
+    let mut components = relative.components();
+    let first = components.next().and_then(|part| part.as_os_str().to_str());
+    if first == Some("attachments") {
+        return true;
+    }
+    components
+        .next()
+        .and_then(|part| part.as_os_str().to_str())
+        == Some("attachments")
+}
+
 fn project_for_workspace(root: &Path, workspace: &Path) -> Option<String> {
     let relative = workspace.strip_prefix(root).ok()?;
     let mut components = relative.components();
@@ -6592,12 +6614,25 @@ mod tests {
             .expect("filename")
             .ends_with(".md"));
         assert!(temp.path().join("session-index.json").is_file());
-        let files = call_json(&mut plugin, "file_suggest", &json!({"query": "hello"}));
-        assert!(files["files"]
-            .as_array()
-            .expect("files")
+        let attachment_dir = temp
+            .path()
+            .join("workspace")
+            .join("default")
+            .join("attachments")
+            .join("session-x");
+        std::fs::create_dir_all(&attachment_dir).expect("attachment dir");
+        std::fs::write(attachment_dir.join("upload.png"), b"png").expect("attachment file");
+        let files = call_json(&mut plugin, "file_suggest", &json!({"query": ""}));
+        let suggested = files["files"].as_array().expect("files");
+        assert!(suggested
             .iter()
-            .any(|file| file.as_str().unwrap_or("").ends_with("hello.txt")));
+            .any(|file| file.as_str() == Some("hello.txt")));
+        assert!(suggested
+            .iter()
+            .all(|file| !file.as_str().unwrap_or("").contains("attachments")));
+        assert!(suggested
+            .iter()
+            .all(|file| !file.as_str().unwrap_or("").starts_with("default/")));
         call_json(
             &mut plugin,
             "session_rewind",

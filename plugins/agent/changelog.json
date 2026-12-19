@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.7",
+      "date": "2026-12-20",
+      "changes": [
+        "修复 @ 文件建议扫描整个工作区根目录并暴露内部附件：file_suggest 改为以当前活动会话的项目工作区为根返回相对路径，并跳过 attachments/<session_id> 内部附件目录。"
+      ]
+    },
+    {
       "version": "0.41.6",
       "date": "2026-12-20",
       "changes": [
