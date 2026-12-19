@@ -1333,3 +1333,13 @@ body {
 .agent-session-title,
 .agent-session-meta { cursor: pointer; }
 .agent-session-row.archived { cursor: pointer; }
+
+
+/* 输入框为空且未运行时发送按钮置灰不可点击 */
+[data-a2ui-id="send_button"]:disabled,
+[data-a2ui-id="send_button"]:disabled:hover {
+  background: #e5e7eb !important;
+  color: #9ca3af !important;
+  box-shadow: none !important;
+  cursor: not-allowed;
+}

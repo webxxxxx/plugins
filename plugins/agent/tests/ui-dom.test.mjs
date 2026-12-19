@@ -229,7 +229,10 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     body.dataset.waiting = String(Boolean(document.querySelector('.agent-session-waiting .agent-session-spinner')));
-    body.dataset.send = String(!document.querySelector('[data-a2ui-id="send_button"]')?.disabled);
+    const sendButton = document.querySelector('[data-a2ui-id="send_button"]');
+    body.dataset.send = String(!sendButton?.disabled);
+    body.dataset.sendstop = String(sendButton?.dataset.agentAction === 'stop' && !sendButton?.disabled && sendButton?.title === '停止');
+    body.dataset.cancelremoved = String(!document.querySelector('[data-a2ui-id="cancel_button"]'));
     document.querySelector('[title="查看子会话"]')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const rows = [...document.querySelectorAll('.agent-popover-row.agent-popover-clickable')];
@@ -253,17 +256,36 @@ await runCheck(
     if (textarea) {
       textarea.value = '排队消息';
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('[data-a2ui-id="send_button"]')?.click();
+      const typedSend = document.querySelector('[data-a2ui-id="send_button"]');
+      body.dataset.sendsend = String(typedSend?.dataset.agentAction === 'send' && !typedSend?.disabled);
+      typedSend?.click();
     }
     await new Promise((r) => setTimeout(r, 250));
+    const resetSend = document.querySelector('[data-a2ui-id="send_button"]');
+    body.dataset.sendreset = String(resetSend?.dataset.agentAction === 'stop' && !resetSend?.disabled);
     body.dataset.queue = String(document.querySelectorAll('.agent-queue-row').length === 1);
     body.dataset.queueactions = String(
       document.querySelectorAll('.agent-queue-row .agent-queue-action').length >= 3,
     );
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true', send: 'true', menu: 'true', pin: 'true', queue: 'true', queueactions: 'true' },
+  { waiting: 'true', pending: 'true', child: 'true', send: 'true', sendstop: 'true', cancelremoved: 'true', sendsend: 'true', sendreset: 'true', menu: 'true', pin: 'true', queue: 'true', queueactions: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateBase, subagentChildren: { ok: true, children: [], pending: [] } }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    const before = send?.dataset.agentAction === 'stop' && !send?.disabled;
+    send?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.sendstopclick = String(before && send?.disabled === true && send?.title === '正在停止…');
+  }, 1200);`,
+  { sendstopclick: 'true' },
+);
+console.log('ui-dom stop click test passed');
 
 await runCheck(
   browser,
@@ -323,6 +345,9 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
+    const idleSend = document.querySelector('[data-a2ui-id="send_button"]');
+    body.dataset.sendidle = String(idleSend?.disabled === true && idleSend?.dataset.agentAction === 'send');
+    body.dataset.sendgray = String(getComputedStyle(idleSend).backgroundColor === 'rgb(229, 231, 235)');
     const chip = document.querySelector('.agent-file-name');
     body.dataset.chip = String(Boolean(chip));
     chip?.click();
@@ -330,6 +355,6 @@ await runCheck(
     body.dataset.md = String(Boolean(document.querySelector('.agent-file-markdown h1')));
     body.dataset.raw = String(Boolean(document.querySelector('.agent-file-preview-text')));
   }, 1200);`,
-  { chip: 'true', md: 'true', raw: 'false' },
+  { sendidle: 'true', sendgray: 'true', chip: 'true', md: 'true', raw: 'false' },
 );
 console.log('ui-dom markdown preview test passed');
