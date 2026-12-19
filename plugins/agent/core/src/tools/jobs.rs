@@ -39,7 +39,7 @@ impl Tool for JobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "jobs",
-            "管理后台任务：start 以 argv 数组在后台启动命令（cwd 可选且必须在工作区内），返回稳定 job id；list 列出任务；output 读取任务状态与输出；kill 停止任务。后台任务脱离当前回合继续运行并保留有界输出。",
+            "管理后台任务：start 以 argv 数组在后台启动命令（cwd 可选，默认工作区，full_access 模式允许工作区外目录），返回稳定 job id；list 列出任务；output 读取任务状态与输出；kill 停止任务。后台任务脱离当前回合继续运行并保留有界输出。",
             json!({
                 "type": "object",
                 "properties": {
@@ -155,7 +155,12 @@ impl Tool for JobTool {
 fn resolve_job_cwd(context: &ToolContext, cwd: Option<&str>) -> Result<PathBuf, ToolError> {
     match cwd {
         Some(cwd) => {
-            let path = resolve_workspace_path(&context.workspace, cwd, true)?;
+            let path = resolve_workspace_path(
+                &context.workspace,
+                cwd,
+                true,
+                context.full_access,
+            )?;
             if !path.is_dir() {
                 return Err(ToolError::Failed(format!("cwd 不是目录：{cwd}")));
             }

@@ -64,7 +64,7 @@ impl Tool for ExecTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "exec",
-            "以 argv 数组直接启动命令，不经过 shell；cwd 可选且必须是工作区内目录。输出包含 stdout/stderr 与退出码。",
+            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码。",
             json!({
                 "type": "object",
                 "properties": {
@@ -112,7 +112,12 @@ impl ExecTool {
         }
         let cwd = match cwd {
             Some(cwd) => {
-                let path = resolve_workspace_path(&context.workspace, cwd, true)?;
+                let path = resolve_workspace_path(
+                    &context.workspace,
+                    cwd,
+                    true,
+                    context.full_access,
+                )?;
                 if !path.is_dir() {
                     return Err(ToolError::Failed(format!("cwd 不是目录：{cwd}")));
                 }

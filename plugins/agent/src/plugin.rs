@@ -227,6 +227,21 @@ impl ApprovalBridge {
 
 #[async_trait]
 impl ApprovalHandler for ApprovalBridge {
+    fn allows_outside_workspace(
+        &self,
+        session_id: SessionId,
+        root_session_id: Option<SessionId>,
+    ) -> bool {
+        let policies = self
+            .policies
+            .lock()
+            .expect("approval policy lock poisoned");
+        let policy = policies.get(&session_id).or_else(|| {
+            root_session_id.and_then(|root| policies.get(&root))
+        });
+        policy.and_then(|policy| policy.mode.as_deref()) == Some("full_access")
+    }
+
     async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
         let policy = {
             let policies = self.policies.lock().expect("approval policy lock poisoned");
@@ -893,9 +908,9 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
         "你是 DeepSeek Harness 中的编程 Agent，在用户项目工作区内通过工具完成任务。\n\
 遵循以下约束：\n\
 - 只修改与用户请求相关的文件；编辑前先读取相关文件，保持改动最小且可验证。\n\
-- 工具调用受运行时审批与 Agent 模式控制：read_only 仅允许查看，写操作会被拒绝；workspace_write 的写操作按本会话自动审批设置；full_access 自动批准。\n\
+- 工具调用受运行时审批与 Agent 模式控制：read_only 仅允许查看，写操作会被拒绝；workspace_write 的文件与命令工具限制在当前项目工作区内，写操作按本会话自动审批设置；full_access 自动批准且允许访问工作区之外的路径（以运行时权限说明为准）。\n\
 - 子代理继承父会话的审批策略（模式/自动审批/已记住工具）；read 子代理共享父 workspace，write 子代理使用独立 workspace，两者的写/执行权限均由父会话策略决定。调用 subagent 时填写简洁 name（如“Standards 审查 #965-#966”）作为子会话与任务标题。\n\
-- 文件与命令工具在当前项目工作区内执行，不要访问工作区之外的路径。\n\
+- 文件与命令工具默认以当前项目工作区为根目录；只有在运行时权限说明显示当前为 full_access（完全权限）模式时，才允许访问工作区之外的路径，其他模式不要访问工作区之外的路径。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
@@ -6373,6 +6388,45 @@ mod tests {
         (format!("http://{address}/v1"), entered_rx, release_tx)
     }
 
+    fn start_outside_write_model(target: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+        let address = listener.local_addr().expect("mock address");
+        let target = target.to_string();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.expect("accept");
+                let request = read_request(&mut stream);
+                let body = if request.contains("\"role\":\"tool\"") {
+                    text_sse("done")
+                } else {
+                    let args = json!({
+                        "path": target,
+                        "content": "hello outside"
+                    })
+                    .to_string();
+                    sse_chunks(&[
+                        json!({"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{
+                            "index": 0,
+                            "id": "call_write_outside",
+                            "type": "function",
+                            "function": {"name": "write_file", "arguments": args}
+                        }]}}]}),
+                        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+                        json!({"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}}),
+                    ])
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        format!("http://{address}/v1")
+    }
+
     fn start_text_model() -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
@@ -7031,6 +7085,31 @@ mod tests {
                 .as_str()
                 .unwrap_or("")
                 .starts_with("pending-subagent")));
+    }
+
+    #[test]
+    fn plugin_full_access_allows_writing_outside_workspace() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let outside = temp.path().join("outside.txt");
+        let config = Config {
+            base_url: start_outside_write_model(&outside.to_string_lossy()),
+            model: "mock-model".to_string(),
+            auto_approve: true,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": state["session_id"], "mode": "full_access"}),
+        );
+        call_json(&mut plugin, "chat", &json!({"prompt": "写入工作区之外的测试文件"}));
+        wait_idle(&mut plugin);
+        assert_eq!(
+            std::fs::read_to_string(&outside).expect("outside file"),
+            "hello outside"
+        );
     }
 
     #[test]
