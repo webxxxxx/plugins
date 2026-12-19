@@ -912,6 +912,7 @@ impl SessionInner {
                 ))),
                 event_tx: Some(tx.clone()),
                 read_roots: self.deps.read_roots.clone(),
+                session_id: Some(self.id),
             };
             let result = tokio::select! {
                 _ = cancel.cancelled() => {

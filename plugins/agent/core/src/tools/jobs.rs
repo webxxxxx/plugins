@@ -97,7 +97,7 @@ impl Tool for JobTool {
                 let cwd = resolve_job_cwd(context, args.cwd.as_deref())?;
                 let snapshot = self
                     .manager
-                    .start(context.workspace.clone(), cwd, argv)
+                    .start(context.session_id, context.workspace.clone(), cwd, argv)
                     .await
                     .map_err(ToolError::Failed)?;
                 Ok(ToolOutput::success(serde_json::to_string(&snapshot).unwrap_or_default()))
@@ -108,7 +108,7 @@ impl Tool for JobTool {
                         "list 不接受 argv/cwd/id".to_string(),
                     ));
                 }
-                let jobs = self.manager.list();
+                let jobs = self.manager.list_for(context.session_id);
                 Ok(ToolOutput::success(
                     serde_json::to_string(&jobs).unwrap_or_default(),
                 ))
@@ -122,7 +122,7 @@ impl Tool for JobTool {
                 let id = args.id.ok_or_else(|| {
                     ToolError::InvalidArguments("output 需要 id".to_string())
                 })?;
-                let Some(snapshot) = self.manager.output(&id) else {
+                let Some(snapshot) = self.manager.output_for(context.session_id, &id) else {
                     return Err(ToolError::Failed(format!("后台任务不存在：{id}")));
                 };
                 Ok(ToolOutput::success(serde_json::to_string(&snapshot).unwrap_or_default()))
@@ -138,7 +138,7 @@ impl Tool for JobTool {
                 })?;
                 let Some(snapshot) = self
                     .manager
-                    .kill(&id)
+                    .kill_for(context.session_id, &id)
                     .map_err(ToolError::Failed)?
                 else {
                     return Err(ToolError::Failed(format!("后台任务不存在：{id}")));

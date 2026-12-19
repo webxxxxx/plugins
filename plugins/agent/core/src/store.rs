@@ -435,6 +435,7 @@ impl SessionStore for JsonlSessionStore {
             });
         }
 
+        let messages = repair_tool_call_history(messages);
         Ok(Some(LoadedSession {
             meta,
             records,
@@ -581,4 +582,39 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
     }
 
     (records, valid_len)
+}
+
+/// 崩溃/重启可能留下带 tool_calls 但没有 tool 结果的 assistant 消息；
+/// 补齐合成结果，避免后续模型请求被协议拒绝，并让回合可重试。
+fn repair_tool_call_history(messages: Vec<Message>) -> Vec<Message> {
+    let mut out = Vec::with_capacity(messages.len());
+    let mut pending: Vec<String> = Vec::new();
+    let flush = |pending: &mut Vec<String>, out: &mut Vec<Message>| {
+        for id in pending.drain(..) {
+            out.push(Message::tool(
+                id,
+                "工具调用因进程中断未完成（恢复时自动补全）",
+            ));
+        }
+    };
+    for message in messages {
+        if !pending.is_empty() && message.role != Role::Tool {
+            flush(&mut pending, &mut out);
+        }
+        if message.role == Role::Assistant {
+            for call in &message.tool_calls {
+                pending.push(call.id.clone());
+            }
+            out.push(message);
+        } else if message.role == Role::Tool {
+            if let Some(id) = &message.tool_call_id {
+                pending.retain(|pending_id| pending_id != id);
+            }
+            out.push(message);
+        } else {
+            out.push(message);
+        }
+    }
+    flush(&mut pending, &mut out);
+    out
 }

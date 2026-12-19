@@ -4610,6 +4610,23 @@ function handleMessage(method, params) {
       refreshSessions();
       refreshHeaderData();
       break;
+    case 'job_settled': {
+      if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
+      const job = params.job ?? {};
+      const label = (job.command ?? []).join(' ') || job.id || '后台任务';
+      if (view.activeTab === 'main') {
+        appendStreamingContent(
+          `后台任务已结束：${label}${job.exit_code !== null && job.exit_code !== undefined ? `（exit ${job.exit_code}）` : ''}`,
+          'agent-compaction',
+        );
+      }
+      refreshHeaderData();
+      if (view.headerUi?.open === 'tasks') {
+        renderHeaderPopover();
+        positionHeaderPopover();
+      }
+      break;
+    }
     case 'state':
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
       view.running = Boolean(params.running);

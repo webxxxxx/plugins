@@ -41,6 +41,7 @@ async fn host_mcp_tool_is_only_visible_and_callable_in_allowed_workspaces() {
         subagent_spawner: None,
         event_tx: None,
         read_roots: Vec::new(),
+        session_id: None,
     };
     let error = registry
         .get("mcp__local__echo")

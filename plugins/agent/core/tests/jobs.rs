@@ -88,6 +88,7 @@ async fn background_job_runs_reports_output_and_cleans_up() {
     let manager = JobManager::default();
     let started = manager
         .start(
+            None,
             temp.path().to_path_buf(),
             temp.path().to_path_buf(),
             echo_command("background-ok"),
@@ -111,6 +112,7 @@ async fn background_job_can_be_killed_and_removed() {
     let manager = JobManager::default();
     let started = manager
         .start(
+            None,
             temp.path().to_path_buf(),
             temp.path().to_path_buf(),
             long_command(),
@@ -132,6 +134,7 @@ async fn background_job_output_is_bounded_and_truncated() {
     let manager = JobManager::new(4, 64);
     let started = manager
         .start(
+            None,
             temp.path().to_path_buf(),
             temp.path().to_path_buf(),
             noisy_command(),

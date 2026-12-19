@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.27.0",
+      "date": "2026-12-19",
+      "changes": [
+        "Jobs 按会话隔离（JobSnapshot/JobEntry session_id、ToolContext.session_id、jobs_* 只操作活动会话）；JobManager 支持持久化目录，启动/结束快照落盘，重启恢复历史，遗留运行中任务标记 interrupted；完成后广播 job_settled，插件推送通知，UI 刷新并提示。",
+        "Turn 恢复：加载会话时为中断的 tool_calls 补全合成 tool 结果；新增 retry_turn 能力重发最近用户输入。",
+        "Approval 记忆持久化到 SessionOverride.approved_tools，重启/切换后恢复。"
+      ]
+    },
+    {
       "version": "0.26.0",
       "date": "2026-12-19",
       "changes": [
