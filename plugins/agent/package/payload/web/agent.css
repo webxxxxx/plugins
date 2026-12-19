@@ -1234,6 +1234,32 @@ body {
 }
 
 
+/* 侧栏 token 计量：设置图标与版本号之间 */
+.agent-sidebar-usage {
+  margin-left: auto;
+  margin-right: auto;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  padding: 2px 6px;
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.agent-sidebar-usage:hover:not(:disabled) {
+  background: #f2f6ff !important;
+  color: #4f8df7;
+}
+.agent-sidebar-usage:disabled { cursor: default; opacity: .75; }
+.agent-sidebar-usage.warn { color: #b45309; }
+.agent-sidebar-usage.danger { color: #b91c1c; }
+
+
 /* 设置图标去掉边框 */
 .agent-settings-entry {
   border: 0 !important;

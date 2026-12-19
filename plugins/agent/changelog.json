@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.38.0",
+      "date": "2026-12-19",
+      "changes": [
+        "同步 DSH 风格上下文 token 计量：字符启发式估算（含消息/角色/工具结构开销）与提供方 prompt tokens 锚点，仅当提供方用量不低于估算时复用并叠加锚点后表面增量；自动压缩判定改用锚定后的上下文压力。",
+        "侧栏底部设置与版本之间显示上下文占用（占比与已用/窗口 tokens），悬停提示自动压缩阈值与累计 tokens，接近/达到阈值变色，空闲时点击可直接触发 /compact；state/status/turn_done 返回 context_tokens、context_window、compaction_threshold。"
+      ]
+    },
+    {
       "version": "0.37.4",
       "date": "2026-12-19",
       "changes": [

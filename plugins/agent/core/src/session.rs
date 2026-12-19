@@ -12,8 +12,9 @@ use tokio::sync::{mpsc, Mutex};
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
-    assemble_context, estimate_context_tokens, ContextPolicy, ContextState, RestoredContext,
-    summary_contains_tool_markup, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE,
+    assemble_context, estimate_context_tokens, estimate_request_tokens, ContextPolicy, ContextState,
+    ContextUsage, RestoredContext, summary_contains_tool_markup, SUMMARY_INSTRUCTION,
+    SUMMARY_RETRY_NOTE,
 };
 use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
@@ -77,7 +78,14 @@ pub(crate) struct SessionInner {
     turn_lock: Mutex<()>,
     context: StdMutex<ContextState>,
     session_usage: StdMutex<Usage>,
+    request_anchor: StdMutex<Option<RequestAnchor>>,
     system_messages: Vec<Message>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RequestAnchor {
+    estimated: u64,
+    input_tokens: u64,
 }
 
 impl Session {
@@ -143,6 +151,7 @@ impl Session {
             turn_lock: Mutex::new(()),
             context: StdMutex::new(restored.context),
             session_usage: StdMutex::new(restored.session_usage),
+            request_anchor: StdMutex::new(None),
             system_messages,
         });
         deps.registry.commit(registration, Arc::downgrade(&inner));
@@ -171,6 +180,21 @@ impl Session {
             .session_usage
             .lock()
             .expect("session usage lock poisoned")
+    }
+
+    /// 当前上下文占用（提供方 prompt tokens 锚定 + 表面启发式增量），用于占用显示与压缩判断。
+    pub async fn context_usage(&self) -> ContextUsage {
+        let messages = self.inner.model_context().await;
+        let estimate = estimate_request_tokens(
+            &messages,
+            &self.inner.deps.tools.specs_for(&self.inner.workspace),
+        );
+        let policy = self.inner.deps.context_policy;
+        ContextUsage {
+            tokens: self.inner.anchored_context_tokens(estimate),
+            window: policy.context_window,
+            compaction_threshold: policy.trigger_threshold(),
+        }
     }
 
     /// 会话是否已经关闭。
@@ -430,8 +454,9 @@ impl SessionInner {
                 return;
             }
             let context_messages = self.model_context().await;
-            let mut request = ModelRequest::new(context_messages, cancel.clone());
             let specs = self.deps.tools.specs_for(&self.workspace);
+            let request_estimate = estimate_request_tokens(&context_messages, &specs);
+            let mut request = ModelRequest::new(context_messages, cancel.clone());
             if !specs.is_empty() {
                 request = request.with_tools(specs);
             }
@@ -474,6 +499,18 @@ impl SessionInner {
                         finish_reason,
                         usage,
                     }) => {
+                        {
+                            let mut anchor = self
+                                .request_anchor
+                                .lock()
+                                .expect("request anchor lock poisoned");
+                            *anchor = usage.and_then(|usage| {
+                                (usage.input_tokens >= request_estimate).then_some(RequestAnchor {
+                                    estimated: request_estimate,
+                                    input_tokens: usage.input_tokens,
+                                })
+                            });
+                        }
                         let tool_calls = message.tool_calls.clone();
                         if let Err(error) = self.persist_message(turn_id, &message).await {
                             send_store_error(&tx, turn_id, error).await;
@@ -591,6 +628,20 @@ impl SessionInner {
         Ok(())
     }
 
+    fn anchored_context_tokens(&self, estimate: u64) -> u64 {
+        let anchor = *self
+            .request_anchor
+            .lock()
+            .expect("request anchor lock poisoned");
+        match anchor {
+            Some(anchor) if anchor.input_tokens >= anchor.estimated => {
+                let delta = estimate as i128 - anchor.estimated as i128;
+                (anchor.input_tokens as i128 + delta).clamp(0, u64::MAX as i128) as u64
+            }
+            _ => estimate,
+        }
+    }
+
     async fn model_context(&self) -> Vec<Message> {
         let history = {
             let history = self.history.lock().await;
@@ -635,7 +686,9 @@ impl SessionInner {
             &messages,
             retained_from,
         ));
-        let tokens_before = estimate_context_tokens(&before);
+        let tool_specs = self.deps.tools.specs_for(&self.workspace);
+        let tokens_before = self
+            .anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
         if !force && tokens_before < policy.trigger_threshold() {
             return ToolLoopControl::Continue;
         }

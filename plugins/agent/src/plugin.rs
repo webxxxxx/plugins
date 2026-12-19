@@ -1711,11 +1711,19 @@ impl AgentPlugin {
     }
 
     fn status_json(&self) -> Result<String, String> {
-        let (running, session_id) = self.runtime.block_on(async {
-            let state = self.state.lock().await;
-            match &state.active {
-                Some(active) => (active.running, Some(active.id)),
-                None => (false, None),
+        let (running, session_id, context) = self.runtime.block_on(async {
+            let active = {
+                let state = self.state.lock().await;
+                state.active.as_ref().map(|active| {
+                    (active.running, active.id, Arc::clone(&active.session))
+                })
+            };
+            match active {
+                Some((running, id, session)) => {
+                    let context = session.context_usage().await;
+                    (running, Some(id), Some(context))
+                }
+                None => (false, None, None),
             }
         });
         Ok(json!({
@@ -1731,6 +1739,9 @@ impl AgentPlugin {
             "version": env!("CARGO_PKG_VERSION"),
             "session_id": session_id.map(|value| value.to_string()),
             "running": running,
+            "context_tokens": context.map(|usage| usage.tokens).unwrap_or(0),
+            "context_window": context.map(|usage| usage.window).unwrap_or(0),
+            "compaction_threshold": context.map(|usage| usage.compaction_threshold).unwrap_or(0),
             "max_concurrent_sessions": self.config.max_concurrent_sessions,
         })
         .to_string())
@@ -1792,6 +1803,7 @@ impl AgentPlugin {
                 .get("projects")
                 .cloned()
                 .unwrap_or_else(|| json!([]));
+            let context = session.context_usage().await;
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
@@ -1823,6 +1835,9 @@ impl AgentPlugin {
                 "user_prompts": user_prompts,
                 "user_attachments": user_attachments,
                 "usage": usage_json(&session.usage()),
+                "context_tokens": context.tokens,
+                "context_window": context.window,
+                "compaction_threshold": context.compaction_threshold,
             })
             .to_string())
         })
@@ -5847,6 +5862,7 @@ async fn pump_run(
     };
     let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
     let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
+    let context = session.context_usage().await;
     emit(
         "notifications/message",
         json!({
@@ -5858,6 +5874,9 @@ async fn pump_run(
             "messages_offset": messages_offset,
             "user_turns_before": user_turns_before,
             "usage": usage_json(&session.usage()),
+            "context_tokens": context.tokens,
+            "context_window": context.window,
+            "compaction_threshold": context.compaction_threshold,
         }),
     );
     let mut state = state.lock().await;
@@ -7036,6 +7055,13 @@ mod tests {
         });
         std::thread::sleep(std::time::Duration::from_millis(50));
         let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["context_window"], 128_000);
+        assert_eq!(state["compaction_threshold"], 96_000);
+        assert!(state["context_tokens"].as_u64().expect("context tokens") > 0);
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["context_window"], 128_000);
+        assert_eq!(status["compaction_threshold"], 96_000);
+        assert_eq!(status["context_tokens"], state["context_tokens"]);
         assert_eq!(state["compactions"][0]["content"], "SUMMARY_CONTENT");
         let pending = state["pending_approvals"].as_array().expect("pending");
         assert_eq!(pending.len(), 1);
