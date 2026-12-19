@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "id": "pdf-edit",
+  "name": "pdf-edit",
+  "version": "0.1.0",
+  "desc": "编辑 PDF：改文字/样式、改 AcroForm 表单字段、替换或新增图片。第一版提供 inspect（逐页文字行与可编辑性）。",
+  "category": "tools",
+  "protocol": 1,
+  "modes": ["tool"],
+  "exec": {
+    "path": "payload/bin/pdf-edit",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "capabilities": [
+    {
+      "name": "inspect",
+      "desc": "打开一个 PDF，逐页返回可编辑性与文字行清单（每行带 id、text、font、font_size、bbox）。不可编辑页（无文字层）给出 reason。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "PDF 路径；配置了 read_root 时相对路径从该目录解析"
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "page_count": { "type": "integer" },
+          "bytes": { "type": "integer" },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": { "type": "integer" },
+                "editable": { "type": "boolean" },
+                "reason": { "type": "string" },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string" },
+                      "text": { "type": "string" },
+                      "font": { "type": "string" },
+                      "font_size": { "type": "number" },
+                      "bbox": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 4,
+                        "maxItems": 4
+                      }
+                    },
+                    "required": ["id", "text"]
+                  }
+                }
+              },
+              "required": ["page", "editable", "lines"]
+            }
+          }
+        },
+        "required": ["page_count", "pages"]
+      }
+    }
+  ]
+}

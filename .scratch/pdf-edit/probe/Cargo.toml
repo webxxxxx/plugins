@@ -1,0 +1,13 @@
+[package]
+name = "pdf-edit-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+pdf_oxide = "0.3.78"
+lopdf = "0.48"
+
+[[bin]]
+name = "probe"
+path = "src/main.rs"

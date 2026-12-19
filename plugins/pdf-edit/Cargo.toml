@@ -1,0 +1,15 @@
+[package]
+name = "pdf-edit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+svcd-plugin = { path = "../../sdk/rust" }
+serde_json = "1"
+pdf_oxide = "0.3.78"
+lopdf = "0.48"
+
+[[bin]]
+name = "pdf-edit"
+path = "src/main.rs"

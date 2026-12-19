@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "title": "pdf-edit 设置",
+  "format": "json",
+  "fields": [
+    {
+      "key": "read_root",
+      "label": "PDF 读取根目录",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "非空时，相对 path 从该目录解析；留空不限制路径。"
+    },
+    {
+      "key": "write_root",
+      "label": "PDF 写出根目录",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "另存输出时相对路径从该目录解析；留空不限。"
+    },
+    {
+      "key": "max_bytes",
+      "label": "单个 PDF 大小上限（字节）",
+      "type": "integer",
+      "min": 1024,
+      "max": 1073741824,
+      "default": 67108864,
+      "description": "超过就拒绝打开；默认 64 MiB。"
+    }
+  ]
+}
