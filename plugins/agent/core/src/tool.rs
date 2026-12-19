@@ -93,6 +93,8 @@ pub struct ToolContext {
     pub read_roots: Vec<PathBuf>,
     /// 当前工具调用所属会话；用于后台任务会话隔离。
     pub session_id: Option<crate::ids::SessionId>,
+    /// 完全权限模式：允许文件与命令工具访问工作区之外的路径。
+    pub full_access: bool,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -108,6 +110,7 @@ impl std::fmt::Debug for ToolContext {
             .field("event_tx", &self.event_tx.as_ref().map(|_| "<configured>"))
             .field("read_roots", &self.read_roots.len())
             .field("session_id", &self.session_id)
+            .field("full_access", &self.full_access)
             .finish()
     }
 }

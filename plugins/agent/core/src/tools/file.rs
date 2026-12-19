@@ -44,7 +44,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取工作区内的 UTF-8 文本文件；path 通常是工作区相对路径；技能资源可使用技能目录给出的绝对路径。",
+            "读取 UTF-8 文本文件；path 通常是工作区相对路径；full_access 模式允许工作区之外的路径；技能资源可使用技能目录给出的绝对路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -62,10 +62,15 @@ impl Tool for ReadFileTool {
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
         let args: ReadArgs = parse_arguments(arguments)?;
-        let path = if Path::new(&args.path).is_absolute() {
+        let path = if Path::new(&args.path).is_absolute() && !context.full_access {
             resolve_read_root_path(&context.read_roots, &args.path)?
         } else {
-            resolve_workspace_path(&context.workspace, &args.path, false)?
+            resolve_workspace_path(
+                &context.workspace,
+                &args.path,
+                false,
+                context.full_access,
+            )?
         };
         let content = tokio::fs::read_to_string(&path)
             .await
@@ -88,7 +93,7 @@ impl Tool for WriteFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "write_file",
-            "写入工作区内的 UTF-8 文件；会创建缺失的父目录。path 必须是工作区相对路径。",
+            "写入 UTF-8 文件；会创建缺失的父目录。path 默认是工作区相对路径；full_access 模式允许工作区外的绝对路径或相对路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -111,7 +116,12 @@ impl Tool for WriteFileTool {
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
         let args: WriteArgs = parse_arguments(arguments)?;
-        let path = resolve_workspace_path(&context.workspace, &args.path, false)?;
+        let path = resolve_workspace_path(
+            &context.workspace,
+            &args.path,
+            false,
+            context.full_access,
+        )?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -145,7 +155,7 @@ impl Tool for EditFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "edit_file",
-            "把工作区文件中的一段精确文本替换为另一段文本；默认只替换第一处，replace_all=true 时全部替换。",
+            "把文件中的一段精确文本替换为另一段文本；默认只替换第一处，replace_all=true 时全部替换。默认 path 为工作区相对路径；full_access 模式允许工作区外路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -173,7 +183,12 @@ impl Tool for EditFileTool {
         if args.old.is_empty() {
             return Err(ToolError::InvalidArguments("old 不能为空".to_string()));
         }
-        let path = resolve_workspace_path(&context.workspace, &args.path, false)?;
+        let path = resolve_workspace_path(
+            &context.workspace,
+            &args.path,
+            false,
+            context.full_access,
+        )?;
         let content = tokio::fs::read_to_string(&path)
             .await
             .map_err(|error| ToolError::Failed(format!("读取 {} 失败：{error}", args.path)))?;
@@ -213,7 +228,7 @@ impl Tool for GrepTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "grep",
-            "用正则搜索工作区内的 UTF-8 文本文件，返回相对路径:行号:内容；path 可选，默认搜索整个工作区。",
+            "用正则搜索 UTF-8 文本文件，返回相对路径:行号:内容；path 可选，默认搜索整个工作区；full_access 模式 path 可为工作区外路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -238,6 +253,7 @@ impl Tool for GrepTool {
             &context.workspace,
             args.path.as_deref().unwrap_or("."),
             true,
+            context.full_access,
         )?;
         if !root.exists() {
             return Err(ToolError::Failed(format!(
@@ -298,7 +314,7 @@ impl Tool for GlobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "glob",
-            "按 glob 模式查找工作区文件，返回相对路径；path 可选，默认搜索整个工作区。",
+            "按 glob 模式查找文件，返回相对路径；path 可选，默认搜索整个工作区；full_access 模式 path 可为工作区外路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -323,6 +339,7 @@ impl Tool for GlobTool {
             &context.workspace,
             args.path.as_deref().unwrap_or("."),
             true,
+            context.full_access,
         )?;
         if !root.exists() {
             return Err(ToolError::Failed(format!(

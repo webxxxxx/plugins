@@ -2,12 +2,18 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::tool::ToolError;
 
-/// 将调用方给的相对路径解析到工作区内。
+/// 将调用方给的路径解析为工具可访问的路径。
+///
+/// 默认限制在工作区内；`full_access` 时允许绝对路径以及通过 `..` 访问工作区之外。
 pub(super) fn resolve_workspace_path(
     workspace: &Path,
     input: &str,
     allow_root: bool,
+    full_access: bool,
 ) -> Result<PathBuf, ToolError> {
+    if full_access {
+        return resolve_unrestricted_path(workspace, input, allow_root);
+    }
     let root = std::fs::canonicalize(workspace)
         .map_err(|error| ToolError::Failed(format!("workspace 不可用：{error}")))?;
     if input.is_empty() {
@@ -59,6 +65,50 @@ pub(super) fn resolve_workspace_path(
         }
     }
 
+    Ok(resolved)
+}
+
+fn clean_path(path: &Path) -> PathBuf {
+    let mut cleaned = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => cleaned.push(prefix.as_os_str()),
+            Component::RootDir => cleaned.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(cleaned.components().next_back(), Some(Component::Normal(_))) {
+                    cleaned.pop();
+                }
+            }
+            Component::Normal(part) => cleaned.push(part),
+        }
+    }
+    cleaned
+}
+
+fn resolve_unrestricted_path(
+    workspace: &Path,
+    input: &str,
+    allow_root: bool,
+) -> Result<PathBuf, ToolError> {
+    if input.is_empty() {
+        if allow_root {
+            return Ok(clean_path(workspace));
+        }
+        return Err(ToolError::InvalidArguments("path 不能为空".to_string()));
+    }
+    let candidate = Path::new(input);
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        workspace.join(candidate)
+    };
+    let resolved = clean_path(&joined);
+    if !allow_root && resolved == clean_path(workspace) {
+        return Err(ToolError::InvalidArguments(
+            "path 必须是文件路径".to_string(),
+        ));
+    }
     Ok(resolved)
 }
 

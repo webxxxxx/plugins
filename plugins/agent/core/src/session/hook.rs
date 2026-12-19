@@ -213,6 +213,9 @@ impl SessionInner {
         if let Some(timeout) = spec.timeout {
             tool = tool.with_timeout(timeout);
         }
+        let full_access = self.deps.approval_handler.as_ref().is_some_and(|handler| {
+            handler.allows_outside_workspace(self.id, self.root_session_id)
+        });
         let context = ToolContext {
             workspace: self.workspace.clone(),
             cancel: spec.cancel.clone(),
@@ -220,6 +223,7 @@ impl SessionInner {
             event_tx: None,
             read_roots: Vec::new(),
             session_id: None,
+            full_access,
         };
         let mut events = vec![
             HookEvent::Started {

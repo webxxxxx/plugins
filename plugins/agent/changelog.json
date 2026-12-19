@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.41.3",
+      "date": "2026-12-19",
+      "changes": [
+        "修复完全权限（full_access）仍拒绝访问工作区外路径：ApprovalHandler 新增 allows_outside_workspace 动态策略查询，ToolContext 和 Session 运行时权限提示据此生效；read_file/write_file/edit_file/grep/glob/exec cwd/jobs cwd/hook 在 full_access 下允许绝对路径与工作区外相对路径，其他模式保持工作区限制。",
+        "系统提示与工具描述改为说明 full_access 可访问工作区外、其他模式限制在工作区内；模式切换后模型上下文中的运行时权限说明立即更新。"
+      ]
+    },
+    {
       "version": "0.41.2",
       "date": "2026-12-19",
       "changes": [

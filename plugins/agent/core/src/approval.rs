@@ -35,4 +35,13 @@ pub enum ApprovalDecision {
 pub trait ApprovalHandler: Send + Sync {
     /// 决定是否允许执行该工具调用。
     async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision;
+
+    /// 当前会话是否处于完全权限模式（允许工具访问工作区之外的路径）。
+    fn allows_outside_workspace(
+        &self,
+        _session_id: SessionId,
+        _root_session_id: Option<SessionId>,
+    ) -> bool {
+        false
+    }
 }

@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_core::{
-    AgentEvent, Core, CoreConfig, CoreError, FinishReason, JsonlSessionStore, Message, ModelError,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, CoreError,
+    FinishReason, JsonlSessionStore, Message, ModelError,
     ModelEvent, ModelProvider, ModelRequest, ModelStream, Role, SessionAccess, SessionId,
     SessionMeta, SessionOptions, SessionRecord, SessionStore, StoredContent, StoredMessage,
     ToolCall, TurnId, Usage,
@@ -418,7 +419,7 @@ async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_per
         .iter()
         .filter(|message| message.role == Role::System)
         .collect();
-    assert_eq!(systems.len(), 3);
+    assert_eq!(systems.len(), 4);
     assert_eq!(systems[0].content, "SYSTEM_TEXT");
     assert!(systems[1].content.contains("[运行时上下文]"));
     assert!(systems[1].content.contains(&workspace.display().to_string()));
@@ -426,6 +427,8 @@ async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_per
     assert!(systems[1].content.contains("RUNTIME_TEXT"));
     assert!(systems[2].content.contains("[工作区规则]"));
     assert!(systems[2].content.contains("RULES_TEXT"));
+    assert!(systems[3].content.contains("[运行时权限]"));
+    assert!(systems[3].content.contains("限制在当前项目工作区内"));
 
     let store = JsonlSessionStore::new(temp.path().join("data"));
     let loaded = store
@@ -451,7 +454,7 @@ async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_per
             .iter()
             .filter(|message| message.role == Role::System)
             .count(),
-        3
+        4
     );
     assert_eq!(
         second
@@ -570,5 +573,83 @@ async fn steering_is_delivered_before_the_next_model_step() {
         session.steer("late", Vec::new()),
         Err(agent_core::CoreError::NotRunning)
     ));
+    session.close();
+}
+
+
+struct CapturingProvider {
+    requests: Arc<Mutex<Vec<Vec<Message>>>>,
+}
+
+#[async_trait]
+impl ModelProvider for CapturingProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .push(request.messages.clone());
+        let events = vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("ok"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ];
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+struct FullAccessApproval;
+
+#[async_trait]
+impl ApprovalHandler for FullAccessApproval {
+    async fn decide(&self, _request: ApprovalRequest) -> ApprovalDecision {
+        ApprovalDecision::Approve
+    }
+
+    fn allows_outside_workspace(
+        &self,
+        _session_id: agent_core::SessionId,
+        _root_session_id: Option<agent_core::SessionId>,
+    ) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn full_access_policy_reaches_model_runtime_context() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(Arc::new(CapturingProvider {
+            requests: Arc::clone(&requests),
+        }))
+        .with_data_dir(temp.path().join("data"))
+        .with_runtime_context("测试运行时")
+        .with_approval_handler(Arc::new(FullAccessApproval)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("hi")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = requests.lock().expect("requests lock");
+    let system: String = requests[0]
+        .iter()
+        .filter(|message| message.role == Role::System)
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(system.contains("[运行时权限]"));
+    assert!(system.contains("full_access（完全权限）"));
+    assert!(system.contains("可以访问当前项目工作区之外的路径"));
     session.close();
 }

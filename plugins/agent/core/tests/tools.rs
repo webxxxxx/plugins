@@ -21,6 +21,7 @@ fn test_context(workspace: &Path) -> ToolContext {
         event_tx: None,
         read_roots: Vec::new(),
         session_id: None,
+        full_access: false,
     }
 }
 
@@ -256,6 +257,7 @@ async fn exec_cancel_aborts_running_command() {
         event_tx: None,
         read_roots: Vec::new(),
         session_id: None,
+        full_access: false,
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();
@@ -267,6 +269,56 @@ async fn exec_cancel_aborts_running_command() {
         .expect("join")
         .expect("task");
     assert!(matches!(result, Err(ToolError::Cancelled)));
+}
+
+#[tokio::test]
+async fn full_access_tools_reach_outside_workspace_paths() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let outside = temp.path().join("outside.txt");
+    let restricted = test_context(&workspace);
+    let absolute = outside.to_string_lossy().to_string();
+    let denied = WriteFileTool
+        .execute(
+            &restricted,
+            json!({"path": absolute, "content": "no"}),
+        )
+        .await;
+    assert!(matches!(denied, Err(ToolError::OutsideWorkspace(_))));
+    assert!(!outside.exists());
+
+    let context = ToolContext {
+        full_access: true,
+        ..test_context(&workspace)
+    };
+    WriteFileTool
+        .execute(
+            &context,
+            json!({"path": absolute, "content": "outside content"}),
+        )
+        .await
+        .expect("full access absolute write");
+    assert_eq!(
+        std::fs::read_to_string(&outside).expect("outside file"),
+        "outside content"
+    );
+    let read = ReadFileTool
+        .execute(&context, json!({"path": absolute}))
+        .await
+        .expect("full access absolute read");
+    assert_eq!(read.content, "outside content");
+    EditFileTool
+        .execute(
+            &context,
+            json!({"path": "../outside.txt", "old": "outside", "new": "edited"}),
+        )
+        .await
+        .expect("full access relative escape edit");
+    assert_eq!(
+        std::fs::read_to_string(&outside).expect("outside file"),
+        "edited content"
+    );
 }
 
 struct AutoApprove {

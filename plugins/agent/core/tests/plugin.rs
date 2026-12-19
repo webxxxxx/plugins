@@ -70,6 +70,7 @@ fn test_context() -> ToolContext {
         event_tx: None,
         read_roots: Vec::new(),
         session_id: None,
+        full_access: false,
     }
 }
 
