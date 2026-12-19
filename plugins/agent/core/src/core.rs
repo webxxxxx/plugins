@@ -7,6 +7,7 @@ use crate::approval::ApprovalHandler;
 use crate::context::{restore_context, ContextPolicy};
 use crate::error::CoreError;
 use crate::ids::SessionId;
+use crate::message::{Message, Role};
 use crate::provider::ModelProvider;
 use crate::redact::Redactor;
 use crate::registry::{CoreRegistry, SessionKind};
@@ -241,10 +242,11 @@ impl Core {
             .registry
             .reserve(lease, SessionKind::TopLevel)?;
         let next_turn = next_turn_from_records(&loaded.records);
-        let restored = restore_context(&loaded.records, loaded.messages.len());
+        let messages = repair_interrupted_tool_calls(loaded.messages);
+        let restored = restore_context(&loaded.records, messages.len());
         Ok(Session::resume(
             loaded.meta,
-            loaded.messages,
+            messages,
             next_turn,
             Arc::clone(&self.inner.deps),
             restored,
@@ -256,6 +258,37 @@ impl Core {
     pub async fn delete_session(&self, session_id: SessionId) -> Result<bool, CoreError> {
         Ok(self.inner.deps.store.delete_session(session_id).await?)
     }
+}
+
+/// 会话恢复时为中断的 assistant tool_calls 补齐合成 tool 结果，保证模型消息序列合法。
+/// 该修复只存在于恢复后的内存历史中，不修改已有 JSONL；多次恢复保持幂等。
+fn repair_interrupted_tool_calls(messages: Vec<Message>) -> Vec<Message> {
+    let results: std::collections::HashSet<String> = messages
+        .iter()
+        .filter(|message| message.role == Role::Tool)
+        .filter_map(|message| message.tool_call_id.clone())
+        .collect();
+    let mut repaired = Vec::with_capacity(messages.len());
+    for message in messages {
+        let missing: Vec<String> = if message.role == Role::Assistant {
+            message
+                .tool_calls
+                .iter()
+                .filter(|call| !results.contains(&call.id))
+                .map(|call| call.id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        repaired.push(message);
+        for call_id in missing {
+            repaired.push(Message::tool(
+                call_id,
+                "工具调用在上一轮中断，未返回结果（会话恢复时自动补齐）。",
+            ));
+        }
+    }
+    repaired
 }
 
 pub(crate) async fn open_session_with_kind(

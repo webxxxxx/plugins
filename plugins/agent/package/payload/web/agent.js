@@ -35,6 +35,7 @@ const view = {
   childLastUserAt: new Map(),
   quoteButton: null,
   quoteText: '',
+  lastTurnError: null,
   slashData: null,
   slashMenu: null,
   slashItems: [],
@@ -232,14 +233,23 @@ function scrollToBottom() {
   if (scroller) scroller.scrollTop = scroller.scrollHeight;
 }
 
-function showError(message) {
-  const container = messagesEl();
-  if (!container) return;
+function appendErrorNode(container, message) {
   const node = document.createElement('div');
   node.className = 'agent-error';
   node.textContent = escapeText(message);
   container.append(node);
+}
+
+function showError(message) {
+  const container = messagesEl();
+  if (!container) return;
+  appendErrorNode(container, message);
   scrollToBottom();
+}
+
+function showTurnError(message) {
+  view.lastTurnError = message;
+  showError(message);
 }
 
 function parseCommand(content) {
@@ -1879,6 +1889,7 @@ function renderMessages(messages, options = {}) {
   }
   flushContexts();
   if (rendered === 0) appendEmpty();
+  if (view.lastTurnError) appendErrorNode(container, view.lastTurnError);
   updateActiveTurn();
   positionTurnRail();
   scrollToBottom();
@@ -3065,6 +3076,7 @@ function applyState(data) {
     view.childTitles.clear();
     view.childUserTimes.clear();
     view.childLastUserAt.clear();
+    view.lastTurnError = null;
   }
   view.running = Boolean(data.running);
   view.workspace = data.workspace ?? '';
@@ -3140,6 +3152,7 @@ async function sendPrompt(prompt, { visible = true } = {}) {
   view.stream = null;
   view.liveProcess = null;
   view.liveReasoning = null;
+  view.lastTurnError = null;
   if (visible) {
     const now = Date.now();
     view.userTimes = [...(view.userTimes ?? []), now];
@@ -3157,7 +3170,7 @@ async function sendPrompt(prompt, { visible = true } = {}) {
   } catch (error) {
     view.running = false;
     updateChrome();
-    showError(`发送失败：${error.message ?? error}`);
+    showTurnError(`发送失败：${error.message ?? error}`);
   }
 }
 
@@ -3340,7 +3353,7 @@ function handleAgentEvent(params) {
     case 'error':
       view.running = false;
       updateChrome();
-      showError(`错误：${event.message ?? '未知错误'}`);
+      showTurnError(`错误：${event.message ?? '未知错误'}`);
       break;
     case 'cancelled':
       view.running = false;
