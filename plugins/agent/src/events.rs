@@ -142,6 +142,11 @@ pub fn agent_event_json(event: &AgentEvent) -> Value {
             "prompt": prompt,
             "name": name,
         }),
+        AgentEvent::Steered { turn_id, message } => json!({
+            "type": "steered",
+            "turn_id": turn_id.to_string(),
+            "message": message_json(message),
+        }),
         AgentEvent::TurnFinished { turn_id, usage } => json!({
             "type": "turn_finished",
             "turn_id": turn_id.to_string(),
@@ -197,6 +202,14 @@ mod tests {
         assert_eq!(subagent["session_id"], "session-42");
         assert_eq!(subagent["prompt"], "inspect");
         assert_eq!(subagent["name"], "Inspect repo");
+
+        let steered = agent_event_json(&AgentEvent::Steered {
+            turn_id: agent_core::TurnId::from(7),
+            message: Message::user("插话内容"),
+        });
+        assert_eq!(steered["type"], "steered");
+        assert_eq!(steered["turn_id"], "turn-7");
+        assert_eq!(steered["message"]["content"], "插话内容");
     }
 
     #[test]

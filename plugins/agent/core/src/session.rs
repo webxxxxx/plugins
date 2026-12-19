@@ -79,6 +79,7 @@ pub(crate) struct SessionInner {
     context: StdMutex<ContextState>,
     session_usage: StdMutex<Usage>,
     request_anchor: StdMutex<Option<RequestAnchor>>,
+    steering_queue: StdMutex<Vec<Message>>,
     system_messages: Vec<Message>,
 }
 
@@ -154,6 +155,7 @@ impl Session {
             context: StdMutex::new(restored.context),
             session_usage: StdMutex::new(restored.session_usage),
             request_anchor: StdMutex::new(None),
+            steering_queue: StdMutex::new(Vec::new()),
             system_messages,
         });
         deps.registry.commit(registration, Arc::downgrade(&inner));
@@ -302,6 +304,11 @@ impl Session {
                 .run_turn(turn_id, user_message, hidden_context, task_cancel, tx)
                 .await;
             inner
+                .steering_queue
+                .lock()
+                .expect("steering queue lock poisoned")
+                .clear();
+            inner
                 .run_state
                 .lock()
                 .expect("run state lock poisoned")
@@ -342,8 +349,39 @@ impl Session {
         self.inner.close();
     }
 
+    /// 运行中回合插话：在下一个模型步骤并入当前回合，不开启新回合。
+    pub fn steer(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<ImageInput>,
+    ) -> Result<(), CoreError> {
+        let state = self
+            .inner
+            .run_state
+            .lock()
+            .expect("run state lock poisoned");
+        if state.closed {
+            return Err(CoreError::SessionClosed);
+        }
+        if state.active_runs.is_empty() {
+            return Err(CoreError::NotRunning);
+        }
+        drop(state);
+        self.inner
+            .steering_queue
+            .lock()
+            .expect("steering queue lock poisoned")
+            .push(Message::user_with_images(prompt.into(), images));
+        Ok(())
+    }
+
     /// 只取消进行中的回合/操作，保持会话可继续使用。
     pub fn cancel_runs(&self) {
+        self.inner
+            .steering_queue
+            .lock()
+            .expect("steering queue lock poisoned")
+            .clear();
         let tokens: Vec<CancelToken> = {
             let state = self
                 .inner
@@ -381,6 +419,10 @@ impl SessionInner {
     }
 
     pub(crate) fn shutdown(&self) {
+        self.steering_queue
+            .lock()
+            .expect("steering queue lock poisoned")
+            .clear();
         let tokens: Vec<CancelToken> = {
             let mut state = self.run_state.lock().expect("run state lock poisoned");
             state.closed = true;
@@ -449,6 +491,10 @@ impl SessionInner {
         let mut total_usage = None;
 
         loop {
+            if let Err(error) = self.deliver_steering(turn_id, &tx).await {
+                send_store_error(&tx, turn_id, error).await;
+                return;
+            }
             if let ToolLoopControl::Stop = self
                 .maybe_compact(turn_id, &cancel, &tx, &mut total_usage, false)
                 .await
@@ -543,13 +589,22 @@ impl SessionInner {
                             return;
                         }
                         if tool_calls.is_empty() {
-                            let _ = tx
-                                .send(AgentEvent::TurnFinished {
-                                    turn_id,
-                                    usage: total_usage,
-                                })
-                                .await;
-                            return;
+                            match self.deliver_steering(turn_id, &tx).await {
+                                Ok(true) => break Vec::new(),
+                                Ok(false) => {
+                                    let _ = tx
+                                        .send(AgentEvent::TurnFinished {
+                                            turn_id,
+                                            usage: total_usage,
+                                        })
+                                        .await;
+                                    return;
+                                }
+                                Err(error) => {
+                                    send_store_error(&tx, turn_id, error).await;
+                                    return;
+                                }
+                            }
                         }
                         break tool_calls;
                     }
@@ -576,6 +631,9 @@ impl SessionInner {
                 }
             };
 
+            if tool_calls.is_empty() {
+                continue;
+            }
             if let ToolLoopControl::Stop =
                 self.run_tool_calls(turn_id, &tool_calls, &cancel, &tx).await
             {
@@ -583,6 +641,34 @@ impl SessionInner {
                 return;
             }
         }
+    }
+
+    async fn deliver_steering(
+        &self,
+        turn_id: TurnId,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> Result<bool, SessionStoreError> {
+        let queued: Vec<Message> = {
+            let mut queue = self
+                .steering_queue
+                .lock()
+                .expect("steering queue lock poisoned");
+            std::mem::take(&mut *queue)
+        };
+        if queued.is_empty() {
+            return Ok(false);
+        }
+        for message in queued {
+            self.persist_message(turn_id, &message).await?;
+            self.history.lock().await.push(message.clone());
+            let _ = tx
+                .send(AgentEvent::Steered {
+                    turn_id,
+                    message,
+                })
+                .await;
+        }
+        Ok(true)
     }
 
     async fn record_usage(

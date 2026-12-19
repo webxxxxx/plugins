@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.41.0",
+      "date": "2026-12-19",
+      "changes": [
+        "核心 Session 支持运行中插话（steering）：新增 steer 方法与 Steered 事件，在下一个模型步骤前（含收尾前）把插话作为 user 消息持久化并加入历史，继续当前回合；无运行中回合返回 NotRunning，取消/结束清理未领取插话。",
+        "插件 chat 支持 steer=true：运行中无附件时调用 session.steer 并返回 steered；pump_run 收到 Steered 时追加会话 user 元数据并持久化。",
+        "前端运行中发送纯文本改为插话：立即显示用户气泡并调用 chat(steer=true)，失败恢复输入并刷新；带附件仍使用待发送队列；输入框显示运行中插话提示。"
+      ]
+    },
+    {
       "version": "0.40.4",
       "date": "2026-12-19",
       "changes": [

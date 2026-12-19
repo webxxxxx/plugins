@@ -67,6 +67,8 @@ pub enum AgentEvent {
         prompt: String,
         name: Option<String>,
     },
+    /// 运行中收到并已并入当前回合的插话消息。
+    Steered { turn_id: TurnId, message: Message },
     /// 回合正常完成。
     TurnFinished {
         turn_id: TurnId,
