@@ -2,8 +2,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_core::{
-    AgentEvent, Core, CoreConfig, CoreError, FinishReason, Message, ModelError, ModelEvent,
-    ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions, Usage,
+    AgentEvent, Core, CoreConfig, CoreError, FinishReason, JsonlSessionStore, Message, ModelError,
+    ModelEvent, ModelProvider, ModelRequest, ModelStream, Role, SessionAccess, SessionId,
+    SessionMeta, SessionOptions, SessionRecord, SessionStore, StoredContent, StoredMessage,
+    ToolCall, TurnId, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -273,4 +275,110 @@ async fn full_event_channel_applies_backpressure_without_loss() {
         .iter()
         .any(|event| matches!(event, AgentEvent::TurnFinished { .. })));
     session.close();
+}
+
+
+#[tokio::test]
+async fn resume_repairs_interrupted_tool_calls_for_next_request() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path());
+    let session_id = SessionId::from(7);
+    let meta = SessionMeta {
+        id: session_id,
+        workspace: temp.path().to_path_buf(),
+        access: SessionAccess::ReadOnly,
+    };
+    store.create_session(meta).await.expect("create session");
+    store
+        .append(
+            session_id,
+            SessionRecord::Message {
+                turn_id: TurnId::from(1),
+                message: StoredMessage {
+                    role: Role::Assistant,
+                    content: StoredContent::Text {
+                        text: String::new(),
+                    },
+                    tool_calls: vec![
+                        ToolCall::new("call-1", "exec", r#"{"argv":["echo","hi"]}"#),
+                        ToolCall::new("call-2", "read_file", r#"{"path":"a.txt"}"#),
+                    ],
+                    tool_call_id: None,
+                },
+            },
+        )
+        .await
+        .expect("append dangling assistant");
+    store
+        .append(
+            session_id,
+            SessionRecord::Message {
+                turn_id: TurnId::from(1),
+                message: StoredMessage {
+                    role: Role::Tool,
+                    content: StoredContent::Text {
+                        text: "partial result".to_string(),
+                    },
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some("call-1".to_string()),
+                },
+            },
+        )
+        .await
+        .expect("append existing result");
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider {
+        requests: Arc::clone(&requests),
+    });
+    let core = Core::new(CoreConfig::new(provider).with_data_dir(temp.path()));
+    let session = core.resume_session(session_id).await.expect("resume");
+    let _: Vec<AgentEvent> = session.run("next").await.expect("run").collect().await;
+    let first = requests.lock().expect("requests").remove(0);
+    let tool_messages: Vec<&Message> = first
+        .iter()
+        .filter(|message| message.role == Role::Tool)
+        .collect();
+    assert!(tool_messages
+        .iter()
+        .any(|message| message.tool_call_id.as_deref() == Some("call-1")
+            && message.content == "partial result"));
+    assert!(tool_messages
+        .iter()
+        .any(|message| message.tool_call_id.as_deref() == Some("call-2")
+            && message.content.contains("中断")));
+    assert_eq!(
+        tool_messages
+            .iter()
+            .filter(|message| message.tool_call_id.as_deref() == Some("call-2"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        first
+            .iter()
+            .filter(|message| message.role == Role::Assistant && !message.tool_calls.is_empty())
+            .count(),
+        1
+    );
+    session.close();
+    let resumed_again = core.resume_session(session_id).await.expect("resume again");
+    let _: Vec<AgentEvent> = resumed_again
+        .run("again")
+        .await
+        .expect("run again")
+        .collect()
+        .await;
+    let second = requests.lock().expect("requests").remove(0);
+    assert_eq!(
+        second
+            .iter()
+            .filter(|message| {
+                message.role == Role::Tool
+                    && message.tool_call_id.as_deref() == Some("call-2")
+                    && message.content.contains("中断")
+            })
+            .count(),
+        1
+    );
 }
