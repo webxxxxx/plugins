@@ -59,6 +59,7 @@ const view = {
   mainMessagesOffset: 0,
   mainMessagesTotal: 0,
   mainUserTurnsBefore: 0,
+  turnAnchors: null,
   lastTurnError: null,
   pendingApprovals: [],
   queuedPrompts: [],
@@ -1904,7 +1905,8 @@ function updateActiveTurn() {
   const scroll = byId('messages_scroll');
   const container = messagesEl();
   if (!scroll || !container) return;
-  const anchors = [...container.querySelectorAll('[data-agent-turn]')];
+  const anchors =
+    view.turnAnchors ?? (view.turnAnchors = [...container.querySelectorAll('[data-agent-turn]')]);
   let active = null;
   if (anchors.length > 0) {
     const nearBottom =
@@ -2133,6 +2135,7 @@ function resetTurnRailState() {
 function clearMessages() {
   const container = messagesEl();
   if (container) container.replaceChildren();
+  view.turnAnchors = null;
 }
 
 function appendEmpty() {
@@ -2389,6 +2392,7 @@ function appendUser(content, turnNumber, time, attachments = []) {
     wrap.append(node, meta);
   }
   container.append(wrap);
+  view.turnAnchors = null;
   scrollToBottom();
 }
 
@@ -5632,19 +5636,15 @@ function bindEvents() {
   cancel?.addEventListener('click', cancelRun);
   refreshButton?.addEventListener('click', refresh);
   const messagesScroll = byId('messages_scroll');
-  let railFrame = null;
+  let railTimer = null;
   messagesScroll?.addEventListener(
     'scroll',
     () => {
-      if (typeof requestAnimationFrame !== 'function') {
+      if (railTimer !== null) return;
+      railTimer = window.setTimeout(() => {
+        railTimer = null;
         updateActiveTurn();
-        return;
-      }
-      if (railFrame !== null) return;
-      railFrame = requestAnimationFrame(() => {
-        railFrame = null;
-        updateActiveTurn();
-      });
+      }, 90);
     },
     { passive: true },
   );
