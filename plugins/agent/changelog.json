@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.27.3",
+      "date": "2026-12-19",
+      "changes": [
+        "Session 0 打开文件夹：在目标用户令牌会话中通过 cmd.exe /c start 启动 explorer，记录令牌权限启用诊断；优先原始 WTS 令牌，失败再尝试 DuplicateTokenEx。"
+      ]
+    },
+    {
       "version": "0.27.2",
       "date": "2026-12-19",
       "changes": [
