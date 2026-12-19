@@ -1326,3 +1326,10 @@ body {
   content-visibility: visible !important;
   contain-intrinsic-size: auto !important;
 }
+
+
+/* 会话行/标题使用手型指针 */
+.agent-session-row,
+.agent-session-title,
+.agent-session-meta { cursor: pointer; }
+.agent-session-row.archived { cursor: pointer; }
