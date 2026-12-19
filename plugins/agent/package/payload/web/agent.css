@@ -327,3 +327,28 @@ body {
 .agent-project-count { flex: 0 0 auto; font-size: 10px; color: #8a909a; font-weight: 500; }
 .agent-project-sessions { padding-left: 8px; margin-left: 8px; border-left: 1px solid #e8ecf2; }
 .agent-project-empty { color: #9aa3b2; font-size: 11px; padding: 5px 10px 7px; }
+
+/* 写入文件高亮、预览弹窗与定位 */
+.agent-file-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; vertical-align: baseline; }
+.agent-file-chip.inline { margin: 0 2px; }
+.agent-file-name { border: 0; background: transparent; padding: 0; color: #1d4ed8; font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-file-name:hover { color: #1e40af; }
+.agent-file-reveal { border: 0; background: transparent; padding: 0 2px; color: #6b7280; cursor: pointer; font-size: 12px; line-height: 1; }
+.agent-file-reveal:hover { color: #1d4ed8; }
+.agent-file-name-highlight { color: #1d4ed8; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 600; }
+.agent-tool-files { margin-top: 7px; }
+.agent-file-link.inline { margin: 0 2px; }
+.agent-file-modal-overlay { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 23, 42, 0.45); }
+.agent-file-modal-overlay[hidden] { display: none; }
+.agent-file-modal { width: min(900px, 92vw); max-height: 84vh; display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; background: #ffffff; box-shadow: 0 20px 60px rgba(15, 23, 42, 0.28); }
+.agent-file-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #e5e7eb; }
+.agent-file-modal-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agent-file-modal-name { font-size: 14px; font-weight: 600; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-file-modal-meta { font-size: 11px; color: #8a909a; }
+.agent-file-modal-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.agent-file-modal-button { border: 1px solid #d0d5dd; background: #ffffff; color: #374151; border-radius: 7px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+.agent-file-modal-button:hover { background: #f3f6fa; }
+.agent-file-modal-button[hidden] { display: none; }
+.agent-file-modal-body { padding: 14px 16px; overflow: auto; min-height: 0; background: #fafbfc; }
+.agent-file-modal-body img { display: block; max-width: 100%; max-height: 64vh; margin: 0 auto; border-radius: 8px; object-fit: contain; }
+.agent-file-preview-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.6; color: #1f2937; }

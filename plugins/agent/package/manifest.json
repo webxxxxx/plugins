@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "minSvcd": "0.2.6",
-  "desc": "编程 agent：整合 agent-core，提供项目/会话管理、右侧历史轮次导航、流式对话、文件/命令工具、工具审批、本地会话日志与 Matt skills；前端工作台参考 DSH",
+  "desc": "编程 agent：整合 agent-core，提供项目/会话管理、文件高亮预览下载与资源管理器定位、右侧历史轮次导航、流式对话、工具/审批与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -72,6 +72,69 @@
             "maximum": 100
           }
         },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "file_preview",
+      "desc": "预览项目工作区内的文件：文本返回文本，图片返回 data URL，其它返回 other；≤2MB",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "file_download",
+      "desc": "读取项目工作区内的文件并返回 base64 供下载；≤20MB",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "reveal_path",
+      "desc": "在宿主桌面资源管理器中定位文件（Windows explorer /select、macOS open -R、Linux xdg-open）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
         "additionalProperties": false
       }
     },
