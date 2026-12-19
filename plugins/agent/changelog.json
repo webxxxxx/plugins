@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.32.5",
+      "date": "2026-12-19",
+      "changes": [
+        "会话时间/metadata 行增加左侧缩进并与标题文字对齐；状态列改为固定宽度 grid，运行中 spinner 与绿点位置统一。"
+      ]
+    },
+    {
       "version": "0.32.4",
       "date": "2026-12-19",
       "changes": [
