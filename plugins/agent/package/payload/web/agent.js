@@ -23,6 +23,7 @@ const view = {
   showArchived: false,
   stream: null,
   collapsedProjects: new Set(loadCollapsedProjects()),
+  expandedProjects: new Set(loadExpandedProjects()),
   unreadDoneSessions: new Set(loadUnreadDoneSessions()),
   sessionRunningStates: new Map(),
   childTabs: [],
@@ -313,6 +314,27 @@ function loadCollapsedProjects() {
     return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
   } catch {
     return [];
+  }
+}
+
+function loadExpandedProjects() {
+  try {
+    const raw = window.localStorage.getItem('agent.expandedProjects');
+    const value = raw ? JSON.parse(raw) : [];
+    return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveExpandedProjects() {
+  try {
+    window.localStorage.setItem(
+      'agent.expandedProjects',
+      JSON.stringify([...view.expandedProjects]),
+    );
+  } catch {
+    // 存储不可用时仅保留当前页面内展开状态。
   }
 }
 
@@ -1474,6 +1496,9 @@ function renderSessions() {
     path: project.path,
     count: project.session_count ?? 0,
     legacy: false,
+    archivedCount: view.sessions.filter(
+      (session) => session.archived && session.project === project.name,
+    ).length,
     sessions: visible.filter((session) => session.project === project.name),
   }));
   const ungrouped = visible.filter(
@@ -1485,6 +1510,7 @@ function renderSessions() {
       path: '根目录遗留会话',
       count: ungrouped.length,
       legacy: true,
+      archivedCount: view.sessions.filter((session) => session.archived && !knownProjects.has(session.project)).length,
       sessions: ungrouped,
     });
   }
@@ -1534,6 +1560,24 @@ function renderSessions() {
       toggleGroup();
     });
     header.append(toggle, name);
+    if (!group.legacy && group.archivedCount > 0) {
+      const archiveTitle = view.showArchived
+        ? `隐藏已归档 (${group.archivedCount})`
+        : `显示已归档 (${group.archivedCount})`;
+      const archiveButton = setIconButton(
+        document.createElement('button'),
+        'archive',
+        archiveTitle,
+      );
+      archiveButton.classList.add('agent-project-archive');
+      archiveButton.classList.toggle('active', view.showArchived);
+      archiveButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        view.showArchived = !view.showArchived;
+        renderSessions();
+      });
+      header.append(archiveButton);
+    }
     if (!group.legacy) {
       const actions = document.createElement('span');
       actions.className = 'agent-project-actions';
@@ -1563,7 +1607,13 @@ function renderSessions() {
 
     const rows = document.createElement('div');
     rows.className = 'agent-project-sessions';
-    for (const session of group.sessions) {
+    const groupKey = group.name ?? '\u0000ungrouped';
+    const expanded = view.expandedProjects.has(groupKey);
+    const SESSION_GROUP_LIMIT = 5;
+    const shownSessions = expanded
+      ? group.sessions
+      : group.sessions.slice(0, SESSION_GROUP_LIMIT);
+    for (const session of shownSessions) {
       const active = session.id === view.sessionId || session.active;
       const row = document.createElement('div');
       row.className = [
@@ -1644,23 +1694,27 @@ function renderSessions() {
       emptyRow.textContent = '暂无会话';
       rows.append(emptyRow);
     }
+    const hiddenCount = group.sessions.length - SESSION_GROUP_LIMIT;
+    if (hiddenCount > 0) {
+      const expandButton = document.createElement('button');
+      expandButton.type = 'button';
+      expandButton.className = 'agent-expand-toggle';
+      expandButton.textContent = expanded
+        ? '收起会话'
+        : `展开其余 ${hiddenCount} 个会话`;
+      expandButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (view.expandedProjects.has(groupKey)) {
+          view.expandedProjects.delete(groupKey);
+        } else {
+          view.expandedProjects.add(groupKey);
+        }
+        saveExpandedProjects();
+        renderSessions();
+      });
+      rows.append(expandButton);
+    }
     groupsBox.append(rows);
-  }
-  const archivedCount = view.sessions.filter((session) => session.archived).length;
-  if (archivedCount > 0) {
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'agent-archived-toggle';
-    toggle.textContent = view.showArchived
-      ? '隐藏已归档'
-      : `显示已归档 (${archivedCount})`;
-    toggle.title = toggle.textContent;
-    toggle.setAttribute('aria-label', toggle.textContent);
-    toggle.addEventListener('click', () => {
-      view.showArchived = !view.showArchived;
-      renderSessions();
-    });
-    groupsBox.append(toggle);
   }
 }
 

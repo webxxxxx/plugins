@@ -164,10 +164,6 @@ impl ApprovalBridge {
             .store(timeout.as_secs().max(1), Ordering::Relaxed);
     }
 
-    fn clear_pending(&self) {
-        self.pending.lock().expect("approval lock poisoned").clear();
-    }
-
     fn clear_pending_for_session(&self, session_id: SessionId) {
         self.pending
             .lock()
@@ -6393,7 +6389,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0]["tool_call_id"], "pending-call");
         assert_eq!(pending[0]["tool_name"], "write_file");
-        plugin.bridge.clear_pending();
+        plugin.bridge.clear_pending_for_session(session_id);
     }
 
     #[test]
