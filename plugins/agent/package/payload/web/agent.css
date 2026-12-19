@@ -449,7 +449,6 @@ body {
 .agent-toolbar-primary { border-radius: 10px; padding: 0 12px; min-width: 44px; }
 .agent-project-create { width: 28px; height: 28px; margin: 6px 8px 4px; padding: 4px; display: inline-flex; align-items: center; justify-content: center; border: 1px dashed #b9c4d6; background: #f8fafc; color: #4b5563; border-radius: 7px; cursor: pointer; }
 .agent-session-action { width: 22px; height: 22px; padding: 2px; border-radius: 5px; }
-.agent-archived-toggle { width: 28px; height: 28px; margin: 6px 8px; padding: 4px; border: 1px dashed #cfd6e2; background: transparent; color: #6b7280; border-radius: 7px; cursor: pointer; }
 .agent-header-action { padding: 5px 7px; }
 .agent-chat-tab-close { width: 22px; height: 22px; padding: 3px; }
 .agent-approval-actions button { width: 30px; height: 30px; padding: 5px; display: inline-flex; align-items: center; justify-content: center; }
