@@ -35,6 +35,12 @@ const view = {
   childLastUserAt: new Map(),
   quoteButton: null,
   quoteText: '',
+  slashData: null,
+  slashMenu: null,
+  slashItems: [],
+  slashToken: null,
+  slashIndex: 0,
+  slashVisible: false,
   subagents: { children: [], pending: [] },
   tasks: [],
   headerUi: null,
@@ -115,6 +121,7 @@ const ICON_PATHS = {
   upload: 'M12 21V9M7 14l5-5 5 5M4 4h16',
   play: 'M8 5l11 7-11 7V5Z',
   quote: 'M9 11H5V7h4v4Zm10 0h-4V7h4v4ZM5 11c0 4 2 6 5 7M15 11c0 4 2 6 5 7',
+  sparkles: 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3ZM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z',
 };
 
 function iconSvg(name, size = 14) {
@@ -823,6 +830,7 @@ function updateChrome() {
         ? '子会话为只读视图，切回主会话后可继续输入'
         : '输入指令，Enter 发送，Shift+Enter 换行';
   }
+  if (readonlyActive) hideSlashMenu();
   if (send) send.disabled = view.running || readonlyActive;
   if (cancel) cancel.disabled = !view.running || readonlyActive;
   if (compact) compact.disabled = view.running || readonlyActive;
@@ -2609,6 +2617,250 @@ function setupSidebarFooter() {
   footer.append(button);
 }
 
+async function loadSlashSuggestions() {
+  try {
+    const raw = await ui.invoke('slash_suggestions', {}, { timeoutMs: 15000 });
+    const data = JSON.parse(raw);
+    view.slashData = {
+      commands: Array.isArray(data.commands) ? data.commands : [],
+      skills: Array.isArray(data.skills) ? data.skills : [],
+    };
+    if (view.slashVisible) updateSlashMenu();
+  } catch {
+    // 补全数据读取失败时静默降级，不阻塞输入。
+    view.slashData = null;
+  }
+}
+
+function ensureSlashMenu() {
+  if (view.slashMenu?.isConnected) return view.slashMenu;
+  const menu = document.createElement('div');
+  menu.className = 'agent-slash-menu';
+  menu.hidden = true;
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', '斜杠命令与技能补全');
+  menu.addEventListener('mousedown', (event) => event.preventDefault());
+  document.body.append(menu);
+  view.slashMenu = menu;
+  return menu;
+}
+
+function hideSlashMenu() {
+  view.slashVisible = false;
+  view.slashItems = [];
+  view.slashToken = null;
+  view.slashIndex = 0;
+  if (view.slashMenu) {
+    view.slashMenu.hidden = true;
+    view.slashMenu.replaceChildren();
+  }
+}
+
+function currentSlashToken(input) {
+  if (!input) return null;
+  const position = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, position);
+  const match = before.match(/(?:^|\s)(\/[^\s]*)$/);
+  if (!match) return null;
+  const token = match[1];
+  let skillMode = false;
+  let prefix = '';
+  if (token.startsWith('/skill:')) {
+    skillMode = true;
+    prefix = token.slice('/skill:'.length);
+  } else if (token === '/skill') {
+    skillMode = true;
+    prefix = '';
+  } else if (token === '/' || /^\/[A-Za-z0-9_-]*$/.test(token)) {
+    prefix = token.slice(1);
+  } else {
+    return null;
+  }
+  prefix = prefix.toLowerCase();
+  return {
+    token,
+    skillMode,
+    prefix,
+    start: position - token.length,
+    end: position,
+  };
+}
+
+function slashItemsFor(token) {
+  const data = view.slashData;
+  if (!data) return [];
+  const result = [];
+  if (!token.skillMode) {
+    for (const command of data.commands) {
+      if (String(command.name).toLowerCase().startsWith(token.prefix)) {
+        result.push(command);
+      }
+    }
+  }
+  for (const skill of data.skills) {
+    if (String(skill.name).toLowerCase().startsWith(token.prefix)) {
+      result.push(skill);
+    }
+  }
+  return result;
+}
+
+function positionSlashMenu() {
+  const menu = view.slashMenu;
+  const input = promptInput();
+  const field = byId('prompt_input');
+  if (!menu || !input || !field) return;
+  const rect = field.getBoundingClientRect();
+  const width = Math.min(Math.max(rect.width, 320), 640);
+  const left = Math.min(
+    Math.max(8, rect.left),
+    Math.max(8, window.innerWidth - width - 8),
+  );
+  menu.style.width = `${width}px`;
+  menu.style.left = `${left}px`;
+  const height = menu.offsetHeight || 220;
+  if (rect.top - height - 8 >= 8) {
+    menu.style.top = 'auto';
+    menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+  } else {
+    menu.style.bottom = 'auto';
+    menu.style.top = `${Math.min(rect.bottom + 6, window.innerHeight - height - 8)}px`;
+  }
+}
+
+function renderSlashMenu() {
+  const menu = ensureSlashMenu();
+  menu.replaceChildren();
+  const items = view.slashItems;
+  items.forEach((item, index) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `agent-slash-row${index === view.slashIndex ? ' selected' : ''}`;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(index === view.slashIndex));
+    const title = [
+      item.kind === 'command' ? '系统命令' : '技能',
+      item.token || item.name,
+      item.description || '',
+      item.argument_hint ? `参数：${item.argument_hint}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    row.title = title;
+    row.append(iconSvg(item.kind === 'command' ? item.icon || 'compact' : 'sparkles', 14));
+    const main = document.createElement('span');
+    main.className = 'agent-slash-main';
+    const head = document.createElement('span');
+    head.className = 'agent-slash-head';
+    const name = document.createElement('span');
+    name.className = 'agent-slash-name';
+    name.textContent = item.token || `/${item.name}`;
+    const kind = document.createElement('span');
+    kind.className = 'agent-slash-kind';
+    kind.textContent = item.kind === 'command' ? '命令' : '技能';
+    head.append(name, kind);
+    const desc = document.createElement('span');
+    desc.className = 'agent-slash-desc';
+    desc.textContent = [
+      item.description || '',
+      item.argument_hint ? `参数：${item.argument_hint}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    main.append(head, desc);
+    row.append(main);
+    row.addEventListener('mouseenter', () => {
+      view.slashIndex = index;
+      renderSlashMenu();
+    });
+    row.addEventListener('click', () => acceptSlashSelection(index));
+    menu.append(row);
+  });
+  menu.hidden = false;
+  view.slashVisible = true;
+  positionSlashMenu();
+}
+
+function updateSlashMenu() {
+  const input = promptInput();
+  if (!input || input.disabled || view.activeTab !== 'main') {
+    hideSlashMenu();
+    return;
+  }
+  const token = currentSlashToken(input);
+  if (!token) {
+    hideSlashMenu();
+    return;
+  }
+  if (!view.slashData) {
+    loadSlashSuggestions().then(updateSlashMenu);
+    hideSlashMenu();
+    return;
+  }
+  const items = slashItemsFor(token);
+  if (items.length === 0) {
+    hideSlashMenu();
+    return;
+  }
+  view.slashToken = token;
+  view.slashItems = items;
+  view.slashIndex = Math.min(view.slashIndex, items.length - 1);
+  if (view.slashIndex < 0) view.slashIndex = 0;
+  renderSlashMenu();
+}
+
+function acceptSlashSelection(index = view.slashIndex) {
+  const input = promptInput();
+  const item = view.slashItems[index];
+  const token = view.slashToken;
+  if (!input || !item || !token) return;
+  const insert =
+    token.skillMode && item.kind === 'skill' && item.skill_insert
+      ? item.skill_insert
+      : item.insert || item.token || `/${item.name}`;
+  const replacement = `${insert} `;
+  const value = input.value;
+  input.value = `${value.slice(0, token.start)}${replacement}${value.slice(token.end)}`;
+  const position = token.start + replacement.length;
+  input.setSelectionRange(position, position);
+  hideSlashMenu();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+}
+
+function handleSlashKeydown(event) {
+  if (!view.slashVisible || view.slashItems.length === 0) return false;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    view.slashIndex = (view.slashIndex + 1) % view.slashItems.length;
+    renderSlashMenu();
+    return true;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    view.slashIndex =
+      (view.slashIndex - 1 + view.slashItems.length) % view.slashItems.length;
+    renderSlashMenu();
+    return true;
+  }
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    acceptSlashSelection();
+    return true;
+  }
+  if (event.key === 'Tab') {
+    event.preventDefault();
+    acceptSlashSelection();
+    return true;
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    hideSlashMenu();
+    return true;
+  }
+  return false;
+}
+
 function hideQuoteButton() {
   view.quoteText = '';
   if (view.quoteButton) view.quoteButton.hidden = true;
@@ -2775,6 +3027,7 @@ async function refresh() {
     }
     updateChrome();
     await refreshHeaderData();
+    await loadSlashSuggestions();
   } catch (error) {
     setText('status_text', `连接失败：${error.message ?? error}`);
     showError(`加载状态失败：${error.message ?? error}`);
@@ -3093,12 +3346,25 @@ function bindEvents() {
   };
   send?.addEventListener('click', submit);
   input?.addEventListener('keydown', (event) => {
+    if (handleSlashKeydown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       submit();
     }
   });
-  input?.addEventListener('input', () => autoSize(input));
+  input?.addEventListener('input', () => {
+    autoSize(input);
+    updateSlashMenu();
+  });
+  input?.addEventListener('keyup', (event) => {
+    if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) return;
+    updateSlashMenu();
+  });
+  input?.addEventListener('click', () => updateSlashMenu());
+  input?.addEventListener('blur', () => {
+    window.setTimeout(hideSlashMenu, 120);
+  });
+  window.addEventListener('resize', hideSlashMenu);
   newSessionButton?.addEventListener('click', newSession);
   compact?.addEventListener('click', () =>
     sendPrompt('/compact', { visible: false }),

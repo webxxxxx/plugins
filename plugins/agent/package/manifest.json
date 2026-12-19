@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 配置管理、右侧历史导航、文件预览、工具审批与 Matt skills；前端工作台参考 DSH",
   "category": "tools",
@@ -476,6 +476,19 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "slash_suggestions",
+      "desc": "返回输入框斜杠补全候选：系统命令（/clear、/compact）与当前有效技能目录，可按 query 过滤",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
           }
         },
         "additionalProperties": false
