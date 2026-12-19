@@ -120,6 +120,36 @@ fn stderr(output: &std::process::Output) -> String {
 }
 
 #[test]
+fn a_core_recipe_passes_the_core_kind_to_the_host_bundler() {
+    let root = project("core-kind", MANIFEST);
+    std::fs::write(root.join("build.json"), r#"{"kind":"core","build":null}"#).unwrap();
+    let (output, calls) = run(&root, &["build", "--platform", "x86_64-unknown-linux-gnu"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let bundle = calls
+        .iter()
+        .find(|argv| argv[0] == "bundle")
+        .expect("bundle ran");
+    let kind = bundle
+        .iter()
+        .position(|arg| arg == "--kind")
+        .unwrap_or_else(|| panic!("missing --kind in {bundle:?}"));
+    assert_eq!(bundle[kind + 1], "core");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_unknown_build_kind_is_rejected_before_bundling() {
+    let root = project("bad-kind", MANIFEST);
+    std::fs::write(root.join("build.json"), r#"{"kind":"kernel","build":null}"#).unwrap();
+    let (output, calls) = run(&root, &["build", "--platform", "x86_64-unknown-linux-gnu"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("kind"), "{}", stderr(&output));
+    assert!(calls.is_empty(), "{calls:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn the_package_is_named_after_the_id_and_then_verified() {
     let root = project("named", MANIFEST);
     let (output, calls) = run(&root, &["build", "--platform", "x86_64-unknown-linux-gnu"]);
@@ -241,10 +271,18 @@ fn a_variant_payload_overlay_only_reaches_its_own_package() {
     .unwrap();
     // 通用包专属：只有 device 为空的那个包该有它。
     std::fs::create_dir_all(root.join("variants/universal/payload/bin")).unwrap();
-    std::fs::write(root.join("variants/universal/payload/bin/portable"), "portable\n").unwrap();
+    std::fs::write(
+        root.join("variants/universal/payload/bin/portable"),
+        "portable\n",
+    )
+    .unwrap();
     // 设备包专属：内核模块这类只对一个固件代次有效的东西。
     std::fs::create_dir_all(root.join("variants/sr6110/payload/bin")).unwrap();
-    std::fs::write(root.join("variants/sr6110/payload/bin/only-6110.ko"), "ko\n").unwrap();
+    std::fs::write(
+        root.join("variants/sr6110/payload/bin/only-6110.ko"),
+        "ko\n",
+    )
+    .unwrap();
 
     for (tag, device, present, absent) in [
         ("universal", None, "portable", "only-6110.ko"),
@@ -327,7 +365,8 @@ fn ci_platforms_narrows_the_unit_list() {
 }
 
 #[test]
-fn a_declared_icon_lets_the_build_through() {    let root = project(
+fn a_declared_icon_lets_the_build_through() {
+    let root = project(
         "icons-ok",
         &MANIFEST.replace(
             "\"capabilities\"",
@@ -469,7 +508,11 @@ fn a_platform_overlay_is_merged_into_a_staged_copy() {
     // The authored manifest is untouched, so the next platform still starts
     // from `sh`.
     assert_eq!(
-        plugin_tools::read_manifest(&root).unwrap().exec.unwrap().path,
+        plugin_tools::read_manifest(&root)
+            .unwrap()
+            .exec
+            .unwrap()
+            .path,
         "payload/bin/demo"
     );
     let _ = std::fs::remove_dir_all(root);
@@ -488,7 +531,11 @@ fn an_overlay_cannot_change_the_package_identity() {
     .unwrap();
     let (output, calls) = run(&root, &["build", "--platform", "x86_64-pc-windows-msvc"]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("must not change"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("must not change"),
+        "{}",
+        stderr(&output)
+    );
     assert!(calls.is_empty(), "the host must not run: {calls:?}");
     let _ = std::fs::remove_dir_all(root);
 }
@@ -500,7 +547,11 @@ fn a_stage_holds_one_package() {
     let root = project("stage-many", MANIFEST);
     let (output, calls) = run(
         &root,
-        &["build", "--stage", root.join("dist/stage").to_str().unwrap()],
+        &[
+            "build",
+            "--stage",
+            root.join("dist/stage").to_str().unwrap(),
+        ],
     );
     assert!(!output.status.success());
     assert!(stderr(&output).contains("--stage"), "{}", stderr(&output));
@@ -623,7 +674,10 @@ fn platform_scripts_only_travel_with_their_family() {
         assert!(output.status.success(), "{}", stderr(&output));
         let bin = stage.join("package/payload/bin");
         assert!(bin.join(mine).is_file(), "{platform} needs {mine}");
-        assert!(!bin.join(theirs).exists(), "{platform} must not ship {theirs}");
+        assert!(
+            !bin.join(theirs).exists(),
+            "{platform} must not ship {theirs}"
+        );
     }
     let _ = std::fs::remove_dir_all(root);
 }
@@ -683,7 +737,10 @@ fn platform_libs_only_travel_with_their_family() {
         assert!(output.status.success(), "{}", stderr(&output));
         let lib = stage.join("package/payload/lib");
         assert!(lib.join(mine).is_file(), "{platform} needs {mine}");
-        assert!(!lib.join(theirs).exists(), "{platform} must not ship {theirs}");
+        assert!(
+            !lib.join(theirs).exists(),
+            "{platform} must not ship {theirs}"
+        );
     }
     let _ = std::fs::remove_dir_all(root);
 }
@@ -844,7 +901,12 @@ fn one_family_overlay_serves_every_platform_in_it() {
     std::fs::write(root.join("platforms/demo.ps1"), "# demo\n").unwrap();
 
     for (tag, platform, entry, interpreter) in [
-        ("gnu", "x86_64-unknown-linux-gnu", "payload/bin/demo.sh", "sh"),
+        (
+            "gnu",
+            "x86_64-unknown-linux-gnu",
+            "payload/bin/demo.sh",
+            "sh",
+        ),
         ("mac", "aarch64-apple-darwin", "payload/bin/demo.sh", "sh"),
         (
             "windows",
@@ -930,7 +992,10 @@ fn an_overlay_named_after_nothing_is_refused() {
     let text = stderr(&output);
     assert!(text.contains("platforms/freebsd.json"), "{text}");
     // The message has to say what a legal name looks like.
-    assert!(text.contains("unix") && text.contains("x86_64-pc-windows-msvc"), "{text}");
+    assert!(
+        text.contains("unix") && text.contains("x86_64-pc-windows-msvc"),
+        "{text}"
+    );
     assert!(calls.is_empty(), "the host must not run: {calls:?}");
     let _ = std::fs::remove_dir_all(root);
 }
@@ -957,9 +1022,15 @@ fn the_platform_flag_may_be_written_with_equals() {
     assert!(output.status.success(), "{}", stderr(&output));
     // The fake host is called twice: once to bundle, once to verify.
     let bundles: Vec<_> = calls.iter().filter(|call| call[0] == "bundle").collect();
-    assert_eq!(bundles.len(), 1, "one platform means one package: {calls:?}");
+    assert_eq!(
+        bundles.len(),
+        1,
+        "one platform means one package: {calls:?}"
+    );
     assert!(
-        bundles[0].iter().any(|arg| arg == "x86_64-unknown-linux-gnu"),
+        bundles[0]
+            .iter()
+            .any(|arg| arg == "x86_64-unknown-linux-gnu"),
         "{:?}",
         bundles[0]
     );
@@ -969,7 +1040,10 @@ fn the_platform_flag_may_be_written_with_equals() {
 /// A composite app project: no outer exec, flows and per-platform component
 /// inputs under platforms/<triple>/, and a full/slim choice in .plugin.json.
 fn composite_project(tag: &str, bundle: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("plugin-tools-composite-{tag}-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "plugin-tools-composite-{tag}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("package/payload/web")).unwrap();
     std::fs::create_dir_all(root.join("package/flows")).unwrap();
@@ -1017,7 +1091,10 @@ fn a_composite_project_stages_component_inputs_and_bundles_slim_by_default() {
         ],
     );
     assert!(output.status.success(), "{}", stderr(&output));
-    let bundle = calls.iter().find(|argv| argv[0] == "bundle").expect("bundle");
+    let bundle = calls
+        .iter()
+        .find(|argv| argv[0] == "bundle")
+        .expect("bundle");
     assert!(!bundle.contains(&"--fat".to_string()), "{bundle:?}");
     assert!(!bundle.contains(&"--exec".to_string()), "{bundle:?}");
     assert_eq!(
@@ -1025,9 +1102,15 @@ fn a_composite_project_stages_component_inputs_and_bundles_slim_by_default() {
         b"component-spk"
     );
     let merged: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(stage.join("package/manifest.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(stage.join("package/manifest.json")).unwrap())
+            .unwrap();
     assert_eq!(merged["components"][0]["id"], "dep-a");
-    assert_eq!(std::fs::read_to_string(stage.join("bundle")).unwrap().trim(), "thin");
+    assert_eq!(
+        std::fs::read_to_string(stage.join("bundle"))
+            .unwrap()
+            .trim(),
+        "thin"
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -1036,7 +1119,10 @@ fn a_composite_project_can_ask_for_the_full_bundle_and_fat_overrides_it() {
     let root = composite_project("fat", "fat");
     let (output, calls) = run(&root, &["build", "--platform", "x86_64-unknown-linux-gnu"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    let bundle = calls.iter().find(|argv| argv[0] == "bundle").expect("bundle");
+    let bundle = calls
+        .iter()
+        .find(|argv| argv[0] == "bundle")
+        .expect("bundle");
     assert!(bundle.contains(&"--fat".to_string()), "{bundle:?}");
     let _ = std::fs::remove_dir_all(root);
 
@@ -1046,7 +1132,10 @@ fn a_composite_project_can_ask_for_the_full_bundle_and_fat_overrides_it() {
         &["build", "--platform", "x86_64-unknown-linux-gnu", "--fat"],
     );
     assert!(output.status.success(), "{}", stderr(&output));
-    let bundle = calls.iter().find(|argv| argv[0] == "bundle").expect("bundle");
+    let bundle = calls
+        .iter()
+        .find(|argv| argv[0] == "bundle")
+        .expect("bundle");
     assert!(bundle.contains(&"--fat".to_string()), "{bundle:?}");
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1089,7 +1178,16 @@ fn composite_fixture_builds_thin_and_fat_packages_for_the_real_host() {
     let status = Command::new(&host)
         .args(["bundle"])
         .arg(&component_src)
-        .args(["--unsigned", "--platform", platform, "--id", "dep-a", "--version", "1.0.0", "-o"])
+        .args([
+            "--unsigned",
+            "--platform",
+            platform,
+            "--id",
+            "dep-a",
+            "--version",
+            "1.0.0",
+            "-o",
+        ])
         .arg(&component)
         .output()
         .unwrap();
@@ -1108,12 +1206,16 @@ fn composite_fixture_builds_thin_and_fat_packages_for_the_real_host() {
     .unwrap();
     std::fs::remove_dir_all(root.join("platforms")).unwrap();
     std::fs::create_dir_all(root.join("platforms").join(platform).join("components")).unwrap();
-    std::fs::copy(&component, root.join("platforms").join(platform).join("components/dep-a.spk")).unwrap();
+    std::fs::copy(
+        &component,
+        root.join("platforms")
+            .join(platform)
+            .join("components/dep-a.spk"),
+    )
+    .unwrap();
     std::fs::write(
         root.join("platforms").join(format!("{platform}.json")),
-        format!(
-            r#"{{"components":[{{"id":"dep-a","version":"1.0.0","platform":"{platform}"}}]}}"#
-        ),
+        format!(r#"{{"components":[{{"id":"dep-a","version":"1.0.0","platform":"{platform}"}}]}}"#),
     )
     .unwrap();
     // A flow the host bundle accepts: fixed bindings, one task node.
@@ -1141,7 +1243,13 @@ fn composite_fixture_builds_thin_and_fat_packages_for_the_real_host() {
         let stage = root.join("dist").join(format!("stage-{mode}"));
         let output = run_with_host(
             &root,
-            &["build", "--platform", platform, "--stage", stage.to_str().unwrap()],
+            &[
+                "build",
+                "--platform",
+                platform,
+                "--stage",
+                stage.to_str().unwrap(),
+            ],
             &host,
         );
         assert!(output.status.success(), "{}", stderr(&output));
@@ -1158,7 +1266,12 @@ fn composite_fixture_builds_thin_and_fat_packages_for_the_real_host() {
         let text = String::from_utf8_lossy(&verify.stdout);
         let value: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
         assert_eq!(value["ok"], true, "{text}");
-        assert_eq!(std::fs::read_to_string(stage.join("bundle")).unwrap().trim(), mode);
+        assert_eq!(
+            std::fs::read_to_string(stage.join("bundle"))
+                .unwrap()
+                .trim(),
+            mode
+        );
         let expected_files = if mode == "fat" { 3 } else { 1 };
         assert_eq!(value["files"], expected_files, "{mode}: {text}");
     }

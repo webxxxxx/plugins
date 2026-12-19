@@ -1,11 +1,11 @@
 //! CLI entry for `plugin-tools`. See `lib.rs` for the four verbs.
 
 use plugin_tools::{
-    apply_entry, apply_ui, build_from_recipe, check_overlay_names, check_variant_dirs, composite_project,
-    devkey, host_triple, instantiate, languages_for, merged_manifest, overlays, pack, parse_manifest,
-    parse_meta, pascal, plugin_id_of, read_base, read_project, read_recipe, stage_package, sync,
-    valid_name, vendor_sdk, write_project, Package, Project, Repo, TempStage, Ui, FAMILIES,
-    PLATFORMS,
+    apply_entry, apply_ui, build_from_recipe, check_overlay_names, check_variant_dirs,
+    composite_project, devkey, host_triple, instantiate, languages_for, merged_manifest, overlays,
+    pack, parse_manifest, parse_meta, pascal, plugin_id_of, read_base, read_project, read_recipe,
+    stage_package, sync, valid_name, vendor_sdk, write_project, Package, Project, Repo, TempStage,
+    Ui, FAMILIES, PLATFORMS,
 };
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -178,7 +178,9 @@ fn warn_unknown_options(args: &[String]) {
         if KNOWN_FLAGS.contains(&name) {
             continue;
         }
-        eprintln!("warn: ignoring unknown option {arg} (run plugin-tools with no arguments for the list)");
+        eprintln!(
+            "warn: ignoring unknown option {arg} (run plugin-tools with no arguments for the list)"
+        );
     }
 }
 
@@ -362,7 +364,11 @@ fn template(args: &[String]) -> Result<(), String> {
             .map(str::to_string)
             .collect(),
         None if interactive => {
-            menu("选择目标平台：", PLATFORMS, "可多选，用逗号分隔；直接回车 = 本机三元组");
+            menu(
+                "选择目标平台：",
+                PLATFORMS,
+                "可多选，用逗号分隔；直接回车 = 本机三元组",
+            );
             let prompt = match host {
                 Some(triple) if PLATFORMS.iter().any(|id| *id == triple) => {
                     format!("平台编号（默认 {triple}） > ")
@@ -410,10 +416,7 @@ fn template(args: &[String]) -> Result<(), String> {
         Some(language) => language,
         None if interactive => {
             menu(
-                &format!(
-                    "选择开发语言（按平台过滤：{}）",
-                    available.join(" / ")
-                ),
+                &format!("选择开发语言（按平台过滤：{}）", available.join(" / ")),
                 &available,
                 "单选，输入编号",
             );
@@ -570,14 +573,10 @@ fn units(args: &[String]) -> Result<(), String> {
     };
     let mut rows = Vec::new();
     for unit in &units {
-        let artifact = plugin_tools::artifact_name(
-            &id,
-            &meta.version,
-            &unit.platform,
-            unit.device.as_deref(),
-        );
-        let overlay = plugin_tools::variant_overlay(&root, unit.device.as_deref())
-            .and_then(|path| {
+        let artifact =
+            plugin_tools::artifact_name(&id, &meta.version, &unit.platform, unit.device.as_deref());
+        let overlay =
+            plugin_tools::variant_overlay(&root, unit.device.as_deref()).and_then(|path| {
                 path.file_name()
                     .map(|name| name.to_string_lossy().to_string())
             });
@@ -699,6 +698,7 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
     let meta = parse_meta(&base)?;
     let id = plugin_id_of(&root, meta.id.as_deref())?;
     let recipe = read_recipe(&root)?;
+    let core_kind = plugin_tools::core_kind_from_recipe(recipe.as_ref())?;
     let project = read_project(&root)?;
     let composite = composite_project(&root);
     // The project file carries the publish dialog's full/slim choice; --fat
@@ -712,15 +712,15 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
     }
     // One unit per package: every declared platform, plus each variant that
     // names it (a device-restricted build of the same triple).
-    let units = plugin_tools::resolve_units(
-        &root,
-        flag(args, "--platform"),
-        flag(args, "--device"),
-    )?;
+    let units =
+        plugin_tools::resolve_units(&root, flag(args, "--platform"), flag(args, "--device"))?;
     // Without --device, `--platform` means the universal package: a variant is
     // asked for by name, so the old one-platform/one-package call keeps working.
     let units: Vec<_> = if flag(args, "--platform").is_some() && flag(args, "--device").is_none() {
-        units.into_iter().filter(|unit| unit.device.is_none()).collect()
+        units
+            .into_iter()
+            .filter(|unit| unit.device.is_none())
+            .collect()
     } else {
         units
     };
@@ -770,7 +770,10 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
         let platform = unit.platform.as_str();
         // A variant narrows the platform's manifest to one device; the base
         // manifest belongs to the universal package and must stay unrestricted.
-        let merged = match (merged_manifest(&root, &base, platform)?, unit.device.as_deref()) {
+        let merged = match (
+            merged_manifest(&root, &base, platform)?,
+            unit.device.as_deref(),
+        ) {
             (Some(merged), Some(device)) => Some(plugin_tools::with_device_compat(merged, device)),
             (None, Some(device)) => Some(plugin_tools::with_device_compat(base.clone(), device)),
             (merged, None) => merged,
@@ -862,17 +865,23 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
             &package_dir,
             &package,
             key.as_deref(),
-            if units.len() == 1 { out.as_deref() } else { None },
+            if units.len() == 1 {
+                out.as_deref()
+            } else {
+                None
+            },
             exec.as_deref(),
             fat,
+            core_kind,
         )?;
         // The release sign job re-bundles the staged tree without plugin-tools;
         // the marker is how a composite app tells it to keep --fat.
         if composite {
             if let Some(dir) = &stage_root {
                 let marker = if fat { "fat\n" } else { "thin\n" };
-                std::fs::write(dir.join("bundle"), marker)
-                    .map_err(|error| format!("write {}: {}", dir.join("bundle").display(), error))?;
+                std::fs::write(dir.join("bundle"), marker).map_err(|error| {
+                    format!("write {}: {}", dir.join("bundle").display(), error)
+                })?;
             }
         }
         if !has(args, "--no-verify") {
