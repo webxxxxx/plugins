@@ -22,6 +22,17 @@ const view = {
   selectedProject: null,
   showArchived: false,
   stream: null,
+  collapsedProjects: new Set(loadCollapsedProjects()),
+  childTabs: [],
+  activeTab: 'main',
+  mainMessages: [],
+  childMessages: new Map(),
+  childTitles: new Map(),
+  subagents: { children: [], pending: [] },
+  tasks: [],
+  headerUi: null,
+  chatTabs: null,
+  pollTimer: null,
   turnRail: {
     turns: [],
     hasMore: false,
@@ -47,10 +58,29 @@ function escapeText(value) {
   return value == null ? '' : String(value);
 }
 
-function shortSession(id) {
-  if (!id) return '未开始';
-  const raw = String(id);
-  return raw.length > 18 ? `${raw.slice(0, 9)}…${raw.slice(-6)}` : raw;
+function formatSessionTime(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  const date = new Date(ms);
+  const now = new Date();
+  const pad = (number) => String(number).padStart(2, '0');
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return `今天 ${time}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const sameYesterday =
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate();
+  if (sameYesterday) return `昨天 ${time}`;
+  const day = `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
+  return date.getFullYear() === now.getFullYear()
+    ? day
+    : `${date.getFullYear()}-${day}`;
 }
 
 function scrollToBottom() {
@@ -82,8 +112,424 @@ function parseCommand(content) {
   };
 }
 
+function loadCollapsedProjects() {
+  try {
+    const raw = window.localStorage.getItem('agent.collapsedProjects');
+    const value = raw ? JSON.parse(raw) : [];
+    return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCollapsedProjects() {
+  try {
+    window.localStorage.setItem(
+      'agent.collapsedProjects',
+      JSON.stringify([...view.collapsedProjects]),
+    );
+  } catch {
+    // 存储不可用时只保留当前会话内折叠状态。
+  }
+}
+
+function positionHeaderPopover() {
+  const ui = view.headerUi;
+  if (!ui || !ui.open) return;
+  const button = ui.open === 'subagents' ? ui.subButton : ui.taskButton;
+  const rect = button.getBoundingClientRect();
+  ui.popover.style.top = `${Math.min(rect.bottom + 6, window.innerHeight - 80)}px`;
+  ui.popover.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+}
+
+function closeHeaderPopover() {
+  const ui = view.headerUi;
+  if (!ui) return;
+  ui.open = null;
+  ui.popover.hidden = true;
+  ui.popover.replaceChildren();
+}
+
+function renderHeaderPopover() {
+  const ui = view.headerUi;
+  if (!ui || !ui.open) return;
+  ui.popover.replaceChildren();
+  const title = document.createElement('div');
+  title.className = 'agent-popover-title';
+  title.textContent = ui.open === 'subagents' ? '子会话' : '后台任务';
+  ui.popover.append(title);
+  if (ui.open === 'subagents') {
+    const { children, pending } = view.subagents;
+    if (children.length === 0 && pending.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'agent-popover-empty';
+      empty.textContent = '暂无子会话';
+      ui.popover.append(empty);
+    }
+    for (const item of pending) {
+      const row = document.createElement('div');
+      row.className = 'agent-popover-row running';
+      const dot = document.createElement('span');
+      dot.className = 'agent-session-dot running';
+      const text = document.createElement('div');
+      text.className = 'agent-popover-row-main';
+      const label = document.createElement('span');
+      label.className = 'agent-popover-label';
+      label.textContent = '子代理运行中';
+      const detail = document.createElement('span');
+      detail.className = 'agent-popover-detail';
+      detail.textContent = item.label || '';
+      text.append(label, detail);
+      row.append(dot, text);
+      ui.popover.append(row);
+    }
+    for (const child of children) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'agent-popover-row agent-popover-clickable';
+      row.style.paddingLeft = `${10 + Math.max(0, (child.depth ?? 1) - 1) * 14}px`;
+      const dot = document.createElement('span');
+      dot.className = 'agent-session-dot';
+      const text = document.createElement('div');
+      text.className = 'agent-popover-row-main';
+      const label = document.createElement('span');
+      label.className = 'agent-popover-label';
+      label.textContent = child.title || child.prompt || child.id;
+      const detail = document.createElement('span');
+      detail.className = 'agent-popover-detail';
+      detail.textContent = child.prompt || child.workspace || '';
+      text.append(label, detail);
+      row.append(dot, text);
+      row.addEventListener('click', () => openChildTab(child));
+      ui.popover.append(row);
+    }
+  } else {
+    const tasks = view.tasks;
+    if (tasks.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'agent-popover-empty';
+      empty.textContent = '暂无后台任务';
+      ui.popover.append(empty);
+    }
+    for (const task of tasks) {
+      const clickable = Boolean(task.session_id) && task.kind === 'subagent';
+      const row = document.createElement(clickable ? 'button' : 'div');
+      if (clickable) {
+        row.type = 'button';
+        row.className = 'agent-popover-row agent-popover-clickable';
+      } else {
+        row.className = 'agent-popover-row';
+      }
+      if (task.status === 'running') row.classList.add('running');
+      const dot = document.createElement('span');
+      dot.className = `agent-session-dot${task.status === 'running' ? ' running' : ''}`;
+      const text = document.createElement('div');
+      text.className = 'agent-popover-row-main';
+      const label = document.createElement('span');
+      label.className = 'agent-popover-label';
+      label.textContent = task.label || task.id;
+      const detail = document.createElement('span');
+      detail.className = 'agent-popover-detail';
+      detail.textContent = [
+        task.kind === 'session' ? '主会话' : task.kind === 'subagent' ? '子会话' : task.kind,
+        task.status === 'running' ? '运行中' : '已完成',
+        task.detail || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      text.append(label, detail);
+      row.append(dot, text);
+      if (clickable) {
+        row.addEventListener('click', () =>
+          openChildTab({ id: task.session_id, title: task.label }),
+        );
+      }
+      ui.popover.append(row);
+    }
+  }
+}
+
+function toggleHeaderPopover(kind) {
+  const ui = view.headerUi;
+  if (!ui) return;
+  if (ui.open === kind) {
+    closeHeaderPopover();
+    return;
+  }
+  ui.open = kind;
+  renderHeaderPopover();
+  ui.popover.hidden = false;
+  positionHeaderPopover();
+}
+
+function ensureHeaderControls() {
+  if (view.headerUi?.root?.isConnected) return view.headerUi;
+  const actions = byId('header_actions');
+  if (!actions) return null;
+  const root = document.createElement('div');
+  root.className = 'agent-header-controls';
+  const subButton = document.createElement('button');
+  subButton.type = 'button';
+  subButton.className = 'agent-header-action';
+  subButton.title = '查看子会话';
+  const taskButton = document.createElement('button');
+  taskButton.type = 'button';
+  taskButton.className = 'agent-header-action';
+  taskButton.title = '查看后台任务';
+  root.append(subButton, taskButton);
+  actions.prepend(root);
+  const popover = document.createElement('div');
+  popover.className = 'agent-header-popover';
+  popover.hidden = true;
+  document.body.append(popover);
+  subButton.addEventListener('click', () => toggleHeaderPopover('subagents'));
+  taskButton.addEventListener('click', () => toggleHeaderPopover('tasks'));
+  document.addEventListener('click', (event) => {
+    const ui = view.headerUi;
+    if (!ui?.open) return;
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target) return;
+    if (ui.root.contains(target) || ui.popover.contains(target)) return;
+    closeHeaderPopover();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeHeaderPopover();
+  });
+  window.addEventListener('resize', closeHeaderPopover);
+  view.headerUi = {
+    root,
+    subButton,
+    taskButton,
+    popover,
+    open: null,
+  };
+  return view.headerUi;
+}
+
+function updateHeaderControls() {
+  const ui = ensureHeaderControls();
+  if (!ui) return;
+  const subagentCount =
+    (view.subagents.children?.length ?? 0) + (view.subagents.pending?.length ?? 0);
+  const runningSubagents = view.subagents.pending?.length ?? 0;
+  ui.subButton.replaceChildren();
+  const subLabel = document.createElement('span');
+  subLabel.textContent = `子会话 ${subagentCount}`;
+  ui.subButton.append(subLabel);
+  if (runningSubagents > 0) {
+    const dot = document.createElement('span');
+    dot.className = 'agent-session-dot running';
+    ui.subButton.append(dot);
+  }
+  const runningTasks = view.tasks.filter((task) => task.status === 'running').length;
+  ui.taskButton.replaceChildren();
+  const taskLabel = document.createElement('span');
+  taskLabel.textContent = `后台任务 ${runningTasks > 0 ? runningTasks : view.tasks.length}`;
+  ui.taskButton.append(taskLabel);
+  if (runningTasks > 0) {
+    const dot = document.createElement('span');
+    dot.className = 'agent-session-dot running';
+    ui.taskButton.append(dot);
+  }
+}
+
+async function refreshHeaderData() {
+  const sessionId = view.sessionId;
+  if (!sessionId) {
+    view.subagents = { children: [], pending: [] };
+    view.tasks = [];
+    updateHeaderControls();
+    return;
+  }
+  try {
+    const [subRaw, taskRaw] = await Promise.all([
+      ui.invoke('subagent_children', { session_id: sessionId }, { timeoutMs: 15000 }),
+      ui.invoke('background_tasks', { session_id: sessionId }, { timeoutMs: 15000 }),
+    ]);
+    if (view.sessionId !== sessionId) return;
+    const subagents = JSON.parse(subRaw);
+    const tasks = JSON.parse(taskRaw);
+    view.subagents = {
+      children: Array.isArray(subagents.children) ? subagents.children : [],
+      pending: Array.isArray(subagents.pending) ? subagents.pending : [],
+    };
+    view.tasks = Array.isArray(tasks.tasks) ? tasks.tasks : [];
+    updateHeaderControls();
+    if (view.headerUi?.open) {
+      renderHeaderPopover();
+      positionHeaderPopover();
+    }
+  } catch {
+    // 子会话/任务摘要读取失败时保留入口，不打断主对话。
+  }
+}
+
+function ensureChatTabs() {
+  if (view.chatTabs?.isConnected) return view.chatTabs;
+  const main = byId('main');
+  const header = byId('header');
+  if (!main || !header) return null;
+  const tabs = document.createElement('div');
+  tabs.className = 'agent-chat-tabs';
+  tabs.hidden = true;
+  main.insertBefore(tabs, header.nextSibling);
+  view.chatTabs = tabs;
+  return tabs;
+}
+
+function renderChatTabs() {
+  const tabs = ensureChatTabs();
+  if (!tabs) return;
+  const show = view.childTabs.length > 0;
+  tabs.hidden = !show;
+  tabs.replaceChildren();
+  if (!show) return;
+  const mainTitle =
+    view.sessions.find((session) => session.id === view.sessionId)?.title || '主会话';
+  const mainTab = document.createElement('button');
+  mainTab.type = 'button';
+  mainTab.className = `agent-chat-tab${view.activeTab === 'main' ? ' active' : ''}`;
+  mainTab.title = mainTitle;
+  const mainLabel = document.createElement('span');
+  mainLabel.className = 'agent-chat-tab-label';
+  mainLabel.textContent = mainTitle;
+  mainTab.append(mainLabel);
+  if (view.running) {
+    const dot = document.createElement('span');
+    dot.className = 'agent-session-dot running';
+    mainTab.append(dot);
+  }
+  mainTab.addEventListener('click', () => setActiveTab('main'));
+  tabs.append(mainTab);
+  for (const tab of view.childTabs) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `agent-chat-tab${view.activeTab === tab.id ? ' active' : ''}`;
+    button.title = tab.title || tab.id;
+    const label = document.createElement('span');
+    label.className = 'agent-chat-tab-label';
+    label.textContent = `↳ ${tab.title || tab.id}`;
+    button.append(label);
+    if (tab.running) {
+      const dot = document.createElement('span');
+      dot.className = 'agent-session-dot running';
+      button.append(dot);
+    }
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'agent-chat-tab-close';
+    close.title = '关闭子会话标签';
+    close.textContent = '×';
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeChildTab(tab.id);
+    });
+    const holder = document.createElement('span');
+    holder.className = 'agent-chat-tab-holder';
+    holder.append(button, close);
+    tabs.append(holder);
+  }
+}
+
+function hideTurnRail() {
+  const dom = turnRailDom;
+  if (!dom) return;
+  dom.nav.hidden = true;
+  dom.inner.replaceChildren();
+  hideTurnPreview();
+}
+
+async function loadChildSession(id) {
+  try {
+    const raw = await ui.invoke('session_view', { session_id: id }, { timeoutMs: 30000 });
+    const data = JSON.parse(raw);
+    view.childMessages.set(id, data.messages ?? []);
+    view.childTitles.set(id, data.title || id);
+    const tab = view.childTabs.find((item) => item.id === id);
+    if (tab) {
+      tab.title = data.title || tab.title;
+      tab.running = Boolean(data.running);
+    }
+    if (view.activeTab === id) {
+      renderMessages(view.childMessages.get(id) ?? []);
+      updateChrome();
+    }
+    renderChatTabs();
+  } catch (error) {
+    showError(`读取子会话失败：${error.message ?? error}`);
+  }
+}
+
+async function openChildTab(entry) {
+  const id = typeof entry === 'string' ? entry : entry?.id;
+  if (!id) return;
+  const title =
+    (typeof entry === 'object' && entry?.title) ||
+    view.childTitles.get(id) ||
+    id;
+  if (!view.childTabs.some((tab) => tab.id === id)) {
+    view.childTabs.push({ id, title });
+  }
+  closeHeaderPopover();
+  if (view.activeTab === id) {
+    await loadChildSession(id);
+    return;
+  }
+  view.activeTab = id;
+  hideTurnRail();
+  renderChatTabs();
+  await loadChildSession(id);
+  updateChrome();
+}
+
+function closeChildTab(id) {
+  view.childTabs = view.childTabs.filter((tab) => tab.id !== id);
+  view.childMessages.delete(id);
+  view.childTitles.delete(id);
+  if (view.activeTab === id) {
+    setActiveTab('main');
+  } else {
+    renderChatTabs();
+  }
+}
+
+async function setActiveTab(id) {
+  if (view.activeTab === id) return;
+  view.activeTab = id;
+  if (id === 'main') {
+    renderMessages(view.mainMessages ?? []);
+    resetTurnRailState();
+    loadTurnRail({ reset: true });
+    updateChrome();
+    refreshHeaderData();
+  } else {
+    hideTurnRail();
+    renderMessages(view.childMessages.get(id) ?? []);
+    updateChrome();
+    await loadChildSession(id);
+  }
+  renderChatTabs();
+}
+
+function renderActiveChat() {
+  if (view.activeTab === 'main') {
+    renderMessages(view.mainMessages ?? []);
+  } else {
+    hideTurnRail();
+    renderMessages(view.childMessages.get(view.activeTab) ?? []);
+  }
+  updateChrome();
+  renderChatTabs();
+}
+
 function updateChrome() {
   const active = view.sessions.find((session) => session.id === view.sessionId);
+  const childActive = view.activeTab !== 'main';
+  const childTitle = childActive
+    ? view.childTitles.get(view.activeTab) ||
+      view.childTabs.find((tab) => tab.id === view.activeTab)?.title ||
+      '子会话'
+    : '';
   setText('workspace_value', view.workspace || '（未配置）');
   const modelLine = view.model
     ? `${view.model}${view.apiKeySource === 'missing' ? ' · 未配置 Key' : ''}`
@@ -97,24 +543,49 @@ function updateChrome() {
   } else {
     setText('usage_value', '');
   }
-  setText('session_title', active?.title || (view.sessionId ? '会话' : '新会话'));
+  setText(
+    'session_title',
+    childActive ? childTitle : active?.title || (view.sessionId ? '会话' : '新会话'),
+  );
   setText(
     'status_text',
-    view.running
-      ? '运行中…'
-      : view.apiKeySource === 'missing'
-        ? '就绪 · 未配置 API Key'
-        : '就绪',
+    childActive
+      ? '子会话 · 只读'
+      : view.running
+        ? '运行中…'
+        : view.apiKeySource === 'missing'
+          ? '就绪 · 未配置 API Key'
+          : '就绪',
   );
   const send = byId('send_button');
   const cancel = byId('cancel_button');
   const compact = byId('compact_button');
   const newSession = byId('new_session');
-  if (send) send.disabled = view.running;
-  if (cancel) cancel.disabled = !view.running;
-  if (compact) compact.disabled = view.running;
+  const input = promptInput();
+  if (input) {
+    input.disabled = childActive;
+    input.placeholder = childActive
+      ? '子会话为只读视图，切回主会话后可继续输入'
+      : '输入指令，Enter 发送，Shift+Enter 换行';
+  }
+  if (send) send.disabled = view.running || childActive;
+  if (cancel) cancel.disabled = !view.running || childActive;
+  if (compact) compact.disabled = view.running || childActive;
   if (newSession) newSession.disabled = view.running;
+  updateHeaderControls();
+  renderChatTabs();
   renderSessions();
+  if (view.running && !view.pollTimer) {
+    view.pollTimer = window.setInterval(() => {
+      refreshHeaderData();
+      if (view.activeTab !== 'main') loadChildSession(view.activeTab);
+    }, 2000);
+  }
+  if (!view.running && view.pollTimer) {
+    window.clearInterval(view.pollTimer);
+    view.pollTimer = null;
+    refreshHeaderData();
+  }
 }
 
 function makeActionButton(label, title, handler, disabled = false) {
@@ -179,9 +650,22 @@ function renderSessions() {
     ]
       .filter(Boolean)
       .join(' ');
-    const icon = document.createElement('span');
-    icon.className = 'agent-project-icon';
-    icon.textContent = '▾';
+    const collapseKey = group.name ?? '\u0000ungrouped';
+    const collapsed = view.collapsedProjects.has(collapseKey);
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'agent-project-toggle';
+    toggle.title = collapsed ? '展开分组' : '折叠分组';
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-label', collapsed ? `展开 ${group.name || '未分组'}` : `折叠 ${group.name || '未分组'}`);
+    toggle.textContent = collapsed ? '▸' : '▾';
+    toggle.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (view.collapsedProjects.has(collapseKey)) view.collapsedProjects.delete(collapseKey);
+      else view.collapsedProjects.add(collapseKey);
+      saveCollapsedProjects();
+      renderSessions();
+    });
     const name = document.createElement('span');
     name.className = 'agent-project-title';
     name.textContent = group.name || '未分组';
@@ -189,15 +673,21 @@ function renderSessions() {
     const count = document.createElement('span');
     count.className = 'agent-project-count';
     count.textContent = String(group.count);
-    header.append(icon, name, count);
-    if (!group.legacy) {
-      header.addEventListener('click', () => {
-        if (view.selectedProject === group.name) return;
-        view.selectedProject = group.name;
+    header.append(toggle, name, count);
+    header.addEventListener('click', () => {
+      if (group.legacy) {
+        if (view.collapsedProjects.has(collapseKey)) view.collapsedProjects.delete(collapseKey);
+        else view.collapsedProjects.add(collapseKey);
+        saveCollapsedProjects();
         renderSessions();
-      });
-    }
+        return;
+      }
+      if (view.selectedProject === group.name) return;
+      view.selectedProject = group.name;
+      renderSessions();
+    });
     list.append(header);
+    if (collapsed) continue;
 
     const rows = document.createElement('div');
     rows.className = 'agent-project-sessions';
@@ -213,6 +703,13 @@ function renderSessions() {
         .join(' ');
       const top = document.createElement('div');
       top.className = 'agent-session-top';
+      const running =
+        Boolean(session.running) || Number(session.running_subagents ?? 0) > 0;
+      const statusDot = document.createElement('span');
+      statusDot.className = `agent-session-dot${running ? ' running' : ''}`;
+      if (running) {
+        statusDot.title = session.running ? '会话运行中' : '子会话运行中';
+      }
       const title = document.createElement('span');
       title.className = 'agent-session-title';
       title.textContent = session.title || '新会话';
@@ -229,14 +726,18 @@ function renderSessions() {
         ),
         makeActionButton('删', '删除会话', () => deleteSession(session), view.running),
       );
-      top.append(title, actions);
+      top.append(statusDot, title, actions);
       const meta = document.createElement('span');
       meta.className = 'agent-session-meta';
-      meta.textContent = session.running
-        ? '运行中…'
-        : session.archived
-          ? `已归档 · ${shortSession(session.id)}`
-          : shortSession(session.id);
+      const metaParts = [];
+      if (session.running) metaParts.push('运行中…');
+      else if (Number(session.running_subagents ?? 0) > 0) metaParts.push('子会话运行中…');
+      if (session.archived) metaParts.push('已归档');
+      if (Number(session.subagent_count ?? 0) > 0) {
+        metaParts.push(`子会话 ${session.subagent_count}`);
+      }
+      metaParts.push(formatSessionTime(session.last_user_at));
+      meta.textContent = metaParts.join(' · ');
       row.append(top, meta);
       row.addEventListener('click', () => {
         if (view.running) {
@@ -1210,7 +1711,14 @@ async function revealFilePath(filePath) {
 }
 
 function applyState(data) {
+  const previousSession = view.sessionId;
   view.sessionId = data.session_id ?? null;
+  if (previousSession && data.session_id && previousSession !== data.session_id) {
+    view.childTabs = [];
+    view.activeTab = 'main';
+    view.childMessages.clear();
+    view.childTitles.clear();
+  }
   view.running = Boolean(data.running);
   view.workspace = data.workspace ?? '';
   view.model = data.model ?? '';
@@ -1257,9 +1765,16 @@ async function refresh() {
     const data = JSON.parse(raw);
     applyState(data);
     view.stream = null;
-    renderMessages(data.messages ?? []);
-    resetTurnRailState();
-    await loadTurnRail({ reset: true });
+    view.mainMessages = data.messages ?? [];
+    if (view.activeTab === 'main') {
+      renderMessages(view.mainMessages);
+      resetTurnRailState();
+      await loadTurnRail({ reset: true });
+    } else {
+      renderActiveChat();
+    }
+    updateChrome();
+    await refreshHeaderData();
   } catch (error) {
     setText('status_text', `连接失败：${error.message ?? error}`);
     showError(`加载状态失败：${error.message ?? error}`);
@@ -1423,6 +1938,7 @@ function handleAgentEvent(params) {
     }
     case 'tool_call_finished':
       appendStreamingTool({ name: event.name, arguments: event.arguments });
+      if (event.name === 'subagent') window.setTimeout(refreshHeaderData, 250);
       break;
     case 'refusal':
       appendStreamingContent(`模型拒绝：${event.text ?? ''}`, 'agent-error');
@@ -1469,26 +1985,44 @@ function handleMessage(method, params) {
     case 'approval_timeout':
       appendStreamingContent('审批超时，已按拒绝处理。', 'agent-compaction');
       break;
-    case 'transcript':
+    case 'transcript': {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
+      const previousSession = view.sessionId;
       view.stream = null;
       view.running = Boolean(params.running);
       if (params.session_id) view.sessionId = params.session_id;
+      if (previousSession && params.session_id && previousSession !== params.session_id) {
+        view.childTabs = [];
+        view.activeTab = 'main';
+        view.childMessages.clear();
+        view.childTitles.clear();
+      }
       if (params.usage) view.usage = params.usage;
+      view.mainMessages = params.messages ?? [];
       updateChrome();
-      renderMessages(params.messages ?? []);
-      resetTurnRailState();
-      loadTurnRail({ reset: true });
+      if (view.activeTab === 'main') {
+        renderMessages(view.mainMessages);
+        resetTurnRailState();
+        loadTurnRail({ reset: true });
+      }
+      refreshHeaderData();
       break;
+    }
     case 'turn_done':
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
       view.stream = null;
       view.running = false;
       if (params.usage) view.usage = params.usage;
+      view.mainMessages = params.messages ?? [];
       updateChrome();
-      renderMessages(params.messages ?? []);
+      if (view.activeTab === 'main') {
+        renderMessages(view.mainMessages);
+        loadTurnRail({ reset: false });
+      } else {
+        loadChildSession(view.activeTab);
+      }
       refreshSessions();
-      loadTurnRail({ reset: false });
+      refreshHeaderData();
       break;
     case 'state':
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) return;
