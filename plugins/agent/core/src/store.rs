@@ -68,6 +68,8 @@ pub enum StoredContent {
 pub struct StoredMessage {
     pub role: Role,
     pub content: StoredContent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_content: Option<String>,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
     #[serde(default)]
@@ -445,6 +447,7 @@ impl SessionStore for JsonlSessionStore {
             messages.push(Message {
                 role: message.role,
                 content,
+                reasoning: message.reasoning_content.clone(),
                 tool_calls: message.tool_calls.clone(),
                 tool_call_id: message.tool_call_id.clone(),
                 images: message.images.clone(),

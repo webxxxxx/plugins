@@ -307,7 +307,8 @@ async fn resume_repairs_interrupted_tool_calls_for_next_request() {
                     ],
                     tool_call_id: None,
                     images: Vec::new(),
-                },
+                
+                reasoning_content: None,},
             },
         )
         .await
@@ -325,7 +326,8 @@ async fn resume_repairs_interrupted_tool_calls_for_next_request() {
                     tool_calls: Vec::new(),
                     tool_call_id: Some("call-1".to_string()),
                     images: Vec::new(),
-                },
+                
+                reasoning_content: None,},
             },
         )
         .await

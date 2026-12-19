@@ -162,9 +162,10 @@ impl OpenAiProvider {
         &self,
         request: ModelRequest,
     ) -> Result<(ModelStream, StreamMetrics), ModelError> {
-        let body = build_request_body(&self.config.default_model, &request);
+        let mut body = build_request_body(&self.config.default_model, &request);
         let cancel = request.cancel;
         let mut retries_used = 0_u32;
+        let mut reasoning_fallback_used = false;
 
         loop {
             if cancel.is_cancelled() {
@@ -199,11 +200,20 @@ impl OpenAiProvider {
                 }
                 Ok(Ok(response)) => {
                     let status = response.status();
-                    let body = match read_error_body(response, self.config.timeout, &cancel).await {
-                        Ok(body) => body,
-                        Err(error) => return Err(error),
-                    };
-                    let detail = format!("HTTP {}: {body}", status.as_u16());
+                    let error_body =
+                        match read_error_body(response, self.config.timeout, &cancel).await {
+                            Ok(body) => body,
+                            Err(error) => return Err(error),
+                        };
+                    let detail = format!("HTTP {}: {error_body}", status.as_u16());
+                    if status.as_u16() == 400
+                        && error_body.contains("reasoning_content")
+                        && !reasoning_fallback_used
+                    {
+                        reasoning_fallback_used = true;
+                        fill_missing_reasoning_content(&mut body);
+                        continue;
+                    }
                     if is_transient_status(status) && retries_used < self.config.max_retries {
                         retries_used += 1;
                         continue;
@@ -362,6 +372,14 @@ fn message_to_value(message: &Message) -> Value {
             Value::String(message.content.clone()),
         );
     }
+    if message.role == Role::Assistant {
+        if let Some(reasoning) = &message.reasoning {
+            map.insert(
+                "reasoning_content".to_string(),
+                Value::String(reasoning.clone()),
+            );
+        }
+    }
     if message.role == Role::Tool {
         if let Some(tool_call_id) = &message.tool_call_id {
             map.insert(
@@ -371,6 +389,28 @@ fn message_to_value(message: &Message) -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// 兼容旧 transcript：thinking 模式要求 assistant 消息带 reasoning_content，
+/// 对缺失字段的消息补空字符串后重试一次（仅在收到该特定 400 时调用）。
+fn fill_missing_reasoning_content(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for message in messages {
+        let Some(object) = message.as_object_mut() else {
+            continue;
+        };
+        if object.get("role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        if !object.contains_key("reasoning_content") {
+            object.insert(
+                "reasoning_content".to_string(),
+                Value::String(String::new()),
+            );
+        }
+    }
 }
 
 fn tool_to_value(tool: &ToolSpec) -> Value {
@@ -822,6 +862,8 @@ impl WireUsage {
 #[derive(Default)]
 struct ResponseState {
     content: String,
+    reasoning_content: String,
+    saw_reasoning: bool,
     tool_calls: BTreeMap<usize, ToolCallState>,
     usage: Option<Usage>,
     finish_reason: Option<FinishReason>,
@@ -889,6 +931,8 @@ impl ResponseState {
                         }
                     }
                     if let Some(reasoning) = delta.reasoning_content.or(delta.reasoning) {
+                        self.saw_reasoning = true;
+                        self.reasoning_content.push_str(&reasoning);
                         if !reasoning.is_empty() {
                             events.push(ModelEvent::ReasoningDelta(reasoning));
                         }
@@ -977,6 +1021,9 @@ impl ResponseState {
         let message = Message {
             role: Role::Assistant,
             content: self.content.clone(),
+            reasoning: self
+                .saw_reasoning
+                .then(|| self.reasoning_content.clone()),
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
@@ -1051,5 +1098,74 @@ mod tests {
     fn text_only_user_message_keeps_string_content() {
         let value = message_to_value(&Message::user("plain"));
         assert_eq!(value["content"], "plain");
+    }
+
+    #[test]
+    fn assistant_reasoning_content_round_trips_including_empty() {
+        let mut message = Message::assistant("answer");
+        let value = message_to_value(&message);
+        assert!(value.get("reasoning_content").is_none());
+        message.reasoning = Some(String::new());
+        let empty = message_to_value(&message);
+        assert_eq!(empty["reasoning_content"], "");
+        message.reasoning = Some("先想一想".to_string());
+        let thought = message_to_value(&message);
+        assert_eq!(thought["reasoning_content"], "先想一想");
+    }
+
+    #[test]
+    fn reasoning_deltas_are_accumulated_into_done_message() {
+        let mut state = ResponseState::default();
+        let outcome = state
+            .handle_data(r#"{"choices":[{"delta":{"reasoning_content":""}}]}"#)
+            .expect("empty reasoning chunk");
+        assert!(!outcome.finished);
+        let outcome = state
+            .handle_data(r#"{"choices":[{"delta":{"reasoning_content":"先看"}}]}"#)
+            .expect("reasoning chunk");
+        assert!(outcome
+            .events
+            .iter()
+            .any(|event| matches!(event, ModelEvent::ReasoningDelta(delta) if delta == "先看")));
+        let outcome = state.handle_data("[DONE]").expect("done");
+        let message = outcome
+            .events
+            .iter()
+            .find_map(|event| match event {
+                ModelEvent::Done { message, .. } => Some(message),
+                _ => None,
+            })
+            .expect("done message");
+        assert_eq!(message.reasoning.as_deref(), Some("先看"));
+
+        let mut empty_state = ResponseState::default();
+        empty_state
+            .handle_data(r#"{"choices":[{"delta":{"reasoning_content":""}}]}"#)
+            .expect("empty reasoning");
+        let outcome = empty_state.handle_data("[DONE]").expect("done");
+        let message = outcome
+            .events
+            .iter()
+            .find_map(|event| match event {
+                ModelEvent::Done { message, .. } => Some(message),
+                _ => None,
+            })
+            .expect("done message");
+        assert_eq!(message.reasoning.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn legacy_reasoning_fallback_fills_only_missing_assistant_fields() {
+        let mut body = serde_json::json!({
+            "messages": [
+                {"role": "assistant", "content": "old"},
+                {"role": "assistant", "content": "kept", "reasoning_content": "已有"},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        fill_missing_reasoning_content(&mut body);
+        assert_eq!(body["messages"][0]["reasoning_content"], "");
+        assert_eq!(body["messages"][1]["reasoning_content"], "已有");
+        assert!(body["messages"][2].get("reasoning_content").is_none());
     }
 }

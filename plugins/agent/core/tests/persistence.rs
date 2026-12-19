@@ -48,6 +48,7 @@ fn text_message(role: Role, content: &str) -> StoredMessage {
         content: StoredContent::Text {
             text: content.to_string(),
         },
+        reasoning_content: None,
         tool_calls: Vec::new(),
         tool_call_id: None,
         images: Vec::new(),
@@ -70,7 +71,8 @@ fn blob_record(turn: u64, tool_call_id: &str, blob_id: BlobRef, bytes: usize) ->
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.to_string()),
             images: Vec::new(),
-        },
+        
+        reasoning_content: None,},
     }
 }
 
@@ -353,6 +355,42 @@ async fn jsonl_store_cleanup_removes_historical_orphan_blobs() {
         store.read_blob(&orphan).await,
         Err(SessionStoreError::MissingBlob(_))
     ));
+}
+
+#[tokio::test]
+async fn stored_messages_preserve_reasoning_content() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path());
+    let session = SessionId::from(12);
+    store
+        .create_session(meta(session, temp.path()))
+        .await
+        .expect("create session");
+    store
+        .append(
+            session,
+            SessionRecord::Message {
+                turn_id: TurnId::from(1),
+                message: StoredMessage {
+                    role: Role::Assistant,
+                    content: StoredContent::Text {
+                        text: "answer".to_string(),
+                    },
+                    reasoning_content: Some("thinking".to_string()),
+                    tool_calls: Vec::new(),
+                    tool_call_id: None,
+                    images: Vec::new(),
+                },
+            },
+        )
+        .await
+        .expect("append reasoning message");
+    let loaded = store
+        .load_session(session)
+        .await
+        .expect("load")
+        .expect("session");
+    assert_eq!(loaded.messages[0].reasoning.as_deref(), Some("thinking"));
 }
 
 struct RecordingProvider {
@@ -842,7 +880,8 @@ async fn stored_messages_preserve_image_inputs() {
                     tool_calls: Vec::new(),
                     tool_call_id: None,
                     images: vec![ImageInput::new("image/png", data_url.clone())],
-                },
+                
+                reasoning_content: None,},
             },
         )
         .await

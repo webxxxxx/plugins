@@ -203,6 +203,9 @@ pub(crate) fn estimate_request_tokens(messages: &[Message], tools: &[ToolSpec]) 
 fn estimate_message_tokens(message: &Message) -> u64 {
     let mut tokens = 4_u64;
     tokens = tokens.saturating_add(estimate_text_tokens(&message.content));
+    if let Some(reasoning) = &message.reasoning {
+        tokens = tokens.saturating_add(estimate_text_tokens(reasoning));
+    }
     for call in &message.tool_calls {
         tokens = tokens.saturating_add(4);
         tokens = tokens.saturating_add(estimate_text_tokens(&call.name));

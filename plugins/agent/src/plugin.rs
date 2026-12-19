@@ -6939,7 +6939,8 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: None,
                             images: Vec::new(),
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -6968,7 +6969,8 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: None,
                             images: Vec::new(),
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -6996,7 +6998,8 @@ mod tests {
                             )],
                             tool_call_id: None,
                             images: Vec::new(),
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -7067,7 +7070,8 @@ mod tests {
                         )],
                         tool_call_id: None,
                         images: Vec::new(),
-                    },
+                    
+                    reasoning_content: None,},
                 },
             ))
             .expect("append dangling assistant");
@@ -7145,7 +7149,8 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: Some("call-blob".to_string()),
                             images: Vec::new(),
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -8111,7 +8116,8 @@ mod tests {
                             )],
                             tool_call_id: None,
                             images: Vec::new(),
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -8130,7 +8136,8 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: Some("call-1".to_string()),
                             images: Vec::new(),
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
