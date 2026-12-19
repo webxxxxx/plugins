@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.37.1",
+      "date": "2026-12-19",
+      "changes": [
+        "subagent 工具新增可选简短 name（≤80 字符），SubagentStarted 事件与父会话工具调用解析同步携带；系统提示与工具说明引导模型提供简洁任务名。",
+        "子会话与后台任务弹窗标题优先显示 name，无 name 时去除常见人设前缀/提取审查 axis 生成短标题；副标题显示 access 与任务摘要，子会话 tab 保持简洁标题不再被 prompt 覆盖。"
+      ]
+    },
+    {
       "version": "0.37.0",
       "date": "2026-12-19",
       "changes": [

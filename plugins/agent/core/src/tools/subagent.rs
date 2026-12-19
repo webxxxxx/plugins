@@ -33,6 +33,8 @@ struct SubagentArguments {
     access: String,
     #[serde(default)]
     workspace: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[async_trait]
@@ -40,10 +42,15 @@ impl Tool for SubagentTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "subagent",
-            "启动一个拥有独立上下文窗口的子代理。read 子代理默认共享父会话 workspace；write 子代理必须提供独立 worktree/workspace，并取得自己的 workspace 写租约。子代理继承父会话的审批策略（模式/自动审批/已记住工具），写与执行权限由父会话策略决定。返回子代理输出、usage 与规范化事件摘要。",
+            "启动一个拥有独立上下文窗口的子代理。read 子代理默认共享父会话 workspace；write 子代理必须提供独立 worktree/workspace，并取得自己的 workspace 写租约。子代理继承父会话的审批策略（模式/自动审批/已记住工具），写与执行权限由父会话策略决定。调用时请用 name 提供简短清晰的任务名（如“Standards 审查 #965-#966”），用于子会话与后台任务列表显示。返回子代理输出、usage 与规范化事件摘要。",
             json!({
                 "type": "object",
                 "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 80,
+                        "description": "可选的简短任务名（如“Standards 审查 #965-#966”），用作子会话与后台任务标题；省略时从 prompt 生成短标题"
+                    },
                     "prompt": {
                         "type": "string",
                         "minLength": 1,
@@ -86,6 +93,19 @@ impl Tool for SubagentTool {
             .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
         if args.prompt.trim().is_empty() {
             return Err(ToolError::InvalidArguments("prompt 不能为空".to_string()));
+        }
+        let name = args
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if let Some(name) = &name {
+            if name.chars().count() > 80 {
+                return Err(ToolError::InvalidArguments(
+                    "name 不能超过 80 个字符".to_string(),
+                ));
+            }
         }
         let access = match args.access.as_str() {
             "read" => SessionAccess::ReadOnly,
@@ -135,6 +155,7 @@ impl Tool for SubagentTool {
                 .send(AgentEvent::SubagentStarted {
                     session_id: handle.session_id(),
                     prompt,
+                    name,
                 })
                 .await;
         }

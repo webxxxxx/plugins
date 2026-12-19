@@ -841,7 +841,7 @@ fn build_system_prompt(config: &Config, preset: &Preset, skills_root: &Option<Pa
 遵循以下约束：\n\
 - 只修改与用户请求相关的文件；编辑前先读取相关文件，保持改动最小且可验证。\n\
 - 工具调用受运行时审批与 Agent 模式控制：read_only 仅允许查看，写操作会被拒绝；workspace_write 的写操作按本会话自动审批设置；full_access 自动批准。\n\
-- 子代理继承父会话的审批策略（模式/自动审批/已记住工具）；read 子代理共享父 workspace，write 子代理使用独立 workspace，两者的写/执行权限均由父会话策略决定。\n\
+- 子代理继承父会话的审批策略（模式/自动审批/已记住工具）；read 子代理共享父 workspace，write 子代理使用独立 workspace，两者的写/执行权限均由父会话策略决定。调用 subagent 时填写简洁 name（如“Standards 审查 #965-#966”）作为子会话与任务标题。\n\
 - 文件与命令工具在当前项目工作区内执行，不要访问工作区之外的路径。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
@@ -1325,7 +1325,8 @@ impl AgentPlugin {
         let (children, pending) = subagent_references(&messages);
         let child_ids = children
             .iter()
-            .filter_map(|(child_id, _)| parse_session_id(child_id).ok())
+            .filter_map(|reference| reference.id.as_deref())
+            .filter_map(|child_id| parse_session_id(child_id).ok())
             .map(|id| id.to_string())
             .collect();
         let mut search_text = String::new();
@@ -2093,18 +2094,31 @@ impl AgentPlugin {
             .map_err(|error| format!("读取会话失败：{error}"))?
             .ok_or_else(|| format!("会话不存在：{root_id}"))?
             .messages;
-        let (direct, pending_prompts) = subagent_references(&root_messages);
-        let pending: Vec<Value> = pending_prompts
+        let (direct, pending_refs) = subagent_references(&root_messages);
+        let pending: Vec<Value> = pending_refs
             .into_iter()
-            .map(|label| json!({"label": label, "status": "running"}))
+            .map(|reference| {
+                let title = subagent_title(reference.name.as_deref(), &reference.prompt);
+                json!({
+                    "label": title,
+                    "title": title,
+                    "name": reference.name,
+                    "prompt": reference.prompt,
+                    "status": "running",
+                })
+            })
             .collect();
-        let mut queue: Vec<(String, SessionId, u64, String)> = direct
+        let mut queue: Vec<(String, SessionId, u64, String, Option<String>)> = direct
             .into_iter()
-            .map(|(id, prompt)| (id, root_id, 1_u64, prompt))
+            .filter_map(|reference| {
+                reference
+                    .id
+                    .map(|id| (id, root_id, 1_u64, reference.prompt, reference.name))
+            })
             .collect();
         let mut seen = std::collections::HashSet::new();
         let mut children = Vec::new();
-        while let Some((id_text, parent_id, depth, prompt)) = queue.pop() {
+        while let Some((id_text, parent_id, depth, prompt, name)) = queue.pop() {
             if !seen.insert(id_text.clone()) {
                 continue;
             }
@@ -2122,19 +2136,29 @@ impl AgentPlugin {
             let Some(meta) = metas.get(&child_id) else {
                 continue;
             };
+            let title = subagent_title(name.as_deref(), &prompt);
+            let access = match meta.access {
+                SessionAccess::ReadOnly => "read",
+                SessionAccess::ReadWrite => "write",
+            };
             children.push(json!({
                 "id": id_text,
                 "parent_id": parent_id.to_string(),
                 "depth": depth,
-                "title": session_title_from_messages(&loaded.messages),
+                "name": name,
+                "title": title,
                 "prompt": prompt,
                 "workspace": meta.workspace.display().to_string(),
+                "access": access,
                 "status": "done",
             }));
             let (nested, _nested_pending) = subagent_references(&loaded.messages);
-            for (nested_id, nested_prompt) in nested {
+            for reference in nested {
+                let Some(nested_id) = reference.id else {
+                    continue;
+                };
                 let nested_parent = parse_session_id(&id_text).unwrap_or(child_id);
-                queue.push((nested_id, nested_parent, depth + 1, nested_prompt));
+                queue.push((nested_id, nested_parent, depth + 1, reference.prompt, reference.name));
             }
         }
         children.sort_by(|left, right| {
@@ -2348,36 +2372,48 @@ impl AgentPlugin {
                     "session_id": session_id.to_string(),
                 }));
             }
-            for (index, label) in pending.iter().enumerate() {
+            for (index, reference) in pending.iter().enumerate() {
+                let title = subagent_title(reference.name.as_deref(), &reference.prompt);
                 tasks.push(json!({
                     "id": format!("pending-subagent-{index}"),
                     "kind": "subagent",
-                    "label": label,
+                    "label": title,
+                    "title": title,
+                    "name": reference.name,
+                    "prompt": reference.prompt,
                     "status": "running",
-                    "detail": "子代理运行中",
+                    "detail": reference.prompt,
                 }));
             }
-            for (child_id, prompt) in &children {
+            for reference in &children {
+                let Some(child_id) = reference.id.as_deref() else {
+                    continue;
+                };
                 if dismissed_tasks.iter().any(|id| id == child_id) {
                     continue;
                 }
                 let Ok(parsed) = parse_session_id(child_id) else {
                     continue;
                 };
-                let Some(child) = self
+                if self
                     .store
                     .load_session(parsed)
                     .await
                     .map_err(|error| format!("读取子会话失败：{error}"))?
-                else {
+                    .is_none()
+                {
                     continue;
-                };
+                }
+                let title = subagent_title(reference.name.as_deref(), &reference.prompt);
                 tasks.push(json!({
                     "id": child_id,
                     "kind": "subagent",
-                    "label": session_title_from_messages(&child.messages),
+                    "label": title,
+                    "title": title,
+                    "name": reference.name,
+                    "prompt": reference.prompt,
                     "status": "done",
-                    "detail": prompt,
+                    "detail": reference.prompt,
                     "session_id": child_id,
                 }));
             }
@@ -2443,7 +2479,10 @@ impl AgentPlugin {
                         .sessions
                         .entry(session_id.to_string())
                         .or_default();
-                    for (child_id, _) in children {
+                    for reference in children {
+                        let Some(child_id) = reference.id else {
+                            continue;
+                        };
                         if !entry.dismissed_tasks.iter().any(|id| id == &child_id) {
                             entry.dismissed_tasks.push(child_id);
                             cleared_tasks += 1;
@@ -5597,8 +5636,15 @@ struct TurnSummary {
     response: String,
 }
 
-fn subagent_references(messages: &[Message]) -> (Vec<(String, String)>, Vec<String>) {
-    let mut pending: HashMap<String, String> = HashMap::new();
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SubagentReference {
+    id: Option<String>,
+    prompt: String,
+    name: Option<String>,
+}
+
+fn subagent_references(messages: &[Message]) -> (Vec<SubagentReference>, Vec<SubagentReference>) {
+    let mut pending: HashMap<String, (String, Option<String>)> = HashMap::new();
     let mut children = Vec::new();
     for message in messages {
         if message.role == Role::Assistant {
@@ -5606,22 +5652,29 @@ fn subagent_references(messages: &[Message]) -> (Vec<(String, String)>, Vec<Stri
                 if call.name != "subagent" {
                     continue;
                 }
-                let prompt = serde_json::from_str::<Value>(&call.arguments)
-                    .ok()
-                    .and_then(|value| {
-                        value
-                            .get("prompt")
-                            .and_then(Value::as_str)
-                            .map(|prompt| preview_text(prompt, 80))
-                    })
+                let value = serde_json::from_str::<Value>(&call.arguments).ok();
+                let prompt = value
+                    .as_ref()
+                    .and_then(|value| value.get("prompt"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|prompt| !prompt.is_empty())
+                    .map(str::to_string)
                     .unwrap_or_else(|| "子代理任务".to_string());
-                pending.insert(call.id.clone(), prompt);
+                let name = value
+                    .as_ref()
+                    .and_then(|value| value.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(|name| preview_text(name, 80));
+                pending.insert(call.id.clone(), (prompt, name));
             }
         } else if message.role == Role::Tool {
             let Some(tool_call_id) = message.tool_call_id.as_deref() else {
                 continue;
             };
-            let Some(prompt) = pending.remove(tool_call_id) else {
+            let Some((prompt, name)) = pending.remove(tool_call_id) else {
                 continue;
             };
             let child_id = serde_json::from_str::<Value>(&message.content)
@@ -5633,11 +5686,55 @@ fn subagent_references(messages: &[Message]) -> (Vec<(String, String)>, Vec<Stri
                         .map(str::to_string)
                 });
             if let Some(child_id) = child_id {
-                children.push((child_id, prompt));
+                children.push(SubagentReference {
+                    id: Some(child_id),
+                    prompt,
+                    name,
+                });
             }
         }
     }
-    (children, pending.into_values().collect())
+    (
+        children,
+        pending
+            .into_values()
+            .map(|(prompt, name)| SubagentReference {
+                id: None,
+                prompt,
+                name,
+            })
+            .collect(),
+    )
+}
+
+fn subagent_title(name: Option<&str>, prompt: &str) -> String {
+    if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+        return preview_text(name, 60);
+    }
+    let normalized = preview_text(prompt, 400);
+    if normalized.is_empty() || normalized == "子代理任务" {
+        return "子代理".to_string();
+    }
+    let lower = normalized.to_ascii_lowercase();
+    if let Some(position) = lower.find("doing the ") {
+        let rest = &normalized[position + "doing the ".len()..];
+        let rest_lower = rest.to_ascii_lowercase();
+        if let Some(end) = rest_lower.find(" axis") {
+            let axis = rest[..end].trim();
+            if !axis.is_empty() {
+                return preview_text(&format!("审查 · {axis}"), 60);
+            }
+        }
+    }
+    let mut text = normalized.as_str();
+    if text.starts_with("You are ") {
+        if let Some((_, tail)) = text.split_once(". ") {
+            if !tail.trim().is_empty() {
+                text = tail.trim();
+            }
+        }
+    }
+    preview_text(text, 48)
 }
 
 fn preview_text(text: &str, limit: usize) -> String {
@@ -6263,7 +6360,7 @@ mod tests {
         assistant.tool_calls.push(agent_core::ToolCall::new(
             "call-1",
             "subagent",
-            r#"{"prompt":"inspect project","access":"read"}"#,
+            r#"{"prompt":"inspect project","access":"read","name":"Inspect project"}"#,
         ));
         let tool = Message::tool("call-1", r#"{"session_id":"42","output":"done"}"#);
         let mut pending = Message::assistant("calling another");
@@ -6272,12 +6369,38 @@ mod tests {
             "subagent",
             r#"{"prompt":"review code","access":"read"}"#,
         ));
-        let (children, pending_prompts) = subagent_references(&[assistant, tool, pending]);
+        let (children, pending_refs) = subagent_references(&[assistant, tool, pending]);
         assert_eq!(
             children,
-            vec![("42".to_string(), "inspect project".to_string())]
+            vec![SubagentReference {
+                id: Some("42".to_string()),
+                prompt: "inspect project".to_string(),
+                name: Some("Inspect project".to_string()),
+            }]
         );
-        assert_eq!(pending_prompts, vec!["review code".to_string()]);
+        assert_eq!(
+            pending_refs,
+            vec![SubagentReference {
+                id: None,
+                prompt: "review code".to_string(),
+                name: None,
+            }]
+        );
+        assert_eq!(subagent_title(Some("Inspect project"), "ignored"), "Inspect project");
+        assert_eq!(
+            subagent_title(
+                None,
+                "You are a code-review sub-agent doing the STANDARDS axis only. Work in repo"
+            ),
+            "审查 · STANDARDS"
+        );
+        assert!(
+            subagent_title(
+                None,
+                "You are a research agent. Investigate a question against PRIMARY sources."
+            )
+            .starts_with("Investigate a question")
+        );
     }
 
     #[test]

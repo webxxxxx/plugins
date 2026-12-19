@@ -65,6 +65,7 @@ pub enum AgentEvent {
     SubagentStarted {
         session_id: crate::ids::SessionId,
         prompt: String,
+        name: Option<String>,
     },
     /// 回合正常完成。
     TurnFinished {

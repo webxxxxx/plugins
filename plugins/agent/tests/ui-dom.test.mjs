@@ -315,6 +315,47 @@ console.log('ui-dom stop click test passed');
 await runCheck(
   browser,
   makeStub({
+    state: stateBase,
+    subagentChildren: {
+      ok: true,
+      pending: [],
+      children: [
+        {
+          id: 'child-1',
+          parent_id: 'session-1',
+          depth: 1,
+          name: 'Standards 审查 #965-#966',
+          title: 'Standards 审查 #965-#966',
+          prompt: 'You are a code-review sub-agent doing the STANDARDS axis only. Work in repo D:/repo',
+          workspace: 'D:/repo',
+          access: 'read',
+          status: 'done',
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const row = document.querySelector('.agent-popover-row.agent-popover-clickable');
+    const label = row?.querySelector('.agent-popover-label')?.textContent ?? '';
+    const detail = row?.querySelector('.agent-popover-detail')?.textContent ?? '';
+    body.dataset.childtitle = String(label === 'Standards 审查 #965-#966');
+    body.dataset.childdetail = String(detail.startsWith('read · ') && !label.includes('You are'));
+    row?.click();
+    await new Promise((r) => setTimeout(r, 350));
+    body.dataset.childtab = String(
+      Boolean(document.querySelector('.agent-chat-tab.active .agent-chat-tab-label')?.textContent?.includes('Standards 审查')),
+    );
+  }, 1200);`,
+  { childtitle: 'true', childdetail: 'true', childtab: 'true' },
+);
+console.log('ui-dom subagent naming test passed');
+
+await runCheck(
+  browser,
+  makeStub({
     state: {
       ...stateBase,
       agent_mode: 'full_access',
