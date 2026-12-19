@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.38.1",
+  "version": "0.39.0",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP 项目分配、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -54,7 +54,7 @@
     },
     {
       "name": "presets_list",
-      "desc": "列出内置与自定义 Agent 预设、active 预设与默认配置",
+      "desc": "列出 Agent 预设、active 预设、当前有效模型配置与默认配置",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -111,8 +111,24 @@
       }
     },
     {
+      "name": "model_save",
+      "desc": "保存全局模型配置（model/base_url）并应用到当前空闲会话与新会话，不创建或切换 Agent 预设",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "preset_save",
-      "desc": "新建或更新自定义 Agent 预设（model/base_url/skills_root/auto_approve/approval_timeout_secs）",
+      "desc": "新建或更新自定义 Agent 预设（system_prompt/skills_root/auto_approve/approval_timeout_secs）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -123,12 +139,6 @@
             "type": "string"
           },
           "description": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "base_url": {
             "type": "string"
           },
           "skills_root": {
@@ -163,6 +173,9 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "system_prompt": {
+            "type": "string"
           }
         },
         "additionalProperties": true
@@ -228,7 +241,7 @@
     },
     {
       "name": "preset_activate",
-      "desc": "切换 active 预设并重建新会话使用的 Core；已有活动会话保持原有依赖",
+      "desc": "切换 active 预设并按当前预设与全局模型配置重建核心；不改变模型配置",
       "inputSchema": {
         "type": "object",
         "properties": {

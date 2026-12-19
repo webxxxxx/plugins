@@ -9,7 +9,7 @@
 - 打开插件 UI（`/plugin-ui/agent/`）就是 DSH 风格工作台：左侧会话列表/工作区信息，中间消息流，底部输入框。
 - 输入任务后会调用 agent-core 的流式模型 provider；文本增量、工具调用、压缩、usage、错误与完成事件通过插件的 SSE 事件流实时推到页面。
 - 项目管理：工作空间根目录（配置 `workspace`）下的直接子文件夹即项目；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化），可创建项目（安全文件夹名校验）、选择项目并在该项目下新建会话；根目录遗留会话归入“未分组”；活动项目持久化；设置页支持项目重命名/删除。
-- 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard + 自定义预设，模型/base_url/技能/审批策略，对新建会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
+- 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard + 自定义预设：附加系统提示词/技能目录/审批策略，对新建与切换后的会话生效）、独立的全局「模型配置」（model/base_url 保存到 data/model-config.json，应用到当前空闲会话与新会话，修改模型不会创建或切换预设）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
 - 子会话与后台活动：顶栏提供“子会话”与“后台任务”入口；解析父会话 subagent 工具结果展示子会话树/运行中子代理，子会话从顶层列表隐藏；subagent 支持可选 `name` 简短任务名，标题优先显示 name（无 name 时从 prompt 生成短标题），副标题显示 access 与任务摘要；点击子会话在聊天框顶部独立只读 tab 中查看（可关闭、定时刷新）；会话行显示运行中/子会话运行中状态点与子会话数。
 - 多会话管理：会话列表、新建、切换、重命名、归档/取消归档与删除；活动会话与标题、最近一次用户输入时间元数据保存在插件 data，重启插件后可恢复并 resume；活动会话运行中时拒绝切换/新建/归档/删除，避免并发工作区 lease 冲突；删除活动会话会在同项目自动新建活动会话；侧栏会话行显示最近一次用户输入时间，不显示 session id。
 - 子代理会话隔离：子代理创建时把 root_session_id 持久化到会话 meta；左侧会话列表排除所有子会话（meta 关联、父 transcript subagent 结果、以及旧数据中首条用户消息与父会话 subagent prompt 精确匹配的孤儿子会话），孤儿子会话仍会在主会话的子会话弹窗中显示并可打开只读 tab。
@@ -25,7 +25,7 @@
 - 审批中断恢复：会话恢复时若发现 assistant tool_calls 缺少对应 tool 结果，agent-core 会为缺失调用补齐中断说明的合成 tool 结果（不修改 JSONL、多次恢复幂等），避免后续模型请求因消息序列非法而报错；模型/回合错误在重渲染后保持可见，直到发送下一条任务或切换/新建会话。
 - 输入框斜杠自动补全：输入 `/` 或前缀时在输入框上方显示系统命令（`/clear`、`/compact`）与技能候选，显示图标/类型/描述/参数提示；ArrowUp/ArrowDown 选择、Enter/Tab 接受、Esc 关闭，鼠标可点击/悬停；只替换当前 token 并追加空格，不自动发送；只读标签页禁用，加载失败静默降级。
 - 输入框工具栏：回形针上传附件（多选）、粘贴截图；图片附件在输入框和用户消息中显示圆角缩略图（右上角移除按钮），点击打开全屏放大层；普通文件显示文件 chips；发送时附件保存到当前会话 workspace 的 `attachments/<session_id>/`，原文与附件清单持久化，模型可见附件路径/类型/大小。
-- Agent 预设与模式：输入框工具栏提供 Agent 预设选择器（显示当前预设名，菜单切换预设并应用到当前空闲会话，运行中拒绝，失败时不改动预设状态）和 Agent 模式选择（仅可查看 `read_only`、工作区内修改 `workspace_write`、完全权限 `full_access`）；本会话自动审批（跟随默认/开启/关闭）位于预设菜单内；设置按会话持久化，插件重启与切换预设后重新同步到审批桥，审批桥按会话策略执行。子代理会话继承父会话的 mode、auto_approve 与已记住工具，审批卡片与待审批列表归属父会话；`read` 子代理共享父 workspace、`write` 子代理使用独立 workspace，两者写/执行权限均由父会话策略决定（父会话 read_only 时拒绝，full_access/自动审批时放行）。`read_only` 始终拒绝写/执行工具；`workspace_write` 与 `full_access` 的差异在审批策略（前者按自动审批/人工审批，后者始终批准），`workspace_write` 不是文件系统沙箱，`exec` 命令不受工作区路径限制；文件读写工具本身只接受工作区相对路径。
+- Agent 预设与模式：按 DSH 作用拆分，Agent 预设定义 Agent 组合（附加系统提示词、技能目录、默认审批策略/超时），模型与 Base URL 由全局模型配置单独管理；输入框工具栏提供 Agent 预设选择器（显示当前预设名，菜单切换预设并应用到当前空闲会话，运行中拒绝，失败时不改动预设状态，且不改变模型配置）和 Agent 模式选择（仅可查看 `read_only`、工作区内修改 `workspace_write`、完全权限 `full_access`）；本会话自动审批（跟随默认/开启/关闭）位于预设菜单内；设置按会话持久化，插件重启与切换预设后重新同步到审批桥，审批桥按会话策略执行。子代理会话继承父会话的 mode、auto_approve 与已记住工具，审批卡片与待审批列表归属父会话；`read` 子代理共享父 workspace、`write` 子代理使用独立 workspace，两者写/执行权限均由父会话策略决定（父会话 read_only 时拒绝，full_access/自动审批时放行）。`read_only` 始终拒绝写/执行工具；`workspace_write` 与 `full_access` 的差异在审批策略（前者按自动审批/人工审批，后者始终批准），`workspace_write` 不是文件系统沙箱，`exec` 命令不受工作区路径限制；文件读写工具本身只接受工作区相对路径。
 - 资源管理器定位：状态返回 `reveal_supported`；GUI 版在文件名/预览弹窗中显示定位图标，点击调用 `reveal_path`（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent` 与可配置 Skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。
 - Web 工具：`web_tools=true` 时注册 `web_search` / `web_fetch`，分别调用本机 svcd 的 `web-search.search` / `web-fetch.fetch`（需先安装对应 SPK 插件）；两者按只读工具自动放行，不进入审批，只读会话与 read 子代理也可调用；不可用时工具返回明确错误，不阻塞基本对话。
@@ -43,7 +43,8 @@
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
 | `attachment_upload` | 上传附件到当前会话 workspace 的 attachments 目录，返回相对路径/类型/大小 |
 | `session_set_options` | 设置会话级自动审批覆盖与 Agent 模式（read_only/workspace_write/full_access） |
-| `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；激活后重建新会话 Core |
+| `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；预设只包含 system_prompt/skills_root/auto_approve/approval_timeout_secs（不含模型配置）；激活后按当前预设与全局模型配置重建核心 |
+| `model_save` | 保存全局模型配置（model/base_url）到 data/model-config.json，应用到当前空闲会话与新会话；不创建或切换 Agent 预设 |
 | `mcp_list` / `mcp_save` / `mcp_delete` | MCP 服务器配置与项目分配管理（运行时常驻客户端接入见 #991） |
 | `subagent_children` | 解析 subagent 工具结果，返回子会话树与运行中子代理 |
 | `session_view` | 按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 使用 |
@@ -90,9 +91,9 @@
 ```bash
 cd plugins/agent
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/agent-0.38.1-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/agent-0.39.0-x86_64-pc-windows-msvc.spk
 # 本地未签名安装需要 svcd.conf 的 allow_insecure_install = on
-plugin install dist/agent-0.38.1-x86_64-pc-windows-msvc.spk
+plugin install dist/agent-0.39.0-x86_64-pc-windows-msvc.spk
 plugin start agent
 ```
 
