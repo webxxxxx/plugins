@@ -2956,10 +2956,6 @@ function appendToolResult(container, message, toolName) {
 function appendAssistantMessage(container, message, filePaths = []) {
   const node = document.createElement('div');
   node.className = 'agent-msg agent-assistant';
-  const role = document.createElement('div');
-  role.className = 'agent-role';
-  role.textContent = 'Agent';
-  node.append(role);
   if (message.content) {
     const content = document.createElement('div');
     content.className = 'agent-content';
@@ -3472,12 +3468,9 @@ function ensureStreamingAssistant() {
   if (!container) return null;
   const node = document.createElement('div');
   node.className = 'agent-msg agent-assistant';
-  const role = document.createElement('div');
-  role.className = 'agent-role';
-  role.textContent = 'Agent';
   const content = document.createElement('div');
   content.className = 'agent-content';
-  node.append(role, content);
+  node.append(content);
   container.append(node);
   view.stream = {
     node,

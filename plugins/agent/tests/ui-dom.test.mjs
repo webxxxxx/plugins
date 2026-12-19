@@ -383,6 +383,7 @@ await runCheck(
     const idleSend = document.querySelector('[data-a2ui-id="send_button"]');
     body.dataset.sendidle = String(idleSend?.disabled === true && idleSend?.dataset.agentAction === 'send');
     body.dataset.sendgray = String(getComputedStyle(idleSend).backgroundColor === 'rgb(229, 231, 235)');
+    body.dataset.norole = String(!document.querySelector('.agent-role'));
     const chip = document.querySelector('.agent-file-name');
     body.dataset.chip = String(Boolean(chip));
     chip?.click();
@@ -390,6 +391,6 @@ await runCheck(
     body.dataset.md = String(Boolean(document.querySelector('.agent-file-markdown h1')));
     body.dataset.raw = String(Boolean(document.querySelector('.agent-file-preview-text')));
   }, 1200);`,
-  { sendidle: 'true', sendgray: 'true', chip: 'true', md: 'true', raw: 'false' },
+  { sendidle: 'true', sendgray: 'true', norole: 'true', chip: 'true', md: 'true', raw: 'false' },
 );
 console.log('ui-dom markdown preview test passed');
