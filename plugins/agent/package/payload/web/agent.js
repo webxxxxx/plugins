@@ -162,6 +162,7 @@ const ICON_PATHS = {
   stop: 'M6 6h12v12H6z',
   compact: 'M4 9h16M4 15h16M9 4l3 5 3-5M9 20l3-5 3 5',
   send: 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7Z',
+  steer: 'M13 2L4 14h7l-1 8 9-12h-7l1-8Z',
   download: 'M12 3v12M7 10l5 5 5-5M4 20h16',
   locate: 'M14 3h7v7M10 21H3v-7M21 3l-9 9M3 21l9-9',
   copy: 'M9 9h11v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
@@ -1582,7 +1583,7 @@ function updateChrome() {
       : childActive
         ? '子会话为只读视图，切回主会话后可继续输入'
         : view.running
-          ? '运行中：输入消息将插话给当前任务，Enter 发送（带附件会排队）'
+          ? '运行中：发送会进入待发送队列，可在队列中点击插话'
           : '输入指令，Enter 发送，Shift+Enter 换行';
   }
   if (readonlyActive) hideSlashMenu();
@@ -5951,36 +5952,6 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     : [];
   if (!text && attachments.length === 0) return;
   if (visible && view.running) {
-    if (attachments.length === 0) {
-      const now = Date.now();
-      view.userTimes = [...(view.userTimes ?? []), now];
-      view.lastUserAt = now;
-      view.userPrompts = [...(view.userPrompts ?? []), text];
-      view.userAttachments = [...(view.userAttachments ?? []), []];
-      appendUser(text, undefined, now, []);
-      if (queuedAttachments === undefined) {
-        view.pendingAttachments = [];
-        renderComposerToolbar();
-      }
-      updateChrome();
-      try {
-        await ui.invoke(
-          'chat',
-          { prompt: text, attachments: [], steer: true },
-          { timeoutMs: 30000 },
-        );
-      } catch (error) {
-        const input = promptInput();
-        if (input && !input.value.trim()) {
-          input.value = text;
-          autoSize(input);
-          updateSendButton();
-        }
-        showError(`插话失败：${error.message ?? error}`);
-        await refresh();
-      }
-      return;
-    }
     view.queuedPrompts = [
       ...(view.queuedPrompts ?? []),
       { id: queuedPromptId(), text, attachments },
@@ -6063,15 +6034,39 @@ function removeQueuedPrompt(id) {
   updateChrome();
 }
 
-function promoteQueuedPrompt(id) {
-  const queue = view.queuedPrompts ?? [];
-  const index = queue.findIndex((item) => item.id === id);
-  if (index <= 0) return;
-  const [item] = queue.splice(index, 1);
-  queue.unshift(item);
-  view.queuedPrompts = queue;
+async function steerQueuedPrompt(id) {
+  const item = (view.queuedPrompts ?? []).find((entry) => entry.id === id);
+  if (!item) return;
+  if ((item.attachments ?? []).length > 0) {
+    showError('运行中插话暂不支持附件，请等待当前回合结束或先停止');
+    return;
+  }
+  if (!view.running) {
+    removeQueuedPrompt(id);
+    await sendPrompt(item.text, { visible: true, queuedAttachments: [] });
+    return;
+  }
+  view.queuedPrompts = (view.queuedPrompts ?? []).filter((entry) => entry.id !== id);
   renderQueuedPrompts();
+  const now = Date.now();
+  view.userTimes = [...(view.userTimes ?? []), now];
+  view.lastUserAt = now;
+  view.userPrompts = [...(view.userPrompts ?? []), item.text];
+  view.userAttachments = [...(view.userAttachments ?? []), []];
+  appendUser(item.text, undefined, now, []);
   updateChrome();
+  try {
+    await ui.invoke(
+      'chat',
+      { prompt: item.text, attachments: [], steer: true },
+      { timeoutMs: 30000 },
+    );
+  } catch (error) {
+    view.queuedPrompts = [item, ...(view.queuedPrompts ?? [])];
+    renderQueuedPrompts();
+    showError(`插话失败：${error.message ?? error}`);
+    await refresh();
+  }
 }
 
 async function editQueuedPrompt(id) {
@@ -6104,7 +6099,7 @@ function renderQueuedPrompts() {
   title.className = 'agent-queue-title';
   title.textContent = `待发送队列（${queue.length}）`;
   panel.append(title);
-  queue.forEach((item, index) => {
+  queue.forEach((item) => {
     const row = document.createElement('div');
     row.className = 'agent-queue-row';
     const text = document.createElement('span');
@@ -6126,14 +6121,18 @@ function renderQueuedPrompts() {
       event.stopPropagation();
       removeQueuedPrompt(item.id);
     });
-    const top = setIconButton(document.createElement('button'), 'top', '插队（移到队首）');
-    top.classList.add('agent-queue-action');
-    top.disabled = index === 0;
-    top.addEventListener('click', (event) => {
+    const steer = setIconButton(
+      document.createElement('button'),
+      'steer',
+      count > 0 ? '插话暂不支持附件' : '插话：立即加入当前回合',
+    );
+    steer.classList.add('agent-queue-action', 'agent-queue-steer');
+    steer.disabled = count > 0;
+    steer.addEventListener('click', (event) => {
       event.stopPropagation();
-      promoteQueuedPrompt(item.id);
+      steerQueuedPrompt(item.id);
     });
-    actions.append(top, edit, del);
+    actions.append(steer, edit, del);
     row.append(text, actions);
     panel.append(row);
   });
