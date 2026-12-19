@@ -61,6 +61,11 @@ pub enum AgentEvent {
         summarized_messages: usize,
         summary: String,
     },
+    /// 子代理已创建并开始运行（父回合事件流）。
+    SubagentStarted {
+        session_id: crate::ids::SessionId,
+        prompt: String,
+    },
     /// 回合正常完成。
     TurnFinished {
         turn_id: TurnId,

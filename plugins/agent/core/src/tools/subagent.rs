@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::core::SessionAccess;
 use crate::error::CoreError;
+use crate::event::AgentEvent;
 use crate::subagent::SubagentSpec;
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
@@ -108,6 +109,7 @@ impl Tool for SubagentTool {
         let Some(spawner) = context.subagent_spawner.as_ref() else {
             return Err(ToolError::Failed("当前上下文未配置子代理能力".to_string()));
         };
+        let prompt = args.prompt.clone();
         let handle = spawner
             .spawn(SubagentSpec {
                 prompt: args.prompt,
@@ -116,6 +118,14 @@ impl Tool for SubagentTool {
             })
             .await
             .map_err(map_core_error)?;
+        if let Some(event_tx) = &context.event_tx {
+            let _ = event_tx
+                .send(AgentEvent::SubagentStarted {
+                    session_id: handle.session_id(),
+                    prompt,
+                })
+                .await;
+        }
         let result = tokio::select! {
             _ = context.cancel.cancelled() => return Err(ToolError::Cancelled),
             result = handle.wait() => result.map_err(map_core_error)?,

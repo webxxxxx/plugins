@@ -132,6 +132,13 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
         parent.workspace().to_string_lossy().as_ref()
     );
     assert_ne!(payload["session_id"], parent.id().to_string());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::SubagentStarted {
+            session_id,
+            prompt,
+        } if session_id.to_string() == payload["session_id"] && prompt == "inspect the workspace"
+    )));
     assert!(payload["usage"]["total_tokens"].as_u64().unwrap_or(0) >= 2);
     let returned_events = payload["events"].as_array().expect("events array");
     assert!(!returned_events.is_empty());

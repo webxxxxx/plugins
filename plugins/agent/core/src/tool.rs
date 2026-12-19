@@ -67,6 +67,9 @@ pub struct ToolContext {
     pub workspace: PathBuf,
     pub cancel: CancelToken,
     pub subagent_spawner: Option<Arc<dyn SubagentSpawner>>,
+    /// 父会话事件发送端；负责启动子代理的工具可在 spawn 后上报
+    /// [`crate::event::AgentEvent::SubagentStarted`]。
+    pub event_tx: Option<tokio::sync::mpsc::Sender<crate::event::AgentEvent>>,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -79,6 +82,7 @@ impl std::fmt::Debug for ToolContext {
                 "subagent_spawner",
                 &self.subagent_spawner.as_ref().map(|_| "<configured>"),
             )
+            .field("event_tx", &self.event_tx.as_ref().map(|_| "<configured>"))
             .finish()
     }
 }
