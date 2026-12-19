@@ -980,3 +980,13 @@ body {
 .agent-session-row { padding: 8px 10px 7px 12px !important; }
 .agent-session-top { grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 9px; }
 .agent-session-meta { padding-left: 23px; }
+
+
+/* 发送按钮保持正方面积（覆盖 host button min-height） */
+[data-a2ui-id="send_button"] {
+  min-height: 30px !important;
+  max-height: 30px !important;
+  line-height: 1 !important;
+  box-sizing: border-box;
+  align-self: center;
+}
