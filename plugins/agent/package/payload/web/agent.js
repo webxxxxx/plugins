@@ -1581,7 +1581,9 @@ function renderSessions() {
       const top = document.createElement('div');
       top.className = 'agent-session-top';
       const running =
-        Boolean(session.running) || Number(session.running_subagents ?? 0) > 0;
+        Boolean(session.running) ||
+        Number(session.running_subagents ?? 0) > 0 ||
+        (active && view.running);
       let statusDot;
       if (running) {
         statusDot = document.createElement('span');
