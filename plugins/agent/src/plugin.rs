@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool, ImageInput, HostToolCatalog, HostToolEntry,
-    JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool,
+    HostToolAlternative, HostToolCatalog, HostToolEntry, ImageInput, JobManager, JsonlSessionStore,
+    Message, OpenAiProvider, OpenAiProviderConfig, Role, Run, readable_host_tool_name,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
@@ -1208,10 +1209,237 @@ fn host_tool_allowed(name: &str) -> bool {
     true
 }
 
+fn load_host_service_display_names(
+    runtime: &Runtime,
+    client: &Arc<SvcdPluginClient>,
+) -> HashMap<String, String> {
+    let value = match runtime.block_on(client.call(
+        "mcp.call",
+        json!({
+            "server": HOST_TOOL_SERVER,
+            "tool": "svcd.services",
+            "arguments": {},
+        }),
+    )) {
+        Ok(value) => decode_mcp_value(value),
+        Err(error) => {
+            log_warn!("读取宿主服务显示名失败：{error}");
+            return HashMap::new();
+        }
+    };
+    let mut names = HashMap::new();
+    for group in ["services", "cores", "packages"] {
+        let Some(items) = value.get(group).and_then(Value::as_array) else {
+            continue;
+        };
+        for item in items {
+            let summary = item.get("summary").unwrap_or(item);
+            let Some(id) = summary.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let display = summary
+                .get("displayName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|display| !display.is_empty())
+                .unwrap_or(id);
+            names.insert(id.to_string(), display.to_string());
+        }
+    }
+    names
+}
+
+fn valid_json_schema_type(name: &str) -> bool {
+    matches!(
+        name,
+        "object" | "array" | "string" | "number" | "integer" | "boolean" | "null"
+    )
+}
+
+fn schema_plausible(schema: &Value, root: bool) -> bool {
+    if schema.is_boolean() {
+        return !root;
+    }
+    let Some(object) = schema.as_object() else {
+        return false;
+    };
+    if let Some(schema_type) = object.get("type") {
+        match schema_type {
+            Value::String(name) => {
+                if !valid_json_schema_type(name) || (root && name != "object") {
+                    return false;
+                }
+            }
+            Value::Array(names) => {
+                if names.is_empty()
+                    || !names
+                        .iter()
+                        .all(|name| name.as_str().is_some_and(valid_json_schema_type))
+                    || (root && !names.iter().any(|name| name.as_str() == Some("object")))
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    if let Some(properties) = object.get("properties") {
+        let Some(properties) = properties.as_object() else {
+            return false;
+        };
+        if !properties
+            .values()
+            .all(|property| schema_plausible(property, false))
+        {
+            return false;
+        }
+    }
+    if let Some(required) = object.get("required") {
+        let Some(required) = required.as_array() else {
+            return false;
+        };
+        if !required.iter().all(Value::is_string) {
+            return false;
+        }
+    }
+    if let Some(enum_values) = object.get("enum") {
+        if !enum_values.is_array() {
+            return false;
+        }
+    }
+    if let Some(additional) = object.get("additionalProperties") {
+        if !additional.is_boolean() && !schema_plausible(additional, false) {
+            return false;
+        }
+    }
+    if let Some(items) = object.get("items") {
+        let plausible = match items {
+            Value::Array(items) => items.iter().all(|item| schema_plausible(item, false)),
+            other => schema_plausible(other, false),
+        };
+        if !plausible {
+            return false;
+        }
+    }
+    for key in ["allOf", "anyOf", "oneOf"] {
+        if let Some(list) = object.get(key) {
+            let Some(list) = list.as_array() else {
+                return false;
+            };
+            if list.is_empty() || !list.iter().all(|item| schema_plausible(item, false)) {
+                return false;
+            }
+        }
+    }
+    if let Some(not) = object.get("not") {
+        if !schema_plausible(not, false) {
+            return false;
+        }
+    }
+    true
+}
+
+fn normalize_host_schema(raw: &Value) -> (Value, bool) {
+    let empty = || json!({"type": "object", "properties": {}});
+    if !schema_plausible(raw, true) {
+        return (empty(), true);
+    }
+    let Some(object) = raw.as_object() else {
+        return (empty(), true);
+    };
+    let mut normalized = object.clone();
+    normalized.insert("type".to_string(), json!("object"));
+    normalized
+        .entry("properties".to_string())
+        .or_insert_with(|| json!({}));
+    (Value::Object(normalized), false)
+}
+
+fn native_host_tool_replacement(canonical: &str, web_tools_enabled: bool) -> Option<&'static str> {
+    match canonical {
+        "file.read" => Some("read_file"),
+        "file.write" => Some("write_file"),
+        "file.list" => Some("glob"),
+        "web-search.search" if web_tools_enabled => Some("web_search"),
+        "web-fetch.fetch" if web_tools_enabled => Some("web_fetch"),
+        _ => None,
+    }
+}
+
+fn unique_readable_host_tool_name(canonical: &str, used: &mut HashSet<String>) -> String {
+    let base = readable_host_tool_name(canonical);
+    let mut candidate = base.clone();
+    let mut suffix = 2_u32;
+    while used.contains(&candidate) {
+        let suffix_text = format!("_{suffix}");
+        let keep = 64_usize.saturating_sub(suffix_text.len());
+        let mut trimmed: String = base.chars().take(keep).collect();
+        trimmed.push_str(&suffix_text);
+        candidate = trimmed;
+        suffix += 1;
+    }
+    used.insert(candidate.clone());
+    candidate
+}
+
+fn one_line_description(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn bound_description(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut shortened: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    shortened.push('…');
+    shortened
+}
+
+fn compose_host_tool_description(
+    canonical: &str,
+    plugin: &str,
+    plugin_display: &str,
+    source_description: &str,
+    read_only: bool,
+    schema_degraded: bool,
+) -> String {
+    let source = one_line_description(source_description);
+    let capability = canonical
+        .split_once('.')
+        .map(|(_, capability)| capability)
+        .unwrap_or(canonical);
+    let generic = source.is_empty()
+        || source == canonical
+        || source == capability
+        || source.ends_with(&format!(" on {plugin}"));
+    let purpose = if generic {
+        format!("{plugin_display} 的 {capability} 能力")
+    } else {
+        source
+    };
+    let effect = if read_only {
+        "只读，自动放行"
+    } else {
+        "写操作，按会话权限与审批策略处理"
+    };
+    let schema_note = if schema_degraded {
+        "；原 inputSchema 非法，已降级为空对象"
+    } else {
+        ""
+    };
+    bound_description(
+        &format!(
+            "[{plugin_display}] {purpose}。{effect}；生命周期操作（start/stop/restart/install/uninstall/upgrade）已禁用；调用前先 host_tools_search / host_tools_describe{schema_note}。"
+        ),
+        400,
+    )
+}
+
 fn load_host_tool_catalog_with_client(
     runtime: &Runtime,
     workspace: &Path,
     enabled: bool,
+    web_tools_enabled: bool,
     client: Arc<SvcdPluginClient>,
 ) -> Option<HostToolCatalog> {
     if !enabled {
@@ -1231,6 +1459,9 @@ fn load_host_tool_catalog_with_client(
         log_warn!("宿主 local server 返回工具清单格式无效");
         return None;
     };
+    let display_names = load_host_service_display_names(runtime, &client);
+    let mut used_names = HashSet::new();
+    let mut alternatives = Vec::new();
     let mut entries = Vec::new();
     for item in items {
         let Some(name) = item
@@ -1243,12 +1474,30 @@ fn load_host_tool_catalog_with_client(
         if !host_tool_allowed(name) {
             continue;
         }
-        let description = mcp_item_description(item, name).to_string();
-        let input_schema = item.get("inputSchema").cloned().unwrap_or_else(|| {
-            json!({"type": "object", "properties": {}})
-        });
+        if let Some(replacement) = native_host_tool_replacement(name, web_tools_enabled) {
+            alternatives.push(HostToolAlternative::new(name, replacement));
+            continue;
+        }
+        let source_description = mcp_item_description(item, name).to_string();
+        let raw_schema = item
+            .get("inputSchema")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
         let permission = mcp_tool_permission(item);
         let plugin = name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name);
+        let plugin_display = display_names
+            .get(plugin)
+            .cloned()
+            .unwrap_or_else(|| plugin.to_string());
+        let description = compose_host_tool_description(
+            name,
+            plugin,
+            &plugin_display,
+            &source_description,
+            permission == ToolPermission::ReadOnly,
+            schema_degraded,
+        );
         let mut tags: Vec<String> = item
             .get("tags")
             .and_then(Value::as_array)
@@ -1268,16 +1517,15 @@ fn load_host_tool_catalog_with_client(
             tags.sort();
             tags.dedup();
         }
-        entries.push(HostToolEntry::new(
-            name,
-            plugin,
-            description,
-            input_schema,
-            permission,
-            tags,
-        ));
+        let display_name = unique_readable_host_tool_name(name, &mut used_names);
+        entries.push(
+            HostToolEntry::new(name, plugin, description, input_schema, permission, tags)
+                .with_display_name(display_name)
+                .with_plugin_display(plugin_display)
+                .with_schema_degraded(schema_degraded),
+        );
     }
-    Some(HostToolCatalog::new(entries, workspace))
+    Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))
 }
 
 struct CoreBuildContext<'a> {
@@ -1333,6 +1581,7 @@ fn build_core(
         runtime,
         workspace,
         config.host_tools,
+        config.web_tools,
         Arc::clone(&host_client),
     );
     let host_tools_available = host_catalog.is_some();
@@ -8835,62 +9084,111 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
         let address = listener.local_addr().expect("mock address");
         let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let request = read_request(&mut stream);
-            let body = json!({
-                "tools": [
-                    {
-                        "name": "webxui.list_pages",
-                        "description": "List webxui pages",
-                        "tags": ["webxui", "pages"],
-                        "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": true}
-                    },
-                    {
-                        "name": "svcd.config_write",
-                        "description": "Write plugin config",
-                        "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": false}
-                    },
-                    {
-                        "name": "file.read",
-                        "description": "Read a file",
-                        "inputSchema": {"type": "object"}
-                    },
-                    {
-                        "name": "agent.status",
-                        "description": "self",
-                        "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": true}
-                    },
-                    {
-                        "name": "webxui.start",
-                        "description": "start",
-                        "inputSchema": {"type": "object"}
-                    },
-                    {
-                        "name": "svcd.stop",
-                        "description": "stop",
-                        "inputSchema": {"type": "object"}
-                    },
-                    {
-                        "name": "mcp.call",
-                        "description": "raw forwarding",
-                        "inputSchema": {"type": "object"}
-                    }
-                ]
-            })
-            .to_string();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            stream
-                .write_all(response.as_bytes())
-                .expect("write mock response");
-            stream.flush().expect("flush");
-            request
+            let mut requests = Vec::new();
+            let bodies = [
+                json!({
+                    "tools": [
+                        {
+                            "name": "webxui.list_pages",
+                            "description": "List webxui pages",
+                            "tags": ["webxui", "pages"],
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {"project": {"type": "string"}},
+                                "required": ["project"],
+                                "additionalProperties": false
+                            },
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "svcd.config_write",
+                            "description": "Write plugin config",
+                            "inputSchema": {
+                                "properties": {"path": {"type": "string"}},
+                                "required": ["path"],
+                                "additionalProperties": false
+                            },
+                            "annotations": {"readOnlyHint": false}
+                        },
+                        {
+                            "name": "file.read",
+                            "description": "Read a file",
+                            "inputSchema": {"type": "object"}
+                        },
+                        {
+                            "name": "web-search.search",
+                            "description": "搜索 Web",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "web-fetch.fetch",
+                            "description": "抓取网页",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "bad.schema",
+                            "description": "",
+                            "inputSchema": "not-a-schema"
+                        },
+                        {
+                            "name": "a.b_c",
+                            "description": "first",
+                            "inputSchema": {"type": "object"}
+                        },
+                        {
+                            "name": "a_b.c",
+                            "description": "second",
+                            "inputSchema": {"type": "object"}
+                        },
+                        {
+                            "name": "agent.status",
+                            "description": "self",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "webxui.start",
+                            "description": "start",
+                            "inputSchema": {"type": "object"}
+                        },
+                        {
+                            "name": "svcd.stop",
+                            "description": "stop",
+                            "inputSchema": {"type": "object"}
+                        },
+                        {
+                            "name": "mcp.call",
+                            "description": "raw forwarding",
+                            "inputSchema": {"type": "object"}
+                        }
+                    ]
+                }),
+                json!({
+                    "services": [
+                        {"summary": {"id": "webxui", "displayName": "WebXUI 页面管理"}},
+                        {"summary": {"id": "svcd", "displayName": "宿主管理"}}
+                    ],
+                    "cores": [],
+                    "packages": []
+                }),
+            ];
+            for body in bodies {
+                let (mut stream, _) = listener.accept().expect("accept");
+                requests.push(read_request(&mut stream));
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+            requests
         });
         let temp = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(temp.path().join("proj-a")).expect("project a");
@@ -8902,11 +9200,28 @@ mod tests {
         let client = Arc::new(
             SvcdPluginClient::new().with_base_url(format!("http://{address}")),
         );
-        let catalog = load_host_tool_catalog_with_client(&runtime, temp.path(), true, client)
-            .expect("host catalog");
-        let request = server.join().expect("mock host");
-        assert!(request.contains("\"name\":\"mcp.tools\""), "{request}");
-        assert!(request.contains("\"server\":\"local\""), "{request}");
+        let catalog = load_host_tool_catalog_with_client(
+            &runtime,
+            temp.path(),
+            true,
+            true,
+            client,
+        )
+        .expect("host catalog");
+        let requests = server.join().expect("mock host");
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("\"name\":\"mcp.tools\""), "{}", requests[0]);
+        assert!(requests[0].contains("\"server\":\"local\""), "{}", requests[0]);
+        assert!(
+            requests[1].contains("\"name\":\"mcp.call\""),
+            "{}",
+            requests[1]
+        );
+        assert!(
+            requests[1].contains("\"tool\":\"svcd.services\""),
+            "{}",
+            requests[1]
+        );
         let names: Vec<&str> = catalog
             .entries()
             .iter()
@@ -8914,27 +9229,79 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["webxui.list_pages", "svcd.config_write", "file.read"]
+            vec![
+                "webxui.list_pages",
+                "svcd.config_write",
+                "bad.schema",
+                "a.b_c",
+                "a_b.c"
+            ]
         );
         let read = catalog.find("webxui.list_pages").expect("read entry");
+        assert_eq!(read.display_name, "webxui_list_pages");
         assert_eq!(read.plugin, "webxui");
+        assert_eq!(read.plugin_display, "WebXUI 页面管理");
         assert_eq!(read.permission, ToolPermission::ReadOnly);
-        assert_eq!(read.description, "List webxui pages");
+        assert!(read.description.contains("[WebXUI 页面管理]"));
+        assert!(read.description.contains("只读，自动放行"));
+        assert!(read.description.contains("生命周期操作"));
+        assert!(read.description.contains("host_tools_search"));
+        assert!(read.description.chars().count() <= 400);
         assert_eq!(read.input_schema["type"], "object");
+        assert_eq!(read.input_schema["required"], json!(["project"]));
+        assert_eq!(read.input_schema["additionalProperties"], false);
         assert_eq!(read.tags, vec!["webxui".to_string(), "pages".to_string()]);
         assert_eq!(
-            catalog.find("file.read").expect("derived tags entry").tags,
-            vec!["file".to_string(), "read".to_string()],
-            "real catalogs without tags derive searchable tags from canonical segments"
+            catalog.find("webxui_list_pages").expect("readable lookup").name,
+            "webxui.list_pages"
+        );
+        let write = catalog.find("svcd.config_write").expect("write entry");
+        assert_eq!(write.permission, ToolPermission::Write);
+        assert_eq!(write.plugin_display, "宿主管理");
+        assert!(write.description.contains("写操作，按会话权限与审批策略处理"));
+        assert_eq!(write.input_schema["type"], "object");
+        assert_eq!(write.input_schema["required"], json!(["path"]));
+        assert_eq!(write.input_schema["additionalProperties"], false);
+        assert_eq!(
+            write.tags,
+            vec!["config".to_string(), "svcd".to_string(), "write".to_string()]
+        );
+        let bad = catalog.find("bad.schema").expect("degraded schema entry");
+        assert!(bad.schema_degraded);
+        assert_eq!(
+            bad.input_schema,
+            json!({"type": "object", "properties": {}})
+        );
+        assert!(bad.description.contains("bad 的 schema 能力"));
+        assert!(bad.description.contains("已降级为空对象"));
+        assert_eq!(
+            catalog.find("a.b_c").expect("first collision").display_name,
+            "a_b_c"
         );
         assert_eq!(
-            catalog.find("svcd.config_write").expect("write entry").permission,
-            ToolPermission::Write
+            catalog.find("a_b.c").expect("second collision").display_name,
+            "a_b_c_2"
+        );
+        assert_ne!(
+            catalog.find("a.b_c").expect("first collision").display_name,
+            catalog.find("a_b.c").expect("second collision").display_name
+        );
+        assert!(catalog.find("file.read").is_none());
+        assert!(catalog.find("web-search.search").is_none());
+        assert!(catalog.find("web-fetch.fetch").is_none());
+        assert_eq!(
+            catalog
+                .replacement_for("file.read")
+                .expect("file replacement")
+                .replaced_by,
+            "read_file"
         );
         assert_eq!(
-            catalog.find("file.read").expect("missing hint entry").permission,
-            ToolPermission::Write,
-            "missing readOnlyHint defaults to write"
+            catalog
+                .replacement_for("web_search_search")
+                .expect("readable replacement lookup")
+                .name,
+            "web-search.search"
         );
         assert!(catalog.find("agent.status").is_none());
         assert!(catalog.find("webxui.start").is_none());
@@ -8954,22 +9321,118 @@ mod tests {
     }
 
     #[test]
+    fn host_schema_normalization_degrades_invalid_shapes() {
+        let empty = json!({"type": "object", "properties": {}});
+        for invalid in [
+            json!(null),
+            json!("not-a-schema"),
+            json!({"type": "string"}),
+            json!({"type": "object", "properties": []}),
+            json!({"type": "object", "properties": {"a": 1}}),
+            json!({"type": "object", "properties": {"a": {"type": 123}}}),
+            json!({"type": "object", "properties": {"a": {"required": "bad"}}}),
+            json!({"type": "object", "required": [1]}),
+            json!({"type": "object", "enum": "bad"}),
+            json!({"type": "object", "additionalProperties": 1}),
+            json!({"type": "object", "allOf": []}),
+        ] {
+            let (schema, degraded) = normalize_host_schema(&invalid);
+            assert!(degraded, "{invalid}");
+            assert_eq!(schema, empty, "{invalid}");
+        }
+        let (schema, degraded) = normalize_host_schema(&json!({
+            "properties": {"a": {"type": "string"}},
+            "required": ["a"],
+            "additionalProperties": false
+        }));
+        assert!(!degraded);
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["properties"]["a"]["type"], "string");
+        assert_eq!(schema["required"], json!(["a"]));
+        assert_eq!(schema["additionalProperties"], false);
+        let (schema, degraded) = normalize_host_schema(&json!({
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["a", "b"]},
+                "tags": {"type": "array", "items": {"type": "string"}}
+            },
+            "anyOf": [{"required": ["mode"]}, {"required": ["tags"]}]
+        }));
+        assert!(!degraded);
+        assert_eq!(
+            schema["properties"]["mode"]["enum"],
+            json!(["a", "b"])
+        );
+        assert_eq!(schema["properties"]["tags"]["items"]["type"], "string");
+        assert_eq!(schema["anyOf"][0]["required"], json!(["mode"]));
+    }
+
+    #[test]
+    fn host_native_duplicate_replacement_respects_web_tools_flag() {
+        assert_eq!(native_host_tool_replacement("file.read", true), Some("read_file"));
+        assert_eq!(native_host_tool_replacement("file.write", true), Some("write_file"));
+        assert_eq!(native_host_tool_replacement("file.list", true), Some("glob"));
+        assert_eq!(native_host_tool_replacement("file.other", true), None);
+        assert_eq!(
+            native_host_tool_replacement("web-search.search", true),
+            Some("web_search")
+        );
+        assert_eq!(
+            native_host_tool_replacement("web-fetch.fetch", true),
+            Some("web_fetch")
+        );
+        assert_eq!(native_host_tool_replacement("web-search.search", false), None);
+        assert_eq!(native_host_tool_replacement("web-fetch.fetch", false), None);
+        assert_eq!(native_host_tool_replacement("webxui.list_pages", true), None);
+    }
+
+    #[test]
+    fn host_readable_names_are_unique_and_bounded() {
+        assert_eq!(readable_host_tool_name("webxui.list_pages"), "webxui_list_pages");
+        assert_eq!(readable_host_tool_name("svcd.services"), "svcd_services");
+        assert_eq!(readable_host_tool_name("bad name!"), "bad_name_");
+        let mut used = HashSet::new();
+        let names: Vec<String> = ["a.b_c", "a_b.c", "a_b_c"]
+            .iter()
+            .map(|canonical| unique_readable_host_tool_name(canonical, &mut used))
+            .collect();
+        assert_eq!(names, vec!["a_b_c", "a_b_c_2", "a_b_c_3"]);
+        let long = format!("{}.{}", "a".repeat(40), "b".repeat(40));
+        assert!(readable_host_tool_name(&long).chars().count() <= 64);
+    }
+
+    #[test]
     fn deferred_host_tools_load_on_first_capability_call() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let calls = Arc::new(StdMutex::new(0_usize));
-        let counter = Arc::clone(&calls);
+        let calls = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let recorded = Arc::clone(&calls);
         let client = Arc::new(SvcdPluginClient::new().with_host_caller(
-            move |service, capability, _arguments| {
+            move |service, capability, arguments| {
                 assert_eq!(service, "mcp");
-                assert_eq!(capability, "tools");
-                *counter.lock().expect("counter lock poisoned") += 1;
-                Ok(json!({
-                    "content": [{
-                        "type": "text",
-                        "text": "{\"tools\":[{\"name\":\"svcd.services\",\"description\":\"List services\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}]}"
-                    }],
-                    "isError": false
-                }))
+                recorded
+                    .lock()
+                    .expect("counter lock poisoned")
+                    .push(capability.to_string());
+                match capability {
+                    "tools" => Ok(json!({
+                        "content": [{
+                            "type": "text",
+                            "text": "{\"tools\":[{\"name\":\"svcd.services\",\"description\":\"List services\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}]}"
+                        }],
+                        "isError": false
+                    })),
+                    "call" => {
+                        assert_eq!(arguments["tool"], "svcd.services");
+                        Ok(json!({
+                            "content": [{
+                                "type": "text",
+                                "text": "{\"services\":[{\"summary\":{\"id\":\"svcd\",\"displayName\":\"宿主管理\"}}]}"
+                            }],
+                            "isError": false
+                        }))
+                    }
+                    other => panic!("unexpected capability: {other}"),
+                }
             },
         ));
         let mut plugin = AgentPlugin::new_with_host_client(
@@ -8981,11 +9444,75 @@ mod tests {
         )
         .expect("plugin");
         assert!(plugin.host_tools_pending);
-        assert_eq!(*calls.lock().expect("counter lock poisoned"), 0);
+        assert!(calls.lock().expect("counter lock poisoned").is_empty());
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["ok"], true);
         assert!(!plugin.host_tools_pending);
-        assert_eq!(*calls.lock().expect("counter lock poisoned"), 1);
+        assert_eq!(
+            *calls.lock().expect("counter lock poisoned"),
+            vec!["tools".to_string(), "call".to_string()]
+        );
+    }
+
+    #[test]
+    fn host_web_tools_stay_in_catalog_when_native_web_tools_are_disabled() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
+        let address = listener.local_addr().expect("mock address");
+        let server = thread::spawn(move || {
+            let bodies = [
+                json!({
+                    "tools": [
+                        {
+                            "name": "web-search.search",
+                            "description": "搜索 Web",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "web-fetch.fetch",
+                            "description": "抓取网页",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        }
+                    ]
+                }),
+                json!({"services": [], "cores": [], "packages": []}),
+            ];
+            for body in bodies {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let _ = read_request(&mut stream);
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let client = Arc::new(
+            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
+        );
+        let catalog = load_host_tool_catalog_with_client(
+            &runtime,
+            temp.path(),
+            true,
+            false,
+            client,
+        )
+        .expect("host catalog");
+        server.join().expect("mock host");
+        assert!(catalog.alternatives().is_empty());
+        assert!(catalog.find("web-search.search").is_some());
+        assert!(catalog.find("web-fetch.fetch").is_some());
     }
 
     #[test]
@@ -9000,6 +9527,7 @@ mod tests {
             &runtime,
             temp.path(),
             false,
+            true,
             client
         )
         .is_none());

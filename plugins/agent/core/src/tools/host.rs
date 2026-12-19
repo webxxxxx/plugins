@@ -14,19 +14,60 @@ const MAX_SEARCH_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_CALL_OUTPUT_BYTES: usize = 64 * 1024;
 const TRUNCATED_MARKER: &str = "\n[输出已截断]";
 
-/// 宿主工具目录中的一项。`name` 是宿主 canonical 名，供搜索、描述和调用共用。
+/// 因原生/已启用工具取代而未进入目录的宿主工具，用于说明替代关系。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostToolAlternative {
+    pub name: String,
+    pub replaced_by: String,
+}
+
+impl HostToolAlternative {
+    /// 创建替代关系记录。
+    pub fn new(name: impl Into<String>, replaced_by: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            replaced_by: replaced_by.into(),
+        }
+    }
+}
+
+/// 将宿主 canonical 名映射为对外可读名称（`webxui.list_pages` → `webxui_list_pages`）。
+pub fn readable_host_tool_name(canonical: &str) -> String {
+    let sanitized: String = canonical
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let base = if sanitized.is_empty() {
+        "host_tool".to_string()
+    } else {
+        sanitized
+    };
+    base.chars().take(64).collect()
+}
+
+/// 宿主工具目录中的一项。`name` 是宿主 canonical 名，供搜索、描述和 mcp.call 共用；
+/// `display_name` 是对外可读名称，调用时两者都可作为 `name` 传入。
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostToolEntry {
     pub name: String,
+    pub display_name: String,
     pub plugin: String,
+    pub plugin_display: String,
     pub description: String,
     pub input_schema: Value,
     pub permission: ToolPermission,
     pub tags: Vec<String>,
+    pub schema_degraded: bool,
 }
 
 impl HostToolEntry {
-    /// 创建目录项。
+    /// 创建目录项；可读名称默认由 canonical 名派生，插件显示名默认同插件 id。
     pub fn new(
         name: impl Into<String>,
         plugin: impl Into<String>,
@@ -35,14 +76,38 @@ impl HostToolEntry {
         permission: ToolPermission,
         tags: Vec<String>,
     ) -> Self {
+        let name = name.into();
+        let plugin = plugin.into();
+        let display_name = readable_host_tool_name(&name);
         Self {
-            name: name.into(),
-            plugin: plugin.into(),
+            name,
+            display_name,
+            plugin_display: plugin.clone(),
+            plugin,
             description: description.into(),
             input_schema,
             permission,
             tags,
+            schema_degraded: false,
         }
+    }
+
+    /// 设置对外可读名称（由加载器保证目录内唯一）。
+    pub fn with_display_name(mut self, display_name: impl Into<String>) -> Self {
+        self.display_name = display_name.into();
+        self
+    }
+
+    /// 设置插件/服务显示名。
+    pub fn with_plugin_display(mut self, plugin_display: impl Into<String>) -> Self {
+        self.plugin_display = plugin_display.into();
+        self
+    }
+
+    /// 标注 inputSchema 是否被降级为空对象。
+    pub fn with_schema_degraded(mut self, schema_degraded: bool) -> Self {
+        self.schema_degraded = schema_degraded;
+        self
     }
 
     fn read_only(&self) -> bool {
@@ -57,8 +122,8 @@ impl HostToolEntry {
         }
     }
 
-    fn has_schema(&self) -> bool {
-        self.input_schema.is_object()
+    fn schema_usable(&self) -> bool {
+        !self.schema_degraded && self.input_schema.is_object()
     }
 }
 
@@ -66,6 +131,7 @@ impl HostToolEntry {
 #[derive(Clone)]
 pub struct HostToolCatalog {
     entries: Vec<HostToolEntry>,
+    alternatives: Vec<HostToolAlternative>,
     workspace_root: PathBuf,
 }
 
@@ -74,8 +140,15 @@ impl HostToolCatalog {
     pub fn new(entries: Vec<HostToolEntry>, workspace_root: impl Into<PathBuf>) -> Self {
         Self {
             entries,
+            alternatives: Vec::new(),
             workspace_root: workspace_root.into(),
         }
+    }
+
+    /// 附加被原生工具取代的宿主工具替代关系。
+    pub fn with_alternatives(mut self, alternatives: Vec<HostToolAlternative>) -> Self {
+        self.alternatives = alternatives;
+        self
     }
 
     /// 全部目录项。
@@ -83,9 +156,23 @@ impl HostToolCatalog {
         &self.entries
     }
 
-    /// 按 canonical 名查找目录项。
+    /// 被原生工具取代、未进入目录的宿主工具。
+    pub fn alternatives(&self) -> &[HostToolAlternative] {
+        &self.alternatives
+    }
+
+    /// 按 canonical 名或对外可读名称查找目录项。
     pub fn find(&self, name: &str) -> Option<&HostToolEntry> {
-        self.entries.iter().find(|entry| entry.name == name)
+        self.entries
+            .iter()
+            .find(|entry| entry.name == name || entry.display_name == name)
+    }
+
+    /// 查找被原生工具取代的宿主工具记录。
+    pub fn replacement_for(&self, name: &str) -> Option<&HostToolAlternative> {
+        self.alternatives.iter().find(|alternative| {
+            alternative.name == name || readable_host_tool_name(&alternative.name) == name
+        })
     }
 
     /// 工具对工作区根目录及其直接子项目可用（覆盖运行期新建项目）。
@@ -143,7 +230,7 @@ impl Tool for HostToolsSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_search",
-            "搜索宿主工具目录（插件能力、flow 与 svcd 管理工具）。返回精简结果；找到候选后先用 host_tools_describe 查看 inputSchema，再用 host_tools_call 调用。生命周期操作、agent 自身能力与 mcp.call 不在此目录。",
+            "搜索宿主工具目录（插件能力、flow 与 svcd 管理工具）。返回精简结果（含 canonical name 与可读 display_name）；找到候选后先用 host_tools_describe 查看 inputSchema，再用 host_tools_call 调用。生命周期操作、agent 自身能力与 mcp.call 不在此目录。",
             json!({
                 "type": "object",
                 "properties": {
@@ -246,17 +333,35 @@ impl Tool for HostToolsSearchTool {
             .map(|(entry, _)| {
                 json!({
                     "name": entry.name,
+                    "display_name": entry.display_name,
                     "plugin": entry.plugin,
+                    "plugin_display": entry.plugin_display,
                     "description": truncate_chars(&one_line(&entry.description), MAX_DESCRIPTION_CHARS),
                     "read_only": entry.read_only(),
                     "effect": entry.effect(),
-                    "has_schema": entry.has_schema(),
+                    "has_schema": entry.schema_usable(),
+                    "schema_degraded": entry.schema_degraded,
+                })
+            })
+            .collect();
+        let alternatives: Vec<Value> = self
+            .catalog
+            .alternatives
+            .iter()
+            .filter(|alternative| alternative_matches(alternative, &query_lower, &tokens))
+            .map(|alternative| {
+                json!({
+                    "name": alternative.name,
+                    "display_name": readable_host_tool_name(&alternative.name),
+                    "replaced_by": alternative.replaced_by,
                 })
             })
             .collect();
         let mut truncated = total_matched > tools.len();
         let payload = |tools: &[Value], truncated: bool| {
-            let hint = if tools.is_empty() {
+            let hint = if tools.is_empty() && !alternatives.is_empty() {
+                "没有匹配的宿主工具；其中部分宿主工具已由原生工具取代，请直接使用 alternatives 中的 replaced_by。"
+            } else if tools.is_empty() {
                 "没有匹配的宿主工具；请尝试更短的关键词，或去掉 plugin/read_only 过滤后重试。"
             } else if truncated {
                 "结果已截断；可用更具体的关键词或 plugin 过滤缩小范围。查看 schema 用 host_tools_describe，调用用 host_tools_call。"
@@ -272,6 +377,7 @@ impl Tool for HostToolsSearchTool {
                 "returned": tools.len(),
                 "truncated": truncated,
                 "tools": tools,
+                "alternatives": alternatives,
                 "hint": hint,
             })
         };
@@ -299,13 +405,13 @@ impl Tool for HostToolsDescribeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_describe",
-            "查看单个宿主工具的完整描述与 inputSchema。先通过 host_tools_search 找到 canonical 名，再用本工具确认参数，最后用 host_tools_call 调用。",
+            "查看单个宿主工具的完整描述与 inputSchema。先通过 host_tools_search 找到工具，再用本工具确认参数，最后用 host_tools_call 调用；name 可用 canonical 名或 display_name。",
             json!({
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "宿主工具 canonical 名，例如 webxui.list_pages 或 svcd.services"
+                        "description": "宿主工具 canonical 名（如 webxui.list_pages）或可读名（如 webxui_list_pages）"
                     }
                 },
                 "required": ["name"],
@@ -330,18 +436,22 @@ impl Tool for HostToolsDescribeTool {
         reject_unknown_keys(object, &["name"])?;
         let name = required_nonempty_string(object, "name")?;
         let Some(entry) = self.catalog.find(name) else {
-            return Err(not_found_error(name));
+            return Err(not_found_error(&self.catalog, name));
         };
         let payload = json!({
             "ok": true,
             "name": entry.name,
+            "display_name": entry.display_name,
             "plugin": entry.plugin,
+            "plugin_display": entry.plugin_display,
             "description": entry.description,
             "read_only": entry.read_only(),
             "effect": entry.effect(),
-            "has_schema": entry.has_schema(),
+            "has_schema": entry.schema_usable(),
+            "schema_degraded": entry.schema_degraded,
+            "schema_note": entry.schema_degraded.then_some("宿主 inputSchema 非法，已降级为空对象"),
             "input_schema": entry.input_schema,
-            "hint": "使用 host_tools_call 调用此工具；arguments 必须符合 input_schema。",
+            "hint": "使用 host_tools_call 调用此工具；name 可用 canonical 名或 display_name，arguments 必须符合 input_schema。",
         });
         Ok(ToolOutput::success(payload.to_string()))
     }
@@ -357,13 +467,13 @@ impl Tool for HostToolsCallTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_call",
-            "调用宿主工具目录中允许的工具。name 必须是 canonical 名，arguments 必须是 JSON 对象；调用前建议先用 host_tools_search 搜索并用 host_tools_describe 查看 inputSchema。目标工具的读写权限与审批按目录标注生效。",
+            "调用宿主工具目录中允许的工具。name 可用 canonical 名或 display_name，arguments 必须是 JSON 对象；调用前建议先用 host_tools_search 搜索并用 host_tools_describe 查看 inputSchema。目标工具的读写权限与审批按目录标注生效。",
             json!({
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "宿主工具 canonical 名"
+                        "description": "宿主工具 canonical 名或 display_name"
                     },
                     "arguments": {
                         "type": "object",
@@ -403,7 +513,7 @@ impl Tool for HostToolsCallTool {
         reject_unknown_keys(object, &["name", "arguments"])?;
         let name = required_nonempty_string(object, "name")?;
         let Some(entry) = self.catalog.find(name) else {
-            return Err(not_found_error(name));
+            return Err(not_found_error(&self.catalog, name));
         };
         let target_arguments = match object.get("arguments") {
             None | Some(Value::Null) => json!({}),
@@ -417,7 +527,7 @@ impl Tool for HostToolsCallTool {
         validate_schema(&entry.input_schema, &target_arguments).map_err(|detail| {
             ToolError::InvalidArguments(format!(
                 "{} 的参数不符合 inputSchema：{detail}。可先调用 host_tools_describe 查看 inputSchema。",
-                entry.name
+                entry.display_name
             ))
         })?;
         let result = self
@@ -434,7 +544,7 @@ impl Tool for HostToolsCallTool {
             .map_err(|error| {
                 ToolError::Failed(format!(
                     "调用宿主工具 {} 失败：{error}。可先用 host_tools_search 和 host_tools_describe 确认工具与参数。",
-                    entry.name
+                    entry.display_name
                 ))
             })?;
         let mut text = match result {
@@ -484,10 +594,38 @@ fn optional_nonempty_string(
     }
 }
 
-fn not_found_error(name: &str) -> ToolError {
+fn not_found_error(catalog: &HostToolCatalog, name: &str) -> ToolError {
+    if let Some(alternative) = catalog.replacement_for(name) {
+        return ToolError::Failed(format!(
+            "宿主工具 {}（{}）已由原生工具 {} 取代，请直接调用 {}。",
+            readable_host_tool_name(&alternative.name),
+            alternative.name,
+            alternative.replaced_by,
+            alternative.replaced_by
+        ));
+    }
     ToolError::Failed(format!(
-        "未找到宿主工具：{name}。请先调用 host_tools_search 搜索可用工具（query 支持工具名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.call 工具不在目录中。"
+        "未找到宿主工具：{name}。请先调用 host_tools_search 搜索可用工具（query 支持 canonical 名、可读名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.call 工具不在目录中。"
     ))
+}
+
+fn alternative_matches(
+    alternative: &HostToolAlternative,
+    query_lower: &str,
+    tokens: &[String],
+) -> bool {
+    let name = alternative.name.to_lowercase();
+    let readable = readable_host_tool_name(&alternative.name).to_lowercase();
+    let replacement = alternative.replaced_by.to_lowercase();
+    if name.contains(query_lower)
+        || readable.contains(query_lower)
+        || replacement.contains(query_lower)
+    {
+        return true;
+    }
+    tokens
+        .iter()
+        .any(|token| name.contains(token) || readable.contains(token) || replacement.contains(token))
 }
 
 fn one_line(text: &str) -> String {
@@ -518,7 +656,9 @@ fn truncate_output(text: &mut String, max_bytes: usize) {
 
 fn match_score(entry: &HostToolEntry, query_lower: &str, tokens: &[String]) -> i64 {
     let name = entry.name.to_lowercase();
+    let display = entry.display_name.to_lowercase();
     let plugin = entry.plugin.to_lowercase();
+    let plugin_display = entry.plugin_display.to_lowercase();
     let description = entry.description.to_lowercase();
     let tags: Vec<String> = entry.tags.iter().map(|tag| tag.to_lowercase()).collect();
     let mut score = 0_i64;
@@ -527,10 +667,20 @@ fn match_score(entry: &HostToolEntry, query_lower: &str, tokens: &[String]) -> i
     } else if name.contains(query_lower) {
         score += 300;
     }
+    if display == query_lower {
+        score += 950;
+    } else if display.contains(query_lower) {
+        score += 280;
+    }
     if plugin == query_lower {
         score += 250;
     } else if plugin.contains(query_lower) {
         score += 120;
+    }
+    if plugin_display == query_lower {
+        score += 180;
+    } else if plugin_display.contains(query_lower) {
+        score += 60;
     }
     if tags.iter().any(|tag| tag == query_lower) {
         score += 200;
@@ -552,11 +702,20 @@ fn match_score(entry: &HostToolEntry, query_lower: &str, tokens: &[String]) -> i
         if name.contains(token) {
             score += 40;
         }
+        if part_match(&display) {
+            score += 70;
+        }
+        if display.contains(token) {
+            score += 35;
+        }
         if part_match(&plugin) {
             score += 50;
         }
         if plugin.contains(token) {
             score += 25;
+        }
+        if plugin_display.contains(token) {
+            score += 10;
         }
         if tags.iter().any(|tag| tag.contains(token)) {
             score += 20;

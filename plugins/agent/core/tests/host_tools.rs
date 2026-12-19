@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    FinishReason, HostToolCatalog, HostToolEntry, Message, ModelError, ModelEvent, ModelProvider,
-    ModelRequest, ModelStream, SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall,
-    ToolContext, ToolError, ToolPermission, Usage,
+    FinishReason, HostToolAlternative, HostToolCatalog, HostToolEntry, Message, ModelError,
+    ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions,
+    SvcdPluginClient, Tool, ToolCall, ToolContext, ToolError, ToolPermission, Usage,
+    readable_host_tool_name,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -514,6 +515,125 @@ async fn core_exposes_catalog_tools_and_approves_write_targets() {
     assert_eq!(approvals[0].arguments["name"], "webxui.publish_page");
     assert_eq!(host_calls.load(Ordering::SeqCst), 2);
     session.close();
+}
+
+#[tokio::test]
+async fn catalog_supports_readable_names_alternatives_and_degraded_schema() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(|_, _, arguments| {
+        Ok(json!({
+            "content": [{
+                "type": "text",
+                "text": format!("called {}", arguments["tool"])
+            }],
+            "isError": false
+        }))
+    }));
+    let catalog = Arc::new(
+        HostToolCatalog::new(
+            vec![
+                entry(
+                    "webxui.list_pages",
+                    "webxui",
+                    "列出页面",
+                    json!({"type": "object", "properties": {}}),
+                    ToolPermission::ReadOnly,
+                    &["pages"],
+                )
+                .with_display_name("webxui_list_pages")
+                .with_plugin_display("WebXUI 页面管理"),
+                entry(
+                    "bad.schema",
+                    "bad",
+                    "降级示例",
+                    json!({"type": "object", "properties": {}}),
+                    ToolPermission::Write,
+                    &[],
+                )
+                .with_schema_degraded(true),
+            ],
+            temp.path(),
+        )
+        .with_alternatives(vec![HostToolAlternative::new(
+            "web-search.search",
+            "web_search",
+        )]),
+    );
+    assert_eq!(
+        readable_host_tool_name("webxui.list_pages"),
+        "webxui_list_pages"
+    );
+    let tools = meta_tools(catalog, Arc::clone(&client));
+    let context = tool_context(temp.path());
+
+    let result = search(&tools, &context, json!({"query": "web_search"})).await;
+    assert_eq!(result["total_matched"], 0);
+    assert_eq!(result["alternatives"][0]["name"], "web-search.search");
+    assert_eq!(result["alternatives"][0]["replaced_by"], "web_search");
+    assert!(result["hint"].as_str().unwrap().contains("原生工具"));
+
+    let result = search(&tools, &context, json!({"query": "webxui_list_pages"})).await;
+    assert_eq!(result["total_matched"], 1);
+    assert_eq!(result["tools"][0]["name"], "webxui.list_pages");
+    assert_eq!(result["tools"][0]["display_name"], "webxui_list_pages");
+
+    let result = search(&tools, &context, json!({"query": "webxui"})).await;
+    assert_eq!(result["tools"][0]["name"], "webxui.list_pages");
+    assert_eq!(result["tools"][0]["display_name"], "webxui_list_pages");
+    assert_eq!(result["tools"][0]["plugin_display"], "WebXUI 页面管理");
+    assert_eq!(result["tools"][0]["schema_degraded"], false);
+
+    let result = search(&tools, &context, json!({"query": "schema"})).await;
+    assert_eq!(result["tools"][0]["name"], "bad.schema");
+    assert_eq!(result["tools"][0]["schema_degraded"], true);
+    assert_eq!(result["tools"][0]["has_schema"], false);
+
+    let describe = find_tool(&tools, "host_tools_describe");
+    let output = describe
+        .execute(&context, json!({"name": "webxui_list_pages"}))
+        .await
+        .expect("readable describe");
+    let payload: Value = serde_json::from_str(&output.content).expect("describe json");
+    assert_eq!(payload["name"], "webxui.list_pages");
+    assert_eq!(payload["display_name"], "webxui_list_pages");
+    assert_eq!(payload["schema_degraded"], false);
+    assert!(payload["schema_note"].is_null());
+    let output = describe
+        .execute(&context, json!({"name": "bad_schema"}))
+        .await
+        .expect("degraded describe");
+    let payload: Value = serde_json::from_str(&output.content).expect("describe json");
+    assert_eq!(payload["schema_degraded"], true);
+    assert_eq!(payload["has_schema"], false);
+    assert!(payload["schema_note"].as_str().unwrap().contains("降级"));
+    for name in ["web-search.search", "web_search_search"] {
+        let error = describe
+            .execute(&context, json!({"name": name}))
+            .await
+            .expect_err("superseded tool");
+        assert!(error.to_string().contains("web_search"), "{error}");
+        assert!(error.to_string().contains("取代"), "{error}");
+    }
+
+    let call = find_tool(&tools, "host_tools_call");
+    assert_eq!(
+        call.permission_for(&json!({"name": "webxui_list_pages"})),
+        ToolPermission::ReadOnly
+    );
+    assert_eq!(
+        call.permission_for(&json!({"name": "bad_schema"})),
+        ToolPermission::Write
+    );
+    let output = call
+        .execute(&context, json!({"name": "webxui_list_pages", "arguments": {}}))
+        .await
+        .expect("call by readable name");
+    assert_eq!(output.content, "called \"webxui.list_pages\"");
+    let error = call
+        .execute(&context, json!({"name": "web-search.search"}))
+        .await
+        .expect_err("superseded call");
+    assert!(error.to_string().contains("web_search"), "{error}");
 }
 
 #[tokio::test]
