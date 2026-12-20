@@ -1036,8 +1036,23 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 800));
     body.dataset.md = String(Boolean(document.querySelector('.agent-file-markdown h1')));
     body.dataset.raw = String(Boolean(document.querySelector('.agent-file-preview-text')));
+    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    body.dataset.filehidescomposer = String(
+      Boolean(composer) &&
+        getComputedStyle(composer).display === 'none' &&
+        body.classList.contains('agent-file-tab-active'),
+    );
+    document.querySelector('.agent-chat-tabs .agent-chat-tab')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    body.dataset.maincomposer = String(
+      Boolean(composer) &&
+        getComputedStyle(composer).display !== 'none' &&
+        !body.classList.contains('agent-file-tab-active'),
+    );
   }, 1200);`,
-  { useractions: 'true', sendidle: 'true', sendgray: 'true', norole: 'true', chip: 'true', md: 'true', raw: 'false' },
+  { useractions: 'true', sendidle: 'true', sendgray: 'true', norole: 'true', chip: 'true', md: 'true', raw: 'false', filehidescomposer: 'true', maincomposer: 'true' },
+  3500,
+  '1024,800',
 );
 console.log('ui-dom markdown preview test passed');
 

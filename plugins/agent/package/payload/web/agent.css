@@ -1994,3 +1994,10 @@ html[data-theme="dark"] [data-a2ui-id="workspace_value"] { color: #b6c2d1 !impor
 html[data-theme="dark"] .agent-theme-toggle { color: #94a3b8; }
 html[data-theme="dark"] .agent-theme-toggle:hover { background: #1c2634; color: #6aa6ff; }
 html[data-theme="dark"] [data-a2ui-id="sidebar_footer"] { background: transparent !important; }
+
+/* 文件预览标签页隐藏底部输入区（含队列面板与移动端输入栏） */
+body.agent-file-tab-active [data-a2ui-id="composer"],
+body.agent-file-tab-active .agent-queue-panel,
+body.agent-file-tab-active .agent-mobile-composer-bar {
+  display: none !important;
+}
