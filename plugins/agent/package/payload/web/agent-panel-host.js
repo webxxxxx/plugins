@@ -51,7 +51,7 @@ function targetOrigin() {
 /**
  * 创建面板宿主。
  * @param {{ extensionClient: object, extensionHost: object, ui: object,
- *   actions?: object, getRegions?: () => {topbar?: HTMLElement|null, sidebar?: HTMLElement|null},
+ *   actions?: object, getRegions?: () => {topbar?: HTMLElement|null, sidebar?: HTMLElement|null, drawer?: HTMLElement|null, composer?: HTMLElement|null},
  *   renderIcon?: (name: string, size?: number) => Node,
  *   timings?: { token?: number, load?: number, ready?: number } }} options
  */
@@ -70,6 +70,7 @@ export function createPanelHost({
   let lastTopbar = null;
   let lastSidebar = null;
   let lastDrawer = null;
+  let lastComposer = null;
   let lastSignature = null;
 
   function close(reason = 'manual') {
@@ -365,7 +366,8 @@ export function createPanelHost({
     const regionsChanged =
       regions.topbar !== lastTopbar ||
       regions.sidebar !== lastSidebar ||
-      regions.drawer !== lastDrawer;
+      regions.drawer !== lastDrawer ||
+      regions.composer !== lastComposer;
     if (active && !panels.some((item) => item.id === active.extension?.id)) {
       close('extension-inactive');
     }
@@ -373,10 +375,12 @@ export function createPanelHost({
     lastTopbar = regions.topbar ?? null;
     lastSidebar = regions.sidebar ?? null;
     lastDrawer = regions.drawer ?? null;
+    lastComposer = regions.composer ?? null;
     lastSignature = signature;
     if (lastTopbar) lastTopbar.replaceChildren();
     if (lastSidebar) lastSidebar.replaceChildren();
     if (lastDrawer) lastDrawer.replaceChildren();
+    if (lastComposer) lastComposer.replaceChildren();
     for (const extension of panels) {
       const placement = panelPlacement(extension.placement);
       const region =
@@ -384,7 +388,9 @@ export function createPanelHost({
           ? lastSidebar
           : placement === 'drawer'
             ? lastDrawer
-            : lastTopbar;
+            : placement === 'composer'
+              ? lastComposer
+              : lastTopbar;
       if (!region) continue;
       const button = document.createElement('button');
       button.type = 'button';
@@ -393,7 +399,9 @@ export function createPanelHost({
           ? 'agent-panel-entry agent-panel-entry-sidebar'
           : placement === 'drawer'
             ? 'agent-panel-entry agent-panel-entry-drawer'
-            : 'agent-header-action agent-panel-entry';
+            : placement === 'composer'
+              ? 'agent-panel-entry agent-panel-entry-composer'
+              : 'agent-header-action agent-panel-entry';
       button.dataset.panelExtension = extension.id;
       button.title = `打开面板 ${extension.title || extension.id}`;
       button.setAttribute('aria-label', `打开面板 ${extension.title || extension.id}`);
@@ -415,7 +423,8 @@ export function createPanelHost({
     if (
       regions?.topbar === lastTopbar &&
       regions?.sidebar === lastSidebar &&
-      regions?.drawer === lastDrawer
+      regions?.drawer === lastDrawer &&
+      regions?.composer === lastComposer
     ) {
       return;
     }

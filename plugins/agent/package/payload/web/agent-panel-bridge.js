@@ -239,5 +239,5 @@ export function resolvePanelEntryUrl(entry, tokenBaseUrl) {
 
 /** 面板入口挂载位置；未知/缺失回退 topbar。 */
 export function panelPlacement(value) {
-  return ['topbar', 'sidebar', 'drawer'].includes(value) ? value : 'topbar';
+  return ['topbar', 'sidebar', 'drawer', 'composer'].includes(value) ? value : 'topbar';
 }

@@ -446,7 +446,7 @@ function showError(message) {
 }
 
 function ensurePanelRegions() {
-  const regions = { topbar: null, sidebar: null, drawer: null };
+  const regions = { topbar: null, sidebar: null, drawer: null, composer: null };
   const header = ensureHeaderControls();
   if (header?.root) {
     let node = header.root.querySelector('.agent-panel-entries-topbar');
@@ -474,6 +474,18 @@ function ensurePanelRegions() {
     document.body.append(drawer);
   }
   regions.drawer = drawer;
+  const composer = byId('composer');
+  if (composer) {
+    let node = composer.querySelector('.agent-panel-entries-composer');
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'agent-panel-entries agent-panel-entries-composer';
+      const box = composer.querySelector('.agent-composer-box');
+      if (box) composer.insertBefore(node, box);
+      else composer.prepend(node);
+    }
+    regions.composer = node;
+  }
   return regions;
 }
 

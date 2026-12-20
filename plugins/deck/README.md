@@ -123,7 +123,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   路径都按工作区解析为绝对路径。
 - 空状态不重复：后端仍为 CLI/工具调用保留“未找到 tracker 目录”warning，面板过滤该条。
 - `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
-  `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: topbar`，
+  `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: composer`（输入框上方工具条），
   `entry: index.html`；manifest 通过固定指针 `agentExtensions` 暴露给宿主，Agent 只负责
   发现/启停与提供 iframe 宿主，不出现 deck 专属能力或重复配置表单。
 - Deck 的配置（backend/workspace/tracker_root/read_only）仍归本插件的 `config/config.json`

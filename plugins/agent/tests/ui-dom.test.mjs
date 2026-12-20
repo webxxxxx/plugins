@@ -1811,6 +1811,24 @@ const panelExtensions = {
       reason: null,
       configurable: true,
     },
+    {
+      id: 'deck/composer',
+      pluginId: 'deck',
+      extensionId: 'composer',
+      title: '输入框上方板',
+      description: '输入框上方入口',
+      type: 'panel',
+      typeLabel: '面板',
+      entry: 'panel.html',
+      permissions: ['context.read'],
+      placement: 'composer',
+      icon: 'layers',
+      source: { kind: 'plugin', pluginId: 'deck', version: '0.1.0', enabled: true },
+      enabled: true,
+      status: 'active',
+      reason: null,
+      configurable: true,
+    },
   ],
   warnings: [],
 };
@@ -1848,6 +1866,8 @@ await runCheck(
     const entry = document.querySelector('[data-panel-extension="deck/board"]');
     const sidebarEntry = document.querySelector('[data-panel-extension="deck/sidebar"]');
     const drawerEntry = document.querySelector('[data-panel-extension="deck/drawer"]');
+    const composerEntry = document.querySelector('[data-panel-extension="deck/composer"]');
+    const composerRegion = document.querySelector('.agent-panel-entries-composer');
     body.dataset.panelentry = String(
       Boolean(entry) &&
         Boolean(entry.closest('[data-a2ui-id="header_actions"]')) &&
@@ -1855,6 +1875,9 @@ await runCheck(
         Boolean(sidebarEntry.closest('[data-a2ui-id="sidebar_footer"]')) &&
         Boolean(drawerEntry) &&
         Boolean(drawerEntry.closest('.agent-panel-drawer')) &&
+        Boolean(composerEntry) &&
+        Boolean(composerEntry.closest('.agent-panel-entries-composer')) &&
+        composerRegion?.nextElementSibling?.classList.contains('agent-composer-box') &&
         entry.scrollWidth <= entry.clientWidth + 1,
     );
     entry?.click();

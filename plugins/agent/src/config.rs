@@ -191,7 +191,10 @@ impl Config {
                     .as_object()
                     .ok_or_else(|| "host_tool_projects items must be objects".to_string())?;
                 for key in rule.keys() {
-                    if !matches!(key.as_str(), "projects" | "all_projects" | "groups" | "plugins") {
+                    if !matches!(
+                        key.as_str(),
+                        "projects" | "all_projects" | "groups" | "plugins"
+                    ) {
                         return Err(format!("unknown host_tool_projects key: {key}"));
                     }
                 }
@@ -200,13 +203,15 @@ impl Config {
                     None => Vec::new(),
                 };
                 let all_projects = match rule.get("all_projects") {
-                    Some(value) => value
-                        .as_bool()
-                        .ok_or_else(|| "host_tool_projects.all_projects must be a boolean".to_string())?,
+                    Some(value) => value.as_bool().ok_or_else(|| {
+                        "host_tool_projects.all_projects must be a boolean".to_string()
+                    })?,
                     None => false,
                 };
                 if !all_projects && projects.is_empty() {
-                    return Err("host_tool_projects requires projects or all_projects=true".to_string());
+                    return Err(
+                        "host_tool_projects requires projects or all_projects=true".to_string()
+                    );
                 }
                 let groups = match rule.get("groups") {
                     Some(value) => string_list(value, "host_tool_projects.groups")?,
@@ -433,7 +438,9 @@ mod tests {
         assert!(Config::parse_value(&json!({"tool_groups": "host_read"})).is_err());
         assert!(Config::parse_value(&json!({"tool_groups": [""]})).is_err());
         assert!(Config::parse_value(&json!({"resident_host_tools": [1]})).is_err());
-        assert!(Config::parse_value(&json!({"host_tool_projects": [{"groups": ["svcd"]}]})).is_err());
+        assert!(
+            Config::parse_value(&json!({"host_tool_projects": [{"groups": ["svcd"]}]})).is_err()
+        );
         assert!(Config::parse_value(&json!({
             "host_tool_projects": [{"projects": ["proj-a"], "unknown": true}]
         }))
