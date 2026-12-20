@@ -249,6 +249,43 @@ const triageInit = buildPanelMessage(
   allPermissions,
 );
 assert.deepEqual(triageInit.filter, { group: 'triage', label: '' });
+const envSummary = validatePanelMessage(
+  {
+    source: 'agent-panel',
+    version: 1,
+    type: 'summary',
+    items: [
+      {
+        id: 'environment',
+        label: '环境配置',
+        tone: 'gray',
+        icon: 'settings',
+        action: { type: 'open', view: 'environment' },
+      },
+    ],
+  },
+  allPermissions,
+);
+assert.equal(envSummary.ok, true);
+assert.deepEqual(envSummary.message.items[0].action, { type: 'open', view: 'environment' });
+assert.equal(
+  validatePanelMessage(
+    {
+      source: 'agent-panel',
+      version: 1,
+      type: 'summary',
+      items: [{ id: 'environment', action: { type: 'open', view: '' } }],
+    },
+    allPermissions,
+  ).ok,
+  false,
+);
+const envInit = buildPanelMessage(
+  'init',
+  { sessionId: 's1', workspace: 'D:/work', view: 'environment' },
+  allPermissions,
+);
+assert.equal(envInit.view, 'environment');
 assert.equal(
   validatePanelMessage(
     { source: 'agent-panel', version: 1, type: 'summary', items: [] },

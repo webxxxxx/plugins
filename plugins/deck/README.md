@@ -96,23 +96,25 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
   `issue_update` / `comment_add`，展示 efforts、地图/规格、任务列表、详情、标签、阻塞关系
   （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
-- 面板头部只保留一套紧凑的两行标题：第一行标题、后端与 tracker 摘要，第二行 Tracker 位置；
-  后端切换、位置、刷新、关闭图标集中在右侧，头部固定不随内容滚动。整个面板高度锁定在视口内，
-  只有 efforts 侧栏与主内容区各自滚动，避免滚动时标题栏被卷走。
-- 后端图标可切换已注册后端（本地 Markdown、本地 Git）；选择按当前 Agent 工作区保存在插件 `data/preferences.json`
-  （`preferences_set`），桌面版/Web 版共享，未选择时跟随插件配置。
-- Tracker 位置图标优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
+- 面板头部只保留 logo、工具名称和刷新/关闭图标，不展示后端与位置文本；头部固定不随内容
+  滚动，整个面板高度锁定在视口内，只有主内容区滚动。
+- 后端与 Tracker 位置设置移到环境配置视图（由胶囊条的「环境配置」/ `open` 动作的
+  `view=environment` 打开，也可从面板内返回列表）。后端切换与位置选择继续保存在插件
+  `data/preferences.json`，桌面版/Web 版共享，未选择时跟随插件配置。
+- Tracker 位置优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
   对话框 FolderBrowserDialog / macOS `choose folder` / Linux zenity 或 kdialog）；服务会话
   （Windows Session 0）或缺少桌面工具时自动回退到内置目录选择器（`list_directories`，列出
   服务端绝对目录、支持上一级/路径输入/当前工作区）。关联已有项目目录或 tracker 根目录
   （含尚无 tracker 的外部目录）后按当前工作区保存在插件 `data/preferences.json`，
   重载/切换会话/桌面版与 Web 版同步恢复，“使用当前工作区”清除；选择外部项目
   路径后打开/定位文件由 Agent 权限决定。
-- 内容区对齐 DSH Deck 面板的核心页面：efforts 侧栏；地图详情卡（标题/标签/进度/子票统计、
-  Destination/Notes/Decisions 等正文分段、开始/继续提示词与打开/定位）；任务列表 KPI
-  （可接/阻塞/已完成）、状态/标签筛选、排序、体检提示词；任务详情页（返回列表、正文、阻塞跳转、
-  “实施/新会话”两个动作、评论列表与发送评论）。已完成任务在列表和详情中显示绿色对勾，
-  状态文案统一为“已完成”。
+- 内容区不再保留 efforts 侧栏和地图摘要卡：顶部只显示筛选条件（全部/Open/已关闭/阻塞/可接/
+  诊断，更新/创建/编号↓/标题排序，以及彩色 label 筛选），下面是统一的跨 effort 列表。
+  列表项包含所有任务票和地图本身；地图项固定带 `wayfinder:map` 标签，点击后进入该
+  effort 的地图详情与相关票（带返回按钮）。地图列表视图（`view=maps`）只列地图，按最近
+  活动时间（子票 `updatedAt`）倒序排列。
+- 任务详情页（返回列表、正文、阻塞跳转、“实施/新会话”两个动作、评论列表与发送评论）；
+  已完成任务在列表和详情中显示绿色对勾，状态文案统一为“已完成”，状态 pill 不换行。
 - 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
   `enhancement`/`feature` 青、`wayfinder:map`/`wayfinder:grilling` 紫、`wayfinder:research` 蓝、
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
@@ -121,21 +123,25 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 地图/规格/任务正文与评论统一用 `deck-markdown.js` 做安全 Markdown 渲染（标题、列表、引用、
   表格、代码块、行内格式与白名单链接），代码块复制按钮可用；与 Agent 的 `agent-markdown.js`
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
-- 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图/体检”等模板填入
+- 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图”等模板填入
   Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`、`revealPath`、
   `notify`、`summary` 与 `close`；
-  响应 `init` / `theme` / `context` / `filter`，主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
+  响应 `init` / `theme` / `context` / `filter` / `view`，支持 `init.view` 与 `view` 消息切换
+  `environment` / `maps` / `task` 视图；主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
 - `summary` 把输入框上方胶囊条需要的摘要发给 Agent：统计整个快照的未完成可接/故障（`bug`）/诊断
-  （无标签或 `needs-triage`）数量，并提供“可接/故障/诊断”（打开面板并应用筛选）、“沉淀/交接”
-  （把对应提示词填入 Agent 输入框）与“打开任务板”动作；当前会话在办表有记录时还会带 `#票号`
-  项。Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。
-- 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到跨 effort 的“全部任务”视图，筛选与列表都按
-  整个快照计算，数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。
-  “未完成”筛选按未关闭任务渲染，不会因 stateFilter=open 显示空列表。侧栏顶部提供“全部任务”
-  入口，点选 effort 回到该 effort 的地图/任务视图并清空筛选。每个任务行显示它自己的全部
-  label 标签（如 bug / needs-triage / ready-for-agent），颜色与地图标签一致；不再用 effort
-  名称冒充标签。
+  （无标签或 `needs-triage`）数量，并提供：
+  - `entry`：当前会话在办表中按 `actionAt` 最新的一条任务，显示 `#票号`；已完成（`state`
+    为 closed/done 等）用灰色、未完成用蓝色，点击打开对应任务详情（`open` + `view=task`）；
+  - `maps`：地图列表，点击打开只列地图、按最近活动时间倒序的视图（`open` + `view=maps`）；
+  - `takeable`/`bug`/`triage`：打开面板并应用对应筛选；
+  - `fixate`/`handoff`：把提示词填入 Agent 输入框；
+  - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。
+  Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。
+- 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到统一列表，筛选与列表都按整个快照计算，
+  数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。每个任务行显示
+  它自己的全部 label 标签（如 bug / needs-triage / ready-for-agent），颜色与地图标签一致；
+  不再用 effort 名称冒充标签。
 - 面板刷新对齐 DSH 的探针节奏：面板可见时每 5 秒（DSH `probeIntervalMs`）调用 `revision` 轻量
   探针，只有 tracker 文件/在办表指纹变化才重新读取快照与在办表；页面隐藏时不探测；窗口获得焦点
   或重新可见时触发探针并限制 60 秒一次（DSH `syncFocusProbeMinMs`）；面板内操作仍立即刷新。

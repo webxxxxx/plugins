@@ -6,8 +6,8 @@ import { renderMarkdown } from './deck-markdown.js';
 import {
   canComment,
   canEdit,
+  currentRouteItem,
   filterAndSortTickets,
-  healthPrompt,
   isAbsoluteLocalPath,
   issuePrompt,
   joinLocalPath,
@@ -21,10 +21,10 @@ import {
   splitTrackerPath,
   statusLabel,
   summaryItems,
-  summaryParts,
   ticketCounts,
   ticketGroupOf,
   ticketLabels,
+  unifiedListItems,
 } from './deck-panel-model.js';
 
 const ui = pluginUI();
@@ -38,7 +38,10 @@ function createPanel() {
     activeEffort: null,
     activeIssueId: null,
     loading: false,
-    global: false,
+    global: true,
+    environment: false,
+    mapsOnly: false,
+    pendingView: null,
     error: '',
     notice: '',
     initEffort: 'default',
@@ -130,7 +133,10 @@ function createPanel() {
       state.host.locale = typeof data.locale === 'string' ? data.locale : 'zh-CN';
       state.picker = { ...state.picker, open: false, error: '' };
       state.backendPicker = { ...state.backendPicker, open: false, error: '' };
-      state.global = false;
+      state.global = true;
+      state.environment = data.view === 'environment';
+      state.mapsOnly = data.view === 'maps';
+      state.pendingView = data.view === 'task' ? 'task' : null;
       state.pendingFilter = normalizeHostFilter(data.filter);
       applyTheme(data.theme);
       sendToHost({ type: 'ready' });
@@ -151,8 +157,29 @@ function createPanel() {
       state.filter = filter.group;
       state.labelFilter = filter.label;
       state.global = true;
+      state.environment = false;
+      state.mapsOnly = false;
+      state.activeEffort = null;
       state.activeIssueId = null;
       state.detail = null;
+      render();
+      return;
+    }
+    if (data.type === 'view') {
+      const view = data.view;
+      state.environment = view === 'environment';
+      state.mapsOnly = view === 'maps';
+      state.pendingView = view === 'task' ? 'task' : null;
+      state.global = true;
+      state.activeEffort = null;
+      state.activeIssueId = null;
+      state.detail = null;
+      if (view === 'task') {
+        void openCurrentTask().then((opened) => {
+          if (!opened) render();
+        });
+        return;
+      }
       render();
       return;
     }
@@ -166,7 +193,10 @@ function createPanel() {
         state.backendPicker = { ...state.backendPicker, open: false, error: '' };
         state.filter = 'all';
         state.labelFilter = '';
-        state.global = false;
+        state.global = true;
+        state.environment = false;
+        state.mapsOnly = false;
+        state.pendingView = null;
         state.commentDraft = '';
         loadWorkspaceState({ resetSelection: true });
       } else {
@@ -509,27 +539,42 @@ function createPanel() {
         state.activeIssueId = null;
         state.mapView = null;
         state.detail = null;
-        state.global = false;
+        state.global = true;
         state.commentDraft = '';
+        if (!pendingFilter) {
+          state.filter = 'all';
+          state.labelFilter = '';
+        }
       }
       const efforts = Array.isArray(snapshot.efforts) ? snapshot.efforts : [];
-      if (!state.activeEffort || !efforts.some((effort) => effort.slug === state.activeEffort)) {
-        state.activeEffort = efforts[0]?.slug ?? null;
+      if (
+        state.activeEffort &&
+        !efforts.some((effort) => effort.slug === state.activeEffort)
+      ) {
+        state.activeEffort = null;
         state.activeIssueId = null;
         state.mapView = null;
         state.detail = null;
-        state.filter = 'all';
-        state.labelFilter = '';
+        state.global = true;
+        if (!pendingFilter) {
+          state.filter = 'all';
+          state.labelFilter = '';
+        }
       }
       if (pendingFilter) {
         state.filter = pendingFilter.group;
         state.labelFilter = pendingFilter.label;
         state.global = true;
+        state.environment = false;
       }
-      if (state.activeEffort) {
+      if (state.activeEffort && !state.global) {
         await loadEffort(state.activeEffort, { keepIssue: !resetSelection });
       }
       await fetchWorkRoute();
+      if (state.pendingView === 'task') {
+        state.pendingView = null;
+        await openCurrentTask();
+      }
       sendSummary();
       if (!silent) await refreshRevision();
     } catch (error) {
@@ -653,9 +698,11 @@ function createPanel() {
     state.activeIssueId = null;
     state.detail = null;
     state.commentDraft = '';
+    state.activeEffort = slug;
     state.filter = 'all';
     state.labelFilter = '';
     state.global = false;
+    state.environment = false;
     render();
     try {
       await loadEffort(slug, { keepIssue: false });
@@ -663,6 +710,35 @@ function createPanel() {
       state.loading = false;
       render();
     }
+  }
+
+  async function openCurrentTask() {
+    const current = currentRouteItem(state.workRoute);
+    if (!current?.ticketKey) return false;
+    const key = String(current.ticketKey).replace(/^#/, '');
+    const items = unifiedListItems(state.snapshot);
+    const issues = items.filter((item) => !item.mapItem);
+    const match =
+      issues.find((item) => item.title && item.title === current.title) ??
+      issues.find(
+        (item) => String(item.number) === key || item.slug === key || item.id === key,
+      );
+    if (!match) {
+      const effort = Array.isArray(state.snapshot?.efforts)
+        ? state.snapshot.efforts.find((item) => item.slug === key)
+        : null;
+      if (effort) {
+        await selectEffort(effort.slug);
+        return true;
+      }
+      return false;
+    }
+    state.environment = false;
+    state.mapsOnly = false;
+    state.global = true;
+    state.activeEffort = null;
+    await selectIssue(match.id);
+    return true;
   }
 
   async function selectIssue(id) {
@@ -737,15 +813,6 @@ function createPanel() {
     showNotice('已把地图提示词填入 Agent 输入框');
   }
 
-  function promptHealthCheck() {
-    sendToHost({
-      type: 'insertPrompt',
-      text: healthPrompt(state.snapshot?.workspace ?? ''),
-      send: false,
-    });
-    showNotice('已把体检提示词填入 Agent 输入框');
-  }
-
   function absoluteOpenPath(path) {
     const base =
       state.snapshot?.workspace || currentLocation().workspace || state.host.workspace || '';
@@ -763,29 +830,8 @@ function createPanel() {
   }
 
   function renderHeader() {
-    const status = byId('status_line');
-    const backendLine = byId('backend_line');
-    if (status) {
-      if (!state.snapshot) {
-        status.textContent = state.hosted ? '正在读取本地 tracker…' : '等待 Agent 面板上下文…';
-        if (backendLine) backendLine.textContent = '';
-      } else {
-        const parts = summaryParts(state.snapshot);
-        if (backendLine) backendLine.textContent = parts.backendLine;
-        status.textContent = parts.details;
-      }
-    }
-    const workspace = byId('workspace_line');
-    if (workspace) {
-      const label = locationLabel();
-      workspace.textContent = label ? `Tracker 位置：${label}` : 'Tracker 位置：等待 Agent 工作区';
-    }
     const refresh = byId('refresh_button');
     if (refresh) refresh.disabled = state.loading;
-    const location = byId('location_button');
-    if (location) location.disabled = state.loading || !state.host.workspace;
-    const backend = byId('backend_button');
-    if (backend) backend.disabled = state.loading || !state.snapshot;
   }
 
   function renderNotice() {
@@ -795,73 +841,7 @@ function createPanel() {
     node.hidden = !state.notice;
   }
 
-  function renderSidebar() {
-    const list = byId('effort_list');
-    if (!list) return;
-    clear(list);
-    if (!state.snapshot) return;
-    const efforts = Array.isArray(state.snapshot.efforts) ? state.snapshot.efforts : [];
-    if (efforts.length === 0) return;
-    const allIssues = efforts.flatMap((effort) =>
-      Array.isArray(effort.issues) ? effort.issues : [],
-    );
-    const allButton = el(
-      'button',
-      `deck-effort-all${state.global ? ' active' : ''}`,
-    );
-    allButton.type = 'button';
-    allButton.dataset.effort = 'all';
-    allButton.title = '查看全部 effort 的任务';
-    const allHead = el('div', 'deck-effort-head');
-    allHead.append(el('span', 'deck-effort-title', '全部任务'));
-    const allOpen = allIssues.filter((issue) => issue.isOpen !== false).length;
-    allHead.append(el('span', 'deck-effort-count', `${allOpen}/${allIssues.length}`));
-    allButton.append(allHead);
-    allButton.append(
-      el('div', 'deck-effort-meta', `${efforts.length} 个 effort · 跨 effort 汇总`),
-    );
-    allButton.addEventListener('click', () => {
-      state.global = true;
-      state.filter = 'all';
-      state.labelFilter = '';
-      state.activeIssueId = null;
-      state.detail = null;
-      state.commentDraft = '';
-      render();
-    });
-    list.append(allButton);
-    for (const effort of efforts) {
-      const button = el(
-        'button',
-        `deck-effort${effort.slug === state.activeEffort ? ' active' : ''}`,
-      );
-      button.type = 'button';
-      button.dataset.effort = effort.slug;
-      button.title = effort.path;
-      const head = el('div', 'deck-effort-head');
-      head.append(el('span', 'deck-effort-title', effort.title || effort.slug));
-      const issues = Array.isArray(effort.issues) ? effort.issues : [];
-      const openCount = issues.filter((issue) => issue.isOpen !== false).length;
-      head.append(el('span', 'deck-effort-count', `${openCount}/${issues.length}`));
-      if (issues.length > 0 && openCount === 0) head.append(doneCheck());
-      const meta = el(
-        'div',
-        'deck-effort-meta',
-        `${effort.slug} · ${effort.map ? 'map' : '无 map'}${effort.spec ? ' · spec' : ''}`,
-      );
-      button.append(head, meta);
-      const progress = effort.map?.progress ?? null;
-      if (typeof progress === 'number') {
-        const bar = el('div', 'deck-progress');
-        const fill = el('span', 'deck-progress-fill');
-        fill.style.width = `${Math.max(0, Math.min(100, progress))}%`;
-        bar.append(fill);
-        button.append(bar);
-      }
-      button.addEventListener('click', () => selectEffort(effort.slug));
-      list.append(button);
-    }
-  }
+
 
   function labelChip(label) {
     return el('span', `deck-label is-${labelTone(label)}`, label);
@@ -986,39 +966,15 @@ function createPanel() {
   }
 
   function renderToolbar(container, tickets) {
-    const counts = ticketCounts(tickets);
-    const kpi = el('div', 'deck-kpi');
-    const kpis = [
-      ['takeable', '可接', counts.takeable],
-      ['blocked', '阻塞', counts.blocked],
-      ['closed', '已完成', counts.closed],
-    ];
-    for (const [key, label, value] of kpis) {
-      const box = el(
-        'button',
-        `deck-kpi-card${state.filter === key ? ' active' : ''}`,
-      );
-      box.type = 'button';
-      box.append(el('span', 'deck-kpi-value', String(value)));
-      box.append(el('span', 'deck-kpi-label', label));
-      box.addEventListener('click', () => {
-        state.filter = state.filter === key ? 'all' : key;
-        render();
-      });
-      kpi.append(box);
-    }
-    container.append(kpi);
-
     const toolbar = el('div', 'deck-toolbar');
     const filters = el('div', 'deck-filters');
     const filterItems = [
       ['all', '全部'],
-      ['open', '未完成'],
-      ['triage', '诊断'],
+      ['open', 'Open'],
+      ['closed', '已关闭'],
+      ['blocked', '阻塞'],
       ['takeable', '可接'],
-      ['claimed', '已认领'],
-      ['blocked', '被阻塞'],
-      ['closed', '已完成'],
+      ['triage', '诊断'],
     ];
     for (const [key, label] of filterItems) {
       const button = el('button', `deck-filter${state.filter === key ? ' active' : ''}`, label);
@@ -1032,10 +988,36 @@ function createPanel() {
     }
     toolbar.append(filters);
 
+    const sortRow = el('div', 'deck-filters deck-sort-filters');
+    for (const [value, label] of [
+      ['updated', '更新'],
+      ['created', '创建'],
+      ['number', '编号↓'],
+      ['title', '标题'],
+    ]) {
+      const button = el(
+        'button',
+        `deck-filter deck-sort-filter${state.sort === value ? ' active' : ''}`,
+        label,
+      );
+      button.type = 'button';
+      button.dataset.sort = value;
+      button.addEventListener('click', () => {
+        state.sort = value;
+        render();
+      });
+      sortRow.append(button);
+    }
+    toolbar.append(sortRow);
+
     const labels = ticketLabels(tickets);
     if (labels.length) {
-      const labelRow = el('div', 'deck-filters');
-      const all = el('button', `deck-filter${state.labelFilter === '' ? ' active' : ''}`, '全部标签');
+      const labelRow = el('div', 'deck-filters deck-label-filters');
+      const all = el(
+        'button',
+        `deck-filter${state.labelFilter === '' ? ' active' : ''}`,
+        '全部',
+      );
       all.type = 'button';
       all.addEventListener('click', () => {
         state.labelFilter = '';
@@ -1045,10 +1027,11 @@ function createPanel() {
       for (const label of labels) {
         const button = el(
           'button',
-          `deck-filter${state.labelFilter === label ? ' active' : ''}`,
+          `deck-filter deck-label-filter is-${labelTone(label)}${state.labelFilter === label ? ' active' : ''}`,
           label,
         );
         button.type = 'button';
+        button.dataset.label = label;
         button.addEventListener('click', () => {
           state.labelFilter = state.labelFilter === label ? '' : label;
           render();
@@ -1057,31 +1040,6 @@ function createPanel() {
       }
       toolbar.append(labelRow);
     }
-
-    const sortWrap = el('label', 'deck-sort');
-    sortWrap.append(document.createTextNode('排序'));
-    const select = document.createElement('select');
-    select.className = 'deck-select';
-    for (const [value, label] of [
-      ['number', '编号'],
-      ['title', '标题'],
-      ['status', '状态'],
-    ]) {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = label;
-      option.selected = state.sort === value;
-      select.append(option);
-    }
-    select.addEventListener('change', () => {
-      state.sort = select.value;
-      render();
-    });
-    sortWrap.append(select);
-    toolbar.append(sortWrap);
-
-    const health = actionButton('体检', promptHealthCheck, '检查当前 tracker 的健康状况并给出建议');
-    toolbar.append(health);
     container.append(toolbar);
   }
 
@@ -1112,7 +1070,13 @@ function createPanel() {
     row.type = 'button';
     row.dataset.issueId = issue.id;
     const top = el('div', 'deck-ticket-top');
-    top.append(el('span', 'deck-ticket-number', issue.number != null ? `#${issue.number}` : '#'));
+    top.append(
+      el(
+        'span',
+        'deck-ticket-number',
+        issue.mapItem ? '地图' : issue.number != null ? `#${issue.number}` : '#',
+      ),
+    );
     top.append(el('span', 'deck-ticket-title', issue.title || issue.slug));
     if (issue.isOpen === false) top.append(doneCheck());
     top.append(
@@ -1126,20 +1090,22 @@ function createPanel() {
     const meta = el('div', 'deck-ticket-meta');
     for (const label of issue.labels ?? []) meta.append(labelChip(label));
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
-    if (ticketGroupOf(issue, tickets) === 'blocked') {
+    if (!issue.mapItem && ticketGroupOf(issue, tickets) === 'blocked') {
       meta.append(el('span', 'deck-blocked-badge', '被阻塞'));
     }
     row.append(meta);
-    if (Array.isArray(issue.blockedBy) && issue.blockedBy.length && !blockerRow(issue, tickets)) {
+    if (!issue.mapItem && Array.isArray(issue.blockedBy) && issue.blockedBy.length && !blockerRow(issue, tickets)) {
       row.append(el('div', 'deck-blockers', `阻塞引用：${issue.blockedBy.join('、')}`));
     }
-    row.addEventListener('click', () => selectIssue(issue.id));
+    row.addEventListener('click', () =>
+      issue.mapItem && issue.effort ? selectEffort(issue.effort) : selectIssue(issue.id),
+    );
     return row;
   }
 
   function renderTickets(container, tickets) {
     if (tickets.length === 0) {
-      container.append(el('div', 'deck-empty', '这个 effort 还没有 issue 文件。'));
+      container.append(el('div', 'deck-empty', '当前 tracker 还没有任务。'));
       return;
     }
     const groups = [
@@ -1160,7 +1126,7 @@ function createPanel() {
       container.append(section);
     };
     if (state.filter === 'open' || state.filter === 'triage') {
-      const label = state.filter === 'triage' ? '诊断' : '未完成';
+      const label = state.filter === 'triage' ? '诊断' : 'Open';
       const items = filterAndSortTickets(tickets, {
         tickets,
         group: state.filter,
@@ -1186,6 +1152,20 @@ function createPanel() {
   }
 
   function renderEffortView(container) {
+    const bar = el('div', 'deck-back-bar');
+    bar.append(
+      actionButton(state.mapsOnly ? '← 地图列表' : '← 全部任务', () => {
+        state.global = true;
+        state.activeEffort = null;
+        state.mapView = null;
+        state.filter = 'all';
+        state.labelFilter = '';
+        state.activeIssueId = null;
+        state.detail = null;
+        render();
+      }),
+    );
+    container.append(bar);
     renderMapCard(container);
     const view = state.mapView;
     if (!view) return;
@@ -1195,39 +1175,106 @@ function createPanel() {
   }
 
   function renderGlobalView(container) {
-    const efforts = Array.isArray(state.snapshot?.efforts) ? state.snapshot.efforts : [];
-    const tickets = [];
-    for (const effort of efforts) {
-      for (const issue of Array.isArray(effort.issues) ? effort.issues : []) {
-        tickets.push({ ...issue });
+    if (state.mapsOnly) {
+      const bar = el('div', 'deck-back-bar');
+      bar.append(
+        actionButton('← 全部任务', () => {
+          state.mapsOnly = false;
+          state.global = true;
+          render();
+        }),
+      );
+      container.append(bar);
+      const maps = filterAndSortTickets(
+        unifiedListItems(state.snapshot).filter((item) => item.mapItem),
+        { group: 'all', sort: 'updated' },
+      );
+      const section = el('section', 'deck-ticket-group is-map-list');
+      section.append(el('h3', 'deck-section-title', `地图列表（${maps.length}）`));
+      const list = el('div', 'deck-ticket-list');
+      for (const map of maps) list.append(renderTicketRow(map, maps));
+      section.append(list);
+      container.append(section);
+      if (maps.length === 0) {
+        container.append(el('div', 'deck-empty', '当前 tracker 还没有地图。'));
       }
+      return;
     }
-    const head = el('section', 'deck-card deck-global-card');
-    head.append(el('div', 'deck-card-title', '全部任务'));
-    const filterNames = {
-      all: '全部',
-      open: '未完成',
-      triage: '诊断',
-      takeable: '可接',
-      claimed: '已认领',
-      blocked: '被阻塞',
-      closed: '已完成',
-    };
-    const filterParts = [];
-    if (state.filter !== 'all') filterParts.push(filterNames[state.filter] || state.filter);
-    if (state.labelFilter) filterParts.push(`标签 ${state.labelFilter}`);
+    const tickets = unifiedListItems(state.snapshot);
+    renderToolbar(container, tickets);
+    renderTickets(container, tickets);
+  }
+
+  function renderEnvironmentView(container) {
+    const bar = el('div', 'deck-back-bar');
+    bar.append(
+      actionButton('← 返回任务列表', () => {
+        state.environment = false;
+        state.mapsOnly = false;
+        state.global = true;
+        render();
+      }),
+    );
+    container.append(bar);
+    const head = el('section', 'deck-card deck-env-head');
+    head.append(el('div', 'deck-card-title', '环境配置'));
     head.append(
       el(
         'div',
         'deck-card-meta',
-        `${efforts.length} 个 effort · ${tickets.length} 张任务${
-          filterParts.length ? ` · 当前筛选：${filterParts.join(' · ')}` : ''
-        }`,
+        state.host.workspace
+          ? `当前工作区：${state.host.workspace}`
+          : '未收到当前会话工作区',
       ),
     );
     container.append(head);
-    renderToolbar(container, tickets);
-    renderTickets(container, tickets);
+
+    const backendCard = el('section', 'deck-card deck-env-card');
+    backendCard.append(el('div', 'deck-env-label', '后端'));
+    const override = currentBackend();
+    const backendLine = el(
+      'div',
+      'deck-env-value',
+      override
+        ? `已选择：${override}`
+        : `跟随插件配置（${state.snapshot?.backend || 'local-markdown'}）`,
+    );
+    backendLine.id = 'env_backend_line';
+    backendCard.append(backendLine);
+    backendCard.append(
+      el(
+        'div',
+        'deck-card-meta',
+        '切换本地 Markdown 或本地 Git 后端；选择按当前工作区保存。',
+      ),
+    );
+    const backendButton = actionButton('切换后端', openBackendPicker);
+    backendButton.id = 'env_backend_button';
+    backendButton.classList.add('deck-primary');
+    backendButton.disabled = state.loading || !state.snapshot;
+    backendCard.append(backendButton);
+    container.append(backendCard);
+
+    const locationCard = el('section', 'deck-card deck-env-card');
+    locationCard.append(el('div', 'deck-env-label', 'Tracker 位置'));
+    const locationLine = el(
+      'div',
+      'deck-env-value',
+      locationLabel()
+        ? `当前位置：${locationLabel()}`
+        : '等待 Agent 工作区',
+    );
+    locationLine.id = 'env_location_line';
+    locationCard.append(locationLine);
+    locationCard.append(
+      el('div', 'deck-card-meta', '关联已有 tracker 目录，或清除关联后跟随当前会话工作区。'),
+    );
+    const locationButton = actionButton('更改 Tracker 位置', openLocationPicker);
+    locationButton.id = 'env_location_button';
+    locationButton.classList.add('deck-primary');
+    locationButton.disabled = state.loading || !state.host.workspace;
+    locationCard.append(locationButton);
+    container.append(locationCard);
   }
 
   function renderIssuePage(container) {
@@ -1544,7 +1591,6 @@ function createPanel() {
         errorBox.append(actionButton('重试', () => loadSnapshot()));
       }
     }
-    renderSidebar();
     const main = byId('main_area');
     if (!main) return;
     clear(main);
@@ -1562,7 +1608,12 @@ function createPanel() {
       warning.textContent = warnings.join(' · ');
       main.append(warning);
     }
-    if (!state.activeEffort) {
+    if (state.environment) {
+      renderEnvironmentView(main);
+      renderOverlays();
+      return;
+    }
+    if (!Array.isArray(state.snapshot.efforts) || state.snapshot.efforts.length === 0) {
       const hasOverride = Boolean(state.locations[state.host.workspace || '']);
       const init = el('section', 'deck-card deck-init');
       init.append(
@@ -1621,8 +1672,6 @@ function createPanel() {
     byId('refresh_button')?.addEventListener('click', () =>
       loadWorkspaceState({ resetSelection: false }),
     );
-    byId('location_button')?.addEventListener('click', openLocationPicker);
-    byId('backend_button')?.addEventListener('click', openBackendPicker);
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
     document.addEventListener('click', (event) => {

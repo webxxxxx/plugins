@@ -175,9 +175,17 @@ export function validatePanelMessage(raw, permissions = []) {
         }
         if (rawAction.type === 'open') {
           for (const key of Object.keys(rawAction)) {
-            if (key !== 'type') return { ok: false, error: `summary action 包含未知字段：${key}` };
+            if (!['type', 'view'].includes(key)) {
+              return { ok: false, error: `summary action 包含未知字段：${key}` };
+            }
           }
-          action = { type: 'open' };
+          if (
+            rawAction.view !== undefined &&
+            (typeof rawAction.view !== 'string' || rawAction.view.length === 0 || rawAction.view.length > 64)
+          ) {
+            return { ok: false, error: 'summary action view 必须是 1..64 个字符' };
+          }
+          action = { type: 'open', ...(rawAction.view ? { view: rawAction.view } : {}) };
         } else if (rawAction.type === 'filter') {
           for (const key of Object.keys(rawAction)) {
             if (!['type', 'filter', 'label'].includes(key)) {
@@ -265,6 +273,9 @@ export function buildPanelMessage(type, snapshot = {}, permissions = []) {
       theme,
       locale,
       ...(filter ? { filter } : {}),
+      ...(typeof snapshot.view === 'string' && snapshot.view
+        ? { view: snapshot.view.slice(0, 64) }
+        : {}),
     };
   }
   if (type === 'theme') {

@@ -2013,6 +2013,21 @@ await runCheck(
       type: 'summary',
       items: [
         {
+          id: 'entry',
+          label: '#42',
+          tone: 'blue',
+          icon: 'pin',
+          title: '当前任务：#42（未完成）',
+          action: { type: 'open', view: 'task' },
+        },
+        {
+          id: 'maps',
+          label: '地图列表',
+          tone: 'purple',
+          icon: 'map',
+          action: { type: 'open', view: 'maps' },
+        },
+        {
           id: 'takeable',
           label: '可接',
           count: 3,
@@ -2028,6 +2043,13 @@ await runCheck(
           icon: 'note',
           action: { type: 'insertPrompt', text: '请沉淀结论' },
         },
+        {
+          id: 'environment',
+          label: '环境配置',
+          tone: 'gray',
+          icon: 'settings',
+          action: { type: 'open', view: 'environment' },
+        },
       ],
     });
     await new Promise((r) => setTimeout(r, 220));
@@ -2035,17 +2057,36 @@ await runCheck(
       '.agent-composer-seg[data-composer-segment="takeable"]',
     );
     const fixateSeg = document.querySelector('.agent-composer-seg[data-composer-segment="fixate"]');
+    const envSeg = document.querySelector(
+      '.agent-composer-seg[data-composer-segment="environment"]',
+    );
+    const mapsSeg = document.querySelector('.agent-composer-seg[data-composer-segment="maps"]');
+    const entryButton = document.querySelector('[data-panel-extension="deck/composer"]');
+    const entryDuplicated = Boolean(
+      document.querySelector('.agent-composer-seg[data-composer-segment="entry"]'),
+    );
     const summaryRendered = Boolean(
       summarySeg?.classList.contains('is-green') &&
         summarySeg?.textContent.includes('可接') &&
         summarySeg?.textContent.includes('3') &&
-        Boolean(summaryFrame),
+        Boolean(summaryFrame) &&
+        entryButton?.dataset?.composerEntry === 'true' &&
+        entryButton?.classList.contains('is-blue') &&
+        entryButton?.textContent.includes('#42') &&
+        !entryDuplicated &&
+        mapsSeg?.textContent.includes('地图列表') &&
+        envSeg?.textContent.includes('环境配置'),
     );
     summarySeg?.click();
     await new Promise((r) => setTimeout(r, 300));
     iframe = document.querySelector('.agent-panel-frame');
     overlay = document.querySelector('.agent-panel-overlay');
     const summaryFilterInit = received().find((item) => item.type === 'init');
+    envSeg?.click();
+    await new Promise((r) => setTimeout(r, 160));
+    const envViewMessage = received().some(
+      (item) => item.type === 'view' && item.view === 'environment',
+    );
     fixateSeg?.click();
     await new Promise((r) => setTimeout(r, 220));
     body.dataset.panelsummary = String(
@@ -2053,6 +2094,7 @@ await runCheck(
         Boolean(iframe) &&
         Boolean(overlay) &&
         summaryFilterInit?.filter?.group === 'takeable' &&
+        envViewMessage &&
         document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value ===
           '请沉淀结论',
     );

@@ -511,6 +511,7 @@ export function createPanelHost({
       workspace: snapshot.workspace ?? '',
       locale: snapshot.locale ?? 'zh-CN',
       initialFilter: options.filter ?? null,
+      initialView: options.view ?? null,
     };
     active = state;
     for (const button of globalThis.document.querySelectorAll('.agent-panel-entry')) {
@@ -611,12 +612,26 @@ export function createPanelHost({
       theme: extensionHost.theme,
       locale: extensionHost.locale ?? state.locale,
       ...(state.initialFilter ? { filter: state.initialFilter } : {}),
+      ...(state.initialView ? { view: state.initialView } : {}),
     };
   }
 
   function runSummaryAction(extension, action) {
     if (!action || typeof action !== 'object') return;
     if (action.type === 'open') {
+      if (action.view) {
+        if (active?.extension?.id === extension.id) {
+          post(active, {
+            source: 'agent-host',
+            version: PANEL_PROTOCOL_VERSION,
+            type: 'view',
+            view: action.view,
+          });
+        } else {
+          open(extension, { view: action.view });
+        }
+        return;
+      }
       if (active?.extension?.id === extension.id) close('manual');
       else open(extension);
       return;
@@ -736,6 +751,9 @@ export function createPanelHost({
               ? lastComposer
               : lastTopbar;
       if (!region) continue;
+      const summaryItems = composerSummaries.get(extension.id) ?? [];
+      const entryItem =
+        placement === 'composer' ? summaryItems.find((item) => item.id === 'entry') : null;
       const button = document.createElement('button');
       button.type = 'button';
       button.className =
@@ -744,24 +762,32 @@ export function createPanelHost({
           : placement === 'drawer'
             ? 'agent-panel-entry agent-panel-entry-drawer'
             : placement === 'composer'
-              ? 'agent-panel-entry agent-panel-entry-composer'
+              ? `agent-panel-entry agent-panel-entry-composer${entryItem ? ` is-${entryItem.tone || 'gray'}` : ''}`
               : 'agent-header-action agent-panel-entry';
       button.dataset.panelExtension = extension.id;
-      button.title = `打开面板 ${extension.title || extension.id}`;
-      button.setAttribute('aria-label', `打开面板 ${extension.title || extension.id}`);
+      if (entryItem) button.dataset.composerEntry = 'true';
+      button.title = entryItem?.title || `打开面板 ${extension.title || extension.id}`;
+      button.setAttribute(
+        'aria-label',
+        entryItem?.title || `打开面板 ${extension.title || extension.id}`,
+      );
       button.setAttribute('aria-pressed', String(active?.extension?.id === extension.id));
       if (active?.extension?.id === extension.id) button.classList.add('is-active');
-      if (renderIcon) button.append(renderIcon(extension.icon || 'layers', 14));
+      if (renderIcon) {
+        button.append(renderIcon(entryItem?.icon || extension.icon || 'layers', 14));
+      }
       const label = document.createElement('span');
-      label.textContent = extension.title || extension.id;
+      label.textContent = entryItem?.label || extension.title || extension.id;
       button.append(label);
       button.addEventListener('click', () => {
-        if (active?.extension?.id === extension.id) close('manual');
+        if (entryItem?.action) runSummaryAction(extension, entryItem.action);
+        else if (active?.extension?.id === extension.id) close('manual');
         else open(extension);
       });
       region.append(button);
       if (placement === 'composer') {
-        for (const item of composerSummaries.get(extension.id) ?? []) {
+        for (const item of summaryItems) {
+          if (item.id === 'entry') continue;
           region.append(composerSegmentButton(extension, item));
         }
         void ensureComposerSummary(extension);
