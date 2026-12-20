@@ -1247,6 +1247,34 @@
       "effect": "write"
     },
     {
+      "name": "preferences_get",
+      "desc": "读取 Agent 界面通用设置（目前为下一步建议胶囊开关）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "preferences_set",
+      "desc": "保存 Agent 界面通用设置；开关只影响界面显示，不改变工具注册",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestionsEnabled": {
+            "type": "boolean",
+            "description": "是否在输入框上方显示下一步建议胶囊"
+          }
+        },
+        "required": [
+          "suggestionsEnabled"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "mcp_toggle_tool",
       "desc": "开启或禁用某个 MCP server 的工具",
       "inputSchema": {

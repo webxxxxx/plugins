@@ -25,8 +25,9 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, chatError, panelToken, panelTokenError }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError }) {
   const sessionSearchValue = sessionSearch ?? null;
+  const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
   const panelTokenValue = panelToken ?? { token: 'tok', url: '/plugin-ui/deck/tok/', expiresIn: 3600 };
   const extensionsValue = extensions ?? {
@@ -104,6 +105,7 @@ const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
 const sessionSearch = ${JSON.stringify(sessionSearchValue)};
 const mcpList = ${JSON.stringify(mcpListValue)};
 const extensionsState = ${JSON.stringify(extensionsValue)};
+const preferences = ${JSON.stringify(preferencesValue)};
 const chatError = ${JSON.stringify(chatError ?? null)};
 const panelToken = ${JSON.stringify(panelTokenValue)};
 const panelTokenError = ${JSON.stringify(panelTokenError ?? null)};
@@ -114,6 +116,13 @@ export function pluginUI() {
       globalThis.__pluginCalls = [...(globalThis.__pluginCalls ?? []), name];
       globalThis.__pluginArgs = [...(globalThis.__pluginArgs ?? []), { name, args }];
       if (name === 'state' || name === 'sessions_list') return JSON.stringify(state);
+      if (name === 'preferences_get') return JSON.stringify(preferences);
+      if (name === 'preferences_set') {
+        if (typeof args.suggestionsEnabled === 'boolean') {
+          preferences.suggestionsEnabled = args.suggestionsEnabled;
+        }
+        return JSON.stringify(preferences);
+      }
       if (name === 'session_switch') {
         state.session_id = args.session_id;
         state.sessions = (state.sessions ?? []).map((session) => ({
@@ -318,13 +327,67 @@ const stateProcess = {
       tool_calls: [
         { id: 'p1', name: 'exec', arguments: '{"argv":["git","status"]}' },
         { id: 'p2', name: 'read_file', arguments: '{"path":"notes.txt"}' },
+        {
+          id: 'p3',
+          name: 'exec',
+          arguments:
+            '{"argv":["powershell.exe","-NoProfile","-Command","Get-ChildItem -Path \'D:\\\\learn\\\\harness_workspace\\\\plugins\'"],"description":"查看插件目录"}',
+        },
       ],
       tool_call_id: null,
       image_count: 0,
     },
     { role: 'tool', content: 'M notes.txt', tool_calls: [], tool_call_id: 'p1', image_count: 0 },
     { role: 'tool', content: 'hello', tool_calls: [], tool_call_id: 'p2', image_count: 0 },
+    { role: 'tool', content: 'plugins', tool_calls: [], tool_call_id: 'p3', image_count: 0 },
     { role: 'assistant', content: '完成。', tool_calls: [], tool_call_id: null, image_count: 0 },
+  ],
+};
+
+const suggestionItems = [
+  {
+    intro: '先看结论',
+    prompt: '/review 先看结论',
+    reason: '刚完成调研',
+    gain: '拿到复核意见',
+    cost: '需要几分钟',
+    priority: 9,
+  },
+  {
+    intro: '补一条测试',
+    prompt: '/tdd 补一条测试',
+    reason: '还缺边界用例',
+    gain: '覆盖空输入',
+    cost: '需要多写一个用例',
+    priority: 4,
+  },
+];
+
+const stateSuggestions = {
+  ...stateMarkdown,
+  user_prompts: ['继续'],
+  messages: [
+    { role: 'user', content: '继续', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 's1',
+          name: 'suggest_next_steps',
+          arguments: JSON.stringify({ items: suggestionItems }),
+        },
+      ],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    {
+      role: 'tool',
+      content: '{"accepted":true}',
+      tool_calls: [],
+      tool_call_id: 's1',
+      image_count: 0,
+    },
   ],
 };
 
@@ -1003,7 +1066,9 @@ await runCheck(
         latest.includes('读取文件') &&
         !latest.includes('步') &&
         labels.some((node) => node.textContent.includes('执行命令') && node.textContent.includes('git status')) &&
-        labels.some((node) => node.textContent.includes('读取文件') && node.textContent.includes('notes.txt')),
+        labels.some((node) => node.textContent.includes('读取文件') && node.textContent.includes('notes.txt')) &&
+        labels.some((node) => node.textContent.includes('执行命令') && node.textContent.includes('查看插件目录')) &&
+        !labels.some((node) => node.textContent.includes('powershell.exe')),
     );
     body.dataset.processtitle = String(execLabel?.title === 'git status');
     body.dataset.processlimit = String(Boolean(processBody) && getComputedStyle(processBody).overflowY === 'auto');
@@ -2641,3 +2706,130 @@ await runCheck(
   '390,844',
 );
 console.log('ui-dom mobile scroll bottom test passed');
+
+const suggestionTurnMessages = stateSuggestions.messages.map((message) => ({
+  ...message,
+  tool_calls: (message.tool_calls ?? []).map((call) =>
+    call.name === 'suggest_next_steps' ? { ...call, id: 's2' } : call,
+  ),
+  tool_call_id: message.tool_call_id === 's1' ? 's2' : message.tool_call_id,
+}));
+
+await runCheck(
+  browser,
+  makeStub({ state: stateSuggestions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const host = document.querySelector('.agent-suggestions');
+    const pills = [...document.querySelectorAll('.agent-suggestion-pill')];
+    const pop = document.querySelector('.agent-suggestion-pop');
+    const rows = [...(pop?.querySelectorAll('.agent-suggestion-pop-row') ?? [])].map(
+      (row) => row.textContent,
+    );
+    body.dataset.suggestrender = String(
+      pills.length === 2 &&
+        pills[0].textContent === '先看结论' &&
+        pills[1].textContent === '补一条测试',
+    );
+    body.dataset.suggestpop = String(
+      rows.length === 4 &&
+        rows[0].includes('推荐分') &&
+        rows[0].includes('9') &&
+        rows[1].includes('理由') &&
+        rows[1].includes('刚完成调研') &&
+        rows[2].includes('优点') &&
+        rows[2].includes('拿到复核意见') &&
+        rows[3].includes('缺点') &&
+        rows[3].includes('需要几分钟'),
+    );
+    document.querySelector('.agent-suggestion-close')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    body.dataset.suggestclose = String(Boolean(host) && host.hidden === true);
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'turn_done',
+      session_id: 'session-1',
+      messages: ${JSON.stringify(suggestionTurnMessages)},
+    });
+    await new Promise((r) => setTimeout(r, 180));
+    const reopened = [...document.querySelectorAll('.agent-suggestion-pill')];
+    body.dataset.suggestreopen = String(
+      reopened.length === 2 && Boolean(host) && host.hidden === false,
+    );
+    reopened[0]?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    body.dataset.suggestfill = String(
+      input?.value === '/review 先看结论' && Boolean(host) && host.hidden === true,
+    );
+  }, 1100);`,
+  {
+    suggestrender: 'true',
+    suggestpop: 'true',
+    suggestclose: 'true',
+    suggestreopen: 'true',
+    suggestfill: 'true',
+  },
+  5000,
+);
+console.log('ui-dom next-step suggestions test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateSuggestions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
+    nav.find((node) => node.textContent.includes('通用'))?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const desc = document.querySelector('.agent-settings-general-card .agent-settings-card-desc')?.textContent ?? '';
+    const switchButton = document.querySelector('.agent-settings-switch');
+    body.dataset.generaldesc = String(
+      desc.includes('工具仍正常注册') && switchButton?.getAttribute('aria-checked') === 'true',
+    );
+    switchButton?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const toggleCalls = (globalThis.__pluginArgs ?? []).filter(
+      (call) => call.name === 'preferences_set',
+    );
+    body.dataset.generaltoggle = String(
+      toggleCalls.length === 1 &&
+        toggleCalls[0].args.suggestionsEnabled === false &&
+        document.querySelector('.agent-settings-switch')?.getAttribute('aria-checked') === 'false',
+    );
+    document.querySelector('.agent-settings-close')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const host = document.querySelector('.agent-suggestions');
+    body.dataset.generalhidden = String(Boolean(host) && host.hidden === true);
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    nav.find((node) => node.textContent.includes('通用'))?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('.agent-settings-switch')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const allToggleCalls = (globalThis.__pluginArgs ?? []).filter(
+      (call) => call.name === 'preferences_set',
+    );
+    document.querySelector('.agent-settings-close')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.generalshown = String(
+      allToggleCalls.length === 2 &&
+        allToggleCalls[1].args.suggestionsEnabled === true &&
+        Boolean(host) &&
+        host.hidden === false &&
+        document.querySelectorAll('.agent-suggestion-pill').length === 2,
+    );
+  }, 1200);`,
+  {
+    generaldesc: 'true',
+    generaltoggle: 'true',
+    generalhidden: 'true',
+    generalshown: 'true',
+  },
+  6000,
+);
+console.log('ui-dom general suggestion setting test passed');

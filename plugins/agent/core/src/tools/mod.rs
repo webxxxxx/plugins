@@ -6,6 +6,7 @@ pub mod file;
 mod path;
 pub mod plugin;
 pub mod subagent;
+pub mod suggest;
 
 use std::sync::Arc;
 
@@ -19,5 +20,6 @@ pub(crate) fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(file::GrepTool),
         Arc::new(file::GlobTool),
         Arc::new(exec::ExecTool::new()),
+        Arc::new(suggest::SuggestNextStepsTool),
     ]
 }
