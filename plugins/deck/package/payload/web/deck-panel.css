@@ -308,8 +308,6 @@ html[data-theme="dark"] .deck-label.is-gray { color: var(--deck-muted); backgrou
   font-size: 12px;
   line-height: 1.65;
   overflow-wrap: anywhere;
-  max-height: 360px;
-  overflow: auto;
 }
 .deck-markdown > :first-child { margin-top: 0; }
 .deck-markdown > :last-child { margin-bottom: 0; }
