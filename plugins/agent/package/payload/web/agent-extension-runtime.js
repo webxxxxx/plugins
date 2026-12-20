@@ -1,7 +1,10 @@
-// 内容扩展运行时：按 active content 扩展懒加载入口模块并注册渲染器。
-// 这里只处理扩展模块的生命周期；具体匹配/渲染由扩展入口通过 content.register 提供。
+// 扩展模块运行时：按 active 的 content / interactive 扩展懒加载入口模块。
+// 入口模块通过 context.content.register 或 context.interactions.register 注册能力；
+// 面板扩展（panel）由自己的 iframe 宿主处理，不在这里动态 import。
 
 import { registerContentEnhancer } from './agent-content.js';
+
+const MODULE_TYPES = new Set(['content', 'interactive']);
 
 function signature(record) {
   return [
@@ -56,7 +59,7 @@ async function entryUrl(record, ui) {
     return new URL(record.entry, import.meta.url).href;
   }
   const pluginId = record.source?.pluginId || record.pluginId;
-  if (!pluginId) throw new Error(`外部内容扩展 ${record.id} 缺少来源插件 id`);
+  if (!pluginId) throw new Error(`外部扩展 ${record.id} 缺少来源插件 id`);
   const token = await ui.hostRequest(
     `/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`,
     { method: 'POST' },
@@ -66,7 +69,7 @@ async function entryUrl(record, ui) {
   return new URL(record.entry, base).href;
 }
 
-function activationContext(record, host, controller, cleanups) {
+function activationContext(record, host, interactions, controller, cleanups) {
   const context = {
     extension: record,
     signal: controller.signal,
@@ -78,6 +81,7 @@ function activationContext(record, host, controller, cleanups) {
         return unregister;
       },
     },
+    interactions,
     onDispose(callback) {
       if (typeof callback === 'function') cleanups.push(callback);
     },
@@ -107,19 +111,24 @@ function activateModule(module, context) {
           ? module.default
           : null;
   if (!activator) {
-    throw new Error('内容扩展入口必须导出 activate(context)');
+    throw new Error('扩展入口必须导出 activate(context)');
   }
   const cleanup = activator(context);
   if (typeof cleanup === 'function') context.onDispose(cleanup);
 }
 
 /**
- * 创建内容扩展运行时。
+ * 创建扩展模块运行时。
  *
- * `sync()` 只在真正需要增强可见内容时调用：它会按扩展列表加载缺少的入口模块，
- * 卸载被停用/替换的扩展；模块入口再把渲染器注册到 `agent-content.js` 的管线里。
+ * `sync()` 只在真正需要渲染可见内容时调用：它按扩展列表加载缺少的入口模块，
+ * 卸载被停用/替换的扩展。模块入口再把渲染器或交互 kind 注册到核心模块里。
  */
-export function createContentRuntime({ ui, extensionClient, extensionHost }) {
+export function createExtensionModuleRuntime({
+  ui,
+  extensionClient,
+  extensionHost,
+  interactions,
+}) {
   const loaded = new Map();
   const failed = new Map();
   let pending = null;
@@ -133,7 +142,7 @@ export function createContentRuntime({ ui, extensionClient, extensionHost }) {
       try {
         cleanup();
       } catch (error) {
-        console.warn(`清理内容扩展 ${id} 失败`, error);
+        console.warn(`清理扩展 ${id} 失败`, error);
       }
     }
     state.cleanups.length = 0;
@@ -144,11 +153,13 @@ export function createContentRuntime({ ui, extensionClient, extensionHost }) {
       try {
         await extensionClient.load();
       } catch (error) {
-        console.warn('读取扩展列表失败，内容扩展暂不加载', error);
+        console.warn('读取扩展列表失败，扩展模块暂不加载', error);
         return;
       }
     }
-    const active = extensionClient.active('content');
+    const active = extensionClient.state.extensions.filter(
+      (record) => record.status === 'active' && MODULE_TYPES.has(record.type),
+    );
     const desired = new Map(active.map((record) => [record.id, record]));
     for (const [id, state] of [...loaded]) {
       const next = desired.get(id);
@@ -175,10 +186,16 @@ export function createContentRuntime({ ui, extensionClient, extensionHost }) {
         if (state.controller.signal.aborted) continue;
         activateModule(
           module,
-          activationContext(record, extensionHost, state.controller, state.cleanups),
+          activationContext(
+            record,
+            extensionHost,
+            interactions,
+            state.controller,
+            state.cleanups,
+          ),
         );
       } catch (error) {
-        console.warn(`加载内容扩展 ${record.id} 失败`, error);
+        console.warn(`加载扩展 ${record.id} 失败`, error);
         if (loaded.get(record.id) === state) {
           dispose(record.id);
           failed.set(record.id, sig);

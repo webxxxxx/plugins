@@ -3,7 +3,8 @@ import { renderMarkdown } from './agent-markdown.js';
 import { enhanceContent } from './agent-content.js';
 import { createExtensionClient } from './agent-extensions-client.js';
 import { createExtensionHostContext } from './agent-extensions-context.js';
-import { createContentRuntime } from './agent-content-runtime.js';
+import { createExtensionModuleRuntime } from './agent-extension-runtime.js';
+import { createInteractionSystem } from './agent-interactions.js';
 import { renderExtensionSettings } from './agent-settings-extensions.js';
 
 const ui = pluginUI();
@@ -11,7 +12,14 @@ const extensionClient = createExtensionClient((name, args, options) =>
   ui.invoke(name, args, options),
 );
 const extensionHost = createExtensionHostContext();
-const contentRuntime = createContentRuntime({ ui, extensionClient, extensionHost });
+const interactionSystem = createInteractionSystem();
+const extensionRuntime = createExtensionModuleRuntime({
+  ui,
+  extensionClient,
+  extensionHost,
+  interactions: interactionSystem.forExtensions(),
+});
+interactionSystem.store.subscribe(() => updateSendButton());
 const byId = (id) => document.querySelector(`[data-a2ui-id="${id}"]`);
 const promptInput = () => byId('prompt_input')?.querySelector('textarea');
 const sessionList = () => byId('session_list');
@@ -2956,6 +2964,7 @@ async function ensureHistoryForTurn(turnNumber) {
     view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
     if (view.mainMessagesOffset >= previousOffset) break;
   }
+  interactionSystem.applyMessages(view.sessionId, view.mainMessages, view.mainMessagesOffset);
   paintMessages(view.mainMessages, null, { autoScroll: false });
 }
 
@@ -3003,6 +3012,11 @@ async function loadOlderMessages() {
       data.messages_total ?? view.mainMessages.length,
     );
     view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
+    interactionSystem.applyMessages(
+      view.sessionId,
+      view.mainMessages,
+      view.mainMessagesOffset,
+    );
     paintMessages(view.mainMessages, null, { autoScroll: false });
     if (scroller) {
       const added = Math.max(0, scroller.scrollHeight - previousHeight);
@@ -3339,7 +3353,7 @@ function appendUserAttachments(container, attachments) {
   }
 }
 
-function buildUserMessageNode(content, turnNumber, time, attachments = []) {
+function buildUserMessageNode(content, turnNumber, time, attachments = [], interactionSummaries = null) {
   const wrap = document.createElement('div');
   wrap.className = 'agent-msg agent-user-wrap';
   if (Number.isFinite(turnNumber)) wrap.dataset.agentTurn = String(turnNumber);
@@ -3360,8 +3374,21 @@ function buildUserMessageNode(content, turnNumber, time, attachments = []) {
       note.textContent = `已加载技能 ${command.name}`;
       node.append(note);
     }
-  } else {
+  } else if (content) {
     node.textContent = escapeText(content);
+  }
+  const summaries = Array.isArray(interactionSummaries) ? interactionSummaries : [];
+  if (summaries.length) {
+    const box = document.createElement('div');
+    box.className = 'agent-user-interactions';
+    for (const item of summaries) {
+      const line = document.createElement('div');
+      line.className = 'agent-user-interaction-summary';
+      line.textContent = `已选择：${item.summary || (item.selected ?? []).join('、')}`;
+      line.title = `${item.kind}/${item.interactionId}`;
+      box.append(line);
+    }
+    node.append(box);
   }
   const meta = document.createElement('div');
   meta.className = 'agent-user-meta';
@@ -3378,7 +3405,16 @@ function buildUserMessageNode(content, turnNumber, time, attachments = []) {
   copyButton.addEventListener('click', async (event) => {
     event.stopPropagation();
     try {
-      await navigator.clipboard.writeText(escapeText(content));
+      await navigator.clipboard.writeText(
+        [
+          escapeText(content),
+          ...summaries.map(
+            (item) => `已选择：${item.summary || (item.selected ?? []).join('、')}`,
+          ),
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      );
       copyButton.replaceChildren(iconSvg('check', 13));
       copyButton.title = '已复制';
       copyButton.setAttribute('aria-label', '已复制');
@@ -3403,8 +3439,8 @@ function buildUserMessageNode(content, turnNumber, time, attachments = []) {
   return wrap;
 }
 
-function appendUser(content, turnNumber, time, attachments = [], target = null, { scroll = true } = {}) {
-  const wrap = buildUserMessageNode(content, turnNumber, time, attachments);
+function appendUser(content, turnNumber, time, attachments = [], target = null, { scroll = true, interactionSummaries = null } = {}) {
+  const wrap = buildUserMessageNode(content, turnNumber, time, attachments, interactionSummaries);
   if (target) {
     target.append(wrap);
   } else if (view.virtualList) {
@@ -3462,13 +3498,21 @@ function createFileChip(filePath, label) {
   return wrap;
 }
 
-function enhanceAssistantContent(content, filePaths, signal = null) {
+function enhanceAssistantContent(
+  content,
+  filePaths,
+  signal = null,
+  sourceMessageIndex = null,
+  readOnly = false,
+) {
   void (async () => {
-    await contentRuntime.sync();
+    await extensionRuntime.sync();
     if (signal?.aborted || !content.isConnected) return;
     await enhanceContent(content, {
       filePaths,
       signal,
+      sourceMessageIndex,
+      readOnly,
       theme: extensionHost.theme,
       locale: extensionHost.locale,
       sessionId: extensionHost.sessionId,
@@ -3855,14 +3899,21 @@ function appendToolResult(container, message, toolName) {
   return details;
 }
 
-function appendAssistantMessage(container, message, filePaths = [], signal = null) {
+function appendAssistantMessage(
+  container,
+  message,
+  filePaths = [],
+  signal = null,
+  sourceMessageIndex = null,
+  readOnly = false,
+) {
   const node = document.createElement('div');
   node.className = 'agent-msg agent-assistant';
   if (message.content) {
     const content = document.createElement('div');
     content.className = 'agent-content';
     content.innerHTML = renderMarkdown(message.content);
-    enhanceAssistantContent(content, filePaths, signal);
+    enhanceAssistantContent(content, filePaths, signal, sourceMessageIndex, readOnly);
     node.append(content);
   }
   for (const call of message.tool_calls ?? []) appendToolCard(node, call);
@@ -3882,6 +3933,8 @@ function paintMessages(messages, childId = null, renderOptions = {}) {
     userTurnOffset: childId ? 0 : view.mainUserTurnsBefore,
     userPrompts: childId ? [] : view.userPrompts ?? [],
     userAttachments: childId ? [] : view.userAttachments ?? [],
+    messageOffset: childId ? 0 : view.mainMessagesOffset ?? 0,
+    readOnly: Boolean(childId),
     ...renderOptions,
   });
 }
@@ -4196,6 +4249,7 @@ function renderBlockElement(block, context) {
     }
   };
   for (const message of block.messages ?? []) {
+    const sourceMessageIndex = context.messageIndexes?.get(message) ?? null;
     if (message.role === 'system') {
       pendingContexts.push(message);
       continue;
@@ -4207,7 +4261,11 @@ function renderBlockElement(block, context) {
       if (time === undefined && turn === context.totalUsers) time = context.lastUserAt;
       const displayContent = context.userPrompts[turn - 1] ?? message.content;
       const attachments = context.userAttachments[turn - 1] ?? [];
-      el.append(buildUserMessageNode(displayContent, turn, time, attachments));
+      const summaries =
+        sourceMessageIndex != null
+          ? context.interactionSummaries?.get(sourceMessageIndex) ?? null
+          : null;
+      el.append(buildUserMessageNode(displayContent, turn, time, attachments, summaries));
       flushContexts();
       rendered += 1;
       continue;
@@ -4230,6 +4288,8 @@ function renderBlockElement(block, context) {
           content,
           context.turnFiles.get(turnNumber) ?? [],
           contentSignal,
+          sourceMessageIndex,
+          context.readOnly,
         );
         wrapper.append(label, content);
         addStep('思考', wrapper);
@@ -4265,6 +4325,8 @@ function renderBlockElement(block, context) {
         message,
         context.turnFiles.get(turnNumber) ?? [],
         contentSignal,
+        sourceMessageIndex,
+        context.readOnly,
       );
       el.append(wrapper);
       rendered += 1;
@@ -4298,6 +4360,23 @@ function renderMessages(messages, options = {}) {
   const userAttachments = Array.isArray(options.userAttachments) ? options.userAttachments : [];
   const lastUserAt = options.lastUserAt ?? null;
   const turnOffset = Number(options.userTurnOffset ?? 0);
+  const messageOffset = Number(options.messageOffset ?? 0);
+  const messageIndexes = new Map();
+  const interactionSummaries = new Map();
+  (messages ?? []).forEach((message, index) => {
+    const sourceIndex = messageOffset + index;
+    messageIndexes.set(message, sourceIndex);
+    if (
+      message.role === 'user' &&
+      Array.isArray(message.interaction_responses) &&
+      message.interaction_responses.length > 0
+    ) {
+      interactionSummaries.set(
+        sourceIndex,
+        interactionSystem.describeResponses(message.interaction_responses, messages ?? [], messageOffset),
+      );
+    }
+  });
   const totalUsers =
     (messages ?? []).filter((message) => message.role === 'user').length + turnOffset;
   const blocks = groupMessagesIntoBlocks(messages ?? [], turnOffset);
@@ -4330,6 +4409,10 @@ function renderMessages(messages, options = {}) {
       turnFiles,
       totalUsers,
       turnOffset,
+      messageOffset,
+      messageIndexes,
+      interactionSummaries,
+      readOnly: Boolean(options.readOnly),
     },
   };
   recomputeVirtualOffsets(vl);
@@ -5775,14 +5858,16 @@ function updateSendButton() {
   if (!send) return;
   const readonly = view.activeTab !== 'main';
   const hasInput = composerHasInput();
-  const showStop = !readonly && !hasInput && Boolean(view.running);
+  const hasSelection = interactionSystem.hasPendingSelections(view.sessionId);
+  const hasContent = hasInput || hasSelection;
+  const showStop = !readonly && !hasContent && Boolean(view.running);
   const action = showStop ? 'stop' : 'send';
   if (send.dataset.agentAction !== action) {
     send.dataset.agentAction = action;
     send.replaceChildren(iconSvg(action, 16));
   }
   const cancelling = showStop && Boolean(view.cancelling);
-  send.disabled = readonly || cancelling || (!showStop && !hasInput);
+  send.disabled = readonly || cancelling || (!showStop && !hasContent);
   const title = showStop ? (view.cancelling ? '正在停止…' : '停止') : '发送';
   send.title = title;
   send.setAttribute('aria-label', title);
@@ -6587,6 +6672,12 @@ async function refresh({ skipStatic = false } = {}) {
       data.messages_total ?? view.mainMessages.length,
     );
     view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
+    interactionSystem.applyMessages(
+      view.sessionId,
+      view.mainMessages,
+      view.mainMessagesOffset,
+    );
+    await extensionRuntime.sync().catch(() => {});
     if (view.activeTab === 'main') {
       paintMessages(view.mainMessages);
       resetTurnRailState();
@@ -6678,8 +6769,16 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
   const attachments = visible
     ? [...(queuedAttachments ?? view.pendingAttachments)]
     : [];
-  if (!text && attachments.length === 0) return;
+  const interactionResponses =
+    visible && queuedAttachments === undefined
+      ? interactionSystem.collectResponses(view.sessionId)
+      : [];
+  if (!text && attachments.length === 0 && interactionResponses.length === 0) return;
   if (visible && view.running) {
+    if (interactionResponses.length > 0) {
+      showError('当前回合运行中，请等待结束后再提交选择');
+      return;
+    }
     view.queuedPrompts = [
       ...(view.queuedPrompts ?? []),
       { id: queuedPromptId(), text, attachments },
@@ -6698,45 +6797,61 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
   view.liveProcess = null;
   view.liveReasoning = null;
   view.lastTurnError = null;
-  const contextCommand = text === '/compact' || text === '/clear';
+  const contextCommand =
+    interactionResponses.length === 0 && (text === '/compact' || text === '/clear');
   if (visible && !contextCommand) {
     const now = Date.now();
     view.userTimes = [...(view.userTimes ?? []), now];
     view.lastUserAt = now;
     view.userPrompts = [...(view.userPrompts ?? []), text];
     view.userAttachments = [...(view.userAttachments ?? []), attachments];
-    appendUser(text, undefined, now, attachments);
+    const summaries = interactionResponses.length
+      ? interactionSystem.describeResponses(
+          interactionResponses,
+          view.mainMessages ?? [],
+          view.mainMessagesOffset,
+        )
+      : null;
+    appendUser(text, undefined, now, attachments, null, {
+      interactionSummaries: summaries,
+    });
   } else {
     appendStreamingContent(`执行 ${text}`, 'agent-compaction');
   }
   updateChrome();
   try {
-    const raw = await ui.invoke(
-      'chat',
-      {
-        prompt: text,
-        attachments: attachments.map((attachment) => ({
-          name: attachment.name,
-          path: attachment.path,
-          mime: attachment.mime,
-          kind: attachment.kind,
-          size: attachment.size,
-        })),
-      },
-      { timeoutMs: 30000 },
-    );
+    const payload = {
+      prompt: text,
+      attachments: attachments.map((attachment) => ({
+        name: attachment.name,
+        path: attachment.path,
+        mime: attachment.mime,
+        kind: attachment.kind,
+        size: attachment.size,
+      })),
+    };
+    if (interactionResponses.length > 0) {
+      payload.interaction_responses = interactionResponses;
+    }
+    const raw = await ui.invoke('chat', payload, { timeoutMs: 30000 });
     const data = JSON.parse(raw);
     if (visible) {
       view.pendingAttachments = [];
       renderComposerToolbar();
     }
+    if (interactionResponses.length > 0) {
+      const sessionId = view.sessionId || data.session_id;
+      if (sessionId) interactionSystem.markAnswered(sessionId, interactionResponses);
+    }
     if (!view.sessionId && data.session_id) {
       view.sessionId = data.session_id;
       await refreshSessions();
     }
+    updateSendButton();
   } catch (error) {
     view.running = false;
     updateChrome();
+    updateSendButton();
     showTurnError(`发送失败：${error.message ?? error}`);
   }
 }
@@ -7362,6 +7477,11 @@ function handleMessage(method, params) {
         params.messages_total ?? view.mainMessages.length,
       );
       view.mainUserTurnsBefore = Number(params.user_turns_before ?? 0);
+      interactionSystem.applyMessages(
+        view.sessionId,
+        view.mainMessages,
+        view.mainMessagesOffset,
+      );
       updateChrome();
       if (view.activeTab === 'main') {
         paintMessages(view.mainMessages);
@@ -7389,6 +7509,11 @@ function handleMessage(method, params) {
       );
       view.mainUserTurnsBefore = Number(
         params.user_turns_before ?? view.mainUserTurnsBefore,
+      );
+      interactionSystem.applyMessages(
+        view.sessionId,
+        view.mainMessages,
+        view.mainMessagesOffset,
       );
       updateChrome();
       if (view.activeTab === 'main') {
@@ -7448,8 +7573,9 @@ function bindEvents() {
 
   const submit = async () => {
     const value = input?.value ?? '';
-    if (!value.trim() && view.pendingAttachments.length === 0) return;
-    if (await handleLocalSlash(value)) {
+    const hasSelection = interactionSystem.hasPendingSelections(view.sessionId);
+    if (!value.trim() && view.pendingAttachments.length === 0 && !hasSelection) return;
+    if (!hasSelection && (await handleLocalSlash(value))) {
       if (input) input.value = '';
       autoSize(input);
       updateSendButton();
@@ -7461,7 +7587,8 @@ function bindEvents() {
     sendPrompt(value);
   };
   send?.addEventListener('click', async () => {
-    if (!composerHasInput() && view.running) {
+    const hasSelection = interactionSystem.hasPendingSelections(view.sessionId);
+    if (!composerHasInput() && !hasSelection && view.running) {
       await cancelRun();
       return;
     }

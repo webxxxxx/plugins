@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.34",
+      "date": "2026-12-20",
+      "changes": [
+        "新增通用交互协议与内置 question 交互扩展：chat 支持 interaction_responses（仅 kind/interactionId/sourceMessageIndex/selected option id，可无文字仅选择发送），后端按来源 assistant 消息校验交互类型、题目/选项/单选多选、重复与过期，并持久化到用户消息 metadata；模型只收到受控序列化的选择结果。前端新增交互 kind 注册核心与状态存储，question 扩展在回复原位置渲染 radio/checkbox 并随清单注入结构化 model syntax；支持虚拟列表重建/刷新后保留选择、提交后锁定、失败回滚、用户气泡选择摘要，以及 fork/rewind/裁剪后按 metadata 重建已答状态。"
+      ]
+    },
+    {
       "version": "0.41.33",
       "date": "2026-12-20",
       "changes": [

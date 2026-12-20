@@ -52,6 +52,7 @@ fn text_message(role: Role, content: &str) -> StoredMessage {
         tool_calls: Vec::new(),
         tool_call_id: None,
         images: Vec::new(),
+        metadata: None,
     }
 }
 
@@ -71,7 +72,7 @@ fn blob_record(turn: u64, tool_call_id: &str, blob_id: BlobRef, bytes: usize) ->
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.to_string()),
             images: Vec::new(),
-        
+            metadata: None,
         reasoning_content: None,},
     }
 }
@@ -380,6 +381,7 @@ async fn stored_messages_preserve_reasoning_content() {
                     tool_calls: Vec::new(),
                     tool_call_id: None,
                     images: Vec::new(),
+                    metadata: None,
                 },
             },
         )
@@ -880,7 +882,7 @@ async fn stored_messages_preserve_image_inputs() {
                     tool_calls: Vec::new(),
                     tool_call_id: None,
                     images: vec![ImageInput::new("image/png", data_url.clone())],
-                
+                    metadata: None,
                 reasoning_content: None,},
             },
         )

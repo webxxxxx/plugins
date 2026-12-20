@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, chatError }) {
   const sessionSearchValue = sessionSearch ?? null;
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
   const extensionsValue = extensions ?? {
@@ -69,6 +69,22 @@ function makeStub({ state, filePreview, filePreviewError, subagentChildren, back
         reason: null,
         configurable: false,
       },
+      {
+        id: 'agent/question',
+        pluginId: 'agent',
+        extensionId: 'question',
+        title: '提问选项',
+        description: '',
+        type: 'interactive',
+        typeLabel: '交互',
+        entry: 'extensions/question/index.js',
+        permissions: [],
+        source: { kind: 'builtin', pluginId: 'agent' },
+        enabled: true,
+        status: 'active',
+        reason: null,
+        configurable: false,
+      },
     ],
     warnings: [],
   };
@@ -87,6 +103,7 @@ const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
 const sessionSearch = ${JSON.stringify(sessionSearchValue)};
 const mcpList = ${JSON.stringify(mcpListValue)};
 const extensionsState = ${JSON.stringify(extensionsValue)};
+const chatError = ${JSON.stringify(chatError ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -117,6 +134,7 @@ export function pluginUI() {
       if (name === 'jobs_output') return JSON.stringify({ ok: true, job: { output: jobsOutput } });
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
       if (name === 'model_save') return JSON.stringify({ ok: true });
+      if (name === 'chat' && chatError) throw new Error(chatError);
       if (name === 'mcp_list') return JSON.stringify(mcpList);
       if (name === 'extensions_list' || name === 'extensions_refresh') {
         return JSON.stringify(extensionsState);
@@ -1508,6 +1526,188 @@ await runCheck(
   8000,
 );
 console.log('ui-dom mermaid content extension test passed');
+
+const questionContent =
+  '请选择：\n\n```question\n{"id":"deploy-mode","title":"选择部署方式","description":"挑一个方案","multiple":false,"options":[{"id":"docker","label":"Docker 部署"},{"id":"native","label":"原生二进制"}]}\n```\n\n```question\n{"id":"features","title":"需要哪些功能","multiple":true,"options":[{"id":"logs","label":"日志"},{"id":"metrics","label":"指标"},{"id":"alerts","label":"告警"}]}\n```';
+
+const stateQuestion = {
+  ...stateMarkdown,
+  user_prompts: ['选部署'],
+  messages: [
+    { role: 'user', content: '选部署', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: questionContent,
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateQuestion }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const widgets = [...document.querySelectorAll('.agent-question')];
+    const first = widgets[0];
+    const second = widgets[1];
+    const firstInputs = first ? [...first.querySelectorAll('input')] : [];
+    const secondInputs = second ? [...second.querySelectorAll('input')] : [];
+    body.dataset.qrender = String(
+      widgets.length === 2 &&
+        firstInputs.length === 2 &&
+        firstInputs.every((input) => input.type === 'radio') &&
+        secondInputs.length === 3 &&
+        secondInputs.every((input) => input.type === 'checkbox'),
+    );
+    firstInputs[0]?.click();
+    secondInputs[0]?.click();
+    secondInputs[2]?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    body.dataset.qsend = String(Boolean(send && !send.disabled));
+
+    // 刷新会重画虚拟列表；选择应通过 store 恢复。
+    document.querySelector('[data-a2ui-id="refresh_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const restored = [...document.querySelectorAll('.agent-question')];
+    const restoredFirst = restored[0] ? [...restored[0].querySelectorAll('input')] : [];
+    const restoredSecond = restored[1] ? [...restored[1].querySelectorAll('input')] : [];
+    body.dataset.qrestore = String(
+      restored.length === 2 &&
+        restoredFirst[0]?.checked === true &&
+        restoredFirst[1]?.checked === false &&
+        restoredSecond[0]?.checked === true &&
+        restoredSecond[2]?.checked === true,
+    );
+
+    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const chat = (globalThis.__pluginArgs ?? []).find((call) => call.name === 'chat');
+    const responses = chat?.args?.interaction_responses;
+    body.dataset.qsubmit = String(
+      Boolean(chat) &&
+        chat.args.prompt === '' &&
+        Array.isArray(responses) &&
+        responses.length === 2 &&
+        Object.keys(responses[0]).sort().join(',') ===
+          'interactionId,kind,selected,sourceMessageIndex' &&
+        responses[0].kind === 'question' &&
+        responses[0].interactionId === 'deploy-mode' &&
+        responses[0].sourceMessageIndex === 1 &&
+        responses[0].selected.join(',') === 'docker' &&
+        responses[1].interactionId === 'features' &&
+        responses[1].selected.join(',') === 'logs,alerts',
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    const answered = [...document.querySelectorAll('.agent-question')];
+    const a1 = answered[0] ? [...answered[0].querySelectorAll('input')] : [];
+    const a2 = answered[1] ? [...answered[1].querySelectorAll('input')] : [];
+    body.dataset.qanswered = String(
+      answered.length === 2 &&
+        answered.every((item) => item.classList.contains('is-answered')) &&
+        a1[0]?.checked === true &&
+        a1.every((input) => input.disabled) &&
+        a2[0]?.checked === true &&
+        a2[2]?.checked === true &&
+        a2.every((input) => input.disabled),
+    );
+    const summaries = [...document.querySelectorAll('.agent-user-interaction-summary')]
+      .map((node) => node.textContent)
+      .join('|');
+    body.dataset.qsummary = String(
+      summaries.includes('Docker 部署') &&
+        summaries.includes('日志、告警'),
+    );
+  }, 1200);`,
+  { qrender: 'true', qsend: 'true', qrestore: 'true', qsubmit: 'true', qanswered: 'true', qsummary: 'true' },
+  5000,
+);
+console.log('ui-dom question interaction test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateQuestion, chatError: '模型连接失败' }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const input = document.querySelector('.agent-question input');
+    input?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const after = document.querySelector('.agent-question input');
+    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    body.dataset.qrollback = String(
+      after?.checked === true &&
+        after?.disabled === false &&
+        !document.querySelector('.agent-question')?.classList.contains('is-answered') &&
+        send?.disabled === false &&
+        body.textContent.includes('模型连接失败'),
+    );
+  }, 1200);`,
+  { qrollback: 'true' },
+  4000,
+);
+console.log('ui-dom question error rollback test passed');
+
+const stateQuestionAnswered = {
+  ...stateMarkdown,
+  user_prompts: ['选部署', ''],
+  user_attachments: [[], []],
+  user_message_times: [1, 2],
+  last_user_at: 2,
+  messages: [
+    { role: 'user', content: '选部署', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: questionContent,
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    {
+      role: 'user',
+      content: '[交互选择]',
+      interaction_responses: [
+        { kind: 'question', interactionId: 'deploy-mode', sourceMessageIndex: 1, selected: ['docker'] },
+        { kind: 'question', interactionId: 'features', sourceMessageIndex: 1, selected: ['logs', 'metrics'] },
+      ],
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateQuestionAnswered }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const widgets = [...document.querySelectorAll('.agent-question')];
+    const controls = widgets.flatMap((item) => [...item.querySelectorAll('input')]);
+    const summaries = [...document.querySelectorAll('.agent-user-interaction-summary')]
+      .map((node) => node.textContent)
+      .join('|');
+    body.dataset.qreload = String(
+      widgets.length === 2 &&
+        widgets.every((item) => item.classList.contains('is-answered')) &&
+        controls.length === 5 &&
+        controls.every((input) => input.disabled) &&
+        controls.filter((input) => input.checked).length === 3 &&
+        summaries.includes('Docker 部署') &&
+        summaries.includes('日志、指标'),
+    );
+  }, 1200);`,
+  { qreload: 'true' },
+  4000,
+);
+console.log('ui-dom question reload answered test passed');
 
 await runCheck(
   browser,

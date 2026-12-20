@@ -6,6 +6,7 @@
 mod config;
 mod events;
 mod extensions;
+mod interactions;
 mod plugin;
 
 use std::env;

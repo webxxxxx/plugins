@@ -74,6 +74,8 @@ pub struct StoredMessage {
     pub tool_call_id: Option<String>,
     #[serde(default)]
     pub images: Vec<ImageInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
 }
 
 /// 会话日志记录。
@@ -451,6 +453,7 @@ impl SessionStore for JsonlSessionStore {
                 tool_calls: message.tool_calls.clone(),
                 tool_call_id: message.tool_call_id.clone(),
                 images: message.images.clone(),
+                metadata: message.metadata.clone(),
             });
         }
 

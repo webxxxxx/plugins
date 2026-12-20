@@ -25,6 +25,7 @@ use crate::config::Config;
 use crate::events::{agent_event_json, messages_json, usage_json};
 use crate::extensions::catalog::host_plugins_from_services;
 use crate::extensions::ExtensionRegistry;
+use crate::interactions::InteractionKindRegistry;
 
 pub const CAPABILITIES: &[&str] = &[
     "status",
@@ -1821,6 +1822,7 @@ pub struct AgentPlugin {
     extension_host_available: bool,
     /// 上次成功读取宿主插件目录的时刻，用于扩展目录缓存过期。
     extension_refreshed_at: StdMutex<Option<Instant>>,
+    interactions: InteractionKindRegistry,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
 }
 
@@ -1964,6 +1966,7 @@ impl AgentPlugin {
             extension_host_pending,
             extension_host_available: defer_host_tools,
             extension_refreshed_at: StdMutex::new(None),
+            interactions: InteractionKindRegistry::builtin(),
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
         })
     }
@@ -5954,7 +5957,10 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "prompt" | "attachments" | "steer") {
+            if !matches!(
+                key.as_str(),
+                "prompt" | "attachments" | "steer" | "interaction_responses"
+            ) {
                 return Err(format!("unknown argument: {key}"));
             }
         }
@@ -5963,11 +5969,16 @@ impl AgentPlugin {
             Some(Value::Bool(value)) => *value,
             Some(_) => return Err("steer must be a boolean".to_string()),
         };
-        let prompt = object
-            .get("prompt")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "prompt must be a string".to_string())?
-            .to_string();
+        let interaction_responses =
+            InteractionKindRegistry::parse_responses(object.get("interaction_responses"))?;
+        if steer && !interaction_responses.is_empty() {
+            return Err("运行中插话不接受交互选择".to_string());
+        }
+        let prompt = match object.get("prompt") {
+            None => String::new(),
+            Some(Value::String(value)) => value.clone(),
+            Some(_) => return Err("prompt must be a string".to_string()),
+        };
         let mut attachments: Vec<AttachmentInfo> = match object.get("attachments") {
             None => Vec::new(),
             Some(Value::Array(items)) => items
@@ -6009,7 +6020,7 @@ impl AgentPlugin {
                 .collect::<Result<Vec<_>, String>>()?,
             Some(_) => return Err("attachments must be an array".to_string()),
         };
-        if prompt.trim().is_empty() && attachments.is_empty() {
+        if prompt.trim().is_empty() && attachments.is_empty() && interaction_responses.is_empty() {
             return Err("prompt must not be empty".to_string());
         }
         let original_prompt = prompt.clone();
@@ -6061,6 +6072,24 @@ impl AgentPlugin {
                     text_attachments.push(attachment);
                 }
             }
+            let interaction_prompt = if interaction_responses.is_empty() {
+                None
+            } else {
+                let loaded = self
+                    .store
+                    .load_session(session_id)
+                    .await
+                    .map_err(|error| format!("读取会话失败：{error}"))?
+                    .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+                self.interactions
+                    .validate_against_messages(&loaded.messages, &interaction_responses)?;
+                Some(self.interactions.model_prompt(&interaction_responses)?)
+            };
+            let interaction_metadata = if interaction_responses.is_empty() {
+                None
+            } else {
+                Some(InteractionKindRegistry::metadata_value(&interaction_responses))
+            };
             let mut model_prompt = prompt;
             if !images.is_empty() && model_prompt.trim().is_empty() {
                 model_prompt.push_str("请查看用户上传的图片。");
@@ -6083,6 +6112,12 @@ impl AgentPlugin {
                     ));
                 }
                 model_prompt.push_str("请按需使用文件工具读取附件。\n");
+            }
+            if let Some(interaction_prompt) = interaction_prompt {
+                if !model_prompt.trim().is_empty() {
+                    model_prompt.push_str("\n\n");
+                }
+                model_prompt.push_str(&interaction_prompt);
             }
             self.sync_session_policy(session_id);
             let mut state = self.state.lock().await;
@@ -6126,7 +6161,10 @@ impl AgentPlugin {
                 active.generation
             };
             drop(state);
-            let run = match session.run_with_images(model_prompt, images).await {
+            let run = match session
+                .run_with_images_and_metadata(model_prompt, images, interaction_metadata)
+                .await
+            {
                 Ok(run) => run,
                 Err(error) => {
                     let mut state = self.state.lock().await;
@@ -7449,6 +7487,30 @@ mod tests {
         format!("http://{address}/v1")
     }
 
+    fn start_interaction_model(
+        question: String,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+        let address = listener.local_addr().expect("mock address");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for (index, stream) in listener.incoming().take(4).enumerate() {
+                let mut stream = stream.expect("accept");
+                let request = read_request(&mut stream);
+                let _ = sender.send(request);
+                let body = text_sse(if index == 0 { &question } else { "done" });
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        (format!("http://{address}/v1"), receiver)
+    }
+
     fn start_text_model() -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
@@ -7575,6 +7637,15 @@ mod tests {
             .collect();
         assert!(extension_ids.contains(&"agent/produced-files"));
         assert!(extension_ids.contains(&"agent/mermaid"));
+        assert!(extension_ids.contains(&"agent/question"));
+        let question = listed["extensions"]
+            .as_array()
+            .expect("extensions")
+            .iter()
+            .find(|item| item["id"] == "agent/question")
+            .expect("question");
+        assert_eq!(question["type"], "interactive");
+        assert_eq!(question["status"], "active");
         let mermaid = listed["extensions"]
             .as_array()
             .expect("extensions")
@@ -7593,6 +7664,164 @@ mod tests {
             plugin.call("extensions_list", &json!({"extra": true})),
             ToolOutcome::Error(_)
         ));
+    }
+
+    #[test]
+    fn interaction_chat_validates_persists_and_handles_fork_rewind() {
+        const QUESTION: &str = "```question\n{\"id\":\"deploy-mode\",\"title\":\"选择部署方式\",\"options\":[{\"id\":\"docker\",\"label\":\"Docker 部署\"},{\"id\":\"native\",\"label\":\"原生二进制\"}]}\n```\n\n```question\n{\"id\":\"features\",\"title\":\"需要哪些功能\",\"multiple\":true,\"options\":[{\"id\":\"logs\",\"label\":\"日志\"},{\"id\":\"metrics\",\"label\":\"指标\"},{\"id\":\"alerts\",\"label\":\"告警\"}]}\n```";
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (base_url, requests) = start_interaction_model(QUESTION.to_string());
+        let config = Config {
+            base_url,
+            model: "mock-model".to_string(),
+            host_tools: false,
+            web_tools: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        call_json(&mut plugin, "chat", &json!({"prompt": "请提问"}));
+        let state = wait_idle(&mut plugin);
+        let messages = state["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1]["role"], "assistant");
+        assert!(messages[1]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("\"deploy-mode\""));
+        let _ = requests.recv().expect("question request");
+
+        let response = json!([{
+            "kind": "question",
+            "interactionId": "deploy-mode",
+            "sourceMessageIndex": 1,
+            "selected": ["docker"]
+        }]);
+        for (bad, expected) in [
+            (
+                json!([{"kind":"question","interactionId":"deploy-mode","sourceMessageIndex":1,"selected":["nope"]}]),
+                "选项不存在",
+            ),
+            (
+                json!([{"kind":"question","interactionId":"deploy-mode","sourceMessageIndex":1,"selected":["docker","native"]}]),
+                "单选题",
+            ),
+            (
+                json!([{"kind":"question","interactionId":"missing","sourceMessageIndex":1,"selected":["docker"]}]),
+                "不包含提问",
+            ),
+            (
+                json!([{"kind":"ghost","interactionId":"deploy-mode","sourceMessageIndex":1,"selected":["docker"]}]),
+                "未知交互类型",
+            ),
+            (
+                json!([{"kind":"question","interactionId":"deploy-mode","sourceMessageIndex":99,"selected":["docker"]}]),
+                "来源消息不存在",
+            ),
+            (
+                json!([{"kind":"question","interactionId":"deploy-mode","sourceMessageIndex":1,"selected":["docker"],"dom":"<input>"}]),
+                "结构无效",
+            ),
+        ] {
+            let error = match plugin.call("chat", &json!({"prompt":"","interaction_responses":bad})) {
+                ToolOutcome::Error(message) => message,
+                _ => panic!("expected error, got unexpected outcome"),
+            };
+            assert!(error.contains(expected), "{expected} not in {error}");
+        }
+
+        let chat = call_json(
+            &mut plugin,
+            "chat",
+            &json!({"prompt":"", "interaction_responses": response}),
+        );
+        assert_eq!(chat["accepted"], true);
+        let state = wait_idle(&mut plugin);
+        let messages = state["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 4);
+        let answer = &messages[2];
+        assert_eq!(answer["role"], "user");
+        assert_eq!(answer["interaction_responses"], response);
+        let content = answer["content"].as_str().expect("content");
+        assert!(content.contains("[交互选择]"), "{content}");
+        assert!(content.contains("\"selected\":[\"docker\"]"), "{content}");
+        assert!(!content.contains("Docker 部署"), "{content}");
+        assert!(!content.contains("选择部署方式"), "{content}");
+        let request = requests.recv().expect("selection request");
+        assert!(request.contains("[交互选择]"), "{request}");
+        assert!(request.contains("docker"), "{request}");
+        assert!(!request.contains("interaction_responses"), "{request}");
+
+        let duplicate = match plugin.call(
+            "chat",
+            &json!({"prompt":"", "interaction_responses": response}),
+        ) {
+            ToolOutcome::Error(message) => message,
+            _ => panic!("expected expired error, got unexpected outcome"),
+        };
+        assert!(duplicate.contains("已提交或已过期"), "{duplicate}");
+
+        let fork = call_json(
+            &mut plugin,
+            "session_fork",
+            &json!({"session_id": state["session_id"]}),
+        );
+        let fork_id = fork["session_id"].as_str().expect("fork id").to_string();
+        let fork_state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(fork_state["session_id"], fork_id);
+        assert_eq!(fork_state["messages"][2]["interaction_responses"], response);
+        let expired_in_fork = match plugin.call(
+            "chat",
+            &json!({"prompt":"", "interaction_responses": response}),
+        ) {
+            ToolOutcome::Error(message) => message,
+            _ => panic!("expected expired in fork, got unexpected outcome"),
+        };
+        assert!(expired_in_fork.contains("已提交或已过期"), "{expired_in_fork}");
+
+        call_json(
+            &mut plugin,
+            "session_rewind",
+            &json!({"session_id": fork_id, "turn": 2}),
+        );
+        let rewound = call_json(&mut plugin, "state", &json!({}));
+        let rewound_messages = rewound["messages"].as_array().expect("rewound messages");
+        assert_eq!(rewound_messages.len(), 2);
+        assert!(rewound_messages[1]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("\"deploy-mode\""));
+        let retried = call_json(
+            &mut plugin,
+            "chat",
+            &json!({"prompt":"", "interaction_responses": response}),
+        );
+        assert_eq!(retried["accepted"], true);
+        let after_rewind = wait_idle(&mut plugin);
+        let after_messages = after_rewind["messages"].as_array().expect("messages");
+        assert_eq!(after_messages.len(), 4);
+        assert_eq!(after_messages[2]["interaction_responses"], response);
+        let _ = requests.recv().expect("rewind selection request");
+    }
+
+    #[test]
+    fn trim_keeps_interaction_responses_in_retained_messages() {
+        let mut user = Message::user("");
+        user.metadata = Some(InteractionKindRegistry::metadata_value(&[crate::interactions::InteractionResponse {
+            kind: "question".into(),
+            interaction_id: "deploy-mode".into(),
+            source_message_index: 0,
+            selected: vec!["docker".into()],
+        }]));
+        let messages = Value::Array(vec![
+            crate::events::message_json(&user),
+            crate::events::message_json(&Message::user("x".repeat(30_000))),
+        ]);
+        let (trimmed, offset, _) = trim_messages_for_frame(messages);
+        assert_eq!(offset, 0);
+        let items = trimmed.as_array().expect("trimmed");
+        assert!(items
+            .iter()
+            .any(|message| message["interaction_responses"][0]["selected"][0] == "docker"));
     }
 
     #[test]
@@ -8023,6 +8252,7 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: None,
                             images: Vec::new(),
+                            metadata: None,
                         
                         reasoning_content: None,},
                     },
@@ -8053,6 +8283,7 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: None,
                             images: Vec::new(),
+                            metadata: None,
                         
                         reasoning_content: None,},
                     },
@@ -8082,6 +8313,7 @@ mod tests {
                             )],
                             tool_call_id: None,
                             images: Vec::new(),
+                            metadata: None,
                         
                         reasoning_content: None,},
                     },
@@ -8165,6 +8397,7 @@ mod tests {
                         )],
                         tool_call_id: None,
                         images: Vec::new(),
+                        metadata: None,
                     
                     reasoning_content: None,},
                 },
@@ -8302,6 +8535,7 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: Some("call-blob".to_string()),
                             images: Vec::new(),
+                            metadata: None,
                         
                         reasoning_content: None,},
                     },
@@ -9316,6 +9550,7 @@ mod tests {
                             )],
                             tool_call_id: None,
                             images: Vec::new(),
+                            metadata: None,
                         
                         reasoning_content: None,},
                     },
@@ -9336,6 +9571,7 @@ mod tests {
                             tool_calls: Vec::new(),
                             tool_call_id: Some("call-1".to_string()),
                             images: Vec::new(),
+                            metadata: None,
                         
                         reasoning_content: None,},
                     },
@@ -10597,6 +10833,7 @@ mod tests {
                                     tool_calls: Vec::new(),
                                     tool_call_id: None,
                                     images: Vec::new(),
+                                    metadata: None,
                                 },
                             },
                         )

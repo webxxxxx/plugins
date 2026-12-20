@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { findFileMentions } from '../package/payload/web/agent-content-files.js';
-import { createContentRuntime } from '../package/payload/web/agent-content-runtime.js';
+import { createExtensionModuleRuntime } from '../package/payload/web/agent-extension-runtime.js';
 import { createExtensionHostContext } from '../package/payload/web/agent-extensions-context.js';
 
 const labels = (text, files) => findFileMentions(text, files).map((item) => item.label);
@@ -58,19 +58,22 @@ const extension = {
 };
 let activeContent = [extension];
 const extensionClient = {
-  state: { loaded: true },
-  active(type) {
-    return type === 'content' ? activeContent : [];
+  state: {
+    loaded: true,
+    get extensions() {
+      return activeContent;
+    },
   },
   async load() {
     return this.state;
   },
 };
 const host = createExtensionHostContext();
-const runtime = createContentRuntime({
+const runtime = createExtensionModuleRuntime({
   ui: { hostRequest: async () => ({ url: '/' }) },
   extensionClient,
   extensionHost: host,
+  interactions: {},
 });
 await runtime.sync();
 assert.equal(globalThis.__contentModuleLoads, 1);

@@ -1027,6 +1027,7 @@ impl ResponseState {
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
+            metadata: None,
         };
         events.push(ModelEvent::Done {
             finish_reason,
