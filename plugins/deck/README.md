@@ -127,8 +127,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   mapExecute/mapInspect/complete 与 specExecute/specComplete/specSplit；沉淀、交接、新建需求、
   新建 Bug 也逐字复用 DSH 文案。
 - 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
-  `enhancement`/`feature` 青、`wayfinder:map`/`wayfinder:grilling` 紫、`wayfinder:research` 蓝、
+  `enhancement`/`feature` 青、`wayfinder:map` 紫、`wayfinder:grilling` 橙、`wayfinder:research` 蓝、
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
+- 任务行与详情按 DSH `rowActionKind` 显示动作类别芯片/主按钮（诊断 amber、修复 red、讨论/原型 orange、
+  研究 blue、实施 blue、执行/接手/补充 purple），并带 DSH 同款 tip；父票徽章按容器类型着色
+  （map 紫、spec 蓝），因此 implement 与 triage 等任务在列表和详情一眼可区分。
 - 任务详情不再展示打开/定位/开始/继续/标记完成按钮；未完成任务的主操作改为“实施”（把实施
   提示词填入当前 Agent 输入框）与“新会话”（通过面板消息桥 `newSession` 新建 Agent 会话后填入
   提示词）；已完成任务不显示这两个操作。

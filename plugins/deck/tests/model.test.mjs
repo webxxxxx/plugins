@@ -246,7 +246,7 @@ const specOnly = unifiedListItems({
         status: null,
         labels: [],
       },
-      issues: [{ id: 'i2', number: 2, title: '规格子票', isOpen: true, labels: [] }],
+      issues: [{ id: 'i2', effort: 'legacy', number: 2, title: '规格子票', isOpen: true, labels: [] }],
     },
   ],
 });
@@ -256,6 +256,10 @@ assert.equal(specOnly[0].containerKind, 'spec');
 assert.equal(specOnly[0].title, 'Spec: legacy');
 assert.deepEqual(specOnly[0].labels, ['wayfinder:map']);
 assert.equal(specOnly[1].mapItem, false);
+const specParent = parentTicketOf(specOnly[1], specOnly);
+assert.equal(specParent.kind, 'spec');
+assert.equal(specParent.number, 'legacy');
+assert.equal(specParent.title, 'Spec: legacy');
 const parent = parentTicketOf(
   { ...unified[1], partOf: 'alpha' },
   unified,
@@ -318,6 +322,7 @@ assert.equal(labelTone('needs-triage'), 'amber');
 assert.equal(labelTone('ready-for-agent'), 'green');
 assert.equal(labelTone('enhancement'), 'cyan');
 assert.equal(labelTone('wayfinder:map'), 'purple');
+assert.equal(labelTone('wayfinder:grilling'), 'orange');
 assert.equal(labelTone('custom-label'), labelTone('custom-label'));
 assert.deepEqual(
   filterAndSortTickets(tickets, { tickets, group: 'blocked' }).map((item) => item.id),

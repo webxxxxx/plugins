@@ -102,8 +102,8 @@ const LABEL_TONES = {
   feature: 'cyan',
   'wayfinder:map': 'purple',
   map: 'purple',
-  'wayfinder:grilling': 'purple',
-  discussion: 'purple',
+  'wayfinder:grilling': 'orange',
+  discussion: 'orange',
   'wayfinder:research': 'blue',
   research: 'blue',
   'wayfinder:prototype': 'orange',
@@ -167,7 +167,7 @@ export function parentTicketOf(issue, items = []) {
     return {
       number: mapParent.effort || mapParent.slug || mapParent.id,
       title: mapParent.title || mapParent.effort || mapParent.slug,
-      kind: 'map',
+      kind: mapParent.containerKind || 'map',
       id: mapParent.id,
     };
   }

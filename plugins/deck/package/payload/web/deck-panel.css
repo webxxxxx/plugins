@@ -199,16 +199,23 @@ html[data-theme="dark"] .deck-icon-button.deck-new-bug:hover:not(:disabled) { bo
 .deck-input:focus { border-color: var(--deck-primary); }
 .deck-button.deck-primary {
   border-color: transparent;
-  background: var(--deck-primary);
+  background: var(--deck-action-bg, var(--deck-primary));
   color: #ffffff;
   font-weight: 600;
 }
 .deck-button.deck-primary:hover:not(:disabled) {
   border-color: transparent;
-  background: var(--deck-primary);
+  background: var(--deck-action-bg, var(--deck-primary));
   color: #ffffff;
   filter: brightness(1.08);
 }
+.deck-action-button.is-amber { --deck-action-bg: #d97706; }
+.deck-action-button.is-red { --deck-action-bg: #dc2626; }
+.deck-action-button.is-orange { --deck-action-bg: #c2410c; }
+.deck-action-button.is-blue { --deck-action-bg: #2563eb; }
+.deck-action-button.is-purple { --deck-action-bg: #7c3aed; }
+.deck-action-button.is-green { --deck-action-bg: #15803d; }
+.deck-action-button.is-cyan { --deck-action-bg: #0e7490; }
 .deck-action-button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px !important; font-weight: 600; }
 .deck-action-button svg { color: currentColor; flex: none; }
 .deck-label.is-red { color: #b91c1c; background: #fef2f2; border-color: #fca5a5; }
@@ -407,6 +414,21 @@ html[data-theme="dark"] .deck-filter.deck-label-filter.is-orange { color: #fdba7
 .deck-ticket-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; font-size: 11px; color: var(--deck-muted); }
 .deck-parent-ticket { display: inline-flex; align-items: center; flex: none; padding: 1px 7px; border-radius: 999px; font-size: 10px; line-height: 18px; font-weight: 600; white-space: nowrap; color: #6d28d9; background: #f5f3ff; border: 1px solid #c4b5fd; cursor: help; }
 html[data-theme="dark"] .deck-parent-ticket { color: #c4b5fd; background: #241b3d; border-color: #4c1d95; }
+.deck-parent-ticket.is-spec { color: #1d4ed8; background: #eff6ff; border-color: #93c5fd; }
+html[data-theme="dark"] .deck-parent-ticket.is-spec { color: #93c5fd; background: #172a46; border-color: #1e3a8a; }
+.deck-action-chip { display: inline-flex; align-items: center; flex: none; padding: 1px 7px; border-radius: 999px; font-size: 10px; line-height: 18px; font-weight: 700; white-space: nowrap; border: 1px solid transparent; cursor: help; }
+.deck-action-chip.is-amber { color: #92400e; background: #fffbeb; border-color: #fcd34d; }
+.deck-action-chip.is-red { color: #b91c1c; background: #fef2f2; border-color: #fca5a5; }
+.deck-action-chip.is-orange { color: #c2410c; background: #fff7ed; border-color: #fdba74; }
+.deck-action-chip.is-blue { color: #1d4ed8; background: #eff6ff; border-color: #93c5fd; }
+.deck-action-chip.is-purple { color: #6d28d9; background: #f5f3ff; border-color: #c4b5fd; }
+.deck-action-chip.is-green { color: #15803d; background: #f0fdf4; border-color: #86efac; }
+.deck-action-chip.is-cyan { color: #0e7490; background: #ecfeff; border-color: #67e8f9; }
+html[data-theme="dark"] .deck-action-chip.is-amber { color: #fcd34d; background: #332a15; border-color: #78350f; }
+html[data-theme="dark"] .deck-action-chip.is-red { color: #fca5a5; background: #3a1c1c; border-color: #7f1d1d; }
+html[data-theme="dark"] .deck-action-chip.is-orange { color: #fdba74; background: #3a2110; border-color: #7c2d12; }
+html[data-theme="dark"] .deck-action-chip.is-blue { color: #93c5fd; background: #172a46; border-color: #1e3a8a; }
+html[data-theme="dark"] .deck-action-chip.is-purple { color: #c4b5fd; background: #241b3d; border-color: #4c1d95; }
 
 .deck-comment-count { color: var(--deck-muted); }
 .deck-blocked-badge { margin-top: 5px; font-size: 11px; color: var(--deck-danger); }
