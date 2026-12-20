@@ -76,7 +76,7 @@ async fn builtin_file_tools_operate_inside_workspace() {
         .expect("glob");
     assert!(globbed.content.contains("nested/a.txt"));
 
-    for directory in [".git", "target", "node_modules"] {
+    for directory in [".git", "target", "node_modules", ".worktrees", "__pycache__"] {
         let hidden = temp.path().join(directory);
         std::fs::create_dir_all(&hidden).expect("hidden dir");
         std::fs::write(hidden.join("found.txt"), "needle\n").expect("hidden file");
@@ -85,24 +85,20 @@ async fn builtin_file_tools_operate_inside_workspace() {
         .execute(&context, json!({"pattern": "needle"}))
         .await
         .expect("grep hidden");
-    for directory in [".git", "target", "node_modules"] {
-        assert!(
-            grepped_hidden
-                .content
-                .contains(&format!("{directory}/found.txt:1:needle")),
-            "grep 不应硬编码跳过目录 {directory}：{}",
-            grepped_hidden.content
-        );
-    }
+    assert!(
+        !grepped_hidden.content.contains("found.txt"),
+        "grep 应跳过构建/依赖/版本控制/工作树目录：{}",
+        grepped_hidden.content
+    );
     let globbed_hidden = GlobTool
         .execute(&context, json!({"pattern": "**/found.txt"}))
         .await
         .expect("glob hidden");
-    for directory in [".git", "target", "node_modules"] {
-        assert!(globbed_hidden
-            .content
-            .contains(&format!("{directory}/found.txt")));
-    }
+    assert!(
+        !globbed_hidden.content.contains("found.txt"),
+        "glob 应跳过构建/依赖/版本控制/工作树目录：{}",
+        globbed_hidden.content
+    );
 
     let escaped = ReadFileTool
         .execute(&context, json!({"path": "../outside.txt"}))

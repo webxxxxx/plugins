@@ -13,10 +13,28 @@ use super::path::{resolve_read_root_path, resolve_workspace_path};
 
 const MAX_GREP_MATCHES: usize = 200;
 const MAX_GLOB_RESULTS: usize = 1000;
+const MAX_GREP_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const IGNORED_WALK_DIRS: &[&str] = &[
+    "target",
+    "node_modules",
+    ".git",
+    ".worktrees",
+    "__pycache__",
+    ".venv",
+    "venv",
+];
 
 fn parse_arguments<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ToolError> {
     serde_json::from_value(arguments)
         .map_err(|error| ToolError::InvalidArguments(error.to_string()))
+}
+
+fn is_ignored_walk_dir(entry: &walkdir::DirEntry) -> bool {
+    entry.file_type().is_dir()
+        && entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| IGNORED_WALK_DIRS.contains(&name))
 }
 
 fn workspace_root(context: &ToolContext) -> Result<std::path::PathBuf, ToolError> {
@@ -264,9 +282,28 @@ impl Tool for GrepTool {
         let workspace_root = workspace_root(context)?;
         let mut matches = Vec::new();
         let mut truncated = false;
-        'search: for entry in WalkDir::new(&root).follow_links(false).into_iter() {
+        let mut scanned = 0usize;
+        'search: for entry in WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| entry.depth() == 0 || !is_ignored_walk_dir(entry))
+        {
             let entry = entry.map_err(|error| ToolError::Failed(format!("遍历失败：{error}")))?;
             if !entry.file_type().is_file() {
+                continue;
+            }
+            scanned += 1;
+            if scanned % 32 == 0 {
+                if context.cancel.is_cancelled() {
+                    return Err(ToolError::Cancelled);
+                }
+                tokio::task::yield_now().await;
+            }
+            if entry
+                .metadata()
+                .map(|metadata| metadata.len() > MAX_GREP_FILE_BYTES)
+                .unwrap_or(true)
+            {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(entry.path()) else {
@@ -350,10 +387,22 @@ impl Tool for GlobTool {
         let workspace_root = workspace_root(context)?;
         let mut results = Vec::new();
         let mut truncated = false;
-        for entry in WalkDir::new(&root).follow_links(false).into_iter() {
+        let mut scanned = 0usize;
+        for entry in WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| entry.depth() == 0 || !is_ignored_walk_dir(entry))
+        {
             let entry = entry.map_err(|error| ToolError::Failed(format!("遍历失败：{error}")))?;
             if !entry.file_type().is_file() {
                 continue;
+            }
+            scanned += 1;
+            if scanned % 64 == 0 {
+                if context.cancel.is_cancelled() {
+                    return Err(ToolError::Cancelled);
+                }
+                tokio::task::yield_now().await;
             }
             let relative = relative_display(&workspace_root, entry.path());
             if !pattern.matches(&relative) {
