@@ -2970,8 +2970,9 @@ impl AgentPlugin {
         &self,
         session_id: Option<SessionId>,
         raw_path: &str,
+        workspace_override: Option<&str>,
     ) -> Result<(PathBuf, String), String> {
-        let (workspace, policy_session_id, root_session_id) = match session_id {
+        let (session_workspace, policy_session_id, root_session_id) = match session_id {
             Some(id) => {
                 let meta = self
                     .store
@@ -2990,6 +2991,16 @@ impl AgentPlugin {
                     None,
                 )
             }
+        };
+        let workspace = match workspace_override.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(raw) => {
+                let path = PathBuf::from(raw);
+                if !path.is_absolute() {
+                    return Err(format!("面板工作区必须是绝对路径：{raw}"));
+                }
+                path
+            }
+            None => session_workspace,
         };
         let workspace_canon = std::fs::canonicalize(&workspace)
             .map_err(|error| format!("当前项目工作区不存在 {}：{error}", workspace.display()))?;
@@ -3026,11 +3037,17 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "session_id" | "path") {
+            if !matches!(key.as_str(), "session_id" | "path" | "workspace") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
         let session_id = optional_session_id(object)?;
+        let workspace = object
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         let raw_path = object
             .get("path")
             .and_then(Value::as_str)
@@ -3038,7 +3055,7 @@ impl AgentPlugin {
             .ok_or_else(|| "path must be a non-empty string".to_string())?
             .to_string();
         self.runtime.block_on(async {
-            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path).await?;
+            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path, workspace.as_deref()).await?;
             let metadata = std::fs::metadata(&canonical)
                 .map_err(|error| format!("读取文件元数据失败：{error}"))?;
             let size = metadata.len();
@@ -3080,11 +3097,17 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "session_id" | "path") {
+            if !matches!(key.as_str(), "session_id" | "path" | "workspace") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
         let session_id = optional_session_id(object)?;
+        let workspace = object
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         let raw_path = object
             .get("path")
             .and_then(Value::as_str)
@@ -3092,7 +3115,7 @@ impl AgentPlugin {
             .ok_or_else(|| "path must be a non-empty string".to_string())?
             .to_string();
         self.runtime.block_on(async {
-            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path).await?;
+            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path, workspace.as_deref()).await?;
             let metadata = std::fs::metadata(&canonical)
                 .map_err(|error| format!("读取文件元数据失败：{error}"))?;
             let size = metadata.len();
@@ -3127,11 +3150,17 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "session_id" | "path") {
+            if !matches!(key.as_str(), "session_id" | "path" | "workspace") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
         let session_id = optional_session_id(object)?;
+        let workspace = object
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         let raw_path = object
             .get("path")
             .and_then(Value::as_str)
@@ -3139,7 +3168,7 @@ impl AgentPlugin {
             .ok_or_else(|| "path must be a non-empty string".to_string())?
             .to_string();
         self.runtime.block_on(async {
-            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path).await?;
+            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path, workspace.as_deref()).await?;
             if !reveal_supported() {
                 return Err("当前平台不支持在资源管理器中定位文件".to_string());
             }
@@ -10881,6 +10910,21 @@ mod tests {
         assert_eq!(binary["kind"], "other");
         assert!(binary.get("text").is_none());
         assert!(binary.get("data_url").is_none());
+
+        let external_root = temp.path().to_string_lossy().to_string();
+        let external_text = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({"path": "outside.txt", "workspace": external_root}),
+        );
+        assert_eq!(external_text["kind"], "text");
+        assert_eq!(external_text["text"], "secret");
+        let ToolOutcome::Error(_) = plugin.call(
+            "file_preview",
+            &json!({"path": "../outside.txt", "workspace": "relative-root"}),
+        ) else {
+            panic!("relative workspace override should reject");
+        };
 
         let download = call_json(&mut plugin, "file_download", &json!({"path": "note.txt"}));
         assert_eq!(

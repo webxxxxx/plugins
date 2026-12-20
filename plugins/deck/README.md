@@ -131,7 +131,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   表格、代码块、行内格式与白名单链接），代码块复制按钮可用；与 Agent 的 `agent-markdown.js`
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
 - 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图”等模板填入
-  Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`、`revealPath`、
+  Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`、`revealPath`
+  （都携带当前 tracker 工作区 `workspace`，即使 tracker 关联在 Agent 会话工作区之外也能打开文件）、
   `notify`、`summary` 与 `close`；
   响应 `init` / `theme` / `context` / `filter` / `view`，支持 `init.view` 与 `view` 消息切换
   `environment` / `maps` / `task` 视图；主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单

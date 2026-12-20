@@ -286,6 +286,26 @@ const envInit = buildPanelMessage(
   allPermissions,
 );
 assert.equal(envInit.view, 'environment');
+
+const panelOpen = validatePanelMessage(
+  {
+    source: 'agent-panel',
+    version: 1,
+    type: 'openFile',
+    path: 'D:/repo/.scratch/a/spec.md',
+    workspace: 'D:/repo',
+  },
+  allPermissions,
+);
+assert.equal(panelOpen.ok, true);
+assert.equal(panelOpen.message.workspace, 'D:/repo');
+assert.equal(
+  validatePanelMessage(
+    { source: 'agent-panel', version: 1, type: 'openFile', path: 'a.md', workspace: '' },
+    allPermissions,
+  ).ok,
+  true,
+);
 assert.equal(
   validatePanelMessage(
     { source: 'agent-panel', version: 1, type: 'summary', items: [] },

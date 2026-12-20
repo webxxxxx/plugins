@@ -957,12 +957,14 @@ function createPanel() {
 
   function openFile(path) {
     if (!path) return;
-    sendToHost({ type: 'openFile', path: absoluteOpenPath(path) });
+    const workspace = state.snapshot?.workspace || currentLocation().workspace || '';
+    sendToHost({ type: 'openFile', path: absoluteOpenPath(path), workspace });
   }
 
   function revealFile(path) {
     if (!path) return;
-    sendToHost({ type: 'revealPath', path: absoluteOpenPath(path) });
+    const workspace = state.snapshot?.workspace || currentLocation().workspace || '';
+    sendToHost({ type: 'revealPath', path: absoluteOpenPath(path), workspace });
   }
 
   function renderHeader() {

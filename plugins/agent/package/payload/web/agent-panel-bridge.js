@@ -33,8 +33,8 @@ const PANEL_SCHEMAS = {
     required: ['text'],
     permission: 'composer.insert',
   },
-  openFile: { fields: ['path'], required: ['path'], permission: 'file.open' },
-  revealPath: { fields: ['path'], required: ['path'], permission: 'file.reveal' },
+  openFile: { fields: ['path', 'workspace'], required: ['path'], permission: 'file.open' },
+  revealPath: { fields: ['path', 'workspace'], required: ['path'], permission: 'file.reveal' },
   notify: { fields: ['message', 'level'], required: ['message'], permission: null },
   summary: { fields: ['items'], required: ['items'], permission: 'context.read' },
 };
@@ -126,7 +126,14 @@ export function validatePanelMessage(raw, permissions = []) {
     if (!validPath(raw.path)) {
       return { ok: false, error: `${raw.type}.path 必须为 1..4096 个合法路径字符` };
     }
-    return { ok: true, message: { type: raw.type, path: raw.path } };
+    if (raw.workspace !== undefined && raw.workspace !== '' && !validPath(raw.workspace)) {
+      return { ok: false, error: `${raw.type}.workspace 必须为 1..4096 个合法路径字符` };
+    }
+    const workspace = typeof raw.workspace === 'string' ? raw.workspace : '';
+    return {
+      ok: true,
+      message: { type: raw.type, path: raw.path, ...(workspace ? { workspace } : {}) },
+    };
   }
   if (raw.type === 'summary') {
     if (!Array.isArray(raw.items) || raw.items.length > 12) {
