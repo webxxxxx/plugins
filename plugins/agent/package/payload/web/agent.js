@@ -387,11 +387,13 @@ function positionScrollBottomButton() {
     button.style.transform = 'none';
     return;
   }
-  button.style.left = `${rect.left + rect.width / 2}px`;
+  const width = button.offsetWidth || 72;
+  const height = button.offsetHeight || 30;
+  button.style.left = `${Math.max(rect.left + 8, rect.right - width - 64)}px`;
   button.style.right = 'auto';
-  button.style.top = `${Math.max(rect.top + 8, rect.bottom - (button.offsetHeight || 30) - 12)}px`;
+  button.style.top = `${Math.max(rect.top + 8, rect.bottom - height - 12)}px`;
   button.style.bottom = 'auto';
-  button.style.transform = '';
+  button.style.transform = 'none';
 }
 
 function updateScrollBottomButton() {

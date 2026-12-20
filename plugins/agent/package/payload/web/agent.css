@@ -1488,7 +1488,6 @@ body {
 .agent-scroll-bottom {
   position: fixed;
   z-index: 100;
-  transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   gap: 4px;

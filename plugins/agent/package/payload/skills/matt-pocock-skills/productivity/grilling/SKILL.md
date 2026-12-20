@@ -21,10 +21,6 @@ Format a round like so:
 ➡️ <your recommended answer>
 ```
 
-如果当前环境声明了 `question` 围栏交互语法（例如启用了「提问选项」扩展），把每个问题写成
-`question` JSON 围栏，不要使用上面的纯文本格式；推荐答案写在题目说明或选项 label 里。没有该语法时
-继续使用上面的格式。
-
 Word each question so "yes" accepts your recommended answer.
 
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
