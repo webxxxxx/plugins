@@ -1871,6 +1871,7 @@ await runCheck(
     const init = received().find((item) => item.type === 'init');
     body.dataset.panelopen = String(
       Boolean(overlay && iframe) &&
+        !document.querySelector('.agent-panel-header') &&
         String(iframe?.src).includes('/plugin-ui/deck/tok/panel.html') &&
         Boolean(init) &&
         init.sessionId === 'session-1' &&
@@ -2029,7 +2030,7 @@ await runCheck(
         !document.querySelector('.agent-panel-frame') &&
         errorBox.textContent.includes('令牌接口不可用'),
     );
-    document.querySelector('.agent-panel-close')?.click();
+    document.querySelector('.agent-panel-error-close')?.click();
     await new Promise((r) => setTimeout(r, 80));
     body.dataset.panelerrorclose = String(
       !document.querySelector('.agent-panel-overlay'),

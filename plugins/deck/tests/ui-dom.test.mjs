@@ -199,27 +199,62 @@ const pluginUiStub = `export function pluginUI() {
       if (name === 'snapshot') {
         const ws = String(args.workspace ?? '');
         const tr = String(args.trackerRoot ?? '');
+        const backend = args.backend === 'auto' ? 'local-markdown' : args.backend;
+        const withBackend = (data) => ({
+          ...data,
+          backend: backend || data.backend,
+          workspace: ws || data.workspace,
+        });
         if (ws.includes('other') && ws.endsWith('.scratch') && !tr) {
-          return JSON.stringify({
+          return JSON.stringify(withBackend({
             ...globalThis.__panelSnapshot,
-            workspace: ws,
             trackerRoot: '.scratch',
             efforts: [],
             warnings: [],
-          });
+          }));
         }
         if (ws.includes('other') && tr === '.scratch') {
-          return JSON.stringify({
+          return JSON.stringify(withBackend({
             ...(globalThis.__panelOtherSnapshot ?? globalThis.__panelSnapshot),
-            workspace: ws,
             trackerRoot: tr,
             warnings: [],
+          }));
+        }
+        return JSON.stringify(withBackend({ ...globalThis.__panelSnapshot }));
+      }
+      if (name === 'list_directories') {
+        const target = args.path ? String(args.path) : '';
+        if (globalThis.__panelDirs && Object.prototype.hasOwnProperty.call(globalThis.__panelDirs, target)) {
+          return JSON.stringify(globalThis.__panelDirs[target]);
+        }
+        if (!target) {
+          return JSON.stringify({
+            path: '',
+            parent: null,
+            entries: [{ name: 'D:/', path: 'D:/' }],
+            truncated: false,
           });
         }
+        return JSON.stringify({ path: target, parent: 'D:/work', entries: [], truncated: false });
+      }
+      if (name === 'list_backends') {
         return JSON.stringify({
-          ...globalThis.__panelSnapshot,
-          workspace: ws || globalThis.__panelSnapshot.workspace,
+          backends: [
+            { id: 'auto', label: '自动（本地 Markdown）' },
+            { id: 'local-markdown', label: '本地 Markdown' },
+            { id: 'local-git', label: '本地 Git' },
+          ],
         });
+      }
+      if (name === 'comment_add') {
+        const detail = globalThis.__panelDetails[args.id];
+        if (!detail) throw new Error('missing detail');
+        const comment = { id: 'comment-new', author: '我', body: args.body };
+        globalThis.__panelDetails[args.id] = {
+          ...detail,
+          comments: [...(detail.comments ?? []), comment],
+        };
+        return JSON.stringify(comment);
       }
       if (name === 'map_tickets') return JSON.stringify(globalThis.__panelMap);
       if (name === 'issue_detail') {
@@ -426,16 +461,17 @@ await runCheck(
     const body = document.body;
     const efforts = document.querySelectorAll('.deck-effort');
     const rows = document.querySelectorAll('.deck-ticket');
-    const detail = document.querySelector('.deck-detail-card');
-    const blockers = [...document.querySelectorAll('.deck-blocker')].map((node) => node.textContent);
+    const mapText = document.querySelector('.deck-map-card')?.textContent ?? '';
+    const kpiValues = [...document.querySelectorAll('.deck-kpi-value')].map((node) => node.textContent);
     body.dataset.render = String(
       efforts.length === 1 &&
         rows.length === 3 &&
-        Boolean(detail) &&
-        detail.textContent.includes('第一张票') &&
-        detail.textContent.includes('正文一') &&
-        blockers.length === 1 &&
-        blockers[0].includes('第二张票') &&
+        !document.querySelector('.deck-detail-card') &&
+        mapText.includes('Decisions so far') &&
+        mapText.includes('决定 A') &&
+        mapText.includes('本图 3 张子票（已关闭 1 张）') &&
+        kpiValues.join(',') === '1,1,1' &&
+        document.querySelectorAll('.deck-filter').length >= 5 &&
         hostMessages().some((message) => message.type === 'ready') &&
         (globalThis.__panelCalls ?? []).some(
           (call) => call.name === 'snapshot' && call.args.workspace === 'D:\\\\work\\\\proj',
@@ -446,6 +482,18 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 80));
     body.dataset.theme = String(document.documentElement.getAttribute('data-theme') === 'dark');
 
+    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const detail = document.querySelector('.deck-detail-card');
+    const blockers = [...document.querySelectorAll('.deck-blocker')].map((node) => node.textContent);
+    body.dataset.detail = String(
+      Boolean(detail) &&
+        detail.textContent.includes('第一张票') &&
+        detail.textContent.includes('正文一') &&
+        blockers.length === 1 &&
+        blockers[0].includes('第二张票'),
+    );
+
     const click = (label) => {
       const button = [...document.querySelectorAll('button')].find(
         (node) => node.textContent.trim() === label,
@@ -455,18 +503,50 @@ await runCheck(
     click('打开文件');
     click('定位文件');
     click('开始处理');
-    click('继续地图');
     await new Promise((r) => setTimeout(r, 150));
     const messages = hostMessages();
     const open = messages.find((message) => message.type === 'openFile');
     const reveal = messages.find((message) => message.type === 'revealPath');
-    const prompts = messages.filter((message) => message.type === 'insertPrompt');
     body.dataset.actions = String(
       open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/issues/01-first.md' &&
         reveal?.path === 'D:\\\\work\\\\proj/.scratch/alpha/issues/01-first.md' &&
-        prompts.length === 2 &&
-        prompts.some((message) => message.text.includes('开始处理 Deck 任务：第一张票') && message.send === false) &&
-        prompts.some((message) => message.text.includes('继续 Deck 地图工作：Alpha 地图')),
+        messages.some(
+          (message) =>
+            message.type === 'insertPrompt' &&
+            message.text.includes('开始处理 Deck 任务：第一张票') &&
+            message.send === false,
+        ),
+    );
+    click('返回列表');
+    await new Promise((r) => setTimeout(r, 100));
+    click('继续地图');
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.actions = String(
+      body.dataset.actions === 'true' &&
+        hostMessages().some(
+          (message) =>
+            message.type === 'insertPrompt' &&
+            message.text.includes('继续 Deck 地图工作：Alpha 地图'),
+        ),
+    );
+
+    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const textarea = document.querySelector('.deck-textarea');
+    if (textarea) {
+      textarea.value = '评审意见';
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    click('发送');
+    await new Promise((r) => setTimeout(r, 300));
+    const commentCall = (globalThis.__panelCalls ?? []).find((call) => call.name === 'comment_add');
+    body.dataset.comment = String(
+      commentCall?.args?.id === '.scratch/alpha/issues/01-first.md' &&
+        commentCall?.args?.body === '评审意见' &&
+        document.querySelector('.deck-detail-card')?.textContent.includes('评审意见') &&
+        hostMessages().some(
+          (message) => message.type === 'notify' && message.message.includes('已添加评论'),
+        ),
     );
 
     document.querySelector('.deck-blocker')?.click();
@@ -476,10 +556,14 @@ await runCheck(
     );
 
     // 回到第一张票并标记完成；面板随后刷新快照并 notify。
-    [...document.querySelectorAll('.deck-ticket')][0]?.click();
+    click('返回列表');
+    await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
     await new Promise((r) => setTimeout(r, 250));
     click('标记完成');
     await new Promise((r) => setTimeout(r, 350));
+    click('返回列表');
+    await new Promise((r) => setTimeout(r, 150));
     const updatedMessages = hostMessages();
     const closedRows = [...document.querySelectorAll('.deck-ticket.done')];
     body.dataset.update = String(
@@ -498,23 +582,25 @@ await runCheck(
         closedRows.length >= 2,
     );
 
-    click('刷新');
-    click('关闭');
+    document.getElementById('refresh_button')?.click();
+    document.getElementById('close_button')?.click();
     await new Promise((r) => setTimeout(r, 120));
     body.dataset.close = String(
       hostMessages().some((message) => message.type === 'close') &&
         (globalThis.__panelCalls ?? []).filter((call) => call.name === 'snapshot').length >= 3,
     );
-  }, 1800);`,
+  }, 1200);`,
   {
     render: 'true',
     theme: 'true',
+    detail: 'true',
     actions: 'true',
+    comment: 'true',
     blockerjump: 'true',
     update: 'true',
     close: 'true',
   },
-  5500,
+  9000,
 );
 console.log('deck panel UI DOM test passed');
 
@@ -539,6 +625,8 @@ await runCheck(
       '*',
     );
     await new Promise((r) => setTimeout(r, 400));
+    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
+    await new Promise((r) => setTimeout(r, 250));
     const editButton = [...document.querySelectorAll('button')].find(
       (node) => node.textContent.trim() === '标记完成',
     );
@@ -625,7 +713,19 @@ console.log('deck panel init tracker test passed');
 
 await runCheck(
   browser,
-  `globalThis.__panelOtherSnapshot = { ...globalThis.__panelSnapshot };
+  `globalThis.__panelDirs = {
+    'D:\\\\work\\\\proj': {
+      path: 'D:\\\\work\\\\proj',
+      parent: 'D:\\\\work',
+      entries: [
+        { name: '.scratch', path: 'D:/work/proj/.scratch' },
+        { name: 'other', path: 'D:/work/other' },
+        { name: 'empty', path: 'D:/work/empty' },
+      ],
+      truncated: false,
+    },
+  };
+  globalThis.__panelOtherSnapshot = { ...globalThis.__panelSnapshot };
   globalThis.__panelSnapshot = {
     ...globalThis.__panelSnapshot,
     efforts: [],
@@ -646,33 +746,39 @@ await runCheck(
     );
     await new Promise((r) => setTimeout(r, 350));
     const body = document.body;
-    const locationButton = [...document.querySelectorAll('button')].find(
-      (node) => node.textContent.trim() === 'Tracker 位置',
-    );
-    const before = Boolean(locationButton);
-    locationButton?.click();
-    await new Promise((r) => setTimeout(r, 80));
-    const input = document.querySelector('.deck-location .deck-input');
-    if (input) {
-      input.value = 'D:\\\\work\\\\other\\\\.scratch';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('location_button')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const pickerOpened =
+      Boolean(document.querySelector('.deck-picker')) &&
+      document.querySelectorAll('.deck-picker-entry').length === 3;
+    const pickerInput = document.querySelector('.deck-picker-path');
+    if (pickerInput) {
+      pickerInput.value = 'D:/work/other/.scratch';
+      pickerInput.dispatchEvent(new Event('input', { bubbles: true }));
     }
-    const associate = [...document.querySelectorAll('button')].find(
-      (node) => node.textContent.trim() === '关联位置',
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '转到')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const listed = (globalThis.__panelCalls ?? []).some(
+      (call) =>
+        call.name === 'list_directories' && call.args.path === 'D:/work/other/.scratch',
     );
-    associate?.click();
-    await new Promise((r) => setTimeout(r, 650));
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '选择此目录')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 600));
     const calls = globalThis.__panelCalls ?? [];
     const triedWorkspace = calls.some(
       (call) =>
         call.name === 'snapshot' &&
-        call.args.workspace === 'D:\\\\work\\\\other\\\\.scratch' &&
+        call.args.workspace === 'D:/work/other/.scratch' &&
         call.args.trackerRoot === '',
     );
     const triedTracker = calls.some(
       (call) =>
         call.name === 'snapshot' &&
-        call.args.workspace === 'D:\\\\work\\\\other' &&
+        call.args.workspace === 'D:/work/other' &&
         call.args.trackerRoot === '.scratch',
     );
     const effortButton = document.querySelector('.deck-effort');
@@ -680,13 +786,15 @@ await runCheck(
     const mapping = stored['D:\\\\work\\\\proj'];
     const header = document.getElementById('workspace_line')?.textContent ?? '';
     body.dataset.location = String(
-      before &&
+      pickerOpened &&
+        listed &&
         triedWorkspace &&
         triedTracker &&
+        !document.querySelector('.deck-picker') &&
         effortButton?.dataset?.effort === 'alpha' &&
-        mapping?.workspace === 'D:\\\\work\\\\other' &&
+        mapping?.workspace === 'D:/work/other' &&
         mapping?.trackerRoot === '.scratch' &&
-        header.includes('D:\\\\work\\\\other\\\\.scratch'),
+        header.includes('D:/work/other/.scratch'),
     );
     window.postMessage(
       {
@@ -720,20 +828,19 @@ await runCheck(
       .filter(
         (call) =>
           call.name === 'snapshot' &&
-          call.args.workspace === 'D:\\\\work\\\\other' &&
+          call.args.workspace === 'D:/work/other' &&
           call.args.trackerRoot === '.scratch',
       )
       .length >= 2;
     body.dataset.context = String(
       switched && restored && document.querySelector('.deck-effort')?.dataset?.effort === 'alpha',
     );
-    [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === 'Tracker 位置')
-      ?.click();
-    await new Promise((r) => setTimeout(r, 80));
-    [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === '使用当前工作区')
-      ?.click();
+    document.getElementById('location_button')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const pickerReset = [...document.querySelectorAll('button')].find(
+      (node) => node.textContent.trim() === '使用当前工作区',
+    );
+    pickerReset?.click();
     await new Promise((r) => setTimeout(r, 450));
     const cleared = !JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
       'D:\\\\work\\\\proj'
@@ -746,17 +853,19 @@ await runCheck(
           call.args.trackerRoot === '',
       )
       .length >= 2;
-    [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === 'Tracker 位置')
-      ?.click();
-    await new Promise((r) => setTimeout(r, 80));
-    const emptyInput = document.querySelector('.deck-location .deck-input');
+    document.getElementById('location_button')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const emptyInput = document.querySelector('.deck-picker-path');
     if (emptyInput) {
-      emptyInput.value = 'D:\\\\work\\\\empty';
+      emptyInput.value = 'D:/work/empty';
       emptyInput.dispatchEvent(new Event('input', { bubbles: true }));
     }
     [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === '关联位置')
+      .find((node) => node.textContent.trim() === '转到')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '选择此目录')
       ?.click();
     await new Promise((r) => setTimeout(r, 450));
     const emptyMapping = JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
@@ -778,15 +887,30 @@ await runCheck(
     body.dataset.emptyinit = String(
       cleared &&
         currentCall &&
-        emptyMapping?.workspace === 'D:\\\\work\\\\empty' &&
+        emptyMapping?.workspace === 'D:/work/empty' &&
         emptyMapping?.trackerRoot === '' &&
         emptyTitle.includes('关联的位置尚未包含 tracker') &&
-        emptyInit?.args?.workspace === 'D:\\\\work\\\\empty' &&
+        emptyInit?.args?.workspace === 'D:/work/empty' &&
         document.querySelector('.deck-effort')?.dataset?.effort === 'alpha',
     );
-  }, 1600);`,
-  { location: 'true', context: 'true', emptyinit: 'true' },
-  7500,
+    document.getElementById('backend_button')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const backendOptions = document.querySelectorAll('.deck-backend-option');
+    const gitOption = [...backendOptions].find((node) => node.textContent.includes('本地 Git'));
+    gitOption?.click();
+    await new Promise((r) => setTimeout(r, 450));
+    const storedBackends = JSON.parse(localStorage.getItem('deck.tracker.backends.v1') || '{}');
+    body.dataset.backend = String(
+      backendOptions.length >= 4 &&
+        storedBackends['D:\\\\work\\\\proj'] === 'local-git' &&
+        (globalThis.__panelCalls ?? []).some(
+          (call) => call.name === 'snapshot' && call.args.backend === 'local-git',
+        ) &&
+        document.getElementById('backend_line')?.textContent.includes('local-git'),
+    );
+  }, 1500);`,
+  { location: 'true', context: 'true', emptyinit: 'true', backend: 'true' },
+  12000,
 );
 console.log('deck panel tracker location test passed');
 

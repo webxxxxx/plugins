@@ -131,16 +131,26 @@ impl BackendRegistry {
         config: &Config,
         workspace_arg: Option<&str>,
     ) -> Result<Box<dyn TrackerBackend>, String> {
-        self.select_with_location(config, workspace_arg, None)
+        self.select_with_options(config, workspace_arg, None, None)
     }
 
-    /// 选择后端并允许调用方覆盖 tracker_root：`Some("")` 表示强制自动探测并忽略
-    /// Deck 插件配置里的 workspace/tracker_root（面板路径）；`None` 保留配置回退。
     pub fn select_with_location(
         &self,
         config: &Config,
         workspace_arg: Option<&str>,
         tracker_root_override: Option<&str>,
+    ) -> Result<Box<dyn TrackerBackend>, String> {
+        self.select_with_options(config, workspace_arg, tracker_root_override, None)
+    }
+
+    /// 选择后端并允许调用方覆盖 tracker_root 与 backend：`Some("")` 表示强制自动探测
+    /// 并忽略 Deck 插件配置里的 workspace/tracker_root（面板路径）；`None` 保留配置回退。
+    pub fn select_with_options(
+        &self,
+        config: &Config,
+        workspace_arg: Option<&str>,
+        tracker_root_override: Option<&str>,
+        backend_override: Option<&str>,
     ) -> Result<Box<dyn TrackerBackend>, String> {
         let raw = workspace_arg
             .map(str::trim)
@@ -156,10 +166,14 @@ impl BackendRegistry {
                 "未指定工作区：请传 workspace 参数或在 deck 配置里设置 workspace".to_string()
             })?;
         let workspace = Workspace::open(&raw)?;
-        let id = if config.backend == "auto" {
+        let requested_backend = backend_override
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(config.backend.as_str());
+        let id = if requested_backend == "auto" {
             "local-markdown"
         } else {
-            config.backend.as_str()
+            requested_backend
         };
         let tracker_root = match tracker_root_override {
             None => config.tracker_root.clone(),

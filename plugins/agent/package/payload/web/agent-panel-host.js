@@ -116,10 +116,6 @@ export function createPanelHost({
     }
   }
 
-  function setStatus(state, text) {
-    if (state.statusNode) state.statusNode.textContent = text;
-  }
-
   function showWarning(state, text) {
     state.warning.hidden = false;
     state.warning.textContent = text;
@@ -147,7 +143,6 @@ export function createPanelHost({
     state.warning.hidden = true;
     state.errorBox.hidden = false;
     state.errorMessage.textContent = message;
-    setStatus(state, '打开失败');
   }
 
   function onMessage(event) {
@@ -169,7 +164,6 @@ export function createPanelHost({
       clearTimer(state, 'ready');
       state.ready = true;
       state.warning.hidden = true;
-      setStatus(state, '已就绪');
       return;
     }
     if (message.type === 'close') {
@@ -207,18 +201,6 @@ export function createPanelHost({
     overlay.dataset.panelExtension = extension.id;
     overlay.dataset.panelPlacement = panelPlacement(extension.placement);
     const card = el('div', 'agent-panel-card');
-    const header = el('div', 'agent-panel-header');
-    const title = el('div', 'agent-panel-title');
-    title.textContent = extension.title || extension.id;
-    const status = el('span', 'agent-panel-status', '正在打开…');
-    const closeButton = el('button', 'agent-panel-close');
-    closeButton.type = 'button';
-    closeButton.title = '关闭面板';
-    closeButton.setAttribute('aria-label', '关闭面板');
-    if (renderIcon) closeButton.append(renderIcon('close', 16));
-    else closeButton.textContent = '×';
-    closeButton.addEventListener('click', () => close('manual'));
-    header.append(title, status, closeButton);
     const warning = el('div', 'agent-panel-warning');
     warning.hidden = true;
     const body = el('div', 'agent-panel-body');
@@ -231,15 +213,24 @@ export function createPanelHost({
     const errorBox = el('div', 'agent-panel-error');
     errorBox.hidden = true;
     const errorMessage = el('div', 'agent-panel-error-message');
+    const actions = el('div', 'agent-panel-error-actions');
     const retry = el('button', 'agent-panel-retry', '重试');
     retry.type = 'button';
     retry.addEventListener('click', () => open(extension));
-    errorBox.append(errorMessage, retry);
+    const closeButton = el('button', 'agent-panel-retry agent-panel-error-close', '关闭');
+    closeButton.type = 'button';
+    closeButton.title = '关闭面板';
+    closeButton.addEventListener('click', () => close('manual'));
+    actions.append(retry, closeButton);
+    errorBox.append(errorMessage, actions);
     body.append(iframe, errorBox);
-    card.append(header, warning, body);
+    card.append(warning, body);
     overlay.append(card);
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close('backdrop');
+    });
     globalThis.document.body.append(overlay);
-    return { overlay, status, warning, iframe, errorBox, errorMessage };
+    return { overlay, warning, iframe, errorBox, errorMessage };
   }
 
   async function open(extension) {

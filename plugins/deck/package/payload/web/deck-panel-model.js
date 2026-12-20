@@ -9,6 +9,7 @@ export function workspaceArgs(workspace) {
 }
 
 export const TRACKER_LOCATIONS_KEY = 'deck.tracker.locations.v1';
+export const TRACKER_BACKENDS_KEY = 'deck.tracker.backends.v1';
 
 export function normalizeLocalPath(value) {
   let text = String(value ?? '').trim();
@@ -84,10 +85,132 @@ export function locationArgs(location) {
   };
 }
 
+export function readTrackerBackends(storage) {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(TRACKER_BACKENDS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value !== 'string') continue;
+      const id = value.trim();
+      if (id) result[key] = id;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function writeTrackerBackends(storage, backends) {
+  if (!storage) return;
+  try {
+    const keys = Object.keys(backends ?? {});
+    if (keys.length === 0) storage.removeItem(TRACKER_BACKENDS_KEY);
+    else storage.setItem(TRACKER_BACKENDS_KEY, JSON.stringify(backends));
+  } catch (error) {
+    console.warn('保存 Deck 后端选择失败', error);
+  }
+}
+
 export function statusLabel(issue) {
   const status = issue?.status;
   if (typeof status === 'string' && status.trim()) return status.trim();
   return issue?.isOpen === false ? 'closed' : 'open';
+}
+
+export function ticketGroupOf(issue, tickets = []) {
+  if (issue?.isOpen === false) return 'closed';
+  if (issueBlockedByOpen(issue, tickets)) return 'blocked';
+  const status = String(issue?.status ?? '').trim().toLowerCase();
+  if (['claimed', 'in-progress', 'in_progress', 'doing', 'working', 'active'].includes(status)) {
+    return 'claimed';
+  }
+  return 'takeable';
+}
+
+export function ticketCounts(issues = [], tickets = issues) {
+  const counts = { takeable: 0, claimed: 0, blocked: 0, closed: 0, total: 0 };
+  for (const issue of issues ?? []) {
+    counts[ticketGroupOf(issue, tickets)] += 1;
+    counts.total += 1;
+  }
+  return counts;
+}
+
+export function ticketLabels(issues = []) {
+  const labels = new Set();
+  for (const issue of issues ?? []) {
+    for (const label of issue?.labels ?? []) {
+      if (label) labels.add(String(label));
+    }
+  }
+  return [...labels].sort((left, right) => left.localeCompare(right));
+}
+
+export function filterAndSortTickets(
+  issues = [],
+  { tickets = issues, group = 'all', label = '', sort = 'number' } = {},
+) {
+  const filtered = (issues ?? []).filter((issue) => {
+    if (group !== 'all' && ticketGroupOf(issue, tickets) !== group) return false;
+    if (label && !(issue?.labels ?? []).includes(label)) return false;
+    return true;
+  });
+  const byNumber = (left, right) =>
+    (left.number ?? Number.MAX_SAFE_INTEGER) - (right.number ?? Number.MAX_SAFE_INTEGER) ||
+    String(left.path ?? '').localeCompare(String(right.path ?? ''));
+  filtered.sort((left, right) => {
+    if (sort === 'title') {
+      return (
+        String(left.title ?? '').localeCompare(String(right.title ?? ''), 'zh-CN') ||
+        byNumber(left, right)
+      );
+    }
+    if (sort === 'status') {
+      return (
+        statusLabel(left).localeCompare(statusLabel(right), 'zh-CN') || byNumber(left, right)
+      );
+    }
+    return byNumber(left, right);
+  });
+  return filtered;
+}
+
+export function parseDocumentSections(body) {
+  const lines = String(body ?? '').split(/\r?\n/);
+  const sections = [];
+  let current = null;
+  for (const line of lines) {
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      if (current && current.content.join('\n').trim()) {
+        sections.push({ title: current.title, content: current.content.join('\n').trim() });
+      }
+      current = { title: heading[1].trim(), content: [] };
+      continue;
+    }
+    if (current) current.content.push(line);
+  }
+  if (current && current.content.join('\n').trim()) {
+    sections.push({ title: current.title, content: current.content.join('\n').trim() });
+  }
+  return sections;
+}
+
+export function canComment(snapshot) {
+  return Boolean(snapshot?.writable && snapshot?.capabilities?.comments);
+}
+
+export function healthPrompt(workspace = '') {
+  const lines = [
+    '请检查当前本地 Deck tracker 的健康状况：',
+    '先读取 map/spec 与所有 issue，检查阻塞关系是否自洽、是否存在孤立或缺少 map 归类的未关闭 issue，并给出建议清单；不要直接修改文件。',
+  ];
+  if (workspace) lines.push(`工作区：${workspace}`);
+  return lines.join('\n');
 }
 
 export function groupIssues(issues = []) {

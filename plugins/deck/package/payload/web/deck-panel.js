@@ -3,10 +3,11 @@
 
 import { pluginUI } from './plugin-ui.mjs';
 import {
+  canComment,
   canEdit,
-  groupIssues,
+  filterAndSortTickets,
+  healthPrompt,
   isAbsoluteLocalPath,
-  issueBlockedByOpen,
   issuePrompt,
   joinLocalPath,
   locationArgs,
@@ -14,11 +15,17 @@ import {
   nextStatus,
   normalizeLocalPath,
   normalizeTheme,
+  parseDocumentSections,
+  readTrackerBackends,
   readTrackerLocations,
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
   summaryLine,
+  ticketCounts,
+  ticketGroupOf,
+  ticketLabels,
+  writeTrackerBackends,
   writeTrackerLocations,
 } from './deck-panel-model.js';
 
@@ -36,10 +43,28 @@ function createPanel() {
     error: '',
     notice: '',
     initEffort: 'default',
+    filter: 'all',
+    labelFilter: '',
+    sort: 'number',
     locations: {},
-    locationOpen: false,
-    locationDraft: '',
-    locationError: '',
+    backends: {},
+    picker: {
+      open: false,
+      path: '',
+      parent: null,
+      entries: [],
+      truncated: false,
+      loading: false,
+      error: '',
+      input: '',
+    },
+    backendPicker: {
+      open: false,
+      options: [],
+      loading: false,
+      error: '',
+    },
+    commentDraft: '',
     hosted: false,
     host: {
       workspace: '',
@@ -58,6 +83,7 @@ function createPanel() {
     }
   }
   state.locations = readTrackerLocations(panelStorage());
+  state.backends = readTrackerBackends(panelStorage());
 
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -80,8 +106,7 @@ function createPanel() {
   }
 
   function applyTheme(theme) {
-    state.host.theme = normalizeTheme(theme);
-    document.documentElement.setAttribute('data-theme', state.host.theme);
+    document.documentElement.setAttribute('data-theme', normalizeTheme(theme));
   }
 
   function showNotice(text) {
@@ -90,8 +115,8 @@ function createPanel() {
     renderNotice();
     noticeTimer = setTimeout(() => {
       state.notice = '';
-      noticeTimer = null;
       renderNotice();
+      noticeTimer = null;
     }, 3200);
   }
 
@@ -104,9 +129,9 @@ function createPanel() {
       state.host.workspace = typeof data.workspace === 'string' ? data.workspace : '';
       state.host.sessionId = data.sessionId ?? null;
       state.host.locale = typeof data.locale === 'string' ? data.locale : 'zh-CN';
+      state.picker = { ...state.picker, open: false, error: '' };
+      state.backendPicker = { ...state.backendPicker, open: false, error: '' };
       applyTheme(data.theme);
-      state.locationDraft = '';
-      state.locationError = '';
       sendToHost({ type: 'ready' });
       loadSnapshot({ resetSelection: true });
       return;
@@ -121,11 +146,15 @@ function createPanel() {
       state.host.workspace = nextWorkspace;
       state.host.sessionId = data.sessionId ?? null;
       if (changed) {
-        state.locationOpen = false;
-        state.locationDraft = '';
-        state.locationError = '';
+        state.picker = { ...state.picker, open: false, error: '' };
+        state.backendPicker = { ...state.backendPicker, open: false, error: '' };
+        state.filter = 'all';
+        state.labelFilter = '';
+        state.commentDraft = '';
         loadSnapshot({ resetSelection: true });
-      } else renderHeader();
+      } else {
+        renderHeader();
+      }
     }
   }
 
@@ -159,12 +188,32 @@ function createPanel() {
     writeTrackerLocations(panelStorage(), state.locations);
   }
 
+  function currentBackend() {
+    return state.backends[state.host.workspace || ''] || '';
+  }
+
+  function rememberBackend(id) {
+    const key = state.host.workspace || '';
+    const next = { ...state.backends };
+    if (id) next[key] = id;
+    else delete next[key];
+    state.backends = next;
+    writeTrackerBackends(panelStorage(), next);
+  }
+
   async function rpcAt(location, name, args = {}) {
     if (!location?.workspace) {
       throw new Error('缺少当前会话工作区，无法定位 tracker（面板不会回退到 Deck 插件配置）');
     }
-    const raw = await ui.invoke(name, { ...locationArgs(location), ...args });
+    const payload = { ...locationArgs(location), ...args };
+    const backend = currentBackend();
+    if (backend) payload.backend = backend;
+    const raw = await ui.invoke(name, payload);
     return JSON.parse(raw);
+  }
+
+  async function rpc(name, args = {}) {
+    return rpcAt(currentLocation(), name, args);
   }
 
   async function probeLocation(location) {
@@ -176,21 +225,19 @@ function createPanel() {
     }
   }
 
-  async function rpc(name, args = {}) {
-    return rpcAt(currentLocation(), name, args);
+  function pickerError(message) {
+    state.picker = { ...state.picker, open: true, loading: false, error: message };
+    render();
   }
 
   async function associateLocation(rawValue) {
     const raw = normalizeLocalPath(rawValue);
-    state.locationError = '';
     if (!raw) {
-      state.locationError = '请输入 tracker 或项目目录的绝对路径。';
-      render();
+      pickerError('请输入或选择 Tracker 位置。');
       return;
     }
     if (!isAbsoluteLocalPath(raw)) {
-      state.locationError = '请输入绝对路径，例如 D:\\project 或 D:\\project\\.scratch。';
-      render();
+      pickerError('请输入绝对路径，例如 D:\\project 或 D:\\project\\.scratch。');
       return;
     }
     const workspaceLocation = { workspace: raw, trackerRoot: '', label: raw };
@@ -214,24 +261,113 @@ function createPanel() {
       }
     }
     if (!found) {
-      state.locationError =
-        '该位置不存在或不可访问；请输入已存在的项目目录或 tracker 根目录的绝对路径。';
-      state.locationOpen = true;
-      render();
+      pickerError('该位置不存在或不可访问；请输入已存在的项目目录或 tracker 根目录的绝对路径。');
       return;
     }
     rememberLocation(found);
-    state.locationOpen = false;
-    state.locationDraft = found.label;
-    state.locationError = '';
+    state.picker = { ...state.picker, open: false, error: '', loading: false };
     await loadSnapshot({ resetSelection: true });
   }
 
   function useWorkspaceLocation() {
     forgetLocation();
-    state.locationOpen = false;
-    state.locationError = '';
-    state.locationDraft = '';
+    state.picker = { ...state.picker, open: false, error: '', loading: false };
+    loadSnapshot({ resetSelection: true });
+  }
+
+  async function fetchDirectory(path) {
+    const raw = path ? await ui.invoke('list_directories', { path }) : await ui.invoke('list_directories', {});
+    return JSON.parse(raw);
+  }
+
+  async function loadPickerDirectory(path, { fallbackRoots = false } = {}) {
+    state.picker = { ...state.picker, loading: true, error: '' };
+    render();
+    try {
+      let data;
+      try {
+        data = await fetchDirectory(path);
+      } catch (error) {
+        if (fallbackRoots && path) data = await fetchDirectory('');
+        else throw error;
+      }
+      state.picker = {
+        open: true,
+        path: typeof data.path === 'string' ? data.path : '',
+        parent: typeof data.parent === 'string' ? data.parent : null,
+        entries: Array.isArray(data.entries) ? data.entries : [],
+        truncated: Boolean(data.truncated),
+        loading: false,
+        error: '',
+        input: typeof data.path === 'string' ? data.path : '',
+      };
+    } catch (error) {
+      state.picker = {
+        ...state.picker,
+        loading: false,
+        error: `读取目录失败：${error.message ?? error}`,
+      };
+    }
+    render();
+  }
+
+  function openLocationPicker() {
+    state.picker = {
+      open: true,
+      path: '',
+      parent: null,
+      entries: [],
+      truncated: false,
+      loading: true,
+      error: '',
+      input: '',
+    };
+    render();
+    const start = currentLocation().workspace || state.host.workspace || '';
+    loadPickerDirectory(start, { fallbackRoots: true });
+  }
+
+  function closeLocationPicker() {
+    state.picker = { ...state.picker, open: false, error: '', loading: false };
+    render();
+  }
+
+  function goToPickerInput() {
+    const raw = normalizeLocalPath(state.picker.input);
+    loadPickerDirectory(raw);
+  }
+
+  async function openBackendPicker() {
+    state.backendPicker = { open: true, options: [], loading: true, error: '' };
+    render();
+    try {
+      const raw = await ui.invoke('list_backends', {});
+      const data = JSON.parse(raw);
+      state.backendPicker = {
+        open: true,
+        options: Array.isArray(data.backends) ? data.backends : [],
+        loading: false,
+        error: '',
+      };
+    } catch (error) {
+      state.backendPicker = {
+        open: true,
+        options: [],
+        loading: false,
+        error: `读取后端列表失败：${error.message ?? error}`,
+      };
+    }
+    render();
+  }
+
+  function closeBackendPicker() {
+    state.backendPicker = { ...state.backendPicker, open: false, error: '' };
+    render();
+  }
+
+  function chooseBackend(id) {
+    rememberBackend(id);
+    state.backendPicker = { ...state.backendPicker, open: false, error: '' };
     loadSnapshot({ resetSelection: true });
   }
 
@@ -247,6 +383,7 @@ function createPanel() {
         state.activeIssueId = null;
         state.mapView = null;
         state.detail = null;
+        state.commentDraft = '';
       }
       const efforts = Array.isArray(snapshot.efforts) ? snapshot.efforts : [];
       if (!state.activeEffort || !efforts.some((effort) => effort.slug === state.activeEffort)) {
@@ -254,6 +391,8 @@ function createPanel() {
         state.activeIssueId = null;
         state.mapView = null;
         state.detail = null;
+        state.filter = 'all';
+        state.labelFilter = '';
       }
       if (state.activeEffort) {
         await loadEffort(state.activeEffort, { keepIssue: !resetSelection });
@@ -274,9 +413,9 @@ function createPanel() {
       const tickets = Array.isArray(view.tickets) ? view.tickets : [];
       const existing = keepIssue && tickets.some((ticket) => ticket.id === state.activeIssueId);
       if (!existing) {
-        const preferred = tickets.find((ticket) => ticket.isOpen !== false) ?? tickets[0];
-        state.activeIssueId = preferred?.id ?? null;
+        state.activeIssueId = null;
         state.detail = null;
+        state.commentDraft = '';
       }
       if (state.activeIssueId) {
         await loadDetail(state.activeIssueId);
@@ -290,10 +429,9 @@ function createPanel() {
     state.activeIssueId = id;
     try {
       state.detail = await rpc('issue_detail', { id });
-      state.error = '';
     } catch (error) {
-      state.detail = null;
       state.error = `读取任务详情失败：${error.message ?? error}`;
+      state.detail = null;
     }
   }
 
@@ -326,6 +464,11 @@ function createPanel() {
   async function selectEffort(slug) {
     state.loading = true;
     state.error = '';
+    state.activeIssueId = null;
+    state.detail = null;
+    state.commentDraft = '';
+    state.filter = 'all';
+    state.labelFilter = '';
     render();
     try {
       await loadEffort(slug, { keepIssue: false });
@@ -337,6 +480,10 @@ function createPanel() {
 
   async function selectIssue(id) {
     state.loading = true;
+    state.error = '';
+    state.commentDraft = '';
+    state.activeIssueId = id;
+    state.detail = null;
     render();
     try {
       await loadDetail(id);
@@ -344,6 +491,13 @@ function createPanel() {
       state.loading = false;
       render();
     }
+  }
+
+  function backToList() {
+    state.activeIssueId = null;
+    state.detail = null;
+    state.commentDraft = '';
+    render();
   }
 
   async function toggleStatus() {
@@ -368,6 +522,22 @@ function createPanel() {
         message: `更新任务状态失败：${error.message ?? error}`,
         level: 'error',
       });
+      render();
+    }
+  }
+
+  async function submitComment() {
+    if (!state.detail) return;
+    const body = state.commentDraft.trim();
+    if (!body) return;
+    try {
+      await rpc('comment_add', { id: state.detail.id, body });
+      state.commentDraft = '';
+      sendToHost({ type: 'notify', message: '已添加评论', level: 'success' });
+      await loadSnapshot();
+    } catch (error) {
+      state.error = `添加评论失败：${error.message ?? error}`;
+      sendToHost({ type: 'notify', message: `添加评论失败：${error.message ?? error}`, level: 'error' });
       render();
     }
   }
@@ -397,6 +567,15 @@ function createPanel() {
     showNotice('已把地图提示词填入 Agent 输入框');
   }
 
+  function promptHealthCheck() {
+    sendToHost({
+      type: 'insertPrompt',
+      text: healthPrompt(state.snapshot?.workspace ?? ''),
+      send: false,
+    });
+    showNotice('已把体检提示词填入 Agent 输入框');
+  }
+
   function absoluteOpenPath(path) {
     const base =
       state.snapshot?.workspace || currentLocation().workspace || state.host.workspace || '';
@@ -415,9 +594,16 @@ function createPanel() {
 
   function renderHeader() {
     const status = byId('status_line');
+    const backendLine = byId('backend_line');
     if (status) {
-      if (!state.snapshot) status.textContent = state.hosted ? '正在读取本地 tracker…' : '等待 Agent 面板上下文…';
-      else status.textContent = summaryLine(state.snapshot);
+      if (!state.snapshot) {
+        status.textContent = state.hosted ? '正在读取本地 tracker…' : '等待 Agent 面板上下文…';
+        if (backendLine) backendLine.textContent = '';
+      } else {
+        const parts = summaryLine(state.snapshot).split(' · ');
+        if (backendLine) backendLine.textContent = parts.shift() ?? '';
+        status.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
+      }
     }
     const workspace = byId('workspace_line');
     if (workspace) {
@@ -427,7 +613,9 @@ function createPanel() {
     const refresh = byId('refresh_button');
     if (refresh) refresh.disabled = state.loading;
     const location = byId('location_button');
-    if (location) location.disabled = state.loading;
+    if (location) location.disabled = state.loading || !state.host.workspace;
+    const backend = byId('backend_button');
+    if (backend) backend.disabled = state.loading || !state.snapshot;
   }
 
   function renderNotice() {
@@ -445,7 +633,10 @@ function createPanel() {
     const efforts = Array.isArray(state.snapshot.efforts) ? state.snapshot.efforts : [];
     if (efforts.length === 0) return;
     for (const effort of efforts) {
-      const button = el('button', `deck-effort${effort.slug === state.activeEffort ? ' active' : ''}`);
+      const button = el(
+        'button',
+        `deck-effort${effort.slug === state.activeEffort ? ' active' : ''}`,
+      );
       button.type = 'button';
       button.dataset.effort = effort.slug;
       button.title = effort.path;
@@ -454,7 +645,11 @@ function createPanel() {
       const issues = Array.isArray(effort.issues) ? effort.issues : [];
       const openCount = issues.filter((issue) => issue.isOpen !== false).length;
       head.append(el('span', 'deck-effort-count', `${openCount}/${issues.length}`));
-      const meta = el('div', 'deck-effort-meta', `${effort.slug} · ${effort.map ? 'map' : '无 map'}${effort.spec ? ' · spec' : ''}`);
+      const meta = el(
+        'div',
+        'deck-effort-meta',
+        `${effort.slug} · ${effort.map ? 'map' : '无 map'}${effort.spec ? ' · spec' : ''}`,
+      );
       button.append(head, meta);
       const progress = effort.map?.progress ?? null;
       if (typeof progress === 'number') {
@@ -485,7 +680,7 @@ function createPanel() {
     return button;
   }
 
-  function renderMapSummary(container) {
+  function renderMapCard(container) {
     const view = state.mapView;
     if (!view) return;
     const card = el('section', 'deck-card deck-map-card');
@@ -494,11 +689,14 @@ function createPanel() {
     titleBox.append(el('div', 'deck-card-title', view.title || state.activeEffort));
     const metaParts = [`effort ${view.effort}`];
     if (view.map?.status) metaParts.push(view.map.status);
+    if (view.map?.path) metaParts.push(`map ${view.map.path}`);
     if (view.spec?.path) metaParts.push(`spec ${view.spec.path}`);
     titleBox.append(el('div', 'deck-card-meta', metaParts.join(' · ')));
     head.append(titleBox);
     const actions = el('div', 'deck-actions');
-    actions.append(actionButton('继续地图', () => promptMap('continue'), '把地图继续模板填入 Agent 输入框'));
+    actions.append(
+      actionButton('继续地图', () => promptMap('continue'), '把地图继续模板填入 Agent 输入框'),
+    );
     if (view.map?.open?.path) {
       actions.append(actionButton('打开地图', () => openFile(view.map.open.path)));
       actions.append(actionButton('定位地图', () => revealFile(view.map.open.path)));
@@ -509,20 +707,143 @@ function createPanel() {
     head.append(actions);
     card.append(head);
     if (view.map?.labels?.length) card.append(labelList(view.map.labels));
+    const tickets = Array.isArray(view.tickets) ? view.tickets : [];
+    const counts = ticketCounts(tickets, tickets);
+    card.append(
+      el(
+        'div',
+        'deck-card-stats',
+        `本图 ${counts.total} 张子票（已关闭 ${counts.closed} 张） · 可接 ${counts.takeable} · 被阻塞 ${counts.blocked}`,
+      ),
+    );
     if (typeof view.map?.progress === 'number') {
+      const wrap = el('div', 'deck-progress-wrap');
+      wrap.append(el('span', 'deck-progress-label', `地图进度 ${view.map.progress}%`));
       const progress = el('div', 'deck-progress deck-progress-wide');
       const fill = el('span', 'deck-progress-fill');
       fill.style.width = `${Math.max(0, Math.min(100, view.map.progress))}%`;
       progress.append(fill);
-      card.append(progress);
+      wrap.append(progress);
+      card.append(wrap);
     }
-    const mapBody = el('details', 'deck-map-body');
-    const summary = el('summary', null, '查看地图正文');
-    if (view.map?.body) {
-      mapBody.append(summary, el('pre', 'deck-body', view.map.body));
-      card.append(mapBody);
+    const sections = parseDocumentSections(view.map?.body ?? '');
+    if (sections.length) {
+      const box = el('div', 'deck-doc-sections');
+      for (const section of sections) {
+        const block = el('section', 'deck-doc-section');
+        block.append(el('h3', 'deck-doc-section-title', section.title));
+        block.append(el('pre', 'deck-body', section.content));
+        box.append(block);
+      }
+      card.append(box);
+    } else if (view.map?.body) {
+      card.append(el('pre', 'deck-body', view.map.body));
+    }
+    if (view.spec?.body) {
+      const details = el('details', 'deck-map-body');
+      details.append(el('summary', null, '查看规格正文'));
+      details.append(el('pre', 'deck-body', view.spec.body));
+      card.append(details);
     }
     container.append(card);
+  }
+
+  function renderToolbar(container, tickets) {
+    const counts = ticketCounts(tickets, tickets);
+    const kpi = el('div', 'deck-kpi');
+    const kpis = [
+      ['takeable', '可接', counts.takeable],
+      ['blocked', '阻塞', counts.blocked],
+      ['closed', '已关闭', counts.closed],
+    ];
+    for (const [key, label, value] of kpis) {
+      const box = el(
+        'button',
+        `deck-kpi-card${state.filter === key ? ' active' : ''}`,
+      );
+      box.type = 'button';
+      box.append(el('span', 'deck-kpi-value', String(value)));
+      box.append(el('span', 'deck-kpi-label', label));
+      box.addEventListener('click', () => {
+        state.filter = state.filter === key ? 'all' : key;
+        render();
+      });
+      kpi.append(box);
+    }
+    container.append(kpi);
+
+    const toolbar = el('div', 'deck-toolbar');
+    const filters = el('div', 'deck-filters');
+    const filterItems = [
+      ['all', '全部'],
+      ['takeable', '可接'],
+      ['claimed', '已认领'],
+      ['blocked', '被阻塞'],
+      ['closed', '已关闭'],
+    ];
+    for (const [key, label] of filterItems) {
+      const button = el('button', `deck-filter${state.filter === key ? ' active' : ''}`, label);
+      button.type = 'button';
+      button.dataset.filter = key;
+      button.addEventListener('click', () => {
+        state.filter = key;
+        render();
+      });
+      filters.append(button);
+    }
+    toolbar.append(filters);
+
+    const labels = ticketLabels(tickets);
+    if (labels.length) {
+      const labelRow = el('div', 'deck-filters');
+      const all = el('button', `deck-filter${state.labelFilter === '' ? ' active' : ''}`, '全部标签');
+      all.type = 'button';
+      all.addEventListener('click', () => {
+        state.labelFilter = '';
+        render();
+      });
+      labelRow.append(all);
+      for (const label of labels) {
+        const button = el(
+          'button',
+          `deck-filter${state.labelFilter === label ? ' active' : ''}`,
+          label,
+        );
+        button.type = 'button';
+        button.addEventListener('click', () => {
+          state.labelFilter = state.labelFilter === label ? '' : label;
+          render();
+        });
+        labelRow.append(button);
+      }
+      toolbar.append(labelRow);
+    }
+
+    const sortWrap = el('label', 'deck-sort');
+    sortWrap.append(document.createTextNode('排序'));
+    const select = document.createElement('select');
+    select.className = 'deck-select';
+    for (const [value, label] of [
+      ['number', '编号'],
+      ['title', '标题'],
+      ['status', '状态'],
+    ]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      option.selected = state.sort === value;
+      select.append(option);
+    }
+    select.addEventListener('change', () => {
+      state.sort = select.value;
+      render();
+    });
+    sortWrap.append(select);
+    toolbar.append(sortWrap);
+
+    const health = actionButton('体检', promptHealthCheck, '检查当前 tracker 的健康状况并给出建议');
+    toolbar.append(health);
+    container.append(toolbar);
   }
 
   function blockerRow(issue, tickets) {
@@ -547,7 +868,7 @@ function createPanel() {
   function renderTicketRow(issue, tickets) {
     const row = el(
       'button',
-      `deck-ticket${issue.id === state.activeIssueId ? ' active' : ''}${issue.isOpen === false ? ' done' : ''}`,
+      `deck-ticket${issue.isOpen === false ? ' done' : ''}`,
     );
     row.type = 'button';
     row.dataset.issueId = issue.id;
@@ -557,51 +878,73 @@ function createPanel() {
     top.append(el('span', `deck-pill is-${issue.isOpen === false ? 'closed' : 'open'}`, statusLabel(issue)));
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
-    if (issue.issueType) meta.append(el('span', 'deck-type', issue.issueType));
     for (const label of issue.labels ?? []) meta.append(el('span', 'deck-label', label));
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
+    if (ticketGroupOf(issue, tickets) === 'blocked') {
+      meta.append(el('span', 'deck-blocked-badge', '被阻塞'));
+    }
     row.append(meta);
-    if (issueBlockedByOpen(issue, tickets)) {
-      const blockers = resolveBlockers(issue, tickets).filter((item) => item.isOpen === true);
-      row.append(
-        el(
-          'div',
-          'deck-blocked-badge',
-          `阻塞中${blockers.length ? `：${blockers.map((item) => item.title).join('、')}` : ''}`,
-        ),
-      );
+    if (Array.isArray(issue.blockedBy) && issue.blockedBy.length && !blockerRow(issue, tickets)) {
+      row.append(el('div', 'deck-blockers', `阻塞引用：${issue.blockedBy.join('、')}`));
     }
     row.addEventListener('click', () => selectIssue(issue.id));
     return row;
   }
 
-  function renderTickets(container) {
-    const tickets = Array.isArray(state.mapView?.tickets) ? state.mapView.tickets : [];
+  function renderTickets(container, tickets) {
     if (tickets.length === 0) {
       container.append(el('div', 'deck-empty', '这个 effort 还没有 issue 文件。'));
       return;
     }
-    const groups = groupIssues(tickets);
-    for (const [key, label, items] of [
-      ['open', `未完成（${groups.open.length}）`, groups.open],
-      ['closed', `已完成（${groups.closed.length}）`, groups.closed],
-    ]) {
+    const groups = [
+      ['takeable', '可接'],
+      ['claimed', '已认领'],
+      ['blocked', '被阻塞'],
+      ['closed', '已关闭'],
+    ];
+    let rendered = 0;
+    for (const [key, label] of groups) {
+      if (state.filter !== 'all' && state.filter !== key) continue;
+      const items = filterAndSortTickets(tickets, {
+        tickets,
+        group: key,
+        label: state.labelFilter,
+        sort: state.sort,
+      });
       if (items.length === 0) continue;
+      rendered += items.length;
       const section = el('section', `deck-ticket-group is-${key}`);
-      section.append(el('h3', 'deck-section-title', label));
+      section.append(el('h3', 'deck-section-title', `${label}（${items.length}）`));
       const list = el('div', 'deck-ticket-list');
       for (const issue of items) list.append(renderTicketRow(issue, tickets));
       section.append(list);
       container.append(section);
     }
+    if (rendered === 0) {
+      container.append(el('div', 'deck-empty', '没有符合筛选条件的任务。'));
+    }
   }
 
-  function renderDetail(container) {
+  function renderEffortView(container) {
+    renderMapCard(container);
+    const view = state.mapView;
+    if (!view) return;
+    const tickets = Array.isArray(view.tickets) ? view.tickets : [];
+    renderToolbar(container, tickets);
+    renderTickets(container, tickets);
+  }
+
+  function renderIssuePage(container) {
     const detail = state.detail;
     if (!detail) {
-      container.append(el('div', 'deck-empty', '选择左侧或上方的任务查看详情。'));
+      container.append(
+        el('div', 'deck-empty', state.loading ? '正在读取任务详情…' : '任务详情不可用。'),
+      );
       return;
     }
+    const backBar = el('div', 'deck-back-bar');
+    backBar.append(actionButton('返回列表', backToList));
+    container.append(backBar);
     const card = el('section', 'deck-card deck-detail-card');
     const head = el('div', 'deck-card-head');
     const titleBox = el('div');
@@ -653,88 +996,246 @@ function createPanel() {
     if (Array.isArray(detail.labels)) {
       for (const label of detail.labels) metaRow.append(el('span', 'deck-label', label));
     }
-    if (!state.snapshot?.writable) metaRow.append(el('span', 'deck-pill is-readonly', '只读'));
+    if (!canEdit(state.snapshot)) {
+      metaRow.append(el('span', 'deck-pill is-readonly', '只读'));
+    }
     card.append(metaRow);
 
     const blockers = blockerRow(detail, state.mapView?.tickets ?? []);
-    if (blockers) card.append(blockers);
-
+    if (blockers) {
+      card.append(blockers);
+    } else if (Array.isArray(detail.blockedBy) && detail.blockedBy.length) {
+      card.append(
+        el('div', 'deck-blockers', `被阻塞：${detail.blockedBy.join('、')}`),
+      );
+    }
+    card.append(el('div', 'deck-section-title', '描述'));
     if (detail.body) {
-      card.append(el('div', 'deck-section-title', '正文'));
       card.append(el('pre', 'deck-body', detail.body));
     } else {
-      card.append(el('div', 'deck-empty', '（任务没有正文）'));
+      card.append(el('div', 'deck-empty', '无描述'));
     }
 
     const comments = Array.isArray(detail.comments) ? detail.comments : [];
     const commentBox = el('div', 'deck-comments');
     commentBox.append(el('div', 'deck-section-title', `评论（${comments.length}）`));
-    if (comments.length === 0) {
-      commentBox.append(el('div', 'deck-empty', '还没有评论。'));
-    } else {
-      for (const comment of comments) {
-        const item = el('div', 'deck-comment');
-        item.append(el('div', 'deck-comment-author', comment.author || '说明'));
-        item.append(el('pre', 'deck-comment-body', comment.body || ''));
-        commentBox.append(item);
-      }
+    if (comments.length === 0) commentBox.append(el('div', 'deck-empty', '无评论'));
+    for (const comment of comments) {
+      const item = el('div', 'deck-comment');
+      item.append(el('div', 'deck-comment-author', comment.author || '说明'));
+      item.append(el('pre', 'deck-comment-body', comment.body || ''));
+      commentBox.append(item);
+    }
+    if (canComment(state.snapshot)) {
+      const form = el('div', 'deck-comment-form');
+      const textarea = document.createElement('textarea');
+      textarea.className = 'deck-textarea';
+      textarea.rows = 3;
+      textarea.placeholder = '写下评论，支持 Markdown（Ctrl+Enter 发送）';
+      textarea.value = state.commentDraft;
+      const send = actionButton(
+        '发送',
+        () => submitComment(),
+        '发送评论',
+      );
+      send.classList.add('deck-primary');
+      send.disabled = !state.commentDraft.trim();
+      textarea.addEventListener('input', () => {
+        state.commentDraft = textarea.value;
+        send.disabled = !state.commentDraft.trim();
+      });
+      textarea.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          event.preventDefault();
+          submitComment();
+        }
+      });
+      form.append(textarea, send);
+      commentBox.append(form);
     }
     card.append(commentBox);
     container.append(card);
   }
 
-  function renderLocationEditor(container) {
-    if (!state.locationOpen) return;
-    const location = currentLocation();
-    const card = el('section', 'deck-card deck-location');
-    const head = el('div', 'deck-card-head');
-    const titleBox = el('div');
-    titleBox.append(el('div', 'deck-card-title', 'Tracker 位置'));
-    titleBox.append(
+  function renderLocationPicker() {
+    if (!state.picker.open) return;
+    const backdrop = el('div', 'deck-picker-backdrop');
+    backdrop.id = 'deck_location_picker';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) closeLocationPicker();
+    });
+    const dialog = el('div', 'deck-picker');
+    const head = el('div', 'deck-picker-head');
+    head.append(el('div', 'deck-picker-title', '选择 Tracker 位置'));
+    const close = el('button', 'deck-icon-button', '×');
+    close.type = 'button';
+    close.title = '关闭';
+    close.setAttribute('aria-label', '关闭');
+    close.addEventListener('click', closeLocationPicker);
+    head.append(close);
+    dialog.append(head);
+    dialog.append(
       el(
         'div',
-        'deck-card-meta',
+        'deck-picker-hint',
         state.host.workspace
           ? `当前会话工作区：${state.host.workspace}`
           : '未收到当前会话工作区',
       ),
     );
-    head.append(titleBox);
-    const actions = el('div', 'deck-actions');
-    const reset = actionButton('使用当前工作区', () => useWorkspaceLocation());
+    const toolbar = el('div', 'deck-picker-toolbar');
+    const up = el('button', 'deck-button', '上一级');
+    up.type = 'button';
+    up.disabled = !state.picker.parent || state.picker.loading;
+    up.addEventListener('click', () => {
+      if (state.picker.parent) loadPickerDirectory(state.picker.parent);
+    });
+    toolbar.append(up);
+    const pathInput = document.createElement('input');
+    pathInput.type = 'text';
+    pathInput.className = 'deck-input deck-picker-path';
+    pathInput.placeholder = '输入绝对路径';
+    pathInput.value = state.picker.input;
+    pathInput.setAttribute('aria-label', '目录路径');
+    pathInput.addEventListener('input', () => {
+      state.picker.input = pathInput.value;
+    });
+    pathInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        goToPickerInput();
+      }
+    });
+    toolbar.append(pathInput);
+    const go = el('button', 'deck-button', '转到');
+    go.type = 'button';
+    go.disabled = state.picker.loading;
+    go.addEventListener('click', goToPickerInput);
+    toolbar.append(go);
+    const currentWorkspace = el('button', 'deck-button', '当前工作区');
+    currentWorkspace.type = 'button';
+    currentWorkspace.disabled = !state.host.workspace || state.picker.loading;
+    currentWorkspace.addEventListener('click', () => loadPickerDirectory(state.host.workspace));
+    toolbar.append(currentWorkspace);
+    dialog.append(toolbar);
+
+    const list = el('div', 'deck-picker-list');
+    if (state.picker.loading) {
+      list.append(el('div', 'deck-empty', '正在读取目录…'));
+    } else if (state.picker.entries.length === 0) {
+      list.append(el('div', 'deck-empty', '此目录下没有子目录。'));
+    } else {
+      for (const entry of state.picker.entries) {
+        const item = el('button', 'deck-picker-entry');
+        item.type = 'button';
+        item.title = entry.path;
+        item.append(el('span', 'deck-picker-folder', '📁'));
+        item.append(el('span', null, entry.name));
+        item.addEventListener('click', () => loadPickerDirectory(entry.path));
+        list.append(item);
+      }
+    }
+    if (state.picker.truncated) {
+      list.append(el('div', 'deck-warning', '子目录过多，只显示前 500 项。'));
+    }
+    dialog.append(list);
+    if (state.picker.error) {
+      dialog.append(el('div', 'deck-error-text', state.picker.error));
+    }
+    const foot = el('div', 'deck-picker-foot');
+    const currentPath = el(
+      'div',
+      'deck-picker-current',
+      state.picker.path ? `当前目录：${state.picker.path}` : '请选择一个盘符或目录',
+    );
+    foot.append(currentPath);
+    const footActions = el('div', 'deck-actions');
+    const cancel = el('button', 'deck-button', '取消');
+    cancel.type = 'button';
+    cancel.addEventListener('click', closeLocationPicker);
+    footActions.append(cancel);
+    const reset = el('button', 'deck-button', '使用当前工作区');
+    reset.type = 'button';
     reset.disabled = !state.host.workspace || state.loading;
-    actions.append(reset);
-    head.append(actions);
-    card.append(head);
-    card.append(
+    reset.addEventListener('click', useWorkspaceLocation);
+    footActions.append(reset);
+    const choose = el('button', 'deck-button deck-primary', '选择此目录');
+    choose.type = 'button';
+    choose.disabled = !state.picker.path || state.picker.loading;
+    choose.addEventListener('click', () => associateLocation(state.picker.path));
+    footActions.append(choose);
+    foot.append(footActions);
+    dialog.append(foot);
+    backdrop.append(dialog);
+    document.body.append(backdrop);
+  }
+
+  function renderBackendPicker() {
+    if (!state.backendPicker.open) return;
+    const backdrop = el('div', 'deck-picker-backdrop');
+    backdrop.id = 'deck_backend_picker';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) closeBackendPicker();
+    });
+    const dialog = el('div', 'deck-picker deck-picker-narrow');
+    const head = el('div', 'deck-picker-head');
+    head.append(el('div', 'deck-picker-title', '切换 Deck 后端'));
+    const close = el('button', 'deck-icon-button', '×');
+    close.type = 'button';
+    close.title = '关闭';
+    close.setAttribute('aria-label', '关闭');
+    close.addEventListener('click', closeBackendPicker);
+    head.append(close);
+    dialog.append(head);
+    dialog.append(
       el(
         'div',
-        'deck-empty',
-        '关联已有 tracker 的项目目录或 tracker 根目录；可选其它项目路径。读写范围以 Deck 后端权限为准，打开/定位外部文件时由 Agent 权限决定。',
+        'deck-picker-hint',
+        state.snapshot?.backend
+          ? `当前后端：${state.snapshot.backend}${currentBackend() ? '（面板选择）' : '（插件配置）'}`
+          : '正在读取后端…',
       ),
     );
-    const row = el('div', 'deck-init-row');
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'deck-input';
-    input.placeholder = '例如 D:\\project 或 D:\\project\\.scratch';
-    input.value = state.locationDraft || location.label || state.host.workspace || '';
-    input.setAttribute('aria-label', 'Tracker 位置');
-    input.addEventListener('input', () => {
-      state.locationDraft = input.value;
-    });
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') associateLocation(input.value);
-    });
-    const associate = actionButton('关联位置', () => associateLocation(input.value));
-    associate.classList.add('deck-primary');
-    associate.disabled = state.loading;
-    row.append(input, associate);
-    card.append(row);
-    if (state.locationError) {
-      card.append(el('div', 'deck-error-text', state.locationError));
+    const list = el('div', 'deck-backend-list');
+    if (state.backendPicker.loading) {
+      list.append(el('div', 'deck-empty', '正在读取后端列表…'));
+    } else if (state.backendPicker.error) {
+      list.append(el('div', 'deck-error-text', state.backendPicker.error));
+    } else {
+      const override = currentBackend();
+      const follow = el(
+        'button',
+        `deck-backend-option${override ? '' : ' active'}`,
+      );
+      follow.type = 'button';
+      follow.append(el('span', 'deck-backend-name', '跟随插件配置'));
+      follow.append(el('span', 'deck-backend-id', state.snapshot?.backend || 'auto'));
+      follow.addEventListener('click', () => chooseBackend(''));
+      list.append(follow);
+      for (const option of state.backendPicker.options) {
+        const button = el('button', `deck-backend-option${override === option.id ? ' active' : ''}`);
+        button.type = 'button';
+        button.append(el('span', 'deck-backend-name', option.label || option.id));
+        button.append(el('span', 'deck-backend-id', option.id));
+        button.addEventListener('click', () => chooseBackend(option.id));
+        list.append(button);
+      }
     }
-    container.append(card);
+    dialog.append(list);
+    const foot = el('div', 'deck-picker-foot');
+    const footActions = el('div', 'deck-actions');
+    const cancel = el('button', 'deck-button', '取消');
+    cancel.type = 'button';
+    cancel.addEventListener('click', closeBackendPicker);
+    footActions.append(cancel);
+    foot.append(footActions);
+    dialog.append(foot);
+    backdrop.append(dialog);
+    document.body.append(backdrop);
   }
 
   function render() {
@@ -756,9 +1257,9 @@ function createPanel() {
     if (!state.snapshot) {
       if (state.loading) main.append(el('div', 'deck-empty', '正在读取本地 tracker…'));
       else if (!state.error) main.append(el('div', 'deck-empty', '等待 Agent 面板上下文…'));
+      renderOverlays();
       return;
     }
-    renderLocationEditor(main);
     const warnings = (Array.isArray(state.snapshot.warnings) ? state.snapshot.warnings : []).filter(
       (warning) => !String(warning).startsWith('未找到本地 Markdown tracker 目录：'),
     );
@@ -807,39 +1308,38 @@ function createPanel() {
         init.append(el('div', 'deck-empty', '当前后端只读，无法初始化本地 tracker。'));
       }
       main.append(init);
+      renderOverlays();
       return;
     }
-    renderMapSummary(main);
-    const layout = el('div', 'deck-main-grid');
-    const ticketsBox = el('div', 'deck-tickets-pane');
-    renderTickets(ticketsBox);
-    const detailBox = el('div', 'deck-detail-pane');
-    renderDetail(detailBox);
-    layout.append(ticketsBox, detailBox);
-    main.append(layout);
+    if (state.activeIssueId) renderIssuePage(main);
+    else renderEffortView(main);
+    renderOverlays();
+  }
+
+  function renderOverlays() {
+    document.querySelectorAll('.deck-picker-backdrop').forEach((node) => node.remove());
+    renderLocationPicker();
+    renderBackendPicker();
   }
 
   function bind() {
     byId('refresh_button')?.addEventListener('click', () => loadSnapshot());
-    byId('location_button')?.addEventListener('click', () => {
-      state.locationOpen = !state.locationOpen;
-      state.locationError = '';
-      if (state.locationOpen) {
-        state.locationDraft = currentLocation().label || state.host.workspace || '';
-      }
-      render();
-    });
+    byId('location_button')?.addEventListener('click', openLocationPicker);
+    byId('backend_button')?.addEventListener('click', openBackendPicker);
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
+    globalThis.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (state.picker.open) closeLocationPicker();
+      else if (state.backendPicker.open) closeBackendPicker();
+    });
   }
 
   return {
     start() {
       bind();
-      applyTheme(state.host.theme);
       render();
     },
-    state,
   };
 }
 

@@ -16,10 +16,12 @@
 | `issue_update` | 更新 title/status/labels/blockedBy/type/partOf；保留未知 frontmatter 与正文 |
 | `comment_add` | 在 `## Comments` / `## 评论` 节追加评论，不存在则创建该节 |
 | `init_tracker` | 在当前工作区初始化本地 tracker：创建 `.scratch/<effort>/` 的 `map.md`、`spec.md` 与 `issues/` 骨架；只读后端拒绝，已有 effort 不覆盖 |
+| `list_directories` | 面板目录选择器用：列出指定绝对目录的直接子目录（不读文件内容），省略 `path` 返回根目录/盘符；最多 500 项 |
+| `list_backends` | 列出可切换的后端适配器（`auto` 与已注册后端），供面板后端选择器使用 |
 
-所有能力都接受可选 `workspace` 与 `trackerRoot` 参数（覆盖配置里的 `workspace`/`tracker_root`；
-`trackerRoot` 传空串表示忽略配置强制自动探测，面板始终显式传这两个参数），读写都限制在该工作区内；
-`id` 是工作区相对路径（例如 `.scratch/alpha/issues/01-first.md`）。
+所有能力都接受可选 `workspace`、`trackerRoot` 与 `backend` 参数（覆盖配置里的
+`workspace`/`tracker_root`/`backend`；`trackerRoot` 传空串表示忽略配置强制自动探测，面板始终显式传这些参数），
+读写都限制在该工作区内；`id` 是工作区相对路径（例如 `.scratch/alpha/issues/01-first.md`）。
 
 ## 本地 Markdown 格式
 
@@ -75,39 +77,46 @@
 `deck-panel.css` / `deck-panel-model.js` / `plugin-ui.mjs`），不依赖 Agent 的 DOM 或内部状态：
 
 - 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
-  `issue_update`，展示 efforts、地图/规格、未完成/已完成任务、详情正文、标签、阻塞关系
+  `issue_update` / `comment_add`，展示 efforts、地图/规格、任务列表、详情、标签、阻塞关系
   （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
-- 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“开始处理/继续处理/继续地图”
-  模板填入 Agent 输入框，`send:false`）、`openFile`（打开地图/规格/任务文件）、
-  `revealPath`（在资源管理器定位）、`notify`（状态更新成功/失败提示）与 `close`；
-  同时响应宿主 `init` / `theme` / `context` 消息，显示主题跟随 Agent 亮/暗主题与宿主上下文，
-  收到 `init` 后回复 `ready`。所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
+- 面板头部只保留一套标题：Agent 宿主只提供无边框 iframe 容器，不画外层标题/关闭条；面板内
+  标题同一行显示后端（带切换图标）与 Tracker 位置（路径后带更改/刷新图标），右侧只留关闭图标。
+- 后端图标可切换 `auto`/已注册后端；选择按当前 Agent 工作区保存在 `localStorage`
+  （`deck.tracker.backends.v1`），未选择时跟随插件配置，避免把配置写死进面板。
+- Tracker 位置图标打开内置资源管理器式目录选择器：列出服务端绝对目录、支持上一级/路径输入/
+  当前工作区；关联已有项目目录或 tracker 根目录（含尚无 tracker 的外部目录）后按当前工作区
+  保存在 `localStorage`（`deck.tracker.locations.v1`），重载/切换会话恢复，“使用当前工作区”清除。
+  浏览器无法把系统文件夹选择器的绝对路径交回服务端，因此面板用自身 `list_directories` 能力
+  在服务端枚举目录；选择外部项目路径后打开/定位文件由 Agent 权限决定。
+- 内容区对齐 DSH Deck 面板的核心页面：efforts 侧栏；地图详情卡（标题/标签/进度/子票统计、
+  Destination/Notes/Decisions 等正文分段、开始/继续提示词与打开/定位）；任务列表 KPI
+  （可接/阻塞/已关闭）、状态/标签筛选、排序、体检提示词；任务详情页（返回列表、正文、阻塞跳转、
+  打开/定位、开始/继续/状态更新、评论列表与发送评论）。
+- 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“开始处理/继续处理/继续地图/
+  体检”模板填入 Agent 输入框，`send:false`）、`openFile`、`revealPath`、`notify` 与 `close`；
+  响应 `init` / `theme` / `context`，主题跟随 Agent，收到 `init` 后回复 `ready`。所有文本用
+  `textContent` 写入，避免把任务内容当 HTML 执行。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
-  （`writable=false` 或 `capabilities.write=false`）不显示状态更新按钮并标记“只读”。
-- 当前工作区没有 effort 时显示“初始化本地 tracker”表单项：可填 effort 名称（默认 `default`），
-  调用 `init_tracker` 创建 `map.md`/`spec.md`/`issues/` 骨架并刷新快照；只读后端按钮禁用。
+  （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。
+- 当前工作区没有 effort 时显示单一“当前工作空间尚未初始化 tracker”说明与初始化表单；
+  调用 `init_tracker` 创建 `map.md`/`spec.md`/`issues/` 骨架并刷新快照；只读后端禁用。
 - 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），
-  因此 tracker 文件与打开/定位路径都落在当前项目里。
-- 右上角“Tracker 位置”可以关联已有项目目录或 tracker 根目录（绝对路径，支持当前用户有权限的
-  其它项目）；成功关联后按当前会话工作区保存在 `localStorage`（`deck.tracker.locations.v1`），
-  重载或切回该工作区自动恢复，“使用当前工作区”清除该覆盖。面板始终显式传 `workspace` 与
-  `trackerRoot`（空串表示强制自动探测，忽略 Deck 插件配置），Deck 配置只作为 CLI/工具调用的回退；
-  打开/定位文件时面板把 tracker 相对路径解析为绝对路径，跨项目访问由 Agent 权限决定。
-- 空状态不再显示重复提示：后端仍为 CLI/工具调用保留“未找到 tracker 目录”warning，面板过滤该条，
-  侧栏只保留标题，主区域给出单一说明、初始化表单与位置关联入口。
-- 关联位置允许选择已存在但尚无 tracker 的外部项目目录（也识别以 `.scratch` 结尾的 tracker 根目录），
-  之后可直接在该位置初始化；面板不会在缺少当前会话工作区时调用能力，也不会回退到 Deck 配置的
-  workspace；提示词里的任务/地图路径同样按 workspace 转成绝对路径。
+  因此 tracker 文件与打开/定位路径都落在当前项目里。面板始终显式传 `workspace`、`trackerRoot`
+  与可选 `backend`，不读取 Deck 配置里的位置/后端（配置只作为 CLI/工具调用回退）；打开/定位
+  文件与“开始/继续”提示词里的路径都按工作区解析为绝对路径。
+- 空状态不重复：后端仍为 CLI/工具调用保留“未找到 tracker 目录”warning，面板过滤该条。
 - `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
   `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: topbar`，
   `entry: index.html`；manifest 通过固定指针 `agentExtensions` 暴露给宿主，Agent 只负责
   发现/启停与提供 iframe 宿主，不出现 deck 专属能力或重复配置表单。
-- Deck 的配置（backend/workspace/tracker_root/read_only）仍完全归本插件的 `config/config.json`
-  与 `config.schema.json`；面板页只显示当前后端/工作区信息，修改入口在宿主的 Deck 插件设置里。
+- Deck 的配置（backend/workspace/tracker_root/read_only）仍归本插件的 `config/config.json`
+  与 `config.schema.json`，作为 CLI/工具调用的回退；面板内的位置/后端选择保存在本机
+  `localStorage`，不写入 Agent `extensions.json` 或 Deck 配置。
 
-`deck-panel-model.js` 的纯逻辑（分组、阻塞解析、提示词模板、摘要与只读判断）可在 Node 下
-直接测试；`tests/ui-dom.test.mjs` 用 headless 浏览器 + 桩 `plugin-ui.mjs` 验证面板渲染、
-主题切换、打开/定位文件、提示词注入、状态更新通知与关闭消息。
+`deck-panel-model.js` 的纯逻辑（分组/KPI、筛选排序、阻塞解析、地图分段、提示词模板、位置/后端
+存储、摘要与只读判断）可在 Node 下直接测试；`tests/ui-dom.test.mjs` 用 headless 浏览器 +
+桩 `plugin-ui.mjs` 验证面板渲染、主题切换、地图/详情/评论、筛选、打开/定位文件、提示词注入、
+状态更新通知、目录选择器、后端切换、位置恢复与关闭消息。
 
 ## 配置
 

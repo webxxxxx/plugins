@@ -2,6 +2,7 @@
 //! 领域模型与能力层不绑定 GitHub；本地 Markdown/git 适配器通过 TrackerBackend 接缝接入。
 
 mod backend;
+mod browse;
 mod config;
 mod domain;
 mod local_git;
@@ -27,6 +28,8 @@ const ISSUE_CREATE: &str = "issue_create";
 const ISSUE_UPDATE: &str = "issue_update";
 const COMMENT_ADD: &str = "comment_add";
 const INIT_TRACKER: &str = "init_tracker";
+const LIST_DIRECTORIES: &str = "list_directories";
+const LIST_BACKENDS: &str = "list_backends";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -37,6 +40,8 @@ const CAPABILITIES: &[&str] = &[
     ISSUE_UPDATE,
     COMMENT_ADD,
     INIT_TRACKER,
+    LIST_DIRECTORIES,
+    LIST_BACKENDS,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -59,6 +64,17 @@ impl Deck {
         let object = arguments
             .as_object()
             .ok_or_else(|| "参数必须是 JSON 对象".to_string())?;
+        if name == LIST_DIRECTORIES {
+            allow_keys(object, &["path"])?;
+            let path = optional_string(object, "path", MAX_ARG_CHARS)?;
+            let listing = browse::list_directories(path.as_deref())?;
+            return serde_json::to_string(&listing)
+                .map_err(|error| format!("序列化目录结果失败：{error}"));
+        }
+        if name == LIST_BACKENDS {
+            allow_keys(object, &[])?;
+            return Ok(self.backends_json().to_string());
+        }
         let backend = self.select_backend(object)?;
         let result = match name {
             SNAPSHOT => {
@@ -165,6 +181,22 @@ impl Deck {
             .map_err(|error| format!("序列化 deck 结果失败：{error}"))
     }
 
+    fn backends_json(&self) -> Value {
+        let mut backends = vec![serde_json::json!({
+            "id": "auto",
+            "label": "自动（本地 Markdown）"
+        })];
+        for id in self.registry.available() {
+            let label = match id.as_str() {
+                "local-markdown" => "本地 Markdown",
+                "local-git" => "本地 Git",
+                _ => id.as_str(),
+            };
+            backends.push(serde_json::json!({"id": id, "label": label}));
+        }
+        serde_json::json!({ "backends": backends })
+    }
+
     fn select_backend(
         &self,
         object: &serde_json::Map<String, Value>,
@@ -179,8 +211,13 @@ impl Deck {
             Some(Value::String(value)) => Some(value.as_str()),
             Some(_) => return Err("trackerRoot 必须是字符串".to_string()),
         };
+        let backend = match object.get("backend") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) => Some(value.as_str()),
+            Some(_) => return Err("backend 必须是字符串".to_string()),
+        };
         self.registry
-            .select_with_location(&self.config, workspace, tracker_root)
+            .select_with_options(&self.config, workspace, tracker_root, backend)
     }
 }
 
@@ -188,7 +225,7 @@ fn allow_position_keys(
     object: &serde_json::Map<String, Value>,
     extra: &[&str],
 ) -> Result<(), String> {
-    let mut allowed = vec!["workspace", "trackerRoot"];
+    let mut allowed = vec!["workspace", "trackerRoot", "backend"];
     allowed.extend_from_slice(extra);
     allow_keys(object, &allowed)
 }
@@ -426,6 +463,24 @@ mod tests {
         assert_eq!(snapshot["efforts"][0]["slug"], "alpha");
         let snapshot = call_json(&mut deck, SNAPSHOT, &json!({"trackerRoot": ""}));
         assert_eq!(snapshot["efforts"][0]["slug"], "alpha");
+        let snapshot = call_json(&mut deck, SNAPSHOT, &json!({"backend": "local-markdown"}));
+        assert_eq!(snapshot["backend"], "local-markdown");
+        let backends = call_json(&mut deck, LIST_BACKENDS, &json!({}));
+        assert!(backends["backends"]
+            .as_array()
+            .expect("backends")
+            .iter()
+            .any(|item| item["id"] == "auto"));
+        let directories = call_json(
+            &mut deck,
+            LIST_DIRECTORIES,
+            &json!({"path": env!("CARGO_MANIFEST_DIR")}),
+        );
+        assert!(directories["entries"]
+            .as_array()
+            .expect("directories")
+            .iter()
+            .any(|item| item["name"] == "src"));
         let snapshot = call_json(
             &mut deck,
             SNAPSHOT,

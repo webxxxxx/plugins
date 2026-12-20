@@ -92,10 +92,20 @@
             "type": "string",
             "maxLength": 4096
           },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+          },
           "trackerRoot": {
             "type": "string",
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -142,6 +152,11 @@
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
           },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+          },
           "effort": {
             "type": "string",
             "minLength": 1,
@@ -181,6 +196,11 @@
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
           },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+          },
           "id": {
             "type": "string",
             "minLength": 1,
@@ -214,6 +234,11 @@
             "type": "string",
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -285,6 +310,11 @@
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
           },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+          },
           "id": {
             "type": "string",
             "minLength": 1,
@@ -321,6 +351,69 @@
       }
     },
     {
+      "name": "list_directories",
+      "effect": "read",
+      "desc": "面板目录选择器用：列出指定绝对目录的直接子目录（不读文件内容）；path 省略时返回根目录/盘符列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "绝对目录路径；省略时返回根目录/盘符"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "parent": { "type": ["string", "null"] },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "path": { "type": "string" }
+              },
+              "required": ["name", "path"]
+            }
+          },
+          "truncated": { "type": "boolean" }
+        },
+        "required": ["path", "parent", "entries", "truncated"]
+      }
+    },
+    {
+      "name": "list_backends",
+      "effect": "read",
+      "desc": "列出可切换的 Deck 后端适配器；auto 按优先级解析，其它值来自已注册后端",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "backends": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" }
+              },
+              "required": ["id", "label"]
+            }
+          }
+        },
+        "required": ["backends"]
+      }
+    },
+    {
       "name": "init_tracker",
       "effect": "write",
       "desc": "初始化当前工作区的本地 Markdown tracker：创建 tracker 根目录与指定 effort 的 map.md/spec.md/issues 骨架；只读后端拒绝，已存在的 effort 不覆盖",
@@ -335,6 +428,11 @@
             "type": "string",
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -374,6 +472,11 @@
             "type": "string",
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",

@@ -1,8 +1,12 @@
 // Deck 面板纯逻辑单测：无 DOM、无浏览器。
 import assert from 'node:assert/strict';
 import {
+  canComment,
   canEdit,
+  filterAndSortTickets,
   groupIssues,
+  healthPrompt,
+  parseDocumentSections,
   issueBlockedByOpen,
   issuePrompt,
   isAbsoluteLocalPath,
@@ -12,12 +16,17 @@ import {
   nextStatus,
   normalizeLocalPath,
   normalizeTheme,
+  readTrackerBackends,
   readTrackerLocations,
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
   summaryLine,
+  ticketCounts,
+  ticketGroupOf,
+  ticketLabels,
   workspaceArgs,
+  writeTrackerBackends,
   writeTrackerLocations,
 } from '../package/payload/web/deck-panel-model.js';
 
@@ -127,6 +136,10 @@ assert.deepEqual(readTrackerLocations(memoryStorage)['D:\\work\\proj'], {
 });
 writeTrackerLocations(memoryStorage, {});
 assert.equal(readTrackerLocations(memoryStorage)['D:\\work\\proj'], undefined);
+writeTrackerBackends(memoryStorage, { 'D:\\work\\proj': 'local-git' });
+assert.deepEqual(readTrackerBackends(memoryStorage), { 'D:\\work\\proj': 'local-git' });
+writeTrackerBackends(memoryStorage, {});
+assert.deepEqual(readTrackerBackends(memoryStorage), {});
 assert.equal(canEdit({ writable: true, capabilities: { write: true, labels: true } }), true);
 assert.equal(canEdit({ writable: false, capabilities: { write: true, labels: true } }), false);
 assert.equal(nextStatus({ isOpen: true }), 'done');
@@ -139,5 +152,46 @@ assert.match(
   }),
   /后端 local-git · tracker \.scratch · 分支 main · worktree 2/,
 );
+
+assert.equal(ticketGroupOf(tickets[1], tickets), 'closed');
+assert.equal(ticketGroupOf(tickets[0], tickets), 'blocked');
+assert.equal(ticketGroupOf(tickets[2], tickets), 'takeable');
+assert.equal(ticketGroupOf({ isOpen: true, status: 'claimed' }, tickets), 'claimed');
+assert.deepEqual(ticketCounts(tickets, tickets), {
+  takeable: 1,
+  claimed: 0,
+  blocked: 1,
+  closed: 1,
+  total: 3,
+});
+assert.deepEqual(ticketLabels(tickets), ['api', 'ui']);
+assert.deepEqual(
+  filterAndSortTickets(tickets, { tickets, group: 'blocked' }).map((item) => item.id),
+  ['b'],
+);
+assert.deepEqual(
+  filterAndSortTickets(tickets, { tickets, label: 'ui', sort: 'title' }).map((item) => item.id),
+  ['a'],
+);
+assert.deepEqual(
+  filterAndSortTickets(
+    [
+      { id: '2', number: 2, title: 'B' },
+      { id: '1', number: 1, title: 'A' },
+    ],
+    { sort: 'title' },
+  ).map((item) => item.id),
+  ['1', '2'],
+);
+assert.deepEqual(
+  parseDocumentSections('## Destination\n\n目标\n\n## Notes\n\n- 笔记\n\n## 空\n'),
+  [
+    { title: 'Destination', content: '目标' },
+    { title: 'Notes', content: '- 笔记' },
+  ],
+);
+assert.equal(canComment({ writable: true, capabilities: { comments: true } }), true);
+assert.equal(canComment({ writable: false, capabilities: { comments: true } }), false);
+assert.match(healthPrompt('D:\\work\\proj'), /工作区：D:\\work\\proj/);
 
 console.log('deck panel model tests passed');

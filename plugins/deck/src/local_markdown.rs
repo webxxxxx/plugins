@@ -1331,6 +1331,15 @@ mod tests {
             .efforts
             .is_empty());
         config.tracker_root = None;
+        let backend = BackendRegistry::builtin()
+            .select_with_options(&config, None, Some(""), Some("local-markdown"))
+            .expect("explicit backend override");
+        assert_eq!(backend.id(), "local-markdown");
+        let error = BackendRegistry::builtin()
+            .select_with_options(&config, None, Some(""), Some("missing-adapter"))
+            .err()
+            .expect("unknown backend override");
+        assert!(error.contains("未知 deck 后端"), "{error}");
         config.backend = "missing-adapter".into();
         let error = BackendRegistry::builtin()
             .select(&config, None)
