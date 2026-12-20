@@ -402,7 +402,7 @@ html[data-theme="dark"] .md-tok-number { color: #e0a44a; }
 .deck-ticket-number { font-size: 11px; color: var(--deck-muted); flex: none; }
 .deck-ticket-title { flex: 1 1 auto; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck-ticket-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; font-size: 11px; color: var(--deck-muted); }
-.deck-effort-tag { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--deck-border); background: var(--deck-surface-2); color: var(--deck-muted); font-size: 10px; font-weight: 600; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .deck-comment-count { color: var(--deck-muted); }
 .deck-blocked-badge { margin-top: 5px; font-size: 11px; color: var(--deck-danger); }
 

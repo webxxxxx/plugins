@@ -1124,11 +1124,6 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
-    if (issue.effortSlug) {
-      const effortTag = el('span', 'deck-effort-tag', issue.effortSlug);
-      effortTag.title = `Effort：${issue.effortTitle || issue.effortSlug}`;
-      meta.append(effortTag);
-    }
     for (const label of issue.labels ?? []) meta.append(labelChip(label));
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
     if (ticketGroupOf(issue, tickets) === 'blocked') {
@@ -1204,11 +1199,7 @@ function createPanel() {
     const tickets = [];
     for (const effort of efforts) {
       for (const issue of Array.isArray(effort.issues) ? effort.issues : []) {
-        tickets.push({
-          ...issue,
-          effortSlug: effort.slug,
-          effortTitle: effort.title || effort.slug,
-        });
+        tickets.push({ ...issue });
       }
     }
     const head = el('section', 'deck-card deck-global-card');
