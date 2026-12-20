@@ -100,7 +100,7 @@ pub struct ExtensionRecord {
     pub invalid_reason: Option<String>,
 }
 
-fn valid_slug(value: &str, max: usize) -> bool {
+pub(crate) fn valid_slug(value: &str, max: usize) -> bool {
     let mut chars = value.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -266,7 +266,7 @@ pub fn parse_builtin_manifest(bytes: &[u8]) -> Result<Vec<ExtensionRecord>, Stri
     let source = ExtensionSource {
         kind: SourceKind::Builtin,
         plugin_id: "agent".to_string(),
-        version: None,
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
         enabled: None,
     };
     let mut records = Vec::with_capacity(file.extensions.len());

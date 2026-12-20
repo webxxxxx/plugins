@@ -192,6 +192,10 @@ mod tests {
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].id, "agent/builtin-a");
         assert_eq!(records[0].source.kind, SourceKind::Builtin);
+        assert_eq!(
+            records[0].source.version.as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
         assert_eq!(records[1].id, "deck/board");
         assert_eq!(records[1].source.kind, SourceKind::Plugin);
         assert_eq!(records[1].source.enabled, Some(true));

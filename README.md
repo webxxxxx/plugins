@@ -907,6 +907,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - 清单文件 JSON 形状：`{"protocol": 1, "extensions": [{"id", "title", "type", "entry", "permissions", "description?", "icon?", "model?"}]}`；`id` 为插件内唯一 slug（全局 id 为 `<pluginId>/<extensionId>`），`entry` 相对 `payload/web/` 且目标文件必须登记在 `files[]`，`type` 当前约定 `panel` / `content` / `interactive`；`model` 只收结构化 `syntax` 列表，不接受任意系统提示。
 - 宿主在安装/启动扫描时解析并缓存摘要，通过插件列表/清单接口暴露；插件列表图标右下角出现 Agent 扩展角标，悬停与详情展示扩展 id、类型、权限。Agent 侧 `extensions.json` 只保存启用状态，不重复保存插件配置。
 - 宿主校验入口见 plugin-manager 的 `src/manage/model/agent_extensions.rs`；扩展类型与运行时由 Agent 插件解释。
+- 新增一种扩展：先为扩展类型新增独立模块并注册（Agent 的 `src/extensions/kinds/<type>.rs` + 前端对应宿主模块），再新增扩展模块目录（入口文件与可选渲染器）并在 `agent-extensions.json` 添加一条 `type` 指向该类型的声明；不改核心注册表或设置页表单，插件自己的配置留在来源插件/扩展页面。
 
 ### 5.5 `ui` / `icons` / `tray`
 

@@ -3,8 +3,13 @@
 //! 新增一种扩展类型 = 新增一个 [`ExtensionKindSpec`] 模块并在
 //! [`ExtensionKindRegistry::builtin`] 里注册；注册表和设置页本身不认识具体类型。
 
+mod content;
+mod interactive;
+mod panel;
+
 use std::collections::BTreeMap;
 
+use crate::extensions::descriptor::valid_slug;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -17,7 +22,12 @@ pub struct ExtensionKindSpec {
 }
 
 impl ExtensionKindSpec {
-    fn new(id: &str, label: &str, description: &str, permissions: &[&str]) -> ExtensionKindSpec {
+    pub(super) fn new(
+        id: &str,
+        label: &str,
+        description: &str,
+        permissions: &[&str],
+    ) -> ExtensionKindSpec {
         ExtensionKindSpec {
             id: id.to_string(),
             label: label.to_string(),
@@ -50,31 +60,7 @@ impl ExtensionKindRegistry {
         let mut registry = ExtensionKindRegistry {
             kinds: BTreeMap::new(),
         };
-        for spec in [
-            ExtensionKindSpec::new(
-                "content",
-                "内容渲染",
-                "按内容单元匹配并渲染回复中的富内容，例如流程图与公式。",
-                &[],
-            ),
-            ExtensionKindSpec::new(
-                "panel",
-                "面板",
-                "在 Agent 中以独立 iframe 挂载来源插件的页面。",
-                &[
-                    "context.read",
-                    "composer.insert",
-                    "file.open",
-                    "file.reveal",
-                ],
-            ),
-            ExtensionKindSpec::new(
-                "interactive",
-                "交互",
-                "在回复中渲染可提交的结构化交互，例如单选/多选提问。",
-                &[],
-            ),
-        ] {
+        for spec in [content::spec(), panel::spec(), interactive::spec()] {
             registry
                 .register(spec)
                 .expect("built-in extension kinds are unique");
@@ -83,14 +69,7 @@ impl ExtensionKindRegistry {
     }
 
     pub fn register(&mut self, spec: ExtensionKindSpec) -> Result<(), String> {
-        if spec.id.trim().is_empty()
-            || !spec.id.chars().all(|character| {
-                character.is_ascii_lowercase()
-                    || character.is_ascii_digit()
-                    || character == '_'
-                    || character == '-'
-            })
-        {
+        if !valid_slug(&spec.id, 32) {
             return Err(format!("扩展类型 id 非法：{}", spec.id));
         }
         if self.kinds.contains_key(&spec.id) {
