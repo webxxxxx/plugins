@@ -23,6 +23,8 @@ use tokio::sync::{oneshot, Mutex};
 
 use crate::config::Config;
 use crate::events::{agent_event_json, messages_json, usage_json};
+use crate::extensions::catalog::host_plugins_from_services;
+use crate::extensions::ExtensionRegistry;
 
 pub const CAPABILITIES: &[&str] = &[
     "status",
@@ -68,6 +70,9 @@ pub const CAPABILITIES: &[&str] = &[
     "session_pin",
     "session_fork",
     "session_search",
+    "extensions_list",
+    "extensions_set_enabled",
+    "extensions_refresh",
     "jobs_list",
     "jobs_output",
     "jobs_kill",
@@ -1600,6 +1605,8 @@ struct CoreBuildContext<'a> {
     mcp: &'a McpState,
     workspace: &'a Path,
     host_client: Arc<SvcdPluginClient>,
+    /// 只来自 active 扩展的结构化语法贡献；由调用方算好后传入。
+    extension_prompt: &'a str,
 }
 
 fn host_resident_note(config: &Config) -> Option<String> {
@@ -1740,6 +1747,10 @@ fn build_core(
             runtime_context.push_str(&format!("；{note}"));
         }
     }
+    if !context.extension_prompt.is_empty() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(context.extension_prompt);
+    }
     for tool in load_mcp_tools_with_client(
         runtime,
         mcp,
@@ -1800,6 +1811,9 @@ pub struct AgentPlugin {
     host_client: Arc<SvcdPluginClient>,
     /// 宿主内 Peer 只有在 SDK 安装 stdio sink 后才可用；首次能力调用前重建 core 加载宿主工具。
     host_tools_pending: bool,
+    extensions: StdMutex<ExtensionRegistry>,
+    /// 首次能力调用时从宿主插件目录刷新外部扩展声明。
+    extension_host_pending: bool,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
 }
 
@@ -1890,6 +1904,9 @@ impl AgentPlugin {
         });
         let mcp = load_mcp(data_dir);
         let host_tools_pending = defer_host_tools && config.host_tools;
+        let extensions = ExtensionRegistry::load(data_dir)?;
+        let extension_prompt = extensions.model_prompt().unwrap_or_default();
+        let extension_host_pending = defer_host_tools;
         let initial_config = if host_tools_pending {
             let mut initial = config.clone();
             initial.host_tools = false;
@@ -1911,6 +1928,7 @@ impl AgentPlugin {
                 mcp: &mcp,
                 workspace: &workspace,
                 host_client: Arc::clone(&host_client),
+                extension_prompt: &extension_prompt,
             },
         )?;
         Ok(Self {
@@ -1935,18 +1953,131 @@ impl AgentPlugin {
             runtime,
             host_client,
             host_tools_pending,
+            extensions: StdMutex::new(extensions),
+            extension_host_pending,
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
         })
     }
 
     fn ensure_deferred_host_tools(&mut self) {
-        if !self.host_tools_pending {
+        let host_tools = self.host_tools_pending;
+        let extensions = self.extension_host_pending;
+        if !host_tools && !extensions {
             return;
         }
         self.host_tools_pending = false;
-        if let Err(error) = self.rebuild_core_for_new_sessions() {
-            log_warn!("加载宿主工具失败：{error}");
+        let before_prompt = self.extension_prompt();
+        if extensions {
+            self.extension_host_pending = false;
+            if let Err(error) = self.refresh_extensions_from_host() {
+                log_warn!("刷新 Agent 扩展目录失败：{error}");
+            }
         }
+        let needs_rebuild = host_tools || before_prompt != self.extension_prompt();
+        if needs_rebuild {
+            if let Err(error) = self.rebuild_core_for_new_sessions() {
+                log_warn!("加载宿主工具或扩展语法失败：{error}");
+            }
+        }
+    }
+
+    fn extension_prompt(&self) -> String {
+        self.extensions
+            .lock()
+            .expect("extension registry lock poisoned")
+            .model_prompt()
+            .unwrap_or_default()
+    }
+
+    /// 从宿主 `svcd.services` 刷新外部扩展声明；返回模型语法提示是否变化。
+    fn refresh_extensions_from_host(&self) -> Result<bool, String> {
+        let value = self
+            .runtime
+            .block_on(self.host_client.call(
+                "mcp.call",
+                json!({
+                    "server": HOST_TOOL_SERVER,
+                    "tool": "svcd.services",
+                    "arguments": {},
+                }),
+            ))
+            .map_err(|error| format!("读取宿主插件目录失败：{error}"))?;
+        let value = decode_mcp_value(value);
+        let plugins = host_plugins_from_services(&value);
+        let mut registry = self
+            .extensions
+            .lock()
+            .expect("extension registry lock poisoned");
+        let before = registry.model_prompt();
+        registry.replace_external(plugins);
+        let after = registry.model_prompt();
+        Ok(before != after)
+    }
+
+    fn extensions_list_payload(&self) -> String {
+        self.extensions
+            .lock()
+            .expect("extension registry lock poisoned")
+            .list_json()
+    }
+
+    fn ensure_no_arguments(arguments: &Value, capability: &str) -> Result<(), String> {
+        let Some(object) = arguments.as_object() else {
+            return Err("arguments must be a JSON object".to_string());
+        };
+        if let Some(key) = object.keys().next() {
+            return Err(format!("{capability} takes no arguments: {key}"));
+        }
+        Ok(())
+    }
+
+    fn extensions_list(&self, arguments: &Value) -> Result<String, String> {
+        Self::ensure_no_arguments(arguments, "extensions_list")?;
+        Ok(self.extensions_list_payload())
+    }
+
+    fn extensions_refresh(&self, arguments: &Value) -> Result<String, String> {
+        Self::ensure_no_arguments(arguments, "extensions_refresh")?;
+        let changed = self.refresh_extensions_from_host()?;
+        if changed {
+            self.rebuild_core_for_new_sessions()?;
+        }
+        Ok(self.extensions_list_payload())
+    }
+
+    fn extensions_set_enabled(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "id" | "enabled") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "id must be a non-empty string".to_string())?;
+        let enabled = object
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| "enabled must be a boolean".to_string())?;
+        let (before, after) = {
+            let mut registry = self
+                .extensions
+                .lock()
+                .expect("extension registry lock poisoned");
+            let before = registry.model_prompt();
+            registry.set_enabled(id, enabled, &self.data_dir)?;
+            let after = registry.model_prompt();
+            (before, after)
+        };
+        if before != after {
+            self.rebuild_core_for_new_sessions()?;
+        }
+        Ok(self.extensions_list_payload())
     }
 
     fn transcript_mtime_ms(&self, session_id: SessionId) -> Option<u64> {
@@ -3639,6 +3770,7 @@ impl AgentPlugin {
                 .lock()
                 .expect("model config lock poisoned")
                 .clone();
+            let extension_prompt = self.extension_prompt();
             let new_core = build_core(
                 &self.config,
                 &self.data_dir,
@@ -3653,6 +3785,7 @@ impl AgentPlugin {
                     mcp: &mcp_state,
                     workspace: &self.workspace,
                     host_client: Arc::clone(&self.host_client),
+                    extension_prompt: &extension_prompt,
                 },
             )?;
             self.apply_active_preset(&mut state, &preset, new_core)?;
@@ -3735,6 +3868,7 @@ impl AgentPlugin {
         let next = ModelConfig { model, base_url };
         let preset = self.current_preset();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let extension_prompt = self.extension_prompt();
         let core = build_core(
             &self.config,
             &self.data_dir,
@@ -3749,6 +3883,7 @@ impl AgentPlugin {
                 mcp: &mcp_state,
                 workspace: &self.workspace,
                 host_client: Arc::clone(&self.host_client),
+                extension_prompt: &extension_prompt,
             },
         )?;
         self.replace_core_and_resume_active(core, "保存模型配置后恢复当前会话失败：")?;
@@ -3811,6 +3946,7 @@ impl AgentPlugin {
             .lock()
             .expect("model config lock poisoned")
             .clone();
+        let extension_prompt = self.extension_prompt();
         let core = build_core(
             &self.config,
             &self.data_dir,
@@ -3825,6 +3961,7 @@ impl AgentPlugin {
                 mcp: &mcp_state,
                 workspace: &self.workspace,
                 host_client: Arc::clone(&self.host_client),
+                extension_prompt: &extension_prompt,
             },
         )?;
         self.apply_active_preset(&mut state, &preset, core)?;
@@ -4165,6 +4302,7 @@ impl AgentPlugin {
             .expect("model config lock poisoned")
             .clone();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let extension_prompt = self.extension_prompt();
         let core = build_core(
             &self.config,
             &self.data_dir,
@@ -4179,6 +4317,7 @@ impl AgentPlugin {
                 mcp: &mcp_state,
                 workspace: &self.workspace,
                 host_client: Arc::clone(&self.host_client),
+                extension_prompt: &extension_prompt,
             },
         )?;
         self.runtime.block_on(async {
@@ -6147,6 +6286,9 @@ impl Plugin for AgentPlugin {
             "session_pin" => self.session_pin(arguments),
             "session_fork" => self.session_fork(arguments),
             "session_search" => self.session_search(arguments),
+            "extensions_list" => self.extensions_list(arguments),
+            "extensions_set_enabled" => self.extensions_set_enabled(arguments),
+            "extensions_refresh" => self.extensions_refresh(arguments),
             "session_export" => self.session_export(arguments),
             "session_rewind" => self.session_rewind(arguments),
             "file_suggest" => self.file_suggest(arguments),
@@ -7362,6 +7504,41 @@ mod tests {
             }
         }
         panic!("timed out waiting for plugin turn");
+    }
+
+    #[test]
+    fn extensions_capability_lists_types_and_rejects_unknown_toggle() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            host_tools: false,
+            web_tools: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let listed = call_json(&mut plugin, "extensions_list", &json!({}));
+        assert_eq!(listed["ok"], true);
+        let type_ids: Vec<&str> = listed["types"]
+            .as_array()
+            .expect("types")
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert!(type_ids.contains(&"content"));
+        assert!(type_ids.contains(&"panel"));
+        assert!(type_ids.contains(&"interactive"));
+        assert_eq!(listed["extensions"], json!([]));
+        assert!(matches!(
+            plugin.call(
+                "extensions_set_enabled",
+                &json!({"id": "missing/extension", "enabled": true})
+            ),
+            ToolOutcome::Error(_)
+        ));
+        assert!(matches!(
+            plugin.call("extensions_list", &json!({"extra": true})),
+            ToolOutcome::Error(_)
+        ));
     }
 
     #[test]
@@ -9903,7 +10080,7 @@ mod tests {
         assert!(!plugin.host_tools_pending);
         assert_eq!(
             *calls.lock().expect("counter lock poisoned"),
-            vec!["tools".to_string(), "call".to_string()]
+            vec!["call".to_string(), "tools".to_string(), "call".to_string()]
         );
     }
 
