@@ -185,7 +185,7 @@ export function validatePanelMessage(raw, permissions = []) {
             }
           }
           if (
-            !['all', 'open', 'takeable', 'claimed', 'blocked', 'closed'].includes(
+            !['all', 'open', 'triage', 'takeable', 'claimed', 'blocked', 'closed'].includes(
               rawAction.filter,
             )
           ) {
@@ -250,7 +250,7 @@ export function buildPanelMessage(type, snapshot = {}, permissions = []) {
   if (type === 'init') {
     const filter =
       snapshot.filter &&
-      ['all', 'open', 'takeable', 'claimed', 'blocked', 'closed'].includes(
+      ['all', 'open', 'triage', 'takeable', 'claimed', 'blocked', 'closed'].includes(
         snapshot.filter.group,
       ) &&
       typeof snapshot.filter.label === 'string'

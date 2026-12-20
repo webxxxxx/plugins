@@ -1125,3 +1125,87 @@ await runCheck(
   5000,
 );
 console.log('deck panel native directory picker test passed');
+
+await runCheck(
+  browser,
+  `setTimeout(async () => {
+    const body = document.body;
+    globalThis.__panelSnapshot = {
+      ...globalThis.__panelSnapshot,
+      efforts: [
+        ...globalThis.__panelSnapshot.efforts,
+        {
+          slug: 'beta',
+          title: 'Beta 地图',
+          path: '.scratch/beta',
+          map: null,
+          spec: null,
+          issues: [
+            {
+              id: '.scratch/beta/issues/01-triage.md',
+              path: '.scratch/beta/issues/01-triage.md',
+              effort: 'beta',
+              number: 1,
+              slug: 'triage',
+              title: '未分诊票',
+              status: 'open',
+              isOpen: true,
+              labels: [],
+              blockedBy: [],
+              blockedByIds: [],
+              commentsCount: 0,
+            },
+          ],
+        },
+      ],
+    };
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+        filter: { group: 'triage', label: '' },
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    const rows = [...document.querySelectorAll('.deck-ticket')];
+    const summary = JSON.parse(body.dataset.messages ?? '[]')
+      .filter((message) => message.type === 'summary')
+      .at(-1);
+    const triageCount = summary?.items?.find((item) => item.id === 'triage')?.count;
+    const heading = document.querySelector('.deck-section-title')?.textContent ?? '';
+    const header = document.querySelector('.deck-header');
+    const headerTop = header?.getBoundingClientRect().top;
+    const main = document.querySelector('.deck-main');
+    const headerHeight = header?.getBoundingClientRect().height ?? 999;
+    const beforeScroll = { h: headerHeight, top: headerTop };
+    if (main) main.scrollTop = main.scrollHeight;
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.triageGlobal = String(
+      Boolean(document.querySelector('.deck-global-card')) &&
+        rows.length === 2 &&
+        triageCount === 2 &&
+        heading.includes('诊断（2）') &&
+        rows.every((row) => row.querySelector('.deck-label, .deck-effort-tag')) &&
+        rows.some((row) =>
+          [...row.querySelectorAll('.deck-label')].some(
+            (label) => label.textContent === 'needs-triage',
+          ),
+        ) &&
+        rows.some((row) => row.querySelector('.deck-effort-tag')?.textContent === 'beta'),
+    );
+    body.dataset.compactHeader = String(
+      beforeScroll.h <= 64 &&
+        Math.abs((header?.getBoundingClientRect().top ?? -1) - beforeScroll.top) <= 1 &&
+        document.documentElement.scrollHeight <= window.innerHeight + 1,
+    );
+  }, 800);`,
+  { 'triage-global': 'true', 'compact-header': 'true' },
+  4000,
+);
+console.log('deck panel global triage list and compact header test passed');

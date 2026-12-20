@@ -136,6 +136,18 @@ assert.deepEqual(
     ['triage', '诊断', 1, 'amber'],
   ],
 );
+assert.deepEqual(summary[2].action, {
+  type: 'filter',
+  filter: 'triage',
+  label: '',
+});
+assert.deepEqual(
+  filterAndSortTickets(
+    [...tickets, { id: 'u', number: 4, title: '未分诊', isOpen: true, labels: [], blockedBy: [], blockedByIds: [] }],
+    { group: 'triage' },
+  ).map((item) => item.id),
+  ['b', 'u'],
+);
 assert.deepEqual(summary[3].action, {
   type: 'insertPrompt',
   text: fixatePrompt(),

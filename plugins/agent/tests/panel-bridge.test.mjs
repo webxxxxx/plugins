@@ -223,6 +223,32 @@ const summary = validatePanelMessage(
 assert.equal(summary.ok, true);
 assert.equal(summary.message.items[0].count, 3);
 assert.equal(summary.message.items[0].action.filter, 'takeable');
+const triageSummary = validatePanelMessage(
+  {
+    source: 'agent-panel',
+    version: 1,
+    type: 'summary',
+    items: [
+      {
+        id: 'triage',
+        label: '诊断',
+        count: 9,
+        tone: 'amber',
+        icon: 'search',
+        action: { type: 'filter', filter: 'triage', label: '' },
+      },
+    ],
+  },
+  allPermissions,
+);
+assert.equal(triageSummary.ok, true);
+assert.equal(triageSummary.message.items[0].action.filter, 'triage');
+const triageInit = buildPanelMessage(
+  'init',
+  { sessionId: 's1', workspace: 'D:/work', filter: { group: 'triage', label: '' } },
+  allPermissions,
+);
+assert.deepEqual(triageInit.filter, { group: 'triage', label: '' });
 assert.equal(
   validatePanelMessage(
     { source: 'agent-panel', version: 1, type: 'summary', items: [] },
