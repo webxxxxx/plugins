@@ -47,7 +47,7 @@
 | 能力 | 作用 |
 | --- | --- |
 | `status` | 工作区、模型、Key 来源、skills 根、活动会话、运行状态、上下文 token 占用与工具调用指标 `tool_metrics` |
-| `state` | 读取当前会话完整消息、会话列表、项目列表、累计 usage 与上下文 token 占用；没有活动会话时恢复或新建 |
+| `state` | 读取当前会话最近一段消息（首屏预算 256 KiB，超长历史从最旧消息截断并返回 `messages_offset`/`messages_total`，滚动到顶继续按页加载）、会话列表、项目列表、累计 usage 与上下文 token 占用；没有活动会话时恢复或新建 |
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
 | `attachment_upload` | 上传附件到当前会话 workspace 的 attachments 目录，返回相对路径/类型/大小 |
