@@ -3363,6 +3363,13 @@ impl AgentPlugin {
                 SessionAccess::ReadOnly => "read",
                 SessionAccess::ReadWrite => "write",
             };
+            let status = if loaded.messages.last().is_some_and(|message| {
+                message.role == Role::Assistant && message.tool_calls.is_empty()
+            }) {
+                "done"
+            } else {
+                "interrupted"
+            };
             children.push(json!({
                 "id": id_text,
                 "parent_id": parent_id.to_string(),
@@ -3372,7 +3379,7 @@ impl AgentPlugin {
                 "prompt": prompt,
                 "workspace": meta.workspace.display().to_string(),
                 "access": access,
-                "status": "done",
+                "status": status,
             }));
             let (nested, _nested_pending) = subagent_references(&loaded.messages);
             for reference in nested {
@@ -3405,6 +3412,21 @@ impl AgentPlugin {
                 SessionAccess::ReadOnly => "read",
                 SessionAccess::ReadWrite => "write",
             };
+            let status = match self
+                .store
+                .load_session(meta.id)
+                .await
+                .map_err(|error| format!("读取子会话失败：{error}"))?
+            {
+                Some(loaded)
+                    if loaded.messages.last().is_some_and(|message| {
+                        message.role == Role::Assistant && message.tool_calls.is_empty()
+                    }) =>
+                {
+                    "done"
+                }
+                _ => "interrupted",
+            };
             children.push(json!({
                 "id": meta.id.to_string(),
                 "parent_id": root_id.to_string(),
@@ -3414,7 +3436,7 @@ impl AgentPlugin {
                 "prompt": prompt,
                 "workspace": meta.workspace.display().to_string(),
                 "access": access,
-                "status": "done",
+                "status": status,
             }));
             seen.insert(meta.id.to_string());
         }
