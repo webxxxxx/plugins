@@ -3004,3 +3004,61 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom scroll bottom icon aligned with deck bar test passed');
+
+const longMarkdown = Array.from(
+  { length: 160 },
+  (_, index) => `## 小节 ${index}\n\n这是第 ${index} 行的正文内容，用来产生足够的滚动高度。`,
+).join('\n\n');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    filePreview: {
+      ok: true,
+      kind: 'text',
+      path: 'test.md',
+      name: 'test.md',
+      size: longMarkdown.length,
+      mime: 'text/markdown',
+      text: longMarkdown,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const scroller = () => document.querySelector('[data-a2ui-id="messages_scroll"]');
+    document.querySelector('.agent-file-name')?.click();
+    await new Promise((r) => setTimeout(r, 700));
+    const first = scroller();
+    const maxScroll = first ? first.scrollHeight - first.clientHeight : 0;
+    const initialTop = first?.scrollTop ?? -1;
+    first.scrollTop = Math.min(620, Math.max(0, maxScroll - 20));
+    first.dispatchEvent(new Event('scroll'));
+    await new Promise((r) => setTimeout(r, 100));
+    const savedTop = first.scrollTop;
+    document.querySelector('.agent-chat-tabs .agent-chat-tab')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const fileTab = [...document.querySelectorAll('.agent-chat-tabs .agent-chat-tab')][1];
+    fileTab?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    const afterSwitch = scroller()?.scrollTop ?? -1;
+    document
+      .querySelector('.agent-chat-tabs .agent-chat-tab-holder:last-child .agent-chat-tab-close')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    document.querySelector('.agent-file-name')?.click();
+    await new Promise((r) => setTimeout(r, 700));
+    const afterReopen = scroller()?.scrollTop ?? -1;
+    body.dataset.filescroll = String(
+      maxScroll > 300 &&
+        Math.abs(initialTop) <= 1 &&
+        savedTop > 100 &&
+        Math.abs(afterSwitch - savedTop) <= 2 &&
+        Math.abs(afterReopen - savedTop) <= 2,
+    );
+  }, 1200);`,
+  { filescroll: 'true' },
+  6000,
+  '1024,800',
+);
+console.log('ui-dom file tab scroll memory test passed');
