@@ -9,6 +9,7 @@ mod local_git;
 mod local_markdown;
 mod markdown;
 mod markdown_write;
+mod preferences;
 mod workspace;
 
 use serde_json::Value;
@@ -31,6 +32,8 @@ const INIT_TRACKER: &str = "init_tracker";
 const LIST_DIRECTORIES: &str = "list_directories";
 const LIST_BACKENDS: &str = "list_backends";
 const PICK_DIRECTORY: &str = "pick_directory";
+const PREFERENCES_GET: &str = "preferences_get";
+const PREFERENCES_SET: &str = "preferences_set";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -44,6 +47,8 @@ const CAPABILITIES: &[&str] = &[
     LIST_DIRECTORIES,
     LIST_BACKENDS,
     PICK_DIRECTORY,
+    PREFERENCES_GET,
+    PREFERENCES_SET,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -53,6 +58,7 @@ struct Deck {
     config: Config,
     registry: BackendRegistry,
     temp_dir: Option<std::path::PathBuf>,
+    data_dir: Option<std::path::PathBuf>,
 }
 
 impl Deck {
@@ -61,11 +67,13 @@ impl Deck {
             config,
             registry: BackendRegistry::builtin(),
             temp_dir: None,
+            data_dir: None,
         }
     }
 
-    fn with_temp_dir(mut self, temp_dir: Option<&Path>) -> Self {
+    fn with_paths(mut self, temp_dir: Option<&Path>, data_dir: Option<&Path>) -> Self {
         self.temp_dir = temp_dir.map(Path::to_path_buf);
+        self.data_dir = data_dir.map(Path::to_path_buf);
         self
     }
 
@@ -90,6 +98,30 @@ impl Deck {
             let picked = browse::pick_directory(initial.as_deref(), self.temp_dir.as_deref())?;
             return serde_json::to_string(&picked)
                 .map_err(|error| format!("序列化目录选择结果失败：{error}"));
+        }
+        if name == PREFERENCES_GET {
+            allow_keys(object, &["workspace"])?;
+            let workspace = required_string(object, "workspace", MAX_ARG_CHARS)?;
+            let prefs = preferences::get(self.data_dir.as_deref(), &workspace)?;
+            return serde_json::to_string(&prefs)
+                .map_err(|error| format!("序列化 Deck 偏好失败：{error}"));
+        }
+        if name == PREFERENCES_SET {
+            allow_keys(object, &["workspace", "location", "backend"])?;
+            let workspace = required_string(object, "workspace", MAX_ARG_CHARS)?;
+            let location = preferences_location_argument(object)?;
+            let backend = preferences_backend_argument(object)?;
+            if let Some(Some(backend)) = &backend {
+                if backend != "auto" && !self.registry.available().contains(backend) {
+                    return Err(format!(
+                        "未知 deck 后端：{backend}；可用后端：auto、{}",
+                        self.registry.available().join("、")
+                    ));
+                }
+            }
+            let prefs = preferences::set(self.data_dir.as_deref(), &workspace, location, backend)?;
+            return serde_json::to_string(&prefs)
+                .map_err(|error| format!("序列化 Deck 偏好失败：{error}"));
         }
         let backend = self.select_backend(object)?;
         let result = match name {
@@ -234,6 +266,60 @@ impl Deck {
         };
         self.registry
             .select_with_options(&self.config, workspace, tracker_root, backend)
+    }
+}
+
+fn preferences_location_argument(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Option<Option<preferences::TrackerLocation>>, String> {
+    match object.get("location") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if !matches!(key.as_str(), "workspace" | "trackerRoot" | "label") {
+                    return Err(format!("未知 location 字段：{key}"));
+                }
+            }
+            let workspace = match map.get("workspace") {
+                Some(Value::String(value)) => value.trim().to_string(),
+                _ => return Err("location.workspace 必须是非空字符串".to_string()),
+            };
+            let tracker_root = match map.get("trackerRoot") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(value)) => value.trim().to_string(),
+                Some(_) => return Err("location.trackerRoot 必须是字符串".to_string()),
+            };
+            let label = match map.get("label") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(value)) => value.trim().to_string(),
+                Some(_) => return Err("location.label 必须是字符串".to_string()),
+            };
+            Ok(Some(Some(preferences::TrackerLocation {
+                workspace,
+                tracker_root,
+                label,
+            })))
+        }
+        Some(_) => Err("location 必须是对象或 null".to_string()),
+    }
+}
+
+fn preferences_backend_argument(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Option<Option<String>>, String> {
+    match object.get("backend") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Ok(Some(None))
+            } else {
+                Ok(Some(Some(trimmed.to_string())))
+            }
+        }
+        Some(_) => Err("backend 必须是字符串或 null".to_string()),
     }
 }
 
@@ -402,7 +488,7 @@ fn main() -> ExitCode {
         }
     };
     log_info!("starting deck service");
-    let deck = Deck::new(config).with_temp_dir(context.temp_dir());
+    let deck = Deck::new(config).with_paths(context.temp_dir(), context.data_dir());
     serve(context, deck);
     ExitCode::SUCCESS
 }
@@ -592,6 +678,50 @@ mod tests {
         );
         assert!(error.contains("只读"), "{error}");
         let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn preferences_are_shared_through_plugin_data() {
+        let data_dir = temp_workspace("preferences-data");
+        let mut deck = Deck::new(Config::default()).with_paths(None, Some(&data_dir));
+        let saved = call_json(
+            &mut deck,
+            PREFERENCES_SET,
+            &json!({
+                "workspace": "D:\\work\\proj",
+                "location": {
+                    "workspace": "D:/work/other",
+                    "trackerRoot": ".scratch",
+                    "label": "D:/work/other/.scratch"
+                },
+                "backend": "local-git"
+            }),
+        );
+        assert_eq!(saved["location"]["workspace"], "D:/work/other");
+        assert_eq!(saved["backend"], "local-git");
+        let mut second_client = Deck::new(Config::default()).with_paths(None, Some(&data_dir));
+        let loaded = call_json(
+            &mut second_client,
+            PREFERENCES_GET,
+            &json!({"workspace": "D:\\work\\proj"}),
+        );
+        assert_eq!(loaded["location"]["trackerRoot"], ".scratch");
+        assert_eq!(loaded["backend"], "local-git");
+        assert!(matches!(
+            second_client.call(
+                PREFERENCES_SET,
+                &json!({"workspace": "D:\\work\\proj", "backend": "missing"})
+            ),
+            ToolOutcome::Error(_)
+        ));
+        let cleared = call_json(
+            &mut second_client,
+            PREFERENCES_SET,
+            &json!({"workspace": "D:\\work\\proj", "location": null, "backend": null}),
+        );
+        assert!(cleared["location"].is_null());
+        assert!(cleared["backend"].is_null());
+        let _ = fs::remove_dir_all(data_dir);
     }
 
     #[test]

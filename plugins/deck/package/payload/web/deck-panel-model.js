@@ -8,9 +8,6 @@ export function workspaceArgs(workspace) {
   return workspace ? { workspace: String(workspace) } : {};
 }
 
-export const TRACKER_LOCATIONS_KEY = 'deck.tracker.locations.v1';
-export const TRACKER_BACKENDS_KEY = 'deck.tracker.backends.v1';
-
 export function normalizeLocalPath(value) {
   let text = String(value ?? '').trim();
   if (!text) return '';
@@ -45,74 +42,11 @@ export function joinLocalPath(base, relative) {
   return `${root}/${child.replace(/\\/g, '/').replace(/^\/+/, '')}`;
 }
 
-export function readTrackerLocations(storage) {
-  if (!storage) return {};
-  try {
-    const raw = storage.getItem(TRACKER_LOCATIONS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const result = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (!value || typeof value !== 'object') continue;
-      const workspace = typeof value.workspace === 'string' ? value.workspace : '';
-      const trackerRoot = typeof value.trackerRoot === 'string' ? value.trackerRoot : '';
-      const label = typeof value.label === 'string' ? value.label : '';
-      if (!workspace && !trackerRoot) continue;
-      result[key] = { workspace, trackerRoot, label };
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-export function writeTrackerLocations(storage, locations) {
-  if (!storage) return;
-  try {
-    const keys = Object.keys(locations ?? {});
-    if (keys.length === 0) storage.removeItem(TRACKER_LOCATIONS_KEY);
-    else storage.setItem(TRACKER_LOCATIONS_KEY, JSON.stringify(locations));
-  } catch (error) {
-    console.warn('保存 Deck tracker 位置失败', error);
-  }
-}
-
 export function locationArgs(location) {
   return {
     ...workspaceArgs(location?.workspace),
     trackerRoot: typeof location?.trackerRoot === 'string' ? location.trackerRoot : '',
   };
-}
-
-export function readTrackerBackends(storage) {
-  if (!storage) return {};
-  try {
-    const raw = storage.getItem(TRACKER_BACKENDS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const result = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value !== 'string') continue;
-      const id = value.trim();
-      if (id) result[key] = id;
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-export function writeTrackerBackends(storage, backends) {
-  if (!storage) return;
-  try {
-    const keys = Object.keys(backends ?? {});
-    if (keys.length === 0) storage.removeItem(TRACKER_BACKENDS_KEY);
-    else storage.setItem(TRACKER_BACKENDS_KEY, JSON.stringify(backends));
-  } catch (error) {
-    console.warn('保存 Deck 后端选择失败', error);
-  }
 }
 
 export function statusLabel(issue) {

@@ -17,8 +17,6 @@ import {
   normalizeLocalPath,
   normalizeTheme,
   parseDocumentSections,
-  readTrackerBackends,
-  readTrackerLocations,
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
@@ -26,8 +24,6 @@ import {
   ticketCounts,
   ticketGroupOf,
   ticketLabels,
-  writeTrackerBackends,
-  writeTrackerLocations,
 } from './deck-panel-model.js';
 
 const ui = pluginUI();
@@ -75,16 +71,6 @@ function createPanel() {
     },
   };
   let noticeTimer = null;
-
-  function panelStorage() {
-    try {
-      return globalThis.localStorage ?? null;
-    } catch {
-      return null;
-    }
-  }
-  state.locations = readTrackerLocations(panelStorage());
-  state.backends = readTrackerBackends(panelStorage());
 
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -134,7 +120,7 @@ function createPanel() {
       state.backendPicker = { ...state.backendPicker, open: false, error: '' };
       applyTheme(data.theme);
       sendToHost({ type: 'ready' });
-      loadSnapshot({ resetSelection: true });
+      loadWorkspaceState({ resetSelection: true });
       return;
     }
     if (data.type === 'theme') {
@@ -152,7 +138,7 @@ function createPanel() {
         state.filter = 'all';
         state.labelFilter = '';
         state.commentDraft = '';
-        loadSnapshot({ resetSelection: true });
+        loadWorkspaceState({ resetSelection: true });
       } else {
         renderHeader();
       }
@@ -175,31 +161,66 @@ function createPanel() {
     );
   }
 
-  function rememberLocation(location) {
-    const key = state.host.workspace || '';
-    state.locations = { ...state.locations, [key]: location };
-    writeTrackerLocations(panelStorage(), state.locations);
+  function applyWorkspacePreferences(workspaceKey, preferences) {
+    const locations = { ...state.locations };
+    if (preferences?.location) locations[workspaceKey] = preferences.location;
+    else delete locations[workspaceKey];
+    state.locations = locations;
+    const backends = { ...state.backends };
+    if (preferences?.backend) backends[workspaceKey] = preferences.backend;
+    else delete backends[workspaceKey];
+    state.backends = backends;
   }
 
-  function forgetLocation() {
-    const key = state.host.workspace || '';
-    const next = { ...state.locations };
-    delete next[key];
-    state.locations = next;
-    writeTrackerLocations(panelStorage(), state.locations);
+  async function loadPreferences(workspaceKey) {
+    if (!workspaceKey) return;
+    try {
+      const raw = await ui.invoke('preferences_get', { workspace: workspaceKey });
+      applyWorkspacePreferences(workspaceKey, JSON.parse(raw));
+    } catch (error) {
+      showNotice(`读取 Deck 偏好失败：${error.message ?? error}`);
+    }
+  }
+
+  async function savePreferences(patch) {
+    const workspaceKey = state.host.workspace || '';
+    const raw = await ui.invoke('preferences_set', { workspace: workspaceKey, ...patch });
+    const preferences = JSON.parse(raw);
+    applyWorkspacePreferences(workspaceKey, preferences);
+    return preferences;
+  }
+
+  async function loadWorkspaceState({ resetSelection = false } = {}) {
+    await loadPreferences(state.host.workspace || '');
+    await loadSnapshot({ resetSelection });
+  }
+
+  async function rememberLocation(location) {
+    try {
+      await savePreferences({ location });
+      return true;
+    } catch (error) {
+      pickerError(`保存 Tracker 位置失败：${error.message ?? error}`);
+      return false;
+    }
   }
 
   function currentBackend() {
     return state.backends[state.host.workspace || ''] || '';
   }
 
-  function rememberBackend(id) {
-    const key = state.host.workspace || '';
-    const next = { ...state.backends };
-    if (id) next[key] = id;
-    else delete next[key];
-    state.backends = next;
-    writeTrackerBackends(panelStorage(), next);
+  async function rememberBackend(id) {
+    try {
+      await savePreferences({ backend: id || null });
+      return true;
+    } catch (error) {
+      state.backendPicker = {
+        ...state.backendPicker,
+        error: `保存后端选择失败：${error.message ?? error}`,
+      };
+      render();
+      return false;
+    }
   }
 
   async function rpcAt(location, name, args = {}) {
@@ -265,15 +286,20 @@ function createPanel() {
       pickerError('该位置不存在或不可访问；请输入已存在的项目目录或 tracker 根目录的绝对路径。');
       return;
     }
-    rememberLocation(found);
+    if (!(await rememberLocation(found))) return;
     state.picker = { ...state.picker, open: false, error: '', loading: false };
     await loadSnapshot({ resetSelection: true });
   }
 
-  function useWorkspaceLocation() {
-    forgetLocation();
+  async function useWorkspaceLocation() {
+    try {
+      await savePreferences({ location: null });
+    } catch (error) {
+      pickerError(`清除 Tracker 位置失败：${error.message ?? error}`);
+      return;
+    }
     state.picker = { ...state.picker, open: false, error: '', loading: false };
-    loadSnapshot({ resetSelection: true });
+    await loadSnapshot({ resetSelection: true });
   }
 
   async function fetchDirectory(path) {
@@ -388,10 +414,10 @@ function createPanel() {
     render();
   }
 
-  function chooseBackend(id) {
-    rememberBackend(id);
+  async function chooseBackend(id) {
+    if (!(await rememberBackend(id))) return;
     state.backendPicker = { ...state.backendPicker, open: false, error: '' };
-    loadSnapshot({ resetSelection: true });
+    await loadSnapshot({ resetSelection: true });
   }
 
   async function loadSnapshot({ resetSelection = false } = {}) {
@@ -1373,7 +1399,9 @@ function createPanel() {
   }
 
   function bind() {
-    byId('refresh_button')?.addEventListener('click', () => loadSnapshot());
+    byId('refresh_button')?.addEventListener('click', () =>
+      loadWorkspaceState({ resetSelection: false }),
+    );
     byId('location_button')?.addEventListener('click', openLocationPicker);
     byId('backend_button')?.addEventListener('click', openBackendPicker);
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
