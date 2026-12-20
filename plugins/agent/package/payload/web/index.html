@@ -4,6 +4,17 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Agent Workbench</title>
+<script>
+// 亮/暗主题：首屏绘制前套用已保存（或系统）主题，避免暗色下闪白。
+try {
+  var savedTheme = window.localStorage.getItem('agent.theme');
+  if (savedTheme !== 'light' && savedTheme !== 'dark') {
+    savedTheme =
+      window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  document.documentElement.setAttribute('data-theme', savedTheme);
+} catch (error) {}
+</script>
 <style>html,body{height:100%}body{margin:0;background:var(--wx-color-bg);color:var(--wx-color-text)}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}wx-island{display:contents}
 /* AUTO-GENERATED from design/tokens.json. 不要手改；运行 pnpm theme。 */
 

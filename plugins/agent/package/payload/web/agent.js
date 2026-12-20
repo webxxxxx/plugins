@@ -193,6 +193,8 @@ const ICON_PATHS = {
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   top: 'M12 19V5M5 12l7-7 7 7',
   tool: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.1-2.1 2.5-3.3Z',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M4 12H2M22 12h-2M5.64 5.64L4.22 4.22M19.78 19.78l-1.42-1.42M18.36 5.64l1.42-1.42M4.22 19.78l1.42-1.42',
+  moon: 'M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11Z',
 };
 
 function iconSvg(name, size = 14) {
@@ -5665,6 +5667,79 @@ async function updateSessionOptions(patch) {
   }
 }
 
+const THEME_STORAGE_KEY = 'agent.theme';
+const themeMedia = typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-color-scheme: dark)')
+  : null;
+
+function storedTheme() {
+  try {
+    const value = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return value === 'dark' || value === 'light' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function currentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(theme, { persist = false } = {}) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  const root = document.documentElement;
+  if (root.getAttribute('data-theme') !== next) root.setAttribute('data-theme', next);
+  document
+    .querySelectorAll('[data-wx-theme]')
+    .forEach((el) => el.setAttribute('data-wx-theme', next));
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      /* 隐私模式等场景下写不进去，忽略即可 */
+    }
+  }
+}
+
+function renderThemeToggle(button) {
+  if (!button) return;
+  const dark = currentTheme() === 'dark';
+  const label = dark ? '切换到亮色主题' : '切换到暗色主题';
+  button.replaceChildren(iconSvg(dark ? 'sun' : 'moon', 16));
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-pressed', dark ? 'true' : 'false');
+}
+
+function setupThemeToggle() {
+  const row = byId('brand_row');
+  if (!row) return;
+  let button = row.querySelector('.agent-theme-toggle');
+  if (!button) {
+    button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'agent-theme-toggle';
+    button.setAttribute('data-a2ui-id', 'theme_toggle');
+    row.append(button);
+  }
+  renderThemeToggle(button);
+  if (button.dataset.themeBound === '1') return;
+  button.dataset.themeBound = '1';
+  button.addEventListener('click', () => {
+    applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', { persist: true });
+    renderThemeToggle(button);
+  });
+}
+
+function initTheme() {
+  applyTheme(storedTheme() ?? (themeMedia?.matches ? 'dark' : 'light'));
+  themeMedia?.addEventListener?.('change', (event) => {
+    if (storedTheme()) return;
+    applyTheme(event.matches ? 'dark' : 'light');
+    renderThemeToggle(document.querySelector('.agent-theme-toggle'));
+  });
+}
+
 function setupBrand() {
   const icon = byId('brand_icon');
   const text = byId('brand_text');
@@ -5682,6 +5757,7 @@ function setupBrand() {
     icon.replaceWith(mark);
   }
   byId('brand_row')?.classList.add('agent-brand-row');
+  setupThemeToggle();
 }
 
 function setupToolbarIcons() {
@@ -7255,6 +7331,7 @@ ui.subscribe({
 });
 
 bindEvents();
+initTheme();
 setupToolbarIcons();
 setupSidebarFooter();
 updateChrome();
