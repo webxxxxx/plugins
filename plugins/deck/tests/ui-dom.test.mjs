@@ -507,6 +507,7 @@ await runCheck(
         summaryCounts.bug === 1 &&
         summaryCounts.triage === 1 &&
         rows.length === 3 &&
+        [...rows].every((row) => row.querySelector('.deck-label')) &&
         !document.querySelector('.deck-detail-card') &&
         mapText.includes('Decisions so far') &&
         mapText.includes('决定 A') &&
@@ -1191,13 +1192,16 @@ await runCheck(
         rows.length === 2 &&
         triageCount === 2 &&
         heading.includes('诊断（2）') &&
-        rows.every((row) => row.querySelector('.deck-label, .deck-effort-tag')) &&
+        rows.every((row) =>
+          row.querySelector('.deck-label') ||
+          row.querySelector('.deck-pill.is-open'),
+        ) &&
         rows.some((row) =>
           [...row.querySelectorAll('.deck-label')].some(
             (label) => label.textContent === 'needs-triage',
           ),
         ) &&
-        rows.some((row) => row.querySelector('.deck-effort-tag')?.textContent === 'beta'),
+        rows.every((row) => !row.querySelector('.deck-effort-tag')),
     );
     body.dataset.compactHeader = String(
       beforeScroll.h <= 64 &&
