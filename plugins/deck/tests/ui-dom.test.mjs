@@ -1608,6 +1608,23 @@ await runCheck(
       },
     ],
   };
+  globalThis.__panelDetails['.scratch/alpha/issues/060-item.md'] = {
+    id: '.scratch/alpha/issues/060-item.md',
+    path: '.scratch/alpha/issues/060-item.md',
+    effort: 'alpha',
+    number: 60,
+    slug: 'item-60',
+    title: '任务 60',
+    status: 'open',
+    isOpen: true,
+    labels: ['bug'],
+    blockedBy: [],
+    blockedByIds: [],
+    commentsCount: 0,
+    body: '详情正文',
+    frontmatter: {},
+    comments: [],
+  };
   setTimeout(async () => {
     const body = document.body;
     const rows = () => document.querySelectorAll('.deck-ticket').length;
@@ -1637,6 +1654,18 @@ await runCheck(
     await scrollBottom();
     const third = rows();
     const endHint = document.querySelector('.deck-load-more')?.textContent ?? '';
+    const main = document.querySelector('.deck-main');
+    main.scrollTop = 900;
+    const beforeDetail = main.scrollTop;
+    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/060-item.md"]')?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const openedDetail = Boolean(document.querySelector('.deck-detail-card'));
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '返回')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    const restoredScroll = document.querySelector('.deck-main')?.scrollTop ?? 0;
+    const afterBackRows = rows();
     document.querySelector('.deck-filter[data-filter="open"]')?.click();
     await new Promise((r) => setTimeout(r, 180));
     const afterReset = rows();
@@ -1646,6 +1675,10 @@ await runCheck(
         second === 100 &&
         third === 120 &&
         endHint.includes('已显示全部 120 条') &&
+        openedDetail &&
+        Math.abs(beforeDetail - 900) <= 1 &&
+        Math.abs(restoredScroll - beforeDetail) <= 2 &&
+        afterBackRows === 120 &&
         afterReset === 50,
     );
   }, 700);`,
