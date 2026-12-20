@@ -3848,10 +3848,11 @@ function renderSuggestions() {
   if (!host) {
     host = document.createElement('div');
     host.className = 'agent-suggestions';
-    const box = composer.querySelector('.agent-composer-box');
-    const inputRow = byId('input_row');
-    composer.insertBefore(host, box || inputRow || null);
   }
+  const capsule = composer.querySelector('.agent-panel-entries-composer');
+  const box = composer.querySelector('.agent-composer-box');
+  const inputRow = byId('input_row');
+  composer.insertBefore(host, capsule || box || inputRow || null);
   const wrapper = document.createElement('div');
   wrapper.className = 'agent-suggestion-group';
   wrapper.setAttribute('role', 'group');
