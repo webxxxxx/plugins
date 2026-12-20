@@ -186,8 +186,8 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
     let referer = header_value("referer").map(str::to_string);
     let gzip_ok = header_value("accept-encoding")
         .is_some_and(|value| value.to_ascii_lowercase().contains("gzip"));
-    if method == "GET" && path.starts_with("/p/") {
-        remember_host_origin(&ctx, query);
+    if method == "GET" && (path.starts_with("/p/") || path.starts_with("/aot/")) {
+        remember_host_origin(&ctx, query, header_value("host"));
     }
     let proxy_path = path.starts_with("/api/v1/") || path.starts_with("/plugin-ui/");
     if proxy_path {
@@ -244,14 +244,14 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
 }
 
 /// 从 `<a>?host=http%3A%2F%2F127.0.0.1%3A8787` 记住宿主地址；只接受本地回环，
-/// 避免预览服务变成任意目标的开放代理。
-fn remember_host_origin(ctx: &Ctx, query: &str) {
+/// 或与预览页同主机名的宿主（手机经局域网的预览），避免开放代理。
+fn remember_host_origin(ctx: &Ctx, query: &str, request_host: Option<&str>) {
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         if key != "host" {
             continue;
         }
-        if let Some(origin) = valid_host_origin(&decode_percent(value)) {
+        if let Some(origin) = valid_host_origin(&decode_percent(value), request_host) {
             if let Ok(mut guard) = ctx.host_origin.lock() {
                 *guard = Some(origin);
             }
@@ -259,7 +259,7 @@ fn remember_host_origin(ctx: &Ctx, query: &str) {
     }
 }
 
-fn valid_host_origin(raw: &str) -> Option<String> {
+fn valid_host_origin(raw: &str, request_host: Option<&str>) -> Option<String> {
     let trimmed = raw.trim().trim_end_matches('/');
     let rest = trimmed.strip_prefix("http://")?;
     let authority = rest.split('/').next()?;
@@ -270,14 +270,29 @@ fn valid_host_origin(raw: &str) -> Option<String> {
     {
         return None;
     }
-    let host = authority
-        .rsplit_once(':')
-        .map(|(host, _)| host)
-        .unwrap_or(authority);
+    let host = hostname_of(authority);
     let local = host.eq_ignore_ascii_case("localhost")
         || host == "127.0.0.1"
         || host == "[::1]";
-    local.then(|| format!("http://{authority}"))
+    let same_host = request_host
+        .map(hostname_of)
+        .is_some_and(|request| !request.is_empty() && request.eq_ignore_ascii_case(host));
+    (local || same_host).then(|| format!("http://{authority}"))
+}
+
+/// 去掉 host[:port] 里的端口；IPv6 字面量保留方括号。
+fn hostname_of(authority: &str) -> &str {
+    if let Some(rest) = authority.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return &authority[..end + 2];
+        }
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) => {
+            host
+        }
+        _ => authority,
+    }
 }
 
 /// 把预览页的同源 `/api/v1` 与 `/plugin-ui` 请求转发给宿主，并流式回写响应

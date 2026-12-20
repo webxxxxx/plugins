@@ -1185,3 +1185,22 @@ dialog.copy-dialog .field select { width: 100%; }
   }
 }
 
+/* 项目树折叠：桌面不显示折叠入口；手机端折叠后只在主窗口顶栏左侧保留展开图标。 */
+.tree-toggle {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .tree-collapse {
+    display: inline-grid;
+  }
+
+  .app.is-tree-collapsed .sidebar {
+    display: none;
+  }
+
+  .app.is-tree-collapsed .tree-expand {
+    display: inline-grid;
+  }
+}
+

@@ -6,6 +6,7 @@
  * import_file / delete_file / render），页面本身不缓存任何服务端状态的副本。
  */
 import { pluginUI } from "../plugin-ui.mjs";
+import { createTreeFold } from "./tree-fold.js";
 import {
   applyMigrations,
   callTurso,
@@ -17,6 +18,7 @@ import {
 
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
+const treeFold = createTreeFold();
 
 const STORE_KEY = "webxui.workbench.state";
 const FILE_FORMAT = "webxui-file/1";
@@ -465,6 +467,9 @@ async function renderPreview(file, page, seq) {
   try {
     const info = await invoke("preview_url", { name: page.name });
     const url = new URL(info.url);
+    // 预览服务与宿主不同端口：对齐主机名，浏览器才会把宿主会话 cookie 带给
+    // 预览代理（否则 capability.invoke 与 PluginView 的 ui-token 都会 401）。
+    if (location.hostname !== "") url.hostname = location.hostname;
     url.searchParams.set("file", file.id);
     // 预览页跑在独立端口：把宿主地址带过去，预览服务据此反代 /api/v1 与
     // /plugin-ui，PluginView 才能以同源 iframe 加载并接受 DOM 操作。
@@ -1750,6 +1755,8 @@ async function selectPage(fileId, page) {
   renderTree();
   await renderStage();
   remember();
+  // 手机上选中页面后默认收起项目列表，把主窗口留给预览；展开图标在顶栏左侧。
+  if (treeFold.isMobile()) treeFold.set(true);
 }
 
 function openEditor(fileId, page) {
@@ -2348,6 +2355,7 @@ async function boot() {
     }
     renderTree();
     await renderStage();
+    if (treeFold.isMobile() && state.selected?.kind === "page") treeFold.set(true);
   } catch (error) {
     fail(error);
   }
