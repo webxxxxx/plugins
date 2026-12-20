@@ -1,5 +1,18 @@
 // Deck 面板的纯逻辑：提示词模板、分组、阻塞解析与摘要。无 DOM 依赖，可单测。
 
+export const LIST_PAGE_SIZE = 50;
+
+export function paginateList(items = [], limit = LIST_PAGE_SIZE) {
+  const list = Array.isArray(items) ? items : [];
+  const requested = Number(limit);
+  const size = Math.max(
+    LIST_PAGE_SIZE,
+    Number.isFinite(requested) ? Math.trunc(requested) : LIST_PAGE_SIZE,
+  );
+  const visible = list.slice(0, size);
+  return { items: visible, total: list.length, hasMore: list.length > visible.length };
+}
+
 import { fixateText, handoffText, issueActionPrompt, mapActionPrompt } from './deck-prompts.js';
 
 export function normalizeTheme(theme) {

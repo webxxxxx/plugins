@@ -1558,3 +1558,76 @@ await runCheck(
   5000,
 );
 console.log('deck panel closed map actions test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshot = {
+    ...globalThis.__panelSnapshot,
+    efforts: [
+      {
+        ...globalThis.__panelSnapshot.efforts[0],
+        map: null,
+        spec: null,
+        issues: Array.from({ length: 120 }, (_, index) => ({
+          id: '.scratch/alpha/issues/' + String(index + 1).padStart(3, '0') + '-item.md',
+          path: '.scratch/alpha/issues/' + String(index + 1).padStart(3, '0') + '-item.md',
+          effort: 'alpha',
+          number: index + 1,
+          slug: 'item-' + (index + 1),
+          title: '任务 ' + (index + 1),
+          status: 'open',
+          isOpen: true,
+          labels: ['bug'],
+          blockedBy: [],
+          blockedByIds: [],
+          commentsCount: 0,
+          updatedAt: index,
+        })),
+      },
+    ],
+  };
+  setTimeout(async () => {
+    const body = document.body;
+    const rows = () => document.querySelectorAll('.deck-ticket').length;
+    const scrollBottom = async () => {
+      const main = document.querySelector('.deck-main');
+      main.scrollTop = main.scrollHeight;
+      main.dispatchEvent(new Event('scroll'));
+      await new Promise((r) => setTimeout(r, 160));
+    };
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    const first = rows();
+    const hint = document.querySelector('.deck-load-more')?.textContent ?? '';
+    await scrollBottom();
+    const second = rows();
+    await scrollBottom();
+    const third = rows();
+    const endHint = document.querySelector('.deck-load-more')?.textContent ?? '';
+    document.querySelector('.deck-filter[data-filter="open"]')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const afterReset = rows();
+    body.dataset.pagination = String(
+      first === 50 &&
+        hint.includes('已显示 50 / 120 条') &&
+        second === 100 &&
+        third === 120 &&
+        endHint.includes('已显示全部 120 条') &&
+        afterReset === 50,
+    );
+  }, 700);`,
+  { pagination: 'true' },
+  6000,
+);
+console.log('deck panel pagination test passed');
