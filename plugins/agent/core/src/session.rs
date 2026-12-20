@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 use serde_json::Value;
 use tokio::sync::{mpsc, Mutex};
+use tokio::task::JoinSet;
 
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
@@ -35,6 +37,8 @@ use crate::tool::{
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
+/// 同一批并发安全工具调用同时在飞的上限。
+const MAX_PARALLEL_TOOL_CALLS: usize = 10;
 
 pub(crate) mod commands;
 pub(crate) mod hook;
@@ -480,6 +484,154 @@ impl Drop for Session {
 enum ToolLoopControl {
     Continue,
     Stop,
+}
+
+/// 单个工具调用在并行池中的执行结果。
+struct ToolRunOutcome {
+    call: ToolCall,
+    success: bool,
+    kind: &'static str,
+    content: String,
+    duration_ms: u64,
+    cancelled: bool,
+}
+
+impl ToolRunOutcome {
+    fn immediate(call: ToolCall, success: bool, kind: &'static str, content: String) -> Self {
+        Self {
+            call,
+            success,
+            kind,
+            content,
+            duration_ms: 0,
+            cancelled: false,
+        }
+    }
+
+    fn cancelled(call: ToolCall, duration_ms: u64) -> Self {
+        Self {
+            call,
+            success: false,
+            kind: "cancelled",
+            content: String::new(),
+            duration_ms,
+            cancelled: true,
+        }
+    }
+}
+
+enum ResolvedToolCall {
+    Ready {
+        tool: Arc<dyn Tool>,
+        arguments: Value,
+        permission: ToolPermission,
+        concurrency_safe: bool,
+    },
+    Outcome {
+        success: bool,
+        kind: &'static str,
+        content: String,
+    },
+}
+
+enum PolicyOutcome {
+    Allowed,
+    Early { kind: &'static str, content: String },
+    ApprovalDenied,
+    ApprovalHandlerMissing,
+    StoreError(SessionStoreError),
+    Cancelled,
+}
+
+/// 一批工具调用里已经启动、等待按模型顺序提交结果的并行任务。
+struct ToolBatch {
+    next_commit: usize,
+    in_flight: JoinSet<(usize, ToolRunOutcome)>,
+    ready: BTreeMap<usize, ToolRunOutcome>,
+    task_index: HashMap<tokio::task::Id, usize>,
+}
+
+impl ToolBatch {
+    fn new() -> Self {
+        Self {
+            next_commit: 0,
+            in_flight: JoinSet::new(),
+            ready: BTreeMap::new(),
+            task_index: HashMap::new(),
+        }
+    }
+
+    /// 等待任意一个并行任务结束并放入待提交区；返回是否取到了结果。
+    async fn collect_next(&mut self, tool_calls: &[ToolCall]) -> bool {
+        match self.in_flight.join_next().await {
+            Some(Ok((index, outcome))) => {
+                self.ready.insert(index, outcome);
+                true
+            }
+            Some(Err(error)) => {
+                let Some(index) = self.task_index.remove(&error.id()) else {
+                    return false;
+                };
+                let Some(call) = tool_calls.get(index).cloned() else {
+                    return false;
+                };
+                self.ready.insert(
+                    index,
+                    ToolRunOutcome::immediate(
+                        call,
+                        false,
+                        "failed",
+                        format!("工具任务异常终止：{error}"),
+                    ),
+                );
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+async fn run_tool_call_future(
+    index: usize,
+    call: ToolCall,
+    tool: Arc<dyn Tool>,
+    arguments: Value,
+    context: ToolContext,
+    cancel: CancelToken,
+) -> (usize, ToolRunOutcome) {
+    let started = std::time::Instant::now();
+    let result = tokio::select! {
+        _ = cancel.cancelled() => None,
+        result = AssertUnwindSafe(async move { tool.execute(&context, arguments).await }).catch_unwind() => Some(result),
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let outcome = match result {
+        None => ToolRunOutcome::cancelled(call, duration_ms),
+        Some(Err(_panic)) => ToolRunOutcome::immediate(
+            call,
+            false,
+            "failed",
+            "工具执行异常终止".to_string(),
+        ),
+        Some(Ok(Ok(output))) => ToolRunOutcome {
+            call,
+            success: true,
+            kind: "ok",
+            content: output.content,
+            duration_ms,
+            cancelled: false,
+        },
+        Some(Ok(Err(ToolError::Cancelled))) => ToolRunOutcome::cancelled(call, duration_ms),
+        Some(Ok(Err(error))) => ToolRunOutcome {
+            call,
+            success: false,
+            kind: "failed",
+            content: error.to_string(),
+            duration_ms,
+            cancelled: false,
+        },
+    };
+    (index, outcome)
 }
 
 impl SessionInner {
@@ -1067,6 +1219,250 @@ impl SessionInner {
         ToolLoopControl::Continue
     }
 
+    fn resolve_tool_call(&self, call: &ToolCall) -> ResolvedToolCall {
+        let arguments: Value = match serde_json::from_str(&call.arguments) {
+            Ok(arguments) => arguments,
+            Err(error) => {
+                return ResolvedToolCall::Outcome {
+                    success: false,
+                    kind: "invalid_arguments",
+                    content: format!("工具参数解析失败：{error}"),
+                };
+            }
+        };
+        if let Some(reason) = crate::tools::host::host_tool_disabled_reason(&call.name) {
+            return ResolvedToolCall::Outcome {
+                success: false,
+                kind: "disabled",
+                content: format!(
+                    "工具已禁用：{}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。",
+                    call.name
+                ),
+            };
+        }
+        let dynamic_tool = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned")
+            .get(&call.name)
+            .cloned();
+        let Some(tool) = self.deps.tools.get(&call.name).or(dynamic_tool) else {
+            let available: Vec<String> = self
+                .available_specs()
+                .into_iter()
+                .map(|spec| spec.name)
+                .collect();
+            let suggestions = suggest_tool_names(&call.name, &available, 3);
+            let content = if suggestions.is_empty() {
+                format!(
+                    "未知工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
+                    call.name
+                )
+            } else {
+                format!(
+                    "未知工具：{}。最接近的可用工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
+                    call.name,
+                    suggestions.join("、")
+                )
+            };
+            return ResolvedToolCall::Outcome {
+                success: false,
+                kind: "unknown",
+                content,
+            };
+        };
+        if !tool.applies_to(&self.workspace) {
+            return ResolvedToolCall::Outcome {
+                success: false,
+                kind: "scope_denied",
+                content: format!(
+                    "工具未在当前项目、预设或访问模式启用：{}。请调整工具组/白名单（或只读模式）后用 host_tools_search 搜索可用工具。",
+                    call.name
+                ),
+            };
+        }
+        let permission = tool.permission_for(&arguments);
+        let concurrency_safe = tool.is_concurrency_safe(&arguments);
+        ResolvedToolCall::Ready {
+            tool,
+            arguments,
+            permission,
+            concurrency_safe,
+        }
+    }
+
+    async fn authorize_tool_call(
+        &self,
+        turn_id: TurnId,
+        call: &ToolCall,
+        permission: ToolPermission,
+        arguments: &Value,
+        cancel: &CancelToken,
+    ) -> PolicyOutcome {
+        // 子代理不按只读会话硬拒绝，写/执行权限由父会话继承的审批策略决定。
+        if permission.requires_write()
+            && self.access == SessionAccess::ReadOnly
+            && self.root_session_id.is_none()
+        {
+            if let Err(error) = self
+                .persist_tool_audit(
+                    turn_id,
+                    call,
+                    permission,
+                    ApprovalDecision::Deny,
+                    false,
+                )
+                .await
+            {
+                return PolicyOutcome::StoreError(error);
+            }
+            return PolicyOutcome::Early {
+                kind: "denied",
+                content: format!("只读会话不允许执行写工具：{}", call.name),
+            };
+        }
+        if permission == ToolPermission::ReadOnly {
+            // 只读工具自动放行，不占用审批通道，但仍写入权限审计。
+            if let Err(error) = self
+                .persist_tool_audit(
+                    turn_id,
+                    call,
+                    permission,
+                    ApprovalDecision::Approve,
+                    true,
+                )
+                .await
+            {
+                return PolicyOutcome::StoreError(error);
+            }
+            return PolicyOutcome::Allowed;
+        }
+        let Some(handler) = &self.deps.approval_handler else {
+            return PolicyOutcome::ApprovalHandlerMissing;
+        };
+        let request = ApprovalRequest {
+            session_id: self.id,
+            root_session_id: self.root_session_id,
+            workspace: self.workspace.clone(),
+            tool_call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            arguments: arguments.clone(),
+            requires_write: permission.requires_write(),
+            permission,
+        };
+        let decision = tokio::select! {
+            _ = cancel.cancelled() => return PolicyOutcome::Cancelled,
+            decision = handler.decide(request) => decision,
+        };
+        if let Err(error) = self
+            .persist_approval(turn_id, call, arguments, decision)
+            .await
+        {
+            return PolicyOutcome::StoreError(error);
+        }
+        if let Err(error) = self
+            .persist_tool_audit(turn_id, call, permission, decision, false)
+            .await
+        {
+            return PolicyOutcome::StoreError(error);
+        }
+        if decision == ApprovalDecision::Deny {
+            return PolicyOutcome::ApprovalDenied;
+        }
+        PolicyOutcome::Allowed
+    }
+
+    fn build_tool_context(
+        &self,
+        cancel: CancelToken,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> ToolContext {
+        let full_access = self.deps.approval_handler.as_ref().is_some_and(|handler| {
+            handler.allows_outside_workspace(self.id, self.root_session_id)
+        });
+        ToolContext {
+            workspace: self.workspace.clone(),
+            cancel,
+            subagent_spawner: Some(Arc::new(SessionSubagentSpawner::new(
+                Arc::clone(&self.deps),
+                self.workspace.clone(),
+                self.root_session_id.unwrap_or(self.id),
+            ))),
+            event_tx: Some(tx.clone()),
+            read_roots: self.deps.read_roots.clone(),
+            session_id: Some(self.id),
+            full_access,
+            read_only: self.access == SessionAccess::ReadOnly,
+            tool_activator: Some(Arc::new(SessionDynamicActivator {
+                activated_tools: Arc::clone(&self.activated_tools),
+                registry: Arc::clone(&self.deps.tools),
+                workspace: self.workspace.clone(),
+                access: self.access,
+            })),
+        }
+    }
+
+    async fn commit_tool_outcome(
+        &self,
+        outcome: ToolRunOutcome,
+        turn_id: TurnId,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> ToolLoopControl {
+        send_tool_completed(
+            tx,
+            turn_id,
+            &outcome.call,
+            outcome.success,
+            outcome.kind,
+            outcome.duration_ms,
+        )
+        .await;
+        if outcome.cancelled {
+            send_cancelled(tx, turn_id).await;
+            return ToolLoopControl::Stop;
+        }
+        if let Err(error) = self
+            .record_tool_result(turn_id, &outcome.call.id, outcome.content)
+            .await
+        {
+            send_store_error(tx, turn_id, error).await;
+            return ToolLoopControl::Stop;
+        }
+        ToolLoopControl::Continue
+    }
+
+    async fn commit_ready_tool_outcomes(
+        &self,
+        batch: &mut ToolBatch,
+        turn_id: TurnId,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> ToolLoopControl {
+        while let Some(outcome) = batch.ready.remove(&batch.next_commit) {
+            batch.next_commit += 1;
+            if let ToolLoopControl::Stop = self.commit_tool_outcome(outcome, turn_id, tx).await {
+                return ToolLoopControl::Stop;
+            }
+        }
+        ToolLoopControl::Continue
+    }
+
+    async fn drain_tool_batch(
+        &self,
+        batch: &mut ToolBatch,
+        tool_calls: &[ToolCall],
+        turn_id: TurnId,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> ToolLoopControl {
+        while batch.collect_next(tool_calls).await {
+            if let ToolLoopControl::Stop =
+                self.commit_ready_tool_outcomes(batch, turn_id, tx).await
+            {
+                return ToolLoopControl::Stop;
+            }
+        }
+        self.commit_ready_tool_outcomes(batch, turn_id, tx).await
+    }
+
     async fn run_tool_calls(
         &self,
         turn_id: TurnId,
@@ -1074,177 +1470,165 @@ impl SessionInner {
         cancel: &CancelToken,
         tx: &mpsc::Sender<AgentEvent>,
     ) -> ToolLoopControl {
-        for call in tool_calls {
-            let arguments: Value = match serde_json::from_str(&call.arguments) {
-                Ok(arguments) => arguments,
-                Err(error) => {
-                    send_tool_completed(tx, turn_id, &call, false, "invalid_arguments", 0).await;
-                    if let Err(error) = self
-                        .record_tool_result(turn_id, &call.id, format!("工具参数解析失败：{error}"))
-                        .await
-                    {
+        let mut batch = ToolBatch::new();
+        for (index, call) in tool_calls.iter().enumerate() {
+            let (tool, arguments, permission, concurrency_safe) =
+                match self.resolve_tool_call(call) {
+                    ResolvedToolCall::Ready {
+                        tool,
+                        arguments,
+                        permission,
+                        concurrency_safe,
+                    } => (tool, arguments, permission, concurrency_safe),
+                    ResolvedToolCall::Outcome {
+                        success,
+                        kind,
+                        content,
+                    } => {
+                        if let ToolLoopControl::Stop = self
+                            .drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
+                            .await
+                        {
+                            return ToolLoopControl::Stop;
+                        }
+                        batch.ready.insert(
+                            index,
+                            ToolRunOutcome::immediate(call.clone(), success, kind, content),
+                        );
+                        if let ToolLoopControl::Stop = self
+                            .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
+                            .await
+                        {
+                            return ToolLoopControl::Stop;
+                        }
+                        continue;
+                    }
+                };
+            if !concurrency_safe {
+                if let ToolLoopControl::Stop = self
+                    .drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
+                    .await
+                {
+                    return ToolLoopControl::Stop;
+                }
+                match self
+                    .authorize_tool_call(turn_id, call, permission, &arguments, cancel)
+                    .await
+                {
+                    PolicyOutcome::Allowed => {
+                        let context = self.build_tool_context(cancel.clone(), tx);
+                        let (_, outcome) = run_tool_call_future(
+                            index,
+                            call.clone(),
+                            tool,
+                            arguments,
+                            context,
+                            cancel.clone(),
+                        )
+                        .await;
+                        batch.ready.insert(index, outcome);
+                        if let ToolLoopControl::Stop = self
+                            .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
+                            .await
+                        {
+                            return ToolLoopControl::Stop;
+                        }
+                    }
+                    PolicyOutcome::Early { kind, content } => {
+                        batch.ready.insert(
+                            index,
+                            ToolRunOutcome::immediate(call.clone(), false, kind, content),
+                        );
+                        if let ToolLoopControl::Stop = self
+                            .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
+                            .await
+                        {
+                            return ToolLoopControl::Stop;
+                        }
+                    }
+                    PolicyOutcome::ApprovalDenied => {
+                        send_tool_completed(tx, turn_id, call, false, "denied", 0).await;
+                        let _ = tx
+                            .send(AgentEvent::Error {
+                                turn_id,
+                                error: CoreError::ApprovalDenied {
+                                    tool_name: call.name.clone(),
+                                    tool_call_id: call.id.clone(),
+                                },
+                            })
+                            .await;
+                        return ToolLoopControl::Stop;
+                    }
+                    PolicyOutcome::ApprovalHandlerMissing => {
+                        let _ = tx
+                            .send(AgentEvent::Error {
+                                turn_id,
+                                error: CoreError::ApprovalHandlerMissing,
+                            })
+                            .await;
+                        return ToolLoopControl::Stop;
+                    }
+                    PolicyOutcome::StoreError(error) => {
                         send_store_error(tx, turn_id, error).await;
                         return ToolLoopControl::Stop;
                     }
-                    continue;
-                }
-            };
-            if let Some(reason) =
-                crate::tools::host::host_tool_disabled_reason(&call.name)
-            {
-                let message = format!(
-                    "工具已禁用：{}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。",
-                    call.name
-                );
-                send_tool_completed(tx, turn_id, &call, false, "disabled", 0).await;
-                if let Err(error) = self.record_tool_result(turn_id, &call.id, message).await {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-                continue;
-            }
-            let dynamic_tool = self
-                .activated_tools
-                .lock()
-                .expect("activated tools lock poisoned")
-                .get(&call.name)
-                .cloned();
-            let Some(tool) = self.deps.tools.get(&call.name).or(dynamic_tool) else {
-                let available: Vec<String> = self
-                    .available_specs()
-                    .into_iter()
-                    .map(|spec| spec.name)
-                    .collect();
-                let suggestions = suggest_tool_names(&call.name, &available, 3);
-                let message = if suggestions.is_empty() {
-                    format!(
-                        "未知工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
-                        call.name
-                    )
-                } else {
-                    format!(
-                        "未知工具：{}。最接近的可用工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
-                        call.name,
-                        suggestions.join("、")
-                    )
-                };
-                send_tool_completed(tx, turn_id, &call, false, "unknown", 0).await;
-                if let Err(error) = self.record_tool_result(turn_id, &call.id, message).await {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-                continue;
-            };
-            if !tool.applies_to(&self.workspace) {
-                if let Err(error) = self
-                    .record_tool_result(
-                        turn_id,
-                        &call.id,
-                        format!(
-                            "工具未在当前项目、预设或访问模式启用：{}。请调整工具组/白名单（或只读模式）后用 host_tools_search 搜索可用工具。",
-                            call.name
-                        ),
-                    )
-                    .await
-                {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-                send_tool_completed(tx, turn_id, &call, false, "scope_denied", 0).await;
-                continue;
-            }
-            let permission = tool.permission_for(&arguments);
-            // 子代理不按只读会话硬拒绝，写/执行权限由父会话继承的审批策略决定。
-            if permission.requires_write()
-                && self.access == SessionAccess::ReadOnly
-                && self.root_session_id.is_none()
-            {
-                if let Err(error) = self
-                    .persist_tool_audit(
-                        turn_id,
-                        &call,
-                        permission,
-                        ApprovalDecision::Deny,
-                        false,
-                    )
-                    .await
-                {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-                send_tool_completed(tx, turn_id, &call, false, "denied", 0).await;
-                if let Err(error) = self
-                    .record_tool_result(
-                        turn_id,
-                        &call.id,
-                        format!("只读会话不允许执行写工具：{}", call.name),
-                    )
-                    .await
-                {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-                continue;
-            }
-            if permission == ToolPermission::ReadOnly {
-                // 只读工具自动放行，不占用审批通道，但仍写入权限审计。
-                if let Err(error) = self
-                    .persist_tool_audit(
-                        turn_id,
-                        &call,
-                        permission,
-                        ApprovalDecision::Approve,
-                        true,
-                    )
-                    .await
-                {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-            } else {
-                let Some(handler) = &self.deps.approval_handler else {
-                    let _ = tx
-                        .send(AgentEvent::Error {
-                            turn_id,
-                            error: CoreError::ApprovalHandlerMissing,
-                        })
-                        .await;
-                    return ToolLoopControl::Stop;
-                };
-
-                let request = ApprovalRequest {
-                    session_id: self.id,
-                    root_session_id: self.root_session_id,
-                    workspace: self.workspace.clone(),
-                    tool_call_id: call.id.clone(),
-                    tool_name: call.name.clone(),
-                    arguments: arguments.clone(),
-                    requires_write: permission.requires_write(),
-                    permission,
-                };
-                let decision = tokio::select! {
-                    _ = cancel.cancelled() => {
+                    PolicyOutcome::Cancelled => {
                         send_cancelled(tx, turn_id).await;
                         return ToolLoopControl::Stop;
                     }
-                    decision = handler.decide(request) => decision,
-                };
-                if let Err(error) = self
-                    .persist_approval(turn_id, &call, &arguments, decision)
+                }
+                continue;
+            }
+            while batch.in_flight.len() >= MAX_PARALLEL_TOOL_CALLS {
+                if !batch.collect_next(tool_calls).await {
+                    break;
+                }
+                if let ToolLoopControl::Stop = self
+                    .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
                     .await
                 {
-                    send_store_error(tx, turn_id, error).await;
                     return ToolLoopControl::Stop;
                 }
-                if let Err(error) = self
-                    .persist_tool_audit(turn_id, &call, permission, decision, false)
-                    .await
-                {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
+            }
+            match self
+                .authorize_tool_call(turn_id, call, permission, &arguments, cancel)
+                .await
+            {
+                PolicyOutcome::Allowed => {
+                    let context = self.build_tool_context(cancel.clone(), tx);
+                    let abort = batch.in_flight.spawn(run_tool_call_future(
+                        index,
+                        call.clone(),
+                        tool,
+                        arguments,
+                        context,
+                        cancel.clone(),
+                    ));
+                    batch.task_index.insert(abort.id(), index);
+                    if let ToolLoopControl::Stop = self
+                        .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
+                        .await
+                    {
+                        return ToolLoopControl::Stop;
+                    }
                 }
-                if decision == ApprovalDecision::Deny {
-                    send_tool_completed(tx, turn_id, &call, false, "denied", 0).await;
+                PolicyOutcome::Early { kind, content } => {
+                    batch.ready.insert(
+                        index,
+                        ToolRunOutcome::immediate(call.clone(), false, kind, content),
+                    );
+                    if let ToolLoopControl::Stop = self
+                        .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
+                        .await
+                    {
+                        return ToolLoopControl::Stop;
+                    }
+                }
+                PolicyOutcome::ApprovalDenied => {
+                    let _ = self
+                        .drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
+                        .await;
+                    send_tool_completed(tx, turn_id, call, false, "denied", 0).await;
                     let _ = tx
                         .send(AgentEvent::Error {
                             turn_id,
@@ -1256,70 +1640,30 @@ impl SessionInner {
                         .await;
                     return ToolLoopControl::Stop;
                 }
-            }
-
-            let full_access = self.deps.approval_handler.as_ref().is_some_and(|handler| {
-                handler.allows_outside_workspace(self.id, self.root_session_id)
-            });
-            let context = ToolContext {
-                workspace: self.workspace.clone(),
-                cancel: cancel.clone(),
-                subagent_spawner: Some(Arc::new(SessionSubagentSpawner::new(
-                    Arc::clone(&self.deps),
-                    self.workspace.clone(),
-                    self.root_session_id.unwrap_or(self.id),
-                ))),
-                event_tx: Some(tx.clone()),
-                read_roots: self.deps.read_roots.clone(),
-                session_id: Some(self.id),
-                full_access,
-                read_only: self.access == SessionAccess::ReadOnly,
-                tool_activator: Some(Arc::new(SessionDynamicActivator {
-                    activated_tools: Arc::clone(&self.activated_tools),
-                    registry: Arc::clone(&self.deps.tools),
-                    workspace: self.workspace.clone(),
-                    access: self.access,
-                })),
-            };
-            let started = std::time::Instant::now();
-            let result = tokio::select! {
-                _ = cancel.cancelled() => {
-                    send_tool_completed(
-                        tx,
-                        turn_id,
-                        &call,
-                        false,
-                        "cancelled",
-                        started.elapsed().as_millis() as u64,
-                    )
-                    .await;
+                PolicyOutcome::ApprovalHandlerMissing => {
+                    let _ = self
+                        .drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
+                        .await;
+                    let _ = tx
+                        .send(AgentEvent::Error {
+                            turn_id,
+                            error: CoreError::ApprovalHandlerMissing,
+                        })
+                        .await;
+                    return ToolLoopControl::Stop;
+                }
+                PolicyOutcome::StoreError(error) => {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
+                PolicyOutcome::Cancelled => {
                     send_cancelled(tx, turn_id).await;
                     return ToolLoopControl::Stop;
                 }
-                result = tool.execute(&context, arguments) => result,
-            };
-            let duration_ms = started.elapsed().as_millis() as u64;
-            let content = match result {
-                Ok(output) => {
-                    send_tool_completed(tx, turn_id, &call, true, "ok", duration_ms).await;
-                    output.content
-                }
-                Err(ToolError::Cancelled) => {
-                    send_tool_completed(tx, turn_id, &call, false, "cancelled", duration_ms).await;
-                    send_cancelled(tx, turn_id).await;
-                    return ToolLoopControl::Stop;
-                }
-                Err(error) => {
-                    send_tool_completed(tx, turn_id, &call, false, "failed", duration_ms).await;
-                    error.to_string()
-                }
-            };
-            if let Err(error) = self.record_tool_result(turn_id, &call.id, content).await {
-                send_store_error(tx, turn_id, error).await;
-                return ToolLoopControl::Stop;
             }
         }
-        ToolLoopControl::Continue
+        self.drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
+            .await
     }
 
     async fn persist_message(

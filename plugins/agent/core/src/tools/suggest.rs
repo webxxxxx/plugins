@@ -167,6 +167,10 @@ pub struct SuggestNextStepsTool;
 
 #[async_trait]
 impl Tool for SuggestNextStepsTool {
+    fn is_concurrency_safe(&self, _arguments: &Value) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "suggest_next_steps",
