@@ -16,6 +16,7 @@ const PANEL_MESSAGE_TYPES = new Set([
   'openFile',
   'revealPath',
   'notify',
+  'summary',
   'close',
 ]);
 
@@ -35,6 +36,7 @@ const PANEL_SCHEMAS = {
   openFile: { fields: ['path'], required: ['path'], permission: 'file.open' },
   revealPath: { fields: ['path'], required: ['path'], permission: 'file.reveal' },
   notify: { fields: ['message', 'level'], required: ['message'], permission: null },
+  summary: { fields: ['items'], required: ['items'], permission: 'context.read' },
 };
 
 const ENVELOPE_KEYS = ['source', 'version', 'type'];
@@ -126,6 +128,100 @@ export function validatePanelMessage(raw, permissions = []) {
     }
     return { ok: true, message: { type: raw.type, path: raw.path } };
   }
+  if (raw.type === 'summary') {
+    if (!Array.isArray(raw.items) || raw.items.length > 12) {
+      return { ok: false, error: 'summary.items 必须是最多 12 项的数组' };
+    }
+    const items = [];
+    for (const item of raw.items) {
+      if (!isObject(item)) return { ok: false, error: 'summary.items 项必须是对象' };
+      const allowedItemKeys = ['id', 'label', 'count', 'tone', 'icon', 'title', 'action'];
+      for (const key of Object.keys(item)) {
+        if (!allowedItemKeys.includes(key)) {
+          return { ok: false, error: `summary.items 项包含未知字段：${key}` };
+        }
+      }
+      if (!validText(item.id, 64) || !/^[a-z0-9][a-z0-9_-]*$/.test(item.id)) {
+        return { ok: false, error: 'summary.items[].id 必须是 slug' };
+      }
+      const label = item.label ?? '';
+      if (typeof label !== 'string' || label.length > 64) {
+        return { ok: false, error: 'summary.items[].label 必须是 0..64 个字符' };
+      }
+      const title = item.title ?? '';
+      if (typeof title !== 'string' || charLength(title) > 200) {
+        return { ok: false, error: 'summary.items[].title 必须是 0..200 个字符' };
+      }
+      const tone = item.tone ?? 'gray';
+      if (!['green', 'red', 'amber', 'purple', 'blue', 'cyan', 'gray'].includes(tone)) {
+        return { ok: false, error: 'summary.items[].tone 不合法' };
+      }
+      const icon = item.icon ?? '';
+      if (typeof icon !== 'string' || icon.length > 32) {
+        return { ok: false, error: 'summary.items[].icon 必须是 0..32 个字符' };
+      }
+      const count = item.count;
+      if (
+        count !== undefined &&
+        (!Number.isInteger(count) || count < 0 || count > 999_999)
+      ) {
+        return { ok: false, error: 'summary.items[].count 必须是 0..999999 的整数' };
+      }
+      let action = null;
+      if (item.action !== undefined && item.action !== null) {
+        const rawAction = item.action;
+        if (!isObject(rawAction)) {
+          return { ok: false, error: 'summary.items[].action 必须是对象' };
+        }
+        if (rawAction.type === 'open') {
+          for (const key of Object.keys(rawAction)) {
+            if (key !== 'type') return { ok: false, error: `summary action 包含未知字段：${key}` };
+          }
+          action = { type: 'open' };
+        } else if (rawAction.type === 'filter') {
+          for (const key of Object.keys(rawAction)) {
+            if (!['type', 'filter', 'label'].includes(key)) {
+              return { ok: false, error: `summary action 包含未知字段：${key}` };
+            }
+          }
+          if (
+            !['all', 'open', 'takeable', 'claimed', 'blocked', 'closed'].includes(
+              rawAction.filter,
+            )
+          ) {
+            return { ok: false, error: 'summary action filter 不合法' };
+          }
+          const filterLabel = rawAction.label ?? '';
+          if (typeof filterLabel !== 'string' || filterLabel.length > 100) {
+            return { ok: false, error: 'summary action label 必须是 0..100 个字符' };
+          }
+          action = { type: 'filter', filter: rawAction.filter, label: filterLabel };
+        } else if (rawAction.type === 'insertPrompt' || rawAction.type === 'newSession') {
+          for (const key of Object.keys(rawAction)) {
+            if (!['type', 'text'].includes(key)) {
+              return { ok: false, error: `summary action 包含未知字段：${key}` };
+            }
+          }
+          if (!validText(rawAction.text, PANEL_MAX_PROMPT_CHARS)) {
+            return { ok: false, error: 'summary action text 必须是 1..8000 个非空字符' };
+          }
+          action = { type: rawAction.type, text: rawAction.text };
+        } else {
+          return { ok: false, error: 'summary action type 不合法' };
+        }
+      }
+      items.push({
+        id: item.id,
+        label,
+        title,
+        tone,
+        icon,
+        ...(count === undefined ? {} : { count }),
+        ...(action ? { action } : {}),
+      });
+    }
+    return { ok: true, message: { type: 'summary', items } };
+  }
   if (raw.type === 'notify') {
     if (!validText(raw.message, PANEL_MAX_NOTIFY_CHARS)) {
       return { ok: false, error: 'notify.message 必须为 1..1000 个非空字符' };
@@ -152,6 +248,14 @@ export function buildPanelMessage(type, snapshot = {}, permissions = []) {
   const theme = snapshot.theme === 'dark' ? 'dark' : 'light';
   const locale = String(snapshot.locale || 'zh-CN');
   if (type === 'init') {
+    const filter =
+      snapshot.filter &&
+      ['all', 'open', 'takeable', 'claimed', 'blocked', 'closed'].includes(
+        snapshot.filter.group,
+      ) &&
+      typeof snapshot.filter.label === 'string'
+        ? { group: snapshot.filter.group, label: snapshot.filter.label.slice(0, 100) }
+        : undefined;
     return {
       source: 'agent-host',
       version: PANEL_PROTOCOL_VERSION,
@@ -160,6 +264,7 @@ export function buildPanelMessage(type, snapshot = {}, permissions = []) {
       workspace: canReadContext ? String(snapshot.workspace ?? '') : '',
       theme,
       locale,
+      ...(filter ? { filter } : {}),
     };
   }
   if (type === 'theme') {

@@ -68,6 +68,8 @@ export function createPanelHost({
   const delays = { ...DEFAULT_TIMINGS, ...timings };
   let active = null;
   let openSequence = 0;
+  const composerStates = new Map();
+  const composerSummaries = new Map();
   let lastTopbar = null;
   let lastSidebar = null;
   let lastDrawer = null;
@@ -148,10 +150,130 @@ export function createPanelHost({
     state.errorMessage.textContent = message;
   }
 
+  function cleanupComposerSummary(extensionId) {
+    const state = composerStates.get(extensionId);
+    if (!state) return;
+    composerStates.delete(extensionId);
+    for (const timer of Object.values(state.timers ?? {})) {
+      if (timer) globalThis.clearTimeout?.(timer);
+    }
+    if (state.iframe) {
+      try {
+        state.iframe.src = 'about:blank';
+      } catch {
+        // 忽略清理阶段的状态错误。
+      }
+      state.iframe.remove();
+    }
+    state.iframe = null;
+    state.extension = null;
+  }
+
+  async function ensureComposerSummary(extension) {
+    if (composerStates.has(extension.id)) return;
+    if (!globalThis.document) return;
+    const snapshot = extensionHost.snapshot();
+    const state = {
+      extension,
+      iframe: null,
+      timers: {},
+      loaded: false,
+      ready: false,
+      navigating: false,
+      token: null,
+      sessionId: snapshot.sessionId ?? null,
+      workspace: snapshot.workspace ?? '',
+      locale: snapshot.locale ?? 'zh-CN',
+    };
+    const iframe = document.createElement('iframe');
+    iframe.className = 'agent-panel-summary-frame';
+    iframe.hidden = true;
+    iframe.tabIndex = -1;
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
+    iframe.setAttribute('referrerpolicy', 'no-referrer');
+    iframe.title = `${extension.title || extension.id} 状态摘要`;
+    state.iframe = iframe;
+    composerStates.set(extension.id, state);
+    globalThis.document.body.append(iframe);
+    iframe.addEventListener('load', () => {
+      if (composerStates.get(extension.id) !== state || !state.navigating) return;
+      state.navigating = false;
+      clearTimer(state, 'load');
+      state.loaded = true;
+      post(state, buildPanelMessage('init', snapshotFor(state), extension.permissions ?? []));
+    });
+    iframe.addEventListener('error', () => {
+      if (composerStates.get(extension.id) === state) cleanupComposerSummary(extension.id);
+    });
+    try {
+      let entryUrl = '';
+      if (extension.source?.kind === 'builtin') {
+        const base = new URL('./', globalThis.location?.href ?? 'http://localhost/');
+        entryUrl = resolvePanelEntryUrl(extension.entry, base.href);
+      } else {
+        const pluginId = extension.source?.pluginId || extension.pluginId;
+        if (!pluginId) throw new Error('面板扩展缺少来源插件 id');
+        if (typeof ui.hostRequest !== 'function') {
+          throw new Error('当前宿主不支持获取插件 UI 令牌');
+        }
+        const raw = await Promise.race([
+          ui.hostRequest(
+            `/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`,
+            { method: 'POST' },
+          ),
+          new Promise((_, reject) => {
+            state.timers.token = globalThis.setTimeout(
+              () => reject(new Error('获取面板令牌超时')),
+              delays.token,
+            );
+          }),
+        ]);
+        clearTimer(state, 'token');
+        if (composerStates.get(extension.id) !== state) return;
+        const token = validatePanelToken(
+          raw,
+          pluginId,
+          globalThis.location?.href ?? 'http://localhost/',
+        );
+        state.token = token.token;
+        entryUrl = resolvePanelEntryUrl(extension.entry, token.baseUrl);
+        state.timers.expiry = globalThis.setTimeout(
+          () => {
+            if (composerStates.get(extension.id) !== state) return;
+            cleanupComposerSummary(extension.id);
+            lastSignature = null;
+            sync();
+          },
+          Math.min(token.expiresIn * 1000, 2_147_483_647),
+        );
+      }
+      if (composerStates.get(extension.id) !== state) return;
+      state.timers.load = globalThis.setTimeout(() => {
+        if (composerStates.get(extension.id) === state && !state.loaded) {
+          cleanupComposerSummary(extension.id);
+        }
+      }, delays.load);
+      state.navigating = true;
+      iframe.src = entryUrl;
+    } catch (error) {
+      if (composerStates.get(extension.id) === state) cleanupComposerSummary(extension.id);
+      console.warn(`面板摘要加载失败：${error.message ?? error}`);
+    }
+  }
+
   function onMessage(event) {
-    const state = active;
+    let state = active;
+    if (!state || !state.iframe || event.source !== state.iframe.contentWindow) {
+      state = null;
+      for (const candidate of composerStates.values()) {
+        if (candidate.iframe?.contentWindow === event.source) {
+          state = candidate;
+          break;
+        }
+      }
+    }
     if (!state || !state.iframe) return;
-    if (event.source !== state.iframe.contentWindow) return;
     const origin = globalThis.location?.origin;
     if (origin && origin !== 'null' && event.origin !== origin) return;
     const parsed = validatePanelMessage(
@@ -166,11 +288,19 @@ export function createPanelHost({
     if (message.type === 'ready') {
       clearTimer(state, 'ready');
       state.ready = true;
-      state.warning.hidden = true;
+      if (active === state && state.warning) state.warning.hidden = true;
+      return;
+    }
+    if (message.type === 'summary') {
+      if (state.extension?.id) {
+        composerSummaries.set(state.extension.id, message.items);
+        lastSignature = null;
+        sync();
+      }
       return;
     }
     if (message.type === 'close') {
-      close('panel');
+      if (active === state) close('panel');
       return;
     }
     if (message.type === 'insertPrompt') {
@@ -362,7 +492,7 @@ export function createPanelHost({
     return { overlay, card, resize, warning, iframe, errorBox, errorMessage };
   }
 
-  async function open(extension) {
+  async function open(extension, options = {}) {
     if (!extension || extension.type !== 'panel' || extension.status !== 'active') return;
     if (!globalThis.document) return;
     close('switch');
@@ -380,6 +510,7 @@ export function createPanelHost({
       sessionId: snapshot.sessionId ?? null,
       workspace: snapshot.workspace ?? '',
       locale: snapshot.locale ?? 'zh-CN',
+      initialFilter: options.filter ?? null,
     };
     active = state;
     for (const button of globalThis.document.querySelectorAll('.agent-panel-entry')) {
@@ -479,7 +610,74 @@ export function createPanelHost({
       workspace: state.workspace,
       theme: extensionHost.theme,
       locale: extensionHost.locale ?? state.locale,
+      ...(state.initialFilter ? { filter: state.initialFilter } : {}),
     };
+  }
+
+  function runSummaryAction(extension, action) {
+    if (!action || typeof action !== 'object') return;
+    if (action.type === 'open') {
+      if (active?.extension?.id === extension.id) close('manual');
+      else open(extension);
+      return;
+    }
+    if (action.type === 'filter') {
+      const filter = {
+        group: action.filter,
+        label: typeof action.label === 'string' ? action.label : '',
+      };
+      if (active?.extension?.id === extension.id) {
+        post(active, {
+          source: 'agent-host',
+          version: PANEL_PROTOCOL_VERSION,
+          type: 'filter',
+          filter,
+        });
+      } else {
+        open(extension, { filter });
+      }
+      return;
+    }
+    if (action.type === 'insertPrompt') {
+      Promise.resolve(actions.insertPrompt?.(action.text, { send: false })).catch((error) =>
+        console.warn('面板摘要插入提示词失败', error),
+      );
+      return;
+    }
+    if (action.type === 'newSession') {
+      Promise.resolve(actions.newSession?.(action.text)).catch((error) =>
+        console.warn('面板摘要新建会话失败', error),
+      );
+    }
+  }
+
+  function composerSegmentButton(extension, item) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `agent-panel-entry agent-panel-entry-composer agent-composer-seg is-${item.tone || 'gray'}`;
+    button.dataset.composerSegment = item.id;
+    if (item.title) {
+      button.title = item.title;
+      button.setAttribute('aria-label', item.title);
+    }
+    if (item.icon && renderIcon) button.append(renderIcon(item.icon, 13));
+    if (item.label) {
+      const label = document.createElement('span');
+      label.className = 'agent-composer-seg-label';
+      label.textContent = item.label;
+      button.append(label);
+    }
+    if (item.count !== undefined) {
+      const count = document.createElement('span');
+      count.className = 'agent-composer-seg-count';
+      count.textContent = String(item.count);
+      button.append(count);
+    }
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      runSummaryAction(extension, item.action);
+    });
+    return button;
   }
 
   function sync() {
@@ -500,6 +698,17 @@ export function createPanelHost({
     lastDrawer = regions.drawer ?? null;
     lastComposer = regions.composer ?? null;
     lastSignature = signature;
+    const composerIds = new Set(
+      panels
+        .filter((item) => panelPlacement(item.placement) === 'composer')
+        .map((item) => item.id),
+    );
+    for (const extensionId of [...composerStates.keys()]) {
+      if (!composerIds.has(extensionId)) {
+        cleanupComposerSummary(extensionId);
+        composerSummaries.delete(extensionId);
+      }
+    }
     if (lastTopbar) lastTopbar.replaceChildren();
     if (lastSidebar) lastSidebar.replaceChildren();
     if (lastDrawer) lastDrawer.replaceChildren();
@@ -539,6 +748,12 @@ export function createPanelHost({
         else open(extension);
       });
       region.append(button);
+      if (placement === 'composer') {
+        for (const item of composerSummaries.get(extension.id) ?? []) {
+          region.append(composerSegmentButton(extension, item));
+        }
+        void ensureComposerSummary(extension);
+      }
     }
   }
 
@@ -557,28 +772,49 @@ export function createPanelHost({
 
   const unsubscribeClient = extensionClient.subscribe(() => sync());
   const unsubscribeHost = extensionHost.subscribe((kind, snapshot) => {
-    if (!active) return;
+    if (!active && composerStates.size === 0) return;
     if (kind === 'theme') {
-      post(active, buildPanelMessage('theme', snapshot, active.extension?.permissions ?? []));
+      if (active) {
+        post(active, buildPanelMessage('theme', snapshot, active.extension?.permissions ?? []));
+      }
+      for (const state of composerStates.values()) {
+        post(state, buildPanelMessage('theme', snapshot, state.extension?.permissions ?? []));
+      }
       return;
     }
     if (kind === 'context') {
-      if (snapshot.sessionId !== active.sessionId) {
-        close('session');
-        return;
+      if (active) {
+        if (snapshot.sessionId !== active.sessionId) {
+          close('session');
+        } else if (snapshot.workspace !== active.workspace) {
+          active.workspace = snapshot.workspace;
+          post(
+            active,
+            buildPanelMessage('context', snapshot, active.extension?.permissions ?? []),
+          );
+        }
       }
-      if (snapshot.workspace !== active.workspace) {
-        active.workspace = snapshot.workspace;
-        post(
-          active,
-          buildPanelMessage('context', snapshot, active.extension?.permissions ?? []),
-        );
+      for (const state of composerStates.values()) {
+        const changed =
+          snapshot.sessionId !== state.sessionId || snapshot.workspace !== state.workspace;
+        state.sessionId = snapshot.sessionId ?? null;
+        state.workspace = snapshot.workspace ?? '';
+        if (changed) {
+          post(
+            state,
+            buildPanelMessage('context', snapshot, state.extension?.permissions ?? []),
+          );
+        }
       }
     }
   });
 
   function dispose() {
     close('dispose');
+    for (const extensionId of [...composerStates.keys()]) {
+      cleanupComposerSummary(extensionId);
+    }
+    composerSummaries.clear();
     unsubscribeClient?.();
     unsubscribeHost?.();
     globalThis.removeEventListener?.('message', onWindowMessage);

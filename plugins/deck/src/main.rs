@@ -112,9 +112,9 @@ impl Deck {
             let location = preferences_location_argument(object)?;
             let backend = preferences_backend_argument(object)?;
             if let Some(Some(backend)) = &backend {
-                if backend != "auto" && !self.registry.available().contains(backend) {
+                if !self.registry.available().contains(backend) {
                     return Err(format!(
-                        "未知 deck 后端：{backend}；可用后端：auto、{}",
+                        "未知 deck 后端：{backend}；可用后端：{}",
                         self.registry.available().join("、")
                     ));
                 }
@@ -230,18 +230,22 @@ impl Deck {
     }
 
     fn backends_json(&self) -> Value {
-        let mut backends = vec![serde_json::json!({
-            "id": "auto",
-            "label": "自动（本地 Markdown）"
-        })];
-        for id in self.registry.available() {
-            let label = match id.as_str() {
-                "local-markdown" => "本地 Markdown",
-                "local-git" => "本地 Git",
-                _ => id.as_str(),
-            };
-            backends.push(serde_json::json!({"id": id, "label": label}));
-        }
+        let mut ids = self.registry.available();
+        ids.sort_by(|left, right| {
+            let rank = |id: &str| if id == "local-markdown" { 0 } else { 1 };
+            rank(left).cmp(&rank(right)).then(left.cmp(right))
+        });
+        let backends: Vec<Value> = ids
+            .into_iter()
+            .map(|id| {
+                let label = match id.as_str() {
+                    "local-markdown" => "本地 Markdown",
+                    "local-git" => "本地 Git",
+                    _ => id.as_str(),
+                };
+                serde_json::json!({"id": id, "label": label})
+            })
+            .collect();
         serde_json::json!({ "backends": backends })
     }
 
@@ -437,15 +441,12 @@ impl Plugin for Deck {
 }
 
 fn validate_backend_config(config: &Config) -> Result<(), String> {
-    if config.backend == "auto" {
-        return Ok(());
-    }
     let registry = BackendRegistry::builtin();
     if registry.available().iter().any(|id| id == &config.backend) {
         return Ok(());
     }
     Err(format!(
-        "未知 deck 后端：{}；可用后端：auto、{}",
+        "未知 deck 后端：{}；可用后端：{}",
         config.backend,
         registry.available().join("、")
     ))
@@ -569,11 +570,13 @@ mod tests {
         let snapshot = call_json(&mut deck, SNAPSHOT, &json!({"backend": "local-markdown"}));
         assert_eq!(snapshot["backend"], "local-markdown");
         let backends = call_json(&mut deck, LIST_BACKENDS, &json!({}));
-        assert!(backends["backends"]
+        let backend_ids: Vec<_> = backends["backends"]
             .as_array()
             .expect("backends")
             .iter()
-            .any(|item| item["id"] == "auto"));
+            .map(|item| item["id"].as_str().expect("backend id"))
+            .collect();
+        assert_eq!(backend_ids, ["local-markdown", "local-git"]);
         let directories = call_json(
             &mut deck,
             LIST_DIRECTORIES,
@@ -730,13 +733,15 @@ mod tests {
         let path = workspace.join("config.json");
         fs::write(
             &path,
-            r#"{"backend":"auto","workspace":".","tracker_root":".scratch","read_only":true}"#,
+            r#"{"backend":"local-markdown","workspace":".","tracker_root":".scratch","read_only":true}"#,
         )
         .expect("config");
         let config = Config::check(&path).expect("config");
         assert_eq!(config.tracker_root.as_deref(), Some(Path::new(".scratch")));
         assert!(config.read_only);
-        validate_backend_config(&config).expect("auto allowed");
+        let auto = Config::parse(r#"{"backend":"auto"}"#, &path).expect("slug accepted");
+        let error = validate_backend_config(&auto).expect_err("auto rejected");
+        assert!(error.contains("未知 deck 后端"), "{error}");
         for backend in ["local-markdown", "local-git"] {
             let config = Config::parse(&format!(r#"{{"backend":"{backend}"}}"#), &path)
                 .expect("known backend");

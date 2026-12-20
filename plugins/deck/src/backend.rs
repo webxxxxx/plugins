@@ -170,11 +170,7 @@ impl BackendRegistry {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or(config.backend.as_str());
-        let id = if requested_backend == "auto" {
-            "local-markdown"
-        } else {
-            requested_backend
-        };
+        let id = requested_backend;
         let tracker_root = match tracker_root_override {
             None => config.tracker_root.clone(),
             Some(value) => {

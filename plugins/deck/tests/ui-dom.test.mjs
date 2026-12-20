@@ -261,7 +261,6 @@ const pluginUiStub = `export function pluginUI() {
       if (name === 'list_backends') {
         return JSON.stringify({
           backends: [
-            { id: 'auto', label: '自动（本地 Markdown）' },
             { id: 'local-markdown', label: '本地 Markdown' },
             { id: 'local-git', label: '本地 Git' },
           ],
@@ -484,8 +483,17 @@ await runCheck(
     const rows = document.querySelectorAll('.deck-ticket');
     const mapText = document.querySelector('.deck-map-card')?.textContent ?? '';
     const kpiValues = [...document.querySelectorAll('.deck-kpi-value')].map((node) => node.textContent);
+    const summaryMessage = hostMessages().find((message) => message.type === 'summary');
+    const summaryCounts = Object.fromEntries(
+      (summaryMessage?.items ?? [])
+        .filter((item) => typeof item.count === 'number')
+        .map((item) => [item.id, item.count]),
+    );
     body.dataset.render = String(
       efforts.length === 1 &&
+        summaryCounts.takeable === 1 &&
+        summaryCounts.bug === 1 &&
+        summaryCounts.triage === 1 &&
         rows.length === 3 &&
         !document.querySelector('.deck-detail-card') &&
         mapText.includes('Decisions so far') &&
@@ -915,11 +923,15 @@ await runCheck(
     document.getElementById('backend_button')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const backendOptions = document.querySelectorAll('.deck-backend-option');
+    const backendLabels = [...backendOptions].map((node) =>
+      node.querySelector('.deck-backend-name')?.textContent.trim(),
+    );
     const gitOption = [...backendOptions].find((node) => node.textContent.includes('本地 Git'));
     gitOption?.click();
     await new Promise((r) => setTimeout(r, 450));
     body.dataset.backend = String(
-      backendOptions.length >= 4 &&
+      backendOptions.length === 3 &&
+        backendLabels.join(',') === '跟随插件配置,本地 Markdown,本地 Git' &&
         globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.backend === 'local-git' &&
         (globalThis.__panelCalls ?? []).some(
           (call) => call.name === 'snapshot' && call.args.backend === 'local-git',

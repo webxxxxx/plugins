@@ -121,7 +121,11 @@ export function filterAndSortTickets(
   { tickets = issues, group = 'all', label = '', sort = 'number' } = {},
 ) {
   const filtered = (issues ?? []).filter((issue) => {
-    if (group !== 'all' && ticketGroupOf(issue, tickets) !== group) return false;
+    if (group === 'open') {
+      if (issue?.isOpen === false) return false;
+    } else if (group !== 'all' && ticketGroupOf(issue, tickets) !== group) {
+      return false;
+    }
     if (label && !(issue?.labels ?? []).includes(label)) return false;
     return true;
   });
@@ -253,6 +257,89 @@ export function mapPrompt(effort, view, mode = 'continue', workspace = '') {
   }
   lines.push('', '请先读取上述地图与规格，选择最合适的未完成任务并在 Agent 中开始或继续。');
   return lines.join('\n');
+}
+
+export function fixatePrompt() {
+  return '请把当前会话已经确认的结论沉淀为 Markdown 文档，并同步更新相关任务票与地图。';
+}
+
+export function handoffPrompt() {
+  return '请把当前会话整理成交接文档，包含目标、已完成、未完成事项与下一步，并保存到 .scratch/handoff/。';
+}
+
+export function summaryCounts(snapshot = {}) {
+  const efforts = Array.isArray(snapshot?.efforts) ? snapshot.efforts : [];
+  let takeable = 0;
+  let bug = 0;
+  let triage = 0;
+  for (const effort of efforts) {
+    const issues = Array.isArray(effort?.issues) ? effort.issues : [];
+    for (const issue of issues) {
+      if (!issue || issue.isOpen === false) continue;
+      if (ticketGroupOf(issue, issues) === 'takeable') takeable += 1;
+      const labels = Array.isArray(issue.labels) ? issue.labels : [];
+      if (labels.includes('bug')) bug += 1;
+      if (labels.length === 0 || labels.includes('needs-triage')) triage += 1;
+    }
+  }
+  return { takeable, bug, triage };
+}
+
+export function summaryItems(snapshot = {}) {
+  const counts = summaryCounts(snapshot);
+  return [
+    {
+      id: 'takeable',
+      label: '可接',
+      count: counts.takeable,
+      tone: 'green',
+      icon: 'target',
+      title: '可接 = 未认领可执行的任务数',
+      action: { type: 'filter', filter: 'takeable', label: '' },
+    },
+    {
+      id: 'bug',
+      label: '故障',
+      count: counts.bug,
+      tone: 'red',
+      icon: 'alert',
+      title: '故障 = 未完成且带 bug 标签的任务数',
+      action: { type: 'filter', filter: 'open', label: 'bug' },
+    },
+    {
+      id: 'triage',
+      label: '诊断',
+      count: counts.triage,
+      tone: 'amber',
+      icon: 'search',
+      title: '诊断 = 未完成且待分诊（无标签或 needs-triage）的任务数',
+      action: { type: 'filter', filter: 'open', label: 'needs-triage' },
+    },
+    {
+      id: 'fixate',
+      label: '沉淀',
+      tone: 'purple',
+      icon: 'note',
+      title: '把沉淀提示词填入 Agent 输入框',
+      action: { type: 'insertPrompt', text: fixatePrompt() },
+    },
+    {
+      id: 'handoff',
+      label: '交接',
+      tone: 'blue',
+      icon: 'handoff',
+      title: '把交接提示词填入 Agent 输入框',
+      action: { type: 'insertPrompt', text: handoffPrompt() },
+    },
+    {
+      id: 'status',
+      label: '',
+      tone: 'green',
+      icon: 'check',
+      title: '打开 Deck 任务板',
+      action: { type: 'open' },
+    },
+  ];
 }
 
 export function summaryLine(snapshot) {

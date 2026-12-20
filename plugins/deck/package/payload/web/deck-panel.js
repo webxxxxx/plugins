@@ -20,6 +20,7 @@ import {
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
+  summaryItems,
   summaryParts,
   ticketCounts,
   ticketGroupOf,
@@ -63,6 +64,7 @@ function createPanel() {
     },
     commentDraft: '',
     hosted: false,
+    pendingFilter: null,
     host: {
       workspace: '',
       sessionId: null,
@@ -118,6 +120,7 @@ function createPanel() {
       state.host.locale = typeof data.locale === 'string' ? data.locale : 'zh-CN';
       state.picker = { ...state.picker, open: false, error: '' };
       state.backendPicker = { ...state.backendPicker, open: false, error: '' };
+      state.pendingFilter = normalizeHostFilter(data.filter);
       applyTheme(data.theme);
       sendToHost({ type: 'ready' });
       loadWorkspaceState({ resetSelection: true });
@@ -125,6 +128,16 @@ function createPanel() {
     }
     if (data.type === 'theme') {
       applyTheme(data.theme);
+      return;
+    }
+    if (data.type === 'filter') {
+      const filter = normalizeHostFilter(data.filter);
+      if (!filter) return;
+      state.filter = filter.group;
+      state.labelFilter = filter.label;
+      state.activeIssueId = null;
+      state.detail = null;
+      render();
       return;
     }
     if (data.type === 'context') {
@@ -143,6 +156,22 @@ function createPanel() {
         renderHeader();
       }
     }
+  }
+
+  function normalizeHostFilter(value) {
+    if (!value || typeof value !== 'object') return null;
+    if (!['all', 'open', 'takeable', 'claimed', 'blocked', 'closed'].includes(value.group)) {
+      return null;
+    }
+    return {
+      group: value.group,
+      label: typeof value.label === 'string' ? value.label : '',
+    };
+  }
+
+  function sendSummary() {
+    if (!state.hosted || !state.snapshot) return;
+    sendToHost({ type: 'summary', items: summaryItems(state.snapshot) });
   }
 
   function currentLocation() {
@@ -423,6 +452,8 @@ function createPanel() {
   async function loadSnapshot({ resetSelection = false } = {}) {
     state.loading = true;
     state.error = '';
+    const pendingFilter = state.pendingFilter;
+    state.pendingFilter = null;
     render();
     try {
       const snapshot = await rpc('snapshot', {});
@@ -443,9 +474,14 @@ function createPanel() {
         state.filter = 'all';
         state.labelFilter = '';
       }
+      if (pendingFilter) {
+        state.filter = pendingFilter.group;
+        state.labelFilter = pendingFilter.label;
+      }
       if (state.activeEffort) {
         await loadEffort(state.activeEffort, { keepIssue: !resetSelection });
       }
+      sendSummary();
     } catch (error) {
       state.error = `读取 Deck 数据失败：${error.message ?? error}`;
     } finally {
@@ -847,6 +883,7 @@ function createPanel() {
     const filters = el('div', 'deck-filters');
     const filterItems = [
       ['all', '全部'],
+      ['open', '未完成'],
       ['takeable', '可接'],
       ['claimed', '已认领'],
       ['blocked', '被阻塞'],
@@ -1289,7 +1326,7 @@ function createPanel() {
       );
       follow.type = 'button';
       follow.append(el('span', 'deck-backend-name', '跟随插件配置'));
-      follow.append(el('span', 'deck-backend-id', state.snapshot?.backend || 'auto'));
+      follow.append(el('span', 'deck-backend-id', state.snapshot?.backend || 'local-markdown'));
       follow.addEventListener('click', () => chooseBackend(''));
       list.append(follow);
       for (const option of state.backendPicker.options) {
