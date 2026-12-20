@@ -26,7 +26,8 @@
 - 运行中插话（Steering）：长耗时回合运行期间发送的消息先进入待发送队列；每条队列消息带“插话”图标（闪电），点击后该条消息移出队列、立即乐观显示在聊天区并通过 `chat(steer=true)` 加入当前回合 steering 队列，在下一个模型步骤前作为 user 消息持久化并交给模型（无需等待回合完成）；模型无工具调用准备收尾时也会先处理待处理插话。带附件的队列消息禁用插话并提示暂不支持；无运行中回合时点击插话按普通发送处理。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
 - 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡下方只显示发送时间与复制图标（不再提供单条消息编辑/重发/回退按钮）；只读子会话/文件页不显示引用操作。
-- 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠；运行中显示最新步骤的工具目标/命令摘要（exec 显示 argv、文件工具显示路径、搜索显示模式与范围），已完成组显示按次数排序的前三类活动摘要（不显示步数），展开正文限高 min(400px, 50vh) 内部滚动；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
+- 思考过程分组：加载技能上下文、工具调用（exec/read/write/Skill 等）、工具结果与模型推理收进可折叠“思考过程”，默认折叠；运行中显示最新步骤的工具目标/命令摘要（exec 优先显示模型提供的 `description`，缺省时去掉 powershell/bash 包装并截短，文件工具显示路径、搜索显示模式与范围），已完成组显示按次数排序的前三类活动摘要（不显示步数），展开正文限高 min(400px, 50vh) 内部滚动；最终助手回答仍作为聊天正文，过程项不再单独展示在聊天记录中。
+- 下一步建议：内置 `suggest_next_steps` 只读工具接收 2~4 条 `{intro, prompt, reason, gain, cost, priority}`，按 DSH 规则校验/截断/按推荐分排序并返回回执；Agent 从会话消息里的 `suggest_next_steps` 工具调用渲染输入框上方的建议气泡（悬停显示推荐分/理由/优点/缺点，点击把完整 prompt 填入输入框，关闭后当前调用不再显示，新调用/新会话恢复显示），不需要新增 SSE 或面板通道。设置 → 通用里的“下一步建议胶囊”开关只保存到插件 `data/preferences.json` 并控制界面显示，关闭后工具仍正常注册与调用。
 - 上下文 token 计量：采用与 DSH 一致的字符启发式估算（约 4 ASCII 字符/token，非 ASCII 1 字符/token，加消息/角色/工具结构开销）与提供方 prompt tokens 锚点（仅当提供方用量不低于请求表面估算，且只计入锚点后的表面增量）；侧栏底部设置与版本之间显示“上下文 占比% · 已用/窗口”，悬停显示自动压缩阈值与累计 tokens，接近阈值变琥珀色、达到阈值变红，空闲时可点击触发 /compact。自动压缩判定同样使用锚定后的上下文压力，用量缺失或异常时退回启发式估算。
 - 审批与压缩恢复：`state` 返回 `pending_approvals` 与 `compactions`；刷新/重连后待审批卡片自动恢复并按 tool_call_id 去重，审批超时/处理后清理；JSONL 中的压缩摘要恢复为可折叠“上下文已压缩”卡片。
 - 审批中断恢复：会话恢复时若发现 assistant tool_calls 缺少对应 tool 结果，agent-core 会为缺失调用补齐中断说明的合成 tool 结果（不修改 JSONL、多次恢复幂等），避免后续模型请求因消息序列非法而报错；模型/回合错误在重渲染后保持可见，直到发送下一条任务或切换/新建会话。
@@ -34,7 +35,7 @@
 - 输入框工具栏：回形针上传附件（多选）、粘贴截图；图片附件在输入框和用户消息中显示圆角缩略图（右上角移除按钮），点击打开全屏放大层；普通文件显示文件 chips；发送时附件保存到当前会话 workspace 的 `attachments/<session_id>/`，原文与附件清单持久化，模型可见附件路径/类型/大小。
 - Agent 预设与模式：按 DSH 作用拆分，Agent 预设定义 Agent 组合（附加系统提示词、技能目录、默认审批策略/超时、可选宿主工具组与宿主工具白名单），模型与 Base URL 由全局模型配置单独管理；输入框工具栏提供 Agent 预设选择器（显示当前预设名，菜单切换预设并应用到当前空闲会话，运行中拒绝，失败时不改动预设状态，且不改变模型配置）和 Agent 模式选择（仅可查看 `read_only`、工作区内修改 `workspace_write`、完全权限 `full_access`）；本会话自动审批（跟随默认/开启/关闭）位于预设菜单内；设置按会话持久化，插件重启与切换预设后重新同步到审批桥，审批桥按会话策略执行。子代理会话继承父会话的 mode、auto_approve 与已记住工具，审批卡片与待审批列表归属父会话；`read` 子代理共享父 workspace、`write` 子代理使用独立 workspace，两者写/执行权限均由父会话策略决定（父会话 read_only 时拒绝，full_access/自动审批时放行）。`read_only` 始终拒绝写/执行工具；`workspace_write` 与 `full_access` 的差异在审批策略（前者按自动审批/人工审批，后者始终批准），`workspace_write` 不是文件系统沙箱，`exec` 命令不受工作区路径限制；文件读写工具本身只接受工作区相对路径。
 - 资源管理器定位：状态返回 `reveal_supported`；GUI 版在文件名/预览弹窗中显示定位图标，点击调用 `reveal_path`（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
-- agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent` 与可配置 Skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。
+- agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent`、`suggest_next_steps` 与可配置 Skills 的 `Skill` 工具）可用；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。`exec` 的 `description` 为可选简短说明，界面优先显示它而不是完整命令。
 - Web 工具：`web_tools=true` 时注册 `web_search` / `web_fetch`，分别调用本机 svcd 的 `web-search.search` / `web-fetch.fetch`（需先安装对应 SPK 插件）；两者按只读工具自动放行，不进入审批，只读会话与 read 子代理也可调用；不可用时工具返回明确错误，不阻塞基本对话。
 - MCP 工具权限：MCP 工具按宿主 `tools/list` 的 `annotations.readOnlyHint` 分类，`true` 映射只读自动放行，`false`、缺失或非布尔值都按写工具进入审批；工具加载与 MCP 诊断共用同一判定。
 - 宿主工具目录：`host_tools=true`（默认）时通过系统组件 MCP 的 `local` server 拉取宿主工具目录，不再把每个宿主工具的 schema 常驻注入模型；只注册 `host_tools_search` / `host_tools_describe` / `host_tools_call` 三个元工具，按需搜索、查看 inputSchema 并调用（内部走 `mcp.call` server=local）。开放宿主插件能力、全部 flow 能力与 svcd 非生命周期管理工具；排除 `agent.*` 自身能力、所有 `*.start`、`svcd.start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade` 与 `mcp.call`。排除项不仅不进目录，在宿主目录 describe/call、旧 MCP 直通工具与会话直接调用层也会被拒绝并给出原因与搜索提示；未知工具会返回最接近的可用工具名并建议先 `host_tools_search`。搜索/调用只遍历过滤后的目录，结果有数量与长度上限，调用参数按 inputSchema 做保守校验并应用目标的读写权限与审批。宿主工具建立 canonical 名到可读名称的映射（如 `webxui_list_pages` / `svcd_services`，canonical 仍用于 `mcp.call`，describe/call 两者均接受），描述包含插件/服务显示名（通过 `svcd.services` 获取）、用途、只读/写与生命周期禁用/先搜索目录等约束，长度有界；inputSchema 统一规范化为对象 schema，异常 schema 降级为空对象并标注；宿主 `file.*` 与已启用的 `web-search.search` / `web-fetch.fetch` 不再进入目录，分别由原生文件工具和 `web_search` / `web_fetch` 取代，搜索与报错中会说明替代关系。工具对所有项目工作区可用（含运行期新建项目），只读提示缺失按写处理；关闭后不加载任何宿主 local 工具。宿主内通过插件桥 `svcd.call`（SDK Peer）调用宿主能力，避免 LAN 认证下 HTTP 401；HTTP 仅作为无宿主/测试回退。设置页 MCP 面板与诊断会显示 local 桥接状态。
@@ -79,6 +80,8 @@
 | `extensions_list` | 列出内置与外部 SPK 扩展、类型、权限、来源、启用状态与不可用原因 |
 | `extensions_set_enabled` | 启用/停用某个扩展并持久化到 `extensions.json`，重新计算模型语法贡献；活动会话空闲时会重建核心并恢复会话，使新语法在下一轮生效 |
 | `extensions_refresh` | 重新读取宿主插件目录中的外部扩展声明并刷新列表 |
+| `preferences_get` | 读取 Agent 界面通用设置（`suggestionsEnabled`） |
+| `preferences_set` | 保存 Agent 界面通用设置；只影响界面显示，不改变工具注册 |
 | `chat` | 启动一个用户回合，或 `steer: true` 在运行中插话（下一个模型步骤并入当前回合）；立即返回 `accepted`/`steered`；事件经 `notifications/message` 推送 |
 | `cancel` | 取消当前活动会话的运行中回合 |
 | `approve` | 批准/拒绝等待中的工具调用（`tool_call_id` + `approve`/`deny`） |

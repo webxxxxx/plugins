@@ -8,6 +8,7 @@ mod events;
 mod extensions;
 mod interactions;
 mod plugin;
+mod preferences;
 
 use std::env;
 use std::path::{Path, PathBuf};

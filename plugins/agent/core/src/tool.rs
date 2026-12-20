@@ -244,7 +244,7 @@ fn levenshtein_distance(left: &[char], right: &[char]) -> usize {
 fn core_tool_group(name: &str) -> Option<&'static str> {
     match name {
         "read_file" | "write_file" | "edit_file" | "grep" | "glob" | "exec" | "subagent"
-        | "Skill" | "jobs" => Some("core"),
+        | "Skill" | "jobs" | "suggest_next_steps" => Some("core"),
         "web_search" | "web_fetch" => Some("web"),
         _ => None,
     }

@@ -111,6 +111,10 @@ const view = {
   toastTimer: null,
   lastTurnError: null,
   pendingApprovals: [],
+  suggestionGroup: null,
+  suggestionsEnabled: true,
+  preferencesLoaded: false,
+  dismissedSuggestionCalls: new Map(),
   queuedPrompts: [],
   queueCounter: 0,
   cancelling: false,
@@ -1733,6 +1737,7 @@ function renderActiveChat() {
   }
   updateChrome();
   renderChatTabs();
+  renderSuggestions();
 }
 
 function formatTokenCount(value) {
@@ -3654,6 +3659,18 @@ function truncateStepText(text, max = 88) {
   return `${value.slice(0, max - 1)}…`;
 }
 
+function execCommandSummary(argv) {
+  const tokens = argv.map((item) => singleLineText(String(item ?? ''))).filter(Boolean);
+  if (!tokens.length) return '';
+  const flagIndex = tokens.findIndex((token) =>
+    ['-command', '-c', '/c', '-lc', '-enc'].includes(token.toLowerCase()),
+  );
+  if (flagIndex >= 0 && tokens.length > flagIndex + 1) {
+    return truncateStepText(tokens.slice(flagIndex + 1).join(' '), 44);
+  }
+  return truncateStepText(tokens.join(' '), 44);
+}
+
 function toolCallDetail(call, args = parseToolArguments(call)) {
   const name = call?.name || '';
   const object = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
@@ -3668,10 +3685,10 @@ function toolCallDetail(call, args = parseToolArguments(call)) {
     return path ? `${pattern} · ${path}` : pattern;
   }
   if (name === 'exec') {
-    if (Array.isArray(object.argv)) {
-      return singleLineText(object.argv.map((item) => String(item ?? '')).join(' '));
-    }
-    return text(object.command);
+    const description = text(object.description);
+    if (description) return description;
+    if (Array.isArray(object.argv)) return execCommandSummary(object.argv);
+    return truncateStepText(text(object.command), 44);
   }
   if (name === 'jobs') {
     const action = text(object.action);
@@ -3726,6 +3743,171 @@ function toolCallStepLabel(call) {
   const label = labels[name];
   if (label) return detail ? `${label} · ${detail}` : label;
   return detail ? `调用工具 · ${name} · ${detail}` : `调用工具 · ${name}`;
+}
+
+const SUGGESTION_MAX_ITEMS = 4;
+const SUGGESTION_INTRO_MAX_WIDTH = 30;
+const SUGGESTION_PROMPT_MAX_CHARS = 500;
+const SUGGESTION_TEXT_MAX_CHARS = 30;
+
+function suggestionClipWidth(value, maxWidth) {
+  let output = '';
+  let width = 0;
+  for (const character of String(value ?? '')) {
+    const next = character.codePointAt(0) >= 0x2e80 ? 2 : 1;
+    if (width + next > maxWidth) return `${output}…`;
+    output += character;
+    width += next;
+  }
+  return output;
+}
+
+function suggestionClipText(value, maxChars) {
+  const chars = [...String(value ?? '')];
+  return chars.length > maxChars ? `${chars.slice(0, maxChars).join('')}…` : chars.join('');
+}
+
+function suggestionText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function suggestionPriority(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(Math.min(10, Math.max(0, value)) * 10) / 10;
+}
+
+function suggestionItemsFromArguments(raw) {
+  let args = raw;
+  if (typeof raw === 'string') {
+    try {
+      args = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+  const rawItems = args.items;
+  if (!Array.isArray(rawItems) || rawItems.length < 2) return null;
+  const items = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    const intro = suggestionText(entry.intro);
+    const prompt = suggestionText(entry.prompt);
+    const reason = suggestionText(entry.reason);
+    const gain = suggestionText(entry.gain);
+    const cost = suggestionText(entry.cost);
+    const priority = suggestionPriority(entry.priority);
+    if (!intro || !prompt || !reason || !gain || !cost || priority === null) return null;
+    items.push({
+      intro: suggestionClipWidth(intro, SUGGESTION_INTRO_MAX_WIDTH),
+      prompt: suggestionClipText(prompt, SUGGESTION_PROMPT_MAX_CHARS),
+      reason: suggestionClipText(reason, SUGGESTION_TEXT_MAX_CHARS),
+      gain: suggestionClipText(gain, SUGGESTION_TEXT_MAX_CHARS),
+      cost: suggestionClipText(cost, SUGGESTION_TEXT_MAX_CHARS),
+      priority,
+    });
+  }
+  items.sort((left, right) => right.priority - left.priority);
+  return items.slice(0, SUGGESTION_MAX_ITEMS);
+}
+
+function latestSuggestionCall(messages) {
+  for (let index = (messages?.length ?? 0) - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) continue;
+    for (let callIndex = message.tool_calls.length - 1; callIndex >= 0; callIndex -= 1) {
+      const call = message.tool_calls[callIndex];
+      if (call?.name !== 'suggest_next_steps') continue;
+      const items = suggestionItemsFromArguments(call.arguments);
+      if (!items) return null;
+      return {
+        callId: String(call.id || `${index}-${callIndex}`),
+        items,
+      };
+    }
+  }
+  return null;
+}
+
+function renderSuggestions() {
+  const composer = byId('composer');
+  if (!composer) return;
+  let host = composer.querySelector('.agent-suggestions');
+  const group = view.suggestionGroup;
+  const sessionId = String(view.sessionId ?? '');
+  const dismissed = group && view.dismissedSuggestionCalls.get(sessionId) === group.callId;
+  if (!group || dismissed || !view.suggestionsEnabled || view.activeTab !== 'main') {
+    if (host) {
+      host.replaceChildren();
+      host.hidden = true;
+    }
+    return;
+  }
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'agent-suggestions';
+    const box = composer.querySelector('.agent-composer-box');
+    const inputRow = byId('input_row');
+    composer.insertBefore(host, box || inputRow || null);
+  }
+  const wrapper = document.createElement('div');
+  wrapper.className = 'agent-suggestion-group';
+  wrapper.setAttribute('role', 'group');
+  wrapper.setAttribute('aria-label', '下一步建议');
+  for (const item of group.items) {
+    const wrap = document.createElement('div');
+    wrap.className = 'agent-suggestion-pill-wrap';
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'agent-suggestion-pill';
+    pill.textContent = item.intro || item.prompt;
+    pill.title = item.prompt;
+    pill.addEventListener('click', () => {
+      view.dismissedSuggestionCalls.set(sessionId, group.callId);
+      panelInsertPrompt(item.prompt);
+      renderSuggestions();
+    });
+    const pop = document.createElement('div');
+    pop.className = 'agent-suggestion-pop';
+    pop.setAttribute('role', 'tooltip');
+    for (const [label, value] of [
+      ['推荐分', String(item.priority)],
+      ['理由', item.reason],
+      ['优点', item.gain],
+      ['缺点', item.cost],
+    ]) {
+      const row = document.createElement('div');
+      row.className = 'agent-suggestion-pop-row';
+      const key = document.createElement('span');
+      key.className = 'agent-suggestion-pop-label';
+      key.textContent = label;
+      const text = document.createElement('span');
+      text.className = 'agent-suggestion-pop-value';
+      text.textContent = value;
+      row.append(key, text);
+      pop.append(row);
+    }
+    wrap.append(pill, pop);
+    wrapper.append(wrap);
+  }
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'agent-suggestion-close';
+  close.textContent = '×';
+  close.title = '关闭下一步建议';
+  close.setAttribute('aria-label', '关闭下一步建议');
+  close.addEventListener('click', () => {
+    view.dismissedSuggestionCalls.set(sessionId, group.callId);
+    renderSuggestions();
+  });
+  wrapper.append(close);
+  host.replaceChildren(wrapper);
+  host.hidden = false;
+}
+
+function updateSuggestionsFromMessages(messages) {
+  view.suggestionGroup = latestSuggestionCall(messages);
+  renderSuggestions();
 }
 
 function toolResultStepLabel(message, toolName) {
@@ -4767,6 +4949,8 @@ const settingsState = {
   mcp: null,
   projects: null,
   extensions: null,
+  preferences: null,
+  generalBusy: false,
   extensionsLoading: false,
   extensionsError: '',
   extensionBusyId: null,
@@ -4898,14 +5082,19 @@ function ensureSettingsModal() {
 
 async function loadSettingsData() {
   try {
-    const [presetsRaw, mcpRaw, projectsRaw] = await Promise.all([
+    const [presetsRaw, mcpRaw, projectsRaw, preferencesRaw] = await Promise.all([
       ui.invoke('presets_list', {}, { timeoutMs: 15000 }),
       ui.invoke('mcp_list', {}, { timeoutMs: 15000 }),
       ui.invoke('projects_list', {}, { timeoutMs: 15000 }),
+      ui.invoke('preferences_get', {}, { timeoutMs: 15000 }),
     ]);
     settingsState.presets = JSON.parse(presetsRaw);
     settingsState.mcp = JSON.parse(mcpRaw);
     settingsState.projects = JSON.parse(projectsRaw);
+    settingsState.preferences = JSON.parse(preferencesRaw);
+    view.suggestionsEnabled = settingsState.preferences?.suggestionsEnabled !== false;
+    view.preferencesLoaded = true;
+    renderSuggestions();
     settingsState.error = '';
   } catch (error) {
     settingsState.error = `读取设置失败：${error.message ?? error}`;
@@ -4939,6 +5128,7 @@ function renderSettingsNav() {
   const { nav } = ensureSettingsModal();
   nav.replaceChildren();
   const entries = [
+    { id: 'general', icon: 'settings', label: '通用' },
     { id: 'presets', icon: 'settings', label: 'Agent 预设' },
     { id: 'model', icon: 'sparkles', label: '模型配置' },
     { id: 'mcp', icon: 'layers', label: 'MCP 管理' },
@@ -5682,6 +5872,70 @@ function renderExtensionsTab(dom) {
   });
 }
 
+function renderGeneralTab(dom) {
+  const preferences = settingsState.preferences ?? {
+    suggestionsEnabled: view.suggestionsEnabled !== false,
+  };
+  const enabled = preferences.suggestionsEnabled !== false;
+  dom.content.append(
+    settingsHeader('通用', '只影响 Agent 界面显示，不会改变模型工具注册。'),
+  );
+  const list = document.createElement('div');
+  list.className = 'agent-settings-list';
+  const card = document.createElement('div');
+  card.className = 'agent-settings-card agent-settings-general-card';
+  const info = document.createElement('div');
+  info.className = 'agent-settings-card-info';
+  const title = document.createElement('div');
+  title.className = 'agent-settings-card-title';
+  title.textContent = '下一步建议胶囊';
+  const desc = document.createElement('div');
+  desc.className = 'agent-settings-card-desc';
+  desc.textContent =
+    '在输入框上方显示 suggest_next_steps 返回的下一步建议；关闭只隐藏界面，工具仍正常注册与调用。';
+  const meta = document.createElement('div');
+  meta.className = 'agent-settings-card-meta';
+  meta.textContent = '界面显示 · 不影响工具注册';
+  info.append(title, desc, meta);
+  const actions = document.createElement('div');
+  actions.className = 'agent-settings-actions';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = `agent-settings-switch${enabled ? ' on' : ''}`;
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', String(enabled));
+  toggle.setAttribute('aria-label', '下一步建议胶囊');
+  toggle.title = enabled ? '点击隐藏下一步建议胶囊' : '点击显示下一步建议胶囊';
+  toggle.disabled = settingsState.generalBusy;
+  toggle.addEventListener('click', async () => {
+    if (settingsState.generalBusy) return;
+    const next = !enabled;
+    settingsState.generalBusy = true;
+    toggle.disabled = true;
+    try {
+      const raw = await ui.invoke(
+        'preferences_set',
+        { suggestionsEnabled: next },
+        { timeoutMs: 15000 },
+      );
+      const data = JSON.parse(raw);
+      settingsState.preferences = data;
+      view.suggestionsEnabled = data?.suggestionsEnabled !== false;
+      view.preferencesLoaded = true;
+      renderSuggestions();
+    } catch (error) {
+      showError(`保存通用设置失败：${error.message ?? error}`);
+    } finally {
+      settingsState.generalBusy = false;
+      if (settingsState.tab === 'general') renderSettings();
+    }
+  });
+  actions.append(toggle);
+  card.append(info, actions);
+  list.append(card);
+  dom.content.append(list);
+}
+
 function renderSettings() {
   const dom = ensureSettingsModal();
   renderSettingsNav();
@@ -5698,7 +5952,8 @@ function renderSettings() {
     else renderMcpForm(dom, settingsState.editing);
     return;
   }
-  if (settingsState.tab === 'presets') renderPresetsTab(dom);
+  if (settingsState.tab === 'general') renderGeneralTab(dom);
+  else if (settingsState.tab === 'presets') renderPresetsTab(dom);
   else if (settingsState.tab === 'model') renderModelTab(dom);
   else if (settingsState.tab === 'mcp') renderMcpTab(dom);
   else if (settingsState.tab === 'extensions') renderExtensionsTab(dom);
@@ -6767,8 +7022,24 @@ async function refreshSessions() {
   }
 }
 
+async function loadUiPreferences() {
+  try {
+    const raw = await ui.invoke('preferences_get', {}, { timeoutMs: 15000 });
+    const data = JSON.parse(raw);
+    if (typeof data?.suggestionsEnabled === 'boolean') {
+      view.suggestionsEnabled = data.suggestionsEnabled;
+    }
+  } catch {
+    // 读取界面偏好失败时保持默认值，不阻塞聊天。
+  } finally {
+    view.preferencesLoaded = true;
+    renderSuggestions();
+  }
+}
+
 async function refresh({ skipStatic = false } = {}) {
   try {
+    if (!view.preferencesLoaded) await loadUiPreferences();
     const raw = await ui.invoke('state', {}, { timeoutMs: 30000 });
     const data = JSON.parse(raw);
     applyState(data);
@@ -6785,6 +7056,7 @@ async function refresh({ skipStatic = false } = {}) {
       view.mainMessagesOffset,
     );
     await extensionRuntime.sync().catch(() => {});
+    updateSuggestionsFromMessages(view.mainMessages);
     if (view.activeTab === 'main') {
       paintMessages(view.mainMessages);
       resetTurnRailState();
@@ -7636,6 +7908,7 @@ function handleMessage(method, params) {
         view.mainMessages,
         view.mainMessagesOffset,
       );
+      updateSuggestionsFromMessages(view.mainMessages);
       updateChrome();
       if (view.activeTab === 'main') {
         paintMessages(view.mainMessages);
@@ -7669,6 +7942,7 @@ function handleMessage(method, params) {
         view.mainMessages,
         view.mainMessagesOffset,
       );
+      updateSuggestionsFromMessages(view.mainMessages);
       updateChrome();
       if (view.activeTab === 'main') {
         paintMessages(view.mainMessages);

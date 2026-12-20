@@ -74,6 +74,8 @@ pub const CAPABILITIES: &[&str] = &[
     "extensions_list",
     "extensions_set_enabled",
     "extensions_refresh",
+    "preferences_get",
+    "preferences_set",
     "jobs_list",
     "jobs_output",
     "jobs_kill",
@@ -6382,6 +6384,11 @@ impl Plugin for AgentPlugin {
             "extensions_list" => self.extensions_list(arguments),
             "extensions_set_enabled" => self.extensions_set_enabled(arguments),
             "extensions_refresh" => self.extensions_refresh(arguments),
+            "preferences_get" => crate::preferences::get(Some(&self.data_dir))
+                .map(|value| value.to_string()),
+            "preferences_set" => {
+                crate::preferences::set(Some(&self.data_dir), arguments).map(|value| value.to_string())
+            }
             "session_export" => self.session_export(arguments),
             "session_rewind" => self.session_rewind(arguments),
             "file_suggest" => self.file_suggest(arguments),
@@ -7737,6 +7744,36 @@ mod tests {
         wait_idle(&mut plugin);
         let second = requests.recv().expect("second request");
         assert!(second.contains("用 question 围栏"), "{second}");
+    }
+
+    #[test]
+    fn preferences_toggle_keeps_suggest_tool_registered() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (base_url, requests) = start_text_model_capture(1);
+        let config = Config {
+            base_url,
+            model: "mock-model".to_string(),
+            auto_approve: true,
+            host_tools: false,
+            web_tools: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let saved = call_json(
+            &mut plugin,
+            "preferences_set",
+            &json!({"suggestionsEnabled": false}),
+        );
+        assert_eq!(saved["suggestionsEnabled"], false);
+        let loaded = call_json(&mut plugin, "preferences_get", &json!({}));
+        assert_eq!(loaded["suggestionsEnabled"], false);
+        call_json(&mut plugin, "chat", &json!({"prompt": "测试"}));
+        wait_idle(&mut plugin);
+        let request = requests.recv().expect("model request");
+        assert!(
+            request.contains("suggest_next_steps"),
+            "关闭建议胶囊不应移除工具：{request}"
+        );
     }
 
     #[test]
