@@ -1091,6 +1091,14 @@ await runCheck(
     }
     await new Promise((r) => setTimeout(r, 150));
     body.dataset.scrollshown = String(Boolean(findButton()) && findButton().hidden === false && findButton().textContent.includes('回到底部'));
+    const scrollerRect = scroller?.getBoundingClientRect();
+    const buttonRect = findButton()?.getBoundingClientRect();
+    body.dataset.scrollright = String(
+      Boolean(scrollerRect && buttonRect) &&
+        buttonRect.left > scrollerRect.left + scrollerRect.width / 2 &&
+        Math.abs(scrollerRect.right - buttonRect.right - 64) <= 2,
+    );
+
     findButton()?.click();
     await new Promise((r) => setTimeout(r, 150));
     body.dataset.scrollback = String(
@@ -1099,7 +1107,9 @@ await runCheck(
         scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4,
     );
   }, 1200);`,
-  { scrollinit: 'true', scrollshown: 'true', scrollback: 'true' },
+  { scrollinit: 'true', scrollshown: 'true', scrollright: 'true', scrollback: 'true' },
+  3500,
+  '1200,800',
 );
 console.log('ui-dom scroll bottom button test passed');
 
