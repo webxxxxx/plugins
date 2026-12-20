@@ -3,7 +3,7 @@
 
 import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './deck-markdown.js';
-import { issueActionMeta } from './deck-prompts.js';
+import { fallbackLabelFor, issueActionMeta } from './deck-prompts.js';
 import {
   canComment,
   canEdit,
@@ -1276,6 +1276,13 @@ function createPanel() {
       meta.append(parentTag);
     }
     for (const label of issue.labels ?? []) meta.append(labelChip(label));
+    const fallbackLabel = issue.mapItem ? '' : fallbackLabelFor(issue);
+    if (fallbackLabel) {
+      const fallback = labelChip(fallbackLabel);
+      fallback.classList.add('deck-fallback-label');
+      fallback.title = '按动作类别补齐的英文标签';
+      meta.append(fallback);
+    }
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
     if (!issue.mapItem && ticketGroupOf(issue, tickets) === 'blocked') {
       meta.append(el('span', 'deck-blocked-badge', '被阻塞'));
@@ -1567,6 +1574,13 @@ function createPanel() {
     if (detail.isOpen === false) metaRow.append(doneCheck());
     if (Array.isArray(detail.labels)) {
       for (const label of detail.labels) metaRow.append(labelChip(label));
+    }
+    const fallbackLabel = fallbackLabelFor(detail);
+    if (fallbackLabel) {
+      const fallback = labelChip(fallbackLabel);
+      fallback.classList.add('deck-fallback-label');
+      fallback.title = '按动作类别补齐的英文标签';
+      metaRow.append(fallback);
     }
     if (!canEdit(state.snapshot)) {
       metaRow.append(el('span', 'deck-pill is-readonly', '只读'));
