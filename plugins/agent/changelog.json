@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.32",
+      "date": "2026-12-20",
+      "changes": [
+        "新增 Agent 通用扩展运行时：读取内置 agent-extensions.json 与宿主插件目录输出的外部 SPK 扩展声明，缓存并支持 extensions_list / extensions_set_enabled / extensions_refresh 能力；extensions.json 只保存启用状态（内置默认开启、外部默认关闭），状态区分 active/disabled/plugin-disabled/missing/incompatible，并只把 active 扩展的结构化 model.syntax 注入系统提示。设置页新增“扩展”列表与开关，显示来源、版本、类型、权限、状态、不可用原因与“打开来源插件”入口；模型/MCP/预设/项目仍是核心设置，插件配置仍归来源插件自己。"
+      ]
+    },
+    {
       "version": "0.41.31",
       "date": "2026-12-20",
       "changes": [

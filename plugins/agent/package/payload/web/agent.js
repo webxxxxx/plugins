@@ -2,8 +2,15 @@ import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './agent-markdown.js';
 import { enhanceContent } from './agent-content.js';
 import './agent-content-enhancers.js';
+import { createExtensionClient } from './agent-extensions-client.js';
+import { createExtensionHostContext } from './agent-extensions-context.js';
+import { renderExtensionSettings } from './agent-settings-extensions.js';
 
 const ui = pluginUI();
+const extensionClient = createExtensionClient((name, args, options) =>
+  ui.invoke(name, args, options),
+);
+const extensionHost = createExtensionHostContext();
 const byId = (id) => document.querySelector(`[data-a2ui-id="${id}"]`);
 const promptInput = () => byId('prompt_input')?.querySelector('textarea');
 const sessionList = () => byId('session_list');
@@ -4575,6 +4582,10 @@ const settingsState = {
   presets: null,
   mcp: null,
   projects: null,
+  extensions: null,
+  extensionsLoading: false,
+  extensionsError: '',
+  extensionBusyId: null,
   editing: null,
   error: '',
 };
@@ -4715,6 +4726,14 @@ async function loadSettingsData() {
   } catch (error) {
     settingsState.error = `读取设置失败：${error.message ?? error}`;
   }
+  try {
+    await extensionClient.load();
+    settingsState.extensions = extensionClient.state;
+    settingsState.extensionsError = '';
+  } catch (error) {
+    settingsState.extensions = extensionClient.state;
+    settingsState.extensionsError = `读取扩展失败：${error.message ?? error}`;
+  }
   renderSettings();
 }
 
@@ -4739,6 +4758,7 @@ function renderSettingsNav() {
     { id: 'presets', icon: 'settings', label: 'Agent 预设' },
     { id: 'model', icon: 'sparkles', label: '模型配置' },
     { id: 'mcp', icon: 'layers', label: 'MCP 管理' },
+    { id: 'extensions', icon: 'layers', label: '扩展' },
     { id: 'projects', icon: 'folder', label: '项目管理' },
   ];
   for (const entry of entries) {
@@ -5411,6 +5431,73 @@ function renderProjectsTab(dom) {
   dom.content.append(list);
 }
 
+async function refreshExtensionsSettings() {
+  if (settingsState.extensionsLoading) return;
+  settingsState.extensionsLoading = true;
+  settingsState.extensionsError = '';
+  renderSettings();
+  try {
+    await extensionClient.load({ refresh: true });
+    settingsState.extensions = extensionClient.state;
+  } catch (error) {
+    settingsState.extensions = extensionClient.state;
+    settingsState.extensionsError = `刷新扩展失败：${error.message ?? error}`;
+  } finally {
+    settingsState.extensionsLoading = false;
+    if (settingsState.tab === 'extensions') renderSettings();
+  }
+}
+
+async function toggleExtensionSetting(extension, enabled) {
+  if (settingsState.extensionBusyId) return;
+  settingsState.extensionBusyId = extension.id;
+  settingsState.extensionsError = '';
+  renderSettings();
+  try {
+    await extensionClient.setEnabled(extension.id, enabled);
+    settingsState.extensions = extensionClient.state;
+  } catch (error) {
+    settingsState.extensionsError = `切换扩展失败：${error.message ?? error}`;
+  } finally {
+    settingsState.extensionBusyId = null;
+    if (settingsState.tab === 'extensions') renderSettings();
+  }
+}
+
+async function openExtensionSourcePage(extension) {
+  const pluginId = extension?.source?.pluginId;
+  if (!pluginId) return;
+  const popup = window.open('about:blank', '_blank');
+  if (!popup) {
+    showToast('浏览器拦截了新标签页，请允许弹窗后重试', 6000);
+    return;
+  }
+  try {
+    const token = await ui.hostRequest(
+      `/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`,
+      { method: 'POST' },
+    );
+    if (!token?.url) throw new Error('宿主没有返回插件页面地址');
+    popup.opener = null;
+    popup.location.href = token.url;
+  } catch (error) {
+    popup.close();
+    showToast(`打开来源插件失败：${error.message ?? error}`, 6000);
+  }
+}
+
+function renderExtensionsTab(dom) {
+  renderExtensionSettings(dom.content, {
+    data: settingsState.extensions || extensionClient.state,
+    loading: settingsState.extensionsLoading,
+    error: settingsState.extensionsError,
+    busyId: settingsState.extensionBusyId,
+    onRefresh: refreshExtensionsSettings,
+    onToggle: toggleExtensionSetting,
+    onOpenSource: openExtensionSourcePage,
+  });
+}
+
 function renderSettings() {
   const dom = ensureSettingsModal();
   renderSettingsNav();
@@ -5430,6 +5517,7 @@ function renderSettings() {
   if (settingsState.tab === 'presets') renderPresetsTab(dom);
   else if (settingsState.tab === 'model') renderModelTab(dom);
   else if (settingsState.tab === 'mcp') renderMcpTab(dom);
+  else if (settingsState.tab === 'extensions') renderExtensionsTab(dom);
   else renderProjectsTab(dom);
 }
 
@@ -5901,6 +5989,7 @@ function applyTheme(theme, { persist = false } = {}) {
   document
     .querySelectorAll('[data-wx-theme]')
     .forEach((el) => el.setAttribute('data-wx-theme', next));
+  extensionHost.update({ theme: next });
   if (persist) {
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
@@ -6407,6 +6496,7 @@ function applyState(data) {
     view.liveSubagents = new Map();
   }
   view.workspace = data.workspace ?? '';
+  extensionHost.update({ sessionId: view.sessionId, workspace: view.workspace });
   view.model = data.model ?? '';
   view.baseUrl = data.base_url ?? '';
   view.apiKeySource = data.api_key ?? 'missing';
@@ -6494,6 +6584,7 @@ async function refresh({ skipStatic = false } = {}) {
     const tasks = [loadTurnRail({ reset: true }), refreshHeaderData()];
     if (!skipStatic || !view.slashData) tasks.push(loadSlashSuggestions());
     if (!skipStatic || !view.presetsCache) tasks.push(loadPresetsCache(true));
+    if (!extensionClient.state.loaded) tasks.push(extensionClient.load().catch(() => {}));
     await Promise.allSettled(tasks);
   } catch (error) {
     setText('status_text', `连接失败：${error.message ?? error}`);

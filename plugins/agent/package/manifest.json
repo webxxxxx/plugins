@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.41.31",
+  "version": "0.41.32",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -23,6 +23,7 @@
   },
   "config": "config/config.json",
   "configSchema": "config.schema.json",
+  "agentExtensions": "payload/web/agent-extensions.json",
   "configCheck": {
     "path": "payload/bin/agent",
     "args": [
@@ -1171,6 +1172,48 @@
         "additionalProperties": false
       },
       "effect": "read"
+    },
+    {
+      "name": "extensions_list",
+      "desc": "列出 Agent 内置与外部 SPK 扩展、类型、权限、启用状态与不可用原因",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "extensions_set_enabled",
+      "desc": "启用或停用某个 Agent 扩展并持久化到 extensions.json",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "全局限定 id：<pluginId>/<extensionId>"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "extensions_refresh",
+      "desc": "重新发现宿主 SPK 扩展声明并返回最新扩展列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
     },
     {
       "name": "mcp_toggle_tool",

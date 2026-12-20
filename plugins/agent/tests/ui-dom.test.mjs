@@ -25,9 +25,20 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions }) {
   const sessionSearchValue = sessionSearch ?? null;
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
+  const extensionsValue = extensions ?? {
+    ok: true,
+    protocol: 1,
+    revision: 1,
+    types: [
+      { id: 'content', label: '内容渲染', description: '', permissions: [] },
+      { id: 'panel', label: '面板', description: '', permissions: ['context.read'] },
+    ],
+    extensions: [],
+    warnings: [],
+  };
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
@@ -42,6 +53,7 @@ const slashSuggestions = ${JSON.stringify(slashSuggestions ?? null)};
 const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
 const sessionSearch = ${JSON.stringify(sessionSearchValue)};
 const mcpList = ${JSON.stringify(mcpListValue)};
+const extensionsState = ${JSON.stringify(extensionsValue)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -73,6 +85,20 @@ export function pluginUI() {
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
       if (name === 'model_save') return JSON.stringify({ ok: true });
       if (name === 'mcp_list') return JSON.stringify(mcpList);
+      if (name === 'extensions_list' || name === 'extensions_refresh') {
+        return JSON.stringify(extensionsState);
+      }
+      if (name === 'extensions_set_enabled') {
+        const item = (extensionsState.extensions ?? []).find((entry) => entry.id === args.id);
+        if (item) {
+          item.enabled = Boolean(args.enabled);
+          if (item.status === 'active' || item.status === 'disabled') {
+            item.status = args.enabled ? 'active' : 'disabled';
+          }
+        }
+        extensionsState.revision = Number(extensionsState.revision ?? 0) + 1;
+        return JSON.stringify(extensionsState);
+      }
       if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
       if (name === 'slash_suggestions') return JSON.stringify(slashSuggestions ?? { ok: true, commands: [], skills: [] });
       if (name === 'session_search') {
@@ -1489,6 +1515,103 @@ await runCheck(
   { presetfields: 'true', presetsave: 'true' },
 );
 console.log('ui-dom preset tool filters test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    extensions: {
+      ok: true,
+      protocol: 1,
+      revision: 3,
+      types: [
+        { id: 'content', label: '内容渲染', description: '', permissions: [] },
+        { id: 'panel', label: '面板', description: '', permissions: ['context.read'] },
+      ],
+      extensions: [
+        {
+          id: 'agent/produced-files',
+          pluginId: 'agent',
+          extensionId: 'produced-files',
+          title: '产出文件链接',
+          description: '识别当前回合写出的文件',
+          type: 'content',
+          typeLabel: '内容渲染',
+          entry: 'extensions/produced-files/index.js',
+          permissions: [],
+          source: { kind: 'builtin', pluginId: 'agent' },
+          enabled: true,
+          status: 'active',
+          reason: null,
+          configurable: false,
+        },
+        {
+          id: 'deck/board',
+          pluginId: 'deck',
+          extensionId: 'board',
+          title: 'Deck 任务板',
+          description: '本地任务板面板',
+          type: 'panel',
+          typeLabel: '面板',
+          entry: 'index.html',
+          permissions: ['context.read'],
+          source: { kind: 'plugin', pluginId: 'deck', version: '0.2.0', enabled: true },
+          enabled: false,
+          status: 'disabled',
+          reason: null,
+          configurable: true,
+        },
+      ],
+      warnings: [],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
+    const tab = nav.find((node) => node.textContent.trim() === '扩展');
+    tab?.click();
+    await new Promise((r) => setTimeout(r, 160));
+    const cards = [...document.querySelectorAll('.agent-ext-card')];
+    const builtinCard = cards.find((node) => node.textContent.includes('agent/produced-files'));
+    const deckCard = cards.find((node) => node.textContent.includes('deck/board'));
+    body.dataset.extlist = String(
+      Boolean(tab) &&
+        cards.length === 2 &&
+        Boolean(builtinCard) &&
+        builtinCard.textContent.includes('内置') &&
+        builtinCard.textContent.includes('权限：无') &&
+        Boolean(deckCard) &&
+        deckCard.textContent.includes('插件 deck v0.2.0') &&
+        deckCard.textContent.includes('权限：context.read') &&
+        deckCard.querySelector('.agent-ext-status')?.textContent === '已停用' &&
+        deckCard.querySelector('.agent-ext-switch')?.getAttribute('aria-checked') === 'false' &&
+        Boolean(deckCard.querySelector('.agent-ext-open')),
+    );
+    deckCard?.querySelector('.agent-ext-switch')?.click();
+    await new Promise((r) => setTimeout(r, 260));
+    const updatedDeck = [...document.querySelectorAll('.agent-ext-card')].find((node) =>
+      node.textContent.includes('deck/board'),
+    );
+    const toggleCall = (globalThis.__pluginArgs ?? []).find(
+      (call) => call.name === 'extensions_set_enabled',
+    );
+    body.dataset.exttoggle = String(
+      updatedDeck?.querySelector('.agent-ext-switch')?.getAttribute('aria-checked') === 'true' &&
+        updatedDeck?.querySelector('.agent-ext-status')?.textContent === '已启用' &&
+        toggleCall?.args?.id === 'deck/board' &&
+        toggleCall?.args?.enabled === true,
+    );
+    document.querySelector('.agent-ext-refresh')?.click();
+    await new Promise((r) => setTimeout(r, 260));
+    body.dataset.extrefresh = String(
+      (globalThis.__pluginCalls ?? []).includes('extensions_refresh'),
+    );
+  }, 1200);`,
+  { extlist: 'true', exttoggle: 'true', extrefresh: 'true' },
+);
+console.log('ui-dom extension settings test passed');
 
 await runCheck(
   browser,
