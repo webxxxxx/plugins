@@ -2227,6 +2227,19 @@ await runCheck(
 
     document.querySelector('[data-panel-extension="deck/board"]')?.click();
     await new Promise((r) => setTimeout(r, 600));
+    const reopenedForFocus = Boolean(document.querySelector('.agent-panel-overlay'));
+    const chatInput = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    chatInput?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    chatInput?.focus();
+    await new Promise((r) => setTimeout(r, 180));
+    body.dataset.panelfocus = String(
+      reopenedForFocus &&
+        Boolean(chatInput) &&
+        !document.querySelector('.agent-panel-overlay') &&
+        !document.querySelector('.agent-panel-frame'),
+    );
+    document.querySelector('[data-panel-extension="deck/board"]')?.click();
+    await new Promise((r) => setTimeout(r, 600));
     const secondSession = [...document.querySelectorAll('.agent-session-row')].find((row) =>
       row.textContent.includes('会话二'),
     );
@@ -2254,6 +2267,7 @@ await runCheck(
     panelnotify: 'true',
     panelclose: 'true',
     panelresize: 'true',
+    panelfocus: 'true',
     panelsummary: 'true',
     panelwrite: 'true',
     panelswitch: 'true',
