@@ -163,6 +163,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   收到 `deck_*`/`write_file`/`edit_file`/`exec` 等写工具成功后，经现有面板 postMessage 桥发
   `refresh`（不新开 SSE），Deck 面板收到后立即跑一次 `revision` 探针、变化才重读快照；隐藏摘要
   iframe 同样收到 `refresh`，胶囊立即更新。探针周期仍保留作兜底（工具事件丢失时最迟 5 秒更新）。
+- 所有任务列表（跨 effort 统一列表、地图列表、地图/规格详情里的任务列表）默认只渲染 50 条；
+  滚动到主内容区底部时按 50 条续载并保留滚动位置，底部提示「已显示 N / 总数 条」或「已显示全部」。
+  切换筛选/排序/标签、进入/返回地图或视图时重置为 50 条。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。
 - Agent 工具使用 `deck_*` 名字：Deck 能力名投影为 `deck.context` / `deck.issue_list` 等 canonical 名，

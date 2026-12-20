@@ -12,12 +12,13 @@ import {
   issuePrompt,
   joinLocalPath,
   labelTone,
+  LIST_PAGE_SIZE,
   locationArgs,
   mapPrompt,
   normalizeLocalPath,
   normalizeTheme,
+  paginateList,
   parentTicketOf,
-  parseDocumentSections,
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
@@ -42,6 +43,9 @@ function createPanel() {
     global: true,
     environment: false,
     mapsOnly: false,
+    listLimit: LIST_PAGE_SIZE,
+    hasMore: false,
+    loadingMore: false,
     chooserOpen: false,
     pendingView: null,
     error: '',
@@ -99,6 +103,11 @@ function createPanel() {
   const clear = (node) => {
     if (node) node.replaceChildren();
   };
+
+  function resetListLimit() {
+    state.listLimit = LIST_PAGE_SIZE;
+    state.hasMore = false;
+  }
 
   function sendToHost(message) {
     const payload = { source: 'agent-panel', version: 1, ...message };
@@ -164,6 +173,7 @@ function createPanel() {
       state.activeEffort = null;
       state.activeIssueId = null;
       state.detail = null;
+      resetListLimit();
       render();
       return;
     }
@@ -176,6 +186,7 @@ function createPanel() {
       state.activeEffort = null;
       state.activeIssueId = null;
       state.detail = null;
+      resetListLimit();
       if (view === 'task') {
         void openCurrentTask().then((opened) => {
           if (!opened) render();
@@ -200,6 +211,7 @@ function createPanel() {
         state.mapsOnly = false;
         state.pendingView = null;
         state.commentDraft = '';
+        resetListLimit();
         loadWorkspaceState({ resetSelection: true });
       } else {
         renderHeader();
@@ -537,6 +549,7 @@ function createPanel() {
       state.snapshot = snapshot;
       state.snapshotJson = serialized;
       if (resetSelection) {
+        resetListLimit();
         state.activeEffort = null;
         state.activeIssueId = null;
         state.mapView = null;
@@ -568,6 +581,7 @@ function createPanel() {
         state.labelFilter = pendingFilter.label;
         state.global = true;
         state.environment = false;
+        resetListLimit();
       }
       if (state.activeEffort && !state.global) {
         await loadEffort(state.activeEffort, { keepIssue: !resetSelection });
@@ -705,6 +719,7 @@ function createPanel() {
     state.labelFilter = '';
     state.global = false;
     state.environment = false;
+    resetListLimit();
     render();
     try {
       await loadEffort(slug, { keepIssue: false });
@@ -1116,6 +1131,7 @@ function createPanel() {
       button.dataset.filter = key;
       button.addEventListener('click', () => {
         state.filter = key;
+        resetListLimit();
         render();
       });
       filters.append(button);
@@ -1138,6 +1154,7 @@ function createPanel() {
       button.dataset.sort = value;
       button.addEventListener('click', () => {
         state.sort = value;
+        resetListLimit();
         render();
       });
       sortRow.append(button);
@@ -1155,6 +1172,7 @@ function createPanel() {
       all.type = 'button';
       all.addEventListener('click', () => {
         state.labelFilter = '';
+        resetListLimit();
         render();
       });
       labelRow.append(all);
@@ -1168,6 +1186,7 @@ function createPanel() {
         button.dataset.label = label;
         button.addEventListener('click', () => {
           state.labelFilter = state.labelFilter === label ? '' : label;
+          resetListLimit();
           render();
         });
         labelRow.append(button);
@@ -1261,40 +1280,63 @@ function createPanel() {
       ['blocked', '被阻塞'],
       ['closed', '已完成'],
     ];
+    const prepared = [];
+    if (state.filter === 'open' || state.filter === 'triage') {
+      const label = state.filter === 'triage' ? '诊断' : 'Open';
+      prepared.push({
+        key: state.filter,
+        label,
+        items: filterAndSortTickets(tickets, {
+          tickets,
+          group: state.filter,
+          label: state.labelFilter,
+          sort: state.sort,
+        }),
+      });
+    } else {
+      for (const [key, label] of groups) {
+        if (state.filter !== 'all' && state.filter !== key) continue;
+        prepared.push({
+          key,
+          label,
+          items: filterAndSortTickets(tickets, {
+            tickets,
+            group: key,
+            label: state.labelFilter,
+            sort: state.sort,
+          }),
+        });
+      }
+    }
+    const allItems = prepared.flatMap((group) => group.items);
+    const page = paginateList(allItems, state.listLimit);
+    state.hasMore = page.hasMore;
     let rendered = 0;
-    const appendGroup = (key, label, items) => {
-      if (items.length === 0) return;
+    let offset = 0;
+    for (const group of prepared) {
+      const items = page.items.slice(offset, offset + group.items.length);
+      offset += items.length;
+      if (items.length === 0) continue;
       rendered += items.length;
-      const section = el('section', `deck-ticket-group is-${key}`);
-      section.append(el('h3', 'deck-section-title', `${label}（${items.length}）`));
+      const section = el('section', `deck-ticket-group is-${group.key}`);
+      section.append(el('h3', 'deck-section-title', `${group.label}（${group.items.length}）`));
       const list = el('div', 'deck-ticket-list');
       for (const issue of items) list.append(renderTicketRow(issue, tickets));
       section.append(list);
       container.append(section);
-    };
-    if (state.filter === 'open' || state.filter === 'triage') {
-      const label = state.filter === 'triage' ? '诊断' : 'Open';
-      const items = filterAndSortTickets(tickets, {
-        tickets,
-        group: state.filter,
-        label: state.labelFilter,
-        sort: state.sort,
-      });
-      appendGroup(state.filter, label, items);
-    } else {
-      for (const [key, label] of groups) {
-        if (state.filter !== 'all' && state.filter !== key) continue;
-        const items = filterAndSortTickets(tickets, {
-          tickets,
-          group: key,
-          label: state.labelFilter,
-          sort: state.sort,
-        });
-        appendGroup(key, label, items);
-      }
     }
     if (rendered === 0) {
       container.append(el('div', 'deck-empty', '没有符合筛选条件的任务。'));
+    } else if (state.hasMore) {
+      container.append(
+        el(
+          'div',
+          'deck-load-more',
+          `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`,
+        ),
+      );
+    } else if (page.total > LIST_PAGE_SIZE) {
+      container.append(el('div', 'deck-load-more', `已显示全部 ${page.total} 条`));
     }
   }
 
@@ -1309,6 +1351,7 @@ function createPanel() {
         state.labelFilter = '';
         state.activeIssueId = null;
         state.detail = null;
+        resetListLimit();
         render();
       }),
     );
@@ -1328,22 +1371,35 @@ function createPanel() {
         actionButton('← 全部任务', () => {
           state.mapsOnly = false;
           state.global = true;
+          resetListLimit();
           render();
         }),
       );
       container.append(bar);
-      const maps = filterAndSortTickets(
+      const allMaps = filterAndSortTickets(
         unifiedListItems(state.snapshot).filter((item) => item.mapItem),
         { group: 'all', sort: 'updated' },
       );
+      const page = paginateList(allMaps, state.listLimit);
+      state.hasMore = page.hasMore;
       const section = el('section', 'deck-ticket-group is-map-list');
-      section.append(el('h3', 'deck-section-title', `地图列表（${maps.length}）`));
+      section.append(el('h3', 'deck-section-title', `地图列表（${allMaps.length}）`));
       const list = el('div', 'deck-ticket-list');
-      for (const map of maps) list.append(renderTicketRow(map, maps));
+      for (const map of page.items) list.append(renderTicketRow(map, allMaps));
       section.append(list);
       container.append(section);
-      if (maps.length === 0) {
+      if (allMaps.length === 0) {
         container.append(el('div', 'deck-empty', '当前 tracker 还没有地图。'));
+      } else if (state.hasMore) {
+        container.append(
+          el(
+            'div',
+            'deck-load-more',
+            `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`,
+          ),
+        );
+      } else if (page.total > LIST_PAGE_SIZE) {
+        container.append(el('div', 'deck-load-more', `已显示全部 ${page.total} 条`));
       }
       return;
     }
@@ -1353,12 +1409,14 @@ function createPanel() {
   }
 
   function renderEnvironmentView(container) {
+    state.hasMore = false;
     const bar = el('div', 'deck-back-bar');
     bar.append(
       actionButton('← 返回任务列表', () => {
         state.environment = false;
         state.mapsOnly = false;
         state.global = true;
+        resetListLimit();
         render();
       }),
     );
@@ -1425,6 +1483,7 @@ function createPanel() {
   }
 
   function renderIssuePage(container) {
+    state.hasMore = false;
     const detail = state.detail;
     if (!detail) {
       container.append(
@@ -1890,6 +1949,18 @@ function createPanel() {
       promptNewBug();
     });
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
+    const mainArea = byId('main_area');
+    mainArea?.addEventListener('scroll', () => {
+      if (!state.hasMore || state.loadingMore) return;
+      if (mainArea.scrollTop + mainArea.clientHeight < mainArea.scrollHeight - 80) return;
+      state.loadingMore = true;
+      const top = mainArea.scrollTop;
+      state.listLimit += LIST_PAGE_SIZE;
+      render();
+      const nextMain = byId('main_area');
+      if (nextMain) nextMain.scrollTop = top;
+      state.loadingMore = false;
+    });
     document.addEventListener('click', (event) => {
       const button =
         event.target && typeof event.target.closest === 'function'

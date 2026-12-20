@@ -16,6 +16,8 @@ import {
   nextStatus,
   normalizeLocalPath,
   normalizeTheme,
+  LIST_PAGE_SIZE,
+  paginateList,
   parentTicketOf,
   resolveBlockers,
   splitTrackerPath,
@@ -350,5 +352,13 @@ assert.deepEqual(summaryParts({ backend: 'local-git', trackerRoot: '.scratch', g
 });
 assert.equal(canComment({ writable: true, capabilities: { comments: true } }), true);
 assert.equal(canComment({ writable: false, capabilities: { comments: true } }), false);
+
+const paged = paginateList(Array.from({ length: 120 }, (_, index) => index), LIST_PAGE_SIZE);
+assert.equal(LIST_PAGE_SIZE, 50);
+assert.equal(paged.items.length, 50);
+assert.equal(paged.total, 120);
+assert.equal(paged.hasMore, true);
+assert.equal(paginateList([1, 2], LIST_PAGE_SIZE).hasMore, false);
+assert.equal(paginateList(Array.from({ length: 120 }, (_, index) => index), 100).items.length, 100);
 
 console.log('deck panel model tests passed');

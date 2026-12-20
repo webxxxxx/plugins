@@ -502,3 +502,5 @@ html[data-theme="dark"] .deck-chooser-card-eyebrow { color: #c4b5fd; }
 html[data-theme="dark"] .deck-chooser-card.is-spec .deck-chooser-card-eyebrow { color: #93c5fd; }
 .deck-map-sections > summary { cursor: pointer; color: var(--deck-muted); font-size: 12px; font-weight: 600; padding: 2px 0; }
 .deck-map-sections > summary:hover { color: var(--deck-primary); }
+
+.deck-load-more { padding: 6px 2px 10px; text-align: center; color: var(--deck-muted); font-size: 11px; }
