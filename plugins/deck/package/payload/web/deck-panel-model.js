@@ -443,14 +443,26 @@ export function summaryItems(snapshot = {}, workRoute = null) {
   const current = currentRouteItem(workRoute);
   if (current?.ticketKey) {
     const key = String(current.ticketKey).replace(/^#/, '');
-    const state = String(current.state ?? '').trim().toLowerCase();
-    const completed = ['closed', 'done', 'resolved', 'completed', 'complete'].includes(state);
+    const issue = (Array.isArray(snapshot?.efforts) ? snapshot.efforts : [])
+      .flatMap((effort) => (Array.isArray(effort?.issues) ? effort.issues : []))
+      .find(
+        (item) =>
+          String(item?.number ?? '') === key ||
+          String(item?.slug ?? '') === key ||
+          String(item?.id ?? '') === key,
+      );
+    const state = String((issue ? statusLabel(issue) : current.state) ?? '')
+      .trim()
+      .toLowerCase();
+    const completed =
+      issue?.isOpen === false ||
+      ['closed', 'done', 'resolved', 'completed', 'complete'].includes(state);
     items.unshift({
       id: 'entry',
       label: `#${key}`,
       tone: completed ? 'gray' : 'blue',
       icon: 'pin',
-      title: `当前任务：#${key} ${current.title ?? ''}${completed ? '（已完成）' : '（未完成）'}（点击看详情）`.trim(),
+      title: `当前任务：#${key} ${issue?.title ?? current.title ?? ''}${completed ? '（已完成）' : '（未完成）'}（点击看详情）`.trim(),
       action: { type: 'open', view: 'task' },
     });
   }

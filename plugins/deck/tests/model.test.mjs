@@ -213,6 +213,57 @@ const closedRoute = summaryItems(
 );
 assert.equal(closedRoute[0].tone, 'gray');
 assert.deepEqual(closedRoute[0].action, { type: 'open', view: 'task' });
+const snapshotCompletedRoute = summaryItems(
+  {
+    efforts: [
+      {
+        slug: 'pdf-edit',
+        issues: [
+          {
+            id: 'i4',
+            number: 4,
+            title: '04: 文字样式',
+            status: 'done',
+            isOpen: false,
+            labels: ['enhancement'],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    groups: [
+      {
+        currentSession: true,
+        items: [{ ticketKey: '#4', title: '04: 文字样式', state: 'open', actionAt: 5 }],
+      },
+    ],
+  },
+);
+assert.equal(snapshotCompletedRoute[0].label, '#4');
+assert.equal(snapshotCompletedRoute[0].tone, 'gray');
+assert.ok(snapshotCompletedRoute[0].title.includes('已完成'));
+const snapshotReopenedRoute = summaryItems(
+  {
+    efforts: [
+      {
+        slug: 'pdf-edit',
+        issues: [
+          { id: 'i4', number: 4, title: '04: 文字样式', status: 'open', isOpen: true, labels: [] },
+        ],
+      },
+    ],
+  },
+  {
+    groups: [
+      {
+        currentSession: true,
+        items: [{ ticketKey: '#4', title: '04: 文字样式', state: 'done', actionAt: 5 }],
+      },
+    ],
+  },
+);
+assert.equal(snapshotReopenedRoute[0].tone, 'blue');
 const unified = unifiedListItems({
   efforts: [
     {
