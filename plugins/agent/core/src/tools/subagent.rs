@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::core::SessionAccess;
 use crate::error::CoreError;
-use crate::event::AgentEvent;
+use crate::event::{AgentEvent, ModelEvent};
 use crate::subagent::SubagentSpec;
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
@@ -171,9 +171,24 @@ impl Tool for SubagentTool {
             SessionAccess::ReadOnly => "read",
             SessionAccess::ReadWrite => "write",
         };
+        let terminal_error = result.events.iter().rev().find_map(|event| match event {
+            AgentEvent::Error { error, .. } => Some(error.to_string()),
+            AgentEvent::Model(ModelEvent::Error(error)) => {
+                Some(CoreError::Model(error.clone()).to_string())
+            }
+            AgentEvent::Cancelled { .. } => Some(CoreError::Cancelled.to_string()),
+            _ => None,
+        });
+        if let Some(error) = terminal_error {
+            return Err(ToolError::Failed(format!(
+                "子代理执行失败（会话 {}）：{error}",
+                result.session_id
+            )));
+        }
         let events: Vec<String> = result
             .events
             .iter()
+            .filter(|event| !matches!(event, AgentEvent::Model(_)))
             .map(|event| format!("{event:?}"))
             .collect();
         let payload = json!({

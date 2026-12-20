@@ -12,6 +12,8 @@ use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, Tool
 use super::path::{resolve_read_root_path, resolve_workspace_path};
 
 const MAX_GREP_MATCHES: usize = 200;
+const MAX_GREP_LINE_CHARS: usize = 300;
+const MAX_GREP_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_GLOB_RESULTS: usize = 1000;
 const MAX_GREP_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const IGNORED_WALK_DIRS: &[&str] = &[
@@ -289,6 +291,7 @@ impl Tool for GrepTool {
         }
         let workspace_root = workspace_root(context)?;
         let mut matches = Vec::new();
+        let mut output_bytes = 0usize;
         let mut truncated = false;
         let mut scanned = 0usize;
         'search: for entry in WalkDir::new(&root)
@@ -325,12 +328,26 @@ impl Tool for GrepTool {
                     truncated = true;
                     break 'search;
                 }
-                matches.push(format!(
+                let preview = if line.chars().count() > MAX_GREP_LINE_CHARS {
+                    truncated = true;
+                    let mut clipped: String = line.chars().take(MAX_GREP_LINE_CHARS).collect();
+                    clipped.push('…');
+                    clipped
+                } else {
+                    line.to_string()
+                };
+                let entry = format!(
                     "{}:{}:{}",
                     relative_display(&workspace_root, entry.path()),
                     index + 1,
-                    line
-                ));
+                    preview
+                );
+                if output_bytes + entry.len() + 1 > MAX_GREP_OUTPUT_BYTES {
+                    truncated = true;
+                    break 'search;
+                }
+                output_bytes += entry.len() + 1;
+                matches.push(entry);
             }
         }
         let mut output = if matches.is_empty() {
@@ -339,7 +356,10 @@ impl Tool for GrepTool {
             matches.join("\n")
         };
         if truncated {
-            output.push_str(&format!("\n[仅返回前 {MAX_GREP_MATCHES} 条匹配]"));
+            output.push_str(&format!(
+                "\n[输出已截断：最多 {MAX_GREP_MATCHES} 条匹配、每行 {MAX_GREP_LINE_CHARS} 字符、总计 {}KB]",
+                MAX_GREP_OUTPUT_BYTES / 1024
+            ));
         }
         Ok(ToolOutput::success(output))
     }

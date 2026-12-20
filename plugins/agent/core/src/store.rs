@@ -114,6 +114,8 @@ pub enum SessionRecord {
     },
     /// 一次模型用量记录。
     Usage { turn_id: TurnId, usage: Usage },
+    /// 回合因核心错误终止时记录的错误概要。
+    Error { turn_id: TurnId, message: String },
 }
 
 impl SessionRecord {
@@ -123,7 +125,8 @@ impl SessionRecord {
             | SessionRecord::Approval { turn_id, .. }
             | SessionRecord::ToolAudit { turn_id, .. }
             | SessionRecord::Summary { turn_id, .. }
-            | SessionRecord::Usage { turn_id, .. } => *turn_id,
+            | SessionRecord::Usage { turn_id, .. }
+            | SessionRecord::Error { turn_id, .. } => *turn_id,
         }
     }
 

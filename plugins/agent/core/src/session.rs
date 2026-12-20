@@ -770,12 +770,9 @@ impl SessionInner {
                     if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
                         send_cancelled(&tx, turn_id).await;
                     } else {
-                        let _ = tx
-                            .send(AgentEvent::Error {
-                                turn_id,
-                                error: CoreError::Model(error),
-                            })
-                            .await;
+                        let error = CoreError::Model(error);
+                        self.persist_turn_error(turn_id, &error).await;
+                        let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
                     }
                     return;
                 }
@@ -857,6 +854,8 @@ impl SessionInner {
                         break tool_calls;
                     }
                     Some(ModelEvent::Error(error)) => {
+                        self.persist_turn_error(turn_id, &CoreError::Model(error.clone()))
+                            .await;
                         let _ = tx.send(AgentEvent::Model(ModelEvent::Error(error))).await;
                         return;
                     }
@@ -866,14 +865,11 @@ impl SessionInner {
                         }
                     }
                     None => {
-                        let _ = tx
-                            .send(AgentEvent::Error {
-                                turn_id,
-                                error: CoreError::Model(ModelError::Protocol(
-                                    "模型流在 done 之前结束".to_string(),
-                                )),
-                            })
-                            .await;
+                        let error = CoreError::Model(ModelError::Protocol(
+                            "模型流在 done 之前结束".to_string(),
+                        ));
+                        self.persist_turn_error(turn_id, &error).await;
+                        let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
                         return;
                     }
                 }
@@ -1664,6 +1660,20 @@ impl SessionInner {
         }
         self.drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
             .await
+    }
+
+    async fn persist_turn_error(&self, turn_id: TurnId, error: &CoreError) {
+        let _ = self
+            .deps
+            .store
+            .append(
+                self.id,
+                SessionRecord::Error {
+                    turn_id,
+                    message: error.to_string(),
+                },
+            )
+            .await;
     }
 
     async fn persist_message(

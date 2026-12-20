@@ -116,6 +116,45 @@ async fn builtin_file_tools_operate_inside_workspace() {
     assert!(matches!(absolute, ToolError::OutsideWorkspace(_)));
 }
 
+#[tokio::test]
+async fn grep_truncates_long_lines_and_total_output() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+    std::fs::write(
+        temp.path().join("long.txt"),
+        format!("needle {}\n", "x".repeat(1000)),
+    )
+    .expect("write long line");
+    let output = GrepTool
+        .execute(&context, json!({"pattern": "needle"}))
+        .await
+        .expect("grep long line");
+    assert!(output.content.contains('…'), "超长匹配行应截断：{}", output.content);
+    let first_line = output.content.lines().next().expect("first line");
+    assert!(
+        first_line.chars().count() <= 320,
+        "匹配行预览过长：{} 字符",
+        first_line.chars().count()
+    );
+    assert!(output.content.contains("输出已截断"));
+
+    let mut many = String::new();
+    for index in 0..1000 {
+        many.push_str(&format!("match {index} {}\n", "y".repeat(200)));
+    }
+    std::fs::write(temp.path().join("many.txt"), many).expect("write many");
+    let output = GrepTool
+        .execute(&context, json!({"pattern": "match"}))
+        .await
+        .expect("grep many");
+    assert!(
+        output.content.len() <= 64 * 1024 + 256,
+        "grep 总输出超过上限：{} 字节",
+        output.content.len()
+    );
+    assert!(output.content.contains("输出已截断"));
+}
+
 #[test]
 fn builtin_registry_exposes_expected_tools() {
     let names: Vec<String> = ToolRegistry::builtin()
