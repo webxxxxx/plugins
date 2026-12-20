@@ -116,7 +116,7 @@ export function pluginUI() {
     async invoke(name, args = {}) {
       globalThis.__pluginCalls = [...(globalThis.__pluginCalls ?? []), name];
       globalThis.__pluginArgs = [...(globalThis.__pluginArgs ?? []), { name, args }];
-      if (name === 'state' || name === 'sessions_list') return JSON.stringify(state);
+      if (name === 'state' || name === 'sessions_list') return JSON.stringify(globalThis.__stateOverride ?? state);
       if (name === 'preferences_get') return JSON.stringify(preferences);
       if (name === 'preferences_set') {
         if (typeof args.suggestionsEnabled === 'boolean') {
@@ -3483,3 +3483,57 @@ await runCheck(
   6000,
 );
 console.log('ui-dom child details state across refresh test passed');
+
+const stateMainRunning = {
+  ...stateBase,
+  running: true,
+  user_prompts: ['检查'],
+  messages: [
+    { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 'main-t1',
+          name: 'exec',
+          arguments: JSON.stringify({ argv: ['echo', 'hi'], description: '查看主会话状态' }),
+        },
+      ],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    { role: 'tool', content: 'done', tool_calls: [], tool_call_id: 'main-t1', image_count: 0 },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    subagentChildren: {
+      ok: true,
+      children: [],
+      pending: [{ label: '运行中子代理', prompt: 'running-prompt', session_id: 'child-1' }],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    document.querySelector('.agent-popover-row.agent-popover-clickable')?.click();
+    await new Promise((r) => setTimeout(r, 400));
+    globalThis.__stateOverride = ${JSON.stringify(stateMainRunning)};
+    document.querySelector('.agent-chat-tabs .agent-chat-tab')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    body.dataset.mainrestore = String(
+      Boolean(document.querySelector('.agent-process')) &&
+        [...document.querySelectorAll('.agent-tool-label')].some((node) =>
+          node.textContent.includes('查看主会话状态'),
+        ),
+    );
+  }, 900);`,
+  { mainrestore: 'true' },
+  4500,
+);
+console.log('ui-dom return to running main restores process test passed');

@@ -1813,11 +1813,15 @@ async function setActiveTab(id) {
   view.followBottom = true;
   if (id === 'main') {
     view.childPaintedId = null;
-    paintMessages(view.mainMessages ?? []);
-    resetTurnRailState();
-    loadTurnRail({ reset: true });
-    updateChrome();
-    refreshHeaderData();
+    if (view.running) {
+      await refresh();
+    } else {
+      paintMessages(view.mainMessages ?? []);
+      resetTurnRailState();
+      loadTurnRail({ reset: true });
+      updateChrome();
+      refreshHeaderData();
+    }
   } else {
     hideTurnRail();
     const cached = view.childMessages.get(id) ?? [];
