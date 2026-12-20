@@ -2944,8 +2944,19 @@ await runCheck(
         Boolean(capsule) &&
         Boolean(hit?.closest('.agent-panel-card')),
     );
+    const capsuleParent = capsule?.parentElement;
+    const capsuleParentRect = capsuleParent?.getBoundingClientRect();
+    body.dataset.capsulecenter = String(
+      Boolean(capsuleRect && capsuleParentRect) &&
+        getComputedStyle(capsule).width !== '100%' &&
+        capsuleRect.width < capsuleParentRect.width - 40 &&
+        Math.abs(
+          (capsuleRect.left + capsuleRect.right) / 2 -
+            (capsuleParentRect.left + capsuleParentRect.right) / 2,
+        ) <= 2,
+    );
   }, 1300);`,
-  { suggestabovecapsule: 'true', drawertop: 'true' },
+  { suggestabovecapsule: 'true', drawertop: 'true', capsulecenter: 'true' },
   4000,
   '1200,800',
 );
