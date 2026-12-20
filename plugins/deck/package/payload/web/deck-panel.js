@@ -782,6 +782,7 @@ function createPanel() {
       sort: state.sort,
       listLimit: state.listLimit,
       hasMore: state.hasMore,
+      scrollTop: byId('main_area')?.scrollTop ?? 0,
     };
   }
 
@@ -814,6 +815,10 @@ function createPanel() {
     }
     state.commentDraft = '';
     render();
+    if (previous) {
+      const main = byId('main_area');
+      if (main) main.scrollTop = previous.scrollTop ?? 0;
+    }
   }
 
   async function submitComment() {
