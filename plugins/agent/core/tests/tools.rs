@@ -135,6 +135,7 @@ fn builtin_registry_exposes_expected_tools() {
             "glob".to_string(),
             "grep".to_string(),
             "read_file".to_string(),
+            "suggest_next_steps".to_string(),
             "write_file".to_string(),
         ]
     );
