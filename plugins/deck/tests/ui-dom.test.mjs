@@ -204,7 +204,7 @@ const pluginUiStub = `export function pluginUI() {
         const withBackend = (data) => ({
           ...data,
           backend: backend || data.backend,
-          workspace: ws || data.workspace,
+          workspace: globalThis.__panelSnapshotWorkspace ?? (ws || data.workspace),
         });
         if (ws.includes('other') && ws.endsWith('.scratch') && !tr) {
           return JSON.stringify(withBackend({
@@ -1432,7 +1432,8 @@ console.log('deck panel task entry and map list test passed');
 
 await runCheck(
   browser,
-  `setTimeout(async () => {
+  `globalThis.__panelSnapshotWorkspace = 'D:/work/real-repo';
+  setTimeout(async () => {
     const body = document.body;
     window.postMessage(
       {
@@ -1479,12 +1480,14 @@ await runCheck(
         cards.join(',') === '探索地图,实施地图' &&
         exploreMessage?.text?.includes('/wayfinder') &&
         exploreMessage?.text?.includes('需求描述：') &&
-        exploreMessage?.text?.includes('D:\\\\work\\\\proj') &&
+        exploreMessage?.text?.includes('D:/work/real-repo') &&
         specMessage?.text?.includes('/grill-with-docs') &&
         specMessage?.text?.includes('需求描述：') &&
+        specMessage?.text?.includes('D:/work/real-repo') &&
         bugMessage?.text?.includes('/wayfinder') &&
         bugMessage?.text?.includes('新增一个 BUG 单') &&
         bugMessage?.text?.includes('Labels: bug, needs-triage') &&
+        bugMessage?.text?.includes('D:/work/real-repo') &&
         !document.querySelector('.deck-chooser'),
     );
   }, 700);`,
