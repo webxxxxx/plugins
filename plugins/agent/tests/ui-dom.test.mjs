@@ -544,6 +544,9 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 200));
     const rows = [...document.querySelectorAll('.agent-popover-row.agent-popover-clickable')];
     body.dataset.pending = String(rows.length >= 1);
+    body.dataset.pendingstatus = String(
+      (rows[0]?.querySelector('.agent-popover-detail')?.textContent ?? '').startsWith('运行中 · '),
+    );
     rows[0]?.click();
     await new Promise((r) => setTimeout(r, 300));
     body.dataset.child = String(Boolean(document.querySelector('.agent-chat-tab.active')?.textContent?.includes('子代理任务')));
@@ -586,7 +589,7 @@ await runCheck(
         ),
     );
   }, 1200);`,
-  { waiting: 'true', pending: 'true', child: 'true', send: 'true', sendstop: 'true', cancelremoved: 'true', sendsend: 'true', sendreset: 'true', menu: 'true', pin: 'true', queue: 'true', steer: 'true' },
+  { waiting: 'true', pending: 'true', pendingstatus: 'true', child: 'true', send: 'true', sendstop: 'true', cancelremoved: 'true', sendsend: 'true', sendreset: 'true', menu: 'true', pin: 'true', queue: 'true', steer: 'true' },
 );
 console.log('ui-dom waiting/subagent test passed');
 
@@ -699,6 +702,17 @@ await runCheck(
           access: 'read',
           status: 'done',
         },
+        {
+          id: 'child-2',
+          parent_id: 'session-1',
+          depth: 1,
+          name: 'Spec 审查 #965-#966',
+          title: 'Spec 审查 #965-#966',
+          prompt: 'You are a code-review sub-agent doing the SPEC axis only.',
+          workspace: 'D:/repo',
+          access: 'read',
+          status: 'interrupted',
+        },
       ],
     },
   }),
@@ -711,13 +725,22 @@ await runCheck(
     const detail = row?.querySelector('.agent-popover-detail')?.textContent ?? '';
     body.dataset.childtitle = String(label === 'Standards 审查 #965-#966');
     body.dataset.childdetail = String(detail.startsWith('read · ') && !label.includes('You are'));
+    const interrupted = [...document.querySelectorAll('.agent-popover-row')].find(
+      (item) => item.querySelector('.agent-popover-label')?.textContent === 'Spec 审查 #965-#966',
+    );
+    body.dataset.childinterrupted = String(
+      Boolean(interrupted) &&
+        interrupted.querySelector('.agent-popover-detail')?.textContent?.startsWith('已中断 · read · ') &&
+        Boolean(interrupted.querySelector('.agent-session-dot.interrupted')) &&
+        Boolean(interrupted.querySelector('.agent-subagent-delete')),
+    );
     row?.click();
     await new Promise((r) => setTimeout(r, 350));
     body.dataset.childtab = String(
       Boolean(document.querySelector('.agent-chat-tab.active .agent-chat-tab-label')?.textContent?.includes('Standards 审查')),
     );
   }, 1200);`,
-  { childtitle: 'true', childdetail: 'true', childtab: 'true' },
+  { childtitle: 'true', childdetail: 'true', childinterrupted: 'true', childtab: 'true' },
 );
 console.log('ui-dom subagent naming test passed');
 

@@ -357,6 +357,7 @@ body {
 .agent-project-toggle:hover { color: #1d4ed8; background: #e8f0ff; }
 .agent-session-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: #c8ced8; flex: 0 0 auto; margin-right: 5px; }
 .agent-session-dot.running { background: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .15); animation: agent-dot-pulse 1.4s ease-in-out infinite; }
+.agent-session-dot.interrupted { background: #f59e0b; }
 .agent-session-top .agent-session-dot { margin-right: 3px; }
 @keyframes agent-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 .agent-header-controls { display: flex; align-items: center; gap: 6px; }

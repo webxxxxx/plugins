@@ -743,7 +743,7 @@ function endedSubagentChildren() {
   const { ids, prompts } = pendingSubagentKeys();
   return (view.subagents?.children ?? []).filter((child) => {
     if (!child?.id) return false;
-    if (child.status && child.status !== 'done') return false;
+    if (child.status && !['done', 'interrupted'].includes(child.status)) return false;
     if (ids.has(String(child.id))) return false;
     if (child.prompt && prompts.has(child.prompt)) return false;
     return true;
@@ -1008,7 +1008,7 @@ function renderHeaderPopover() {
       label.title = label.textContent;
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
-      detail.textContent = item.prompt || '';
+      detail.textContent = ['运行中', item.prompt || ''].filter(Boolean).join(' · ');
       detail.title = detail.textContent;
       text.append(label, detail);
       row.append(dot, text);
@@ -1029,7 +1029,7 @@ function renderHeaderPopover() {
       const content = document.createElement('span');
       content.className = 'agent-subagent-open';
       const dot = document.createElement('span');
-      dot.className = 'agent-session-dot';
+      dot.className = `agent-session-dot${child.status === 'interrupted' ? ' interrupted' : ''}`;
       const text = document.createElement('div');
       text.className = 'agent-popover-row-main';
       const label = document.createElement('span');
@@ -1038,7 +1038,13 @@ function renderHeaderPopover() {
       label.title = label.textContent;
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
-      detail.textContent = [child.access, child.prompt || child.workspace].filter(Boolean).join(' · ');
+      detail.textContent = [
+        child.status === 'interrupted' ? '已中断' : '',
+        child.access,
+        child.prompt || child.workspace,
+      ]
+        .filter(Boolean)
+        .join(' · ');
       detail.title = detail.textContent;
       text.append(label, detail);
       content.append(dot, text, iconSvg('chevronRight', 12));
@@ -7973,6 +7979,7 @@ function handleAgentEvent(params) {
       break;
     case 'tool_call_completed':
       if (event.success !== false) notifyPanelToolWrite(event.tool_name);
+      if (event.tool_name === 'subagent') window.setTimeout(refreshHeaderData, 150);
       break;
     case 'subagent_started': {
       const id = event.session_id;
