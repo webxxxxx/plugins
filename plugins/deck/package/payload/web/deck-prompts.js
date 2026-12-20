@@ -76,25 +76,6 @@ export const ISSUE_ACTION_META = {
   execute: { label: '执行', tone: 'purple', tip: '注入开始提示，从头推进任务', icon: 'play' },
 };
 
-const ACTION_LABELS = new Set([
-  'needs-triage',
-  'ready-for-human',
-  'needs-info',
-  'bug',
-  'wayfinder:grilling',
-  'wayfinder:research',
-  'wayfinder:prototype',
-  'wayfinder:task',
-  'ready-for-agent',
-]);
-
-/** 列表里的动作芯片只在标签不能表达动作时显示，避免与动作标签中文/英文重复。 */
-export function actionChipVisible(issue) {
-  const labels = Array.isArray(issue?.labels) ? issue.labels : [];
-  if (labels.length === 0) return true;
-  return !labels.some((label) => ACTION_LABELS.has(label));
-}
-
 export function issueActionMeta(issue) {
   const kind = issueActionKind(issue);
   return { kind, ...ISSUE_ACTION_META[kind] };

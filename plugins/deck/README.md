@@ -116,7 +116,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   列表项包含所有任务票和地图/规格容器本身；每个 effort 优先取 `map.md`，没有地图时取
   `spec.md` 作为容器项。只有地图容器固定带 `wayfinder:map` 标签；规格容器只使用 `spec.md`
   自己的 labels（本地规格没有 labels 时不生成标签，行首类型显示「规格」），点击后进入该
-  effort 的地图/规格详情与相关票（带返回按钮）。地图列表视图（`view=maps`）列出所有地图与
+  effort 的地图/规格详情与相关票（带返回按钮）。需求列表视图（`view=maps`）列出所有地图与
   规格容器，按最近活动时间（子票 `updatedAt`）倒序排列。
 - 任务详情页（返回列表、正文、阻塞跳转、“实施/新会话”两个动作、评论列表与发送评论）；
   已完成任务在列表和详情中显示绿色对勾，状态文案统一为“已完成”，状态 pill 不换行。
@@ -152,7 +152,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   （无标签或 `needs-triage`）数量，并提供：
   - `entry`：当前会话在办表中按 `actionAt` 最新的一条任务，显示 `#票号`；已完成（`state`
     为 closed/done 等）用灰色、未完成用蓝色，点击打开对应任务详情（`open` + `view=task`）；
-  - `maps`：地图列表，点击打开只列地图、按最近活动时间倒序的视图（`open` + `view=maps`）；
+  - `maps`：需求列表，点击打开需求列表视图（含地图与规格容器）、按最近活动时间倒序（`open` + `view=maps`）；
   - `takeable`/`bug`/`triage`：打开面板并应用对应筛选；
   - `fixate`/`handoff`：把提示词填入 Agent 输入框；
   - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。
@@ -169,7 +169,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   收到 `deck_*`/`write_file`/`edit_file`/`exec` 等写工具成功后，经现有面板 postMessage 桥发
   `refresh`（不新开 SSE），Deck 面板收到后立即跑一次 `revision` 探针、变化才重读快照；隐藏摘要
   iframe 同样收到 `refresh`，胶囊立即更新。探针周期仍保留作兜底（工具事件丢失时最迟 5 秒更新）。
-- 所有任务列表（跨 effort 统一列表、地图列表、地图/规格详情里的任务列表）默认只渲染 50 条；
+- 所有任务列表（跨 effort 统一列表、需求列表、地图/规格详情里的任务列表）默认只渲染 50 条；
   滚动到主内容区底部时按 50 条续载并保留滚动位置，底部提示「已显示 N / 总数 条」或「已显示全部」。
   切换筛选/排序/标签、进入/返回地图或视图时重置为 50 条。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端

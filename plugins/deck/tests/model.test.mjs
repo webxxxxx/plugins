@@ -32,7 +32,6 @@ import {
   unifiedListItems,
   workspaceArgs,
 } from '../package/payload/web/deck-panel-model.js';
-import { actionChipVisible } from '../package/payload/web/deck-prompts.js';
 
 const tickets = [
   { id: 'b', number: 2, title: '第二张', isOpen: true, labels: ['api', 'bug', 'needs-triage'], blockedBy: ['01'], blockedByIds: ['a'], path: '.scratch/x/issues/02-b.md' },
@@ -378,11 +377,5 @@ assert.equal(paged.hasMore, true);
 assert.equal(paginateList([1, 2], LIST_PAGE_SIZE).hasMore, false);
 assert.equal(paginateList(Array.from({ length: 120 }, (_, index) => index), 100).items.length, 100);
 
-assert.equal(actionChipVisible({ labels: [] }), true);
-assert.equal(actionChipVisible({ labels: ['frontend'] }), true);
-assert.equal(actionChipVisible({ labels: ['wayfinder:research'] }), false);
-assert.equal(actionChipVisible({ labels: ['needs-triage', 'bug'] }), false);
-assert.equal(actionChipVisible({ labels: ['ready-for-agent'] }), false);
-assert.equal(actionChipVisible({ labels: ['wayfinder:grilling'] }), false);
 
 console.log('deck panel model tests passed');

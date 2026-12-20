@@ -529,10 +529,7 @@ await runCheck(
         Boolean(document.querySelector('.deck-ticket .deck-label.is-cyan')) &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-purple')) &&
         document.querySelectorAll('.deck-ticket .deck-parent-ticket').length === 3 &&
-        document.querySelectorAll('.deck-ticket .deck-action-chip').length === 1 &&
-        Boolean(document.querySelector('.deck-ticket .deck-action-chip.is-purple[data-action-kind="execute"]')) &&
-        !document.querySelector('.deck-ticket .deck-action-chip[data-action-kind="diagnose"]') &&
-        !document.querySelector('.deck-ticket .deck-action-chip[data-action-kind="implement"]') &&
+        !document.querySelector('.deck-ticket .deck-action-chip') &&
         Boolean(document.querySelector('.deck-ticket .deck-parent-ticket.is-map')) &&
         document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-parent-ticket')?.textContent === '#alpha' &&
         document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-parent-ticket')?.title.includes('Alpha 地图') &&
@@ -1286,8 +1283,6 @@ await runCheck(
           ),
         ) &&
         rows.every((row) => !row.querySelector('.deck-effort-tag')) &&
-        rows.filter((row) => row.querySelector('.deck-action-chip.is-amber[data-action-kind="diagnose"]')).length === 1 &&
-        rows.some((row) => row.querySelector('.deck-ticket-title')?.textContent === '未分诊票' && row.querySelector('.deck-action-chip.is-amber[data-action-kind="diagnose"]')) &&
         Boolean(document.querySelector('.deck-filter.deck-label-filter.is-purple')) &&
         Boolean(document.querySelector('.deck-filter.deck-label-filter.is-red')),
     );

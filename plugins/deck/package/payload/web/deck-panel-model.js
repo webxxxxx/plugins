@@ -382,10 +382,10 @@ export function summaryItems(snapshot = {}, workRoute = null) {
   const items = [
     {
       id: 'maps',
-      label: '地图列表',
+      label: '需求列表',
       tone: 'purple',
       icon: 'map',
-      title: '按最近活动时间倒序查看地图列表',
+      title: '按最近活动时间倒序查看需求列表',
       action: { type: 'open', view: 'maps' },
     },
     {
