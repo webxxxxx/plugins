@@ -967,6 +967,12 @@ function createPanel() {
     sendToHost({ type: 'revealPath', path: absoluteOpenPath(path), workspace });
   }
 
+  function openFileInTab(path) {
+    if (!path) return;
+    openFile(path);
+    setTimeout(() => sendToHost({ type: 'close' }), 120);
+  }
+
   function renderHeader() {
     const refresh = byId('refresh_button');
     if (refresh) refresh.disabled = state.loading;
@@ -1054,8 +1060,19 @@ function createPanel() {
         actionButton('继续地图', () => promptMap('continue'), '把地图继续模板填入 Agent 输入框'),
       );
     }
-    if (view.spec?.open?.path) {
-      actions.append(actionButton('打开规格', () => openFile(view.spec.open.path)));
+    if (view.map?.open?.path || view.map?.path) {
+      actions.append(
+        actionButton('查看地图详情', () =>
+          openFileInTab(view.map.open?.path || view.map.path),
+        ),
+      );
+    }
+    if (view.spec?.open?.path || view.spec?.path) {
+      actions.append(
+        actionButton('查看规格正文', () =>
+          openFileInTab(view.spec.open?.path || view.spec.path),
+        ),
+      );
     }
     if (actions.childElementCount) head.append(actions);
     card.append(head);
@@ -1078,33 +1095,6 @@ function createPanel() {
       progress.append(fill);
       wrap.append(progress);
       card.append(wrap);
-    }
-    const sections = parseDocumentSections(view.map?.body ?? '');
-    if (sections.length) {
-      const details = el('details', 'deck-map-body deck-map-sections');
-      details.append(el('summary', null, '查看地图内容'));
-      const box = el('div', 'deck-doc-sections');
-      for (const section of sections) {
-        const block = el('section', 'deck-doc-section');
-        if (section.title) {
-          block.append(el('h3', 'deck-doc-section-title', section.title));
-        }
-        block.append(markdownNode(section.content));
-        box.append(block);
-      }
-      details.append(box);
-      card.append(details);
-    } else if (view.map?.body) {
-      const details = el('details', 'deck-map-body deck-map-sections');
-      details.append(el('summary', null, '查看地图内容'));
-      details.append(markdownNode(view.map.body));
-      card.append(details);
-    }
-    if (view.spec?.body) {
-      const details = el('details', 'deck-map-body');
-      details.append(el('summary', null, '查看规格正文'));
-      details.append(markdownNode(view.spec.body));
-      card.append(details);
     }
     container.append(card);
   }

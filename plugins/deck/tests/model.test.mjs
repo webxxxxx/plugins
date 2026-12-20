@@ -48,19 +48,29 @@ assert.equal(issueBlockedByOpen({ isOpen: true, blockedByIds: ['missing'] }, tic
 assert.equal(resolveBlockers({ blockedByIds: ['missing'] }, tickets)[0].title, 'missing');
 
 const prompt = issuePrompt({ ...tickets[2], path: '.scratch/x/issues/01-a.md', status: 'open' }, 'start');
-assert.match(prompt, /开始处理 Deck 任务：第一张/);
-assert.match(prompt, /路径：\.scratch\/x\/issues\/01-a\.md/);
+assert.match(prompt, /^\/wayfinder\n#1\n/);
+assert.match(prompt, /请按 wayfinder 技能推进这张票/);
+assert.doesNotMatch(prompt, /路径：\.scratch/);
 const externalPrompt = issuePrompt(
   { ...tickets[2], path: '.scratch/x/issues/01-a.md', status: 'open' },
   'start',
   'D:\\work\\other',
 );
-assert.match(externalPrompt, /路径：D:\\work\\other\/\.scratch\/x\/issues\/01-a\.md/);
-assert.match(prompt, /标签：ui/);
-assert.match(prompt, /正文/);
+assert.equal(externalPrompt, prompt);
 const continued = issuePrompt({ ...tickets[2], body: 'x'.repeat(3000) }, 'continue');
-assert.match(continued, /继续处理 Deck 任务/);
-assert.ok(continued.length < 2000, '提示词正文需要截断');
+assert.equal(continued, prompt);
+assert.match(issuePrompt({ ...tickets[2], labels: ['ready-for-agent'] }), /^\/implement\n#1\n/);
+assert.match(
+  issuePrompt({ ...tickets[2], labels: ['ready-for-agent'] }),
+  /按 \/implement 技能实施这张票/,
+);
+assert.match(issuePrompt({ ...tickets[2], labels: ['bug'] }), /按 \/implement 技能修复这个 bug/);
+assert.match(issuePrompt({ ...tickets[2], labels: ['needs-triage'] }), /^\/triage\n#1\n/);
+assert.match(issuePrompt({ ...tickets[2], labels: [] }), /按 \/triage 技能诊断这张 issue/);
+assert.match(issuePrompt({ ...tickets[2], labels: ['ready-for-human'] }), /这张票停在 ready-for-human/);
+assert.match(issuePrompt({ ...tickets[2], labels: ['needs-info'] }), /这张票停在 needs-info/);
+assert.match(issuePrompt({ ...tickets[2], labels: ['wayfinder:grilling'] }), /^\/wayfinder\n#1\n/);
+assert.match(issuePrompt({ ...tickets[2], labels: ['wayfinder:prototype'] }), /定版与移交/);
 
 const map = mapPrompt('x', {
   title: '地图标题',
@@ -68,11 +78,23 @@ const map = mapPrompt('x', {
   spec: { path: '.scratch/x/spec.md' },
   tickets,
 }, 'continue');
-assert.match(map, /继续 Deck 地图工作：地图标题/);
-assert.match(map, /\.scratch\/x\/map\.md/);
-assert.match(map, /#1 第一张/);
-assert.match(map, /#2 第二张/);
+assert.match(map, /^\/wayfinder #x\n\n/);
+assert.match(map, /请按 wayfinder 技能推进这张 map/);
 assert.doesNotMatch(map, /#3 已完成/);
+const specOnlyPrompt = mapPrompt('x', {
+  title: '规格标题',
+  map: null,
+  spec: { path: '.scratch/x/spec.md' },
+  tickets: [tickets[0]],
+});
+assert.match(specOnlyPrompt, /^\/implement-spec\n#x\n\n/);
+const inspectPrompt = mapPrompt('x', {
+  title: '空地图',
+  map: { path: '.scratch/x/map.md' },
+  tickets: [],
+});
+assert.match(inspectPrompt, /目标 map/);
+assert.match(inspectPrompt, /面板中显示为 0\/0/);
 const externalMap = mapPrompt(
   'x',
   {
@@ -84,8 +106,7 @@ const externalMap = mapPrompt(
   'continue',
   'D:\\work\\other',
 );
-assert.match(externalMap, /地图：D:\\work\\other\/\.scratch\/x\/map\.md/);
-assert.match(externalMap, /#1 第一张（D:\\work\\other\/\.scratch\/x\/issues\/01-a\.md）/);
+assert.equal(externalMap, map);
 
 assert.equal(normalizeTheme('dark'), 'dark');
 assert.equal(normalizeTheme('weird'), 'light');

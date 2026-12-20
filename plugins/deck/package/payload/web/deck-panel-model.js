@@ -1,5 +1,7 @@
 // Deck 面板的纯逻辑：提示词模板、分组、阻塞解析与摘要。无 DOM 依赖，可单测。
 
+import { fixateText, handoffText, issueActionPrompt, mapActionPrompt } from './deck-prompts.js';
+
 export function normalizeTheme(theme) {
   return theme === 'dark' ? 'dark' : 'light';
 }
@@ -324,53 +326,23 @@ function promptPath(base, path) {
 }
 
 export function issuePrompt(issue, mode = 'start', workspace = '') {
-  const action = mode === 'continue' ? '继续' : '开始';
-  const lines = [
-    `请${action}处理 Deck 任务：${issue?.title ?? '未命名任务'}`,
-    `路径：${promptPath(workspace, issue?.path ?? issue?.id ?? '')}`,
-    `状态：${statusLabel(issue)}`,
-  ];
-  const labels = Array.isArray(issue?.labels) ? issue.labels : [];
-  if (labels.length) lines.push(`标签：${labels.join('、')}`);
-  const blockers = Array.isArray(issue?.blockedBy) ? issue.blockedBy : [];
-  if (blockers.length) lines.push(`阻塞引用：${blockers.join('、')}`);
-  lines.push(
-    '',
-    '请先阅读该任务所在 effort 的 map.md / spec.md（若存在）与任务正文，再按任务要求执行；完成后请更新任务文件状态并在需要时补充说明。',
-  );
-  const body = clip(issue?.body);
-  if (body) lines.push('', '任务正文：', body);
-  return lines.join('\n');
+  void mode;
+  void workspace;
+  return issueActionPrompt(issue);
 }
 
 export function mapPrompt(effort, view, mode = 'continue', workspace = '') {
-  const action = mode === 'start' ? '开始' : '继续';
-  const title = view?.title || effort;
-  const lines = [
-    `请${action} Deck 地图工作：${title}`,
-    `Effort：${effort}`,
-    `地图：${view?.map?.path ? promptPath(workspace, view.map.path) : '（无 map.md）'}`,
-    `规格：${view?.spec?.path ? promptPath(workspace, view.spec.path) : '（无 spec.md）'}`,
-  ];
-  const open = (view?.tickets ?? []).filter((ticket) => ticket.isOpen !== false);
-  if (open.length) {
-    lines.push('', '未完成任务：');
-    for (const ticket of open) {
-      lines.push(
-        `- #${ticket.number ?? '?'} ${ticket.title}（${promptPath(workspace, ticket.path)}）`,
-      );
-    }
-  }
-  lines.push('', '请先读取上述地图与规格，选择最合适的未完成任务并在 Agent 中开始或继续。');
-  return lines.join('\n');
+  void mode;
+  void workspace;
+  return mapActionPrompt(effort, view);
 }
 
 export function fixatePrompt() {
-  return '请把当前会话已经确认的结论沉淀为 Markdown 文档，并同步更新相关任务票与地图。';
+  return fixateText();
 }
 
 export function handoffPrompt() {
-  return '请把当前会话整理成交接文档，包含目标、已完成、未完成事项与下一步，并保存到 .scratch/handoff/。';
+  return handoffText();
 }
 
 export function summaryCounts(snapshot = {}) {

@@ -540,22 +540,33 @@ await runCheck(
     mapRow?.click();
     await new Promise((r) => setTimeout(r, 350));
     const mapText = document.querySelector('.deck-map-card')?.textContent ?? '';
-    const mapDetails = document.querySelector('.deck-map-sections');
-    const collapsedByDefault = Boolean(mapDetails) && mapDetails.open === false;
-    mapDetails?.querySelector('summary')?.click();
-    const expandedByClick = mapDetails?.open === true;
+    const mapActionLabels = [...document.querySelectorAll('.deck-map-card button')].map((node) =>
+      node.textContent.trim(),
+    );
     body.dataset.mapview = String(
-      mapText.includes('Decisions so far') &&
-        mapText.includes('决定 A') &&
-        Boolean(document.querySelector('.deck-map-card .deck-markdown ul')) &&
-        mapText.includes('本图 3 张子票（已完成 1 张）') &&
-        collapsedByDefault &&
-        expandedByClick &&
-        ![...document.querySelectorAll('.deck-map-card button')].some((node) =>
-          ['打开地图', '定位地图'].includes(node.textContent.trim()),
-        ) &&
+      mapText.includes('本图 3 张子票（已完成 1 张）') &&
+        mapActionLabels.includes('继续地图') &&
+        mapActionLabels.includes('查看地图详情') &&
+        mapActionLabels.includes('查看规格正文') &&
+        !mapActionLabels.includes('打开地图') &&
+        !mapActionLabels.includes('定位地图') &&
+        !document.querySelector('.deck-map-sections') &&
         Boolean(document.querySelector('.deck-back-bar')) &&
         Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')),
+    );
+
+    [...document.querySelectorAll('.deck-map-card button')]
+      .find((node) => node.textContent.trim() === '查看地图详情')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 280));
+    const mapOpenMessages = hostMessages();
+    body.dataset.mapopen = String(
+      mapOpenMessages.some(
+        (message) =>
+          message.type === 'openFile' &&
+          message.path === 'D:\\\\work\\\\proj/.scratch/alpha/map.md' &&
+          message.workspace === 'D:\\\\work\\\\proj',
+      ) && mapOpenMessages.some((message) => message.type === 'close'),
     );
 
     window.postMessage({ source: 'agent-host', version: 1, type: 'theme', theme: 'dark' }, '*');
@@ -681,30 +692,34 @@ await runCheck(
         detailMessages.some(
           (message) =>
             message.type === 'insertPrompt' &&
-            message.text.includes('开始处理 Deck 任务：第一张票') &&
+            message.text.startsWith('/triage\\n#1\\n') &&
+            message.text.includes('按 /triage 技能诊断这张 issue') &&
             message.send === false,
         ) &&
         detailMessages.some(
           (message) =>
             message.type === 'newSession' &&
-            message.text.includes('开始处理 Deck 任务：第一张票'),
+            message.text.startsWith('/triage\\n#1\\n'),
         ),
     );
     click('返回列表');
     await new Promise((r) => setTimeout(r, 100));
     click('继续地图');
-    click('打开规格');
-    await new Promise((r) => setTimeout(r, 150));
+    click('查看规格正文');
+    await new Promise((r) => setTimeout(r, 300));
     const messages = hostMessages();
-    const open = messages.find((message) => message.type === 'openFile');
+    const open = messages.filter((message) => message.type === 'openFile').at(-1);
     body.dataset.actions = String(
       body.dataset.actions === 'true' &&
         open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/spec.md' &&
+        open?.workspace === 'D:\\\\work\\\\proj' &&
+        messages.some((message) => message.type === 'close') &&
         !messages.some((message) => message.type === 'revealPath') &&
         messages.some(
           (message) =>
             message.type === 'insertPrompt' &&
-            message.text.includes('继续 Deck 地图工作：Alpha 地图'),
+            message.text.startsWith('/wayfinder #alpha\\n\\n') &&
+            message.text.includes('请按 wayfinder 技能推进这张 map'),
         ),
     );
 
@@ -756,6 +771,7 @@ await runCheck(
   {
     render: 'true',
     mapview: 'true',
+    mapopen: 'true',
     theme: 'true',
     autorefresh: 'true',
     toolrefresh: 'true',
