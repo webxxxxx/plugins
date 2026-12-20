@@ -141,7 +141,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到统一列表，筛选与列表都按整个快照计算，
   数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。每个任务行显示
   它自己的全部 label 标签（如 bug / needs-triage / ready-for-agent），颜色与地图标签一致；
-  不再用 effort 名称冒充标签。
+  不再用 effort 名称冒充标签。任务行还会显示父票编号（优先匹配 `partOf` 指向的任务，其次
+  匹配所属 effort 的 map；无编号的本地 map 以 effort slug 作为编号），悬停 `title` 显示父票标题。
 - 面板刷新对齐 DSH 的探针节奏：面板可见时每 5 秒（DSH `probeIntervalMs`）调用 `revision` 轻量
   探针，只有 tracker 文件/在办表指纹变化才重新读取快照与在办表；页面隐藏时不探测；窗口获得焦点
   或重新可见时触发探针并限制 60 秒一次（DSH `syncFocusProbeMinMs`）；面板内操作仍立即刷新。

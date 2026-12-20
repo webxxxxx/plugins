@@ -16,6 +16,7 @@ import {
   nextStatus,
   normalizeLocalPath,
   normalizeTheme,
+  parentTicketOf,
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
@@ -209,7 +210,29 @@ assert.equal(unified[0].mapItem, true);
 assert.equal(unified[0].title, 'Alpha 地图');
 assert.deepEqual(unified[0].labels, ['custom', 'wayfinder:map']);
 assert.equal(unified[1].mapItem, false);
-assert.equal(unified[1].floor, undefined);
+const parent = parentTicketOf(
+  { ...unified[1], partOf: 'alpha' },
+  unified,
+);
+assert.equal(parent.number, 'alpha');
+assert.equal(parent.title, 'Alpha 地图');
+assert.equal(parent.kind, 'map');
+const nested = unifiedListItems({
+  efforts: [
+    {
+      slug: 'alpha',
+      map: null,
+      issues: [
+        { id: '.scratch/alpha/issues/01-parent.md', number: 1, slug: 'parent', title: '父票', isOpen: true, labels: [] },
+        { id: '.scratch/alpha/issues/02-child.md', number: 2, slug: 'child', title: '子票', isOpen: true, labels: [], partOf: '1' },
+      ],
+    },
+  ],
+});
+const nestedParent = parentTicketOf(nested[1], nested);
+assert.equal(nestedParent.number, '1');
+assert.equal(nestedParent.title, '父票');
+assert.equal(nestedParent.kind, 'issue');
 assert.deepEqual(
   filterAndSortTickets(tickets, { tickets, group: 'open' }).map((item) => item.id),
   ['a', 'b'],
