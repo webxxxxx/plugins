@@ -76,14 +76,6 @@ function renderCard(extension, actions) {
     info.append(el('div', 'agent-ext-reason', extension.reason));
   }
   const actionsRow = el('div', 'agent-ext-actions');
-  if (extension.source?.kind === 'plugin' && extension.configurable) {
-    const open = el('button', 'agent-ext-open', '打开来源插件');
-    open.type = 'button';
-    open.title = '在来源插件自己的页面中配置（不在 Agent 设置里重复）';
-    open.setAttribute('aria-label', `打开来源插件 ${extension.source.pluginId}`);
-    open.addEventListener('click', () => actions.onOpenSource?.(extension));
-    actionsRow.append(open);
-  }
   const toggle = el('button', `agent-ext-switch${extension.enabled ? ' on' : ''}`);
   toggle.type = 'button';
   toggle.setAttribute('role', 'switch');
@@ -105,8 +97,7 @@ function renderCard(extension, actions) {
  * 渲染扩展设置页。
  * @param {HTMLElement} container
  * @param {{ data: object, loading?: boolean, error?: string, busyId?: string|null,
- *   onRefresh?: () => void, onToggle?: (extension: object, enabled: boolean) => void,
- *   onOpenSource?: (extension: object) => void }} options
+ *   onRefresh?: () => void, onToggle?: (extension: object, enabled: boolean) => void }} options
  */
 export function renderExtensionSettings(container, options = {}) {
   if (!container) return;
@@ -116,7 +107,6 @@ export function renderExtensionSettings(container, options = {}) {
     busyId: options.busyId || null,
     onRefresh: options.onRefresh,
     onToggle: options.onToggle,
-    onOpenSource: options.onOpenSource,
   };
   container.replaceChildren();
   container.append(renderHeader(actions));

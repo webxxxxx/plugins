@@ -2600,7 +2600,8 @@ await runCheck(
         deckCard.textContent.includes('权限：context.read') &&
         deckCard.querySelector('.agent-ext-status')?.textContent === '已停用' &&
         deckCard.querySelector('.agent-ext-switch')?.getAttribute('aria-checked') === 'false' &&
-        Boolean(deckCard.querySelector('.agent-ext-open')),
+        !deckCard.querySelector('.agent-ext-open') &&
+        !deckCard.textContent.includes('打开来源插件'),
     );
     deckCard?.querySelector('.agent-ext-switch')?.click();
     await new Promise((r) => setTimeout(r, 260));
