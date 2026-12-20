@@ -1905,6 +1905,16 @@ await runCheck(
     body.dataset.panelfill = String(
       document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value === '继续任务',
     );
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'newSession',
+      text: '新会话任务',
+    });
+    await new Promise((r) => setTimeout(r, 450));
+    body.dataset.panelsession = String(
+      document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value === '新会话任务',
+    );
 
     iframe?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
@@ -1998,6 +2008,7 @@ await runCheck(
     panelopen: 'true',
     paneltheme: 'true',
     panelfill: 'true',
+    panelsession: 'true',
     panelsend: 'true',
     panelopenfile: 'true',
     panelreveal: 'true',

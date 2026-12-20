@@ -92,7 +92,7 @@ const tickets = [
     status: 'open',
     isOpen: true,
     type: 'task',
-    labels: ['backend', 'api'],
+    labels: ['backend', 'api', 'bug', 'needs-triage'],
     blockedBy: ['02'],
     blockedByIds: ['.scratch/alpha/issues/02-second.md'],
     partOf: 'map',
@@ -128,7 +128,7 @@ const tickets = [
     status: 'done',
     isOpen: false,
     type: 'task',
-    labels: ['done'],
+    labels: ['enhancement', 'ready-for-agent'],
     blockedBy: [],
     blockedByIds: [],
     partOf: null,
@@ -477,6 +477,11 @@ await runCheck(
         mapText.includes('决定 A') &&
         Boolean(document.querySelector('.deck-map-card .deck-markdown ul')) &&
         document.querySelectorAll('.deck-ticket.done .deck-check').length === 1 &&
+        Boolean(document.querySelector('.deck-ticket .deck-label.is-red')) &&
+        Boolean(document.querySelector('.deck-ticket .deck-label.is-amber')) &&
+        Boolean(document.querySelector('.deck-ticket .deck-label.is-green')) &&
+        Boolean(document.querySelector('.deck-ticket .deck-label.is-cyan')) &&
+        Boolean(document.querySelector('.deck-map-card .deck-label.is-purple')) &&
         mapText.includes('本图 3 张子票（已完成 1 张）') &&
         kpiValues.join(',') === '1,1,1' &&
         document.querySelectorAll('.deck-filter').length >= 5 &&
@@ -509,30 +514,46 @@ await runCheck(
       );
       button?.click();
     };
-    click('打开文件');
-    click('定位文件');
-    click('开始处理');
-    await new Promise((r) => setTimeout(r, 150));
-    const messages = hostMessages();
-    const open = messages.find((message) => message.type === 'openFile');
-    const reveal = messages.find((message) => message.type === 'revealPath');
+    const actionLabels = [...document.querySelectorAll('.deck-detail-card .deck-action-button')].map(
+      (node) => node.textContent.trim(),
+    );
+    click('实施');
+    click('新会话');
+    await new Promise((r) => setTimeout(r, 180));
+    const detailMessages = hostMessages();
     body.dataset.actions = String(
-      open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/issues/01-first.md' &&
-        reveal?.path === 'D:\\\\work\\\\proj/.scratch/alpha/issues/01-first.md' &&
-        messages.some(
+      actionLabels.join(',') === '实施,新会话' &&
+        ![...document.querySelectorAll('.deck-detail-card button')].some((node) =>
+          ['打开文件', '定位文件', '开始处理', '继续处理', '标记完成'].includes(
+            node.textContent.trim(),
+          ),
+        ) &&
+        detailMessages.some(
           (message) =>
             message.type === 'insertPrompt' &&
             message.text.includes('开始处理 Deck 任务：第一张票') &&
             message.send === false,
+        ) &&
+        detailMessages.some(
+          (message) =>
+            message.type === 'newSession' &&
+            message.text.includes('开始处理 Deck 任务：第一张票'),
         ),
     );
     click('返回列表');
     await new Promise((r) => setTimeout(r, 100));
     click('继续地图');
-    await new Promise((r) => setTimeout(r, 120));
+    click('打开地图');
+    click('定位地图');
+    await new Promise((r) => setTimeout(r, 150));
+    const messages = hostMessages();
+    const open = messages.find((message) => message.type === 'openFile');
+    const reveal = messages.find((message) => message.type === 'revealPath');
     body.dataset.actions = String(
       body.dataset.actions === 'true' &&
-        hostMessages().some(
+        open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/map.md' &&
+        reveal?.path === 'D:\\\\work\\\\proj/.scratch/alpha/map.md' &&
+        messages.some(
           (message) =>
             message.type === 'insertPrompt' &&
             message.text.includes('继续 Deck 地图工作：Alpha 地图'),
@@ -564,33 +585,8 @@ await runCheck(
       document.querySelector('.deck-detail-card')?.textContent.includes('第二张票'),
     );
 
-    // 回到第一张票并标记完成；面板随后刷新快照并 notify。
     click('返回列表');
     await new Promise((r) => setTimeout(r, 100));
-    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
-    await new Promise((r) => setTimeout(r, 250));
-    click('标记完成');
-    await new Promise((r) => setTimeout(r, 350));
-    click('返回列表');
-    await new Promise((r) => setTimeout(r, 150));
-    const updatedMessages = hostMessages();
-    const closedRows = [...document.querySelectorAll('.deck-ticket.done')];
-    body.dataset.update = String(
-      (globalThis.__panelCalls ?? []).some(
-        (call) =>
-          call.name === 'issue_update' &&
-          call.args.id === '.scratch/alpha/issues/01-first.md' &&
-          call.args.status === 'done',
-      ) &&
-        updatedMessages.some(
-          (message) =>
-            message.type === 'notify' &&
-            message.level === 'success' &&
-            message.message.includes('已更新任务状态'),
-        ) &&
-        closedRows.length >= 2 &&
-        document.querySelectorAll('.deck-ticket.done .deck-check').length >= 2,
-    );
 
     document.getElementById('refresh_button')?.click();
     document.getElementById('close_button')?.click();
@@ -607,7 +603,6 @@ await runCheck(
     actions: 'true',
     comment: 'true',
     blockerjump: 'true',
-    update: 'true',
     close: 'true',
   },
   9000,
@@ -637,11 +632,9 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 400));
     document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
     await new Promise((r) => setTimeout(r, 250));
-    const editButton = [...document.querySelectorAll('button')].find(
-      (node) => node.textContent.trim() === '标记完成',
-    );
     document.body.dataset.readonly = String(
-      !editButton && Boolean(document.querySelector('.deck-pill.is-readonly')),
+      Boolean(document.querySelector('.deck-pill.is-readonly')) &&
+        !document.querySelector('.deck-comment-form'),
     );
     window.postMessage(
       {

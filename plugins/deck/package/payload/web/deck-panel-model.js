@@ -140,6 +140,38 @@ export function ticketCounts(issues = [], tickets = issues) {
   return counts;
 }
 
+const LABEL_TONES = {
+  bug: 'red',
+  'kind:bug': 'red',
+  'type:bug': 'red',
+  'needs-triage': 'amber',
+  triage: 'amber',
+  'ready-for-agent': 'green',
+  ready: 'green',
+  'wayfinder:task': 'green',
+  enhancement: 'cyan',
+  feature: 'cyan',
+  'wayfinder:map': 'purple',
+  map: 'purple',
+  'wayfinder:grilling': 'purple',
+  discussion: 'purple',
+  'wayfinder:research': 'blue',
+  research: 'blue',
+  'wayfinder:prototype': 'orange',
+  prototype: 'orange',
+  spec: 'blue',
+};
+const LABEL_PALETTE = ['blue', 'purple', 'cyan', 'green', 'amber', 'red', 'gray'];
+
+export function labelTone(label) {
+  const normalized = String(label ?? '').trim().toLowerCase();
+  if (!normalized) return 'gray';
+  if (LABEL_TONES[normalized]) return LABEL_TONES[normalized];
+  let hash = 0;
+  for (const char of normalized) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return LABEL_PALETTE[hash % LABEL_PALETTE.length];
+}
+
 export function ticketLabels(issues = []) {
   const labels = new Set();
   for (const issue of issues ?? []) {
@@ -182,20 +214,26 @@ export function filterAndSortTickets(
 export function parseDocumentSections(body) {
   const lines = String(body ?? '').split(/\r?\n/);
   const sections = [];
+  const preamble = [];
   let current = null;
   for (const line of lines) {
     const heading = /^##\s+(.+?)\s*$/.exec(line);
     if (heading) {
       if (current && current.content.join('\n').trim()) {
         sections.push({ title: current.title, content: current.content.join('\n').trim() });
+      } else if (current === null && preamble.join('\n').trim()) {
+        sections.push({ title: '', content: preamble.join('\n').trim() });
       }
       current = { title: heading[1].trim(), content: [] };
       continue;
     }
     if (current) current.content.push(line);
+    else preamble.push(line);
   }
   if (current && current.content.join('\n').trim()) {
     sections.push({ title: current.title, content: current.content.join('\n').trim() });
+  } else if (current === null && preamble.join('\n').trim()) {
+    sections.push({ title: '', content: preamble.join('\n').trim() });
   }
   return sections;
 }
@@ -211,21 +249,6 @@ export function healthPrompt(workspace = '') {
   ];
   if (workspace) lines.push(`工作区：${workspace}`);
   return lines.join('\n');
-}
-
-export function groupIssues(issues = []) {
-  const open = [];
-  const closed = [];
-  for (const issue of issues) {
-    if (issue?.isOpen === false) closed.push(issue);
-    else open.push(issue);
-  }
-  const byOrder = (left, right) =>
-    (left.number ?? Number.MAX_SAFE_INTEGER) - (right.number ?? Number.MAX_SAFE_INTEGER) ||
-    String(left.path ?? '').localeCompare(String(right.path ?? ''));
-  open.sort(byOrder);
-  closed.sort(byOrder);
-  return { open, closed };
 }
 
 export function resolveBlockers(issue, tickets = []) {
@@ -306,6 +329,14 @@ export function summaryLine(snapshot) {
   if (snapshot.git?.branch) parts.push(`分支 ${snapshot.git.branch}`);
   if (snapshot.git?.worktrees?.length) parts.push(`worktree ${snapshot.git.worktrees.length}`);
   return parts.join(' · ');
+}
+
+export function summaryParts(snapshot) {
+  const parts = summaryLine(snapshot).split(' · ');
+  return {
+    backendLine: parts.shift() ?? '',
+    details: parts.length ? `· ${parts.join(' · ')}` : '',
+  };
 }
 
 export function canEdit(snapshot) {

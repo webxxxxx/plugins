@@ -5,7 +5,7 @@
   "fields": [
     {
       "key": "backend",
-      "label": "默认 Tracker 后端（仅 CLI/工具）",
+      "label": "默认 Tracker 后端",
       "type": "enum",
       "options": [
         { "value": "auto", "label": "自动（本地 Markdown）" },
@@ -13,7 +13,7 @@
         { "value": "local-git", "label": "本地 Markdown + git 上下文" }
       ],
       "default": "auto",
-      "description": "CLI/工具调用的默认后端；面板用头部后端图标切换并按工作区记住，不读取这里的值。auto 选本地 Markdown；local-git 额外探测仓库根、分支、worktree 与工作区状态，不访问远程。"
+      "description": "CLI/工具调用的默认后端；面板未在头部切换时跟随这里的值，切换后按工作区保存在本机 localStorage。auto 解析为本地 Markdown；local-git 额外探测仓库根、分支、worktree 与工作区状态，不访问远程。"
     },
     {
       "key": "workspace",

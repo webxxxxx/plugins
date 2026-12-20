@@ -20,9 +20,12 @@
 | `list_backends` | 列出可切换的后端适配器（`auto` 与已注册后端），供面板后端选择器使用 |
 | `pick_directory` | 打开系统文件夹选择器（Windows FolderBrowserDialog / macOS choose folder / Linux zenity/kdialog）；返回所选绝对路径或取消标志，服务会话/无桌面工具时由面板回退内置目录选择器 |
 
-所有能力都接受可选 `workspace`、`trackerRoot` 与 `backend` 参数（覆盖配置里的
-`workspace`/`tracker_root`/`backend`；`trackerRoot` 传空串表示忽略配置强制自动探测，面板始终显式传这些参数），
-读写都限制在该工作区内；`id` 是工作区相对路径（例如 `.scratch/alpha/issues/01-first.md`）。
+tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issue_comments` /
+`issue_create` / `issue_update` / `comment_add` / `init_tracker`）都接受可选 `workspace`、
+`trackerRoot` 与 `backend` 参数（覆盖配置里的 `workspace`/`tracker_root`/`backend`；
+`trackerRoot` 传空串表示忽略配置强制自动探测，面板始终显式传这些参数），读写都限制在该工作区内；
+`id` 是工作区相对路径（例如 `.scratch/alpha/issues/01-first.md`）。`list_directories`、
+`list_backends` 与 `pick_directory` 是面板辅助能力，不接受工作区/后端参数。
 
 ## 本地 Markdown 格式
 
@@ -84,22 +87,29 @@
   标题同一行显示后端（带切换图标）与 Tracker 位置（路径后带更改/刷新图标），右侧只留关闭图标。
 - 后端图标可切换 `auto`/已注册后端；选择按当前 Agent 工作区保存在 `localStorage`
   （`deck.tracker.backends.v1`），未选择时跟随插件配置，避免把配置写死进面板。
-- Tracker 位置图标优先调用 `pick_directory` 打开系统文件夹选择器（Windows 资源管理器
-  文件夹对话框 / macOS 选择文件夹 / Linux zenity 或 kdialog）；服务会话（Windows Session 0）
-  或缺少桌面工具时自动回退到内置目录选择器（`list_directories`，列出服务端绝对目录、支持
-  上一级/路径输入/当前工作区）。关联已有项目目录或 tracker 根目录（含尚无 tracker 的外部目录）
-  后按当前工作区保存在 `localStorage`（`deck.tracker.locations.v1`），重载/切换会话恢复，
-  “使用当前工作区”清除；选择外部项目路径后打开/定位文件由 Agent 权限决定。
+- Tracker 位置图标优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
+  对话框 FolderBrowserDialog / macOS `choose folder` / Linux zenity 或 kdialog）；服务会话
+  （Windows Session 0）或缺少桌面工具时自动回退到内置目录选择器（`list_directories`，列出
+  服务端绝对目录、支持上一级/路径输入/当前工作区）。关联已有项目目录或 tracker 根目录
+  （含尚无 tracker 的外部目录）后按当前工作区保存在 `localStorage`
+  （`deck.tracker.locations.v1`），重载/切换会话恢复，“使用当前工作区”清除；选择外部项目
+  路径后打开/定位文件由 Agent 权限决定。
 - 内容区对齐 DSH Deck 面板的核心页面：efforts 侧栏；地图详情卡（标题/标签/进度/子票统计、
   Destination/Notes/Decisions 等正文分段、开始/继续提示词与打开/定位）；任务列表 KPI
   （可接/阻塞/已完成）、状态/标签筛选、排序、体检提示词；任务详情页（返回列表、正文、阻塞跳转、
-  打开/定位、开始/继续/状态更新、评论列表与发送评论）。已完成任务在列表和详情中显示绿色对勾，
+  “实施/新会话”两个动作、评论列表与发送评论）。已完成任务在列表和详情中显示绿色对勾，
   状态文案统一为“已完成”。
+- 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
+  `enhancement`/`feature` 青、`wayfinder:map`/`wayfinder:grilling` 紫、`wayfinder:research` 蓝、
+  `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
+- 任务详情不再展示打开/定位/开始/继续/标记完成按钮；主操作改为“实施”（把实施提示词填入当前
+  Agent 输入框）与“新会话”（通过面板消息桥 `newSession` 新建 Agent 会话后填入提示词）。
 - 地图/规格/任务正文与评论统一用 `deck-markdown.js` 做安全 Markdown 渲染（标题、列表、引用、
   表格、代码块、行内格式与白名单链接），代码块复制按钮可用；与 Agent 的 `agent-markdown.js`
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
-- 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“开始处理/继续处理/继续地图/
-  体检”模板填入 Agent 输入框，`send:false`）、`openFile`、`revealPath`、`notify` 与 `close`；
+- 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图/体检”等模板填入
+  Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`、`revealPath`、
+  `notify` 与 `close`；
   响应 `init` / `theme` / `context`，主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
@@ -107,9 +117,10 @@
 - 当前工作区没有 effort 时显示单一“当前工作空间尚未初始化 tracker”说明与初始化表单；
   调用 `init_tracker` 创建 `map.md`/`spec.md`/`issues/` 骨架并刷新快照；只读后端禁用。
 - 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），
-  因此 tracker 文件与打开/定位路径都落在当前项目里。面板始终显式传 `workspace`、`trackerRoot`
-  与可选 `backend`，不读取 Deck 配置里的位置/后端（配置只作为 CLI/工具调用回退）；打开/定位
-  文件与“开始/继续”提示词里的路径都按工作区解析为绝对路径。
+  因此 tracker 文件与打开/定位路径都落在当前项目里。面板始终显式传 `workspace` 与
+  `trackerRoot`（不读取 Deck 配置里的位置）；`backend` 在面板未切换时跟随插件配置，切换后按
+  工作区记在 `localStorage`（`deck.tracker.backends.v1`）；打开/定位文件与“开始/继续”提示词里的
+  路径都按工作区解析为绝对路径。
 - 空状态不重复：后端仍为 CLI/工具调用保留“未找到 tracker 目录”warning，面板过滤该条。
 - `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
   `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: topbar`，
@@ -138,8 +149,9 @@
 }
 ```
 
-- `backend`：`auto`（默认，选本地 Markdown）、`local-markdown`、`local-git`，或注册到
-  `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。
+- `backend`：`auto`（默认，解析为本地 Markdown）、`local-markdown`、`local-git`，或注册到
+  `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。面板未在头部切换后端时跟随这里的值，
+  切换后按当前 Agent 工作区保存在 `localStorage`（`deck.tracker.backends.v1`）。
 - `workspace`：CLI/工具调用的默认工作区；面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置。
 - `tracker_root`：CLI/工具调用的默认 tracker 根目录；面板显式传 `trackerRoot`（空串表示强制自动探测），不读取这里的值。
 - `read_only`：强制只读模式，用于跨平台验证只读降级。

@@ -106,7 +106,7 @@ fn initial_directory(raw: Option<&str>) -> Option<PathBuf> {
 }
 
 fn picked_result(text: &str) -> PickedDirectory {
-    let trimmed = text.trim();
+    let trimmed = text.trim().trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         PickedDirectory {
             path: None,
@@ -210,24 +210,7 @@ fn pick_windows(
     let base = format!("deck-picker-{}-{stamp}", std::process::id());
     let script_path = temp.join(format!("{base}.ps1"));
     let result_path = temp.join(format!("{base}.txt"));
-    let script = format!(
-        "\u{feff}{}",
-        r#"$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = '选择 Tracker 位置'
-$dialog.ShowNewFolderButton = $true
-$initial = $args[0]
-if ($initial -and (Test-Path -LiteralPath $initial -PathType Container)) {
-  $dialog.SelectedPath = $initial
-}
-$picked = ''
-if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-  $picked = $dialog.SelectedPath
-}
-[System.IO.File]::WriteAllText($args[1], $picked, [System.Text.Encoding]::UTF8)
-"#
-    );
+    let script = windows_picker_script();
     let cleanup = |script: &Path, result: &Path| {
         let _ = fs::remove_file(script);
         let _ = fs::remove_file(result);
@@ -261,6 +244,28 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         }
         Err(error) => Err(format!("打开系统文件夹选择器失败：{error}")),
     }
+}
+
+#[cfg(windows)]
+fn windows_picker_script() -> String {
+    format!(
+        "\u{feff}{}",
+        r#"$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = '选择 Tracker 位置'
+$dialog.ShowNewFolderButton = $true
+$initial = $args[0]
+if ($initial -and (Test-Path -LiteralPath $initial -PathType Container)) {
+  $dialog.SelectedPath = $initial
+}
+$picked = ''
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  $picked = $dialog.SelectedPath
+}
+[System.IO.File]::WriteAllText($args[1], $picked, [System.Text.Encoding]::UTF8)
+"#
+    )
 }
 
 #[cfg(windows)]
@@ -314,57 +319,84 @@ fn pick_macos(initial: Option<&Path>) -> Result<PickedDirectory, String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
+fn command_available(program: &str) -> bool {
+    Command::new(program)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn pick_linux(initial: Option<&Path>) -> Result<PickedDirectory, String> {
     let initial_text = initial.map(display_path);
-    let mut zenity = Command::new("zenity");
-    zenity.args([
-        "--file-selection",
-        "--directory",
-        "--title=选择 Tracker 位置",
-    ]);
-    if let Some(path) = initial_text.as_deref() {
-        zenity.arg(format!("--filename={path}/"));
-    }
-    match run_with_timeout(&mut zenity, PICK_TIMEOUT) {
-        Ok((status, out, err)) if status.success() => {
-            let text = String::from_utf8_lossy(&out).trim().to_string();
-            Ok(picked_result(&text))
+    let mut failure = None;
+    if command_available("zenity") {
+        let mut zenity = Command::new("zenity");
+        zenity.args([
+            "--file-selection",
+            "--directory",
+            "--title=选择 Tracker 位置",
+        ]);
+        if let Some(path) = initial_text.as_deref() {
+            zenity.arg(format!("--filename={path}/"));
         }
-        Ok((status, _out, _err)) if status.code() == Some(1) => Ok(PickedDirectory {
-            path: None,
-            cancelled: true,
-        }),
-        Ok((status, _out, err)) => Err(format!(
-            "zenity 文件夹选择器失败（退出码 {:?}）：{}",
-            status.code(),
-            String::from_utf8_lossy(&err).trim()
-        )),
-        Err(error) if error.contains("No such file or directory") => {
-            let mut kdialog = Command::new("kdialog");
-            kdialog.args(["--getexistingdirectory"]);
-            if let Some(path) = initial_text.as_deref() {
-                kdialog.arg(path);
+        match run_with_timeout(&mut zenity, PICK_TIMEOUT) {
+            Ok((status, out, _err)) if status.success() => {
+                return Ok(picked_result(&String::from_utf8_lossy(&out)));
             }
-            kdialog.arg("--title").arg("选择 Tracker 位置");
-            match run_with_timeout(&mut kdialog, PICK_TIMEOUT) {
-                Ok((status, out, _err)) if status.success() => {
-                    let text = String::from_utf8_lossy(&out).trim().to_string();
-                    Ok(picked_result(&text))
+            Ok((status, _out, err)) if status.code() == Some(1) => {
+                let detail = String::from_utf8_lossy(&err);
+                let lowered = detail.to_lowercase();
+                if detail.trim().is_empty() || lowered.contains("cancel") {
+                    return Ok(PickedDirectory {
+                        path: None,
+                        cancelled: true,
+                    });
                 }
-                Ok((status, _out, _err)) if status.code() == Some(1) => Ok(PickedDirectory {
-                    path: None,
-                    cancelled: true,
-                }),
-                Ok((status, _out, err)) => Err(format!(
-                    "kdialog 文件夹选择器失败（退出码 {:?}）：{}",
+                failure = Some(format!("zenity 失败：{}", detail.trim()));
+            }
+            Ok((status, _out, err)) => {
+                failure = Some(format!(
+                    "zenity 失败（退出码 {:?}）：{}",
                     status.code(),
                     String::from_utf8_lossy(&err).trim()
-                )),
-                Err(error) => Err(format!("没有可用的系统文件夹选择器：{error}")),
+                ));
             }
+            Err(error) => failure = Some(format!("zenity 失败：{error}")),
         }
-        Err(error) => Err(format!("打开系统文件夹选择器失败：{error}")),
     }
+    if command_available("kdialog") {
+        let mut kdialog = Command::new("kdialog");
+        kdialog.args(["--getexistingdirectory"]);
+        if let Some(path) = initial_text.as_deref() {
+            kdialog.arg(path);
+        }
+        kdialog.arg("--title").arg("选择 Tracker 位置");
+        match run_with_timeout(&mut kdialog, PICK_TIMEOUT) {
+            Ok((status, out, _err)) if status.success() => {
+                return Ok(picked_result(&String::from_utf8_lossy(&out)));
+            }
+            Ok((status, _out, _err)) if status.code() == Some(1) => {
+                return Ok(PickedDirectory {
+                    path: None,
+                    cancelled: true,
+                });
+            }
+            Ok((status, _out, err)) => {
+                failure = Some(format!(
+                    "kdialog 失败（退出码 {:?}）：{}",
+                    status.code(),
+                    String::from_utf8_lossy(&err).trim()
+                ));
+            }
+            Err(error) => failure = Some(format!("kdialog 失败：{error}")),
+        }
+    }
+    Err(failure.unwrap_or_else(|| "没有可用的系统文件夹选择器（zenity/kdialog）".to_string()))
 }
 
 fn root_listing() -> Result<DirectoryListing, String> {
@@ -481,5 +513,21 @@ mod tests {
         let picked = picked_result("D:\\work\\proj\n");
         assert!(!picked.cancelled);
         assert!(picked.path.is_some());
+        let bom = picked_result("\u{feff}D:\\work\\proj");
+        assert_eq!(
+            bom.path
+                .as_deref()
+                .map(|path| path.trim_start_matches('\u{feff}')),
+            Some("D:/work/proj")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_picker_script_is_utf8_with_bom_and_uses_folder_dialog() {
+        let script = windows_picker_script();
+        assert!(script.starts_with('\u{feff}'));
+        assert!(script.contains("FolderBrowserDialog"));
+        assert!(script.contains("WriteAllText"));
     }
 }

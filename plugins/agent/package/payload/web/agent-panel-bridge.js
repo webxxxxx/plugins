@@ -12,6 +12,7 @@ const PANEL_MAX_TTL_SECS = 7 * 24 * 60 * 60;
 const PANEL_MESSAGE_TYPES = new Set([
   'ready',
   'insertPrompt',
+  'newSession',
   'openFile',
   'revealPath',
   'notify',
@@ -23,6 +24,11 @@ const PANEL_SCHEMAS = {
   close: { fields: [], required: [], permission: null },
   insertPrompt: {
     fields: ['text', 'send'],
+    required: ['text'],
+    permission: 'composer.insert',
+  },
+  newSession: {
+    fields: ['text'],
     required: ['text'],
     permission: 'composer.insert',
   },
@@ -107,6 +113,12 @@ export function validatePanelMessage(raw, permissions = []) {
       ok: true,
       message: { type: raw.type, text: raw.text, send: raw.send === true },
     };
+  }
+  if (raw.type === 'newSession') {
+    if (!validText(raw.text, PANEL_MAX_PROMPT_CHARS)) {
+      return { ok: false, error: 'newSession.text 必须为 1..8000 个非空字符' };
+    }
+    return { ok: true, message: { type: raw.type, text: raw.text } };
   }
   if (raw.type === 'openFile' || raw.type === 'revealPath') {
     if (!validPath(raw.path)) {

@@ -29,6 +29,7 @@ const panelHost = createPanelHost({
     iconSvg(ICON_PATHS[name] ? name : 'layers', size),
   actions: {
     insertPrompt: (text, options) => panelInsertPrompt(text, options),
+    newSession: (text) => panelNewSession(text),
     openFile: (path) => openFilePath(path),
     revealPath: (path) => revealFilePath(path),
     notify: (message, level) => showToast(message, level === 'error' ? 6000 : 4000),
@@ -7088,14 +7089,29 @@ function drainQueuedPrompt() {
   sendPrompt(next.text, { visible: true, queuedAttachments: next.attachments });
 }
 
+async function createNewSession() {
+  const args = view.selectedProject ? { project: view.selectedProject } : {};
+  await ui.invoke('session_new', args, { timeoutMs: 30000 });
+  closeMobileSidebar();
+  view.stream = null;
+  view.usage = null;
+  await refresh();
+}
+
 async function newSession() {
   try {
-    const args = view.selectedProject ? { project: view.selectedProject } : {};
-    await ui.invoke('session_new', args, { timeoutMs: 30000 });
-    closeMobileSidebar();
-    view.stream = null;
-    view.usage = null;
-    await refresh();
+    await createNewSession();
+  } catch (error) {
+    showError(`新建会话失败：${error.message ?? error}`);
+  }
+}
+
+async function panelNewSession(text) {
+  try {
+    await createNewSession();
+    if (!panelInsertPrompt(text, { send: false })) {
+      showToast('新会话已创建，但当前无法填入提示词，请切换回主会话', 5000);
+    }
   } catch (error) {
     showError(`新建会话失败：${error.message ?? error}`);
   }
