@@ -22,6 +22,9 @@ The diff is `git diff --merge-base <fixed-point>` plus the untracked files (`git
 
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
 
+
+**无 shell/exec 的子代理环境**：主代理先把 `git diff --merge-base <fixed-point>`、commit 列表与未跟踪文件列表写入临时文件，并把文件路径放进子代理 prompt；子代理直接用 `read_file` 读取该 diff，不要对仓库根目录执行全量 `grep`/`glob` 来寻找上下文。只有 diff 中明确引用、需要核对的单个文件才按路径读取；标准/规格文档也只读 prompt 中列出的文件。
+
 ### 2. Identify the spec source
 
 Look for the originating spec, in this order:
@@ -61,13 +64,13 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 **Standards sub-agent prompt** should include:
 
-- Both diff commands and the commit list.
+- Both diff commands and the commit list（无 shell 时用主代理预生成的 diff 文件路径替代，子代理直接读取，不做全仓搜索）.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
 - The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces."
 
 **Spec sub-agent prompt** should include:
 
-- Both diff commands and the commit list.
+- Both diff commands and the commit list（无 shell 时用主代理预生成的 diff 文件路径替代，子代理直接读取，不做全仓搜索）.
 - The path or fetched contents of the spec.
 - The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding."
 
