@@ -192,7 +192,8 @@ async function processFenceUnit(unit, active, context) {
       console.warn(`内容增强器 ${enhancer.id} 识别失败`, error);
       continue;
     }
-    if (!match || isCancelled(context)) return;
+    if (isCancelled(context)) return;
+    if (!match) continue;
     let rendered;
     try {
       rendered = await enhancer.render(match, context);

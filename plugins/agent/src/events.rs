@@ -32,13 +32,21 @@ pub fn message_json(message: &Message) -> Value {
             })
         })
         .collect();
-    json!({
+    let mut value = json!({
         "role": role_name(message.role),
         "content": message.content,
         "tool_calls": tool_calls,
         "tool_call_id": message.tool_call_id,
         "image_count": message.images.len(),
-    })
+    });
+    if let Some(responses) = message
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("interaction_responses"))
+    {
+        value["interaction_responses"] = responses.clone();
+    }
+    value
 }
 
 /// 把历史消息映射成前端消息列表。
@@ -237,6 +245,7 @@ mod tests {
             tool_calls: vec![ToolCall::new("call-1", "exec", "{\"argv\":[\"echo\"]}")],
             tool_call_id: None,
             images: Vec::new(),
+            metadata: None,
         };
         let value = message_json(&message);
         assert_eq!(value["tool_calls"][0]["name"], "exec");

@@ -25,6 +25,23 @@
           }
         ]
       }
+    },
+    {
+      "id": "question",
+      "title": "提问选项",
+      "description": "用 question 围栏在回复里渲染单选/多选控件，并在下一轮只提交选择结果",
+      "type": "interactive",
+      "entry": "extensions/question/index.js",
+      "permissions": [],
+      "model": {
+        "syntax": [
+          {
+            "language": "question",
+            "description": "需要用户做选择时，用 question 围栏输出 JSON 题目（id/title/multiple/options）；每个选项含 id 与 label。不要在围栏里写额外字段。",
+            "example": "```question\n{\n  \"id\": \"deploy-mode\",\n  \"title\": \"选择部署方式\",\n  \"multiple\": false,\n  \"options\": [\n    {\"id\": \"docker\", \"label\": \"Docker 部署\"},\n    {\"id\": \"native\", \"label\": \"原生二进制\"}\n  ]\n}\n```"
+          }
+        ]
+      }
     }
   ]
 }

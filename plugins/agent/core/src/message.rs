@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::tool::ToolCall;
 
@@ -39,6 +40,8 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
     pub images: Vec<ImageInput>,
+    /// 持久化到用户消息的受控结构化元数据（如 interaction_responses）；模型请求不读它。
+    pub metadata: Option<Value>,
 }
 
 impl Message {
@@ -51,6 +54,7 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
             images: Vec::new(),
+            metadata: None,
         }
     }
 
@@ -78,6 +82,7 @@ impl Message {
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
+            metadata: None,
         }
     }
 
@@ -90,6 +95,7 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
             images,
+            metadata: None,
         }
     }
 
@@ -102,6 +108,7 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
             images: Vec::new(),
+            metadata: None,
         }
     }
 }

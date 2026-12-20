@@ -1,0 +1,200 @@
+// 内置交互扩展：受控 question 围栏 -> 单选/多选控件。
+// 选择结果由核心 InteractionStateStore 保存，下一轮 chat 只携带选择结果。
+
+const MAX_ID = 64;
+const MAX_TITLE = 300;
+const MAX_DESCRIPTION = 1000;
+const MAX_OPTION_LABEL = 300;
+const MAX_OPTIONS = 50;
+const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function cleanText(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function parseQuestion(code) {
+  let raw;
+  try {
+    raw = JSON.parse(code);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.some((key) => !['id', 'title', 'description', 'multiple', 'options'].includes(key))) {
+    return null;
+  }
+  if (!SLUG.test(raw.id ?? '') || !cleanText(raw.title, MAX_TITLE)) return null;
+  if (
+    raw.description !== undefined &&
+    raw.description !== null &&
+    !cleanText(raw.description, MAX_DESCRIPTION)
+  ) {
+    return null;
+  }
+  if (raw.multiple !== undefined && typeof raw.multiple !== 'boolean') return null;
+  if (!Array.isArray(raw.options) || raw.options.length < 1 || raw.options.length > MAX_OPTIONS) {
+    return null;
+  }
+  const seen = new Set();
+  const options = [];
+  for (const option of raw.options) {
+    if (!option || typeof option !== 'object' || Array.isArray(option)) return null;
+    if (Object.keys(option).some((key) => !['id', 'label'].includes(key))) return null;
+    if (!SLUG.test(option.id ?? '') || !cleanText(option.label, MAX_OPTION_LABEL)) return null;
+    if (seen.has(option.id)) return null;
+    seen.add(option.id);
+    options.push({ id: option.id, label: option.label });
+  }
+  return {
+    id: raw.id,
+    title: raw.title,
+    description: raw.description ?? null,
+    multiple: raw.multiple === true,
+    options,
+  };
+}
+
+function labelsFor(definition, selected) {
+  const labels = selected.map(
+    (id) => definition.options.find((option) => option.id === id)?.label ?? id,
+  );
+  return labels.join('、') || '未选择';
+}
+
+export default {
+  activate(context) {
+    const store = context.interactions.store;
+    return context.interactions.register({
+      kind: 'question',
+      matches(unit) {
+        return unit.kind === 'fence' && unit.lang === 'question';
+      },
+      parse: parseQuestion,
+      summarize(definition, selected) {
+        return labelsFor(definition, selected);
+      },
+      render(definition, renderContext) {
+        const sessionId = renderContext.sessionId ?? '';
+        const sourceMessageIndex = Number.isInteger(renderContext.sourceMessageIndex)
+          ? renderContext.sourceMessageIndex
+          : -1;
+        const query = {
+          sessionId,
+          kind: 'question',
+          interactionId: definition.id,
+          sourceMessageIndex,
+        };
+        const readOnly =
+          Boolean(renderContext.readOnly) ||
+          sourceMessageIndex < 0 ||
+          Boolean(renderContext.signal?.aborted);
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'agent-interaction agent-question';
+        wrapper.dataset.interactionKind = 'question';
+        wrapper.dataset.interactionId = definition.id;
+        if (sourceMessageIndex >= 0) {
+          wrapper.dataset.sourceMessageIndex = String(sourceMessageIndex);
+        }
+
+        const titleRow = document.createElement('div');
+        titleRow.className = 'agent-question-title-row';
+        const title = document.createElement('div');
+        title.className = 'agent-question-title';
+        title.textContent = definition.title;
+        const mode = document.createElement('span');
+        mode.className = 'agent-question-mode';
+        mode.textContent = definition.multiple ? '多选' : '单选';
+        titleRow.append(title, mode);
+        wrapper.append(titleRow);
+        if (definition.description) {
+          const description = document.createElement('div');
+          description.className = 'agent-question-description';
+          description.textContent = definition.description;
+          wrapper.append(description);
+        }
+
+        const list = document.createElement('div');
+        list.className = 'agent-question-options';
+        const controls = new Map();
+        for (const option of definition.options) {
+          const label = document.createElement('label');
+          label.className = 'agent-question-option';
+          const input = document.createElement('input');
+          input.type = definition.multiple ? 'checkbox' : 'radio';
+          input.name = `agent-question-${sourceMessageIndex}-${definition.id}`;
+          input.value = option.id;
+          input.dataset.optionId = option.id;
+          const text = document.createElement('span');
+          text.className = 'agent-question-label';
+          text.textContent = option.label;
+          label.append(input, text);
+          list.append(label);
+          controls.set(option.id, input);
+          input.addEventListener('change', () => {
+            if (readOnly || store.isAnswered(query)) {
+              sync();
+              return;
+            }
+            store.toggle(query, option.id, definition.multiple);
+          });
+        }
+        wrapper.append(list);
+
+        const status = document.createElement('div');
+        status.className = 'agent-question-status';
+        status.setAttribute('role', 'status');
+        const hint = document.createElement('div');
+        hint.className = 'agent-question-hint';
+        wrapper.append(status, hint);
+
+        function sync() {
+          const answer = store.answerFor(query);
+          const selected = answer ? answer.selected : store.selectionFor(query);
+          const answered = Boolean(answer);
+          wrapper.classList.toggle('is-answered', answered);
+          for (const [id, input] of controls) {
+            const checked = selected.includes(id);
+            input.checked = checked;
+            input.disabled =
+              readOnly || answered || Boolean(renderContext.signal?.aborted);
+            input.closest('.agent-question-option')?.classList.toggle('selected', checked);
+          }
+          if (answered) {
+            status.textContent = `已提交：${labelsFor(definition, selected)}`;
+            hint.textContent = '该选择已提交并发送给模型。';
+          } else if (selected.length) {
+            status.textContent = `已选择：${labelsFor(definition, selected)}`;
+            hint.textContent = renderContext.readOnly
+              ? '只读会话中不能提交交互选择。'
+              : '点击发送按钮提交；可同时输入文字。';
+          } else {
+            status.textContent = definition.multiple ? '请选择一个或多个选项' : '请选择一个选项';
+            hint.textContent = renderContext.readOnly
+              ? '只读会话中不能提交交互选择。'
+              : '点击发送按钮提交；可同时输入文字。';
+          }
+        }
+
+        const unsubscribe = store.subscribe(() => {
+          if (!wrapper.isConnected) {
+            unsubscribe();
+            return;
+          }
+          sync();
+        });
+        renderContext.signal?.addEventListener(
+          'abort',
+          () => {
+            unsubscribe();
+            wrapper.classList.add('is-cancelled');
+          },
+          { once: true },
+        );
+        sync();
+        return wrapper;
+      },
+    });
+  },
+};

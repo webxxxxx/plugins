@@ -291,13 +291,30 @@ impl Session {
                     let skill = catalog.skill(&invocation.skill_name)?;
                     let hidden = vec![Message::system(render_skill_content(skill))];
                     return self
-                        .run_with_context(prompt, hidden, CancelToken::new(), images)
+                        .run_with_context(prompt, hidden, CancelToken::new(), images, None)
                         .await;
                 }
                 None => {}
             }
         }
-        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images)
+        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, None)
+            .await
+    }
+
+    /// 运行一个可携带受控用户消息元数据的回合（交互响应等）。
+    ///
+    /// 带元数据的回合不解析 slash 命令：用户输入是普通文本 + 结构化选择结果，
+    /// 避免以 `/` 开头的正文被误当成命令执行。
+    pub async fn run_with_images_and_metadata(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<ImageInput>,
+        metadata: Option<Value>,
+    ) -> Result<Run, CoreError> {
+        if metadata.is_none() {
+            return self.run_with_images(prompt, images).await;
+        }
+        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, metadata)
             .await
     }
 
@@ -320,7 +337,7 @@ impl Session {
         prompt: impl Into<String>,
         cancel: CancelToken,
     ) -> Result<Run, CoreError> {
-        self.run_with_context(prompt, Vec::new(), cancel, Vec::new())
+        self.run_with_context(prompt, Vec::new(), cancel, Vec::new(), None)
             .await
     }
 
@@ -330,6 +347,7 @@ impl Session {
         hidden_context: Vec<Message>,
         cancel: CancelToken,
         images: Vec<ImageInput>,
+        metadata: Option<Value>,
     ) -> Result<Run, CoreError> {
         let (turn_id, tx, rx) = {
             let mut state = self
@@ -346,7 +364,8 @@ impl Session {
             (turn_id, tx, rx)
         };
         let inner = Arc::clone(&self.inner);
-        let user_message = Message::user_with_images(prompt.into(), images);
+        let mut user_message = Message::user_with_images(prompt.into(), images);
+        user_message.metadata = metadata;
         let task_cancel = cancel.clone();
 
         tokio::spawn(async move {
@@ -1338,6 +1357,7 @@ impl SessionInner {
             tool_calls,
             tool_call_id: message.tool_call_id.clone(),
             images: message.images.clone(),
+            metadata: message.metadata.clone(),
         };
         self.deps
             .store
