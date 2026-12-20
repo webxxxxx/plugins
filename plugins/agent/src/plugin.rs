@@ -2016,6 +2016,24 @@ impl AgentPlugin {
         self.bridge.set_remembered(session_id, &approved_tools);
     }
 
+    fn session_allows_outside_workspace(
+        &self,
+        session_id: SessionId,
+        root_session_id: Option<SessionId>,
+    ) -> bool {
+        let overrides = self
+            .session_overrides
+            .lock()
+            .expect("session override lock poisoned");
+        let mode = match overrides.sessions.get(&session_id.to_string()) {
+            Some(entry) => entry.mode.clone(),
+            None => root_session_id
+                .and_then(|root| overrides.sessions.get(&root.to_string()))
+                .and_then(|entry| entry.mode.clone()),
+        };
+        mode.as_deref() == Some("full_access")
+    }
+
     fn active_session_id(&self) -> Option<SessionId> {
         self.runtime.block_on(async {
             let state = self.state.lock().await;
@@ -2791,9 +2809,8 @@ impl AgentPlugin {
         };
         let canonical =
             std::fs::canonicalize(&candidate).map_err(|_| format!("文件不存在：{raw_path}"))?;
-        let allow_outside = self
-            .bridge
-            .allows_outside_workspace(policy_session_id, root_session_id);
+        let allow_outside =
+            self.session_allows_outside_workspace(policy_session_id, root_session_id);
         if !canonical.starts_with(&workspace_canon) && !allow_outside {
             return Err(
                 "文件路径超出当前项目工作区（仅完全权限会话可访问工作区外文件）".to_string(),
@@ -10205,6 +10222,14 @@ mod tests {
             download["base64"],
             base64::engine::general_purpose::STANDARD.encode("outside")
         );
+        // 切到新会话后，原 full_access 会话不在活动状态，也应能打开工作区外文件。
+        call_json(&mut plugin, "session_new", &json!({}));
+        let inactive = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({"session_id": state["session_id"], "path": outside}),
+        );
+        assert_eq!(inactive["text"], "outside");
         call_json(
             &mut plugin,
             "session_set_options",
