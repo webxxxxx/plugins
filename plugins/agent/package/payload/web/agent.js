@@ -1,5 +1,7 @@
 import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './agent-markdown.js';
+import { enhanceContent } from './agent-content.js';
+import './agent-content-enhancers.js';
 
 const ui = pluginUI();
 const byId = (id) => document.querySelector(`[data-a2ui-id="${id}"]`);
@@ -3190,10 +3192,6 @@ function baseName(filePath) {
   return parts.length > 0 ? parts[parts.length - 1] : String(filePath ?? '');
 }
 
-function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function createFileChip(filePath, label) {
   const wrap = document.createElement('span');
   wrap.className = 'agent-file-chip';
@@ -3217,6 +3215,14 @@ function createFileChip(filePath, label) {
   return wrap;
 }
 
+function enhanceAssistantContent(content, filePaths, signal = null) {
+  enhanceContent(content, {
+    filePaths,
+    renderFileChip: (filePath, label) => createFileChip(filePath, label),
+    signal,
+  });
+}
+
 function writtenFilesByTurn(messages, turnOffset = 0) {
   const result = new Map();
   let turn = Number(turnOffset) || 0;
@@ -3235,56 +3241,6 @@ function writtenFilesByTurn(messages, turnOffset = 0) {
     }
   }
   return result;
-}
-
-function highlightFileLinks(root, filePaths) {
-  if (!root || !Array.isArray(filePaths) || filePaths.length === 0) return;
-  const mapping = new Map();
-  for (const raw of filePaths) {
-    const path = String(raw ?? '').trim();
-    if (!path) continue;
-    mapping.set(path, path);
-    const name = baseName(path);
-    if (name && !mapping.has(name)) mapping.set(name, path);
-  }
-  if (mapping.size === 0) return;
-  const candidates = [...mapping.keys()].sort((left, right) => right.length - left.length);
-  const pattern = new RegExp(candidates.map(escapeRegExp).join('|'), 'g');
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (node) => {
-    const parent = node.parentElement;
-    if (!parent) return NodeFilter.FILTER_REJECT;
-    if (parent.closest('pre, a, button, .agent-file-chip, .md-code-block')) {
-      return NodeFilter.FILTER_REJECT;
-    }
-    return node.nodeValue && node.nodeValue.trim()
-      ? NodeFilter.FILTER_ACCEPT
-      : NodeFilter.FILTER_REJECT;
-  });
-  const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
-  for (const node of nodes) {
-    const text = node.nodeValue ?? '';
-    pattern.lastIndex = 0;
-    if (!pattern.test(text)) continue;
-    pattern.lastIndex = 0;
-    const fragment = document.createDocumentFragment();
-    let lastIndex = 0;
-    let match;
-    while ((match = pattern.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        fragment.append(document.createTextNode(text.slice(lastIndex, match.index)));
-      }
-      const filePath = mapping.get(match[0]);
-      const chip = createFileChip(filePath, match[0]);
-      chip.classList.add('inline');
-      fragment.append(chip);
-      lastIndex = match.index + match[0].length;
-    }
-    if (lastIndex < text.length) {
-      fragment.append(document.createTextNode(text.slice(lastIndex)));
-    }
-    node.replaceWith(fragment);
-  }
 }
 
 function processSkillName(message) {
@@ -3640,14 +3596,14 @@ function appendToolResult(container, message, toolName) {
   return details;
 }
 
-function appendAssistantMessage(container, message, filePaths = []) {
+function appendAssistantMessage(container, message, filePaths = [], signal = null) {
   const node = document.createElement('div');
   node.className = 'agent-msg agent-assistant';
   if (message.content) {
     const content = document.createElement('div');
     content.className = 'agent-content';
     content.innerHTML = renderMarkdown(message.content);
-    highlightFileLinks(content, filePaths);
+    enhanceAssistantContent(content, filePaths, signal);
     node.append(content);
   }
   for (const call of message.tool_calls ?? []) appendToolCard(node, call);
@@ -3767,6 +3723,7 @@ function estimateVirtualBlockHeight(block) {
 function destroyVirtualList() {
   const vl = view.virtualList;
   if (!vl) return;
+  for (const el of vl.mounted.values()) el._contentController?.abort();
   if (vl.observer) vl.observer.disconnect();
   if (vl.raf !== null && vl.raf !== undefined) {
     if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(vl.raf);
@@ -3840,6 +3797,7 @@ function mountVirtualBlock(vl, index) {
 function unmountVirtualBlock(vl, index) {
   const el = vl.mounted.get(index);
   if (!el) return;
+  el._contentController?.abort();
   if (vl.observer) vl.observer.unobserve(el);
   el.remove();
   vl.mounted.delete(index);
@@ -3951,6 +3909,9 @@ function renderBlockElement(block, context) {
   const el = document.createElement('div');
   el.className = 'agent-virtual-block';
   if (block.userTurn != null) el.classList.add('agent-turn-block');
+  const contentController = new AbortController();
+  el._contentController = contentController;
+  const contentSignal = contentController.signal;
   const pendingContexts = [];
   const toolNames = new Map();
   const toolCards = new Map();
@@ -4006,7 +3967,11 @@ function renderBlockElement(block, context) {
         const content = document.createElement('div');
         content.className = 'agent-content';
         content.innerHTML = renderMarkdown(message.content);
-        highlightFileLinks(content, context.turnFiles.get(turnNumber) ?? []);
+        enhanceAssistantContent(
+          content,
+          context.turnFiles.get(turnNumber) ?? [],
+          contentSignal,
+        );
         wrapper.append(label, content);
         addStep('思考', wrapper);
       }
@@ -4036,7 +4001,12 @@ function renderBlockElement(block, context) {
       currentProcess = null;
       const wrapper = document.createElement('div');
       wrapper.className = 'agent-msg';
-      appendAssistantMessage(wrapper, message, context.turnFiles.get(turnNumber) ?? []);
+      appendAssistantMessage(
+        wrapper,
+        message,
+        context.turnFiles.get(turnNumber) ?? [],
+        contentSignal,
+      );
       el.append(wrapper);
       rendered += 1;
     } else {
