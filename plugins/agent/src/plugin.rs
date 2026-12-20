@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    host_tool_allowed, readable_host_tool_name, AgentEvent, ApprovalDecision, ApprovalHandler,
-    ApprovalRequest, ContextPolicy, Core, CoreConfig, HostMcpTool, HostToolAlternative,
-    HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput, JobManager, JsonlSessionStore,
-    Message, OpenAiProvider, OpenAiProviderConfig, PluginError, Role, Run, Session, SessionAccess,
-    SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore, SkillCatalog,
-    SvcdPluginClient, ToolPermission, TurnId, Usage,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool,
+    HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput,
+    JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
+    host_tool_allowed, readable_host_tool_name,
+    Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
+    ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -240,10 +240,13 @@ impl ApprovalHandler for ApprovalBridge {
         session_id: SessionId,
         root_session_id: Option<SessionId>,
     ) -> bool {
-        let policies = self.policies.lock().expect("approval policy lock poisoned");
-        let policy = policies
-            .get(&session_id)
-            .or_else(|| root_session_id.and_then(|root| policies.get(&root)));
+        let policies = self
+            .policies
+            .lock()
+            .expect("approval policy lock poisoned");
+        let policy = policies.get(&session_id).or_else(|| {
+            root_session_id.and_then(|root| policies.get(&root))
+        });
         policy.and_then(|policy| policy.mode.as_deref()) == Some("full_access")
     }
 
@@ -252,7 +255,11 @@ impl ApprovalHandler for ApprovalBridge {
             let policies = self.policies.lock().expect("approval policy lock poisoned");
             policies
                 .get(&request.session_id)
-                .or_else(|| request.root_session_id.and_then(|root| policies.get(&root)))
+                .or_else(|| {
+                    request
+                        .root_session_id
+                        .and_then(|root| policies.get(&root))
+                })
                 .cloned()
         };
         let session_auto = policy.as_ref().and_then(|policy| policy.auto_approve);
@@ -748,11 +755,7 @@ fn trim_messages_for_frame(messages: Value) -> (Value, usize, usize) {
         return (Value::Array(Vec::new()), total, user_turn_count(&items));
     }
     let user_turns_before = user_turn_count(&items[..start]);
-    (
-        Value::Array(items.split_off(start)),
-        start,
-        user_turns_before,
-    )
+    (Value::Array(items.split_off(start)), start, user_turns_before)
 }
 
 fn compactions_json(records: &[SessionRecord]) -> Value {
@@ -1053,7 +1056,11 @@ fn build_system_prompt(
     prompt
 }
 
-fn build_runtime_context(config: &Config, preset: &Preset, host_tools_available: bool) -> String {
+fn build_runtime_context(
+    config: &Config,
+    preset: &Preset,
+    host_tools_available: bool,
+) -> String {
     let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
     let platform = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
     let shell_hint = if cfg!(target_os = "windows") {
@@ -1511,14 +1518,15 @@ fn load_host_tool_catalog_with_client(
     if !enabled {
         return None;
     }
-    let value =
-        match runtime.block_on(client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER }))) {
-            Ok(value) => value,
-            Err(error) => {
-                log_warn!("读取宿主工具失败：{error}");
-                return None;
-            }
-        };
+    let value = match runtime.block_on(
+        client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            log_warn!("读取宿主工具失败：{error}");
+            return None;
+        }
+    };
     let value = decode_mcp_value(value);
     let Some(items) = value.get("tools").and_then(Value::as_array) else {
         log_warn!("宿主 local server 返回工具清单格式无效");
@@ -1544,13 +1552,13 @@ fn load_host_tool_catalog_with_client(
             continue;
         }
         let source_description = mcp_item_description(item, name).to_string();
-        let raw_schema = item.get("inputSchema").cloned().unwrap_or(Value::Null);
+        let raw_schema = item
+            .get("inputSchema")
+            .cloned()
+            .unwrap_or(Value::Null);
         let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
         let permission = mcp_tool_permission(item);
-        let plugin = name
-            .split_once('.')
-            .map(|(plugin, _)| plugin)
-            .unwrap_or(name);
+        let plugin = name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name);
         let plugin_display = display_names
             .get(plugin)
             .cloned()
@@ -1747,7 +1755,12 @@ fn build_core(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(context.extension_prompt);
     }
-    for tool in load_mcp_tools_with_client(runtime, mcp, workspace, Arc::clone(&host_client)) {
+    for tool in load_mcp_tools_with_client(
+        runtime,
+        mcp,
+        workspace,
+        Arc::clone(&host_client),
+    ) {
         core_config = core_config.with_tool(Arc::new(tool));
     }
     core_config = core_config
@@ -2325,10 +2338,7 @@ impl AgentPlugin {
                 Vec::new()
             }
         };
-        (
-            self.build_session_index_entry(meta, fingerprint, &messages),
-            true,
-        )
+        (self.build_session_index_entry(meta, fingerprint, &messages), true)
     }
 
     fn active_path(&self) -> PathBuf {
@@ -2651,10 +2661,9 @@ impl AgentPlugin {
         let (running, session_id, context) = self.runtime.block_on(async {
             let active = {
                 let state = self.state.lock().await;
-                state
-                    .active
-                    .as_ref()
-                    .map(|active| (active.running, active.id, Arc::clone(&active.session)))
+                state.active.as_ref().map(|active| {
+                    (active.running, active.id, Arc::clone(&active.session))
+                })
             };
             match active {
                 Some((running, id, session)) => {
@@ -2957,7 +2966,11 @@ impl AgentPlugin {
             }
             None => {
                 let session = self.ensure_session().await?;
-                (session.workspace().to_path_buf(), session.id(), None)
+                (
+                    session.workspace().to_path_buf(),
+                    session.id(),
+                    None,
+                )
             }
         };
         let workspace_canon = std::fs::canonicalize(&workspace)
@@ -3209,13 +3222,7 @@ impl AgentPlugin {
                     continue;
                 };
                 let nested_parent = parse_session_id(&id_text).unwrap_or(child_id);
-                queue.push((
-                    nested_id,
-                    nested_parent,
-                    depth + 1,
-                    reference.prompt,
-                    reference.name,
-                ));
+                queue.push((nested_id, nested_parent, depth + 1, reference.prompt, reference.name));
             }
         }
         for meta in metas.values() {
@@ -3375,8 +3382,7 @@ impl AgentPlugin {
             let end = limit
                 .map(|limit| (start + limit).min(message_total))
                 .unwrap_or(message_total);
-            let (messages, trimmed, _) =
-                trim_messages_for_frame(messages_json(&loaded.messages[start..end]));
+            let (messages, trimmed, _) = trim_messages_for_frame(messages_json(&loaded.messages[start..end]));
             let actual_start = start + trimmed;
             let user_turns_before = loaded.messages[..actual_start]
                 .iter()
@@ -3925,10 +3931,7 @@ impl AgentPlugin {
         )?;
         self.replace_core_and_resume_active(core, "保存模型配置后恢复当前会话失败：")?;
         save_model_config(&self.data_dir, &next)?;
-        *self
-            .model_config
-            .lock()
-            .expect("model config lock poisoned") = next.clone();
+        *self.model_config.lock().expect("model config lock poisoned") = next.clone();
         Ok(json!({
             "ok": true,
             "active_preset": preset.id,
@@ -6872,7 +6875,10 @@ fn is_internal_attachments_dir(relative: &Path) -> bool {
     if first == Some("attachments") {
         return true;
     }
-    components.next().and_then(|part| part.as_os_str().to_str()) == Some("attachments")
+    components
+        .next()
+        .and_then(|part| part.as_os_str().to_str())
+        == Some("attachments")
 }
 
 fn hidden_child_session_ids(
@@ -7416,11 +7422,7 @@ mod tests {
         ])
     }
 
-    fn start_steer_model() -> (
-        String,
-        std::sync::mpsc::Receiver<()>,
-        std::sync::mpsc::Sender<()>,
-    ) {
+    fn start_steer_model() -> (String, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -7485,7 +7487,9 @@ mod tests {
         format!("http://{address}/v1")
     }
 
-    fn start_interaction_model(question: String) -> (String, std::sync::mpsc::Receiver<String>) {
+    fn start_interaction_model(
+        question: String,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -7718,8 +7722,7 @@ mod tests {
                 "结构无效",
             ),
         ] {
-            let error = match plugin.call("chat", &json!({"prompt":"","interaction_responses":bad}))
-            {
+            let error = match plugin.call("chat", &json!({"prompt":"","interaction_responses":bad})) {
                 ToolOutcome::Error(message) => message,
                 _ => panic!("expected error, got unexpected outcome"),
             };
@@ -7773,10 +7776,7 @@ mod tests {
             ToolOutcome::Error(message) => message,
             _ => panic!("expected expired in fork, got unexpected outcome"),
         };
-        assert!(
-            expired_in_fork.contains("已提交或已过期"),
-            "{expired_in_fork}"
-        );
+        assert!(expired_in_fork.contains("已提交或已过期"), "{expired_in_fork}");
 
         call_json(
             &mut plugin,
@@ -7806,14 +7806,12 @@ mod tests {
     #[test]
     fn trim_keeps_interaction_responses_in_retained_messages() {
         let mut user = Message::user("");
-        user.metadata = Some(InteractionKindRegistry::metadata_value(&[
-            crate::interactions::InteractionResponse {
-                kind: "question".into(),
-                interaction_id: "deploy-mode".into(),
-                source_message_index: 0,
-                selected: vec!["docker".into()],
-            },
-        ]));
+        user.metadata = Some(InteractionKindRegistry::metadata_value(&[crate::interactions::InteractionResponse {
+            kind: "question".into(),
+            interaction_id: "deploy-mode".into(),
+            source_message_index: 0,
+            selected: vec!["docker".into()],
+        }]));
         let messages = Value::Array(vec![
             crate::events::message_json(&user),
             crate::events::message_json(&Message::user("x".repeat(30_000))),
@@ -8196,10 +8194,7 @@ mod tests {
                 name: None,
             }]
         );
-        assert_eq!(
-            subagent_title(Some("Inspect project"), "ignored"),
-            "Inspect project"
-        );
+        assert_eq!(subagent_title(Some("Inspect project"), "ignored"), "Inspect project");
         assert_eq!(
             subagent_title(
                 None,
@@ -8207,11 +8202,13 @@ mod tests {
             ),
             "审查 · STANDARDS"
         );
-        assert!(subagent_title(
-            None,
-            "You are a research agent. Investigate a question against PRIMARY sources."
-        )
-        .starts_with("Investigate a question"));
+        assert!(
+            subagent_title(
+                None,
+                "You are a research agent. Investigate a question against PRIMARY sources."
+            )
+            .starts_with("Investigate a question")
+        );
     }
 
     #[test]
@@ -8224,8 +8221,8 @@ mod tests {
         };
         let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
         let state = call_json(&mut plugin, "state", &json!({}));
-        let parent_id =
-            parse_session_id(state["session_id"].as_str().expect("parent")).expect("parse parent");
+        let parent_id = parse_session_id(state["session_id"].as_str().expect("parent"))
+            .expect("parse parent");
         let workspace = temp.path().join("workspace").join("default");
         let linked_id = SessionId::from(8080);
         let orphan_id = SessionId::from(8081);
@@ -8256,9 +8253,8 @@ mod tests {
                             tool_call_id: None,
                             images: Vec::new(),
                             metadata: None,
-
-                            reasoning_content: None,
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -8288,9 +8284,8 @@ mod tests {
                             tool_call_id: None,
                             images: Vec::new(),
                             metadata: None,
-
-                            reasoning_content: None,
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -8319,9 +8314,8 @@ mod tests {
                             tool_call_id: None,
                             images: Vec::new(),
                             metadata: None,
-
-                            reasoning_content: None,
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -8345,7 +8339,11 @@ mod tests {
             .iter()
             .any(|session| session["id"] == orphan_id.to_string()));
         for query in ["linked child task", "code-review sub-agent"] {
-            let search = call_json(&mut plugin, "session_search", &json!({"query": query}));
+            let search = call_json(
+                &mut plugin,
+                "session_search",
+                &json!({"query": query}),
+            );
             let hits = search["sessions"].as_array().expect("search results");
             assert!(hits.iter().all(|item| {
                 item["id"] != linked_id.to_string() && item["id"] != orphan_id.to_string()
@@ -8400,14 +8398,16 @@ mod tests {
                         tool_call_id: None,
                         images: Vec::new(),
                         metadata: None,
-
-                        reasoning_content: None,
-                    },
+                    
+                    reasoning_content: None,},
                 },
             ))
             .expect("append dangling assistant");
         let subagents = call_json(&mut plugin, "subagent_children", &json!({}));
-        assert!(subagents["pending"].as_array().expect("pending").is_empty());
+        assert!(subagents["pending"]
+            .as_array()
+            .expect("pending")
+            .is_empty());
         let tasks = call_json(&mut plugin, "background_tasks", &json!({}));
         assert!(!tasks["tasks"]
             .as_array()
@@ -8468,17 +8468,11 @@ mod tests {
         let repaired = call_json(&mut plugin, "state", &json!({}));
         assert_eq!(repaired["user_prompts"], json!(["hello"]));
         assert_eq!(
-            repaired["user_message_times"]
-                .as_array()
-                .expect("times")
-                .len(),
+            repaired["user_message_times"].as_array().expect("times").len(),
             1
         );
         assert_eq!(
-            repaired["user_attachments"]
-                .as_array()
-                .expect("attachments")
-                .len(),
+            repaired["user_attachments"].as_array().expect("attachments").len(),
             1
         );
     }
@@ -8500,11 +8494,7 @@ mod tests {
             "session_set_options",
             &json!({"session_id": state["session_id"], "mode": "full_access"}),
         );
-        call_json(
-            &mut plugin,
-            "chat",
-            &json!({"prompt": "写入工作区之外的测试文件"}),
-        );
+        call_json(&mut plugin, "chat", &json!({"prompt": "写入工作区之外的测试文件"}));
         wait_idle(&mut plugin);
         assert_eq!(
             std::fs::read_to_string(&outside).expect("outside file"),
@@ -8522,8 +8512,8 @@ mod tests {
         };
         let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
         let state = call_json(&mut plugin, "state", &json!({}));
-        let session_id =
-            parse_session_id(state["session_id"].as_str().expect("session")).expect("session id");
+        let session_id = parse_session_id(state["session_id"].as_str().expect("session"))
+            .expect("session id");
         let blob_id = plugin.runtime.block_on(async {
             let blob = plugin
                 .store
@@ -8546,9 +8536,8 @@ mod tests {
                             tool_call_id: Some("call-blob".to_string()),
                             images: Vec::new(),
                             metadata: None,
-
-                            reasoning_content: None,
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -9368,8 +9357,7 @@ mod tests {
         assert!(runtime.contains("宿主工具目录：已启用"));
         assert!(runtime.contains("工具规则：先搜索目录"));
         assert!(runtime.contains("默认自动审批：关闭"));
-        let unavailable_prompt =
-            build_system_prompt(&config, &preset, &Some(skills.clone()), false);
+        let unavailable_prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), false);
         assert!(!unavailable_prompt.contains("host_tools_search"));
         let unavailable_runtime = build_runtime_context(&config, &preset, false);
         assert!(unavailable_runtime.contains("宿主工具目录：未启用"));
@@ -9441,24 +9429,30 @@ mod tests {
         let hits = search["sessions"].as_array().expect("search results");
         assert!(hits.iter().any(|item| item["id"] == source_id));
         assert!(hits.iter().any(|item| item["id"] == fork_id));
-        let content_search = call_json(&mut plugin, "session_search", &json!({"query": "done"}));
+        let content_search = call_json(
+            &mut plugin,
+            "session_search",
+            &json!({"query": "done"}),
+        );
         let content_hits = content_search["sessions"]
             .as_array()
             .expect("content search results");
         assert!(content_hits.iter().any(|item| {
-            item["id"] == source_id && item["matched_in"] == "content" && item["turn"] == 1
+            item["id"] == source_id
+                && item["matched_in"] == "content"
+                && item["turn"] == 1
         }));
         assert!(content_hits.iter().any(|item| {
-            item["id"] == fork_id && item["matched_in"] == "content" && item["turn"] == 1
+            item["id"] == fork_id
+                && item["matched_in"] == "content"
+                && item["turn"] == 1
         }));
         let title_search = call_json(&mut plugin, "session_search", &json!({"query": "分叉"}));
         assert!(title_search["sessions"]
             .as_array()
             .expect("title results")
             .iter()
-            .any(|item| item["id"] == fork_id
-                && item["matched_in"] == "title"
-                && item["turn"].is_null()));
+            .any(|item| item["id"] == fork_id && item["matched_in"] == "title" && item["turn"].is_null()));
         call_json(
             &mut plugin,
             "session_pin",
@@ -9557,9 +9551,8 @@ mod tests {
                             tool_call_id: None,
                             images: Vec::new(),
                             metadata: None,
-
-                            reasoning_content: None,
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -9579,9 +9572,8 @@ mod tests {
                             tool_call_id: Some("call-1".to_string()),
                             images: Vec::new(),
                             metadata: None,
-
-                            reasoning_content: None,
-                        },
+                        
+                        reasoning_content: None,},
                     },
                 )
                 .await
@@ -9793,7 +9785,9 @@ mod tests {
             .enable_all()
             .build()
             .expect("runtime");
-        let client = Arc::new(SvcdPluginClient::new().with_base_url(format!("http://{address}")));
+        let client = Arc::new(
+            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
+        );
         let tools = load_mcp_tools_with_client(&runtime, &mcp, temp.path(), client);
         server.join().expect("mock host");
         let permission = |name: &str| {
@@ -9806,10 +9800,7 @@ mod tests {
         assert_eq!(permission("mcp__demo__read_echo"), ToolPermission::ReadOnly);
         assert_eq!(permission("mcp__demo__write_echo"), ToolPermission::Write);
         assert_eq!(permission("mcp__demo__missing_hint"), ToolPermission::Write);
-        assert_eq!(
-            permission("mcp__demo__non_bool_hint"),
-            ToolPermission::Write
-        );
+        assert_eq!(permission("mcp__demo__non_bool_hint"), ToolPermission::Write);
     }
 
     #[test]
@@ -9972,21 +9963,21 @@ mod tests {
             .enable_all()
             .build()
             .expect("runtime");
-        let client = Arc::new(SvcdPluginClient::new().with_base_url(format!("http://{address}")));
-        let catalog = load_host_tool_catalog_with_client(&runtime, temp.path(), true, true, client)
-            .expect("host catalog");
+        let client = Arc::new(
+            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
+        );
+        let catalog = load_host_tool_catalog_with_client(
+            &runtime,
+            temp.path(),
+            true,
+            true,
+            client,
+        )
+        .expect("host catalog");
         let requests = server.join().expect("mock host");
         assert_eq!(requests.len(), 2);
-        assert!(
-            requests[0].contains("\"name\":\"mcp.tools\""),
-            "{}",
-            requests[0]
-        );
-        assert!(
-            requests[0].contains("\"server\":\"local\""),
-            "{}",
-            requests[0]
-        );
+        assert!(requests[0].contains("\"name\":\"mcp.tools\""), "{}", requests[0]);
+        assert!(requests[0].contains("\"server\":\"local\""), "{}", requests[0]);
         assert!(
             requests[1].contains("\"name\":\"mcp.call\""),
             "{}",
@@ -10027,28 +10018,19 @@ mod tests {
         assert_eq!(read.input_schema["additionalProperties"], false);
         assert_eq!(read.tags, vec!["webxui".to_string(), "pages".to_string()]);
         assert_eq!(
-            catalog
-                .find("webxui_list_pages")
-                .expect("readable lookup")
-                .name,
+            catalog.find("webxui_list_pages").expect("readable lookup").name,
             "webxui.list_pages"
         );
         let write = catalog.find("svcd.config_write").expect("write entry");
         assert_eq!(write.permission, ToolPermission::Write);
         assert_eq!(write.plugin_display, "宿主管理");
-        assert!(write
-            .description
-            .contains("写操作，按会话权限与审批策略处理"));
+        assert!(write.description.contains("写操作，按会话权限与审批策略处理"));
         assert_eq!(write.input_schema["type"], "object");
         assert_eq!(write.input_schema["required"], json!(["path"]));
         assert_eq!(write.input_schema["additionalProperties"], false);
         assert_eq!(
             write.tags,
-            vec![
-                "config".to_string(),
-                "svcd".to_string(),
-                "write".to_string()
-            ]
+            vec!["config".to_string(), "svcd".to_string(), "write".to_string()]
         );
         let bad = catalog.find("bad.schema").expect("degraded schema entry");
         assert!(bad.schema_degraded);
@@ -10063,18 +10045,12 @@ mod tests {
             "a_b_c"
         );
         assert_eq!(
-            catalog
-                .find("a_b.c")
-                .expect("second collision")
-                .display_name,
+            catalog.find("a_b.c").expect("second collision").display_name,
             "a_b_c_2"
         );
         assert_ne!(
             catalog.find("a.b_c").expect("first collision").display_name,
-            catalog
-                .find("a_b.c")
-                .expect("second collision")
-                .display_name
+            catalog.find("a_b.c").expect("second collision").display_name
         );
         assert!(catalog.find("file.read").is_none());
         assert!(catalog.find("web-search.search").is_none());
@@ -10167,7 +10143,10 @@ mod tests {
             ..standard_preset()
         };
         let empty = configured_host_catalog(
-            HostToolCatalog::new(vec![read.clone()], temp.path()),
+            HostToolCatalog::new(
+                vec![read.clone()],
+                temp.path(),
+            ),
             &Config::default(),
             &write_preset,
             Vec::new(),
@@ -10210,9 +10189,14 @@ mod tests {
             host_tools: true,
             ..Config::default()
         };
-        let mut plugin =
-            AgentPlugin::new_with_host_client(config, temp.path(), None, client, false)
-                .expect("plugin");
+        let mut plugin = AgentPlugin::new_with_host_client(
+            config,
+            temp.path(),
+            None,
+            client,
+            false,
+        )
+        .expect("plugin");
         let initial_calls = calls.load(AtomicOrdering::SeqCst);
         assert!(initial_calls >= 2);
         let saved = call_json(
@@ -10242,10 +10226,7 @@ mod tests {
     #[test]
     fn host_resident_tool_limit_adds_actionable_note() {
         let config = Config::default();
-        assert_eq!(
-            config.resident_host_tools,
-            vec!["svcd.services".to_string()]
-        );
+        assert_eq!(config.resident_host_tools, vec!["svcd.services".to_string()]);
         assert!(host_resident_note(&config).is_none());
         let many = Config {
             resident_host_tools: (0..=HOST_RESIDENT_TOOL_LIMIT)
@@ -10298,25 +10279,19 @@ mod tests {
             "anyOf": [{"required": ["mode"]}, {"required": ["tags"]}]
         }));
         assert!(!degraded);
-        assert_eq!(schema["properties"]["mode"]["enum"], json!(["a", "b"]));
+        assert_eq!(
+            schema["properties"]["mode"]["enum"],
+            json!(["a", "b"])
+        );
         assert_eq!(schema["properties"]["tags"]["items"]["type"], "string");
         assert_eq!(schema["anyOf"][0]["required"], json!(["mode"]));
     }
 
     #[test]
     fn host_native_duplicate_replacement_respects_web_tools_flag() {
-        assert_eq!(
-            native_host_tool_replacement("file.read", true),
-            Some("read_file")
-        );
-        assert_eq!(
-            native_host_tool_replacement("file.write", true),
-            Some("write_file")
-        );
-        assert_eq!(
-            native_host_tool_replacement("file.list", true),
-            Some("glob")
-        );
+        assert_eq!(native_host_tool_replacement("file.read", true), Some("read_file"));
+        assert_eq!(native_host_tool_replacement("file.write", true), Some("write_file"));
+        assert_eq!(native_host_tool_replacement("file.list", true), Some("glob"));
         assert_eq!(native_host_tool_replacement("file.other", true), None);
         assert_eq!(
             native_host_tool_replacement("web-search.search", true),
@@ -10326,23 +10301,14 @@ mod tests {
             native_host_tool_replacement("web-fetch.fetch", true),
             Some("web_fetch")
         );
-        assert_eq!(
-            native_host_tool_replacement("web-search.search", false),
-            None
-        );
+        assert_eq!(native_host_tool_replacement("web-search.search", false), None);
         assert_eq!(native_host_tool_replacement("web-fetch.fetch", false), None);
-        assert_eq!(
-            native_host_tool_replacement("webxui.list_pages", true),
-            None
-        );
+        assert_eq!(native_host_tool_replacement("webxui.list_pages", true), None);
     }
 
     #[test]
     fn host_readable_names_are_unique_and_bounded() {
-        assert_eq!(
-            readable_host_tool_name("webxui.list_pages"),
-            "webxui_list_pages"
-        );
+        assert_eq!(readable_host_tool_name("webxui.list_pages"), "webxui_list_pages");
         assert_eq!(readable_host_tool_name("svcd.services"), "svcd_services");
         assert_eq!(readable_host_tool_name("bad name!"), "bad_name_");
         let mut used = HashSet::new();
@@ -10389,9 +10355,14 @@ mod tests {
                 }
             },
         ));
-        let mut plugin =
-            AgentPlugin::new_with_host_client(Config::default(), temp.path(), None, client, true)
-                .expect("plugin");
+        let mut plugin = AgentPlugin::new_with_host_client(
+            Config::default(),
+            temp.path(),
+            None,
+            client,
+            true,
+        )
+        .expect("plugin");
         assert!(plugin.host_tools_pending);
         assert!(calls.lock().expect("counter lock poisoned").is_empty());
         let status = call_json(&mut plugin, "status", &json!({}));
@@ -10408,10 +10379,7 @@ mod tests {
         assert_eq!(calls.lock().expect("counter lock poisoned").len(), before);
         let refreshed = call_json(&mut plugin, "extensions_refresh", &json!({}));
         assert_eq!(refreshed["ok"], true);
-        assert_eq!(
-            calls.lock().expect("counter lock poisoned").len(),
-            before + 1
-        );
+        assert_eq!(calls.lock().expect("counter lock poisoned").len(), before + 1);
     }
 
     #[test]
@@ -10458,10 +10426,17 @@ mod tests {
             .enable_all()
             .build()
             .expect("runtime");
-        let client = Arc::new(SvcdPluginClient::new().with_base_url(format!("http://{address}")));
-        let catalog =
-            load_host_tool_catalog_with_client(&runtime, temp.path(), true, false, client)
-                .expect("host catalog");
+        let client = Arc::new(
+            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
+        );
+        let catalog = load_host_tool_catalog_with_client(
+            &runtime,
+            temp.path(),
+            true,
+            false,
+            client,
+        )
+        .expect("host catalog");
         server.join().expect("mock host");
         assert!(catalog.alternatives().is_empty());
         assert!(catalog.find("web-search.search").is_some());
@@ -10476,10 +10451,14 @@ mod tests {
             .expect("runtime");
         let temp = tempfile::tempdir().expect("tempdir");
         let client = Arc::new(SvcdPluginClient::new().with_base_url("http://127.0.0.1:9"));
-        assert!(
-            load_host_tool_catalog_with_client(&runtime, temp.path(), false, true, client)
-                .is_none()
-        );
+        assert!(load_host_tool_catalog_with_client(
+            &runtime,
+            temp.path(),
+            false,
+            true,
+            client
+        )
+        .is_none());
     }
 
     #[test]
@@ -10811,17 +10790,13 @@ mod tests {
         assert!(offset > 0);
         assert_eq!(kept.len() + offset, 30);
         assert!(kept.len() < 30);
-        assert!(
-            serde_json::to_string(&trimmed).expect("json").len() <= RESPONSE_MESSAGE_BUDGET_BYTES
-        );
+        assert!(serde_json::to_string(&trimmed).expect("json").len()
+            <= RESPONSE_MESSAGE_BUDGET_BYTES);
         assert!(kept
             .last()
             .and_then(|message| message["content"].as_str())
             .is_some_and(|content| content.starts_with("29-")));
-        assert_eq!(
-            turns_before,
-            (0..offset).filter(|index| index % 2 == 0).count()
-        );
+        assert_eq!(turns_before, (0..offset).filter(|index| index % 2 == 0).count());
     }
 
     #[test]
@@ -10874,12 +10849,8 @@ mod tests {
         assert!(state["user_turns_before"].as_u64().expect("turns before") > 0);
         let messages = state["messages"].as_array().expect("messages");
         assert_eq!(messages.len() + offset, 30);
-        assert!(
-            serde_json::to_string(&state["messages"])
-                .expect("json")
-                .len()
-                <= RESPONSE_MESSAGE_BUDGET_BYTES
-        );
+        assert!(serde_json::to_string(&state["messages"]).expect("json").len()
+            <= RESPONSE_MESSAGE_BUDGET_BYTES);
         assert_eq!(
             messages
                 .last()
