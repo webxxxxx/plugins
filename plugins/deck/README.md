@@ -119,8 +119,13 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   （子票 `updatedAt`）倒序排列。
 - 任务详情页（返回列表、正文、阻塞跳转、“实施/新会话”两个动作、评论列表与发送评论）；
   已完成任务在列表和详情中显示绿色对勾，状态文案统一为“已完成”，状态 pill 不换行。
-- 地图详情正文（Destination/Notes 等具体内容）默认折叠，点击“查看地图内容”展开；打开地图/
-  定位地图按钮已移除；地图状态为 closed/done/resolved/completed 时隐藏“继续地图”。
+- 地图详情不再内联渲染正文：“查看地图详情”“查看规格正文”通过 Agent 文件页（tab）打开对应
+  map.md / spec.md，打开后自动关闭抽屉；地图状态为 closed/done/resolved/completed 时隐藏
+  “继续地图”，打开地图/定位地图按钮已移除。
+- 提示词统一使用 DSH Deck 同款中文模板（`deck-prompts.js`）：任务详情“实施/新会话”按任务标签
+  选择 DSH 的 `/implement`、`/triage`、`/wayfinder` 等完整模板；继续地图/规格使用 DSH 的
+  mapExecute/mapInspect/complete 与 specExecute/specComplete/specSplit；沉淀、交接、新建需求、
+  新建 Bug 也逐字复用 DSH 文案。
 - 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
   `enhancement`/`feature` 青、`wayfinder:map`/`wayfinder:grilling` 紫、`wayfinder:research` 蓝、
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
