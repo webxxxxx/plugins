@@ -2092,6 +2092,10 @@ html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { 
 
 /* #1136：通用 panel 扩展宿主与 iframe 消息桥。 */
 .agent-panel-entries { display: flex; align-items: center; gap: 4px; }
+.agent-panel-drawer { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 90; display: flex; flex-direction: column; gap: 6px; padding: 6px 4px; border: 1px solid #d9dfe8; border-right: 0; border-radius: 10px 0 0 10px; background: #ffffff; box-shadow: -4px 0 16px rgba(15, 23, 42, .1); }
+.agent-panel-entry-drawer { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 42px; padding: 6px 3px; border: 0; border-radius: 8px; background: transparent; color: #4b5563; font-size: 10px; line-height: 1.2; cursor: pointer; }
+.agent-panel-entry-drawer:hover { background: #f2f6ff; color: #1d4ed8; }
+.agent-panel-entry-drawer span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-panel-entries-sidebar { flex-direction: column; align-items: stretch; gap: 4px; margin-bottom: 4px; }
 .agent-panel-entry-sidebar { display: flex; align-items: center; gap: 7px; width: 100%; border: 1px solid transparent; background: transparent; color: #4b5563; border-radius: 8px; padding: 7px 8px; font-size: 12px; text-align: left; cursor: pointer; }
 .agent-panel-entry-sidebar:hover { background: #f2f6ff; color: #1d4ed8; }
@@ -2113,6 +2117,9 @@ html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { 
 .agent-panel-retry { border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 8px; padding: 6px 14px; font-size: 12px; cursor: pointer; }
 .agent-panel-retry:hover { background: #f1f5f9; color: #1d4ed8; }
 html[data-theme="dark"] .agent-panel-entry-sidebar { color: #cbd5e1; }
+html[data-theme="dark"] .agent-panel-drawer { border-color: #2b3a52; background: #111827; box-shadow: -4px 0 16px rgba(0, 0, 0, .4); }
+html[data-theme="dark"] .agent-panel-entry-drawer { color: #cbd5e1; }
+html[data-theme="dark"] .agent-panel-entry-drawer:hover { background: #1c2c4a; color: #93c5fd; }
 html[data-theme="dark"] .agent-panel-entry-sidebar:hover { background: #1c2c4a; color: #93c5fd; }
 html[data-theme="dark"] .agent-panel-entry.is-active { border-color: #3f6bb5; background: #172238; color: #93c5fd; }
 html[data-theme="dark"] .agent-panel-overlay { background: rgba(0, 0, 0, .55); }

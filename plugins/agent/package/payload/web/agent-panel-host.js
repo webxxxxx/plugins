@@ -69,6 +69,7 @@ export function createPanelHost({
   let openSequence = 0;
   let lastTopbar = null;
   let lastSidebar = null;
+  let lastDrawer = null;
   let lastSignature = null;
 
   function close(reason = 'manual') {
@@ -365,26 +366,37 @@ export function createPanelHost({
     const regions = getRegions() ?? {};
     const signature = panelSignature(panels);
     const regionsChanged =
-      regions.topbar !== lastTopbar || regions.sidebar !== lastSidebar;
+      regions.topbar !== lastTopbar ||
+      regions.sidebar !== lastSidebar ||
+      regions.drawer !== lastDrawer;
     if (active && !panels.some((item) => item.id === active.extension?.id)) {
       close('extension-inactive');
     }
     if (!regionsChanged && signature === lastSignature) return;
     lastTopbar = regions.topbar ?? null;
     lastSidebar = regions.sidebar ?? null;
+    lastDrawer = regions.drawer ?? null;
     lastSignature = signature;
     if (lastTopbar) lastTopbar.replaceChildren();
     if (lastSidebar) lastSidebar.replaceChildren();
+    if (lastDrawer) lastDrawer.replaceChildren();
     for (const extension of panels) {
       const placement = panelPlacement(extension.placement);
-      const region = placement === 'sidebar' ? lastSidebar : lastTopbar;
+      const region =
+        placement === 'sidebar'
+          ? lastSidebar
+          : placement === 'drawer'
+            ? lastDrawer
+            : lastTopbar;
       if (!region) continue;
       const button = document.createElement('button');
       button.type = 'button';
       button.className =
         placement === 'sidebar'
           ? 'agent-panel-entry agent-panel-entry-sidebar'
-          : 'agent-header-action agent-panel-entry';
+          : placement === 'drawer'
+            ? 'agent-panel-entry agent-panel-entry-drawer'
+            : 'agent-header-action agent-panel-entry';
       button.dataset.panelExtension = extension.id;
       button.title = `打开面板 ${extension.title || extension.id}`;
       button.setAttribute('aria-label', `打开面板 ${extension.title || extension.id}`);
@@ -403,7 +415,13 @@ export function createPanelHost({
   }
 
   function setRegions(regions) {
-    if (regions?.topbar === lastTopbar && regions?.sidebar === lastSidebar) return;
+    if (
+      regions?.topbar === lastTopbar &&
+      regions?.sidebar === lastSidebar &&
+      regions?.drawer === lastDrawer
+    ) {
+      return;
+    }
     lastSignature = null;
     sync();
   }

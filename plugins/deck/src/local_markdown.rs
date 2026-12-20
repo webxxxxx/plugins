@@ -902,7 +902,8 @@ mod tests {
                     .unwrap_or_default()
                     .as_nanos()
             ));
-            fs::create_dir_all(&path).expect("temp workspace");
+            fs::create_dir_all(&path)
+                .unwrap_or_else(|error| panic!("temp workspace {}: {error}", path.display()));
             Self { path }
         }
 

@@ -445,7 +445,7 @@ function showError(message) {
 }
 
 function ensurePanelRegions() {
-  const regions = { topbar: null, sidebar: null };
+  const regions = { topbar: null, sidebar: null, drawer: null };
   const header = ensureHeaderControls();
   if (header?.root) {
     let node = header.root.querySelector('.agent-panel-entries-topbar');
@@ -466,6 +466,13 @@ function ensurePanelRegions() {
     }
     regions.sidebar = node;
   }
+  let drawer = document.querySelector('.agent-panel-drawer');
+  if (!drawer) {
+    drawer = document.createElement('div');
+    drawer.className = 'agent-panel-drawer';
+    document.body.append(drawer);
+  }
+  regions.drawer = drawer;
   return regions;
 }
 
@@ -6917,6 +6924,10 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     updateChrome();
     updateSendButton();
     showTurnError(`发送失败：${error.message ?? error}`);
+    if (visible && !contextCommand) {
+      // 发送失败时服务端没有持久化这条用户消息：重画回服务端状态，撤掉乐观气泡与摘要。
+      await refresh({ skipStatic: true }).catch(() => {});
+    }
   }
 }
 

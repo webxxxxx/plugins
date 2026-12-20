@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::markdown::{normalize_key, normalized_text, parse_top_line, split_frontmatter};
+use crate::markdown::{
+    is_comments_heading, normalize_key, normalized_text, parse_top_line, split_frontmatter,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldValue {
@@ -93,11 +95,6 @@ fn rewrite_frontmatter(block: &[String], updates: &[FieldUpdate]) -> Vec<String>
         }
     }
     lines
-}
-
-fn is_comments_heading(line: &str) -> bool {
-    let lower = line.trim().to_ascii_lowercase();
-    lower == "## comments" || lower == "## 评论"
 }
 
 fn header_end(lines: &[&str]) -> usize {
