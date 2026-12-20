@@ -1,6 +1,7 @@
 //! Deck：独立 SPK 的本地优先 tracker 后端。
 //! 领域模型与能力层不绑定 GitHub；本地 Markdown/git 适配器通过 TrackerBackend 接缝接入。
 
+mod agent_tools;
 mod backend;
 mod browse;
 mod config;
@@ -10,6 +11,7 @@ mod local_markdown;
 mod markdown;
 mod markdown_write;
 mod preferences;
+mod work_route;
 mod workspace;
 
 use serde_json::Value;
@@ -17,7 +19,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use svcd_plugin::{log_info, serve, Context, Plugin, ToolOutcome};
 
-use backend::{BackendRegistry, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
+use backend::{BackendRegistry, CommentAdd, IssueUpdate, TrackerBackend};
 use config::Config;
 use domain::TrackerInit;
 
@@ -34,6 +36,16 @@ const LIST_BACKENDS: &str = "list_backends";
 const PICK_DIRECTORY: &str = "pick_directory";
 const PREFERENCES_GET: &str = "preferences_get";
 const PREFERENCES_SET: &str = "preferences_set";
+const CONTEXT: &str = "context";
+const ISSUE_LIST: &str = "issue_list";
+const ISSUE_GET: &str = "issue_get";
+const ISSUE_PATCH: &str = "issue_patch";
+const ISSUE_REPORT: &str = "issue_report";
+const MAP_SNAPSHOT: &str = "map_snapshot";
+const MAP_LINK: &str = "map_link";
+const MAP_PLAN_CREATE: &str = "map_plan_create";
+const WORK_ROUTE: &str = "work_route";
+const PROBE: &str = "probe";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -49,6 +61,16 @@ const CAPABILITIES: &[&str] = &[
     PICK_DIRECTORY,
     PREFERENCES_GET,
     PREFERENCES_SET,
+    CONTEXT,
+    ISSUE_LIST,
+    ISSUE_GET,
+    ISSUE_PATCH,
+    ISSUE_REPORT,
+    MAP_SNAPSHOT,
+    MAP_LINK,
+    MAP_PLAN_CREATE,
+    WORK_ROUTE,
+    PROBE,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -144,32 +166,10 @@ impl Deck {
                 let id = required_string(object, "id", MAX_ARG_CHARS)?;
                 serde_json::to_value(backend.issue_comments(&id)?)
             }
-            ISSUE_CREATE => {
-                allow_position_keys(
-                    object,
-                    &[
-                        "effort",
-                        "title",
-                        "body",
-                        "labels",
-                        "type",
-                        "blockedBy",
-                        "status",
-                        "partOf",
-                    ],
-                )?;
-                let request = IssueCreate {
-                    effort: required_string(object, "effort", 256)?,
-                    title: required_string(object, "title", 256)?,
-                    body: optional_string(object, "body", MAX_BODY_BYTES)?,
-                    labels: optional_string_list(object, "labels")?,
-                    issue_type: optional_string(object, "type", 128)?,
-                    blocked_by: optional_string_list(object, "blockedBy")?,
-                    status: optional_string(object, "status", 128)?,
-                    part_of: optional_string(object, "partOf", 256)?,
-                };
-                serde_json::to_value(backend.issue_create(&request)?)
-            }
+            ISSUE_CREATE | CONTEXT | ISSUE_LIST | ISSUE_GET | ISSUE_PATCH | ISSUE_REPORT
+            | MAP_SNAPSHOT | MAP_LINK | MAP_PLAN_CREATE | WORK_ROUTE | PROBE => Ok(
+                agent_tools::dispatch(name, object, backend.as_ref(), self.data_dir.as_deref())?,
+            ),
             ISSUE_UPDATE => {
                 allow_position_keys(
                     object,
@@ -253,23 +253,43 @@ impl Deck {
         &self,
         object: &serde_json::Map<String, Value>,
     ) -> Result<Box<dyn TrackerBackend>, String> {
-        let workspace = match object.get("workspace") {
+        let mut workspace = match object.get("workspace") {
             None | Some(Value::Null) => None,
-            Some(Value::String(value)) => Some(value.as_str()),
+            Some(Value::String(value)) => Some(value.as_str().to_string()),
             Some(_) => return Err("workspace 必须是字符串".to_string()),
         };
-        let tracker_root = match object.get("trackerRoot") {
+        let mut tracker_root = match object.get("trackerRoot") {
             None | Some(Value::Null) => None,
-            Some(Value::String(value)) => Some(value.as_str()),
+            Some(Value::String(value)) => Some(value.as_str().to_string()),
             Some(_) => return Err("trackerRoot 必须是字符串".to_string()),
         };
-        let backend = match object.get("backend") {
+        let mut backend = match object.get("backend") {
             None | Some(Value::Null) => None,
-            Some(Value::String(value)) => Some(value.as_str()),
+            Some(Value::String(value)) => Some(value.as_str().to_string()),
             Some(_) => return Err("backend 必须是字符串".to_string()),
         };
-        self.registry
-            .select_with_options(&self.config, workspace, tracker_root, backend)
+        // Agent 工具只注入 workspace；位置/后端跟随面板在该工作区保存的偏好。
+        if let Some(workspace_key) = workspace.clone() {
+            if tracker_root.is_none() || backend.is_none() {
+                if let Ok(prefs) = preferences::get(self.data_dir.as_deref(), &workspace_key) {
+                    if let Some(location) = prefs.location {
+                        if tracker_root.is_none() {
+                            workspace = Some(location.workspace);
+                            tracker_root = Some(location.tracker_root);
+                        }
+                    }
+                    if backend.is_none() {
+                        backend = prefs.backend;
+                    }
+                }
+            }
+        }
+        self.registry.select_with_options(
+            &self.config,
+            workspace.as_deref(),
+            tracker_root.as_deref(),
+            backend.as_deref(),
+        )
     }
 }
 
@@ -375,13 +395,6 @@ fn optional_string(
         }
         Some(_) => Err(format!("{key} 必须是字符串")),
     }
-}
-
-fn optional_string_list(
-    object: &serde_json::Map<String, Value>,
-    key: &str,
-) -> Result<Vec<String>, String> {
-    Ok(optional_string_list_option(object, key)?.unwrap_or_default())
 }
 
 fn optional_string_list_option(
@@ -627,10 +640,17 @@ mod tests {
                 "blockedBy": ["01"]
             }),
         );
-        let created_id = created["id"].as_str().expect("created id").to_string();
-        assert_eq!(created["number"], 2);
+        assert_eq!(created["status"], "ok");
+        let created_id = created["data"]["url"]
+            .as_str()
+            .expect("created url")
+            .to_string();
+        assert_eq!(created["data"]["key"], "2");
         assert_eq!(
-            created["blockedByIds"].as_array().expect("blocked").len(),
+            created["data"]["blockedBy"]
+                .as_array()
+                .expect("blocked")
+                .len(),
             1
         );
         let updated = call_json(
@@ -670,7 +690,7 @@ mod tests {
         );
         assert_eq!(snapshot["writable"], false);
         assert_eq!(snapshot["capabilities"]["write"], false);
-        let error = call_error(
+        let rejected = call_json(
             &mut deck,
             ISSUE_CREATE,
             &json!({
@@ -679,8 +699,141 @@ mod tests {
                 "title": "不能写"
             }),
         );
-        assert!(error.contains("只读"), "{error}");
+        assert_eq!(rejected["status"], "unsupported");
+        assert!(rejected["text"].as_str().unwrap_or("").contains("只读"));
         let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn agent_tools_cover_context_list_get_patch_report_and_map_flow() {
+        let workspace = temp_workspace("agent-tools");
+        let data_dir = temp_workspace("agent-tools-data");
+        let mut config = Config::default();
+        config.workspace = Some(workspace.clone());
+        let mut deck = Deck::new(config).with_paths(None, Some(&data_dir));
+        let context = call_json(&mut deck, CONTEXT, &json!({}));
+        assert_eq!(context["status"], "ok");
+        assert_eq!(context["data"]["maps"][0]["key"], "alpha");
+
+        let listed = call_json(
+            &mut deck,
+            ISSUE_LIST,
+            &json!({"state": "open", "type": "map", "labels": ["wayfinder:map"], "query": "Alpha"}),
+        );
+        assert_eq!(listed["status"], "ok");
+        assert_eq!(listed["data"]["rows"].as_array().expect("rows").len(), 0);
+        let listed = call_json(
+            &mut deck,
+            ISSUE_LIST,
+            &json!({"state": "open", "type": "map"}),
+        );
+        // 测试工作区的 map 没有标签，仍能按类型列出。
+        assert_eq!(listed["data"]["total"], 1);
+
+        let got = call_json(&mut deck, ISSUE_GET, &json!({"key": "1", "body": "full"}));
+        assert_eq!(got["status"], "ok");
+        assert_eq!(got["data"]["title"], "一");
+        assert!(got["data"]["bodyDigest"].as_str().is_some());
+
+        let created = call_json(
+            &mut deck,
+            ISSUE_CREATE,
+            &json!({
+                "kind": "map-ticket",
+                "parentKey": "alpha",
+                "label": "wayfinder:task",
+                "title": "地图工单"
+            }),
+        );
+        assert_eq!(created["status"], "ok");
+        let child_key = created["data"]["key"]
+            .as_str()
+            .expect("child key")
+            .to_string();
+        let patched = call_json(
+            &mut deck,
+            ISSUE_PATCH,
+            &json!({
+                "key": child_key,
+                "progress": {"percent": 40, "note": "做到一半"},
+                "originalWords": {"text": "原话", "source": "本会话"},
+                "comment": "进展评论",
+                "addLabels": ["backend"]
+            }),
+        );
+        assert_eq!(patched["status"], "ok");
+        let got = call_json(
+            &mut deck,
+            ISSUE_GET,
+            &json!({"key": child_key, "comments": 5}),
+        );
+        assert!(got["data"]["body"].as_str().unwrap_or("").contains("40%"));
+        assert!(got["data"]["body"].as_str().unwrap_or("").contains("原话"));
+        assert_eq!(
+            got["data"]["comments"].as_array().expect("comments").len(),
+            1
+        );
+        assert!(got["data"]["labels"]
+            .as_array()
+            .expect("labels")
+            .iter()
+            .any(|v| v == "backend"));
+
+        let reported = call_json(
+            &mut deck,
+            ISSUE_REPORT,
+            &json!({"key": child_key, "sessionId": "s1", "note": "处理中"}),
+        );
+        assert_eq!(reported["status"], "ok");
+        let route = call_json(&mut deck, WORK_ROUTE, &json!({"sessionId": "s1"}));
+        assert_eq!(route["data"]["total"], 1);
+        assert_eq!(route["data"]["groups"][0]["currentSession"], true);
+
+        let linked = call_json(
+            &mut deck,
+            MAP_LINK,
+            &json!({"key": child_key, "blockedBy": ["1"]}),
+        );
+        assert_eq!(linked["status"], "ok");
+        let got = call_json(&mut deck, ISSUE_GET, &json!({"key": child_key}));
+        assert_eq!(got["data"]["blockedBy"][0]["key"], "1");
+
+        let plan = call_json(
+            &mut deck,
+            MAP_PLAN_CREATE,
+            &json!({
+                "title": "Beta 计划",
+                "effort": "beta-plan",
+                "planId": "p1",
+                "children": [
+                    {"key": "A", "title": "先做研究", "kind": "map-ticket", "label": "wayfinder:research"},
+                    {"key": "B", "title": "再做实施", "kind": "map-ticket", "label": "wayfinder:task"}
+                ],
+                "edges": [{"from": "B", "to": "A", "type": "blocked-by"}]
+            }),
+        );
+        assert_eq!(plan["status"], "ok");
+        let map_key = plan["data"]["map"]["key"]
+            .as_str()
+            .expect("map key")
+            .to_string();
+        let snap = call_json(&mut deck, MAP_SNAPSHOT, &json!({"key": map_key}));
+        assert_eq!(snap["status"], "ok");
+        assert_eq!(
+            snap["data"]["children"].as_array().expect("children").len(),
+            2
+        );
+        let second = call_json(
+            &mut deck,
+            MAP_PLAN_CREATE,
+            &json!({"title": "Beta 计划", "planId": "p1"}),
+        );
+        assert_eq!(second["data"]["map"]["key"], map_key);
+        let probe = call_json(&mut deck, PROBE, &json!({}));
+        assert_eq!(probe["status"], "ok");
+
+        let _ = fs::remove_dir_all(workspace);
+        let _ = fs::remove_dir_all(data_dir);
     }
 
     #[test]

@@ -65,6 +65,8 @@ function createPanel() {
     commentDraft: '',
     hosted: false,
     pendingFilter: null,
+    workRoute: null,
+    snapshotJson: '',
     host: {
       workspace: '',
       sessionId: null,
@@ -73,6 +75,7 @@ function createPanel() {
     },
   };
   let noticeTimer = null;
+  let polling = false;
 
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -171,7 +174,16 @@ function createPanel() {
 
   function sendSummary() {
     if (!state.hosted || !state.snapshot) return;
-    sendToHost({ type: 'summary', items: summaryItems(state.snapshot) });
+    sendToHost({ type: 'summary', items: summaryItems(state.snapshot, state.workRoute) });
+  }
+
+  async function fetchWorkRoute() {
+    try {
+      const result = await rpc('work_route', { sessionId: state.host.sessionId ?? '' });
+      state.workRoute = result?.data && typeof result.data === 'object' ? result.data : null;
+    } catch {
+      state.workRoute = null;
+    }
   }
 
   function currentLocation() {
@@ -449,15 +461,31 @@ function createPanel() {
     await loadSnapshot({ resetSelection: true });
   }
 
-  async function loadSnapshot({ resetSelection = false } = {}) {
-    state.loading = true;
-    state.error = '';
+  async function loadSnapshot({
+    resetSelection = false,
+    silent = false,
+    prefetched = null,
+  } = {}) {
+    if (!silent) {
+      state.loading = true;
+      state.error = '';
+      render();
+    }
     const pendingFilter = state.pendingFilter;
     state.pendingFilter = null;
-    render();
+    let changed = true;
     try {
-      const snapshot = await rpc('snapshot', {});
+      const snapshot = prefetched ?? (await rpc('snapshot', {}));
+      const serialized = JSON.stringify(snapshot);
+      if (silent && serialized === state.snapshotJson) {
+        changed = false;
+        state.snapshot = snapshot;
+        await fetchWorkRoute();
+        sendSummary();
+        return;
+      }
       state.snapshot = snapshot;
+      state.snapshotJson = serialized;
       if (resetSelection) {
         state.activeEffort = null;
         state.activeIssueId = null;
@@ -481,12 +509,34 @@ function createPanel() {
       if (state.activeEffort) {
         await loadEffort(state.activeEffort, { keepIssue: !resetSelection });
       }
+      await fetchWorkRoute();
       sendSummary();
     } catch (error) {
-      state.error = `读取 Deck 数据失败：${error.message ?? error}`;
+      if (!silent) state.error = `读取 Deck 数据失败：${error.message ?? error}`;
     } finally {
-      state.loading = false;
-      render();
+      if (!silent) state.loading = false;
+      if (!silent || changed) render();
+    }
+  }
+
+  async function pollRefresh() {
+    if (
+      polling ||
+      !state.hosted ||
+      state.loading ||
+      state.picker.open ||
+      state.backendPicker.open
+    ) {
+      return;
+    }
+    polling = true;
+    try {
+      const snapshot = await rpc('snapshot', {});
+      await loadSnapshot({ resetSelection: false, silent: true, prefetched: snapshot });
+    } catch {
+      // 轮询失败不打断当前界面，等下一次刷新。
+    } finally {
+      polling = false;
     }
   }
 
@@ -1461,6 +1511,15 @@ function createPanel() {
       if (event.key !== 'Escape') return;
       if (state.picker.open) closeLocationPicker();
       else if (state.backendPicker.open) closeBackendPicker();
+    });
+    globalThis.setInterval(() => {
+      void pollRefresh();
+    }, 4000);
+    globalThis.addEventListener('focus', () => {
+      void pollRefresh();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) void pollRefresh();
     });
   }
 

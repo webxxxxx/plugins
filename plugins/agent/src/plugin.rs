@@ -496,7 +496,7 @@ struct McpServer {
 }
 
 /// 常驻宿主工具数量上限；超出部分继续走 host_tools_search 目录。
-const HOST_RESIDENT_TOOL_LIMIT: usize = 8;
+const HOST_RESIDENT_TOOL_LIMIT: usize = 16;
 /// 宿主 MCP 出站组件里预留给宿主工具桥接的 server 名；由 `host_tools` 统一控制，不按项目分配。
 const HOST_TOOL_SERVER: &str = "local";
 /// 外部扩展目录缓存的有效期：过期后 `extensions_list` 自动重新读取宿主插件
@@ -10226,7 +10226,9 @@ mod tests {
     #[test]
     fn host_resident_tool_limit_adds_actionable_note() {
         let config = Config::default();
-        assert_eq!(config.resident_host_tools, vec!["svcd.services".to_string()]);
+        assert!(config.resident_host_tools.iter().any(|name| name == "svcd.services"));
+        assert!(config.resident_host_tools.iter().any(|name| name == "deck_issue_report"));
+        assert!(config.resident_host_tools.len() <= HOST_RESIDENT_TOOL_LIMIT);
         assert!(host_resident_note(&config).is_none());
         let many = Config {
             resident_host_tools: (0..=HOST_RESIDENT_TOOL_LIMIT)

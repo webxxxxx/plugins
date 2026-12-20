@@ -285,9 +285,9 @@ export function summaryCounts(snapshot = {}) {
   return { takeable, bug, triage };
 }
 
-export function summaryItems(snapshot = {}) {
+export function summaryItems(snapshot = {}, workRoute = null) {
   const counts = summaryCounts(snapshot);
-  return [
+  const items = [
     {
       id: 'takeable',
       label: '可接',
@@ -340,6 +340,23 @@ export function summaryItems(snapshot = {}) {
       action: { type: 'open' },
     },
   ];
+  const group = Array.isArray(workRoute?.groups)
+    ? workRoute.groups.find((item) => item.currentSession) ?? null
+    : null;
+  const current = Array.isArray(group?.items)
+    ? group.items.find((item) => item.currentSession) ?? group.items[0]
+    : null;
+  if (current?.ticketKey) {
+    items.unshift({
+      id: 'route',
+      label: `#${String(current.ticketKey).replace(/^#/, '')}`,
+      tone: 'gray',
+      icon: 'pin',
+      title: `当前在办：#${String(current.ticketKey).replace(/^#/, '')} ${current.title ?? ''}`.trim(),
+      action: { type: 'open' },
+    });
+  }
+  return items;
 }
 
 export function summaryLine(snapshot) {

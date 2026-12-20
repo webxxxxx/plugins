@@ -141,6 +141,20 @@ assert.deepEqual(summary[3].action, {
   text: fixatePrompt(),
 });
 assert.equal(summary[5].action.type, 'open');
+const routed = summaryItems(
+  { efforts: [] },
+  {
+    groups: [
+      {
+        currentSession: true,
+        items: [{ ticketKey: '1132', title: '当前工单', currentSession: true }],
+      },
+    ],
+  },
+);
+assert.equal(routed[0].id, 'route');
+assert.equal(routed[0].label, '#1132');
+assert.equal(routed[0].action.type, 'open');
 assert.deepEqual(
   filterAndSortTickets(tickets, { tickets, group: 'open' }).map((item) => item.id),
   ['a', 'b'],

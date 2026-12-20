@@ -58,7 +58,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           }
         },
         "additionalProperties": false
@@ -100,7 +100,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "trackerRoot": {
             "type": "string",
@@ -155,7 +155,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -199,7 +199,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -222,76 +222,138 @@
     {
       "name": "issue_create",
       "effect": "write",
-      "desc": "在指定 effort 下创建一张本地 Markdown issue（自动编号 NN-slug.md，frontmatter 结构化字段，原子写入）；只读后端拒绝",
+      "desc": "建一张票：kind=map/spec/map-ticket/spec-ticket/bug/issue；map/spec 是容器，工单用 parentKey；地图工单必须给 label；本地后端按 .scratch/<effort>/ 布局写 Markdown 文件；兼容旧的 effort/title/body/labels 调用",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "map",
+              "map-ticket",
+              "spec",
+              "spec-ticket",
+              "bug",
+              "issue"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "wayfinder:research",
+              "wayfinder:prototype",
+              "wayfinder:grilling",
+              "wayfinder:task"
+            ]
+          },
+          "parentKey": {
+            "type": "string"
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string"
+          },
+          "originalWords": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "partOf": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
           "workspace": {
             "type": "string",
-            "maxLength": 4096
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
           },
           "trackerRoot": {
             "type": "string",
             "maxLength": 4096,
-            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
           },
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖"
           },
-          "effort": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "title": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "body": {
-            "type": "string",
-            "maxLength": 524288
-          },
-          "labels": {
-            "type": "array",
-            "maxItems": 256,
-            "items": { "type": "string" }
-          },
-          "type": {
+          "sessionId": {
             "type": "string",
             "maxLength": 128,
-            "description": "issue 类型（research / prototype / grilling / task / bug / enhancement 等，由调用方约定）"
-          },
-          "blockedBy": {
-            "type": "array",
-            "maxItems": 256,
-            "items": { "type": "string" },
-            "description": "阻塞引用；同一 effort 内可写编号或 slug"
-          },
-          "status": {
-            "type": "string",
-            "maxLength": 128,
-            "description": "缺省 open"
-          },
-          "partOf": {
-            "type": "string",
-            "maxLength": 256
+            "description": "当前 Agent 会话 id；由宿主自动注入"
           }
         },
-        "required": ["effort", "title"],
+        "required": [
+          "title"
+        ],
         "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
-          "number": { "type": ["integer", "null"] },
-          "title": { "type": "string" },
-          "isOpen": { "type": "boolean" }
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
         },
-        "required": ["id", "title", "isOpen"]
+        "required": [
+          "status",
+          "text"
+        ]
       }
     },
     {
@@ -313,7 +375,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -492,7 +554,7 @@
     {
       "name": "list_backends",
       "effect": "read",
-      "desc": "列出可切换的 Deck 后端适配器；auto 解析为本地 Markdown，其它值来自已注册后端",
+      "desc": "列出可切换的 Deck 后端适配器（本地 Markdown、本地 Git 等已注册后端）",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -535,7 +597,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -579,7 +641,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -607,6 +669,866 @@
           "body": { "type": "string" }
         },
         "required": ["id", "body"]
+      }
+    },
+    {
+      "name": "context",
+      "effect": "read",
+      "desc": "确认当前 Agent 工作区、Deck 后端、可写状态与地图清单；返回工具用法说明",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "issue_list",
+      "effect": "read",
+      "desc": "按状态、类型、label、assignee 与关键词列出 Issue 薄行（含地图、规格与任务票）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "all"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "issue",
+              "map",
+              "spec",
+              "all"
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assignee": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "issue_get",
+      "effect": "read",
+      "desc": "读取一张票或地图/规格的正文、关系、label、assignee、进度与评论；支持摘要/full/节选",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "string",
+            "enum": [
+              "excerpt",
+              "full"
+            ]
+          },
+          "comments": {
+            "type": "number"
+          },
+          "section": {
+            "type": "string"
+          },
+          "blocking": {
+            "type": "boolean"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "issue_patch",
+      "effect": "write",
+      "desc": "改一张票：评论、label、assignee、标题正文、progress、维护者原话、关闭；正文整段替换要带 bodyDigest",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "comment": {
+            "type": "string"
+          },
+          "addLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removeLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "bodyDigest": {
+            "type": "string"
+          },
+          "originalWords": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "percent": {
+                "type": "number"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "percent",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "close": {
+            "type": "boolean"
+          },
+          "closeReason": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "issue_report",
+      "effect": "write",
+      "desc": "上报当前会话在办/处理过的票，写入本机在办表；release=true 撤销本会话的误报",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "type": "string"
+          },
+          "release": {
+            "type": "boolean"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "map_snapshot",
+      "effect": "read",
+      "desc": "查看一张探索地图的全部子票、进度统计与阻塞边；detail=thin 只回薄行",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "full",
+              "thin"
+            ]
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "map_link",
+      "effect": "write",
+      "desc": "给已存在的票补 parent 或 blockedBy 边，或按 edges 批量写边；写完读回",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "parentKey": {
+            "type": "string"
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "blocked-by",
+                    "parent"
+                  ]
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "map_plan_create",
+      "effect": "write",
+      "desc": "一次建一整张地图骨架（地图 + 子票 + 依赖边），支持 planId 复用已完成结果",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "string"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "map-ticket",
+                    "bug",
+                    "issue"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "assignees": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "title",
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "blocked-by",
+                    "parent"
+                  ]
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effort": {
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [
+          "title",
+          "children"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "work_route",
+      "effect": "read",
+      "desc": "查看本工作区在办表（按会话分组）；默认近 24 小时，includeStale=true 展开近 30 天",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "includeStale": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "probe",
+      "effect": "read",
+      "desc": "诊断探针：返回 Deck 工具通道与版本信息",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "当前 Agent 会话 id；由宿主自动注入"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ]
       }
     }
   ]
