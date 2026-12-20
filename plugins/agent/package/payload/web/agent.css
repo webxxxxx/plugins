@@ -2231,6 +2231,9 @@ html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { 
 .agent-panel-entry-composer.is-active { background: #e8f0ff; color: #1d4ed8; }
 .agent-panel-entry-composer.is-blue { color: #2563eb; }
 .agent-panel-entry-composer.is-gray { color: #6b7280; }
+.agent-panel-composer-close { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #6b7280; cursor: pointer; }
+.agent-panel-composer-close:hover { background: #f2f6ff; color: #1d4ed8; }
+.agent-panel-entries-topbar .agent-panel-entry span { display: none; }
 .agent-panel-entries-composer:empty { display: none; }
 .agent-panel-summary-frame { display: none !important; }
 .agent-composer-seg { border: 0; border-radius: 999px; background: transparent; color: #4b5563; padding: 2px 8px; font-size: 12px; font-weight: 600; line-height: 1.5; cursor: pointer; white-space: nowrap; }
@@ -2273,6 +2276,8 @@ html[data-theme="dark"] .agent-panel-entry-composer { color: #cbd5e1; }
 html[data-theme="dark"] .agent-panel-entry-composer:hover { background: #1c2c4a; color: #93c5fd; }
 html[data-theme="dark"] .agent-panel-entry-composer.is-blue { color: #60a5fa; }
 html[data-theme="dark"] .agent-panel-entry-composer.is-gray { color: #9ca3af; }
+html[data-theme="dark"] .agent-panel-composer-close { color: #9ca3af; }
+html[data-theme="dark"] .agent-panel-composer-close:hover { background: #1c2c4a; color: #93c5fd; }
 html[data-theme="dark"] .agent-composer-seg.is-green { color: #4ade80; }
 html[data-theme="dark"] .agent-composer-seg.is-red { color: #f87171; }
 html[data-theme="dark"] .agent-composer-seg.is-amber { color: #fbbf24; }
