@@ -77,7 +77,7 @@
 | `session_rename` | 重命名会话并持久化标题 |
 | `session_archive` / `session_unarchive` | 归档/取消归档（保留日志，仅从默认列表隐藏） |
 | `extensions_list` | 列出内置与外部 SPK 扩展、类型、权限、来源、启用状态与不可用原因 |
-| `extensions_set_enabled` | 启用/停用某个扩展并持久化到 `extensions.json`，重新计算模型语法贡献 |
+| `extensions_set_enabled` | 启用/停用某个扩展并持久化到 `extensions.json`，重新计算模型语法贡献；活动会话空闲时会重建核心并恢复会话，使新语法在下一轮生效 |
 | `extensions_refresh` | 重新读取宿主插件目录中的外部扩展声明并刷新列表 |
 | `chat` | 启动一个用户回合，或 `steer: true` 在运行中插话（下一个模型步骤并入当前回合）；立即返回 `accepted`/`steered`；事件经 `notifications/message` 推送 |
 | `cancel` | 取消当前活动会话的运行中回合 |

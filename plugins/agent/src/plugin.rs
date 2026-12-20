@@ -4363,11 +4363,26 @@ impl AgentPlugin {
                 extension_prompt: &extension_prompt,
             },
         )?;
-        self.runtime.block_on(async {
-            let mut state = self.state.lock().await;
-            state.core = core;
+        // 活动会话空闲时立即挂到新核心上，让启用/停用扩展后的语法提示在下一轮就生效；
+        // 运行中的会话不打断，只替换新会话使用的核心。
+        let active_running = self.runtime.block_on(async {
+            self.state
+                .lock()
+                .await
+                .active
+                .as_ref()
+                .is_some_and(|active| active.running)
         });
-        Ok(())
+        if active_running {
+            self.runtime.block_on(async {
+                let mut state = self.state.lock().await;
+                state.core = core;
+            });
+            Ok(())
+        } else {
+            self.replace_core_and_resume_active(core, "应用扩展设置后恢复当前会话失败：")?;
+            Ok(())
+        }
     }
 
     fn mcp_diagnostics(&self, arguments: &Value) -> Result<String, String> {
@@ -7531,6 +7546,30 @@ mod tests {
         format!("http://{address}/v1")
     }
 
+    fn start_text_model_capture(
+        count: usize,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+        let address = listener.local_addr().expect("mock address");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(count) {
+                let mut stream = stream.expect("accept");
+                let request = read_request(&mut stream);
+                let _ = sender.send(request);
+                let body = text_sse("done");
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        (format!("http://{address}/v1"), receiver)
+    }
+
     fn start_image_model() -> (String, std::sync::mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
@@ -7664,6 +7703,40 @@ mod tests {
             plugin.call("extensions_list", &json!({"extra": true})),
             ToolOutcome::Error(_)
         ));
+    }
+
+    #[test]
+    fn enabling_extension_updates_active_session_prompt() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            temp.path().join("extensions.json"),
+            r#"{"version":1,"enabled":{"agent/question":false}}"#,
+        )
+        .expect("enabled file");
+        let (base_url, requests) = start_text_model_capture(2);
+        let config = Config {
+            base_url,
+            model: "mock-model".to_string(),
+            auto_approve: true,
+            host_tools: false,
+            web_tools: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        call_json(&mut plugin, "chat", &json!({"prompt": "第一轮"}));
+        wait_idle(&mut plugin);
+        let first = requests.recv().expect("first request");
+        assert!(!first.contains("用 question 围栏"), "{first}");
+
+        call_json(
+            &mut plugin,
+            "extensions_set_enabled",
+            &json!({"id": "agent/question", "enabled": true}),
+        );
+        call_json(&mut plugin, "chat", &json!({"prompt": "第二轮"}));
+        wait_idle(&mut plugin);
+        let second = requests.recv().expect("second request");
+        assert!(second.contains("用 question 围栏"), "{second}");
     }
 
     #[test]
