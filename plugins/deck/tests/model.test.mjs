@@ -5,13 +5,20 @@ import {
   groupIssues,
   issueBlockedByOpen,
   issuePrompt,
+  isAbsoluteLocalPath,
+  joinLocalPath,
+  locationArgs,
   mapPrompt,
   nextStatus,
+  normalizeLocalPath,
   normalizeTheme,
+  readTrackerLocations,
   resolveBlockers,
+  splitTrackerPath,
   statusLabel,
   summaryLine,
   workspaceArgs,
+  writeTrackerLocations,
 } from '../package/payload/web/deck-panel-model.js';
 
 const tickets = [
@@ -58,6 +65,49 @@ assert.equal(normalizeTheme('dark'), 'dark');
 assert.equal(normalizeTheme('weird'), 'light');
 assert.deepEqual(workspaceArgs('D:/work'), { workspace: 'D:/work' });
 assert.deepEqual(workspaceArgs(''), {});
+assert.equal(normalizeLocalPath('  D:\\work\\proj\\  '), 'D:\\work\\proj');
+assert.equal(isAbsoluteLocalPath('D:\\work\\proj'), true);
+assert.equal(isAbsoluteLocalPath('C:/work'), true);
+assert.equal(isAbsoluteLocalPath('/repo/.scratch'), true);
+assert.equal(isAbsoluteLocalPath('relative/project'), false);
+assert.deepEqual(splitTrackerPath('D:\\work\\proj\\.scratch'), {
+  parent: 'D:\\work\\proj',
+  name: '.scratch',
+  path: 'D:\\work\\proj\\.scratch',
+});
+assert.deepEqual(splitTrackerPath('/repo/.scratch/'), {
+  parent: '/repo',
+  name: '.scratch',
+  path: '/repo/.scratch',
+});
+assert.equal(joinLocalPath('D:\\work\\proj', '.scratch/alpha/issues/01-a.md'), 'D:\\work\\proj/.scratch/alpha/issues/01-a.md');
+assert.equal(joinLocalPath('D:\\work\\proj', 'D:\\other\\file.md'), 'D:\\other\\file.md');
+assert.deepEqual(locationArgs({ workspace: 'D:\\work\\proj', trackerRoot: '' }), {
+  workspace: 'D:\\work\\proj',
+  trackerRoot: '',
+});
+const memoryStorage = {
+  data: new Map(),
+  getItem(key) {
+    return this.data.get(key) ?? null;
+  },
+  setItem(key, value) {
+    this.data.set(key, String(value));
+  },
+  removeItem(key) {
+    this.data.delete(key);
+  },
+};
+writeTrackerLocations(memoryStorage, {
+  'D:\\work\\proj': { workspace: 'D:\\other', trackerRoot: '.scratch', label: 'D:\\other\\.scratch' },
+});
+assert.deepEqual(readTrackerLocations(memoryStorage)['D:\\work\\proj'], {
+  workspace: 'D:\\other',
+  trackerRoot: '.scratch',
+  label: 'D:\\other\\.scratch',
+});
+writeTrackerLocations(memoryStorage, {});
+assert.equal(readTrackerLocations(memoryStorage)['D:\\work\\proj'], undefined);
 assert.equal(canEdit({ writable: true, capabilities: { write: true, labels: true } }), true);
 assert.equal(canEdit({ writable: false, capabilities: { write: true, labels: true } }), false);
 assert.equal(nextStatus({ isOpen: true }), 'done');

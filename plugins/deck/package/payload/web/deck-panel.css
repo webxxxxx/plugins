@@ -199,6 +199,8 @@ html, body {
   color: #ffffff;
   filter: brightness(1.08);
 }
+.deck-location { border-color: color-mix(in srgb, var(--deck-primary) 35%, var(--deck-border)); }
+.deck-error-text { color: var(--deck-danger); font-size: 12px; margin-top: 8px; }
 
 .deck-warning {
   padding: 8px 12px;

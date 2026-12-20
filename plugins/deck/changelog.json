@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.3",
+      "date": "2026-12-20",
+      "changes": [
+        "面板右上角新增“Tracker 位置”：优先使用当前会话工作区，或用户上次关联的 tracker 位置（按工作区保存在本机 localStorage）；可关联已有项目目录或 tracker 根目录，支持其它项目路径并强制覆盖 Deck 插件配置中的 workspace/tracker_root（配置仅作 CLI/工具调用回退）；外部位置打开/定位文件时发送绝对路径，由 Agent 权限决定。调用参数新增 trackerRoot，空串表示强制自动探测；空状态去掉重复文案，简化为单一说明与初始化表单。"
+      ]
+    },
+    {
       "version": "0.2.2",
       "date": "2026-12-20",
       "changes": [

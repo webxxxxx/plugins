@@ -21,15 +21,15 @@
       "type": "string",
       "maxLength": 4096,
       "default": "",
-      "description": "本地 tracker 所在项目工作区（建议绝对路径）；留空时由面板上下文或能力参数 workspace 提供，所有读写都限制在该工作区内。"
+      "description": "CLI/工具调用的默认工作区（面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置）。"
     },
     {
       "key": "tracker_root",
-      "label": "Tracker 目录",
+      "label": "Tracker 目录（仅 CLI/工具）",
       "type": "string",
       "maxLength": 4096,
       "default": "",
-      "description": "相对工作区或工作区内的绝对路径；留空时读取 docs/agents/issue-tracker.md 的显式目录声明，再回退 .scratch。"
+      "description": "CLI/工具调用的默认 tracker 根目录；面板不使用，面板显式传 trackerRoot（空串表示强制自动探测）。"
     },
     {
       "key": "read_only",

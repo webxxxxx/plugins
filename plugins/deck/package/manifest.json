@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "deck",
   "name": "Deck 任务板",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "desc": "本地优先的 tracker 后端：读取与写入工作区 Markdown（.scratch 的 map/spec/issues 与 docs 显式目录），可附带本地 git 仓库/分支/worktree/状态上下文；不依赖 GitHub 或网络",
   "category": "tools",
   "author": {
@@ -49,6 +49,11 @@
             "type": "string",
             "maxLength": 4096,
             "description": "项目工作区路径；省略时使用 deck 配置的 workspace，所有路径都限制在该工作区内"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
           }
         },
         "additionalProperties": false
@@ -86,6 +91,11 @@
           "workspace": {
             "type": "string",
             "maxLength": 4096
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
           },
           "id": {
             "type": "string",
@@ -127,6 +137,11 @@
             "type": "string",
             "maxLength": 4096
           },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
           "effort": {
             "type": "string",
             "minLength": 1,
@@ -161,6 +176,11 @@
             "type": "string",
             "maxLength": 4096
           },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
           "id": {
             "type": "string",
             "minLength": 1,
@@ -189,6 +209,11 @@
           "workspace": {
             "type": "string",
             "maxLength": 4096
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
           },
           "effort": {
             "type": "string",
@@ -255,6 +280,11 @@
             "type": "string",
             "maxLength": 4096
           },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
           "id": {
             "type": "string",
             "minLength": 1,
@@ -301,6 +331,11 @@
             "type": "string",
             "maxLength": 4096
           },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
           "effort": {
             "type": "string",
             "maxLength": 256,
@@ -335,6 +370,11 @@
           "workspace": {
             "type": "string",
             "maxLength": 4096
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
           },
           "id": {
             "type": "string",

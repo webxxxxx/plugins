@@ -62,21 +62,21 @@ impl Deck {
         let backend = self.select_backend(object)?;
         let result = match name {
             SNAPSHOT => {
-                allow_keys(object, &["workspace"])?;
+                allow_keys(object, &["workspace", "trackerRoot"])?;
                 serde_json::to_value(backend.snapshot()?)
             }
             ISSUE_DETAIL => {
-                allow_keys(object, &["workspace", "id"])?;
+                allow_keys(object, &["workspace", "trackerRoot", "id"])?;
                 let id = required_string(object, "id", MAX_ARG_CHARS)?;
                 serde_json::to_value(backend.issue_detail(&id)?)
             }
             MAP_TICKETS => {
-                allow_keys(object, &["workspace", "effort"])?;
+                allow_keys(object, &["workspace", "trackerRoot", "effort"])?;
                 let effort = required_string(object, "effort", 256)?;
                 serde_json::to_value(backend.map_tickets(&effort)?)
             }
             ISSUE_COMMENTS => {
-                allow_keys(object, &["workspace", "id"])?;
+                allow_keys(object, &["workspace", "trackerRoot", "id"])?;
                 let id = required_string(object, "id", MAX_ARG_CHARS)?;
                 serde_json::to_value(backend.issue_comments(&id)?)
             }
@@ -85,6 +85,7 @@ impl Deck {
                     object,
                     &[
                         "workspace",
+                        "trackerRoot",
                         "effort",
                         "title",
                         "body",
@@ -112,6 +113,7 @@ impl Deck {
                     object,
                     &[
                         "workspace",
+                        "trackerRoot",
                         "id",
                         "title",
                         "status",
@@ -142,7 +144,10 @@ impl Deck {
                 serde_json::to_value(backend.issue_update(&request)?)
             }
             COMMENT_ADD => {
-                allow_keys(object, &["workspace", "id", "body", "author"])?;
+                allow_keys(
+                    object,
+                    &["workspace", "trackerRoot", "id", "body", "author"],
+                )?;
                 let request = CommentAdd {
                     id: required_string(object, "id", MAX_ARG_CHARS)?,
                     body: required_string(object, "body", MAX_BODY_BYTES)?,
@@ -151,7 +156,7 @@ impl Deck {
                 serde_json::to_value(backend.comment_add(&request)?)
             }
             INIT_TRACKER => {
-                allow_keys(object, &["workspace", "effort", "title"])?;
+                allow_keys(object, &["workspace", "trackerRoot", "effort", "title"])?;
                 let effort = optional_string(object, "effort", 256)?
                     .filter(|value| !value.trim().is_empty())
                     .unwrap_or_else(|| "default".to_string());
@@ -176,7 +181,13 @@ impl Deck {
             Some(Value::String(value)) => Some(value.as_str()),
             Some(_) => return Err("workspace 必须是字符串".to_string()),
         };
-        self.registry.select(&self.config, workspace)
+        let tracker_root = match object.get("trackerRoot") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) => Some(value.as_str()),
+            Some(_) => return Err("trackerRoot 必须是字符串".to_string()),
+        };
+        self.registry
+            .select_with_location(&self.config, workspace, tracker_root)
     }
 }
 
@@ -410,6 +421,14 @@ mod tests {
         let mut deck = Deck::new(config);
         let snapshot = call_json(&mut deck, SNAPSHOT, &json!({}));
         assert_eq!(snapshot["backend"], "local-markdown");
+        assert_eq!(snapshot["efforts"][0]["slug"], "alpha");
+        let snapshot = call_json(&mut deck, SNAPSHOT, &json!({"trackerRoot": ""}));
+        assert_eq!(snapshot["efforts"][0]["slug"], "alpha");
+        let snapshot = call_json(
+            &mut deck,
+            SNAPSHOT,
+            &json!({"workspace": workspace, "trackerRoot": ".scratch"}),
+        );
         assert_eq!(snapshot["efforts"][0]["slug"], "alpha");
         let id = snapshot["efforts"][0]["issues"][0]["id"]
             .as_str()

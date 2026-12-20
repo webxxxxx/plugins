@@ -17,7 +17,8 @@
 | `comment_add` | 在 `## Comments` / `## 评论` 节追加评论，不存在则创建该节 |
 | `init_tracker` | 在当前工作区初始化本地 tracker：创建 `.scratch/<effort>/` 的 `map.md`、`spec.md` 与 `issues/` 骨架；只读后端拒绝，已有 effort 不覆盖 |
 
-所有能力都接受可选 `workspace` 参数（覆盖配置里的 `workspace`），读写都限制在该工作区内；
+所有能力都接受可选 `workspace` 与 `trackerRoot` 参数（覆盖配置里的 `workspace`/`tracker_root`；
+`trackerRoot` 传空串表示忽略配置强制自动探测，面板始终显式传这两个参数），读写都限制在该工作区内；
 `id` 是工作区相对路径（例如 `.scratch/alpha/issues/01-first.md`）。
 
 ## 本地 Markdown 格式
@@ -87,6 +88,13 @@
   调用 `init_tracker` 创建 `map.md`/`spec.md`/`issues/` 骨架并刷新快照；只读后端按钮禁用。
 - 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），
   因此 tracker 文件与打开/定位路径都落在当前项目里。
+- 右上角“Tracker 位置”可以关联已有项目目录或 tracker 根目录（绝对路径，支持当前用户有权限的
+  其它项目）；成功关联后按当前会话工作区保存在 `localStorage`（`deck.tracker.locations.v1`），
+  重载或切回该工作区自动恢复，“使用当前工作区”清除该覆盖。面板始终显式传 `workspace` 与
+  `trackerRoot`（空串表示强制自动探测，忽略 Deck 插件配置），Deck 配置只作为 CLI/工具调用的回退；
+  打开/定位文件时面板把 tracker 相对路径解析为绝对路径，跨项目访问由 Agent 权限决定。
+- 空状态不再显示重复提示：后端不再为缺失 tracker 产生 warning，侧栏只保留标题，主区域给出单一
+  说明、初始化表单与位置关联入口。
 - `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
   `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: topbar`，
   `entry: index.html`；manifest 通过固定指针 `agentExtensions` 暴露给宿主，Agent 只负责
@@ -113,8 +121,8 @@
 
 - `backend`：`auto`（默认，选本地 Markdown）、`local-markdown`、`local-git`，或注册到
   `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。
-- `workspace`：默认工作区；也可由能力参数 `workspace` 覆盖。
-- `tracker_root`：相对工作区或工作区内的绝对路径；空时按 `docs/agents/issue-tracker.md` → `.scratch` 探测。
+- `workspace`：CLI/工具调用的默认工作区；面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置。
+- `tracker_root`：CLI/工具调用的默认 tracker 根目录；面板显式传 `trackerRoot`（空串表示强制自动探测），不读取这里的值。
 - `read_only`：强制只读模式，用于跨平台验证只读降级。
 
 所有字段在 `package/config.schema.json` 中有表单定义，保存前由 `--check-config` 校验。
@@ -137,7 +145,7 @@ cargo fmt --check && cargo test
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.2-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.3-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、

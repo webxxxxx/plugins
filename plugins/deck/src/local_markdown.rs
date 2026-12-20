@@ -607,12 +607,6 @@ impl TrackerBackend for LocalMarkdownBackend {
     fn snapshot(&self) -> Result<Snapshot, String> {
         let mut warnings = Vec::new();
         let efforts_dirs = effort_dirs(&self.workspace, &self.tracker_root)?;
-        if efforts_dirs.is_empty() {
-            warnings.push(format!(
-                "未找到本地 Markdown tracker 目录：{}",
-                tracker_root_relative(&self.workspace, &self.tracker_root)
-            ));
-        }
         let mut efforts = Vec::new();
         for effort_dir in efforts_dirs {
             let map = match read_document(&self.workspace, &effort_dir.path.join("map.md")) {
@@ -1315,6 +1309,24 @@ mod tests {
             .select(&config, None)
             .expect("auto");
         assert_eq!(backend.id(), "local-markdown");
+        config.tracker_root = Some(std::path::PathBuf::from(".missing"));
+        let backend = BackendRegistry::builtin()
+            .select_with_location(&config, None, Some(""))
+            .expect("explicit empty override ignores config tracker_root");
+        assert_eq!(backend.snapshot().expect("snapshot").efforts.len(), 2);
+        let backend = BackendRegistry::builtin()
+            .select_with_location(&config, None, Some(".scratch"))
+            .expect("explicit tracker root");
+        assert_eq!(backend.snapshot().expect("snapshot").efforts.len(), 2);
+        let missing =
+            BackendRegistry::builtin().select_with_location(&config, None, Some(".missing"));
+        let missing = missing.expect("missing override selected");
+        assert!(missing
+            .snapshot()
+            .expect("missing tracker snapshot")
+            .efforts
+            .is_empty());
+        config.tracker_root = None;
         config.backend = "missing-adapter".into();
         let error = BackendRegistry::builtin()
             .select(&config, None)
