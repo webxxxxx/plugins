@@ -1313,24 +1313,26 @@ function createPanel() {
       ),
     );
     head.append(titleBox);
-    const actions = el('div', 'deck-actions');
-    actions.append(
-      iconActionButton(
-        '实施',
-        ACTION_IMPLEMENT_ICON,
-        () => promptIssue('start'),
-        '把实施提示词填入 Agent 输入框',
-      ),
-    );
-    actions.append(
-      iconActionButton(
-        '新会话',
-        ACTION_NEW_SESSION_ICON,
-        () => promptIssueNewSession(),
-        '在新会话中打开并填入提示词',
-      ),
-    );
-    head.append(actions);
+    if (detail.isOpen !== false) {
+      const actions = el('div', 'deck-actions');
+      actions.append(
+        iconActionButton(
+          '实施',
+          ACTION_IMPLEMENT_ICON,
+          () => promptIssue('start'),
+          '把实施提示词填入 Agent 输入框',
+        ),
+      );
+      actions.append(
+        iconActionButton(
+          '新会话',
+          ACTION_NEW_SESSION_ICON,
+          () => promptIssueNewSession(),
+          '在新会话中打开并填入提示词',
+        ),
+      );
+      head.append(actions);
+    }
     card.append(head);
 
     const metaRow = el('div', 'deck-detail-meta');

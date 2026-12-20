@@ -118,8 +118,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
   `enhancement`/`feature` 青、`wayfinder:map`/`wayfinder:grilling` 紫、`wayfinder:research` 蓝、
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
-- 任务详情不再展示打开/定位/开始/继续/标记完成按钮；主操作改为“实施”（把实施提示词填入当前
-  Agent 输入框）与“新会话”（通过面板消息桥 `newSession` 新建 Agent 会话后填入提示词）。
+- 任务详情不再展示打开/定位/开始/继续/标记完成按钮；未完成任务的主操作改为“实施”（把实施
+  提示词填入当前 Agent 输入框）与“新会话”（通过面板消息桥 `newSession` 新建 Agent 会话后填入
+  提示词）；已完成任务不显示这两个操作。
 - 地图/规格/任务正文与评论统一用 `deck-markdown.js` 做安全 Markdown 渲染（标题、列表、引用、
   表格、代码块、行内格式与白名单链接），代码块复制按钮可用；与 Agent 的 `agent-markdown.js`
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
