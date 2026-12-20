@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.26",
+      "date": "2026-12-20",
+      "changes": [
+        "完全权限会话的文件预览/下载/资源管理器定位允许访问当前项目工作区外的文件：resolve_file_path 按会话策略判断 allows_outside_workspace（子会话沿用根会话），与 agent-core 文件工具权限保持一致；其它模式仍拒绝工作区外路径。"
+      ]
+    },
+    {
       "version": "0.41.25",
       "date": "2026-12-20",
       "changes": [
