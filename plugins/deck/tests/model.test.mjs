@@ -32,6 +32,7 @@ import {
   unifiedListItems,
   workspaceArgs,
 } from '../package/payload/web/deck-panel-model.js';
+import { fallbackLabelFor } from '../package/payload/web/deck-prompts.js';
 
 const tickets = [
   { id: 'b', number: 2, title: '第二张', isOpen: true, labels: ['api', 'bug', 'needs-triage'], blockedBy: ['01'], blockedByIds: ['a'], path: '.scratch/x/issues/02-b.md' },
@@ -377,5 +378,11 @@ assert.equal(paged.hasMore, true);
 assert.equal(paginateList([1, 2], LIST_PAGE_SIZE).hasMore, false);
 assert.equal(paginateList(Array.from({ length: 120 }, (_, index) => index), 100).items.length, 100);
 
+
+assert.equal(fallbackLabelFor({ labels: [] }), 'needs-triage');
+assert.equal(fallbackLabelFor({ labels: ['frontend'] }), 'wayfinder:task');
+assert.equal(fallbackLabelFor({ labels: ['wayfinder:grilling'] }), '');
+assert.equal(fallbackLabelFor({ labels: ['needs-triage', 'bug'] }), '');
+assert.equal(fallbackLabelFor({ labels: ['ready-for-agent'] }), '');
 
 console.log('deck panel model tests passed');

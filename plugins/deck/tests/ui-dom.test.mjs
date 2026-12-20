@@ -531,6 +531,9 @@ await runCheck(
         document.querySelectorAll('.deck-ticket .deck-parent-ticket').length === 3 &&
         !document.querySelector('.deck-ticket .deck-action-chip') &&
         Boolean(document.querySelector('.deck-ticket .deck-parent-ticket.is-map')) &&
+        Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/02-second.md"] .deck-fallback-label')) &&
+        document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/02-second.md"] .deck-fallback-label')?.textContent === 'wayfinder:task' &&
+        !document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-fallback-label') &&
         document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-parent-ticket')?.textContent === '#alpha' &&
         document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-parent-ticket')?.title.includes('Alpha 地图') &&
         document.querySelectorAll('.deck-filter').length >= 5 &&
@@ -1283,6 +1286,7 @@ await runCheck(
           ),
         ) &&
         rows.every((row) => !row.querySelector('.deck-effort-tag')) &&
+        document.querySelectorAll('.deck-ticket .deck-fallback-label').length >= 1 &&
         Boolean(document.querySelector('.deck-filter.deck-label-filter.is-purple')) &&
         Boolean(document.querySelector('.deck-filter.deck-label-filter.is-red')),
     );

@@ -76,6 +76,25 @@ export const ISSUE_ACTION_META = {
   execute: { label: '执行', tone: 'purple', tip: '注入开始提示，从头推进任务', icon: 'play' },
 };
 
+const RECOGNIZED_ACTION_LABELS = new Set([
+  'needs-triage',
+  'ready-for-human',
+  'needs-info',
+  'bug',
+  'wayfinder:grilling',
+  'wayfinder:research',
+  'wayfinder:prototype',
+  'wayfinder:task',
+  'ready-for-agent',
+]);
+
+/** 没有真实动作标签时，用 DSH 同名的英文标签补出动作含义，避免中文动作标签。 */
+export function fallbackLabelFor(issue) {
+  const labels = Array.isArray(issue?.labels) ? issue.labels : [];
+  if (labels.some((label) => RECOGNIZED_ACTION_LABELS.has(label))) return '';
+  return labels.length === 0 ? 'needs-triage' : 'wayfinder:task';
+}
+
 export function issueActionMeta(issue) {
   const kind = issueActionKind(issue);
   return { kind, ...ISSUE_ACTION_META[kind] };
