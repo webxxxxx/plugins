@@ -42,6 +42,7 @@ function createPanel() {
     global: true,
     environment: false,
     mapsOnly: false,
+    chooserOpen: false,
     pendingView: null,
     error: '',
     notice: '',
@@ -814,6 +815,41 @@ function createPanel() {
     showNotice('已把地图提示词填入 Agent 输入框');
   }
 
+  function createWorkspace() {
+    return state.host.workspace || state.snapshot?.workspace || '';
+  }
+
+  function newRequirementPrompt(kind) {
+    const workspace = createWorkspace();
+    if (kind === 'spec') {
+      return `/grill-with-docs\n请帮我讨论一个需求（严格遵循 grill-with-docs 技能规则）。\n\n从第一性原理出发。\n\n仓库（已自动填入当前工作区）：${workspace}\n\n需求描述：`;
+    }
+    return `/wayfinder\n请帮我处理一个需求（严格遵循 wayfinder 技能规则）。\n\n从第一性原理出发。\n\n仓库（已自动填入当前工作区）：${workspace}\n\n需求描述：`;
+  }
+
+  function newBugPrompt() {
+    const workspace = createWorkspace();
+    return `/wayfinder\n请帮我新增一个 BUG 单（按 wayfinder 技能规则处理）。\n\n从第一性原理出发。\n\n仓库：${workspace}\n新建的单子必须带上 bug 标签；如果还没有经过诊断，同时带上 needs-triage 标签。本地 Markdown 后端在正文加标签行（例如 Labels: bug, needs-triage）。\n\n## 澄清\n- [ ] 有假设先用 grilling 澄清，不默认；已给的不重问；四项全空时不建单、先回问报告人；只答出一部分是照常建单，缺的地方标 needs-info\n\n下面四项是帮报告人把情况说清楚的提示，不是四道必答题：知道多少写多少，说不清的可以空着。\n\n实际（看到了什么现象；知道影响范围就一并写上）：\n期望（原本预期是什么样；和实际看到的差异写清楚）：\n复现步骤（能说清前置条件和场景就先写，再按编号步骤写；只是偶发的话写下大概频率）：\n环境信息（知道的话写上 OS 版本、软件版本、运行环境）：`;
+  }
+
+  function openNewSessionWithText(text, notice) {
+    state.chooserOpen = false;
+    render();
+    sendToHost({ type: 'newSession', text });
+    showNotice(notice);
+  }
+
+  function promptNewRequirement(kind) {
+    openNewSessionWithText(
+      newRequirementPrompt(kind),
+      kind === 'spec' ? '已在新会话中填入实施地图提示词' : '已在新会话中填入探索地图提示词',
+    );
+  }
+
+  function promptNewBug() {
+    openNewSessionWithText(newBugPrompt(), '已在新会话中填入新建 BUG 单提示词');
+  }
+
   function absoluteOpenPath(path) {
     const base =
       state.snapshot?.workspace || currentLocation().workspace || state.host.workspace || '';
@@ -909,18 +945,18 @@ function createPanel() {
     if (view.spec?.path) metaParts.push(`spec ${view.spec.path}`);
     titleBox.append(el('div', 'deck-card-meta', metaParts.join(' · ')));
     head.append(titleBox);
+    const mapStatus = String(view.map?.status ?? '').trim().toLowerCase();
+    const mapClosed = ['closed', 'done', 'resolved', 'completed'].includes(mapStatus);
     const actions = el('div', 'deck-actions');
-    actions.append(
-      actionButton('继续地图', () => promptMap('continue'), '把地图继续模板填入 Agent 输入框'),
-    );
-    if (view.map?.open?.path) {
-      actions.append(actionButton('打开地图', () => openFile(view.map.open.path)));
-      actions.append(actionButton('定位地图', () => revealFile(view.map.open.path)));
+    if (!mapClosed) {
+      actions.append(
+        actionButton('继续地图', () => promptMap('continue'), '把地图继续模板填入 Agent 输入框'),
+      );
     }
     if (view.spec?.open?.path) {
       actions.append(actionButton('打开规格', () => openFile(view.spec.open.path)));
     }
-    head.append(actions);
+    if (actions.childElementCount) head.append(actions);
     card.append(head);
     if (view.map?.labels?.length) card.append(labelList(view.map.labels));
     const tickets = Array.isArray(view.tickets) ? view.tickets : [];
@@ -944,6 +980,8 @@ function createPanel() {
     }
     const sections = parseDocumentSections(view.map?.body ?? '');
     if (sections.length) {
+      const details = el('details', 'deck-map-body deck-map-sections');
+      details.append(el('summary', null, '查看地图内容'));
       const box = el('div', 'deck-doc-sections');
       for (const section of sections) {
         const block = el('section', 'deck-doc-section');
@@ -953,9 +991,13 @@ function createPanel() {
         block.append(markdownNode(section.content));
         box.append(block);
       }
-      card.append(box);
+      details.append(box);
+      card.append(details);
     } else if (view.map?.body) {
-      card.append(markdownNode(view.map.body));
+      const details = el('details', 'deck-map-body deck-map-sections');
+      details.append(el('summary', null, '查看地图内容'));
+      details.append(markdownNode(view.map.body));
+      card.append(details);
     }
     if (view.spec?.body) {
       const details = el('details', 'deck-map-body');
@@ -1672,10 +1714,69 @@ function createPanel() {
     renderOverlays();
   }
 
+  function renderChooser() {
+    if (!state.chooserOpen) return;
+    const backdrop = el('div', 'deck-chooser-backdrop');
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) {
+        state.chooserOpen = false;
+        render();
+      }
+    });
+    const chooser = el('div', 'deck-chooser');
+    chooser.setAttribute('role', 'dialog');
+    chooser.setAttribute('aria-label', '新建需求');
+    const head = el('div', 'deck-chooser-head');
+    head.append(el('div', 'deck-chooser-title', '这条需求，你现在能说清要做什么吗？'));
+    const close = el('button', 'deck-chooser-close', '×');
+    close.type = 'button';
+    close.title = '关闭';
+    close.setAttribute('aria-label', '关闭');
+    close.addEventListener('click', () => {
+      state.chooserOpen = false;
+      render();
+    });
+    head.append(close);
+    chooser.append(head);
+    const cards = [
+      {
+        kind: 'explore',
+        eyebrow: '探索地图',
+        state: '目标大而模糊',
+        body: '想清楚了要做什么，没想清楚细节，也没想清楚做到什么程度。',
+      },
+      {
+        kind: 'spec',
+        eyebrow: '实施地图',
+        state: '目标明确清晰',
+        body: '要做什么、细节和做到什么程度都想清楚了，还没写成规格。',
+      },
+    ];
+    for (const card of cards) {
+      const button = el(
+        'button',
+        `deck-chooser-card${card.kind === 'spec' ? ' is-spec' : ''}`,
+      );
+      button.type = 'button';
+      button.dataset.entryCard = card.kind;
+      const cardHead = el('div', 'deck-chooser-card-head');
+      cardHead.append(el('span', 'deck-chooser-card-eyebrow', card.eyebrow));
+      cardHead.append(el('span', 'deck-chooser-card-state', card.state));
+      button.append(cardHead);
+      button.append(el('div', 'deck-chooser-card-body', card.body));
+      button.addEventListener('click', () => promptNewRequirement(card.kind));
+      chooser.append(button);
+    }
+    backdrop.append(chooser);
+    document.body.append(backdrop);
+  }
+
   function renderOverlays() {
     document.querySelectorAll('.deck-picker-backdrop').forEach((node) => node.remove());
+    document.querySelectorAll('.deck-chooser-backdrop').forEach((node) => node.remove());
     renderLocationPicker();
     renderBackendPicker();
+    renderChooser();
   }
 
   function bind() {
@@ -1683,6 +1784,14 @@ function createPanel() {
       loadWorkspaceState({ resetSelection: false }),
     );
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
+    byId('new_requirement_button')?.addEventListener('click', () => {
+      state.chooserOpen = !state.chooserOpen;
+      render();
+    });
+    byId('new_bug_button')?.addEventListener('click', () => {
+      state.chooserOpen = false;
+      promptNewBug();
+    });
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
     document.addEventListener('click', (event) => {
       const button =
@@ -1700,7 +1809,10 @@ function createPanel() {
     });
     globalThis.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if (state.picker.open) closeLocationPicker();
+      if (state.chooserOpen) {
+        state.chooserOpen = false;
+        render();
+      } else if (state.picker.open) closeLocationPicker();
       else if (state.backendPicker.open) closeBackendPicker();
     });
     globalThis.setInterval(() => {
