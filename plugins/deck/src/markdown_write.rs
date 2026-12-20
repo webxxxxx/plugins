@@ -252,6 +252,177 @@ pub fn apply_metadata(text: &str, updates: &[FieldUpdate]) -> String {
     lines.join("\n")
 }
 
+fn frontmatter_prefix_len(lines: &[String]) -> Option<usize> {
+    let first = lines.first()?.trim();
+    if first != "---" {
+        return None;
+    }
+    lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, line)| (line.trim() == "---" || line.trim() == "...").then_some(index))
+}
+
+fn section_range(lines: &[String], title: &str, level: &str) -> Option<(usize, usize)> {
+    let prefix = format!("{level} ");
+    let start = lines.iter().position(|line| {
+        line.trim_start()
+            .strip_prefix(&prefix)
+            .is_some_and(|rest| rest.trim().eq_ignore_ascii_case(title))
+    })?;
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find_map(|(index, line)| {
+            let trimmed = line.trim_start();
+            (trimmed.starts_with("## ") || trimmed.starts_with("# ")).then_some(index)
+        })
+        .unwrap_or(lines.len());
+    Some((start, end))
+}
+
+/// 替换正文：保留 frontmatter、标题、顶部元数据行与评论节。
+pub fn replace_body(text: &str, body: &str) -> String {
+    let normalized = normalized_text(text);
+    let mut lines: Vec<String> = normalized.split('\n').map(str::to_string).collect();
+    let prefix_len = frontmatter_prefix_len(&lines)
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let mut rest: Vec<String> = lines.drain(prefix_len..).collect();
+    let comments_start = rest.iter().position(|line| is_comments_heading(line));
+    let header_limit = comments_start.unwrap_or(rest.len());
+    let header = header_end(
+        &rest[..header_limit]
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    let mut before: Vec<String> = rest.drain(..header).collect();
+    while before.last().is_some_and(|line| line.trim().is_empty()) {
+        before.pop();
+    }
+    let mut output = lines;
+    output.extend(before);
+    let body = body.trim();
+    if !body.is_empty() {
+        output.push(String::new());
+        output.extend(body.lines().map(str::to_string));
+        output.push(String::new());
+    }
+    if let Some(start) = comments_start {
+        let start = start.saturating_sub(header);
+        output.extend(rest.into_iter().skip(start));
+    }
+    let mut text = output.join("\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+/// 在 `## 进度` 区顶部追加一条进度，旧记录保留。
+pub fn add_progress(text: &str, percent: u8, note: &str) -> String {
+    let normalized = normalized_text(text);
+    let mut lines: Vec<String> = normalized.split('\n').map(str::to_string).collect();
+    let entry = format!("- {}% {}", percent.min(100), note.trim());
+    let prefix_len = frontmatter_prefix_len(&lines)
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let rest = &lines[prefix_len..];
+    if let Some((start, _end)) =
+        section_range(rest, "进度", "##").or_else(|| section_range(rest, "progress", "##"))
+    {
+        let mut insert_at = prefix_len + start + 1;
+        while insert_at < lines.len() && lines[insert_at].trim().is_empty() {
+            insert_at += 1;
+        }
+        lines.insert(insert_at, entry);
+        if insert_at + 1 >= lines.len() || !lines[insert_at + 1].trim().is_empty() {
+            lines.insert(insert_at + 1, String::new());
+        }
+    } else {
+        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+            lines.pop();
+        }
+        lines.push(String::new());
+        lines.push("## 进度".to_string());
+        lines.push(String::new());
+        lines.push(entry);
+        lines.push(String::new());
+    }
+    let mut output = lines.join("\n");
+    if !output.ends_with('\n') {
+        output.push('\n');
+    }
+    output
+}
+
+/// 追加一条维护者原话到 `## 维护者原话` 区；原文不改写。
+pub fn add_original_words(text: &str, source: &str, words: &str) -> String {
+    let normalized = normalized_text(text);
+    let mut lines: Vec<String> = normalized.split('\n').map(str::to_string).collect();
+    let quote = words
+        .trim_end_matches('\n')
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                ">".to_string()
+            } else {
+                format!("> {line}")
+            }
+        })
+        .collect::<Vec<_>>();
+    let block = [
+        format!("> 出处：{}", source.trim()),
+        String::new(),
+        quote.join("\n"),
+    ];
+    if let Some((start, end)) = section_range(&lines, "维护者原话", "##") {
+        let mut insert_at = end;
+        while insert_at > start + 1 && lines[insert_at - 1].trim().is_empty() {
+            insert_at -= 1;
+        }
+        lines.insert(insert_at, String::new());
+        lines.insert(insert_at + 1, block.join("\n"));
+        lines.insert(insert_at + 2, String::new());
+    } else {
+        let mut insert_at = None;
+        if let Some((start, end)) = section_range(&lines, "目的", "##") {
+            insert_at = Some(end);
+            lines.insert(end, String::new());
+            lines.insert(end + 1, "## 维护者原话".to_string());
+            lines.insert(end + 2, String::new());
+            lines.insert(end + 3, block.join("\n"));
+            lines.insert(end + 4, String::new());
+            let _ = (start, end);
+        }
+        if insert_at.is_none() {
+            let prefix_len = frontmatter_prefix_len(&lines)
+                .map(|index| index + 1)
+                .unwrap_or(0);
+            let rest: Vec<&str> = lines[prefix_len..].iter().map(String::as_str).collect();
+            let header = header_end(&rest);
+            lines.splice(
+                prefix_len + header..prefix_len + header,
+                [
+                    String::new(),
+                    "## 维护者原话".to_string(),
+                    String::new(),
+                    block.join("\n"),
+                    String::new(),
+                ],
+            );
+        }
+    }
+    let mut output = lines.join("\n");
+    if !output.ends_with('\n') {
+        output.push('\n');
+    }
+    output
+}
+
 /// 在 `## Comments` / `## 评论` 下追加一条评论；没有该节时追加到文末。
 pub fn append_comment(text: &str, body: &str, author: Option<&str>) -> String {
     let normalized = normalized_text(text);

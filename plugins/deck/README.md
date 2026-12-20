@@ -19,6 +19,16 @@
 | `list_directories` | 面板目录选择器用：列出指定绝对目录的直接子目录（不读文件内容），省略 `path` 返回根目录/盘符；最多 500 项 |
 | `preferences_get` | 读取当前 Agent 工作区在插件 `data/preferences.json` 保存的面板偏好（Tracker 位置/后端选择），桌面版与 Web 版共享 |
 | `preferences_set` | 保存/清除当前 Agent 工作区的 Deck 面板偏好；写入插件 data 目录，原子替换 |
+| `context` | Agent 工具：确认当前工作区、后端、可写状态与地图清单，返回工具用法说明 |
+| `issue_list` | Agent 工具：按状态/类型/label/assignee/关键词列出地图、规格与任务薄行 |
+| `issue_get` | Agent 工具：按 key 读取票/地图/规格的正文、关系、label、assignee、进度与评论 |
+| `issue_patch` | Agent 工具：改评论、label、assignee、标题正文、进度、维护者原话与关闭（正文替换要 bodyDigest） |
+| `issue_report` | Agent 工具：上报当前会话在办/处理过的票到本机在办表，支持 release 撤销误报 |
+| `map_snapshot` | Agent 工具：查看地图全部子票、进度统计与阻塞边 |
+| `map_link` | Agent 工具：补 parent / blockedBy 边或按 edges 批量写边并读回 |
+| `map_plan_create` | Agent 工具：一次建整张地图骨架（地图 + 子票 + 边），planId 复用已完成结果 |
+| `work_route` | Agent 工具：读取本工作区在办表（按会话分组，默认近 24 小时，可 includeStale） |
+| `probe` | Agent 工具：返回 Deck 工具通道与版本诊断信息 |
 | `list_backends` | 列出已注册的后端适配器（本地 Markdown 在前，本地 Git 在后），供面板后端选择器使用 |
 | `pick_directory` | 打开系统文件夹选择器（Windows FolderBrowserDialog / macOS choose folder / Linux zenity/kdialog）；返回所选绝对路径或取消标志，服务会话/无桌面工具时由面板回退内置目录选择器 |
 
@@ -116,10 +126,17 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
 - `summary` 把输入框上方胶囊条需要的摘要发给 Agent：统计整个快照的未完成可接/故障（`bug`）/诊断
   （无标签或 `needs-triage`）数量，并提供“可接/故障/诊断”（打开面板并应用筛选）、“沉淀/交接”
-  （把对应提示词填入 Agent 输入框）与“打开任务板”动作；Agent 在主面板与隐藏摘要 iframe 两处都
-  接收摘要，所以面板未打开时胶囊也能显示实时数量。
+  （把对应提示词填入 Agent 输入框）与“打开任务板”动作；当前会话在办表有记录时还会带 `#票号`
+  项。Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。
+- 面板打开后每 4 秒静默刷新快照/在办表（窗口获得焦点、页面重新可见时也会刷新）；Agent 通过
+  `deck_*` 工具或直接写文件改动票面后，胶囊与面板状态会自动更新，无需手动点刷新。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。
+- Agent 工具使用 `deck_*` 名字：Deck 能力名投影为 `deck.context` / `deck.issue_list` 等 canonical 名，
+  Agent 默认把 `deck_context`、`deck_issue_list`、`deck_issue_get`、`deck_issue_create`、
+  `deck_issue_patch`、`deck_issue_report`、`deck_map_snapshot`、`deck_map_link`、
+  `deck_map_plan_create`、`deck_work_route`、`deck_probe` 作为常驻宿主工具直接暴露；调用时
+  Agent 自动注入当前 `workspace`/`sessionId`，Deck 再按该工作区偏好选择 tracker 位置与后端。
 - 当前工作区没有 effort 时显示单一“当前工作空间尚未初始化 tracker”说明与初始化表单；
   调用 `init_tracker` 创建 `map.md`/`spec.md`/`issues/` 骨架并刷新快照；只读后端禁用。
 - 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），

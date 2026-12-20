@@ -786,15 +786,42 @@ impl Tool for HostToolsCallTool {
                 ))
             }
         };
-        invoke_host_tool(&self.client, entry, target_arguments).await
+        invoke_host_tool(&self.client, entry, target_arguments, context).await
+    }
+}
+
+/// 宿主工具 schema 若声明了 workspace/sessionId，调用方没填时由当前会话自动注入。
+fn inject_tool_context(entry: &HostToolEntry, arguments: &mut Value, context: &ToolContext) {
+    let Some(object) = arguments.as_object_mut() else {
+        return;
+    };
+    let Some(properties) = entry
+        .input_schema
+        .get("properties")
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    if properties.contains_key("workspace") && !object.contains_key("workspace") {
+        object.insert(
+            "workspace".to_string(),
+            json!(context.workspace.to_string_lossy()),
+        );
+    }
+    if properties.contains_key("sessionId") && !object.contains_key("sessionId") {
+        if let Some(session_id) = &context.session_id {
+            object.insert("sessionId".to_string(), json!(session_id.to_string()));
+        }
     }
 }
 
 async fn invoke_host_tool(
     client: &Arc<SvcdPluginClient>,
     entry: &HostToolEntry,
-    arguments: Value,
+    mut arguments: Value,
+    context: &ToolContext,
 ) -> Result<ToolOutput, ToolError> {
+    inject_tool_context(entry, &mut arguments, context);
     validate_schema(&entry.input_schema, &arguments).map_err(|detail| {
         ToolError::InvalidArguments(format!(
             "{} 的参数不符合 inputSchema：{detail}。可先调用 host_tools_describe 查看 inputSchema。",
@@ -880,7 +907,7 @@ impl Tool for HostToolResidentTool {
         if !arguments.is_object() {
             return Err(invalid_args("宿主工具参数必须是 JSON 对象"));
         }
-        invoke_host_tool(&self.client, &self.entry, arguments).await
+        invoke_host_tool(&self.client, &self.entry, arguments, context).await
     }
 }
 
@@ -1215,4 +1242,49 @@ fn validate_schema(schema: &Value, value: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cancel::CancelToken;
+
+    #[test]
+    fn injects_workspace_and_session_when_schema_declares_them() {
+        let entry = HostToolEntry::new(
+            "deck.issue_report",
+            "deck",
+            "上报",
+            json!({
+                "type": "object",
+                "properties": {
+                    "workspace": {"type": "string"},
+                    "sessionId": {"type": "string"},
+                    "key": {"type": "string"}
+                },
+                "additionalProperties": false
+            }),
+            ToolPermission::Write,
+            Vec::new(),
+        );
+        let context = ToolContext {
+            workspace: PathBuf::from("D:/work/proj"),
+            cancel: CancelToken::new(),
+            subagent_spawner: None,
+            event_tx: None,
+            read_roots: Vec::new(),
+            session_id: Some(42u64.into()),
+            full_access: false,
+            read_only: false,
+            tool_activator: None,
+        };
+        let mut arguments = json!({"key": "12"});
+        inject_tool_context(&entry, &mut arguments, &context);
+        assert_eq!(arguments["workspace"], "D:/work/proj");
+        assert_eq!(arguments["sessionId"], "session-42");
+        assert_eq!(arguments["key"], "12");
+        let mut explicit = json!({"workspace": "D:/other", "key": "12"});
+        inject_tool_context(&entry, &mut explicit, &context);
+        assert_eq!(explicit["workspace"], "D:/other");
+    }
 }

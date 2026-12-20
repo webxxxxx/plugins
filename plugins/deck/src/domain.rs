@@ -96,6 +96,8 @@ pub struct IssueSummary {
     #[serde(rename = "type")]
     pub issue_type: Option<String>,
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub assignees: Vec<String>,
     /// 原始阻塞引用（保留用户写法）。
     pub blocked_by: Vec<String>,
     /// 已解析到本工作区 issue id 的阻塞项；未知引用不出现。

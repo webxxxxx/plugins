@@ -258,6 +258,13 @@ const pluginUiStub = `export function pluginUI() {
         }
         throw new Error('unsupported');
       }
+      if (name === 'work_route') {
+        return JSON.stringify({
+          status: 'ok',
+          text: '在办表',
+          data: { total: 0, returned: 0, groups: [] },
+        });
+      }
       if (name === 'list_backends') {
         return JSON.stringify({
           backends: [
@@ -518,6 +525,48 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 80));
     body.dataset.theme = String(document.documentElement.getAttribute('data-theme') === 'dark');
 
+    globalThis.__panelSnapshot = {
+      ...globalThis.__panelSnapshot,
+      efforts: globalThis.__panelSnapshot.efforts.map((effort, index) =>
+        index === 0
+          ? {
+              ...effort,
+              issues: [
+                ...(effort.issues ?? []),
+                {
+                  id: '.scratch/alpha/issues/99-auto.md',
+                  path: '.scratch/alpha/issues/99-auto.md',
+                  effort: 'alpha',
+                  number: 99,
+                  slug: 'auto',
+                  title: '自动刷新票',
+                  status: 'open',
+                  isOpen: true,
+                  labels: ['bug', 'needs-triage'],
+                  blockedBy: [],
+                  blockedByIds: [],
+                  commentsCount: 0,
+                  open: { kind: 'file', path: '.scratch/alpha/issues/99-auto.md' },
+                },
+              ],
+            }
+          : effort,
+      ),
+    };
+    window.dispatchEvent(new Event('focus'));
+    await new Promise((r) => setTimeout(r, 500));
+    const latestSummary = hostMessages()
+      .filter((message) => message.type === 'summary')
+      .at(-1);
+    const latestCounts = Object.fromEntries(
+      (latestSummary?.items ?? [])
+        .filter((item) => typeof item.count === 'number')
+        .map((item) => [item.id, item.count]),
+    );
+    body.dataset.autorefresh = String(
+      latestCounts.takeable === 2 && latestCounts.bug === 2 && latestCounts.triage === 2,
+    );
+
     document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
     await new Promise((r) => setTimeout(r, 300));
     const detail = document.querySelector('.deck-detail-card');
@@ -622,13 +671,14 @@ await runCheck(
   {
     render: 'true',
     theme: 'true',
+    autorefresh: 'true',
     detail: 'true',
     actions: 'true',
     comment: 'true',
     blockerjump: 'true',
     close: 'true',
   },
-  9000,
+  12000,
 );
 console.log('deck panel UI DOM test passed');
 

@@ -24,6 +24,7 @@ pub struct IssueCreate {
     pub title: String,
     pub body: Option<String>,
     pub labels: Vec<String>,
+    pub assignees: Vec<String>,
     pub issue_type: Option<String>,
     pub blocked_by: Vec<String>,
     pub status: Option<String>,
@@ -126,6 +127,7 @@ impl BackendRegistry {
         self.factories.keys().cloned().collect()
     }
 
+    #[cfg(test)]
     pub fn select(
         &self,
         config: &Config,
@@ -134,6 +136,7 @@ impl BackendRegistry {
         self.select_with_options(config, workspace_arg, None, None)
     }
 
+    #[cfg(test)]
     pub fn select_with_location(
         &self,
         config: &Config,

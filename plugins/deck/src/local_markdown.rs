@@ -269,6 +269,10 @@ fn read_issue(workspace: &Workspace, effort_slug: &str, path: &Path) -> Result<R
         status,
         issue_type: parsed.issue_type(),
         labels: parsed.labels(),
+        assignees: parsed
+            .field(&["assignees", "assignee"])
+            .map(crate::markdown::parse_list)
+            .unwrap_or_default(),
         blocked_by: parsed.blocked_by(),
         blocked_by_ids: Vec::new(),
         part_of: parsed.part_of(),
@@ -769,7 +773,7 @@ impl TrackerBackend for LocalMarkdownBackend {
         if target.exists() {
             return Err(format!("目标 issue 已存在：{}", display_path(&target)));
         }
-        let text = new_issue_text(
+        let mut text = new_issue_text(
             &stem,
             &title,
             if body.trim().is_empty() {
@@ -784,6 +788,17 @@ impl TrackerBackend for LocalMarkdownBackend {
             part_of.as_deref(),
             None,
         );
+        let assignees = validate_refs(&request.assignees)?;
+        if !assignees.is_empty() {
+            text = apply_metadata(
+                &text,
+                &[FieldUpdate {
+                    key: "assignees",
+                    label: "Assignees",
+                    value: Some(FieldValue::List(assignees)),
+                }],
+            );
+        }
         self.workspace.write_atomic(&target, &text)?;
         let relative = self.workspace.relative(&target)?;
         self.refreshed_issue(&relative)
@@ -1083,6 +1098,7 @@ mod tests {
                 title: "新票：支持写入".into(),
                 body: Some("正文内容".into()),
                 labels: vec!["ui".into()],
+                assignees: vec![],
                 issue_type: Some("task".into()),
                 blocked_by: vec!["01".into()],
                 status: Some("open".into()),
