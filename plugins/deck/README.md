@@ -18,6 +18,7 @@
 | `init_tracker` | 在当前工作区初始化本地 tracker：创建 `.scratch/<effort>/` 的 `map.md`、`spec.md` 与 `issues/` 骨架；只读后端拒绝，已有 effort 不覆盖 |
 | `list_directories` | 面板目录选择器用：列出指定绝对目录的直接子目录（不读文件内容），省略 `path` 返回根目录/盘符；最多 500 项 |
 | `list_backends` | 列出可切换的后端适配器（`auto` 与已注册后端），供面板后端选择器使用 |
+| `pick_directory` | 打开系统文件夹选择器（Windows FolderBrowserDialog / macOS choose folder / Linux zenity/kdialog）；返回所选绝对路径或取消标志，服务会话/无桌面工具时由面板回退内置目录选择器 |
 
 所有能力都接受可选 `workspace`、`trackerRoot` 与 `backend` 参数（覆盖配置里的
 `workspace`/`tracker_root`/`backend`；`trackerRoot` 传空串表示忽略配置强制自动探测，面板始终显式传这些参数），
@@ -74,7 +75,7 @@
 ## 面板 UI 与 Agent 接入
 
 `package/payload/web/` 是 Deck 自己独立运行的面板页面（`index.html` / `deck-panel.js` /
-`deck-panel.css` / `deck-panel-model.js` / `plugin-ui.mjs`），不依赖 Agent 的 DOM 或内部状态：
+`deck-panel.css` / `deck-panel-model.js` / `deck-markdown.js` / `plugin-ui.mjs`），不依赖 Agent 的 DOM 或内部状态：
 
 - 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
   `issue_update` / `comment_add`，展示 efforts、地图/规格、任务列表、详情、标签、阻塞关系
@@ -83,19 +84,24 @@
   标题同一行显示后端（带切换图标）与 Tracker 位置（路径后带更改/刷新图标），右侧只留关闭图标。
 - 后端图标可切换 `auto`/已注册后端；选择按当前 Agent 工作区保存在 `localStorage`
   （`deck.tracker.backends.v1`），未选择时跟随插件配置，避免把配置写死进面板。
-- Tracker 位置图标打开内置资源管理器式目录选择器：列出服务端绝对目录、支持上一级/路径输入/
-  当前工作区；关联已有项目目录或 tracker 根目录（含尚无 tracker 的外部目录）后按当前工作区
-  保存在 `localStorage`（`deck.tracker.locations.v1`），重载/切换会话恢复，“使用当前工作区”清除。
-  浏览器无法把系统文件夹选择器的绝对路径交回服务端，因此面板用自身 `list_directories` 能力
-  在服务端枚举目录；选择外部项目路径后打开/定位文件由 Agent 权限决定。
+- Tracker 位置图标优先调用 `pick_directory` 打开系统文件夹选择器（Windows 资源管理器
+  文件夹对话框 / macOS 选择文件夹 / Linux zenity 或 kdialog）；服务会话（Windows Session 0）
+  或缺少桌面工具时自动回退到内置目录选择器（`list_directories`，列出服务端绝对目录、支持
+  上一级/路径输入/当前工作区）。关联已有项目目录或 tracker 根目录（含尚无 tracker 的外部目录）
+  后按当前工作区保存在 `localStorage`（`deck.tracker.locations.v1`），重载/切换会话恢复，
+  “使用当前工作区”清除；选择外部项目路径后打开/定位文件由 Agent 权限决定。
 - 内容区对齐 DSH Deck 面板的核心页面：efforts 侧栏；地图详情卡（标题/标签/进度/子票统计、
   Destination/Notes/Decisions 等正文分段、开始/继续提示词与打开/定位）；任务列表 KPI
-  （可接/阻塞/已关闭）、状态/标签筛选、排序、体检提示词；任务详情页（返回列表、正文、阻塞跳转、
-  打开/定位、开始/继续/状态更新、评论列表与发送评论）。
+  （可接/阻塞/已完成）、状态/标签筛选、排序、体检提示词；任务详情页（返回列表、正文、阻塞跳转、
+  打开/定位、开始/继续/状态更新、评论列表与发送评论）。已完成任务在列表和详情中显示绿色对勾，
+  状态文案统一为“已完成”。
+- 地图/规格/任务正文与评论统一用 `deck-markdown.js` 做安全 Markdown 渲染（标题、列表、引用、
+  表格、代码块、行内格式与白名单链接），代码块复制按钮可用；与 Agent 的 `agent-markdown.js`
+  同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
 - 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“开始处理/继续处理/继续地图/
   体检”模板填入 Agent 输入框，`send:false`）、`openFile`、`revealPath`、`notify` 与 `close`；
-  响应 `init` / `theme` / `context`，主题跟随 Agent，收到 `init` 后回复 `ready`。所有文本用
-  `textContent` 写入，避免把任务内容当 HTML 执行。
+  响应 `init` / `theme` / `context`，主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
+  渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。
 - 当前工作区没有 effort 时显示单一“当前工作空间尚未初始化 tracker”说明与初始化表单；
@@ -114,9 +120,10 @@
   `localStorage`，不写入 Agent `extensions.json` 或 Deck 配置。
 
 `deck-panel-model.js` 的纯逻辑（分组/KPI、筛选排序、阻塞解析、地图分段、提示词模板、位置/后端
-存储、摘要与只读判断）可在 Node 下直接测试；`tests/ui-dom.test.mjs` 用 headless 浏览器 +
-桩 `plugin-ui.mjs` 验证面板渲染、主题切换、地图/详情/评论、筛选、打开/定位文件、提示词注入、
-状态更新通知、目录选择器、后端切换、位置恢复与关闭消息。
+存储、摘要与只读判断）与 `deck-markdown.js` 的安全渲染可在 Node 下直接测试；
+`tests/ui-dom.test.mjs` 用 headless 浏览器 + 桩 `plugin-ui.mjs` 验证面板渲染、主题切换、
+地图/详情/评论的 Markdown 渲染、筛选、打开/定位文件、提示词注入、状态更新通知、系统/内置目录
+选择器、后端切换、位置恢复与关闭消息。
 
 ## 配置
 
@@ -154,6 +161,7 @@
 
 ```bash
 cargo fmt --check && cargo test
+node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
@@ -162,5 +170,6 @@ plugin-tools check dist/deck-0.2.1-x86_64-pc-windows-msvc.spk
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
 原子创建/更新/评论写、只读降级与能力开关、路径逃逸拒绝、大量非法输入、本地 git 探测（未跟踪/已跟踪/
-worktree）以及后端注册优先级；面板逻辑与 headless 浏览器回归覆盖渲染、主题/上下文同步、打开/定位、
-开始/继续提示词注入、阻塞跳转、状态更新通知与关闭消息；全部使用临时夹具/桩，不依赖网络。
+worktree）以及后端注册优先级；Markdown 渲染测试覆盖标题/列表/表格/代码高亮/XSS 过滤；面板逻辑与
+headless 浏览器回归覆盖渲染、主题/上下文同步、地图/详情/评论 Markdown、已完成对勾、打开/定位、
+开始/继续提示词注入、阻塞跳转、状态更新通知、系统/内置目录选择与关闭消息；全部使用临时夹具/桩，不依赖网络。

@@ -277,21 +277,61 @@ html, body {
 
 .deck-map-body { margin-top: 10px; }
 .deck-map-body summary { cursor: pointer; color: var(--deck-primary); font-size: 12px; }
-.deck-body {
+.deck-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--deck-success);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+.deck-markdown {
   margin: 8px 0 0;
   padding: 10px 12px;
   border-radius: 9px;
   background: var(--deck-surface-2);
   border: 1px solid var(--deck-border);
   color: var(--deck-text);
-  font-family: inherit;
   font-size: 12px;
   line-height: 1.65;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 320px;
+  max-height: 360px;
   overflow: auto;
 }
+.deck-markdown > :first-child { margin-top: 0; }
+.deck-markdown > :last-child { margin-bottom: 0; }
+.deck-markdown h1, .deck-markdown h2, .deck-markdown h3,
+.deck-markdown h4, .deck-markdown h5, .deck-markdown h6 { margin: 10px 0 5px; line-height: 1.35; }
+.deck-markdown h1 { font-size: 16px; }
+.deck-markdown h2 { font-size: 14px; }
+.deck-markdown h3 { font-size: 13px; }
+.deck-markdown p { margin: 6px 0; }
+.deck-markdown ul, .deck-markdown ol { margin: 6px 0; padding-left: 20px; }
+.deck-markdown li { margin: 2px 0; }
+.deck-markdown blockquote { margin: 8px 0; padding: 3px 10px; border-left: 3px solid var(--deck-border); color: var(--deck-muted); }
+.deck-markdown a { color: var(--deck-primary); }
+.deck-markdown code { padding: 1px 4px; border-radius: 4px; background: var(--deck-surface); font-family: Consolas, Menlo, monospace; font-size: 11px; }
+.deck-markdown pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+.deck-markdown pre code { padding: 0; background: transparent; }
+.deck-markdown hr { border: 0; border-top: 1px solid var(--deck-border); margin: 10px 0; }
+.deck-markdown table { border-collapse: collapse; width: 100%; font-size: 11px; }
+.deck-markdown th, .deck-markdown td { border: 1px solid var(--deck-border); padding: 4px 7px; text-align: left; }
+.deck-markdown th { background: var(--deck-surface); }
+.md-code-block { margin: 10px 0; border: 1px solid var(--deck-border); border-radius: 10px; overflow: hidden; background: var(--deck-surface); }
+.md-code-head { display: flex; align-items: center; justify-content: space-between; padding: 5px 10px; background: var(--deck-surface-2); color: var(--deck-muted); font-size: 11px; }
+.md-code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+.md-copy { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 1px solid var(--deck-border); background: var(--deck-surface); color: var(--deck-muted); border-radius: 6px; font-size: 11px; cursor: pointer; }
+.md-table-wrap { margin: 10px 0; overflow-x: auto; }
+.md-tok-keyword { color: #7c3aed; font-weight: 600; }
+.md-tok-string { color: #047857; }
+.md-tok-comment { color: #8a909a; font-style: italic; }
+.md-tok-number { color: #b45309; }
+html[data-theme="dark"] .md-tok-keyword { color: #a78bfa; }
+html[data-theme="dark"] .md-tok-string { color: #34d399; }
+html[data-theme="dark"] .md-tok-comment { color: #8994a6; }
+html[data-theme="dark"] .md-tok-number { color: #e0a44a; }
 
 .deck-kpi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .deck-kpi-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 1px solid var(--deck-border); border-radius: 11px; background: var(--deck-surface); color: var(--deck-text); padding: 10px 12px; cursor: pointer; }
@@ -356,7 +396,7 @@ html, body {
 .deck-comments { margin-top: 12px; }
 .deck-comment { margin-top: 8px; padding: 9px 10px; border: 1px solid var(--deck-border); border-radius: 9px; background: var(--deck-surface-2); }
 .deck-comment-author { font-size: 11px; font-weight: 600; color: var(--deck-muted); }
-.deck-comment-body { margin: 4px 0 0; font-family: inherit; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.deck-comment-body { margin-top: 4px; padding: 0; border: 0; background: transparent; max-height: none; font-size: 12px; line-height: 1.55; }
 
 .deck-picker-backdrop {
   position: fixed;

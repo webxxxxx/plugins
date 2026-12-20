@@ -2,6 +2,7 @@
 // deck 能力、通过 postMessage 消息桥与 Agent 交互；不访问 Agent DOM 或宿主内部状态。
 
 import { pluginUI } from './plugin-ui.mjs';
+import { renderMarkdown } from './deck-markdown.js';
 import {
   canComment,
   canEdit,
@@ -311,7 +312,7 @@ function createPanel() {
     render();
   }
 
-  function openLocationPicker() {
+  function openBuiltInLocationPicker() {
     state.picker = {
       open: true,
       path: '',
@@ -325,6 +326,28 @@ function createPanel() {
     render();
     const start = currentLocation().workspace || state.host.workspace || '';
     loadPickerDirectory(start, { fallbackRoots: true });
+  }
+
+  async function openLocationPicker() {
+    let result = null;
+    try {
+      const raw = await ui.invoke(
+        'pick_directory',
+        { initialPath: currentLocation().workspace || state.host.workspace || '' },
+        { timeoutMs: 300000 },
+      );
+      result = JSON.parse(raw);
+    } catch (error) {
+      showNotice('系统文件夹选择器不可用，已切换内置目录选择器');
+      openBuiltInLocationPicker();
+      return;
+    }
+    if (result?.cancelled) return;
+    if (result?.path) {
+      await associateLocation(result.path);
+      return;
+    }
+    openBuiltInLocationPicker();
   }
 
   function closeLocationPicker() {
@@ -645,6 +668,7 @@ function createPanel() {
       const issues = Array.isArray(effort.issues) ? effort.issues : [];
       const openCount = issues.filter((issue) => issue.isOpen !== false).length;
       head.append(el('span', 'deck-effort-count', `${openCount}/${issues.length}`));
+      if (issues.length > 0 && openCount === 0) head.append(doneCheck());
       const meta = el(
         'div',
         'deck-effort-meta',
@@ -670,6 +694,23 @@ function createPanel() {
       wrap.append(el('span', 'deck-label', label));
     }
     return wrap;
+  }
+
+  function markdownNode(source, extraClass = '') {
+    const node = el('div', extraClass ? `deck-markdown ${extraClass}` : 'deck-markdown');
+    node.innerHTML = renderMarkdown(source);
+    return node;
+  }
+
+  function doneCheck() {
+    const node = el('span', 'deck-check', '✓');
+    node.title = '已完成';
+    node.setAttribute('aria-label', '已完成');
+    return node;
+  }
+
+  function displayStatus(issue) {
+    return issue?.isOpen === false ? '已完成' : statusLabel(issue);
   }
 
   function actionButton(label, onClick, title = '') {
@@ -713,7 +754,7 @@ function createPanel() {
       el(
         'div',
         'deck-card-stats',
-        `本图 ${counts.total} 张子票（已关闭 ${counts.closed} 张） · 可接 ${counts.takeable} · 被阻塞 ${counts.blocked}`,
+        `本图 ${counts.total} 张子票（已完成 ${counts.closed} 张） · 可接 ${counts.takeable} · 被阻塞 ${counts.blocked}`,
       ),
     );
     if (typeof view.map?.progress === 'number') {
@@ -732,17 +773,17 @@ function createPanel() {
       for (const section of sections) {
         const block = el('section', 'deck-doc-section');
         block.append(el('h3', 'deck-doc-section-title', section.title));
-        block.append(el('pre', 'deck-body', section.content));
+        block.append(markdownNode(section.content));
         box.append(block);
       }
       card.append(box);
     } else if (view.map?.body) {
-      card.append(el('pre', 'deck-body', view.map.body));
+      card.append(markdownNode(view.map.body));
     }
     if (view.spec?.body) {
       const details = el('details', 'deck-map-body');
       details.append(el('summary', null, '查看规格正文'));
-      details.append(el('pre', 'deck-body', view.spec.body));
+      details.append(markdownNode(view.spec.body));
       card.append(details);
     }
     container.append(card);
@@ -754,7 +795,7 @@ function createPanel() {
     const kpis = [
       ['takeable', '可接', counts.takeable],
       ['blocked', '阻塞', counts.blocked],
-      ['closed', '已关闭', counts.closed],
+      ['closed', '已完成', counts.closed],
     ];
     for (const [key, label, value] of kpis) {
       const box = el(
@@ -779,7 +820,7 @@ function createPanel() {
       ['takeable', '可接'],
       ['claimed', '已认领'],
       ['blocked', '被阻塞'],
-      ['closed', '已关闭'],
+      ['closed', '已完成'],
     ];
     for (const [key, label] of filterItems) {
       const button = el('button', `deck-filter${state.filter === key ? ' active' : ''}`, label);
@@ -875,7 +916,14 @@ function createPanel() {
     const top = el('div', 'deck-ticket-top');
     top.append(el('span', 'deck-ticket-number', issue.number != null ? `#${issue.number}` : '#'));
     top.append(el('span', 'deck-ticket-title', issue.title || issue.slug));
-    top.append(el('span', `deck-pill is-${issue.isOpen === false ? 'closed' : 'open'}`, statusLabel(issue)));
+    if (issue.isOpen === false) top.append(doneCheck());
+    top.append(
+      el(
+        'span',
+        `deck-pill is-${issue.isOpen === false ? 'closed' : 'open'}`,
+        displayStatus(issue),
+      ),
+    );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
     for (const label of issue.labels ?? []) meta.append(el('span', 'deck-label', label));
@@ -900,7 +948,7 @@ function createPanel() {
       ['takeable', '可接'],
       ['claimed', '已认领'],
       ['blocked', '被阻塞'],
-      ['closed', '已关闭'],
+      ['closed', '已完成'],
     ];
     let rendered = 0;
     for (const [key, label] of groups) {
@@ -990,9 +1038,10 @@ function createPanel() {
       el(
         'span',
         `deck-pill is-${detail.isOpen === false ? 'closed' : 'open'}`,
-        statusLabel(detail),
+        displayStatus(detail),
       ),
     );
+    if (detail.isOpen === false) metaRow.append(doneCheck());
     if (Array.isArray(detail.labels)) {
       for (const label of detail.labels) metaRow.append(el('span', 'deck-label', label));
     }
@@ -1011,7 +1060,7 @@ function createPanel() {
     }
     card.append(el('div', 'deck-section-title', '描述'));
     if (detail.body) {
-      card.append(el('pre', 'deck-body', detail.body));
+      card.append(markdownNode(detail.body));
     } else {
       card.append(el('div', 'deck-empty', '无描述'));
     }
@@ -1023,7 +1072,7 @@ function createPanel() {
     for (const comment of comments) {
       const item = el('div', 'deck-comment');
       item.append(el('div', 'deck-comment-author', comment.author || '说明'));
-      item.append(el('pre', 'deck-comment-body', comment.body || ''));
+      item.append(markdownNode(comment.body || '', 'deck-comment-body'));
       commentBox.append(item);
     }
     if (canComment(state.snapshot)) {
@@ -1328,6 +1377,20 @@ function createPanel() {
     byId('backend_button')?.addEventListener('click', openBackendPicker);
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
+    document.addEventListener('click', (event) => {
+      const button =
+        event.target && typeof event.target.closest === 'function'
+          ? event.target.closest('.md-copy')
+          : null;
+      if (!button) return;
+      const code = button.closest('.md-code-block')?.querySelector('code')?.textContent ?? '';
+      if (globalThis.navigator?.clipboard?.writeText) {
+        globalThis.navigator.clipboard
+          .writeText(code)
+          .then(() => showNotice('已复制代码'))
+          .catch(() => {});
+      }
+    });
     globalThis.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (state.picker.open) closeLocationPicker();

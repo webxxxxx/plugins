@@ -387,6 +387,30 @@
       }
     },
     {
+      "name": "pick_directory",
+      "effect": "read",
+      "desc": "打开系统自带的文件夹选择器（Windows 资源管理器文件夹对话框 / macOS Finder 选择文件夹 / Linux zenity 或 kdialog）；服务会话或无桌面工具时返回错误由面板回退内置目录选择器",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "initialPath": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选的初始目录绝对路径；不存在或不是目录时忽略"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": ["string", "null"] },
+          "cancelled": { "type": "boolean" }
+        },
+        "required": ["path", "cancelled"]
+      }
+    },
+    {
       "name": "list_backends",
       "effect": "read",
       "desc": "列出可切换的 Deck 后端适配器；auto 按优先级解析，其它值来自已注册后端",

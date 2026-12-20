@@ -237,6 +237,12 @@ const pluginUiStub = `export function pluginUI() {
         }
         return JSON.stringify({ path: target, parent: 'D:/work', entries: [], truncated: false });
       }
+      if (name === 'pick_directory') {
+        if (globalThis.__panelPickResult) {
+          return JSON.stringify(globalThis.__panelPickResult);
+        }
+        throw new Error('unsupported');
+      }
       if (name === 'list_backends') {
         return JSON.stringify({
           backends: [
@@ -469,7 +475,9 @@ await runCheck(
         !document.querySelector('.deck-detail-card') &&
         mapText.includes('Decisions so far') &&
         mapText.includes('决定 A') &&
-        mapText.includes('本图 3 张子票（已关闭 1 张）') &&
+        Boolean(document.querySelector('.deck-map-card .deck-markdown ul')) &&
+        document.querySelectorAll('.deck-ticket.done .deck-check').length === 1 &&
+        mapText.includes('本图 3 张子票（已完成 1 张）') &&
         kpiValues.join(',') === '1,1,1' &&
         document.querySelectorAll('.deck-filter').length >= 5 &&
         hostMessages().some((message) => message.type === 'ready') &&
@@ -490,6 +498,7 @@ await runCheck(
       Boolean(detail) &&
         detail.textContent.includes('第一张票') &&
         detail.textContent.includes('正文一') &&
+        Boolean(detail.querySelector('.deck-markdown p')) &&
         blockers.length === 1 &&
         blockers[0].includes('第二张票'),
     );
@@ -579,7 +588,8 @@ await runCheck(
             message.level === 'success' &&
             message.message.includes('已更新任务状态'),
         ) &&
-        closedRows.length >= 2,
+        closedRows.length >= 2 &&
+        document.querySelectorAll('.deck-ticket.done .deck-check').length >= 2,
     );
 
     document.getElementById('refresh_button')?.click();
@@ -959,3 +969,44 @@ await runCheck(
   4000,
 );
 console.log('deck panel tracker location restore test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelPickResult = { path: 'D:/work/other/.scratch', cancelled: false };
+  globalThis.__panelOtherSnapshot = { ...globalThis.__panelSnapshot };
+  globalThis.__panelSnapshot = { ...globalThis.__panelSnapshot, efforts: [], warnings: [] };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    document.getElementById('location_button')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const nativeCall = (globalThis.__panelCalls ?? []).find(
+      (call) => call.name === 'pick_directory',
+    );
+    const mapping = JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
+      'D:\\\\work\\\\proj'
+    ];
+    document.body.dataset.native = String(
+      nativeCall?.args?.initialPath === 'D:\\\\work\\\\proj' &&
+        !document.querySelector('.deck-picker') &&
+        mapping?.workspace === 'D:/work/other' &&
+        mapping?.trackerRoot === '.scratch' &&
+        document.querySelector('.deck-effort')?.dataset?.effort === 'alpha' &&
+        document.getElementById('workspace_line')?.textContent.includes('D:/work/other/.scratch'),
+    );
+  }, 600);`,
+  { native: 'true' },
+  5000,
+);
+console.log('deck panel native directory picker test passed');
