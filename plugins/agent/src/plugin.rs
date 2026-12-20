@@ -3330,6 +3330,14 @@ impl AgentPlugin {
         } else {
             Vec::new()
         };
+        let pending_prompts: std::collections::HashSet<String> = pending
+            .iter()
+            .filter_map(|item| item.get("prompt").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let pending_names: std::collections::HashSet<String> = pending
+            .iter()
+            .filter_map(|item| item.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect();
         let mut queue: Vec<(String, SessionId, u64, String, Option<String>)> = direct
             .into_iter()
             .filter_map(|reference| {
@@ -3407,6 +3415,13 @@ impl AgentPlugin {
                 continue;
             }
             let name = parent_calls.get(&prompt).cloned().flatten();
+            if pending_prompts.contains(&prompt)
+                || name
+                    .as_deref()
+                    .is_some_and(|name| pending_names.contains(name))
+            {
+                continue;
+            }
             let title = subagent_title(name.as_deref(), &prompt);
             let access = match meta.access {
                 SessionAccess::ReadOnly => "read",
@@ -3440,6 +3455,7 @@ impl AgentPlugin {
             }));
             seen.insert(meta.id.to_string());
         }
+        let mut children = dedupe_subagent_children(children);
         children.sort_by(|left, right| {
             left["depth"]
                 .as_u64()
@@ -7350,6 +7366,61 @@ fn subagent_call_specs(messages: &[Message]) -> Vec<(String, Option<String>)> {
     specs
 }
 
+fn subagent_child_dedupe_key(child: &Value) -> String {
+    let prompt = child
+        .get("prompt")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let title = child
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if title.is_empty() || matches!(title, "子代理" | "子代理运行中") {
+        if prompt.is_empty() {
+            return child
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+        }
+        return format!("prompt:{prompt}");
+    }
+    format!("title:{title}")
+}
+
+/// 同一子代理任务因中断后重试会产生多个子会话；弹窗只保留一个（优先 done，否则最新 id）。
+fn dedupe_subagent_children(children: Vec<Value>) -> Vec<Value> {
+    let mut order: Vec<Value> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    for child in children {
+        let key = subagent_child_dedupe_key(&child);
+        if let Some(&index) = positions.get(&key) {
+            let existing = &order[index];
+            let existing_done = existing.get("status").and_then(Value::as_str) == Some("done");
+            let child_done = child.get("status").and_then(Value::as_str) == Some("done");
+            let existing_id = existing
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| id.parse::<u64>().ok())
+                .unwrap_or(0);
+            let child_id = child
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| id.parse::<u64>().ok())
+                .unwrap_or(0);
+            if (child_done && !existing_done) || (child_done == existing_done && child_id > existing_id) {
+                order[index] = child;
+            }
+        } else {
+            positions.insert(key, order.len());
+            order.push(child);
+        }
+    }
+    order
+}
+
 fn subagent_references(messages: &[Message]) -> (Vec<SubagentReference>, Vec<SubagentReference>) {
     let mut pending: HashMap<String, (String, Option<String>)> = HashMap::new();
     let mut children = Vec::new();
@@ -8565,6 +8636,24 @@ mod tests {
         let state = call_json(&mut plugin, "state", &json!({}));
         assert_eq!(state["session_id"], replacement);
         assert_eq!(state["project"], "proj-a");
+    }
+
+    #[test]
+    fn subagent_children_dedupe_prefers_completed_or_newest() {
+        let out = dedupe_subagent_children(vec![
+            json!({"id": "1", "title": "Spec 审查", "prompt": "P", "status": "interrupted"}),
+            json!({"id": "2", "title": "Spec 审查", "prompt": "P", "status": "done"}),
+            json!({"id": "3", "title": "Standards", "prompt": "Q", "status": "interrupted"}),
+        ]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0]["id"], "2");
+        assert_eq!(out[1]["id"], "3");
+        let out = dedupe_subagent_children(vec![
+            json!({"id": "5", "title": "X", "prompt": "P", "status": "interrupted"}),
+            json!({"id": "6", "title": "X", "prompt": "P", "status": "interrupted"}),
+        ]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["id"], "6");
     }
 
     #[test]
