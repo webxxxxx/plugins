@@ -2581,6 +2581,8 @@ impl AgentPlugin {
             entries.insert(meta.id, entry);
         }
         let child_ids = hidden_child_session_ids(&metas, &entries);
+        let existing_session_ids: std::collections::HashSet<SessionId> =
+            metas.iter().map(|meta| meta.id).collect();
         if index_changed {
             self.save_session_index();
         }
@@ -2605,7 +2607,21 @@ impl AgentPlugin {
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| "新会话".to_string()),
             };
-            let subagent_count = index_entry.map(|entry| entry.subagent_count).unwrap_or(0);
+            // 子会话日志已经清理时，历史 transcript 里的引用仍在；列表计数只算实际存在
+            // 的子会话，避免与右上角子会话弹窗（同样过滤缺失日志）不一致。
+            let subagent_count = index_entry
+                .map(|entry| {
+                    entry
+                        .child_ids
+                        .iter()
+                        .filter(|id| {
+                            parse_session_id(id)
+                                .ok()
+                                .is_some_and(|child| existing_session_ids.contains(&child))
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
             let running_subagents = index_entry
                 .map(|entry| entry.pending_subagents)
                 .unwrap_or(0);
@@ -8484,6 +8500,118 @@ mod tests {
             .find(|child| child["id"] == orphan_id.to_string())
             .expect("orphan child");
         assert_eq!(orphan["title"], "Standards 审查 孤儿");
+    }
+
+    #[test]
+    fn deleted_subagent_logs_do_not_stay_in_sidebar_count() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent_id = parse_session_id(state["session_id"].as_str().expect("parent id"))
+            .expect("parse parent");
+        let child_id = SessionId::from(1);
+        plugin
+            .runtime
+            .block_on(async {
+                plugin
+                    .store
+                    .create_session(SessionMeta {
+                        id: child_id,
+                        workspace: plugin.workspace.clone(),
+                        access: SessionAccess::ReadOnly,
+                        root_session_id: Some(parent_id),
+                    })
+                    .await
+                    .expect("create child");
+                plugin
+                    .store
+                    .append(
+                        child_id,
+                        SessionRecord::Message {
+                            turn_id: TurnId::from(1),
+                            message: StoredMessage {
+                                role: Role::User,
+                                content: StoredContent::Text {
+                                    text: "deleted child task".to_string(),
+                                },
+                                reasoning_content: None,
+                                tool_calls: Vec::new(),
+                                tool_call_id: None,
+                                images: Vec::new(),
+                                metadata: None,
+                            },
+                        },
+                    )
+                    .await
+                    .expect("append child prompt");
+                plugin
+                    .store
+                    .append(
+                        parent_id,
+                        SessionRecord::Message {
+                            turn_id: TurnId::from(1),
+                            message: StoredMessage {
+                                role: Role::Assistant,
+                                content: StoredContent::Text {
+                                    text: String::new(),
+                                },
+                                reasoning_content: None,
+                                tool_calls: vec![agent_core::ToolCall::new(
+                                    "call-child",
+                                    "subagent",
+                                    json!({"prompt": "deleted child task", "access": "read"})
+                                        .to_string(),
+                                )],
+                                tool_call_id: None,
+                                images: Vec::new(),
+                                metadata: None,
+                            },
+                        },
+                    )
+                    .await
+                    .expect("append parent call");
+                plugin
+                    .store
+                    .append(
+                        parent_id,
+                        SessionRecord::Message {
+                            turn_id: TurnId::from(1),
+                            message: StoredMessage {
+                                role: Role::Tool,
+                                content: StoredContent::Text {
+                                    text: json!({"session_id": child_id.to_string()}).to_string(),
+                                },
+                                reasoning_content: None,
+                                tool_calls: Vec::new(),
+                                tool_call_id: Some("call-child".to_string()),
+                                images: Vec::new(),
+                                metadata: None,
+                            },
+                        },
+                    )
+                    .await
+                    .expect("append parent tool result");
+                plugin
+                    .store
+                    .delete_session(child_id)
+                    .await
+                    .expect("delete child");
+            });
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent = state["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|session| session["id"] == parent_id.to_string())
+            .expect("parent session");
+        assert_eq!(parent["subagent_count"], 0);
+        let children = call_json(&mut plugin, "subagent_children", &json!({}));
+        assert!(children["children"].as_array().expect("children").is_empty());
     }
 
     #[test]

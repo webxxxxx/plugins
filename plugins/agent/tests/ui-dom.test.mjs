@@ -323,7 +323,7 @@ const stateProcess = {
     { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
     {
       role: 'assistant',
-      content: '',
+      content: '先检查仓库状态。',
       tool_calls: [
         { id: 'p1', name: 'exec', arguments: '{"argv":["git","status"]}' },
         { id: 'p2', name: 'read_file', arguments: '{"path":"notes.txt"}' },
@@ -1072,8 +1072,16 @@ await runCheck(
     );
     body.dataset.processtitle = String(execLabel?.title === 'git status');
     body.dataset.processlimit = String(Boolean(processBody) && getComputedStyle(processBody).overflowY === 'auto');
+    body.dataset.processcontent = String(
+      [...document.querySelectorAll('.agent-msg.agent-assistant .agent-content')].some((node) =>
+        node.textContent.includes('先检查仓库状态'),
+      ) &&
+        ![...document.querySelectorAll('.agent-process')].some((node) =>
+          node.textContent.includes('先检查仓库状态'),
+        ),
+    );
   }, 1200);`,
-  { processdetail: 'true', processtitle: 'true', processlimit: 'true' },
+  { processdetail: 'true', processtitle: 'true', processlimit: 'true', processcontent: 'true' },
 );
 console.log('ui-dom process step detail test passed');
 
