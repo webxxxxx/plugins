@@ -776,6 +776,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 | `config` | 否 | 配置模板路径；见 §5.4 |
 | `configSchema` | 否 | 配置表单文件；见 §7 |
 | `configCheck` | 否 | 跨字段语义校验；见 §7.7 |
+| `agentExtensions` | 否 | Agent 扩展声明指针；固定为 `payload/web/agent-extensions.json`，见 §5.10 |
 | `ui` | 否 | `{type, entry?}`；见 §5.5 |
 | `icons` | 否 | `{png?, ico?, icns?, svg?}`；见 §5.5 |
 | `tray` | 否 | 桌面托盘项，**一个对象**；可用 `items[]` 声明多个菜单动作；见 §5.5 |
@@ -891,6 +892,21 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - `config` 是**配置模板**，必须在 `files[]` 里。宿主安装时把它复制到 `<插件目录>/config`，用户编辑的是活动副本；模板更新时宿主会写 `config.new` 提示。
 - `configSchema` 是配置表单文件，必须在 `files[]` 里，且必须是**独立文件**（不能等于 `config`）。不写时宿主按 `<config>.schema.json`，再按 `config.schema.json` 找。
 - `configCheck` 只有 `{path, args}` 两个字段；`path` 必须在 `files[]` 里，并且必须声明了 `config`。详见 §7.7。
+
+### 5.4.1 `agentExtensions` 与 Agent 扩展清单
+
+插件可声明由 Agent 发现并管理的扩展（`panel` / `content` / `interactive`）；宿主只校验并索引声明，启用状态由 Agent 的「设置 → 扩展」管理，插件自己的配置仍归插件/扩展 UI。
+
+```json
+{
+  "agentExtensions": "payload/web/agent-extensions.json"
+}
+```
+
+- `agentExtensions` 必须固定指向 `payload/web/agent-extensions.json`，该文件要在 `files[]` 里；`kind` 仍是宿主路由字段，不用来表达扩展类型。
+- 清单文件 JSON 形状：`{"protocol": 1, "extensions": [{"id", "title", "type", "entry", "permissions", "description?", "icon?", "model?"}]}`；`id` 为插件内唯一 slug（全局 id 为 `<pluginId>/<extensionId>`），`entry` 相对 `payload/web/` 且目标文件必须登记在 `files[]`，`type` 当前约定 `panel` / `content` / `interactive`；`model` 只收结构化 `syntax` 列表，不接受任意系统提示。
+- 宿主在安装/启动扫描时解析并缓存摘要，通过插件列表/清单接口暴露；插件列表图标右下角出现 Agent 扩展角标，悬停与详情展示扩展 id、类型、权限。Agent 侧 `extensions.json` 只保存启用状态，不重复保存插件配置。
+- 宿主校验入口见 plugin-manager 的 `src/manage/model/agent_extensions.rs`；扩展类型与运行时由 Agent 插件解释。
 
 ### 5.5 `ui` / `icons` / `tray`
 
@@ -1041,7 +1057,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - `schema` 必须是 1；`id` 必须存在且合法；`name` 合法；
 - `version` 必须是 `X.Y.Z`；
 - `protocol` 在 1..3；
-- `exec.path`、`config`、`configSchema`、`configCheck.path`、`lifecycle.*.path`、`capabilities[].hook.path`、`icons.*`、`ui.entry` 都必须在 `files[]` 里；
+- `exec.path`、`config`、`configSchema`、`configCheck.path`、`lifecycle.*.path`、`capabilities[].hook.path`、`icons.*`、`ui.entry`、`agentExtensions` 都必须在 `files[]` 里；
 - `interpreter` 存在时必须有脚本 payload；
 - `hooks.postInstall` / `preRemove` 路径必须在 `hooks/` 下并且可执行（host 校验）；
 - `tray` 的 `name`、item `id`/`label`/`group`、`items` 数量、`call` 指向已声明能力、`args` 是对象且 ≤4096 字节、`action: open` 需要可打开的 `ui`、`state` 已声明且至少有一个分组项，都会在验包时检查；

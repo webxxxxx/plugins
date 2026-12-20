@@ -1,9 +1,9 @@
 import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './agent-markdown.js';
 import { enhanceContent } from './agent-content.js';
-import './agent-content-enhancers.js';
 import { createExtensionClient } from './agent-extensions-client.js';
 import { createExtensionHostContext } from './agent-extensions-context.js';
+import { createContentRuntime } from './agent-content-runtime.js';
 import { renderExtensionSettings } from './agent-settings-extensions.js';
 
 const ui = pluginUI();
@@ -11,6 +11,7 @@ const extensionClient = createExtensionClient((name, args, options) =>
   ui.invoke(name, args, options),
 );
 const extensionHost = createExtensionHostContext();
+const contentRuntime = createContentRuntime({ ui, extensionClient, extensionHost });
 const byId = (id) => document.querySelector(`[data-a2ui-id="${id}"]`);
 const promptInput = () => byId('prompt_input')?.querySelector('textarea');
 const sessionList = () => byId('session_list');
@@ -3462,11 +3463,23 @@ function createFileChip(filePath, label) {
 }
 
 function enhanceAssistantContent(content, filePaths, signal = null) {
-  enhanceContent(content, {
-    filePaths,
-    renderFileChip: (filePath, label) => createFileChip(filePath, label),
-    signal,
-  });
+  void (async () => {
+    await contentRuntime.sync();
+    if (signal?.aborted || !content.isConnected) return;
+    await enhanceContent(content, {
+      filePaths,
+      signal,
+      theme: extensionHost.theme,
+      locale: extensionHost.locale,
+      sessionId: extensionHost.sessionId,
+      workspace: extensionHost.workspace,
+      renderFileChip: (filePath, label) => createFileChip(filePath, label),
+      actions: {
+        openFile: (filePath) => openFilePath(filePath),
+        revealFile: (filePath) => revealFilePath(filePath),
+      },
+    });
+  })();
 }
 
 function writtenFilesByTurn(messages, turnOffset = 0) {

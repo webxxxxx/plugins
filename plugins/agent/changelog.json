@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.33",
+      "date": "2026-12-20",
+      "changes": [
+        "内容增强管线升级为正式 content 扩展运行时：只加载 active content 扩展入口，渲染器按需动态 import/懒加载，渲染上下文提供 signal/theme/session/workspace 与文件动作；流式 text_delta 不触发增强，虚拟列表只处理可见块。产出文件增强迁入内置 content 扩展；新增内置 Mermaid 扩展（扩展清单声明围栏匹配与结构化 model.syntax，首次命中才加载 mermaid.min.js，生成 SVG，失败保留原代码块，主题切换时重新渲染），并保留异步分片、取消、卸载与失败回退。"
+      ]
+    },
+    {
       "version": "0.41.32",
       "date": "2026-12-20",
       "changes": [

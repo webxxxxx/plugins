@@ -36,7 +36,40 @@ function makeStub({ state, filePreview, filePreviewError, subagentChildren, back
       { id: 'content', label: '内容渲染', description: '', permissions: [] },
       { id: 'panel', label: '面板', description: '', permissions: ['context.read'] },
     ],
-    extensions: [],
+    extensions: [
+      {
+        id: 'agent/produced-files',
+        pluginId: 'agent',
+        extensionId: 'produced-files',
+        title: '产出文件链接',
+        description: '',
+        type: 'content',
+        typeLabel: '内容渲染',
+        entry: 'extensions/produced-files/index.js',
+        permissions: [],
+        source: { kind: 'builtin', pluginId: 'agent' },
+        enabled: true,
+        status: 'active',
+        reason: null,
+        configurable: false,
+      },
+      {
+        id: 'agent/mermaid',
+        pluginId: 'agent',
+        extensionId: 'mermaid',
+        title: 'Mermaid 图表',
+        description: '',
+        type: 'content',
+        typeLabel: '内容渲染',
+        entry: 'extensions/mermaid/index.js',
+        permissions: [],
+        source: { kind: 'builtin', pluginId: 'agent' },
+        enabled: true,
+        status: 'active',
+        reason: null,
+        configurable: false,
+      },
+    ],
     warnings: [],
   };
   return `const now = Date.now();
@@ -1371,10 +1404,110 @@ await runCheck(
       abortRoot.querySelector('.test-fence-rendered') === null &&
         abortRoot.querySelector('.md-code-lang')?.textContent === 'demo',
     );
+    mod.registerContentEnhancer({
+      id: 'test-fail',
+      priority: 1,
+      accepts: ['fence'],
+      detect(unit) {
+        return unit.lang === 'fail' ? { code: unit.code } : null;
+      },
+      render() {
+        throw new Error('render failed');
+      },
+    });
+    const failRoot = document.createElement('div');
+    failRoot.innerHTML =
+      '<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">fail</span></div><pre><code>keep</code></pre></div>';
+    document.body.append(failRoot);
+    await mod.enhanceContent(failRoot, {});
+    body.dataset.fencefail = String(
+      failRoot.querySelectorAll('.md-code-block').length === 1 &&
+        failRoot.querySelector('pre code')?.textContent === 'keep',
+    );
+    mod.registerContentEnhancer({
+      id: 'test-unload',
+      priority: 1,
+      accepts: ['fence'],
+      detect(unit) {
+        return unit.lang === 'unload' ? { code: unit.code } : null;
+      },
+      async render() {
+        await new Promise((r) => setTimeout(r, 30));
+        const el = document.createElement('div');
+        el.className = 'test-unload-rendered';
+        return el;
+      },
+    });
+    const unloadRoot = document.createElement('div');
+    unloadRoot.innerHTML =
+      '<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">unload</span></div><pre><code>gone</code></pre></div>';
+    document.body.append(unloadRoot);
+    const pendingUnload = mod.enhanceContent(unloadRoot, {});
+    unloadRoot.remove();
+    await pendingUnload;
+    body.dataset.fenceunload = String(document.querySelector('.test-unload-rendered') === null);
   }, 1200);`,
-  { fenceenhance: 'true', fenceabort: 'true' },
+  { fenceenhance: 'true', fenceabort: 'true', fencefail: 'true', fenceunload: 'true' },
 );
 console.log('ui-dom content pipeline fence test passed');
+
+const stateMermaid = {
+  ...stateMarkdown,
+  user_prompts: ['画图'],
+  messages: [
+    { role: 'user', content: '画图', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '正常图：\n\n```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```\n\n坏图：\n\n```mermaid\nnot a mermaid diagram\n```\n',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMermaid }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 2800));
+    const rendered = [...document.querySelectorAll('.agent-mermaid-rendered')];
+    const codeBlocks = [...document.querySelectorAll('.agent-assistant .md-code-block')];
+    const beforeTheme = document.querySelector('.agent-mermaid-rendered')?.dataset.mermaidTheme;
+    body.dataset.mermaid = String(
+      rendered.length === 1 &&
+        Boolean(rendered[0].querySelector('svg')) &&
+        codeBlocks.length === 1 &&
+        codeBlocks[0].textContent.includes('not a mermaid diagram'),
+    );
+    globalThis.__agentHandlers?.[0]?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'text_delta',
+        delta: '\\n\`\`\`mermaid\\nflowchart LR\\n  X --> Y\\n\`\`\`',
+      },
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    body.dataset.mermaidstream = String(
+      document.querySelectorAll('.agent-mermaid-rendered').length === 1 &&
+        document.querySelectorAll('.agent-assistant .md-code-block').length >= 1,
+    );
+    const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    document.querySelector('.agent-theme-toggle')?.click();
+    await new Promise((r) => setTimeout(r, 1800));
+    const after = document.querySelector('.agent-mermaid-rendered');
+    body.dataset.mermaidtheme = String(
+      beforeTheme === current &&
+        after?.dataset.mermaidTheme === (current === 'dark' ? 'light' : 'dark') &&
+        Boolean(after?.querySelector('svg')),
+    );
+  }, 1200);`,
+  { mermaid: 'true', mermaidstream: 'true', mermaidtheme: 'true' },
+  8000,
+);
+console.log('ui-dom mermaid content extension test passed');
 
 await runCheck(
   browser,

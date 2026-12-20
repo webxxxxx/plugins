@@ -1,4 +1,30 @@
 {
   "protocol": 1,
-  "extensions": []
+  "extensions": [
+    {
+      "id": "produced-files",
+      "title": "产出文件链接",
+      "description": "识别当前回合 write_file/edit_file 产出的文件并提供打开与定位入口",
+      "type": "content",
+      "entry": "extensions/produced-files/index.js",
+      "permissions": []
+    },
+    {
+      "id": "mermaid",
+      "title": "Mermaid 图表",
+      "description": "把 mermaid 围栏代码块渲染为 SVG 流程图或时序图",
+      "type": "content",
+      "entry": "extensions/mermaid/index.js",
+      "permissions": [],
+      "model": {
+        "syntax": [
+          {
+            "language": "mermaid",
+            "description": "使用 mermaid 围栏绘制图表；首行声明图类型（flowchart、sequenceDiagram、classDiagram、stateDiagram-v2、pie 等）。",
+            "example": "```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```"
+          }
+        ]
+      }
+    }
+  ]
 }

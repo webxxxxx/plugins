@@ -2051,3 +2051,8 @@ html[data-theme="dark"] .agent-ext-warning { border-color: #5c4520; background: 
   .agent-ext-card { flex-wrap: wrap; }
   .agent-ext-actions { flex-direction: row; width: 100%; align-items: center; justify-content: space-between; }
 }
+
+/* #1134：内容扩展渲染结果（Mermaid 等）；代码块原样保留的路径不受影响。 */
+.agent-mermaid-rendered { margin: 10px 0; padding: 10px 12px; border: 1px solid #e3e8ef; border-radius: 10px; background: #fbfcfe; overflow-x: auto; }
+.agent-mermaid-rendered svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+html[data-theme="dark"] .agent-mermaid-rendered { border-color: #26313f; background: #111827; }
