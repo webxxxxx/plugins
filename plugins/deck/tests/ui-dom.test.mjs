@@ -1317,7 +1317,40 @@ await runCheck(
             updatedAt: 999,
           },
         ],
-      },
+      },,
+      {
+        slug: 'gamma',
+        title: 'Gamma 规格',
+        path: '.scratch/gamma',
+        map: null,
+        spec: {
+          path: '.scratch/gamma/spec.md',
+          title: 'Gamma 规格',
+          status: null,
+          labels: [],
+          body: 'Gamma spec body',
+          progress: null,
+          open: { kind: 'file', path: '.scratch/gamma/spec.md' },
+          frontmatter: {},
+        },
+        issues: [
+          {
+            id: '.scratch/gamma/issues/01-legacy.md',
+            path: '.scratch/gamma/issues/01-legacy.md',
+            effort: 'gamma',
+            number: 1,
+            slug: 'legacy',
+            title: 'Gamma 子票',
+            status: 'open',
+            isOpen: true,
+            labels: [],
+            blockedBy: [],
+            blockedByIds: [],
+            commentsCount: 0,
+            updatedAt: 500,
+          },
+        ],
+      }
     ],
   };
   globalThis.__panelRoute = {
@@ -1383,8 +1416,9 @@ await runCheck(
     body.dataset.taskview = String(taskView);
     body.dataset.maplist = String(
       afterBack >= 4 &&
-        mapRows.length === 2 &&
-        mapTitles.join(',') === 'Beta 地图,Alpha 地图' &&
+        mapRows.length === 3 &&
+        mapTitles.join(',') === 'Beta 地图,Gamma 规格,Alpha 地图' &&
+        mapRows[1]?.querySelector('.deck-ticket-number')?.textContent === '规格' &&
         mapTags.every((tag) => tag === 'wayfinder:map') &&
         Boolean(mapBack) &&
         pillNowrap &&

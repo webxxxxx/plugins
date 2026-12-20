@@ -1117,7 +1117,13 @@ function createPanel() {
       el(
         'span',
         'deck-ticket-number',
-        issue.mapItem ? '地图' : issue.number != null ? `#${issue.number}` : '#',
+        issue.mapItem
+          ? issue.containerKind === 'spec'
+            ? '规格'
+            : '地图'
+          : issue.number != null
+            ? `#${issue.number}`
+            : '#',
       ),
     );
     top.append(el('span', 'deck-ticket-title', issue.title || issue.slug));
