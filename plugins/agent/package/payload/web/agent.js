@@ -6108,28 +6108,6 @@ async function toggleExtensionSetting(extension, enabled) {
   }
 }
 
-async function openExtensionSourcePage(extension) {
-  const pluginId = extension?.source?.pluginId;
-  if (!pluginId) return;
-  const popup = window.open('about:blank', '_blank');
-  if (!popup) {
-    showToast('浏览器拦截了新标签页，请允许弹窗后重试', 6000);
-    return;
-  }
-  try {
-    const token = await ui.hostRequest(
-      `/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`,
-      { method: 'POST' },
-    );
-    if (!token?.url) throw new Error('宿主没有返回插件页面地址');
-    popup.opener = null;
-    popup.location.href = token.url;
-  } catch (error) {
-    popup.close();
-    showToast(`打开来源插件失败：${error.message ?? error}`, 6000);
-  }
-}
-
 function renderExtensionsTab(dom) {
   renderExtensionSettings(dom.content, {
     data: settingsState.extensions || extensionClient.state,
@@ -6138,7 +6116,6 @@ function renderExtensionsTab(dom) {
     busyId: settingsState.extensionBusyId,
     onRefresh: refreshExtensionsSettings,
     onToggle: toggleExtensionSetting,
-    onOpenSource: openExtensionSourcePage,
   });
 }
 
