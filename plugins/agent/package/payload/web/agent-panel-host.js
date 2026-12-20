@@ -105,16 +105,7 @@ export function createPanelHost({
       button.classList.remove('is-active');
       button.setAttribute('aria-pressed', 'false');
     }
-    if (
-      reason === 'panel' &&
-      closingExtension &&
-      panelPlacement(closingExtension.placement) === 'composer' &&
-      !collapsedComposer.has(closingExtension.id)
-    ) {
-      collapsedComposer.add(closingExtension.id);
-      lastSignature = null;
-      sync();
-    }
+    void closingExtension;
   }
 
   function collapseComposerExtensions() {
