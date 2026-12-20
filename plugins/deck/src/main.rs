@@ -30,6 +30,7 @@ const COMMENT_ADD: &str = "comment_add";
 const INIT_TRACKER: &str = "init_tracker";
 const LIST_DIRECTORIES: &str = "list_directories";
 const LIST_BACKENDS: &str = "list_backends";
+const PICK_DIRECTORY: &str = "pick_directory";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -42,6 +43,7 @@ const CAPABILITIES: &[&str] = &[
     INIT_TRACKER,
     LIST_DIRECTORIES,
     LIST_BACKENDS,
+    PICK_DIRECTORY,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -50,6 +52,7 @@ const MAX_BODY_BYTES: usize = 512 * 1024;
 struct Deck {
     config: Config,
     registry: BackendRegistry,
+    temp_dir: Option<std::path::PathBuf>,
 }
 
 impl Deck {
@@ -57,7 +60,13 @@ impl Deck {
         Self {
             config,
             registry: BackendRegistry::builtin(),
+            temp_dir: None,
         }
+    }
+
+    fn with_temp_dir(mut self, temp_dir: Option<&Path>) -> Self {
+        self.temp_dir = temp_dir.map(Path::to_path_buf);
+        self
     }
 
     fn dispatch(&self, name: &str, arguments: &Value) -> Result<String, String> {
@@ -74,6 +83,13 @@ impl Deck {
         if name == LIST_BACKENDS {
             allow_keys(object, &[])?;
             return Ok(self.backends_json().to_string());
+        }
+        if name == PICK_DIRECTORY {
+            allow_keys(object, &["initialPath"])?;
+            let initial = optional_string(object, "initialPath", MAX_ARG_CHARS)?;
+            let picked = browse::pick_directory(initial.as_deref(), self.temp_dir.as_deref())?;
+            return serde_json::to_string(&picked)
+                .map_err(|error| format!("序列化目录选择结果失败：{error}"));
         }
         let backend = self.select_backend(object)?;
         let result = match name {
@@ -386,7 +402,8 @@ fn main() -> ExitCode {
         }
     };
     log_info!("starting deck service");
-    serve(context, Deck::new(config));
+    let deck = Deck::new(config).with_temp_dir(context.temp_dir());
+    serve(context, deck);
     ExitCode::SUCCESS
 }
 

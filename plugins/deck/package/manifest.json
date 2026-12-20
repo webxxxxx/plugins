@@ -54,6 +54,11 @@
             "type": "string",
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           }
         },
         "additionalProperties": false
@@ -101,11 +106,6 @@
             "type": "string",
             "maxLength": 4096,
             "description": "可选 tracker 根目录（相对 workspace 或绝对路径）；传空串表示忽略 deck 配置自动探测，面板始终显式传入当前选择"
-          },
-          "backend": {
-            "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖（auto/local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -387,9 +387,33 @@
       }
     },
     {
+      "name": "pick_directory",
+      "effect": "read",
+      "desc": "打开系统自带的文件夹选择器（Windows 系统文件夹选择对话框 FolderBrowserDialog / macOS choose folder / Linux zenity 或 kdialog）；服务会话或无桌面工具时返回错误由面板回退内置目录选择器",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "initialPath": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选的初始目录绝对路径；不存在或不是目录时忽略"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": ["string", "null"] },
+          "cancelled": { "type": "boolean" }
+        },
+        "required": ["path", "cancelled"]
+      }
+    },
+    {
       "name": "list_backends",
       "effect": "read",
-      "desc": "列出可切换的 Deck 后端适配器；auto 按优先级解析，其它值来自已注册后端",
+      "desc": "列出可切换的 Deck 后端适配器；auto 解析为本地 Markdown，其它值来自已注册后端",
       "inputSchema": {
         "type": "object",
         "properties": {},

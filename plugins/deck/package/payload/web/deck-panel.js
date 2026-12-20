@@ -2,6 +2,7 @@
 // deck 能力、通过 postMessage 消息桥与 Agent 交互；不访问 Agent DOM 或宿主内部状态。
 
 import { pluginUI } from './plugin-ui.mjs';
+import { renderMarkdown } from './deck-markdown.js';
 import {
   canComment,
   canEdit,
@@ -10,9 +11,9 @@ import {
   isAbsoluteLocalPath,
   issuePrompt,
   joinLocalPath,
+  labelTone,
   locationArgs,
   mapPrompt,
-  nextStatus,
   normalizeLocalPath,
   normalizeTheme,
   parseDocumentSections,
@@ -21,7 +22,7 @@ import {
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
-  summaryLine,
+  summaryParts,
   ticketCounts,
   ticketGroupOf,
   ticketLabels,
@@ -311,7 +312,7 @@ function createPanel() {
     render();
   }
 
-  function openLocationPicker() {
+  function openBuiltInLocationPicker() {
     state.picker = {
       open: true,
       path: '',
@@ -325,6 +326,28 @@ function createPanel() {
     render();
     const start = currentLocation().workspace || state.host.workspace || '';
     loadPickerDirectory(start, { fallbackRoots: true });
+  }
+
+  async function openLocationPicker() {
+    let result = null;
+    try {
+      const raw = await ui.invoke(
+        'pick_directory',
+        { initialPath: currentLocation().workspace || state.host.workspace || '' },
+        { timeoutMs: 300000 },
+      );
+      result = JSON.parse(raw);
+    } catch (error) {
+      showNotice('系统文件夹选择器不可用，已切换内置目录选择器');
+      openBuiltInLocationPicker();
+      return;
+    }
+    if (result?.cancelled) return;
+    if (result?.path) {
+      await associateLocation(result.path);
+      return;
+    }
+    openBuiltInLocationPicker();
   }
 
   function closeLocationPicker() {
@@ -500,32 +523,6 @@ function createPanel() {
     render();
   }
 
-  async function toggleStatus() {
-    if (!state.detail || !canEdit(state.snapshot)) return;
-    const target = nextStatus(state.detail);
-    try {
-      const updated = await rpc('issue_update', {
-        id: state.detail.id,
-        status: target,
-      });
-      state.detail = updated;
-      sendToHost({
-        type: 'notify',
-        message: `已更新任务状态：${updated.title}（${statusLabel(updated)}）`,
-        level: 'success',
-      });
-      await loadSnapshot();
-    } catch (error) {
-      state.error = `更新任务状态失败：${error.message ?? error}`;
-      sendToHost({
-        type: 'notify',
-        message: `更新任务状态失败：${error.message ?? error}`,
-        level: 'error',
-      });
-      render();
-    }
-  }
-
   async function submitComment() {
     if (!state.detail) return;
     const body = state.commentDraft.trim();
@@ -550,6 +547,15 @@ function createPanel() {
       send: false,
     });
     showNotice('已把提示词填入 Agent 输入框');
+  }
+
+  function promptIssueNewSession() {
+    if (!state.detail) return;
+    sendToHost({
+      type: 'newSession',
+      text: issuePrompt(state.detail, 'start', state.snapshot?.workspace ?? ''),
+    });
+    showNotice('已在新会话中打开并填入提示词');
   }
 
   function promptMap(mode) {
@@ -600,9 +606,9 @@ function createPanel() {
         status.textContent = state.hosted ? '正在读取本地 tracker…' : '等待 Agent 面板上下文…';
         if (backendLine) backendLine.textContent = '';
       } else {
-        const parts = summaryLine(state.snapshot).split(' · ');
-        if (backendLine) backendLine.textContent = parts.shift() ?? '';
-        status.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
+        const parts = summaryParts(state.snapshot);
+        if (backendLine) backendLine.textContent = parts.backendLine;
+        status.textContent = parts.details;
       }
     }
     const workspace = byId('workspace_line');
@@ -645,6 +651,7 @@ function createPanel() {
       const issues = Array.isArray(effort.issues) ? effort.issues : [];
       const openCount = issues.filter((issue) => issue.isOpen !== false).length;
       head.append(el('span', 'deck-effort-count', `${openCount}/${issues.length}`));
+      if (issues.length > 0 && openCount === 0) head.append(doneCheck());
       const meta = el(
         'div',
         'deck-effort-meta',
@@ -664,12 +671,33 @@ function createPanel() {
     }
   }
 
+  function labelChip(label) {
+    return el('span', `deck-label is-${labelTone(label)}`, label);
+  }
+
   function labelList(labels) {
     const wrap = el('div', 'deck-labels');
     for (const label of labels ?? []) {
-      wrap.append(el('span', 'deck-label', label));
+      wrap.append(labelChip(label));
     }
     return wrap;
+  }
+
+  function markdownNode(source, extraClass = '') {
+    const node = el('div', extraClass ? `deck-markdown ${extraClass}` : 'deck-markdown');
+    node.innerHTML = renderMarkdown(source);
+    return node;
+  }
+
+  function doneCheck() {
+    const node = el('span', 'deck-check', '✓');
+    node.title = '已完成';
+    node.setAttribute('aria-label', '已完成');
+    return node;
+  }
+
+  function displayStatus(issue) {
+    return issue?.isOpen === false ? '已完成' : statusLabel(issue);
   }
 
   function actionButton(label, onClick, title = '') {
@@ -679,6 +707,21 @@ function createPanel() {
     button.addEventListener('click', onClick);
     return button;
   }
+
+  function iconActionButton(label, icon, onClick, title = '') {
+    const button = el('button', 'deck-button deck-primary deck-action-button');
+    button.type = 'button';
+    if (title) button.title = title;
+    button.innerHTML = `${icon}<span></span>`;
+    button.querySelector('span').textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  const ACTION_IMPLEMENT_ICON =
+    '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.7 2.1 13.9 6.3l-1.4 1.4-1.1-1.1-6.9 6.9a1.2 1.2 0 0 1-1.7-1.7l6.9-6.9-1.1-1.1 1.1-1.7Z" fill="currentColor"/></svg>';
+  const ACTION_NEW_SESSION_ICON =
+    '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9 2h5v5h-1.5V4.6L6.8 10.3 5.7 9.2l5.7-5.7H9V2ZM3 4.5A1.5 1.5 0 0 1 4.5 3H8v1.5H4.5v8H12V9h1.5v3.5A1.5 1.5 0 0 1 12 14H4.5A1.5 1.5 0 0 1 3 12.5v-8Z" fill="currentColor"/></svg>';
 
   function renderMapCard(container) {
     const view = state.mapView;
@@ -708,12 +751,12 @@ function createPanel() {
     card.append(head);
     if (view.map?.labels?.length) card.append(labelList(view.map.labels));
     const tickets = Array.isArray(view.tickets) ? view.tickets : [];
-    const counts = ticketCounts(tickets, tickets);
+    const counts = ticketCounts(tickets);
     card.append(
       el(
         'div',
         'deck-card-stats',
-        `本图 ${counts.total} 张子票（已关闭 ${counts.closed} 张） · 可接 ${counts.takeable} · 被阻塞 ${counts.blocked}`,
+        `本图 ${counts.total} 张子票（已完成 ${counts.closed} 张） · 可接 ${counts.takeable} · 被阻塞 ${counts.blocked}`,
       ),
     );
     if (typeof view.map?.progress === 'number') {
@@ -731,30 +774,32 @@ function createPanel() {
       const box = el('div', 'deck-doc-sections');
       for (const section of sections) {
         const block = el('section', 'deck-doc-section');
-        block.append(el('h3', 'deck-doc-section-title', section.title));
-        block.append(el('pre', 'deck-body', section.content));
+        if (section.title) {
+          block.append(el('h3', 'deck-doc-section-title', section.title));
+        }
+        block.append(markdownNode(section.content));
         box.append(block);
       }
       card.append(box);
     } else if (view.map?.body) {
-      card.append(el('pre', 'deck-body', view.map.body));
+      card.append(markdownNode(view.map.body));
     }
     if (view.spec?.body) {
       const details = el('details', 'deck-map-body');
       details.append(el('summary', null, '查看规格正文'));
-      details.append(el('pre', 'deck-body', view.spec.body));
+      details.append(markdownNode(view.spec.body));
       card.append(details);
     }
     container.append(card);
   }
 
   function renderToolbar(container, tickets) {
-    const counts = ticketCounts(tickets, tickets);
+    const counts = ticketCounts(tickets);
     const kpi = el('div', 'deck-kpi');
     const kpis = [
       ['takeable', '可接', counts.takeable],
       ['blocked', '阻塞', counts.blocked],
-      ['closed', '已关闭', counts.closed],
+      ['closed', '已完成', counts.closed],
     ];
     for (const [key, label, value] of kpis) {
       const box = el(
@@ -779,7 +824,7 @@ function createPanel() {
       ['takeable', '可接'],
       ['claimed', '已认领'],
       ['blocked', '被阻塞'],
-      ['closed', '已关闭'],
+      ['closed', '已完成'],
     ];
     for (const [key, label] of filterItems) {
       const button = el('button', `deck-filter${state.filter === key ? ' active' : ''}`, label);
@@ -875,10 +920,17 @@ function createPanel() {
     const top = el('div', 'deck-ticket-top');
     top.append(el('span', 'deck-ticket-number', issue.number != null ? `#${issue.number}` : '#'));
     top.append(el('span', 'deck-ticket-title', issue.title || issue.slug));
-    top.append(el('span', `deck-pill is-${issue.isOpen === false ? 'closed' : 'open'}`, statusLabel(issue)));
+    if (issue.isOpen === false) top.append(doneCheck());
+    top.append(
+      el(
+        'span',
+        `deck-pill is-${issue.isOpen === false ? 'closed' : 'open'}`,
+        displayStatus(issue),
+      ),
+    );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
-    for (const label of issue.labels ?? []) meta.append(el('span', 'deck-label', label));
+    for (const label of issue.labels ?? []) meta.append(labelChip(label));
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
     if (ticketGroupOf(issue, tickets) === 'blocked') {
       meta.append(el('span', 'deck-blocked-badge', '被阻塞'));
@@ -900,7 +952,7 @@ function createPanel() {
       ['takeable', '可接'],
       ['claimed', '已认领'],
       ['blocked', '被阻塞'],
-      ['closed', '已关闭'],
+      ['closed', '已完成'],
     ];
     let rendered = 0;
     for (const [key, label] of groups) {
@@ -963,25 +1015,22 @@ function createPanel() {
     );
     head.append(titleBox);
     const actions = el('div', 'deck-actions');
-    if (detail.open?.path) {
-      actions.append(actionButton('打开文件', () => openFile(detail.open.path)));
-      actions.append(actionButton('定位文件', () => revealFile(detail.open.path)));
-    }
     actions.append(
-      actionButton(
-        detail.isOpen === false ? '重新开始' : '开始处理',
+      iconActionButton(
+        '实施',
+        ACTION_IMPLEMENT_ICON,
         () => promptIssue('start'),
-        '把任务处理提示词填入 Agent 输入框',
+        '把实施提示词填入 Agent 输入框',
       ),
     );
     actions.append(
-      actionButton('继续处理', () => promptIssue('continue'), '把任务继续提示词填入 Agent 输入框'),
+      iconActionButton(
+        '新会话',
+        ACTION_NEW_SESSION_ICON,
+        () => promptIssueNewSession(),
+        '在新会话中打开并填入提示词',
+      ),
     );
-    if (canEdit(state.snapshot)) {
-      actions.append(
-        actionButton(detail.isOpen === false ? '重新打开' : '标记完成', () => toggleStatus()),
-      );
-    }
     head.append(actions);
     card.append(head);
 
@@ -990,11 +1039,12 @@ function createPanel() {
       el(
         'span',
         `deck-pill is-${detail.isOpen === false ? 'closed' : 'open'}`,
-        statusLabel(detail),
+        displayStatus(detail),
       ),
     );
+    if (detail.isOpen === false) metaRow.append(doneCheck());
     if (Array.isArray(detail.labels)) {
-      for (const label of detail.labels) metaRow.append(el('span', 'deck-label', label));
+      for (const label of detail.labels) metaRow.append(labelChip(label));
     }
     if (!canEdit(state.snapshot)) {
       metaRow.append(el('span', 'deck-pill is-readonly', '只读'));
@@ -1011,7 +1061,7 @@ function createPanel() {
     }
     card.append(el('div', 'deck-section-title', '描述'));
     if (detail.body) {
-      card.append(el('pre', 'deck-body', detail.body));
+      card.append(markdownNode(detail.body));
     } else {
       card.append(el('div', 'deck-empty', '无描述'));
     }
@@ -1023,7 +1073,7 @@ function createPanel() {
     for (const comment of comments) {
       const item = el('div', 'deck-comment');
       item.append(el('div', 'deck-comment-author', comment.author || '说明'));
-      item.append(el('pre', 'deck-comment-body', comment.body || ''));
+      item.append(markdownNode(comment.body || '', 'deck-comment-body'));
       commentBox.append(item);
     }
     if (canComment(state.snapshot)) {
@@ -1328,6 +1378,20 @@ function createPanel() {
     byId('backend_button')?.addEventListener('click', openBackendPicker);
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
+    document.addEventListener('click', (event) => {
+      const button =
+        event.target && typeof event.target.closest === 'function'
+          ? event.target.closest('.md-copy')
+          : null;
+      if (!button) return;
+      const code = button.closest('.md-code-block')?.querySelector('code')?.textContent ?? '';
+      if (globalThis.navigator?.clipboard?.writeText) {
+        globalThis.navigator.clipboard
+          .writeText(code)
+          .then(() => showNotice('已复制代码'))
+          .catch(() => {});
+      }
+    });
     globalThis.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (state.picker.open) closeLocationPicker();

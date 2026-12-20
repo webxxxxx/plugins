@@ -4,8 +4,8 @@ import {
   canComment,
   canEdit,
   filterAndSortTickets,
-  groupIssues,
   healthPrompt,
+  labelTone,
   parseDocumentSections,
   issueBlockedByOpen,
   issuePrompt,
@@ -22,6 +22,7 @@ import {
   splitTrackerPath,
   statusLabel,
   summaryLine,
+  summaryParts,
   ticketCounts,
   ticketGroupOf,
   ticketLabels,
@@ -31,13 +32,10 @@ import {
 } from '../package/payload/web/deck-panel-model.js';
 
 const tickets = [
-  { id: 'b', number: 2, title: '第二张', isOpen: true, labels: ['api'], blockedBy: ['01'], blockedByIds: ['a'], path: '.scratch/x/issues/02-b.md' },
-  { id: 'c', number: 3, title: '已完成', isOpen: false, status: 'done', labels: [], blockedBy: [], blockedByIds: [], path: '.scratch/x/issues/03-c.md' },
+  { id: 'b', number: 2, title: '第二张', isOpen: true, labels: ['api', 'bug', 'needs-triage'], blockedBy: ['01'], blockedByIds: ['a'], path: '.scratch/x/issues/02-b.md' },
+  { id: 'c', number: 3, title: '已完成', isOpen: false, status: 'done', labels: ['enhancement', 'ready-for-agent'], blockedBy: [], blockedByIds: [], path: '.scratch/x/issues/03-c.md' },
   { id: 'a', number: 1, title: '第一张', isOpen: true, labels: ['ui'], blockedBy: [], blockedByIds: [], path: '.scratch/x/issues/01-a.md', body: '正文' },
 ];
-const groups = groupIssues(tickets);
-assert.deepEqual(groups.open.map((item) => item.id), ['a', 'b']);
-assert.deepEqual(groups.closed.map((item) => item.id), ['c']);
 assert.equal(statusLabel(tickets[0]), 'open');
 assert.equal(statusLabel(tickets[1]), 'done');
 assert.equal(statusLabel({ isOpen: false }), 'closed');
@@ -164,7 +162,20 @@ assert.deepEqual(ticketCounts(tickets, tickets), {
   closed: 1,
   total: 3,
 });
-assert.deepEqual(ticketLabels(tickets), ['api', 'ui']);
+assert.deepEqual(ticketLabels(tickets), [
+  'api',
+  'bug',
+  'enhancement',
+  'needs-triage',
+  'ready-for-agent',
+  'ui',
+]);
+assert.equal(labelTone('bug'), 'red');
+assert.equal(labelTone('needs-triage'), 'amber');
+assert.equal(labelTone('ready-for-agent'), 'green');
+assert.equal(labelTone('enhancement'), 'cyan');
+assert.equal(labelTone('wayfinder:map'), 'purple');
+assert.equal(labelTone('custom-label'), labelTone('custom-label'));
 assert.deepEqual(
   filterAndSortTickets(tickets, { tickets, group: 'blocked' }).map((item) => item.id),
   ['b'],
@@ -184,12 +195,18 @@ assert.deepEqual(
   ['1', '2'],
 );
 assert.deepEqual(
-  parseDocumentSections('## Destination\n\n目标\n\n## Notes\n\n- 笔记\n\n## 空\n'),
+  parseDocumentSections('导语一段\n\n## Destination\n\n目标\n\n## Notes\n\n- 笔记\n\n## 空\n'),
   [
+    { title: '', content: '导语一段' },
     { title: 'Destination', content: '目标' },
     { title: 'Notes', content: '- 笔记' },
   ],
 );
+assert.deepEqual(parseDocumentSections('只有导语'), [{ title: '', content: '只有导语' }]);
+assert.deepEqual(summaryParts({ backend: 'local-git', trackerRoot: '.scratch', git: { branch: 'main' } }), {
+  backendLine: '后端 local-git',
+  details: '· tracker .scratch · 分支 main',
+});
 assert.equal(canComment({ writable: true, capabilities: { comments: true } }), true);
 assert.equal(canComment({ writable: false, capabilities: { comments: true } }), false);
 assert.match(healthPrompt('D:\\work\\proj'), /工作区：D:\\work\\proj/);

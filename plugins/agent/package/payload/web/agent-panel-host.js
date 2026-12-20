@@ -176,6 +176,12 @@ export function createPanelHost({
       );
       return;
     }
+    if (message.type === 'newSession') {
+      Promise.resolve(actions.newSession?.(message.text)).catch((error) =>
+        console.warn('面板新建会话失败', error),
+      );
+      return;
+    }
     if (message.type === 'openFile') {
       Promise.resolve(actions.openFile?.(message.path)).catch((error) =>
         console.warn('面板打开文件失败', error),

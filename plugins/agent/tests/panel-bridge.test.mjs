@@ -79,6 +79,26 @@ assert.equal(
   ).ok,
   false,
 );
+const newSession = validatePanelMessage(
+  { source: 'agent-panel', version: 1, type: 'newSession', text: '/implement 01' },
+  allPermissions,
+);
+assert.equal(newSession.ok, true);
+assert.equal(newSession.message.text, '/implement 01');
+assert.equal(
+  validatePanelMessage(
+    { source: 'agent-panel', version: 1, type: 'newSession', text: '/implement 01' },
+    [],
+  ).ok,
+  false,
+);
+assert.equal(
+  validatePanelMessage(
+    { source: 'agent-panel', version: 1, type: 'newSession', text: '   ' },
+    allPermissions,
+  ).ok,
+  false,
+);
 assert.equal(
   validatePanelMessage(
     { source: 'agent-panel', version: 1, type: 'openFile', path: 'a.md' },
