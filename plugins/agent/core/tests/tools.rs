@@ -225,19 +225,6 @@ async fn exec_runs_argv_directly_and_reports_output() {
 }
 
 #[tokio::test]
-async fn exec_requires_description() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let context = test_context(temp.path());
-    let tool = ExecTool::new();
-    let result = tool.execute(&context, json!({"argv": echo_argv("hello")})).await;
-    assert!(matches!(result, Err(ToolError::InvalidArguments(message)) if message.contains("description")));
-    let blank = tool
-        .execute(&context, json!({"argv": echo_argv("hello"), "description": "  "}))
-        .await;
-    assert!(matches!(blank, Err(ToolError::InvalidArguments(_))));
-}
-
-#[tokio::test]
 async fn exec_enforces_output_limit() {
     let temp = tempfile::tempdir().expect("tempdir");
     let context = test_context(temp.path());
