@@ -3,7 +3,7 @@
 
 import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './deck-markdown.js';
-import { issueActionMeta } from './deck-prompts.js';
+import { actionChipVisible, issueActionMeta } from './deck-prompts.js';
 import {
   canComment,
   canEdit,
@@ -1264,7 +1264,7 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
-    if (!issue.mapItem) {
+    if (!issue.mapItem && actionChipVisible(issue)) {
       const action = issueActionMeta(issue);
       const actionChip = el('span', `deck-action-chip is-${action.tone}`, action.label);
       actionChip.title = action.tip;
