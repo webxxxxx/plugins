@@ -710,7 +710,7 @@ await runCheck(
             message.text.startsWith('/triage\\n#1\\n'),
         ),
     );
-    click('返回列表');
+    click('返回');
     await new Promise((r) => setTimeout(r, 100));
     click('继续地图');
     click('查看规格正文');
@@ -756,8 +756,18 @@ await runCheck(
       document.querySelector('.deck-detail-card')?.textContent.includes('第二张票'),
     );
 
-    click('返回列表');
-    await new Promise((r) => setTimeout(r, 100));
+    click('返回');
+    await new Promise((r) => setTimeout(r, 150));
+    const blockerBack = Boolean(
+      document.querySelector('.deck-detail-card')?.textContent.includes('第一张票'),
+    );
+    click('返回');
+    await new Promise((r) => setTimeout(r, 150));
+    body.dataset.blockerback = String(
+      blockerBack &&
+        !document.querySelector('.deck-detail-card') &&
+        Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/03-done.md"]')),
+    );
     document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/03-done.md"]')?.click();
     await new Promise((r) => setTimeout(r, 250));
     body.dataset.doneactions = String(
@@ -787,6 +797,7 @@ await runCheck(
     actions: 'true',
     comment: 'true',
     blockerjump: 'true',
+    blockerback: 'true',
     doneactions: 'true',
     close: 'true',
   },
@@ -1413,7 +1424,7 @@ await runCheck(
       document.querySelector('.deck-detail-card')?.textContent.includes('第一张票'),
     );
     [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === '返回列表')
+      .find((node) => node.textContent.trim() === '返回')
       ?.click();
     await new Promise((r) => setTimeout(r, 200));
     const afterBack = [...document.querySelectorAll('.deck-ticket')].length;
