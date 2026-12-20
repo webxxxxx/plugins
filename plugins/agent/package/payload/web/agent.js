@@ -30,8 +30,8 @@ const panelHost = createPanelHost({
   actions: {
     insertPrompt: (text, options) => panelInsertPrompt(text, options),
     newSession: (text) => panelNewSession(text),
-    openFile: (path) => openFilePath(path),
-    revealPath: (path) => revealFilePath(path),
+    openFile: (path, options) => openFilePath(path, options),
+    revealPath: (path, options) => revealFilePath(path, options),
     notify: (message, level) => showToast(message, level === 'error' ? 6000 : 4000),
   },
 });
@@ -4870,17 +4870,21 @@ function formatFileSize(size) {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-async function openFilePath(filePath) {
+async function openFilePath(filePath, options = {}) {
   if (!filePath) return;
   try {
     const raw = await ui.invoke(
       'file_preview',
-      { session_id: view.sessionId, path: filePath },
+      {
+        session_id: view.sessionId,
+        path: filePath,
+        ...(options?.workspace ? { workspace: options.workspace } : {}),
+      },
       { timeoutMs: 30000 },
     );
     const data = JSON.parse(raw);
     if (data.kind === 'other') {
-      await downloadFilePath(filePath);
+      await downloadFilePath(filePath, options);
       return;
     }
     const path = data.path || filePath;
@@ -4903,11 +4907,15 @@ async function openFilePath(filePath) {
   }
 }
 
-async function downloadFilePath(filePath) {
+async function downloadFilePath(filePath, options = {}) {
   try {
     const raw = await ui.invoke(
       'file_download',
-      { session_id: view.sessionId, path: filePath },
+      {
+        session_id: view.sessionId,
+        path: filePath,
+        ...(options?.workspace ? { workspace: options.workspace } : {}),
+      },
       { timeoutMs: 60000 },
     );
     const data = JSON.parse(raw);
@@ -4932,12 +4940,16 @@ async function downloadFilePath(filePath) {
   }
 }
 
-async function revealFilePath(filePath) {
+async function revealFilePath(filePath, options = {}) {
   if (!view.revealSupported) return;
   try {
     await ui.invoke(
       'reveal_path',
-      { session_id: view.sessionId, path: filePath },
+      {
+        session_id: view.sessionId,
+        path: filePath,
+        ...(options?.workspace ? { workspace: options.workspace } : {}),
+      },
       { timeoutMs: 15000 },
     );
   } catch (error) {

@@ -646,6 +646,12 @@
           "path": {
             "type": "string",
             "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径；提供时允许打开该工作区内的文件"
           }
         },
         "required": [
@@ -668,6 +674,12 @@
           "path": {
             "type": "string",
             "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径；提供时允许打开该工作区内的文件"
           }
         },
         "required": [
@@ -690,6 +702,12 @@
           "path": {
             "type": "string",
             "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径；提供时允许打开该工作区内的文件"
           }
         },
         "required": [

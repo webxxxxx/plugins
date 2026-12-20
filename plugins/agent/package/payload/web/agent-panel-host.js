@@ -316,13 +316,13 @@ export function createPanelHost({
       return;
     }
     if (message.type === 'openFile') {
-      Promise.resolve(actions.openFile?.(message.path)).catch((error) =>
+      Promise.resolve(actions.openFile?.(message.path, { workspace: message.workspace })).catch((error) =>
         console.warn('面板打开文件失败', error),
       );
       return;
     }
     if (message.type === 'revealPath') {
-      Promise.resolve(actions.revealPath?.(message.path)).catch((error) =>
+      Promise.resolve(actions.revealPath?.(message.path, { workspace: message.workspace })).catch((error) =>
         console.warn('面板定位文件失败', error),
       );
       return;

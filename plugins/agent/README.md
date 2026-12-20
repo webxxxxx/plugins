@@ -65,7 +65,7 @@
 | `session_view` | 按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 使用 |
 | `background_tasks` | 汇总主会话运行回合、运行中子代理与完成子会话任务 |
 | `background_tasks_clear` | 清空已完成的后台命令 job 与已完成子代理任务（子会话记录保留） |
-| `file_preview` | 预览项目工作区文件（`full_access` 会话可访问工作区外文件）：文本返回文本、图片返回 data URL、其它返回 other |
+| `file_preview` | 预览项目工作区文件（`full_access` 会话可访问工作区外文件；`file_preview`/`file_download`/`reveal_path` 支持可选 `workspace` 指定面板关联的 tracker 工作区）：文本返回文本、图片返回 data URL、其它返回 other |
 | `file_download` | 返回项目工作区文件的 base64 供下载（≤20MB） |
 | `reveal_path` | 在宿主资源管理器中定位文件（`full_access` 会话可定位工作区外文件） |
 | `projects_list` | 列出工作空间下的项目文件夹、路径、会话数与选中/活动项目 |
