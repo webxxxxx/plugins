@@ -8,7 +8,7 @@
       "type": "panel",
       "entry": "index.html",
       "placement": "composer",
-      "icon": "taskList",
+      "icon": "icons/deck.svg",
       "permissions": [
         "context.read",
         "composer.insert",

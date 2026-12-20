@@ -1906,7 +1906,7 @@ const panelExtensions = {
       entry: 'panel.html',
       permissions: ['context.read'],
       placement: 'composer',
-      icon: 'taskList',
+      icon: 'icons/deck.svg',
       source: { kind: 'plugin', pluginId: 'deck', version: '0.1.0', enabled: true },
       enabled: true,
       status: 'active',
