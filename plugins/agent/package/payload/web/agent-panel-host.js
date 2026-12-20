@@ -15,6 +15,7 @@ const DEFAULT_TIMINGS = {
   load: 10_000,
   ready: 8_000,
 };
+const PANEL_WIDTH_KEY = 'agent.panel.width.v1';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -83,6 +84,7 @@ export function createPanelHost({
     }
     current.timers = {};
     current.removeKeydown?.();
+    current.resizeCleanup?.();
     if (current.iframe) {
       try {
         current.iframe.src = 'about:blank';
@@ -203,11 +205,131 @@ export function createPanelHost({
   const onWindowMessage = (event) => onMessage(event);
   globalThis.addEventListener?.('message', onWindowMessage);
 
+  function panelWidthBounds() {
+    const viewport = Number(globalThis.innerWidth) || 1280;
+    const max = Math.max(320, viewport - 16);
+    const min = Math.min(360, max);
+    return { min, max };
+  }
+
+  function applyPanelWidth(state, width, persist = false) {
+    const handle = state.resize;
+    const card = state.card;
+    if (!handle || !card) return;
+    if (width == null) {
+      card.style.width = '';
+      handle.setAttribute('aria-valuenow', '');
+      if (persist) {
+        try {
+          globalThis.localStorage?.removeItem(PANEL_WIDTH_KEY);
+        } catch {
+          // 忽略浏览器禁用存储的情况。
+        }
+      }
+      return;
+    }
+    const bounds = panelWidthBounds();
+    const next = Math.round(Math.min(bounds.max, Math.max(bounds.min, width)));
+    card.style.width = `${next}px`;
+    handle.setAttribute('aria-valuenow', String(next));
+    if (persist) {
+      try {
+        globalThis.localStorage?.setItem(PANEL_WIDTH_KEY, String(next));
+      } catch {
+        // 忽略浏览器禁用存储的情况。
+      }
+    }
+  }
+
+  function setupPanelResize(state) {
+    const handle = state.resize;
+    const card = state.card;
+    if (!handle || !card) return;
+    let saved = null;
+    try {
+      const raw = globalThis.localStorage?.getItem(PANEL_WIDTH_KEY);
+      if (raw) saved = Number(raw);
+    } catch {
+      saved = null;
+    }
+    if (Number.isFinite(saved) && saved > 0) applyPanelWidth(state, saved);
+    let dragging = false;
+    let startX = 0;
+    let startWidth = 0;
+    const onMove = (event) => {
+      if (!dragging) return;
+      applyPanelWidth(state, startWidth + (startX - event.clientX));
+    };
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      handle.classList.remove('is-dragging');
+      if (state.iframe) state.iframe.style.pointerEvents = '';
+      globalThis.document?.removeEventListener?.('pointermove', onMove);
+      globalThis.document?.removeEventListener?.('pointerup', onUp);
+      globalThis.document?.removeEventListener?.('pointercancel', onUp);
+      applyPanelWidth(
+        state,
+        card.getBoundingClientRect?.().width ?? parseFloat(card.style.width),
+        true,
+      );
+    };
+    const onDown = (event) => {
+      if (event.button !== undefined && event.button !== 0) return;
+      event.preventDefault();
+      dragging = true;
+      startX = event.clientX;
+      startWidth = card.getBoundingClientRect?.().width ?? parseFloat(card.style.width) ?? 640;
+      handle.classList.add('is-dragging');
+      if (state.iframe) state.iframe.style.pointerEvents = 'none';
+      handle.setPointerCapture?.(event.pointerId);
+      globalThis.document?.addEventListener?.('pointermove', onMove);
+      globalThis.document?.addEventListener?.('pointerup', onUp);
+      globalThis.document?.addEventListener?.('pointercancel', onUp);
+    };
+    const onKey = (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const bounds = panelWidthBounds();
+      const current = card.getBoundingClientRect?.().width ?? 640;
+      if (event.key === 'ArrowLeft') applyPanelWidth(state, current + 24, true);
+      else if (event.key === 'ArrowRight') applyPanelWidth(state, current - 24, true);
+      else if (event.key === 'Home') applyPanelWidth(state, bounds.min, true);
+      else applyPanelWidth(state, bounds.max, true);
+    };
+    const onDouble = () => applyPanelWidth(state, null, true);
+    const onWindowResize = () => {
+      if (card.style.width) {
+        applyPanelWidth(state, card.getBoundingClientRect?.().width ?? parseFloat(card.style.width));
+      }
+    };
+    handle.addEventListener('pointerdown', onDown);
+    handle.addEventListener('keydown', onKey);
+    handle.addEventListener('dblclick', onDouble);
+    globalThis.addEventListener?.('resize', onWindowResize);
+    state.resizeCleanup = () => {
+      handle.removeEventListener('pointerdown', onDown);
+      handle.removeEventListener('keydown', onKey);
+      handle.removeEventListener('dblclick', onDouble);
+      globalThis.removeEventListener?.('resize', onWindowResize);
+      globalThis.document?.removeEventListener?.('pointermove', onMove);
+      globalThis.document?.removeEventListener?.('pointerup', onUp);
+      globalThis.document?.removeEventListener?.('pointercancel', onUp);
+      if (state.iframe) state.iframe.style.pointerEvents = '';
+    };
+  }
+
   function overlayFor(extension) {
     const overlay = el('div', 'agent-panel-overlay');
     overlay.dataset.panelExtension = extension.id;
     overlay.dataset.panelPlacement = panelPlacement(extension.placement);
     const card = el('div', 'agent-panel-card');
+    const resize = el('div', 'agent-panel-resize');
+    resize.tabIndex = 0;
+    resize.setAttribute('role', 'separator');
+    resize.setAttribute('aria-orientation', 'vertical');
+    resize.setAttribute('aria-label', '拖动调整面板宽度');
+    resize.title = '拖动调整宽度，双击恢复默认';
     const warning = el('div', 'agent-panel-warning');
     warning.hidden = true;
     const body = el('div', 'agent-panel-body');
@@ -231,13 +353,13 @@ export function createPanelHost({
     actions.append(retry, closeButton);
     errorBox.append(errorMessage, actions);
     body.append(iframe, errorBox);
-    card.append(warning, body);
+    card.append(resize, warning, body);
     overlay.append(card);
     overlay.addEventListener('click', (event) => {
       if (event.target === overlay) close('backdrop');
     });
     globalThis.document.body.append(overlay);
-    return { overlay, warning, iframe, errorBox, errorMessage };
+    return { overlay, card, resize, warning, iframe, errorBox, errorMessage };
   }
 
   async function open(extension) {
@@ -273,6 +395,7 @@ export function createPanelHost({
     };
     globalThis.document.addEventListener('keydown', keydown);
     state.removeKeydown = () => globalThis.document.removeEventListener('keydown', keydown);
+    setupPanelResize(state);
 
     if (!state.iframe) return;
     state.iframe.addEventListener('load', () => {
