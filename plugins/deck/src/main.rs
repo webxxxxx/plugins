@@ -1,0 +1,479 @@
+//! Deck：独立 SPK 的本地优先 tracker 后端。
+//! 领域模型与能力层不绑定 GitHub；本地 Markdown/git 适配器通过 TrackerBackend 接缝接入。
+
+mod backend;
+mod config;
+mod domain;
+mod local_git;
+mod local_markdown;
+mod markdown;
+mod markdown_write;
+mod workspace;
+
+use serde_json::Value;
+use std::path::Path;
+use std::process::ExitCode;
+use svcd_plugin::{log_info, serve, Context, Plugin, ToolOutcome};
+
+use backend::{BackendRegistry, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
+use config::Config;
+
+const SNAPSHOT: &str = "snapshot";
+const ISSUE_DETAIL: &str = "issue_detail";
+const MAP_TICKETS: &str = "map_tickets";
+const ISSUE_COMMENTS: &str = "issue_comments";
+const ISSUE_CREATE: &str = "issue_create";
+const ISSUE_UPDATE: &str = "issue_update";
+const COMMENT_ADD: &str = "comment_add";
+
+const CAPABILITIES: &[&str] = &[
+    SNAPSHOT,
+    ISSUE_DETAIL,
+    MAP_TICKETS,
+    ISSUE_COMMENTS,
+    ISSUE_CREATE,
+    ISSUE_UPDATE,
+    COMMENT_ADD,
+];
+
+const MAX_ARG_CHARS: usize = 4096;
+const MAX_BODY_BYTES: usize = 512 * 1024;
+
+struct Deck {
+    config: Config,
+    registry: BackendRegistry,
+}
+
+impl Deck {
+    fn new(config: Config) -> Self {
+        Self {
+            config,
+            registry: BackendRegistry::builtin(),
+        }
+    }
+
+    fn dispatch(&self, name: &str, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "参数必须是 JSON 对象".to_string())?;
+        let backend = self.select_backend(object)?;
+        let result = match name {
+            SNAPSHOT => {
+                allow_keys(object, &["workspace"])?;
+                serde_json::to_value(backend.snapshot()?)
+            }
+            ISSUE_DETAIL => {
+                allow_keys(object, &["workspace", "id"])?;
+                let id = required_string(object, "id", MAX_ARG_CHARS)?;
+                serde_json::to_value(backend.issue_detail(&id)?)
+            }
+            MAP_TICKETS => {
+                allow_keys(object, &["workspace", "effort"])?;
+                let effort = required_string(object, "effort", 256)?;
+                serde_json::to_value(backend.map_tickets(&effort)?)
+            }
+            ISSUE_COMMENTS => {
+                allow_keys(object, &["workspace", "id"])?;
+                let id = required_string(object, "id", MAX_ARG_CHARS)?;
+                serde_json::to_value(backend.issue_comments(&id)?)
+            }
+            ISSUE_CREATE => {
+                allow_keys(
+                    object,
+                    &[
+                        "workspace",
+                        "effort",
+                        "title",
+                        "body",
+                        "labels",
+                        "type",
+                        "blockedBy",
+                        "status",
+                        "partOf",
+                    ],
+                )?;
+                let request = IssueCreate {
+                    effort: required_string(object, "effort", 256)?,
+                    title: required_string(object, "title", 256)?,
+                    body: optional_string(object, "body", MAX_BODY_BYTES)?,
+                    labels: optional_string_list(object, "labels")?,
+                    issue_type: optional_string(object, "type", 128)?,
+                    blocked_by: optional_string_list(object, "blockedBy")?,
+                    status: optional_string(object, "status", 128)?,
+                    part_of: optional_string(object, "partOf", 256)?,
+                };
+                serde_json::to_value(backend.issue_create(&request)?)
+            }
+            ISSUE_UPDATE => {
+                allow_keys(
+                    object,
+                    &[
+                        "workspace",
+                        "id",
+                        "title",
+                        "status",
+                        "labels",
+                        "blockedBy",
+                        "type",
+                        "partOf",
+                    ],
+                )?;
+                let request = IssueUpdate {
+                    id: required_string(object, "id", MAX_ARG_CHARS)?,
+                    title: optional_string(object, "title", 256)?,
+                    status: optional_string(object, "status", 128)?,
+                    labels: optional_string_list_option(object, "labels")?,
+                    blocked_by: optional_string_list_option(object, "blockedBy")?,
+                    issue_type: optional_string(object, "type", 128)?,
+                    part_of: optional_string(object, "partOf", 256)?,
+                };
+                if request.title.is_none()
+                    && request.status.is_none()
+                    && request.labels.is_none()
+                    && request.blocked_by.is_none()
+                    && request.issue_type.is_none()
+                    && request.part_of.is_none()
+                {
+                    return Err("issue_update 至少需要一个可更新字段".to_string());
+                }
+                serde_json::to_value(backend.issue_update(&request)?)
+            }
+            COMMENT_ADD => {
+                allow_keys(object, &["workspace", "id", "body", "author"])?;
+                let request = CommentAdd {
+                    id: required_string(object, "id", MAX_ARG_CHARS)?,
+                    body: required_string(object, "body", MAX_BODY_BYTES)?,
+                    author: optional_string(object, "author", 128)?,
+                };
+                serde_json::to_value(backend.comment_add(&request)?)
+            }
+            other => return Err(format!("unknown tool: {other}")),
+        };
+        result
+            .map(|value| value.to_string())
+            .map_err(|error| format!("序列化 deck 结果失败：{error}"))
+    }
+
+    fn select_backend(
+        &self,
+        object: &serde_json::Map<String, Value>,
+    ) -> Result<Box<dyn TrackerBackend>, String> {
+        let workspace = match object.get("workspace") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) => Some(value.as_str()),
+            Some(_) => return Err("workspace 必须是字符串".to_string()),
+        };
+        self.registry.select(&self.config, workspace)
+    }
+}
+
+fn allow_keys(object: &serde_json::Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
+    for key in object.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("未知参数：{key}"));
+        }
+    }
+    Ok(())
+}
+
+fn required_string(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    max_chars: usize,
+) -> Result<String, String> {
+    let value = object
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} 必须是字符串"))?;
+    if value.trim().is_empty() || value.chars().count() > max_chars {
+        return Err(format!("{key} 必须为 1..={max_chars} 个字符"));
+    }
+    Ok(value.to_string())
+}
+
+fn optional_string(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    max_chars: usize,
+) -> Result<Option<String>, String> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => {
+            if value.chars().count() > max_chars {
+                return Err(format!("{key} 超过最大长度 {max_chars}"));
+            }
+            Ok(Some(value.clone()))
+        }
+        Some(_) => Err(format!("{key} 必须是字符串")),
+    }
+}
+
+fn optional_string_list(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, String> {
+    Ok(optional_string_list_option(object, key)?.unwrap_or_default())
+}
+
+fn optional_string_list_option(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<Vec<String>>, String> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => {
+            if items.len() > 256 {
+                return Err(format!("{key} 最多 256 项"));
+            }
+            let mut result = Vec::new();
+            for item in items {
+                let value = item
+                    .as_str()
+                    .ok_or_else(|| format!("{key} 只能包含字符串"))?;
+                if value.chars().count() > 512 {
+                    return Err(format!("{key} 项过长"));
+                }
+                result.push(value.to_string());
+            }
+            Ok(Some(result))
+        }
+        Some(_) => Err(format!("{key} 必须是字符串数组")),
+    }
+}
+
+impl Plugin for Deck {
+    const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
+
+    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        match self.dispatch(name, arguments) {
+            Ok(text) => ToolOutcome::text(text),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
+
+    fn status(&self) -> Option<String> {
+        Some(format!(
+            "deck {}; backend={}; workspace={}; tracker_root={}; read_only={}",
+            env!("CARGO_PKG_VERSION"),
+            self.config.backend,
+            self.config
+                .workspace
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "(per-call)".to_string()),
+            self.config
+                .tracker_root
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "(auto)".to_string()),
+            self.config.read_only
+        ))
+    }
+}
+
+fn check_config() -> ExitCode {
+    let Some(path) = std::env::var("SVCD_CONFIG")
+        .ok()
+        .filter(|value| !value.is_empty())
+    else {
+        eprintln!("deck: no config to check: SVCD_CONFIG is unset");
+        return ExitCode::FAILURE;
+    };
+    match Config::check(Path::new(&path)) {
+        Ok(config) => {
+            println!("{}", config.summary());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("deck: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--check-config") {
+        return check_config();
+    }
+    let context = Context::from_env();
+    let config = match Config::load(context.config_path()) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("deck: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    log_info!("starting deck service");
+    serve(context, Deck::new(config));
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_workspace(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "deck-main-test-{name}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(path.join(".scratch/alpha/issues")).expect("workspace dirs");
+        fs::write(
+            path.join(".scratch/alpha/map.md"),
+            "# Alpha 地图\n\n## Notes\n",
+        )
+        .expect("map");
+        fs::write(
+            path.join(".scratch/alpha/issues/01-one.md"),
+            "---\ntitle: 一\nstatus: open\n---\n\n# 一\n\n正文\n",
+        )
+        .expect("issue");
+        path
+    }
+
+    fn call_json(deck: &mut Deck, name: &str, arguments: &Value) -> Value {
+        match deck.call(name, arguments) {
+            ToolOutcome::Text(text) => serde_json::from_str(&text).expect("json"),
+            ToolOutcome::Error(error) => panic!("{name} failed: {error}"),
+            ToolOutcome::Blob { .. } => panic!("unexpected blob"),
+        }
+    }
+
+    fn call_error(deck: &mut Deck, name: &str, arguments: &Value) -> String {
+        match deck.call(name, arguments) {
+            ToolOutcome::Error(error) => error,
+            _ => panic!("{name} should fail"),
+        }
+    }
+
+    #[test]
+    fn declared_capabilities_match_the_manifest() {
+        let mut declared = svcd_plugin::declared_capabilities(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/package/manifest.json"
+        ))
+        .expect("read manifest");
+        declared.sort();
+        let mut implemented: Vec<String> = Deck::CAPABILITIES
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        implemented.sort();
+        assert_eq!(declared, implemented);
+    }
+
+    #[test]
+    fn capabilities_cover_snapshot_detail_map_comments_and_writes() {
+        let workspace = temp_workspace("capabilities");
+        let mut config = Config::default();
+        config.workspace = Some(workspace.clone());
+        let mut deck = Deck::new(config);
+        let snapshot = call_json(&mut deck, SNAPSHOT, &json!({}));
+        assert_eq!(snapshot["backend"], "local-markdown");
+        assert_eq!(snapshot["efforts"][0]["slug"], "alpha");
+        let id = snapshot["efforts"][0]["issues"][0]["id"]
+            .as_str()
+            .expect("issue id")
+            .to_string();
+
+        let detail = call_json(&mut deck, ISSUE_DETAIL, &json!({"id": id}));
+        assert_eq!(detail["title"], "一");
+        assert_eq!(detail["isOpen"], true);
+        let comments = call_json(&mut deck, ISSUE_COMMENTS, &json!({"id": id}));
+        assert_eq!(comments["comments"].as_array().expect("comments").len(), 0);
+        let map = call_json(&mut deck, MAP_TICKETS, &json!({"effort": "alpha"}));
+        assert_eq!(map["tickets"].as_array().expect("tickets").len(), 1);
+
+        let created = call_json(
+            &mut deck,
+            ISSUE_CREATE,
+            &json!({
+                "effort": "alpha",
+                "title": "新票",
+                "body": "正文",
+                "labels": ["x"],
+                "blockedBy": ["01"]
+            }),
+        );
+        let created_id = created["id"].as_str().expect("created id").to_string();
+        assert_eq!(created["number"], 2);
+        assert_eq!(
+            created["blockedByIds"].as_array().expect("blocked").len(),
+            1
+        );
+        let updated = call_json(
+            &mut deck,
+            ISSUE_UPDATE,
+            &json!({"id": created_id, "status": "done", "labels": ["done"]}),
+        );
+        assert_eq!(updated["status"], "done");
+        assert_eq!(updated["isOpen"], false);
+        let comment = call_json(
+            &mut deck,
+            COMMENT_ADD,
+            &json!({"id": created_id, "body": "评论", "author": "bob"}),
+        );
+        assert_eq!(comment["author"], "bob");
+
+        assert!(call_error(&mut deck, SNAPSHOT, &json!({"extra": true})).contains("未知参数"));
+        assert!(
+            call_error(&mut deck, ISSUE_DETAIL, &json!({"id": "../escape.md"}))
+                .contains("超出工作区")
+        );
+        assert!(call_error(&mut deck, ISSUE_UPDATE, &json!({"id": id})).contains("至少需要"));
+        assert!(call_error(&mut deck, "unknown", &json!({})).contains("unknown tool"));
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn workspace_argument_overrides_config_and_read_only_is_enforced() {
+        let workspace = temp_workspace("readonly");
+        let mut config = Config::default();
+        config.read_only = true;
+        let mut deck = Deck::new(config);
+        let snapshot = call_json(
+            &mut deck,
+            SNAPSHOT,
+            &json!({"workspace": workspace.to_string_lossy()}),
+        );
+        assert_eq!(snapshot["writable"], false);
+        assert_eq!(snapshot["capabilities"]["write"], false);
+        let error = call_error(
+            &mut deck,
+            ISSUE_CREATE,
+            &json!({
+                "workspace": workspace.to_string_lossy(),
+                "effort": "alpha",
+                "title": "不能写"
+            }),
+        );
+        assert!(error.contains("只读"), "{error}");
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn check_config_loads_and_rejects_bad_config() {
+        let workspace = temp_workspace("config");
+        let path = workspace.join("config.json");
+        fs::write(
+            &path,
+            r#"{"backend":"auto","workspace":".","tracker_root":".scratch","read_only":true}"#,
+        )
+        .expect("config");
+        let config = Config::check(&path).expect("config");
+        assert_eq!(config.tracker_root.as_deref(), Some(Path::new(".scratch")));
+        assert!(config.read_only);
+        fs::write(&path, r#"{"backend":"bad value"}"#).expect("bad config");
+        assert!(Config::check(&path).is_err());
+        let _ = fs::remove_dir_all(workspace);
+    }
+}

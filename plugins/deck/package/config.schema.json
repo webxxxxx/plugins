@@ -1,0 +1,42 @@
+{
+  "schema": 2,
+  "title": "Deck 设置",
+  "format": "json",
+  "fields": [
+    {
+      "key": "backend",
+      "label": "Tracker 后端",
+      "type": "enum",
+      "options": [
+        { "value": "auto", "label": "自动（本地 Markdown）" },
+        { "value": "local-markdown", "label": "本地 Markdown" },
+        { "value": "local-git", "label": "本地 Markdown + git 上下文" }
+      ],
+      "default": "auto",
+      "description": "auto 按优先级选择本地 Markdown；local-git 额外探测仓库根、分支、worktree 与工作区状态，不访问远程。"
+    },
+    {
+      "key": "workspace",
+      "label": "默认工作区",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "本地 tracker 所在项目工作区（建议绝对路径）；留空时由面板上下文或能力参数 workspace 提供，所有读写都限制在该工作区内。"
+    },
+    {
+      "key": "tracker_root",
+      "label": "Tracker 目录",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "相对工作区或工作区内的绝对路径；留空时读取 docs/agents/issue-tracker.md 的显式目录声明，再回退 .scratch。"
+    },
+    {
+      "key": "read_only",
+      "label": "只读模式",
+      "type": "bool",
+      "default": false,
+      "description": "开启后即使工作区可写也降级为只读能力：snapshot/详情/列表仍可用，创建、更新与评论会被拒绝。"
+    }
+  ]
+}
