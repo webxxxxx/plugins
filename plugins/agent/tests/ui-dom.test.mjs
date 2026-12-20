@@ -25,9 +25,10 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, chatError }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, chatError, panelToken, panelTokenError }) {
   const sessionSearchValue = sessionSearch ?? null;
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
+  const panelTokenValue = panelToken ?? { token: 'tok', url: '/plugin-ui/deck/tok/', expiresIn: 3600 };
   const extensionsValue = extensions ?? {
     ok: true,
     protocol: 1,
@@ -104,6 +105,8 @@ const sessionSearch = ${JSON.stringify(sessionSearchValue)};
 const mcpList = ${JSON.stringify(mcpListValue)};
 const extensionsState = ${JSON.stringify(extensionsValue)};
 const chatError = ${JSON.stringify(chatError ?? null)};
+const panelToken = ${JSON.stringify(panelTokenValue)};
+const panelTokenError = ${JSON.stringify(panelTokenError ?? null)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -111,6 +114,15 @@ export function pluginUI() {
       globalThis.__pluginCalls = [...(globalThis.__pluginCalls ?? []), name];
       globalThis.__pluginArgs = [...(globalThis.__pluginArgs ?? []), { name, args }];
       if (name === 'state' || name === 'sessions_list') return JSON.stringify(state);
+      if (name === 'session_switch') {
+        state.session_id = args.session_id;
+        state.sessions = (state.sessions ?? []).map((session) => ({
+          ...session,
+          active: session.id === args.session_id,
+        }));
+        state.running = false;
+        return JSON.stringify({ ok: true });
+      }
       if (name === 'status') {
         if (status && typeof status.running === 'boolean') {
           state.running = status.running;
@@ -184,6 +196,14 @@ export function pluginUI() {
         return JSON.stringify({ ok: true, session_id: '42', title: '子代理任务', messages: [{ role: 'user', content: '子代理任务', tool_calls: [], tool_call_id: null, image_count: 0 }], user_message_times: [Date.now()], last_user_at: Date.now(), running: true });
       }
       return JSON.stringify({ ok: true });
+    },
+    async hostRequest(path, init = {}) {
+      globalThis.__hostRequests = [...(globalThis.__hostRequests ?? []), { path, init }];
+      if (path === '/api/v1/plugins/deck/ui-token' && init.method === 'POST') {
+        if (panelTokenError) throw new Error(panelTokenError);
+        return panelToken;
+      }
+      throw new Error('unexpected hostRequest: ' + path);
     },
     subscribe(handlers) { globalThis.__agentHandlers = [...(globalThis.__agentHandlers ?? []), handlers]; return { close() {} }; },
   };
@@ -330,6 +350,23 @@ function startServer(stub, checkScript) {
       const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(html.replace('</body>', `<script>${checkScript}</script></body>`));
+      return;
+    }
+    if (url.pathname === '/plugin-ui/deck/tok/panel.html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(
+        `<!doctype html><html><body data-panel="deck"><div>deck panel</div><script>
+const messages = [];
+window.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.source !== 'agent-host') return;
+  messages.push(data);
+  document.body.dataset.received = JSON.stringify(messages);
+  if (data.type === 'init') parent.postMessage({ source: 'agent-panel', version: 1, type: 'ready' }, '*');
+});
+window.__sendPanelMessage = (message) => parent.postMessage(message, '*');
+</script></body></html>`,
+      );
       return;
     }
     const file = path.join(webDir, url.pathname.replace(/^\/+/, ''));
@@ -1708,6 +1745,265 @@ await runCheck(
   4000,
 );
 console.log('ui-dom question reload answered test passed');
+
+const panelExtensions = {
+  ok: true,
+  protocol: 1,
+  revision: 1,
+  types: [
+    { id: 'content', label: '内容渲染', description: '', permissions: [] },
+    { id: 'panel', label: '面板', description: '', permissions: ['context.read', 'composer.insert', 'file.open', 'file.reveal'] },
+    { id: 'interactive', label: '交互', description: '', permissions: [] },
+  ],
+  extensions: [
+    {
+      id: 'deck/board',
+      pluginId: 'deck',
+      extensionId: 'board',
+      title: '任务板',
+      description: '本地任务板面板',
+      type: 'panel',
+      typeLabel: '面板',
+      entry: 'panel.html',
+      permissions: ['context.read', 'composer.insert', 'file.open', 'file.reveal'],
+      placement: 'topbar',
+      icon: 'layers',
+      source: { kind: 'plugin', pluginId: 'deck', version: '0.1.0', enabled: true },
+      enabled: true,
+      status: 'active',
+      reason: null,
+      configurable: true,
+    },
+    {
+      id: 'deck/sidebar',
+      pluginId: 'deck',
+      extensionId: 'sidebar',
+      title: '侧边板',
+      description: '侧栏入口',
+      type: 'panel',
+      typeLabel: '面板',
+      entry: 'panel.html',
+      permissions: ['context.read'],
+      placement: 'sidebar',
+      icon: 'layers',
+      source: { kind: 'plugin', pluginId: 'deck', version: '0.1.0', enabled: true },
+      enabled: true,
+      status: 'active',
+      reason: null,
+      configurable: true,
+    },
+  ],
+  warnings: [],
+};
+
+const statePanel = {
+  ...stateMarkdown,
+  sessions: [
+    { ...stateMarkdown.sessions[0], id: 'session-1', title: '会话一', active: true },
+    { ...stateMarkdown.sessions[0], id: 'session-2', title: '会话二', active: false },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: statePanel,
+    extensions: panelExtensions,
+    filePreview: { ok: true, kind: 'text', path: 'README.md', name: 'README.md', text: 'hello' },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const entry = document.querySelector('[data-panel-extension="deck/board"]');
+    const sidebarEntry = document.querySelector('[data-panel-extension="deck/sidebar"]');
+    body.dataset.panelentry = String(
+      Boolean(entry) &&
+        Boolean(entry.closest('[data-a2ui-id="header_actions"]')) &&
+        Boolean(sidebarEntry) &&
+        Boolean(sidebarEntry.closest('[data-a2ui-id="sidebar_footer"]')),
+    );
+    entry?.click();
+    await new Promise((r) => setTimeout(r, 700));
+    let iframe = document.querySelector('.agent-panel-frame');
+    let overlay = document.querySelector('.agent-panel-overlay');
+    const received = () => {
+      try {
+        return JSON.parse(iframe?.contentDocument?.body?.dataset.received ?? '[]');
+      } catch {
+        return [];
+      }
+    };
+    const init = received().find((item) => item.type === 'init');
+    body.dataset.panelopen = String(
+      Boolean(overlay && iframe) &&
+        String(iframe?.src).includes('/plugin-ui/deck/tok/panel.html') &&
+        Boolean(init) &&
+        init.sessionId === 'session-1' &&
+        Boolean(init.workspace) &&
+        Boolean(init.theme) &&
+        Boolean(init.locale) &&
+        (globalThis.__hostRequests ?? []).some(
+          (call) =>
+            call.path === '/api/v1/plugins/deck/ui-token' &&
+            call.init?.method === 'POST',
+        ),
+    );
+    const initialTheme = init?.theme;
+    document.querySelector('.agent-theme-toggle')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const themeMessage = received().find((item) => item.type === 'theme');
+    body.dataset.paneltheme = String(
+      Boolean(themeMessage) &&
+        themeMessage.theme !== initialTheme &&
+        themeMessage.theme === document.documentElement.getAttribute('data-theme'),
+    );
+
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'insertPrompt',
+      text: '继续任务',
+      send: false,
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.panelfill = String(
+      document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value === '继续任务',
+    );
+
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'insertPrompt',
+      text: '开始任务',
+      send: true,
+    });
+    await new Promise((r) => setTimeout(r, 160));
+    body.dataset.panelsend = String(
+      (globalThis.__pluginArgs ?? []).some(
+        (call) => call.name === 'chat' && call.args.prompt === '开始任务',
+      ),
+    );
+
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'openFile',
+      path: 'README.md',
+    });
+    await new Promise((r) => setTimeout(r, 220));
+    body.dataset.panelopenfile = String(
+      (globalThis.__pluginArgs ?? []).some(
+        (call) => call.name === 'file_preview' && call.args.path === 'README.md',
+      ),
+    );
+
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'revealPath',
+      path: 'docs/readme.md',
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    body.dataset.panelreveal = String(
+      (globalThis.__pluginArgs ?? []).some(
+        (call) => call.name === 'reveal_path' && call.args.path === 'docs/readme.md',
+      ),
+    );
+
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'notify',
+      message: '面板通知',
+      level: 'info',
+    });
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 2,
+      type: 'close',
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    body.dataset.panelnotify = String(
+      document.body.textContent.includes('面板通知') &&
+        Boolean(document.querySelector('.agent-panel-overlay')),
+    );
+
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'close',
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.panelclose = String(
+      !document.querySelector('.agent-panel-overlay') &&
+        !document.querySelector('.agent-panel-frame') &&
+        !document.querySelector('.agent-panel-entry.is-active'),
+    );
+
+    document.querySelector('[data-panel-extension="deck/board"]')?.click();
+    await new Promise((r) => setTimeout(r, 600));
+    const secondSession = [...document.querySelectorAll('.agent-session-row')].find((row) =>
+      row.textContent.includes('会话二'),
+    );
+    secondSession?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    body.dataset.panelswitch = String(
+      Boolean(secondSession) &&
+        !document.querySelector('.agent-panel-overlay') &&
+        !document.querySelector('.agent-panel-frame') &&
+        (globalThis.__hostRequests ?? []).filter(
+          (call) => call.path === '/api/v1/plugins/deck/ui-token',
+        ).length >= 2 &&
+        document.body.textContent.includes('会话二'),
+    );
+  }, 1200);`,
+  {
+    panelentry: 'true',
+    panelopen: 'true',
+    paneltheme: 'true',
+    panelfill: 'true',
+    panelsend: 'true',
+    panelopenfile: 'true',
+    panelreveal: 'true',
+    panelnotify: 'true',
+    panelclose: 'true',
+    panelswitch: 'true',
+  },
+  6000,
+);
+console.log('ui-dom panel host bridge test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: statePanel,
+    extensions: panelExtensions,
+    panelTokenError: '令牌接口不可用',
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    document.querySelector('[data-panel-extension="deck/board"]')?.click();
+    await new Promise((r) => setTimeout(r, 350));
+    const overlay = document.querySelector('.agent-panel-overlay');
+    const errorBox = document.querySelector('.agent-panel-error');
+    body.dataset.panelerror = String(
+      Boolean(overlay) &&
+        Boolean(errorBox) &&
+        !errorBox.hidden &&
+        !document.querySelector('.agent-panel-frame') &&
+        errorBox.textContent.includes('令牌接口不可用'),
+    );
+    document.querySelector('.agent-panel-close')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.panelerrorclose = String(
+      !document.querySelector('.agent-panel-overlay'),
+    );
+  }, 1200);`,
+  { panelerror: 'true', panelerrorclose: 'true' },
+  4000,
+);
+console.log('ui-dom panel host error test passed');
 
 await runCheck(
   browser,

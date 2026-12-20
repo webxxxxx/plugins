@@ -78,6 +78,8 @@ pub struct RawExtension {
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
+    pub placement: Option<String>,
+    #[serde(default)]
     pub model: Option<Value>,
 }
 
@@ -94,6 +96,8 @@ pub struct ExtensionRecord {
     pub entry: String,
     pub permissions: Vec<String>,
     pub icon: Option<String>,
+    /// panel 扩展的入口挂载位置：topbar / sidebar / drawer；非 panel 为 None。
+    pub placement: Option<String>,
     pub model: Option<ModelContribution>,
     pub source: ExtensionSource,
     pub protocol: u32,
@@ -213,6 +217,24 @@ impl RawExtension {
                 self.id
             ));
         }
+        let placement = match (self.kind.as_str(), self.placement) {
+            ("panel", None) => Some("topbar".to_string()),
+            ("panel", Some(placement))
+                if matches!(placement.as_str(), "topbar" | "sidebar" | "drawer") =>
+            {
+                Some(placement)
+            }
+            ("panel", Some(placement)) => {
+                return Err(format!(
+                    "扩展 {} 的 placement 必须是 topbar / sidebar / drawer：{placement}",
+                    self.id
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(format!("扩展 {} 不是 panel，不能声明 placement", self.id));
+            }
+            (_, None) => None,
+        };
         let mut permissions = Vec::new();
         for permission in self.permissions {
             if !valid_permission(&permission) {
@@ -245,6 +267,7 @@ impl RawExtension {
             entry: self.entry,
             permissions,
             icon: self.icon,
+            placement,
             model,
             source,
             protocol,
@@ -350,5 +373,58 @@ mod tests {
             .invalid_reason
             .as_deref()
             .is_some_and(|reason| reason.contains("model")));
+    }
+
+    #[test]
+    fn panel_placement_defaults_and_rejects_invalid_values() {
+        let panel = serde_json::json!({
+            "protocol": 1,
+            "extensions": [{
+                "id": "board",
+                "type": "panel",
+                "entry": "index.html",
+                "permissions": ["context.read"]
+            }]
+        });
+        let records = parse_host_extensions("deck", "1.0.0", true, &panel).expect("panel");
+        assert_eq!(records[0].placement.as_deref(), Some("topbar"));
+
+        let sidebar = serde_json::json!({
+            "protocol": 1,
+            "extensions": [{
+                "id": "board",
+                "type": "panel",
+                "entry": "index.html",
+                "placement": "sidebar"
+            }]
+        });
+        let records = parse_host_extensions("deck", "1.0.0", true, &sidebar).expect("sidebar");
+        assert_eq!(records[0].placement.as_deref(), Some("sidebar"));
+
+        let invalid = serde_json::json!({
+            "protocol": 1,
+            "extensions": [{
+                "id": "board",
+                "type": "panel",
+                "entry": "index.html",
+                "placement": "floating"
+            }]
+        });
+        let error =
+            parse_host_extensions("deck", "1.0.0", true, &invalid).expect_err("invalid placement");
+        assert!(error.contains("placement"), "{error}");
+
+        let non_panel = serde_json::json!({
+            "protocol": 1,
+            "extensions": [{
+                "id": "md",
+                "type": "content",
+                "entry": "index.js",
+                "placement": "topbar"
+            }]
+        });
+        let error =
+            parse_host_extensions("deck", "1.0.0", true, &non_panel).expect_err("non-panel");
+        assert!(error.contains("不能声明 placement"), "{error}");
     }
 }
