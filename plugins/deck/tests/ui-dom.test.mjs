@@ -520,6 +520,8 @@ await runCheck(
         !document.getElementById('backend_button') &&
         Boolean(document.getElementById('refresh_button')) &&
         Boolean(document.getElementById('close_button')) &&
+        Boolean(document.getElementById('new_requirement_button')?.title.includes('新建需求')) &&
+        Boolean(document.getElementById('new_bug_button')?.title.includes('新增 BUG')) &&
         document.querySelectorAll('.deck-ticket.done .deck-check').length === 1 &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-red')) &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-amber')) &&
@@ -538,11 +540,20 @@ await runCheck(
     mapRow?.click();
     await new Promise((r) => setTimeout(r, 350));
     const mapText = document.querySelector('.deck-map-card')?.textContent ?? '';
+    const mapDetails = document.querySelector('.deck-map-sections');
+    const collapsedByDefault = Boolean(mapDetails) && mapDetails.open === false;
+    mapDetails?.querySelector('summary')?.click();
+    const expandedByClick = mapDetails?.open === true;
     body.dataset.mapview = String(
       mapText.includes('Decisions so far') &&
         mapText.includes('决定 A') &&
         Boolean(document.querySelector('.deck-map-card .deck-markdown ul')) &&
         mapText.includes('本图 3 张子票（已完成 1 张）') &&
+        collapsedByDefault &&
+        expandedByClick &&
+        ![...document.querySelectorAll('.deck-map-card button')].some((node) =>
+          ['打开地图', '定位地图'].includes(node.textContent.trim()),
+        ) &&
         Boolean(document.querySelector('.deck-back-bar')) &&
         Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')),
     );
@@ -682,16 +693,14 @@ await runCheck(
     click('返回列表');
     await new Promise((r) => setTimeout(r, 100));
     click('继续地图');
-    click('打开地图');
-    click('定位地图');
+    click('打开规格');
     await new Promise((r) => setTimeout(r, 150));
     const messages = hostMessages();
     const open = messages.find((message) => message.type === 'openFile');
-    const reveal = messages.find((message) => message.type === 'revealPath');
     body.dataset.actions = String(
       body.dataset.actions === 'true' &&
-        open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/map.md' &&
-        reveal?.path === 'D:\\\\work\\\\proj/.scratch/alpha/map.md' &&
+        open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/spec.md' &&
+        !messages.some((message) => message.type === 'revealPath') &&
         messages.some(
           (message) =>
             message.type === 'insertPrompt' &&
@@ -1386,3 +1395,113 @@ await runCheck(
   5000,
 );
 console.log('deck panel task entry and map list test passed');
+
+await runCheck(
+  browser,
+  `setTimeout(async () => {
+    const body = document.body;
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 450));
+    const requirementButton = document.getElementById('new_requirement_button');
+    const bugButton = document.getElementById('new_bug_button');
+    requirementButton?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const chooser = document.querySelector('.deck-chooser');
+    const cards = [...document.querySelectorAll('.deck-chooser-card')].map((node) =>
+      node.querySelector('.deck-chooser-card-eyebrow')?.textContent,
+    );
+    document.querySelector('.deck-chooser-card[data-entry-card="explore"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const exploreMessage = JSON.parse(body.dataset.messages ?? '[]')
+      .filter((message) => message.type === 'newSession')
+      .at(-1);
+    requirementButton?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('.deck-chooser-card[data-entry-card="spec"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const specMessage = JSON.parse(body.dataset.messages ?? '[]')
+      .filter((message) => message.type === 'newSession')
+      .at(-1);
+    bugButton?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const bugMessage = JSON.parse(body.dataset.messages ?? '[]')
+      .filter((message) => message.type === 'newSession')
+      .at(-1);
+    body.dataset.createtools = String(
+      Boolean(requirementButton) &&
+        Boolean(bugButton) &&
+        Boolean(chooser) &&
+        cards.join(',') === '探索地图,实施地图' &&
+        exploreMessage?.text?.includes('/wayfinder') &&
+        exploreMessage?.text?.includes('需求描述：') &&
+        exploreMessage?.text?.includes('D:\\\\work\\\\proj') &&
+        specMessage?.text?.includes('/grill-with-docs') &&
+        specMessage?.text?.includes('需求描述：') &&
+        bugMessage?.text?.includes('/wayfinder') &&
+        bugMessage?.text?.includes('新增一个 BUG 单') &&
+        bugMessage?.text?.includes('Labels: bug, needs-triage') &&
+        !document.querySelector('.deck-chooser'),
+    );
+  }, 700);`,
+  { createtools: 'true' },
+  5000,
+);
+console.log('deck panel create requirement and bug tools test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshot = {
+    ...globalThis.__panelSnapshot,
+    efforts: [
+      {
+        ...globalThis.__panelSnapshot.efforts[0],
+        map: {
+          ...globalThis.__panelSnapshot.efforts[0].map,
+          status: 'closed',
+        },
+      },
+    ],
+  };
+  globalThis.__panelMap = {
+    ...globalThis.__panelMap,
+    map: { ...globalThis.__panelMap.map, status: 'closed' },
+  };
+  setTimeout(async () => {
+    const body = document.body;
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 450));
+    document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]')?.click();
+    await new Promise((r) => setTimeout(r, 350));
+    body.dataset.closedmap = String(
+      Boolean(document.querySelector('.deck-map-card')) &&
+        ![...document.querySelectorAll('.deck-map-card button')].some((node) =>
+          ['继续地图', '打开地图', '定位地图'].includes(node.textContent.trim()),
+        ),
+    );
+  }, 700);`,
+  { closedmap: 'true' },
+  5000,
+);
+console.log('deck panel closed map actions test passed');

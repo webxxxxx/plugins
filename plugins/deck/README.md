@@ -96,7 +96,10 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
   `issue_update` / `comment_add`，展示 efforts、地图/规格、任务列表、详情、标签、阻塞关系
   （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
-- 面板头部只保留 logo、工具名称和刷新/关闭图标，不展示后端与位置文本；头部固定不随内容
+- 面板头部只保留 logo、工具名称和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
+  新建需求弹出“探索地图 / 实施地图”两张卡，分别新开会话并填入 `/wayfinder` 或
+  `/grill-with-docs` 提示词；新建 Bug 直接新开会话并填入 `/wayfinder` 新建 BUG 单提示词
+  （带 `bug`、`needs-triage` 标签要求与四项澄清提示），与 DSH 行为一致。头部固定不随内容
   滚动，整个面板高度锁定在视口内，只有主内容区滚动。
 - 后端与 Tracker 位置设置移到环境配置视图（由胶囊条的「环境配置」/ `open` 动作的
   `view=environment` 打开，也可从面板内返回列表）。后端切换与位置选择继续保存在插件
@@ -115,6 +118,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   活动时间（子票 `updatedAt`）倒序排列。
 - 任务详情页（返回列表、正文、阻塞跳转、“实施/新会话”两个动作、评论列表与发送评论）；
   已完成任务在列表和详情中显示绿色对勾，状态文案统一为“已完成”，状态 pill 不换行。
+- 地图详情正文（Destination/Notes 等具体内容）默认折叠，点击“查看地图内容”展开；打开地图/
+  定位地图按钮已移除；地图状态为 closed/done/resolved/completed 时隐藏“继续地图”。
 - 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
   `enhancement`/`feature` 青、`wayfinder:map`/`wayfinder:grilling` 紫、`wayfinder:research` 蓝、
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。

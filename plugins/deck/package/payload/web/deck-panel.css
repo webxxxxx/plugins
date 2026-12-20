@@ -116,6 +116,14 @@ html, body {
   color: var(--deck-primary);
 }
 .deck-inline-icon:disabled, .deck-icon-button:disabled { opacity: .4; cursor: default; }
+.deck-icon-button.deck-new-requirement { color: #7c3aed; }
+.deck-icon-button.deck-new-requirement:hover:not(:disabled) { border-color: #c4b5fd; background: #f5f3ff; color: #6d28d9; }
+.deck-icon-button.deck-new-bug { color: #dc2626; }
+.deck-icon-button.deck-new-bug:hover:not(:disabled) { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
+html[data-theme="dark"] .deck-icon-button.deck-new-requirement { color: #c4b5fd; }
+html[data-theme="dark"] .deck-icon-button.deck-new-requirement:hover:not(:disabled) { border-color: #4c1d95; background: #241b3d; color: #ddd6fe; }
+html[data-theme="dark"] .deck-icon-button.deck-new-bug { color: #fca5a5; }
+html[data-theme="dark"] .deck-icon-button.deck-new-bug:hover:not(:disabled) { border-color: #7f1d1d; background: #3a1c1c; color: #fecaca; }
 .deck-icon-button.deck-close:hover:not(:disabled) {
   border-color: var(--deck-danger);
   background: var(--deck-danger-soft);
@@ -474,3 +482,23 @@ html[data-theme="dark"] .deck-parent-ticket { color: #c4b5fd; background: #241b3
   .deck-actions .deck-button { flex: 1 1 auto; }
   .deck-picker-backdrop { padding: 8px; }
 }
+
+.deck-chooser-backdrop { position: fixed; inset: 0; z-index: 40; background: transparent; }
+.deck-chooser { position: fixed; top: 46px; right: 12px; z-index: 41; width: min(368px, calc(100vw - 24px)); box-sizing: border-box; padding: 12px; border: 1px solid var(--deck-border); border-radius: 12px; background: var(--deck-surface); box-shadow: var(--deck-shadow); }
+.deck-chooser-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.deck-chooser-title { font-size: 12.5px; font-weight: 700; color: var(--deck-text); line-height: 1.4; padding-right: 4px; }
+.deck-chooser-close { border: 0; background: transparent; color: var(--deck-muted); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.deck-chooser-close:hover { color: var(--deck-text); }
+.deck-chooser-card { display: block; width: 100%; text-align: left; border: 1px solid var(--deck-border); border-radius: 10px; background: var(--deck-surface-2); color: var(--deck-text); padding: 10px 12px; cursor: pointer; }
+.deck-chooser-card + .deck-chooser-card { margin-top: 8px; }
+.deck-chooser-card:hover { border-color: #c4b5fd; background: var(--deck-primary-soft); }
+.deck-chooser-card.is-spec:hover { border-color: #93c5fd; }
+.deck-chooser-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.deck-chooser-card-eyebrow { font-size: 12px; font-weight: 700; color: #6d28d9; }
+.deck-chooser-card.is-spec .deck-chooser-card-eyebrow { color: #1d4ed8; }
+.deck-chooser-card-state { font-size: 10px; color: var(--deck-muted); }
+.deck-chooser-card-body { font-size: 11px; line-height: 1.5; color: var(--deck-muted); }
+html[data-theme="dark"] .deck-chooser-card-eyebrow { color: #c4b5fd; }
+html[data-theme="dark"] .deck-chooser-card.is-spec .deck-chooser-card-eyebrow { color: #93c5fd; }
+.deck-map-sections > summary { cursor: pointer; color: var(--deck-muted); font-size: 12px; font-weight: 600; padding: 2px 0; }
+.deck-map-sections > summary:hover { color: var(--deck-primary); }
