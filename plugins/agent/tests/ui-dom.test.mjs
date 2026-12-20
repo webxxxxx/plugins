@@ -1818,8 +1818,20 @@ const panelExtensions = {
 const statePanel = {
   ...stateMarkdown,
   sessions: [
-    { ...stateMarkdown.sessions[0], id: 'session-1', title: '会话一', active: true },
-    { ...stateMarkdown.sessions[0], id: 'session-2', title: '会话二', active: false },
+    {
+      ...stateMarkdown.sessions[0],
+      id: 'session-1',
+      title: '会话一',
+      active: true,
+      workspace: 'D:\\work\\proj-a\\default',
+    },
+    {
+      ...stateMarkdown.sessions[0],
+      id: 'session-2',
+      title: '会话二',
+      active: false,
+      workspace: 'D:\\work\\proj-a\\other',
+    },
   ],
 };
 
@@ -1842,7 +1854,8 @@ await runCheck(
         Boolean(sidebarEntry) &&
         Boolean(sidebarEntry.closest('[data-a2ui-id="sidebar_footer"]')) &&
         Boolean(drawerEntry) &&
-        Boolean(drawerEntry.closest('.agent-panel-drawer')),
+        Boolean(drawerEntry.closest('.agent-panel-drawer')) &&
+        entry.scrollWidth <= entry.clientWidth + 1,
     );
     entry?.click();
     await new Promise((r) => setTimeout(r, 700));
@@ -1861,7 +1874,7 @@ await runCheck(
         String(iframe?.src).includes('/plugin-ui/deck/tok/panel.html') &&
         Boolean(init) &&
         init.sessionId === 'session-1' &&
-        Boolean(init.workspace) &&
+        init.workspace === 'D:\\\\work\\\\proj-a\\\\default' &&
         Boolean(init.theme) &&
         Boolean(init.locale) &&
         (globalThis.__hostRequests ?? []).some(

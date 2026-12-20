@@ -15,6 +15,7 @@
 | `issue_create` | 在 effort 下创建 `NN-slug.md`（自动编号、frontmatter 字段、原子写入） |
 | `issue_update` | 更新 title/status/labels/blockedBy/type/partOf；保留未知 frontmatter 与正文 |
 | `comment_add` | 在 `## Comments` / `## 评论` 节追加评论，不存在则创建该节 |
+| `init_tracker` | 在当前工作区初始化本地 tracker：创建 `.scratch/<effort>/` 的 `map.md`、`spec.md` 与 `issues/` 骨架；只读后端拒绝，已有 effort 不覆盖 |
 
 所有能力都接受可选 `workspace` 参数（覆盖配置里的 `workspace`），读写都限制在该工作区内；
 `id` 是工作区相对路径（例如 `.scratch/alpha/issues/01-first.md`）。
@@ -82,6 +83,10 @@
   收到 `init` 后回复 `ready`。所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新按钮并标记“只读”。
+- 当前工作区没有 effort 时显示“初始化本地 tracker”表单项：可填 effort 名称（默认 `default`），
+  调用 `init_tracker` 创建 `map.md`/`spec.md`/`issues/` 骨架并刷新快照；只读后端按钮禁用。
+- 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），
+  因此 tracker 文件与打开/定位路径都落在当前项目里。
 - `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
   `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: topbar`，
   `entry: index.html`；manifest 通过固定指针 `agentExtensions` 暴露给宿主，Agent 只负责
@@ -132,7 +137,7 @@ cargo fmt --check && cargo test
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.1-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.2-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、

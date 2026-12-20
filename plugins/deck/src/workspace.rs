@@ -173,6 +173,20 @@ impl Workspace {
         result
     }
 
+    /// 在工作区内创建目录（含父目录），拒绝越界。
+    pub fn create_dir_all(&self, raw: &Path) -> Result<PathBuf, String> {
+        let target = self.resolve_relative(raw)?;
+        fs::create_dir_all(&target)
+            .map_err(|error| format!("创建目录失败：{}（{error}）", display_path(&target)))?;
+        let canonical = target
+            .canonicalize()
+            .map_err(|error| format!("解析目录失败：{error}"))?;
+        if !canonical.starts_with(&self.root) {
+            return Err("目录超出工作区".to_string());
+        }
+        Ok(canonical)
+    }
+
     /// 探测目录是否可写；只创建并删除一个空临时文件，失败视为只读。
     pub fn probe_writable(&self, dir: &Path) -> bool {
         if !self.root.is_dir() {

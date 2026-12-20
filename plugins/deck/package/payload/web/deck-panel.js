@@ -29,6 +29,7 @@ function createPanel() {
     loading: false,
     error: '',
     notice: '',
+    initEffort: 'default',
     hosted: false,
     host: {
       workspace: '',
@@ -167,6 +168,32 @@ function createPanel() {
     } catch (error) {
       state.detail = null;
       state.error = `读取任务详情失败：${error.message ?? error}`;
+    }
+  }
+
+  async function initializeTracker(name) {
+    if (!state.snapshot?.writable) {
+      state.error = '当前后端为只读，不能初始化本地 tracker';
+      render();
+      return;
+    }
+    const effort = String(name ?? '').trim() || 'default';
+    state.loading = true;
+    state.error = '';
+    render();
+    try {
+      const result = await rpc('init_tracker', { effort });
+      sendToHost({
+        type: 'notify',
+        message: `已初始化本地 tracker：${result.path}`,
+        level: 'success',
+      });
+      await loadSnapshot({ resetSelection: true });
+    } catch (error) {
+      state.error = `初始化本地 tracker 失败：${error.message ?? error}`;
+    } finally {
+      state.loading = false;
+      render();
     }
   }
 
@@ -549,13 +576,36 @@ function createPanel() {
       main.append(warning);
     }
     if (!state.activeEffort) {
-      main.append(
+      const init = el('section', 'deck-card deck-init');
+      init.append(el('div', 'deck-card-title', '还没有本地 tracker'));
+      init.append(
         el(
           'div',
           'deck-empty',
-          '没有找到 effort。请在 Deck 插件设置里配置工作区或 tracker_root，或用包含 .scratch 的工作区打开面板。',
+          '当前工作区还没有 .scratch/<effort>/。可以在这里创建默认 map.md、spec.md 与 issues 目录；也可以在 Deck 插件设置里指定其他工作区或 tracker_root。',
         ),
       );
+      const row = el('div', 'deck-init-row');
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'deck-input';
+      input.placeholder = 'effort 名称（默认 default）';
+      input.value = state.initEffort || 'default';
+      input.setAttribute('aria-label', 'effort 名称');
+      input.addEventListener('input', () => {
+        state.initEffort = input.value;
+      });
+      const initButton = actionButton('初始化本地 tracker', () =>
+        initializeTracker(input.value),
+      );
+      initButton.classList.add('deck-primary');
+      initButton.disabled = !state.snapshot.writable || state.loading;
+      row.append(input, initButton);
+      init.append(row);
+      if (!state.snapshot.writable) {
+        init.append(el('div', 'deck-empty', '当前后端只读，无法初始化本地 tracker。'));
+      }
+      main.append(init);
       return;
     }
     renderMapSummary(main);

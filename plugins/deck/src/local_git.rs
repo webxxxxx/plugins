@@ -8,7 +8,7 @@ use crate::backend::BackendRequest as InnerRequest;
 use crate::backend::{BackendRequest, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
 use crate::domain::{
     Capabilities, Comment, CommentList, GitContext, GitStatusEntry, GitWorktree, IssueDetail,
-    IssueSummary, MapView, Snapshot,
+    IssueSummary, MapView, Snapshot, TrackerInit, TrackerInitResult,
 };
 
 pub struct LocalGitBackend {
@@ -181,6 +181,10 @@ impl TrackerBackend for LocalGitBackend {
 
     fn comment_add(&self, request: &CommentAdd) -> Result<Comment, String> {
         self.inner.comment_add(request)
+    }
+
+    fn initialize_tracker(&self, request: &TrackerInit) -> Result<TrackerInitResult, String> {
+        self.inner.initialize_tracker(request)
     }
 }
 

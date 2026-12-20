@@ -203,6 +203,46 @@ const pluginUiStub = `export function pluginUI() {
         if (!detail) throw new Error('missing detail');
         return JSON.stringify(detail);
       }
+      if (name === 'init_tracker') {
+        const effort = args.effort || 'default';
+        const effortObject = {
+          slug: effort,
+          title: effort,
+          path: '.scratch/' + effort,
+          open: { kind: 'folder', path: '.scratch/' + effort },
+          map: {
+            path: '.scratch/' + effort + '/map.md',
+            title: effort,
+            status: 'active',
+            labels: ['wayfinder:map'],
+            body: '',
+            progress: 0,
+            open: { kind: 'file', path: '.scratch/' + effort + '/map.md' },
+            frontmatter: {},
+          },
+          spec: null,
+          issues: [],
+        };
+        globalThis.__panelSnapshot = {
+          ...globalThis.__panelSnapshot,
+          efforts: [...(globalThis.__panelSnapshot.efforts ?? []), effortObject],
+          warnings: [],
+        };
+        globalThis.__panelMap = {
+          effort,
+          title: effort,
+          map: effortObject.map,
+          spec: null,
+          tickets: [],
+          edges: [],
+        };
+        return JSON.stringify({
+          effort,
+          title: effort,
+          path: '.scratch/' + effort,
+          created: true,
+        });
+      }
       if (name === 'issue_update') {
         const detail = globalThis.__panelDetails[args.id];
         if (!detail) throw new Error('missing detail');
@@ -507,3 +547,59 @@ await runCheck(
   4000,
 );
 console.log('deck panel read-only/context test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshot = {
+    ...globalThis.__panelSnapshot,
+    efforts: [],
+    warnings: ['未找到本地 Markdown tracker 目录：.scratch'],
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const body = document.body;
+    const input = document.querySelector('.deck-input');
+    const button = [...document.querySelectorAll('button')].find(
+      (node) => node.textContent.trim() === '初始化本地 tracker',
+    );
+    const before = Boolean(input && button && !button.disabled);
+    if (input) {
+      input.value = 'alpha';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    button?.click();
+    await new Promise((r) => setTimeout(r, 450));
+    const initCall = (globalThis.__panelCalls ?? []).find(
+      (call) => call.name === 'init_tracker',
+    );
+    const effortButton = document.querySelector('.deck-effort');
+    const messages = JSON.parse(body.dataset.messages ?? '[]');
+    body.dataset.init = String(
+      before &&
+        initCall?.args?.effort === 'alpha' &&
+        initCall?.args?.workspace === 'D:\\\\work\\\\proj' &&
+        effortButton?.dataset?.effort === 'alpha' &&
+        messages.some(
+          (message) =>
+            message.type === 'notify' &&
+            message.level === 'success' &&
+            message.message.includes('已初始化本地 tracker'),
+        ),
+    );
+  }, 1600);`,
+  { init: 'true' },
+  4500,
+);
+console.log('deck panel init tracker test passed');
