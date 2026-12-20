@@ -2468,6 +2468,117 @@ impl AgentPlugin {
         Ok((session, project))
     }
 
+    async fn switch_to_existing_session(&self, id: SessionId) -> Result<Option<String>, String> {
+        let mut state = self.state.lock().await;
+        if let Some(active) = &state.active {
+            if active.id == id {
+                let project = project_for_workspace(&self.workspace, active.session.workspace());
+                drop(state);
+                self.persist_active(id);
+                if let Some(project) = &project {
+                    self.persist_project(project);
+                }
+                self.sync_session_policy(id);
+                return Ok(project);
+            }
+        }
+        let project;
+        if let Some(target) = state.background.remove(&id) {
+            project = project_for_workspace(&self.workspace, target.session.workspace());
+            let closed = retire_active(&mut state);
+            state.active = Some(target);
+            drop(state);
+            if let Some(closed_id) = closed {
+                self.bridge.clear_pending_for_session(closed_id);
+            }
+        } else {
+            let closed = retire_active(&mut state);
+            let session = state
+                .core
+                .resume_session(id)
+                .await
+                .map_err(|error| format!("切换会话失败：{error}"))?;
+            project = project_for_workspace(&self.workspace, session.workspace());
+            let session = Arc::new(session);
+            let generation = state.next_generation;
+            state.next_generation = state.next_generation.wrapping_add(1);
+            state.active = Some(ActiveSession {
+                id,
+                session,
+                running: false,
+                generation,
+                _core_guard: state.core.clone(),
+            });
+            drop(state);
+            if let Some(closed_id) = closed {
+                self.bridge.clear_pending_for_session(closed_id);
+            }
+        }
+        self.persist_active(id);
+        if let Some(project) = &project {
+            self.persist_project(project);
+        }
+        self.sync_session_policy(id);
+        Ok(project)
+    }
+
+    async fn find_empty_session_in_project(
+        &self,
+        project: &str,
+    ) -> Result<Option<SessionId>, String> {
+        let metas = self
+            .store
+            .list_sessions()
+            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let archived_ids: HashSet<String> = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            overrides
+                .sessions
+                .iter()
+                .filter(|(_, entry)| entry.archived)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let running_ids: HashSet<SessionId> = {
+            let state = self.state.lock().await;
+            let mut ids = HashSet::new();
+            if let Some(active) = &state.active {
+                if active.running {
+                    ids.insert(active.id);
+                }
+            }
+            for (id, active) in &state.background {
+                if active.running {
+                    ids.insert(*id);
+                }
+            }
+            ids
+        };
+        for meta in metas {
+            if meta.root_session_id.is_some() {
+                continue;
+            }
+            if project_for_workspace(&self.workspace, &meta.workspace).as_deref() != Some(project) {
+                continue;
+            }
+            if archived_ids.contains(&meta.id.to_string()) || running_ids.contains(&meta.id) {
+                continue;
+            }
+            let loaded = self
+                .store
+                .load_session(meta.id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?;
+            if loaded.is_some_and(|loaded| loaded.messages.is_empty()) {
+                return Ok(Some(meta.id));
+            }
+        }
+        Ok(None)
+    }
+
     async fn ensure_session(&self) -> Result<Arc<Session>, String> {
         {
             let state = self.state.lock().await;
@@ -5325,12 +5436,62 @@ impl AgentPlugin {
             ),
         };
         self.runtime.block_on(async {
-            let mut state = self.state.lock().await;
-            let active_project = self.active_project_from_state(&state);
-            let project =
-                self.resolve_project_name(explicit_project.as_deref(), active_project.as_deref())?;
-            let closed = retire_active(&mut state);
-            drop(state);
+            let (project, active_empty) = {
+                let state = self.state.lock().await;
+                let active_project = self.active_project_from_state(&state);
+                let project = self.resolve_project_name(
+                    explicit_project.as_deref(),
+                    active_project.as_deref(),
+                )?;
+                let active_empty = state
+                    .active
+                    .as_ref()
+                    .filter(|active| {
+                        !active.running
+                            && project_for_workspace(&self.workspace, active.session.workspace())
+                                .as_deref()
+                                == Some(project.as_str())
+                    })
+                    .map(|active| active.id);
+                (project, active_empty)
+            };
+            if let Some(id) = active_empty {
+                let loaded = self
+                    .store
+                    .load_session(id)
+                    .await
+                    .map_err(|error| format!("读取会话失败：{error}"))?;
+                if loaded.is_some_and(|loaded| loaded.messages.is_empty()) {
+                    self.emit_transcript(id, Usage::default()).await;
+                    return Ok(json!({
+                        "ok": true,
+                        "session_id": id.to_string(),
+                        "project": project,
+                        "workspace": self.workspace.join(&project).display().to_string(),
+                        "reused": true,
+                    })
+                    .to_string());
+                }
+            }
+            if let Some(existing) = self.find_empty_session_in_project(&project).await? {
+                let project = self
+                    .switch_to_existing_session(existing)
+                    .await?
+                    .unwrap_or(project);
+                self.emit_transcript(existing, Usage::default()).await;
+                return Ok(json!({
+                    "ok": true,
+                    "session_id": existing.to_string(),
+                    "project": project,
+                    "workspace": self.workspace.join(&project).display().to_string(),
+                    "reused": true,
+                })
+                .to_string());
+            }
+            let closed = {
+                let mut state = self.state.lock().await;
+                retire_active(&mut state)
+            };
             if let Some(closed_id) = closed {
                 self.bridge.clear_pending_for_session(closed_id);
             }
@@ -5342,6 +5503,7 @@ impl AgentPlugin {
                 "session_id": id.to_string(),
                 "project": project,
                 "workspace": self.workspace.join(&project).display().to_string(),
+                "reused": false,
             })
             .to_string())
         })
@@ -5463,11 +5625,27 @@ impl AgentPlugin {
                 }
                 self.bridge.clear_pending_for_session(id);
                 self.clear_active_file();
-                let (session, project) = self
-                    .open_new_session(None, selected_project.as_deref())
-                    .await?;
-                let new_id = session.id();
-                self.emit_transcript(new_id, Usage::default()).await;
+                let target_project =
+                    self.resolve_project_name(None, selected_project.as_deref())?;
+                let (new_id, project) =
+                    match self.find_empty_session_in_project(&target_project).await? {
+                        Some(existing) => {
+                            let project = self
+                                .switch_to_existing_session(existing)
+                                .await?
+                                .unwrap_or(target_project);
+                            self.emit_transcript(existing, Usage::default()).await;
+                            (existing, project)
+                        }
+                        None => {
+                            let (session, project) = self
+                                .open_new_session(Some(&target_project), None)
+                                .await?;
+                            let new_id = session.id();
+                            self.emit_transcript(new_id, Usage::default()).await;
+                            (new_id, project)
+                        }
+                    };
                 Ok(json!({
                     "ok": true,
                     "deleted": true,
@@ -8134,6 +8312,43 @@ mod tests {
     }
 
     #[test]
+    fn session_new_reuses_existing_empty_session_in_project() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let first_id = state["session_id"].as_str().expect("first id").to_string();
+        let reused_active = call_json(&mut plugin, "session_new", &json!({}));
+        assert_eq!(reused_active["session_id"], first_id);
+        assert_eq!(reused_active["reused"], true);
+        let list = call_json(&mut plugin, "sessions_list", &json!({}));
+        assert_eq!(list["sessions"].as_array().expect("sessions").len(), 1);
+
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-b"}));
+        let project = call_json(&mut plugin, "session_new", &json!({"project": "proj-b"}));
+        let project_id = project["session_id"].as_str().expect("project id").to_string();
+        assert_eq!(project["reused"], false);
+        assert_ne!(project_id, first_id);
+        call_json(
+            &mut plugin,
+            "session_switch",
+            &json!({"session_id": first_id}),
+        );
+        let reused_project = call_json(&mut plugin, "session_new", &json!({"project": "proj-b"}));
+        assert_eq!(reused_project["session_id"], project_id);
+        assert_eq!(reused_project["reused"], true);
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], project_id);
+        assert_eq!(state["project"], "proj-b");
+        let list = call_json(&mut plugin, "sessions_list", &json!({}));
+        assert_eq!(list["sessions"].as_array().expect("sessions").len(), 2);
+    }
+
+    #[test]
     fn plugin_manages_sessions_and_restores_active_after_restart() {
         let temp = tempfile::tempdir().expect("tempdir");
         let config = Config {
@@ -8145,7 +8360,11 @@ mod tests {
             let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
             let state = call_json(&mut plugin, "state", &json!({}));
             let first_id = state["session_id"].as_str().expect("first id").to_string();
-            let second = call_json(&mut plugin, "session_new", &json!({}));
+            let reused = call_json(&mut plugin, "session_new", &json!({}));
+            assert_eq!(reused["session_id"], first_id);
+            assert_eq!(reused["reused"], true);
+            call_json(&mut plugin, "project_create", &json!({"name": "proj-b"}));
+            let second = call_json(&mut plugin, "session_new", &json!({"project": "proj-b"}));
             let second_id = second["session_id"]
                 .as_str()
                 .expect("second id")
@@ -10990,8 +11209,9 @@ mod tests {
             download["base64"],
             base64::engine::general_purpose::STANDARD.encode("outside")
         );
-        // 切到新会话后，原 full_access 会话不在活动状态，也应能打开工作区外文件。
-        call_json(&mut plugin, "session_new", &json!({}));
+        // 切到另一项目的新会话后，原 full_access 会话不在活动状态，也应能打开工作区外文件。
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-b"}));
+        call_json(&mut plugin, "session_new", &json!({"project": "proj-b"}));
         let inactive = call_json(
             &mut plugin,
             "file_preview",
