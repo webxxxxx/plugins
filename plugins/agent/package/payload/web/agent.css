@@ -2112,8 +2112,8 @@ html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { 
 .agent-panel-entry-composer:hover { background: #f2f6ff; color: #1d4ed8; }
 .agent-panel-entry-composer.is-active { border-color: #93b4ef; background: #e8f0ff; color: #1d4ed8; }
 .agent-panel-entries-composer:empty { display: none; }
-.agent-panel-overlay { position: fixed; inset: 0; z-index: 230; display: flex; align-items: stretch; justify-content: flex-end; background: rgba(15, 23, 42, .32); }
-.agent-panel-card { display: flex; flex-direction: column; width: min(1080px, 94vw); height: 100%; background: #ffffff; color: #1f2937; border-left: 1px solid #dbe3ef; box-shadow: -12px 0 40px rgba(15, 23, 42, .22); }
+.agent-panel-overlay { position: fixed; inset: 0; z-index: 230; display: flex; align-items: stretch; justify-content: flex-end; background: transparent; pointer-events: none; }
+.agent-panel-card { display: flex; flex-direction: column; width: min(960px, 62vw); height: 100%; pointer-events: auto; background: #ffffff; color: #1f2937; border-left: 1px solid #dbe3ef; box-shadow: -12px 0 40px rgba(15, 23, 42, .22); }
 .agent-panel-warning { flex: none; padding: 7px 14px; background: #fff7e6; color: #92400e; border-bottom: 1px solid #fde5b0; font-size: 12px; }
 .agent-panel-body { position: relative; flex: 1 1 auto; min-height: 0; background: #f8fafc; }
 .agent-panel-frame { display: block; width: 100%; height: 100%; border: 0; background: #ffffff; }
@@ -2132,7 +2132,7 @@ html[data-theme="dark"] .agent-panel-entry.is-active { border-color: #3f6bb5; ba
 html[data-theme="dark"] .agent-panel-entries-composer { border-color: #2b3a52; background: #111827; }
 html[data-theme="dark"] .agent-panel-entry-composer { color: #cbd5e1; }
 html[data-theme="dark"] .agent-panel-entry-composer:hover { background: #1c2c4a; color: #93c5fd; }
-html[data-theme="dark"] .agent-panel-overlay { background: rgba(0, 0, 0, .55); }
+html[data-theme="dark"] .agent-panel-overlay { background: transparent; }
 html[data-theme="dark"] .agent-panel-card { background: #111827; color: #e2e8f0; border-left-color: #2b3a52; }
 html[data-theme="dark"] .agent-panel-warning { background: #2b2415; color: #fcd34d; border-bottom-color: #4a3a1a; }
 html[data-theme="dark"] .agent-panel-body { background: #0f172a; }
