@@ -99,6 +99,7 @@ const view = {
   slashIndex: 0,
   slashVisible: false,
   subagents: { children: [], pending: [] },
+  subagentCleanupBusy: false,
   tasks: [],
   jobs: [],
   liveSubagents: new Map(),
@@ -586,6 +587,207 @@ function closeHeaderPopover() {
   ui.popover.replaceChildren();
 }
 
+function pendingSubagentKeys() {
+  const ids = new Set();
+  const prompts = new Set();
+  for (const item of view.subagents?.pending ?? []) {
+    const id = item?.session_id || item?.id;
+    if (id) ids.add(String(id));
+    if (item?.prompt) prompts.add(item.prompt);
+  }
+  return { ids, prompts };
+}
+
+// 只纳入已结束的子会话；运行中/pending 的子会话即使出现在 children 里也排除。
+function endedSubagentChildren() {
+  const { ids, prompts } = pendingSubagentKeys();
+  return (view.subagents?.children ?? []).filter((child) => {
+    if (!child?.id) return false;
+    if (child.status && child.status !== 'done') return false;
+    if (ids.has(String(child.id))) return false;
+    if (child.prompt && prompts.has(child.prompt)) return false;
+    return true;
+  });
+}
+
+function subagentSubtreeIds(childId, allChildren, endedIds) {
+  const rootId = String(childId);
+  if (!endedIds.has(rootId)) return { ids: [], blocked: false };
+  const descendants = new Set([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const child of allChildren ?? []) {
+      const id = String(child?.id ?? '');
+      const parentId = String(child?.parent_id ?? '');
+      if (!id || descendants.has(id) || !descendants.has(parentId)) continue;
+      descendants.add(id);
+      changed = true;
+    }
+  }
+  const ids = [...descendants];
+  if (ids.some((id) => !endedIds.has(id))) {
+    return { ids: [], blocked: true };
+  }
+  return { ids, blocked: false };
+}
+
+function blockedSubagentAncestors(allChildren, endedIds) {
+  const byId = new Map();
+  for (const child of allChildren ?? []) {
+    const id = String(child?.id ?? '');
+    if (id) byId.set(id, child);
+  }
+  const blocked = new Set();
+  for (const child of allChildren ?? []) {
+    const id = String(child?.id ?? '');
+    if (!id || endedIds.has(id)) continue;
+    let current = byId.get(id);
+    const seen = new Set();
+    while (current) {
+      const parentId = String(current.parent_id ?? '');
+      if (!parentId || seen.has(parentId)) break;
+      seen.add(parentId);
+      if (endedIds.has(parentId)) blocked.add(parentId);
+      current = byId.get(parentId);
+    }
+  }
+  return blocked;
+}
+
+function subagentDeleteOrder(ids, allChildren) {
+  const depths = new Map(
+    (allChildren ?? []).map((child) => [
+      String(child?.id ?? ''),
+      Number(child?.depth) || 0,
+    ]),
+  );
+  return [...ids].sort(
+    (left, right) =>
+      (depths.get(String(right)) ?? 0) - (depths.get(String(left)) ?? 0),
+  );
+}
+
+async function refreshSubagentViewsAfterDelete(ids) {
+  const removed = new Set(ids.map(String));
+  const activeRemoved = removed.has(String(view.activeTab));
+  view.childTabs = view.childTabs.filter((tab) => !removed.has(String(tab.id)));
+  for (const map of [
+    view.childMessages,
+    view.childTitles,
+    view.childUserTimes,
+    view.childLastUserAt,
+  ]) {
+    for (const key of [...map.keys()]) {
+      if (removed.has(String(key))) map.delete(key);
+    }
+  }
+  if (activeRemoved) {
+    await setActiveTab('main');
+  } else {
+    renderChatTabs();
+    await refreshHeaderData();
+  }
+  await refreshSessions();
+}
+
+async function deleteSubagentSessionLogs(ids) {
+  const deleted = [];
+  const failed = [];
+  for (const id of ids) {
+    try {
+      await ui.invoke('session_delete', { session_id: id }, { timeoutMs: 30000 });
+      deleted.push(id);
+    } catch (error) {
+      failed.push({ id, error: error.message ?? String(error) });
+    }
+  }
+  if (deleted.length > 0) {
+    await refreshSubagentViewsAfterDelete(deleted);
+  } else if (view.headerUi?.open === 'subagents') {
+    await refreshHeaderData();
+  }
+  return { deleted, failed };
+}
+
+async function deleteSubagentChild(child) {
+  if (view.subagentCleanupBusy) return;
+  const allChildren = view.subagents?.children ?? [];
+  const endedIds = new Set(endedSubagentChildren().map((item) => String(item.id)));
+  const subtree = subagentSubtreeIds(child?.id, allChildren, endedIds);
+  if (subtree.blocked) {
+    showError('该子会话包含运行中的下级子会话，无法删除');
+    return;
+  }
+  if (subtree.ids.length === 0) {
+    showError('只能删除已结束的子会话');
+    return;
+  }
+  const title = child.title || child.name || child.prompt || child.id;
+  const nested = subtree.ids.length - 1;
+  const answer = await openAgentDialog({
+    title: '删除子会话',
+    message: `删除子会话“${title}”？会永久删除会话日志，无法恢复；不会删除工作区文件。${nested > 0 ? `\n同时删除其 ${nested} 个下级子会话日志。` : ''}`,
+    confirmIcon: 'trash',
+    confirmTitle: '删除',
+    danger: true,
+  });
+  if (!answer.confirmed) return;
+  view.subagentCleanupBusy = true;
+  for (const button of document.querySelectorAll('.agent-subagent-delete')) {
+    button.disabled = true;
+  }
+  try {
+    const ids = subagentDeleteOrder(subtree.ids, allChildren);
+    const { failed } = await deleteSubagentSessionLogs(ids);
+    if (failed.length > 0) showError(`删除子会话失败：${failed[0].error}`);
+  } finally {
+    view.subagentCleanupBusy = false;
+  }
+}
+
+async function clearEndedSubagentChildren() {
+  if (view.subagentCleanupBusy) return;
+  const allChildren = view.subagents?.children ?? [];
+  const ended = endedSubagentChildren();
+  if (ended.length === 0) return;
+  const endedIds = new Set(ended.map((item) => String(item.id)));
+  const blocked = blockedSubagentAncestors(allChildren, endedIds);
+  const removable = ended
+    .map((child) => String(child.id))
+    .filter((id) => !blocked.has(id));
+  if (removable.length === 0) {
+    showError('没有可删除的已结束子会话');
+    return;
+  }
+  const answer = await openAgentDialog({
+    title: '清空子会话',
+    message: `清空 ${removable.length} 个已结束的子会话日志？运行中的子会话会保留；此操作不可恢复，也不会删除工作区文件。`,
+    confirmIcon: 'trash',
+    confirmTitle: '清空',
+    danger: true,
+  });
+  if (!answer.confirmed) return;
+  view.subagentCleanupBusy = true;
+  const clearButton = view.headerUi?.popover?.querySelector('.agent-popover-clear');
+  if (clearButton) {
+    clearButton.disabled = true;
+    clearButton.textContent = '清空中…';
+  }
+  for (const button of document.querySelectorAll('.agent-subagent-delete')) {
+    button.disabled = true;
+  }
+  try {
+    const ids = subagentDeleteOrder(removable, allChildren);
+    const { deleted, failed } = await deleteSubagentSessionLogs(ids);
+    if (failed.length > 0) {
+      showError(`已删除 ${deleted.length} 个，${failed.length} 个删除失败：${failed[0].error}`);
+    }
+  } finally {
+    view.subagentCleanupBusy = false;
+  }
+}
+
 function renderHeaderPopover() {
   const headerUi = view.headerUi;
   if (!headerUi || !headerUi.open) return;
@@ -597,6 +799,20 @@ function renderHeaderPopover() {
   title.className = 'agent-popover-title';
   title.textContent = headerUi.open === 'subagents' ? '子会话' : '后台任务';
   head.append(title);
+  if (headerUi.open === 'subagents') {
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'agent-popover-clear';
+    clear.textContent = '清空';
+    clear.title = '清空已结束的子会话';
+    clear.disabled = endedSubagentChildren().length === 0;
+    clear.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      if (clear.disabled) return;
+      await clearEndedSubagentChildren();
+    });
+    head.append(clear);
+  }
   if (headerUi.open === 'tasks') {
     const clear = document.createElement('button');
     clear.type = 'button';
@@ -626,6 +842,7 @@ function renderHeaderPopover() {
   headerUi.popover.append(head);
   if (headerUi.open === 'subagents') {
     const { children, pending } = view.subagents;
+    const endedIds = new Set(endedSubagentChildren().map((item) => String(item.id)));
     if (children.length === 0 && pending.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'agent-popover-empty';
@@ -664,10 +881,13 @@ function renderHeaderPopover() {
       headerUi.popover.append(row);
     }
     for (const child of children) {
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'agent-popover-row agent-popover-clickable';
-      row.style.paddingLeft = `${10 + Math.max(0, (child.depth ?? 1) - 1) * 14}px`;
+      const row = document.createElement('div');
+      row.className = 'agent-popover-row agent-popover-clickable agent-subagent-row';
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
+      row.style.paddingLeft = `${Math.max(0, (child.depth ?? 1) - 1) * 14}px`;
+      const content = document.createElement('span');
+      content.className = 'agent-subagent-open';
       const dot = document.createElement('span');
       dot.className = 'agent-session-dot';
       const text = document.createElement('div');
@@ -681,8 +901,26 @@ function renderHeaderPopover() {
       detail.textContent = [child.access, child.prompt || child.workspace].filter(Boolean).join(' · ');
       detail.title = detail.textContent;
       text.append(label, detail);
-      row.append(dot, text, iconSvg('chevronRight', 12));
+      content.append(dot, text, iconSvg('chevronRight', 12));
+      row.append(content);
       row.addEventListener('click', () => openChildTab(child));
+      row.addEventListener('keydown', (event) => {
+        if (event.target !== row) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        openChildTab(child);
+      });
+      if (endedIds.has(String(child.id))) {
+        const remove = setIconButton(document.createElement('button'), 'trash', '删除子会话');
+        remove.classList.add('danger', 'agent-subagent-delete');
+        remove.title = `删除子会话 ${label.textContent}`;
+        remove.setAttribute('aria-label', remove.title);
+        remove.addEventListener('click', (event) => {
+          event.stopPropagation();
+          deleteSubagentChild(child);
+        });
+        row.append(remove);
+      }
       headerUi.popover.append(row);
     }
   } else {
