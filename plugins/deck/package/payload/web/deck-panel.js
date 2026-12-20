@@ -16,6 +16,7 @@ import {
   mapPrompt,
   normalizeLocalPath,
   normalizeTheme,
+  parentTicketOf,
   parseDocumentSections,
   resolveBlockers,
   splitTrackerPath,
@@ -1088,6 +1089,13 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
+    const parent = issue.mapItem ? null : parentTicketOf(issue, tickets);
+    if (parent) {
+      const parentTag = el('span', 'deck-parent-ticket', `#${parent.number}`);
+      parentTag.title = `父票标题：${parent.title}`;
+      parentTag.setAttribute('aria-label', `父票 #${parent.number}：${parent.title}`);
+      meta.append(parentTag);
+    }
     for (const label of issue.labels ?? []) meta.append(labelChip(label));
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
     if (!issue.mapItem && ticketGroupOf(issue, tickets) === 'blocked') {

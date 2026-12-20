@@ -116,6 +116,49 @@ export function ticketLabels(issues = []) {
   return [...labels].sort((left, right) => left.localeCompare(right));
 }
 
+export function parentTicketOf(issue, items = []) {
+  if (!issue || issue.mapItem) return null;
+  const raw = typeof issue.partOf === 'string' ? issue.partOf.trim() : '';
+  const key = raw.replace(/^#/, '').replace(/\.md$/, '');
+  const issues = (items ?? []).filter((item) => !item.mapItem);
+  const issueParent = key
+    ? issues.find(
+        (item) =>
+          String(item.number) === key ||
+          item.slug === key ||
+          item.id === key ||
+          item.id === raw ||
+          item.path === raw,
+      )
+    : null;
+  if (issueParent) {
+    return {
+      number:
+        issueParent.number != null ? String(issueParent.number) : issueParent.slug || issueParent.id,
+      title: issueParent.title || issueParent.slug || issueParent.id,
+      kind: 'issue',
+      id: issueParent.id,
+    };
+  }
+  const maps = (items ?? []).filter((item) => item.mapItem);
+  const mapParent =
+    (key
+      ? maps.find(
+          (item) =>
+            item.effort === key || item.slug === key || item.id === key || item.path === raw,
+        )
+      : null) ?? maps.find((item) => item.effort === issue.effort);
+  if (mapParent) {
+    return {
+      number: mapParent.effort || mapParent.slug || mapParent.id,
+      title: mapParent.title || mapParent.effort || mapParent.slug,
+      kind: 'map',
+      id: mapParent.id,
+    };
+  }
+  return null;
+}
+
 export function filterAndSortTickets(
   issues = [],
   { tickets = issues, group = 'all', label = '', sort = 'number' } = {},

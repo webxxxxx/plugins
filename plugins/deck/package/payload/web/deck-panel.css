@@ -397,6 +397,8 @@ html[data-theme="dark"] .deck-filter.deck-label-filter.is-orange { color: #fdba7
 .deck-ticket-number { font-size: 11px; color: var(--deck-muted); flex: none; }
 .deck-ticket-title { flex: 1 1 auto; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck-ticket-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; font-size: 11px; color: var(--deck-muted); }
+.deck-parent-ticket { display: inline-flex; align-items: center; flex: none; padding: 1px 7px; border-radius: 999px; font-size: 10px; line-height: 18px; font-weight: 600; white-space: nowrap; color: #6d28d9; background: #f5f3ff; border: 1px solid #c4b5fd; cursor: help; }
+html[data-theme="dark"] .deck-parent-ticket { color: #c4b5fd; background: #241b3d; border-color: #4c1d95; }
 
 .deck-comment-count { color: var(--deck-muted); }
 .deck-blocked-badge { margin-top: 5px; font-size: 11px; color: var(--deck-danger); }
