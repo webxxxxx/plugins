@@ -1549,6 +1549,7 @@ function updateChrome() {
   const fileActive = activeFileTab();
   const childActive = view.activeTab !== 'main' && !fileActive;
   const readonlyActive = view.activeTab !== 'main';
+  document.body.classList.toggle('agent-file-tab-active', Boolean(fileActive));
   const childTitle = childActive
     ? view.childTitles.get(view.activeTab) ||
       view.childTabs.find((tab) => tab.id === view.activeTab)?.title ||
