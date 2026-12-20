@@ -37,7 +37,7 @@
         "syntax": [
           {
             "language": "question",
-            "description": "需要用户做选择时，用 question 围栏输出 JSON 题目（id/title/multiple/options）；每个选项含 id 与 label。不要在围栏里写额外字段。",
+            "description": "需要用户做选择时（包括 grilling/wayfinder 的 ❓ Q 格式问题），用 question 围栏输出 JSON 题目（id/title/multiple/options）；每个选项含 id 与 label。不要只写普通 Markdown 问题列表，也不要在围栏里写额外字段。",
             "example": "```question\n{\n  \"id\": \"deploy-mode\",\n  \"title\": \"选择部署方式\",\n  \"multiple\": false,\n  \"options\": [\n    {\"id\": \"docker\", \"label\": \"Docker 部署\"},\n    {\"id\": \"native\", \"label\": \"原生二进制\"}\n  ]\n}\n```"
           }
         ]
