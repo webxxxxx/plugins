@@ -131,7 +131,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
 - 任务行与详情按 DSH `rowActionKind` 显示动作类别芯片/主按钮（诊断 amber、修复 red、讨论/原型 orange、
   研究 blue、实施 blue、执行/接手/补充 purple），并带 DSH 同款 tip；父票徽章按容器类型着色
-  （map 紫、spec 蓝），因此 implement 与 triage 等任务在列表和详情一眼可区分。
+  （map 紫、spec 蓝）。列表动作芯片只在标签已能表达动作时不重复显示（例如 `wayfinder:research`
+  不再同时出现「研究」芯片；无标签旧票仍显示「诊断」，未知标签票显示「执行」）；详情主按钮始终
+  按动作类别显示。
 - 任务详情不再展示打开/定位/开始/继续/标记完成按钮；未完成任务的主操作改为“实施”（把实施
   提示词填入当前 Agent 输入框）与“新会话”（通过面板消息桥 `newSession` 新建 Agent 会话后填入
   提示词）；已完成任务不显示这两个操作。
