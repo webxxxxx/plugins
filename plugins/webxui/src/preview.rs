@@ -1,8 +1,8 @@
 //! A small static/preview HTTP server owned by the plugin.
 //!
 //! The host's `/plugin-ui/` proxy needs a short-lived token, which is fine for
-//! the editor but awkward for "open this page on the LAN". This server binds a
-//! loopback port (override with `WEBXUI_PREVIEW_BIND`) and serves:
+//! the editor but awkward for "open this page on the LAN". This server listens
+//! on all interfaces by default (override with `WEBXUI_PREVIEW_BIND`) and serves:
 //!
 //!   /                 page index
 //!   /p/<name>         interactive preview (runtime, imported components)
@@ -13,8 +13,9 @@
 //!   /api/component/<name>  compiled client module + adapter + CSS
 //!   /assets/* /rt/*   editor runtime chunks (shared with the editor)
 //!
-//! It is deliberately tiny (std TCP, one request per connection) and has no
-//! authentication: bind loopback unless the operator opts into LAN exposure.
+//! It is deliberately tiny (std TCP, one request per connection). Loopback
+//! requests bypass auth; LAN requests need a valid host session and only pass
+//! when the host itself requires authentication.
 
 use std::collections::HashMap;
 use std::fs;
@@ -61,12 +62,12 @@ pub fn start(
                 .map_err(|error| format!("preview server bind {bind}: {error}"))?,
             bind,
         ),
-        None => match TcpListener::bind("127.0.0.1:7788") {
-            Ok(listener) => (listener, "127.0.0.1:7788".to_string()),
+        None => match TcpListener::bind("0.0.0.0:7788") {
+            Ok(listener) => (listener, "0.0.0.0:7788".to_string()),
             Err(_) => (
-                TcpListener::bind("127.0.0.1:0")
+                TcpListener::bind("0.0.0.0:0")
                     .map_err(|error| format!("preview server bind: {error}"))?,
-                "127.0.0.1:0".to_string(),
+                "0.0.0.0:0".to_string(),
             ),
         },
     };
@@ -189,6 +190,23 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
     if method == "GET" && (path.starts_with("/p/") || path.starts_with("/aot/")) {
         remember_host_origin(&ctx, query, header_value("host"));
     }
+    // 局域网请求必须带宿主的有效登录会话；静态运行资源与带 token 的 plugin-ui
+    // 路径除外。宿主未启用认证时远程一概拒绝，避免把项目数据裸露到局域网。
+    if stream
+        .peer_addr()
+        .map(|addr| !addr.ip().is_loopback())
+        .unwrap_or(false)
+        && needs_remote_auth(&path)
+        && !remote_authorized(&ctx, header_value("cookie"))
+    {
+        let _ = write_response(
+            &mut stream,
+            failure(401, "authentication required"),
+            false,
+            false,
+        );
+        return;
+    }
     let proxy_path = path.starts_with("/api/v1/") || path.starts_with("/plugin-ui/");
     if proxy_path {
         if !target.starts_with('/') {
@@ -293,6 +311,73 @@ fn hostname_of(authority: &str) -> &str {
         }
         _ => authority,
     }
+}
+
+/// 哪些路径对局域网请求必须校验宿主登录会话。
+fn needs_remote_auth(path: &str) -> bool {
+    !(path == "/health"
+        || path == "/webxui.svg"
+        || path == "/favicon.ico"
+        || path == "/icons-sprite.svg"
+        || path == "/icons-index.json"
+        || path.starts_with("/assets/")
+        || path.starts_with("/rt/")
+        || path.starts_with("/plugin-ui/"))
+}
+
+fn remote_authorized(ctx: &Ctx, cookie: Option<&str>) -> bool {
+    let Some(cookie) = cookie else {
+        return false;
+    };
+    let origin = ctx
+        .host_origin
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
+    let Some((status, body)) = host_auth_probe(&origin, cookie) else {
+        return false;
+    };
+    let compact = body.replace([' ', '\n', '\r'], "");
+    status == 200 && compact.contains("\"authRequired\":true")
+}
+
+/// 直接向宿主确认 Cookie 是否有效，并确认宿主处于“需要认证”的受保护状态。
+fn host_auth_probe(origin: &str, cookie: &str) -> Option<(u16, String)> {
+    let authority = origin
+        .strip_prefix("http://")
+        .unwrap_or(origin)
+        .trim_end_matches('/');
+    let addr = if authority.contains(':') {
+        authority.to_string()
+    } else {
+        format!("{authority}:80")
+    };
+    let mut host = TcpStream::connect(addr).ok()?;
+    let _ = host.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = host.set_write_timeout(Some(Duration::from_secs(3)));
+    let request = format!(
+        "GET /api/v1/auth HTTP/1.1\r\nHost: {authority}\r\nCookie: {cookie}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+    );
+    host.write_all(request.as_bytes()).ok()?;
+    host.flush().ok()?;
+    let mut response = Vec::new();
+    let mut limited = Read::by_ref(&mut host).take(16 * 1024);
+    limited.read_to_end(&mut response).ok()?;
+    let text = String::from_utf8_lossy(&response);
+    let status = text
+        .lines()
+        .next()?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .unwrap_or("")
+        .to_string();
+    Some((status, body))
 }
 
 /// 把预览页的同源 `/api/v1` 与 `/plugin-ui` 请求转发给宿主，并流式回写响应

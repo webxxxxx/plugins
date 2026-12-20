@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.83",
+  "version": "0.3.84",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -274,7 +274,7 @@
     {
       "name": "preview_url",
       "effect": "read",
-      "desc": "返回插件内置预览服务的地址（默认 127.0.0.1:7788，可用 WEBXUI_PREVIEW_BIND 覆盖）；给 name 时返回 /p/<name>，可直接在浏览器打开",
+      "desc": "返回插件内置预览服务的地址（默认监听 0.0.0.0:7788，可用 WEBXUI_PREVIEW_BIND 覆盖；局域网访问需宿主启用认证并携带登录会话）；给 name 时返回 /p/<name>，可直接在浏览器打开",
       "inputSchema": {
         "type": "object",
         "properties": {

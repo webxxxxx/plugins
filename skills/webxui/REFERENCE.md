@@ -1,6 +1,6 @@
 # WebXUI 能力参考
 
-对应 `webxui` 插件 manifest（版本 `0.3.83`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
+对应 `webxui` 插件 manifest（版本 `0.3.84`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
 
 ## 创建页面最常用
 
@@ -43,7 +43,7 @@
 | `delete_page` | 删除一个已保存页面 | name | - |
 | `export_page` | AOT 导出：按 name 或 snapshot 生成完整静态 HTML（内联 CSS、无 JS），用于下载/部署 | 无 | name, snapshot, title |
 | `export_site` | AOT 交互导出：按 snapshot 生成可交互站点（岛 + 经典脚本 + 确定性 ZIP），navigation 可选 MPA 或 SPA 软导航，返回下载 URL | 无 | file, version, snapshot, name, route, title, navigation |
-| `preview_url` | 返回插件内置预览服务的地址（默认 127.0.0.1:7788，可用 WEBXUI_PREVIEW_BIND 覆盖）；给 name 时返回 /p/<name>，可直接在浏览器打开 | 无 | name |
+| `preview_url` | 返回插件内置预览服务的地址（默认监听 0.0.0.0:7788，可用 WEBXUI_PREVIEW_BIND 覆盖；局域网访问需宿主启用认证并携带登录会话）；给 name 时返回 /p/<name>，可直接在浏览器打开 | 无 | name |
 | `list_files` | 列出项目文件（id/name/revision/pages/updatedAt）；没有实体文件时把旧的 pages/ 呈现为 synthetic default | 无 | - |
 | `get_file` | 读取一个项目文件（含 pages 与 snapshot） | id | - |
 | `create_file` | 新建空项目文件（0 页，revision 从 1 开始）；页面由用户显式创建，id 已存在时报错 | id | name, page |

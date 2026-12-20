@@ -665,8 +665,9 @@ impl Webui {
         }))
     }
 
-    /// Public preview URL for a saved page. The preview server is loopback by
-    /// default; `WEBXUI_PREVIEW_BIND` can widen it for LAN access.
+    /// Public preview URL for a saved page. The preview server listens on all
+    /// interfaces by default (LAN requests require the host login session);
+    /// `WEBXUI_PREVIEW_BIND` can restrict or override the address.
     fn preview_url(&self, arguments: &Value) -> Result<Value, String> {
         let preview = self
             .preview
