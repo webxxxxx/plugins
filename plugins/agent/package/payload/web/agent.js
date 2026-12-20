@@ -3966,8 +3966,17 @@ function suggestionItemsFromArguments(raw) {
 }
 
 function latestSuggestionCall(messages) {
-  for (let index = (messages?.length ?? 0) - 1; index >= 0; index -= 1) {
-    const message = messages[index];
+  const list = Array.isArray(messages) ? messages : [];
+  let lastUser = -1;
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    if (list[index]?.role === 'user') {
+      lastUser = index;
+      break;
+    }
+  }
+  if (lastUser < 0) return null;
+  for (let index = list.length - 1; index > lastUser; index -= 1) {
+    const message = list[index];
     if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) continue;
     for (let callIndex = message.tool_calls.length - 1; callIndex >= 0; callIndex -= 1) {
       const call = message.tool_calls[callIndex];
@@ -7386,6 +7395,8 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     appendUser(text, undefined, now, attachments, null, {
       interactionSummaries: summaries,
     });
+    view.suggestionGroup = null;
+    renderSuggestions();
   } else {
     appendStreamingContent(`执行 ${text}`, 'agent-compaction');
   }
