@@ -17,7 +17,7 @@ body {
 [data-a2ui-id="sidebar"] { height: 100%; min-height: 0; flex: 0 0 280px; }
 [data-a2ui-id="main"] { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 [data-a2ui-id="sidebar_divider"] { align-self: stretch; height: 100%; }
-[data-a2ui-id="messages_scroll"] { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+[data-a2ui-id="messages_scroll"] { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 40px !important; box-sizing: border-box; }
 [data-a2ui-id="messages"] { width: 100%; max-width: 900px; margin: 0 auto; align-self: center; }
 [data-a2ui-id="composer"] { flex: 0 0 auto; }
 [data-a2ui-id="session_list"] { min-height: 0; overflow-y: auto; }
@@ -669,7 +669,7 @@ body {
 /* DSH 风格输入框与顶部栏 */
 [data-a2ui-id="composer"] {
   flex: 0 0 auto;
-  width: calc(100% - 48px);
+  width: calc(100% - 80px);
   max-width: 900px;
   margin: 0 auto;
   padding: 10px 0 18px !important;
@@ -1574,9 +1574,12 @@ body {
     border-color: #c9dcff;
   }
   [data-a2ui-id="header"] { padding: 9px 12px 8px 50px !important; gap: 6px !important; }
+  [data-a2ui-id="messages_scroll"] {
+    padding: 12px 28px !important;
+  }
   [data-a2ui-id="composer"] {
     display: none !important;
-    width: calc(100% - 20px) !important;
+    width: calc(100% - 56px) !important;
   }
   body.agent-mobile-composer-open [data-a2ui-id="composer"] {
     display: flex !important;

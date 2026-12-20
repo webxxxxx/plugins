@@ -21,7 +21,7 @@ Format a round like so:
 ➡️ <your recommended answer>
 ```
 
-如果当前环境启用了「提问选项」扩展（系统提示的 `[Agent 扩展语法]` 中有 `question` 围栏），本轮必须把每个问题写成 `question` JSON 围栏，不要再用上面的 `❓` 纯文本格式；每道题一个围栏，围栏里只放 JSON（`id`/`title`/`description`/`multiple`/`options`），推荐答案写进题目说明或选项 label。没有 `question` 语法时继续使用上面的文本格式。
+如果当前环境启用了「提问选项」扩展（系统提示的 `[Agent 扩展语法]` 中有 `question` 围栏），本轮必须把每个问题写成 `question` JSON 围栏，不要再用上面的 `❓` 纯文本格式；即使此前会话里加载的是旧版纯文本格式，也以系统提示的 `question` 语法为准。每道题一个围栏，围栏里只放 JSON（`id`/`title`/`description`/`multiple`/`options`），推荐答案写进题目说明或选项 label。没有 `question` 语法时继续使用上面的文本格式。
 
 Word each question so "yes" accepts your recommended answer.
 

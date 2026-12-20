@@ -4528,13 +4528,15 @@ function renderBlockElement(block, context) {
   const pendingContexts = [];
   const toolNames = new Map();
   const toolCards = new Map();
+  const processDetails = [];
+  const assistantWrappers = [];
   let currentProcess = null;
   let rendered = 0;
   const turnNumber = block.turnNumber ?? context.turnOffset;
   const ensureProcess = () => {
     if (!currentProcess) {
       currentProcess = createProcessGroup();
-      el.append(currentProcess.details);
+      processDetails.push(currentProcess.details);
       rendered += 1;
     }
     return currentProcess;
@@ -4591,6 +4593,7 @@ function renderBlockElement(block, context) {
           context.readOnly,
         );
         el.append(wrapper);
+        assistantWrappers.push(wrapper);
         rendered += 1;
       }
       for (const call of message.tool_calls ?? []) {
@@ -4628,6 +4631,7 @@ function renderBlockElement(block, context) {
         context.readOnly,
       );
       el.append(wrapper);
+      assistantWrappers.push(wrapper);
       rendered += 1;
     } else {
       const wrapper = document.createElement('div');
@@ -4641,6 +4645,14 @@ function renderBlockElement(block, context) {
     }
   }
   flushContexts();
+  if (processDetails.length > 0) {
+    const anchor = assistantWrappers[0] ?? null;
+    if (anchor && anchor.parentElement === el) {
+      for (const details of processDetails) el.insertBefore(details, anchor);
+    } else {
+      for (const details of processDetails) el.append(details);
+    }
+  }
   return el;
 }
 
