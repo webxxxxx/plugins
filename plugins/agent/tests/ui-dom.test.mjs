@@ -2839,6 +2839,31 @@ await runCheck(
     body.dataset.suggestfill = String(
       input?.value === '/review 先看结论' && Boolean(host) && host.hidden === true,
     );
+    const nextMessages = JSON.parse(JSON.stringify(${JSON.stringify(suggestionTurnMessages)}));
+    nextMessages.push({
+      role: 'user',
+      content: '继续做别的',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    });
+    nextMessages.push({
+      role: 'assistant',
+      content: '这一轮没有调用 suggest_next_steps。',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'turn_done',
+      session_id: 'session-1',
+      messages: nextMessages,
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    body.dataset.suggeststale = String(
+      !document.querySelector('.agent-suggestion-pill') &&
+        (!host || host.hidden === true),
+    );
   }, 1100);`,
   {
     suggestrender: 'true',
@@ -2846,6 +2871,7 @@ await runCheck(
     suggestclose: 'true',
     suggestreopen: 'true',
     suggestfill: 'true',
+    suggeststale: 'true',
   },
   5000,
 );
