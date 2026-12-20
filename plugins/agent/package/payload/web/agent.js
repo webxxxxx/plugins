@@ -6635,11 +6635,16 @@ function handleTextSelection() {
   button.style.top = `${Math.max(8, top)}px`;
 }
 
-function extensionWorkspaceForState(data) {
-  const session = (data.sessions ?? []).find(
-    (item) => String(item.id) === String(data.session_id),
+function workspaceFromSessions(sessions, sessionId) {
+  const session = (sessions ?? []).find(
+    (item) => String(item.id) === String(sessionId),
   );
-  if (session?.workspace) return String(session.workspace);
+  return session?.workspace ? String(session.workspace) : '';
+}
+
+function extensionWorkspaceForState(data) {
+  const sessionWorkspace = workspaceFromSessions(data.sessions, data.session_id);
+  if (sessionWorkspace) return sessionWorkspace;
   const project = (data.projects ?? []).find((item) => item.name === data.project);
   if (project?.path) return String(project.path);
   return data.workspace ?? '';
@@ -7550,10 +7555,8 @@ function handleMessage(method, params) {
       }
       if (params.session_id) {
         view.sessionId = params.session_id;
-        const session = view.sessions.find(
-          (item) => String(item.id) === String(params.session_id),
-        );
-        if (session?.workspace) view.extensionWorkspace = String(session.workspace);
+        const sessionWorkspace = workspaceFromSessions(view.sessions, params.session_id);
+        if (sessionWorkspace) view.extensionWorkspace = sessionWorkspace;
         extensionHost.update({
           sessionId: view.sessionId,
           workspace: view.extensionWorkspace ?? view.workspace,

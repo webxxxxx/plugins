@@ -128,11 +128,16 @@ function clip(text, limit = 1600) {
   return `${value.slice(0, limit)}…`;
 }
 
-export function issuePrompt(issue, mode = 'start') {
+function promptPath(base, path) {
+  if (!path) return '';
+  return base ? joinLocalPath(base, path) : path;
+}
+
+export function issuePrompt(issue, mode = 'start', workspace = '') {
   const action = mode === 'continue' ? '继续' : '开始';
   const lines = [
     `请${action}处理 Deck 任务：${issue?.title ?? '未命名任务'}`,
-    `路径：${issue?.path ?? issue?.id ?? ''}`,
+    `路径：${promptPath(workspace, issue?.path ?? issue?.id ?? '')}`,
     `状态：${statusLabel(issue)}`,
   ];
   const labels = Array.isArray(issue?.labels) ? issue.labels : [];
@@ -148,20 +153,22 @@ export function issuePrompt(issue, mode = 'start') {
   return lines.join('\n');
 }
 
-export function mapPrompt(effort, view, mode = 'continue') {
+export function mapPrompt(effort, view, mode = 'continue', workspace = '') {
   const action = mode === 'start' ? '开始' : '继续';
   const title = view?.title || effort;
   const lines = [
     `请${action} Deck 地图工作：${title}`,
     `Effort：${effort}`,
-    `地图：${view?.map?.path ?? '（无 map.md）'}`,
-    `规格：${view?.spec?.path ?? '（无 spec.md）'}`,
+    `地图：${view?.map?.path ? promptPath(workspace, view.map.path) : '（无 map.md）'}`,
+    `规格：${view?.spec?.path ? promptPath(workspace, view.spec.path) : '（无 spec.md）'}`,
   ];
   const open = (view?.tickets ?? []).filter((ticket) => ticket.isOpen !== false);
   if (open.length) {
     lines.push('', '未完成任务：');
     for (const ticket of open) {
-      lines.push(`- #${ticket.number ?? '?'} ${ticket.title}（${ticket.path}）`);
+      lines.push(
+        `- #${ticket.number ?? '?'} ${ticket.title}（${promptPath(workspace, ticket.path)}）`,
+      );
     }
   }
   lines.push('', '请先读取上述地图与规格，选择最合适的未完成任务并在 Agent 中开始或继续。');

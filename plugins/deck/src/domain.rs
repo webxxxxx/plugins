@@ -217,5 +217,4 @@ pub struct TrackerInitResult {
     pub effort: String,
     pub title: String,
     pub path: String,
-    pub created: bool,
 }

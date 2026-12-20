@@ -43,6 +43,12 @@ assert.equal(resolveBlockers({ blockedByIds: ['missing'] }, tickets)[0].title, '
 const prompt = issuePrompt({ ...tickets[2], path: '.scratch/x/issues/01-a.md', status: 'open' }, 'start');
 assert.match(prompt, /开始处理 Deck 任务：第一张/);
 assert.match(prompt, /路径：\.scratch\/x\/issues\/01-a\.md/);
+const externalPrompt = issuePrompt(
+  { ...tickets[2], path: '.scratch/x/issues/01-a.md', status: 'open' },
+  'start',
+  'D:\\work\\other',
+);
+assert.match(externalPrompt, /路径：D:\\work\\other\/\.scratch\/x\/issues\/01-a\.md/);
 assert.match(prompt, /标签：ui/);
 assert.match(prompt, /正文/);
 const continued = issuePrompt({ ...tickets[2], body: 'x'.repeat(3000) }, 'continue');
@@ -60,6 +66,19 @@ assert.match(map, /\.scratch\/x\/map\.md/);
 assert.match(map, /#1 第一张/);
 assert.match(map, /#2 第二张/);
 assert.doesNotMatch(map, /#3 已完成/);
+const externalMap = mapPrompt(
+  'x',
+  {
+    title: '地图标题',
+    map: { path: '.scratch/x/map.md' },
+    spec: { path: '.scratch/x/spec.md' },
+    tickets,
+  },
+  'continue',
+  'D:\\work\\other',
+);
+assert.match(externalMap, /地图：D:\\work\\other\/\.scratch\/x\/map\.md/);
+assert.match(externalMap, /#1 第一张（D:\\work\\other\/\.scratch\/x\/issues\/01-a\.md）/);
 
 assert.equal(normalizeTheme('dark'), 'dark');
 assert.equal(normalizeTheme('weird'), 'light');

@@ -93,8 +93,11 @@
   重载或切回该工作区自动恢复，“使用当前工作区”清除该覆盖。面板始终显式传 `workspace` 与
   `trackerRoot`（空串表示强制自动探测，忽略 Deck 插件配置），Deck 配置只作为 CLI/工具调用的回退；
   打开/定位文件时面板把 tracker 相对路径解析为绝对路径，跨项目访问由 Agent 权限决定。
-- 空状态不再显示重复提示：后端不再为缺失 tracker 产生 warning，侧栏只保留标题，主区域给出单一
-  说明、初始化表单与位置关联入口。
+- 空状态不再显示重复提示：后端仍为 CLI/工具调用保留“未找到 tracker 目录”warning，面板过滤该条，
+  侧栏只保留标题，主区域给出单一说明、初始化表单与位置关联入口。
+- 关联位置允许选择已存在但尚无 tracker 的外部项目目录（也识别以 `.scratch` 结尾的 tracker 根目录），
+  之后可直接在该位置初始化；面板不会在缺少当前会话工作区时调用能力，也不会回退到 Deck 配置的
+  workspace；提示词里的任务/地图路径同样按 workspace 转成绝对路径。
 - `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
   `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: topbar`，
   `entry: index.html`；manifest 通过固定指针 `agentExtensions` 暴露给宿主，Agent 只负责
@@ -145,7 +148,7 @@ cargo fmt --check && cargo test
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.3-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.1-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、

@@ -160,8 +160,20 @@ function createPanel() {
   }
 
   async function rpcAt(location, name, args = {}) {
+    if (!location?.workspace) {
+      throw new Error('缺少当前会话工作区，无法定位 tracker（面板不会回退到 Deck 插件配置）');
+    }
     const raw = await ui.invoke(name, { ...locationArgs(location), ...args });
     return JSON.parse(raw);
+  }
+
+  async function probeLocation(location) {
+    try {
+      const snapshot = await rpcAt(location, 'snapshot', {});
+      return snapshot && typeof snapshot === 'object' ? snapshot : null;
+    } catch {
+      return null;
+    }
   }
 
   async function rpc(name, args = {}) {
@@ -181,35 +193,29 @@ function createPanel() {
       render();
       return;
     }
+    const workspaceLocation = { workspace: raw, trackerRoot: '', label: raw };
+    const workspaceSnapshot = await probeLocation(workspaceLocation);
     let found = null;
-    try {
-      const snapshot = await rpcAt({ workspace: raw, trackerRoot: '', label: raw }, 'snapshot', {});
-      if (Array.isArray(snapshot.efforts) && snapshot.efforts.length > 0) {
-        found = { workspace: raw, trackerRoot: '', label: raw };
-      }
-    } catch {
-      // 继续尝试把输入当作 tracker 根目录。
-    }
-    if (!found) {
+    if (workspaceSnapshot) {
+      found = workspaceLocation;
       const parts = splitTrackerPath(raw);
       if (parts) {
-        try {
-          const snapshot = await rpcAt(
-            { workspace: parts.parent, trackerRoot: parts.name, label: raw },
-            'snapshot',
-            {},
-          );
-          if (Array.isArray(snapshot.efforts) && snapshot.efforts.length > 0) {
-            found = { workspace: parts.parent, trackerRoot: parts.name, label: raw };
-          }
-        } catch {
-          // 两种解释都不成立时在下面统一提示。
+        const trackerLocation = {
+          workspace: parts.parent,
+          trackerRoot: parts.name,
+          label: raw,
+        };
+        const trackerSnapshot = await probeLocation(trackerLocation);
+        const hasEfforts =
+          Array.isArray(trackerSnapshot?.efforts) && trackerSnapshot.efforts.length > 0;
+        if (hasEfforts || parts.name.toLowerCase() === '.scratch') {
+          found = trackerLocation;
         }
       }
     }
     if (!found) {
       state.locationError =
-        '该位置没有找到本地 Markdown tracker（需要 .scratch/<effort>/ 或 tracker 声明）；请选择项目目录或 tracker 根目录。';
+        '该位置不存在或不可访问；请输入已存在的项目目录或 tracker 根目录的绝对路径。';
       state.locationOpen = true;
       render();
       return;
@@ -370,7 +376,7 @@ function createPanel() {
     if (!state.detail) return;
     sendToHost({
       type: 'insertPrompt',
-      text: issuePrompt(state.detail, mode),
+      text: issuePrompt(state.detail, mode, state.snapshot?.workspace ?? ''),
       send: false,
     });
     showNotice('已把提示词填入 Agent 输入框');
@@ -380,7 +386,12 @@ function createPanel() {
     if (!state.activeEffort || !state.mapView) return;
     sendToHost({
       type: 'insertPrompt',
-      text: mapPrompt(state.activeEffort, state.mapView, mode),
+      text: mapPrompt(
+        state.activeEffort,
+        state.mapView,
+        mode,
+        state.snapshot?.workspace ?? '',
+      ),
       send: false,
     });
     showNotice('已把地图提示词填入 Agent 输入框');
@@ -748,20 +759,31 @@ function createPanel() {
       return;
     }
     renderLocationEditor(main);
-    const warnings = Array.isArray(state.snapshot.warnings) ? state.snapshot.warnings : [];
+    const warnings = (Array.isArray(state.snapshot.warnings) ? state.snapshot.warnings : []).filter(
+      (warning) => !String(warning).startsWith('未找到本地 Markdown tracker 目录：'),
+    );
     if (warnings.length) {
       const warning = el('div', 'deck-warning');
       warning.textContent = warnings.join(' · ');
       main.append(warning);
     }
     if (!state.activeEffort) {
+      const hasOverride = Boolean(state.locations[state.host.workspace || '']);
       const init = el('section', 'deck-card deck-init');
-      init.append(el('div', 'deck-card-title', '当前工作空间尚未初始化 tracker'));
+      init.append(
+        el(
+          'div',
+          'deck-card-title',
+          hasOverride ? '关联的位置尚未包含 tracker' : '当前工作空间尚未初始化 tracker',
+        ),
+      );
       init.append(
         el(
           'div',
           'deck-empty',
-          '关联已有的 tracker 位置，或直接在下方创建 .scratch/<effort>/ 的 map.md、spec.md 与 issues 目录骨架。',
+          hasOverride
+            ? '该位置还没有 .scratch/<effort>/；可以改选其它位置，或直接在这里初始化。'
+            : '关联已有的 tracker 位置，或直接在下方创建 .scratch/<effort>/ 的 map.md、spec.md 与 issues 目录骨架。',
         ),
       );
       const row = el('div', 'deck-init-row');

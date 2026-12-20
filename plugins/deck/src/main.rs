@@ -62,30 +62,28 @@ impl Deck {
         let backend = self.select_backend(object)?;
         let result = match name {
             SNAPSHOT => {
-                allow_keys(object, &["workspace", "trackerRoot"])?;
+                allow_position_keys(object, &[])?;
                 serde_json::to_value(backend.snapshot()?)
             }
             ISSUE_DETAIL => {
-                allow_keys(object, &["workspace", "trackerRoot", "id"])?;
+                allow_position_keys(object, &["id"])?;
                 let id = required_string(object, "id", MAX_ARG_CHARS)?;
                 serde_json::to_value(backend.issue_detail(&id)?)
             }
             MAP_TICKETS => {
-                allow_keys(object, &["workspace", "trackerRoot", "effort"])?;
+                allow_position_keys(object, &["effort"])?;
                 let effort = required_string(object, "effort", 256)?;
                 serde_json::to_value(backend.map_tickets(&effort)?)
             }
             ISSUE_COMMENTS => {
-                allow_keys(object, &["workspace", "trackerRoot", "id"])?;
+                allow_position_keys(object, &["id"])?;
                 let id = required_string(object, "id", MAX_ARG_CHARS)?;
                 serde_json::to_value(backend.issue_comments(&id)?)
             }
             ISSUE_CREATE => {
-                allow_keys(
+                allow_position_keys(
                     object,
                     &[
-                        "workspace",
-                        "trackerRoot",
                         "effort",
                         "title",
                         "body",
@@ -109,11 +107,9 @@ impl Deck {
                 serde_json::to_value(backend.issue_create(&request)?)
             }
             ISSUE_UPDATE => {
-                allow_keys(
+                allow_position_keys(
                     object,
                     &[
-                        "workspace",
-                        "trackerRoot",
                         "id",
                         "title",
                         "status",
@@ -144,10 +140,7 @@ impl Deck {
                 serde_json::to_value(backend.issue_update(&request)?)
             }
             COMMENT_ADD => {
-                allow_keys(
-                    object,
-                    &["workspace", "trackerRoot", "id", "body", "author"],
-                )?;
+                allow_position_keys(object, &["id", "body", "author"])?;
                 let request = CommentAdd {
                     id: required_string(object, "id", MAX_ARG_CHARS)?,
                     body: required_string(object, "body", MAX_BODY_BYTES)?,
@@ -156,7 +149,7 @@ impl Deck {
                 serde_json::to_value(backend.comment_add(&request)?)
             }
             INIT_TRACKER => {
-                allow_keys(object, &["workspace", "trackerRoot", "effort", "title"])?;
+                allow_position_keys(object, &["effort", "title"])?;
                 let effort = optional_string(object, "effort", 256)?
                     .filter(|value| !value.trim().is_empty())
                     .unwrap_or_else(|| "default".to_string());
@@ -189,6 +182,15 @@ impl Deck {
         self.registry
             .select_with_location(&self.config, workspace, tracker_root)
     }
+}
+
+fn allow_position_keys(
+    object: &serde_json::Map<String, Value>,
+    extra: &[&str],
+) -> Result<(), String> {
+    let mut allowed = vec!["workspace", "trackerRoot"];
+    allowed.extend_from_slice(extra);
+    allow_keys(object, &allowed)
 }
 
 fn allow_keys(object: &serde_json::Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
@@ -450,7 +452,6 @@ mod tests {
         );
         assert_eq!(initialized["effort"], "beta");
         assert_eq!(initialized["path"], ".scratch/beta");
-        assert_eq!(initialized["created"], true);
         let beta = call_json(&mut deck, MAP_TICKETS, &json!({"effort": "beta"}));
         assert_eq!(beta["tickets"].as_array().expect("tickets").len(), 0);
 

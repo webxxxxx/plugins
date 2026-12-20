@@ -607,6 +607,12 @@ impl TrackerBackend for LocalMarkdownBackend {
     fn snapshot(&self) -> Result<Snapshot, String> {
         let mut warnings = Vec::new();
         let efforts_dirs = effort_dirs(&self.workspace, &self.tracker_root)?;
+        if efforts_dirs.is_empty() {
+            warnings.push(format!(
+                "未找到本地 Markdown tracker 目录：{}",
+                tracker_root_relative(&self.workspace, &self.tracker_root)
+            ));
+        }
         let mut efforts = Vec::new();
         for effort_dir in efforts_dirs {
             let map = match read_document(&self.workspace, &effort_dir.path.join("map.md")) {
@@ -872,7 +878,6 @@ impl TrackerBackend for LocalMarkdownBackend {
             effort: effort.clone(),
             title,
             path: self.workspace.relative(&effort_dir)?,
-            created: true,
         })
     }
 
@@ -1220,7 +1225,6 @@ mod tests {
             .expect("init");
         assert_eq!(created.effort, "alpha");
         assert_eq!(created.path, ".scratch/alpha");
-        assert!(created.created);
         let snapshot = backend.snapshot().expect("snapshot");
         assert_eq!(snapshot.efforts.len(), 1);
         let effort = &snapshot.efforts[0];
