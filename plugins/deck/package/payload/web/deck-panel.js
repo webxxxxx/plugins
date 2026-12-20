@@ -48,6 +48,7 @@ function createPanel() {
     hasMore: false,
     loadingMore: false,
     chooserOpen: false,
+    detailBackStack: [],
     pendingView: null,
     error: '',
     notice: '',
@@ -150,6 +151,7 @@ function createPanel() {
       state.mapsOnly = data.view === 'maps';
       state.pendingView = data.view === 'task' ? 'task' : null;
       state.pendingFilter = normalizeHostFilter(data.filter);
+      state.detailBackStack = [];
       applyTheme(data.theme);
       sendToHost({ type: 'ready' });
       loadWorkspaceState({ resetSelection: true });
@@ -174,26 +176,29 @@ function createPanel() {
       state.activeEffort = null;
       state.activeIssueId = null;
       state.detail = null;
+      state.detailBackStack = [];
       resetListLimit();
       render();
       return;
     }
     if (data.type === 'view') {
       const view = data.view;
-      state.environment = view === 'environment';
-      state.mapsOnly = view === 'maps';
-      state.pendingView = view === 'task' ? 'task' : null;
-      state.global = true;
-      state.activeEffort = null;
-      state.activeIssueId = null;
-      state.detail = null;
-      resetListLimit();
       if (view === 'task') {
+        state.pendingView = 'task';
         void openCurrentTask().then((opened) => {
           if (!opened) render();
         });
         return;
       }
+      state.environment = view === 'environment';
+      state.mapsOnly = view === 'maps';
+      state.pendingView = null;
+      state.global = true;
+      state.activeEffort = null;
+      state.activeIssueId = null;
+      state.detail = null;
+      state.detailBackStack = [];
+      resetListLimit();
       render();
       return;
     }
@@ -212,6 +217,7 @@ function createPanel() {
         state.mapsOnly = false;
         state.pendingView = null;
         state.commentDraft = '';
+        state.detailBackStack = [];
         resetListLimit();
         loadWorkspaceState({ resetSelection: true });
       } else {
@@ -551,6 +557,7 @@ function createPanel() {
       state.snapshotJson = serialized;
       if (resetSelection) {
         resetListLimit();
+        state.detailBackStack = [];
         state.activeEffort = null;
         state.activeIssueId = null;
         state.mapView = null;
@@ -720,6 +727,7 @@ function createPanel() {
     state.labelFilter = '';
     state.global = false;
     state.environment = false;
+    state.detailBackStack = [];
     resetListLimit();
     render();
     try {
@@ -751,15 +759,35 @@ function createPanel() {
       }
       return false;
     }
+    const history = captureViewState();
     state.environment = false;
     state.mapsOnly = false;
     state.global = true;
     state.activeEffort = null;
-    await selectIssue(match.id);
+    await selectIssue(match.id, { history });
     return true;
   }
 
-  async function selectIssue(id) {
+  function captureViewState() {
+    return {
+      activeIssueId: state.activeIssueId,
+      detail: state.detail,
+      global: state.global,
+      environment: state.environment,
+      mapsOnly: state.mapsOnly,
+      activeEffort: state.activeEffort,
+      mapView: state.mapView,
+      filter: state.filter,
+      labelFilter: state.labelFilter,
+      sort: state.sort,
+      listLimit: state.listLimit,
+      hasMore: state.hasMore,
+    };
+  }
+
+  async function selectIssue(id, { history = null } = {}) {
+    const origin = history ?? captureViewState();
+    state.detailBackStack.push(origin);
     state.loading = true;
     state.error = '';
     state.commentDraft = '';
@@ -775,8 +803,15 @@ function createPanel() {
   }
 
   function backToList() {
-    state.activeIssueId = null;
-    state.detail = null;
+    const previous = state.detailBackStack.pop();
+    if (previous) {
+      Object.assign(state, previous);
+      state.error = '';
+      state.loading = false;
+    } else {
+      state.activeIssueId = null;
+      state.detail = null;
+    }
     state.commentDraft = '';
     render();
   }
@@ -1530,7 +1565,7 @@ function createPanel() {
       return;
     }
     const backBar = el('div', 'deck-back-bar');
-    backBar.append(actionButton('返回列表', backToList));
+    backBar.append(actionButton('返回', backToList));
     container.append(backBar);
     const card = el('section', 'deck-card deck-detail-card');
     const head = el('div', 'deck-card-head');
