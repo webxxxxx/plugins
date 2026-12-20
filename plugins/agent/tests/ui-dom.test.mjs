@@ -3223,3 +3223,42 @@ await runCheck(
   '1024,800',
 );
 console.log('ui-dom file tab scroll memory test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: statePanel, extensions: panelExtensions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    document
+      .querySelector('.agent-panel-entry-composer[data-panel-extension="deck/composer"]')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const iframe = document.querySelector('.agent-panel-frame');
+    const opened = Boolean(document.querySelector('.agent-panel-overlay'));
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'close',
+    });
+    await new Promise((r) => setTimeout(r, 220));
+    const capsule = document.querySelector('.agent-panel-entries-composer');
+    body.dataset.drawerclosekeep = String(
+      opened &&
+        !document.querySelector('.agent-panel-overlay') &&
+        Boolean(
+          capsule?.querySelector(
+            '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
+          ),
+        ) &&
+        Boolean(capsule?.querySelector('.agent-panel-composer-close')) &&
+        !document.querySelector(
+          '.agent-panel-entries-topbar [data-panel-extension="deck/composer"][data-composer-collapsed="true"]',
+        ),
+    );
+  }, 900);`,
+  { drawerclosekeep: 'true' },
+  4500,
+  '1200,800',
+);
+console.log('ui-dom drawer close keeps capsule test passed');
