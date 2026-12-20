@@ -83,6 +83,11 @@ pub trait TrackerBackend: Send + Sync {
     fn initialize_tracker(&self, _request: &TrackerInit) -> Result<TrackerInitResult, String> {
         Err(format!("后端 {} 不支持初始化本地 tracker", self.id()))
     }
+
+    /// 轻量变更探针：返回一个随 tracker 文件变化而变化的指纹。
+    fn revision(&self) -> Result<String, String> {
+        Err(format!("后端 {} 不支持 revision", self.id()))
+    }
 }
 
 pub type BackendFactory = fn(&BackendRequest) -> Result<Box<dyn TrackerBackend>, String>;

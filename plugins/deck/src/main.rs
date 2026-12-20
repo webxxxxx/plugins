@@ -46,6 +46,7 @@ const MAP_LINK: &str = "map_link";
 const MAP_PLAN_CREATE: &str = "map_plan_create";
 const WORK_ROUTE: &str = "work_route";
 const PROBE: &str = "probe";
+const REVISION: &str = "revision";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -71,6 +72,7 @@ const CAPABILITIES: &[&str] = &[
     MAP_PLAN_CREATE,
     WORK_ROUTE,
     PROBE,
+    REVISION,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -170,6 +172,14 @@ impl Deck {
             | MAP_SNAPSHOT | MAP_LINK | MAP_PLAN_CREATE | WORK_ROUTE | PROBE => Ok(
                 agent_tools::dispatch(name, object, backend.as_ref(), self.data_dir.as_deref())?,
             ),
+            REVISION => {
+                allow_position_keys(object, &[])?;
+                let backend_revision = backend.revision()?;
+                let route_revision = work_route::revision(self.data_dir.as_deref())?;
+                Ok(serde_json::json!({
+                    "revision": format!("{backend_revision}:{route_revision}")
+                }))
+            }
             ISSUE_UPDATE => {
                 allow_position_keys(
                     object,
@@ -779,12 +789,18 @@ mod tests {
             .iter()
             .any(|v| v == "backend"));
 
+        let revision_before = call_json(&mut deck, REVISION, &json!({}));
         let reported = call_json(
             &mut deck,
             ISSUE_REPORT,
             &json!({"key": child_key, "sessionId": "s1", "note": "处理中"}),
         );
         assert_eq!(reported["status"], "ok");
+        let revision_after = call_json(&mut deck, REVISION, &json!({}));
+        assert_ne!(
+            revision_before["revision"], revision_after["revision"],
+            "在办表变化应改变 revision"
+        );
         let route = call_json(&mut deck, WORK_ROUTE, &json!({"sessionId": "s1"}));
         assert_eq!(route["data"]["total"], 1);
         assert_eq!(route["data"]["groups"][0]["currentSession"], true);

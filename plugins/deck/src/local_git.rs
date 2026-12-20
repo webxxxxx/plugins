@@ -186,6 +186,10 @@ impl TrackerBackend for LocalGitBackend {
     fn initialize_tracker(&self, request: &TrackerInit) -> Result<TrackerInitResult, String> {
         self.inner.initialize_tracker(request)
     }
+
+    fn revision(&self) -> Result<String, String> {
+        self.inner.revision()
+    }
 }
 
 #[cfg(test)]

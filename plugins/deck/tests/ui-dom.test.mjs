@@ -258,6 +258,11 @@ const pluginUiStub = `export function pluginUI() {
         }
         throw new Error('unsupported');
       }
+      if (name === 'revision') {
+        return JSON.stringify({
+          revision: JSON.stringify(globalThis.__panelSnapshot ?? null),
+        });
+      }
       if (name === 'work_route') {
         return JSON.stringify({
           status: 'ok',

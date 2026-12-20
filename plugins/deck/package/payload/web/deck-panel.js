@@ -76,6 +76,10 @@ function createPanel() {
   };
   let noticeTimer = null;
   let polling = false;
+  let lastRevision = null;
+  let lastFocusProbeAt = 0;
+  const PROBE_INTERVAL_MS = 5000;
+  const FOCUS_PROBE_MIN_MS = 60000;
 
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -511,11 +515,21 @@ function createPanel() {
       }
       await fetchWorkRoute();
       sendSummary();
+      if (!silent) await refreshRevision();
     } catch (error) {
       if (!silent) state.error = `读取 Deck 数据失败：${error.message ?? error}`;
     } finally {
       if (!silent) state.loading = false;
       if (!silent || changed) render();
+    }
+  }
+
+  async function refreshRevision() {
+    try {
+      const result = await rpc('revision', {});
+      if (typeof result?.revision === 'string') lastRevision = result.revision;
+    } catch {
+      // 拿不到指纹时下一轮探针会走全量快照刷新。
     }
   }
 
@@ -525,16 +539,21 @@ function createPanel() {
       !state.hosted ||
       state.loading ||
       state.picker.open ||
-      state.backendPicker.open
+      state.backendPicker.open ||
+      document.visibilityState === 'hidden'
     ) {
       return;
     }
     polling = true;
     try {
+      const result = await rpc('revision', {});
+      const revision = typeof result?.revision === 'string' ? result.revision : '';
+      if (revision && revision === lastRevision) return;
+      lastRevision = revision;
       const snapshot = await rpc('snapshot', {});
       await loadSnapshot({ resetSelection: false, silent: true, prefetched: snapshot });
     } catch {
-      // 轮询失败不打断当前界面，等下一次刷新。
+      // 探针失败不打断当前界面，等下一次刷新。
     } finally {
       polling = false;
     }
@@ -1514,12 +1533,16 @@ function createPanel() {
     });
     globalThis.setInterval(() => {
       void pollRefresh();
-    }, 4000);
-    globalThis.addEventListener('focus', () => {
+    }, PROBE_INTERVAL_MS);
+    const focusProbe = () => {
+      const now = Date.now();
+      if (now - lastFocusProbeAt < FOCUS_PROBE_MIN_MS) return;
+      lastFocusProbeAt = now;
       void pollRefresh();
-    });
+    };
+    globalThis.addEventListener('focus', focusProbe);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) void pollRefresh();
+      if (document.visibilityState === 'visible') focusProbe();
     });
   }
 
