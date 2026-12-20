@@ -209,7 +209,7 @@ async fn exec_runs_argv_directly_and_reports_output() {
     let tool = ExecTool::new();
 
     let output = tool
-        .execute(&context, json!({"argv": echo_argv("hello")}))
+        .execute(&context, json!({"argv": echo_argv("hello"), "description": "测试回显"}))
         .await
         .expect("exec");
     assert!(output.content.contains("hello"));
@@ -217,11 +217,24 @@ async fn exec_runs_argv_directly_and_reports_output() {
     assert!(!output.is_error);
 
     let output = tool
-        .execute(&context, json!({"argv": exit_argv(3)}))
+        .execute(&context, json!({"argv": exit_argv(3), "description": "测试退出码"}))
         .await
         .expect("exec");
     assert!(output.content.contains("[exit code: 3]"));
     assert!(output.is_error);
+}
+
+#[tokio::test]
+async fn exec_requires_description() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+    let tool = ExecTool::new();
+    let result = tool.execute(&context, json!({"argv": echo_argv("hello")})).await;
+    assert!(matches!(result, Err(ToolError::InvalidArguments(message)) if message.contains("description")));
+    let blank = tool
+        .execute(&context, json!({"argv": echo_argv("hello"), "description": "  "}))
+        .await;
+    assert!(matches!(blank, Err(ToolError::InvalidArguments(_))));
 }
 
 #[tokio::test]
@@ -230,7 +243,7 @@ async fn exec_enforces_output_limit() {
     let context = test_context(temp.path());
     let tool = ExecTool::new().with_output_limit(16);
     let output = tool
-        .execute(&context, json!({"argv": noisy_argv()}))
+        .execute(&context, json!({"argv": noisy_argv(), "description": "测试输出上限"}))
         .await
         .expect("exec");
     assert!(output.content.contains("[输出已截断]"));
@@ -244,7 +257,7 @@ async fn exec_reports_timeout() {
     let context = test_context(temp.path());
     let tool = ExecTool::new().with_timeout(Duration::from_millis(150));
     let start = Instant::now();
-    let result = tool.execute(&context, json!({"argv": sleep_argv()})).await;
+    let result = tool.execute(&context, json!({"argv": sleep_argv(), "description": "测试超时"})).await;
     assert!(matches!(result, Err(ToolError::TimedOut)));
     assert!(start.elapsed() < Duration::from_secs(2));
 }
@@ -266,7 +279,7 @@ async fn exec_cancel_aborts_running_command() {
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();
-    let task = tokio::spawn(async move { tool.execute(&context, json!({"argv": argv})).await });
+    let task = tokio::spawn(async move { tool.execute(&context, json!({"argv": argv, "description": "测试取消"})).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     cancel.cancel();
     let result = tokio::time::timeout(Duration::from_secs(3), task)
@@ -410,7 +423,7 @@ fn exec_call() -> ToolCall {
     ToolCall::new(
         "call_2",
         "exec",
-        json!({"argv": echo_argv("ok")}).to_string(),
+        json!({"argv": echo_argv("ok"), "description": "测试命令"}).to_string(),
     )
 }
 

@@ -1065,12 +1065,13 @@ await runCheck(
       latest.includes('执行命令') &&
         latest.includes('读取文件') &&
         !latest.includes('步') &&
-        labels.some((node) => node.textContent.includes('执行命令') && node.textContent.includes('git status')) &&
+        labels.some((node) => node.textContent.includes('查看 git 状态')) &&
         labels.some((node) => node.textContent.includes('读取文件') && node.textContent.includes('notes.txt')) &&
         labels.some((node) => node.textContent.includes('执行命令') && node.textContent.includes('查看插件目录')) &&
         !labels.some((node) => node.textContent.includes('powershell.exe')),
     );
-    body.dataset.processtitle = String(execLabel?.title === 'git status');
+    const gitLabel = labels.find((node) => node.textContent.includes('查看 git 状态'));
+    body.dataset.processtitle = String(gitLabel?.title === 'git status');
     body.dataset.processlimit = String(Boolean(processBody) && getComputedStyle(processBody).overflowY === 'auto');
     body.dataset.processcontent = String(
       [...document.querySelectorAll('.agent-msg.agent-assistant .agent-content')].some((node) =>
@@ -3262,3 +3263,94 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom drawer close keeps capsule test passed');
+
+const stateExecPurpose = {
+  ...stateMarkdown,
+  user_prompts: ['检查'],
+  messages: [
+    { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 'x1',
+          name: 'exec',
+          arguments: JSON.stringify({
+            argv: [
+              'powershell.exe',
+              '-NoProfile',
+              '-Command',
+              "$p='D:\\work\\proj\\.scratch\\pdf-edit\\issues\\03-text-content.md'; $t=[System.IO.File]::ReadAllText($p); $t=$t.Replace('**Status:** ready-for-agent','**Status:** done'); [System.IO.File]::WriteAllText($p,$t)",
+            ],
+          }),
+        },
+        {
+          id: 'x2',
+          name: 'exec',
+          arguments: JSON.stringify({
+            argv: [
+              'powershell.exe',
+              '-NoProfile',
+              '-Command',
+              "Get-Content 'D:\\work\\proj\\notes.md' -Raw",
+            ],
+          }),
+        },
+        {
+          id: 'x3',
+          name: 'exec',
+          arguments: JSON.stringify({
+            argv: [
+              'powershell.exe',
+              '-NoProfile',
+              '-Command',
+              "Remove-Item '.\\c1.txt','.\\c2.txt' -Force -ErrorAction SilentlyContinue",
+            ],
+          }),
+        },
+        {
+          id: 'x4',
+          name: 'exec',
+          arguments: JSON.stringify({
+            argv: [
+              'powershell.exe',
+              '-NoProfile',
+              '-Command',
+              "cd 'D:\\work\\proj'; & 'D:\\soft\\Git\\cmd\\git.exe' status --short",
+            ],
+          }),
+        },
+      ],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateExecPurpose }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const labels = [...document.querySelectorAll('.agent-tool-label')].map((node) =>
+      node.textContent.trim(),
+    );
+    const latest = document.querySelector('.agent-process-latest')?.textContent ?? '';
+    const rawShown = labels.some(
+      (text) => text.includes('$p=') || text.includes('Get-Content') || text.includes('Remove-Item'),
+    );
+    body.dataset.execpurpose = String(
+      labels.some((text) => text === '修改文件 · 03-text-content.md') &&
+        labels.some((text) => text === '读取文件 · notes.md') &&
+        labels.some((text) => text.startsWith('清理临时文件') && text.includes('c1.txt')) &&
+        labels.some((text) => text === '查看 git 状态') &&
+        !rawShown &&
+        latest.includes('修改文件') &&
+        latest.includes('读取文件'),
+    );
+  }, 1200);`,
+  { execpurpose: 'true' },
+  3500,
+);
+console.log('ui-dom exec purpose label test passed');

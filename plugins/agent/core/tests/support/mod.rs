@@ -103,7 +103,7 @@ impl Action {
     }
 
     pub fn exec(argv: Vec<String>) -> Self {
-        Self::Tool("exec", json!({"argv": argv}))
+        Self::Tool("exec", json!({"argv": argv, "description": "测试命令"}))
     }
 
     pub fn skill(name: &str) -> Self {
