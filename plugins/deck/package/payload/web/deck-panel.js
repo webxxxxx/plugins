@@ -1,9 +1,9 @@
-// Deck 任务板面板入口：独立运行在 Agent 的 panel iframe 中，只通过自身 RPC 调
+// 任务面板入口：独立运行在 Agent 的 panel iframe 中，只通过自身 RPC 调
 // deck 能力、通过 postMessage 消息桥与 Agent 交互；不访问 Agent DOM 或宿主内部状态。
 
 import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './deck-markdown.js';
-import { actionChipVisible, issueActionMeta } from './deck-prompts.js';
+import { issueActionMeta } from './deck-prompts.js';
 import {
   canComment,
   canEdit,
@@ -1264,13 +1264,6 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
-    if (!issue.mapItem && actionChipVisible(issue)) {
-      const action = issueActionMeta(issue);
-      const actionChip = el('span', `deck-action-chip is-${action.tone}`, action.label);
-      actionChip.title = action.tip;
-      actionChip.dataset.actionKind = action.kind;
-      meta.append(actionChip);
-    }
     const parent = issue.mapItem ? null : parentTicketOf(issue, tickets);
     if (parent) {
       const parentTag = el(
@@ -1371,7 +1364,7 @@ function createPanel() {
   function renderEffortView(container) {
     const bar = el('div', 'deck-back-bar');
     bar.append(
-      actionButton(state.mapsOnly ? '← 地图列表' : '← 全部任务', () => {
+      actionButton(state.mapsOnly ? '← 需求列表' : '← 全部任务', () => {
         state.global = true;
         state.activeEffort = null;
         state.mapView = null;
@@ -1411,7 +1404,7 @@ function createPanel() {
       const page = paginateList(allMaps, state.listLimit);
       state.hasMore = page.hasMore;
       const section = el('section', 'deck-ticket-group is-map-list');
-      section.append(el('h3', 'deck-section-title', `地图列表（${allMaps.length}）`));
+      section.append(el('h3', 'deck-section-title', `需求列表（${allMaps.length}）`));
       const list = el('div', 'deck-ticket-list');
       for (const map of page.items) list.append(renderTicketRow(map, allMaps));
       section.append(list);

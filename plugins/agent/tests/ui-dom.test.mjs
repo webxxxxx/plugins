@@ -2023,7 +2023,7 @@ await runCheck(
         },
         {
           id: 'maps',
-          label: '地图列表',
+          label: '需求列表',
           tone: 'purple',
           icon: 'map',
           action: { type: 'open', view: 'maps' },
@@ -2075,7 +2075,7 @@ await runCheck(
         entryButton?.classList.contains('is-blue') &&
         entryButton?.textContent.includes('#42') &&
         !entryDuplicated &&
-        mapsSeg?.textContent.includes('地图列表') &&
+        mapsSeg?.textContent.includes('需求列表') &&
         envSeg?.textContent.includes('环境配置'),
     );
     summarySeg?.click();
@@ -2951,7 +2951,8 @@ await runCheck(
       Boolean(capsuleRect && capsuleParentRect) &&
         getComputedStyle(capsule).width !== '100%' &&
         capsuleRect.width < capsuleParentRect.width - 40 &&
-        Math.abs(capsuleRect.left - capsuleParentRect.left) <= 2,
+        Math.abs(capsuleRect.left - capsuleParentRect.left) <= 2 &&
+        parseFloat(getComputedStyle(capsule).borderTopLeftRadius) <= 10,
     );
   }, 1300);`,
   { suggestabovecapsule: 'true', drawertop: 'true', capsuleleft: 'true' },
