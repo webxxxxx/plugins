@@ -8,7 +8,7 @@
       "type": "panel",
       "entry": "index.html",
       "placement": "topbar",
-      "icon": "layers",
+      "icon": "icons/deck.svg",
       "permissions": [
         "context.read",
         "composer.insert",
