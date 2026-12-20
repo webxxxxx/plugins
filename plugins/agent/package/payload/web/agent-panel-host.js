@@ -70,6 +70,7 @@ export function createPanelHost({
   let openSequence = 0;
   const composerStates = new Map();
   const composerSummaries = new Map();
+  const collapsedComposer = new Set();
   let lastTopbar = null;
   let lastSidebar = null;
   let lastDrawer = null;
@@ -79,6 +80,7 @@ export function createPanelHost({
   function close(reason = 'manual') {
     if (!active) return;
     const current = active;
+    const closingExtension = current.extension;
     active = null;
     openSequence += 1;
     for (const timer of Object.values(current.timers)) {
@@ -103,6 +105,49 @@ export function createPanelHost({
       button.classList.remove('is-active');
       button.setAttribute('aria-pressed', 'false');
     }
+    if (
+      reason === 'panel' &&
+      closingExtension &&
+      panelPlacement(closingExtension.placement) === 'composer' &&
+      !collapsedComposer.has(closingExtension.id)
+    ) {
+      collapsedComposer.add(closingExtension.id);
+      lastSignature = null;
+      sync();
+    }
+  }
+
+  function collapseComposerExtensions() {
+    let changed = false;
+    for (const panel of activePanels(extensionClient)) {
+      if (panelPlacement(panel.placement) !== 'composer') continue;
+      if (!collapsedComposer.has(panel.id)) {
+        collapsedComposer.add(panel.id);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function composerCloseButton() {
+    const button = el('button', 'agent-panel-composer-close');
+    button.type = 'button';
+    button.title = '关闭面板';
+    button.setAttribute('aria-label', '关闭面板');
+    if (renderIcon) button.append(renderIcon('close', 12));
+    else button.textContent = '×';
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const changed = collapseComposerExtensions();
+      if (active && panelPlacement(active.extension?.placement) === 'composer') {
+        close('manual');
+      }
+      if (changed) {
+        lastSignature = null;
+        sync();
+      }
+    });
+    return button;
   }
 
   function clearTimer(state, name) {
@@ -741,7 +786,9 @@ export function createPanelHost({
     if (lastDrawer) lastDrawer.replaceChildren();
     if (lastComposer) lastComposer.replaceChildren();
     for (const extension of panels) {
-      const placement = panelPlacement(extension.placement);
+      const rawPlacement = panelPlacement(extension.placement);
+      const collapsed = rawPlacement === 'composer' && collapsedComposer.has(extension.id);
+      const placement = collapsed ? 'topbar' : rawPlacement;
       const region =
         placement === 'sidebar'
           ? lastSidebar
@@ -751,7 +798,10 @@ export function createPanelHost({
               ? lastComposer
               : lastTopbar;
       if (!region) continue;
-      const summaryItems = composerSummaries.get(extension.id) ?? [];
+      const summaryItems =
+        rawPlacement === 'composer' && !collapsed
+          ? composerSummaries.get(extension.id) ?? []
+          : [];
       const entryItem =
         placement === 'composer' ? summaryItems.find((item) => item.id === 'entry') : null;
       const button = document.createElement('button');
@@ -765,6 +815,10 @@ export function createPanelHost({
               ? `agent-panel-entry agent-panel-entry-composer${entryItem ? ` is-${entryItem.tone || 'gray'}` : ''}`
               : 'agent-header-action agent-panel-entry';
       button.dataset.panelExtension = extension.id;
+      if (collapsed) {
+        button.dataset.composerCollapsed = 'true';
+        button.classList.add('is-collapsed');
+      }
       if (entryItem) button.dataset.composerEntry = 'true';
       button.title = entryItem?.title || `打开面板 ${extension.title || extension.id}`;
       button.setAttribute(
@@ -792,6 +846,9 @@ export function createPanelHost({
         }
         void ensureComposerSummary(extension);
       }
+    }
+    if (lastComposer && lastComposer.querySelector('.agent-panel-entry')) {
+      lastComposer.append(composerCloseButton());
     }
   }
 

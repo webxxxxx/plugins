@@ -3080,3 +3080,85 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom chat spacing test passed');
+  makeStub({ state: statePanel, extensions: panelExtensions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const composer = document.querySelector('.agent-panel-entries-composer');
+    const icon = () =>
+      document.querySelector(
+        '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
+      );
+    await new Promise((r) => setTimeout(r, 500));
+    const closeButton = composer?.querySelector('.agent-panel-composer-close');
+    document.querySelector('.agent-panel-entry-composer[data-panel-extension="deck/composer"]')?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const opened = Boolean(document.querySelector('.agent-panel-overlay'));
+    closeButton?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const topIcon = icon();
+    const iconVisible = Boolean(
+      topIcon &&
+        topIcon.closest('[data-a2ui-id="header_actions"]') &&
+        topIcon.dataset.composerCollapsed === 'true' &&
+        getComputedStyle(topIcon).display !== 'none' &&
+        topIcon.getBoundingClientRect().width > 0 &&
+        topIcon.querySelector('svg') &&
+        getComputedStyle(topIcon.querySelector('span')).display === 'none',
+    );
+    body.dataset.composerclose = String(
+      opened &&
+        !document.querySelector('.agent-panel-overlay') &&
+        !composer?.querySelector('.agent-panel-entry') &&
+        iconVisible,
+    );
+    topIcon?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const iframe = document.querySelector('.agent-panel-frame');
+    const reopened = Boolean(document.querySelector('.agent-panel-overlay'));
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'close',
+    });
+    await new Promise((r) => setTimeout(r, 220));
+    body.dataset.composertop = String(
+      reopened &&
+        !document.querySelector('.agent-panel-overlay') &&
+        !composer?.querySelector('.agent-panel-entry') &&
+        Boolean(icon()) &&
+        getComputedStyle(icon()).display !== 'none',
+    );
+  }, 900);`,
+  { composerclose: 'true', composertop: 'true' },
+  5000,
+  '1200,800',
+);
+console.log('ui-dom composer close and top icon test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: statePanel, extensions: panelExtensions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    document.querySelector('.agent-panel-composer-close')?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    const icon = document.querySelector(
+      '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
+    );
+    const rect = icon?.getBoundingClientRect();
+    body.dataset.mobilecomposericon = String(
+      Boolean(icon && rect) &&
+        getComputedStyle(icon).display !== 'none' &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.left >= 0 &&
+        rect.right <= window.innerWidth &&
+        !document.querySelector('.agent-panel-entries-composer .agent-panel-entry'),
+    );
+  }, 900);`,
+  { mobilecomposericon: 'true' },
+  4500,
+  '390,844',
+);
+console.log('ui-dom mobile composer close top icon test passed');
