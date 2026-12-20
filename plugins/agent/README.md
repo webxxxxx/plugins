@@ -19,6 +19,7 @@
 - 显式技能命令（`/ask-matt`、`/skill:name`）会把原始命令保留为用户消息；技能正文以隐藏上下文（DSH 风格 `<skill_content>`）注入模型，并在界面显示为可折叠的“已注入技能”上下文行，不会冒充用户输入。
 - 对话内容由 `agent-markdown.js` 安全渲染 Markdown：标题、段落、粗斜体、行内代码、围栏代码块（语言标签与复制按钮）、列表、引用、表格、链接、图片；所有文本转义、URL 白名单，支持流式刷新。
 - 文件高亮与预览：`write_file`/`edit_file` 写入的文件名在工具卡片与 assistant 文本中高亮；点击文本/图片在聊天区顶部独立文件标签页中预览（多文件可切换/关闭，含下载/定位图标），其它文件直接下载；Markdown 中的相对文件链接按项目工作区解析并以同样方式打开；路径默认限制在当前项目工作区内，`full_access`（完全权限）会话可打开/下载/定位工作区外文件。
+- 内容增强管线：`agent-content.js` 异步分片处理 Markdown 渲染出的内容单元（文本节点、围栏代码块），增强器通过 `accepts`/`priority`/`detect`/`render` 注册，支持异步识别与渲染、`AbortSignal` 取消、异常回退原文，未命中任何内容时不遍历 DOM。`agent-content-files.js` 只识别当前回合 `write_file`/`edit_file` 产出的文件：完整路径始终命中，裸文件名只在产出文件中唯一时命中（歧义保持原文）。后续新增流程图等渲染只需在 `agent-content-enhancers.js` 注册一个 `accepts: ['fence']` 的增强器并异步加载渲染组件。
 - 运行中插话（Steering）：长耗时回合运行期间发送的消息先进入待发送队列；每条队列消息带“插话”图标（闪电），点击后该条消息移出队列、立即乐观显示在聊天区并通过 `chat(steer=true)` 加入当前回合 steering 队列，在下一个模型步骤前作为 user 消息持久化并交给模型（无需等待回合完成）；模型无工具调用准备收尾时也会先处理待处理插话。带附件的队列消息禁用插话并提示暂不支持；无运行中回合时点击插话按普通发送处理。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
 - 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡下方只显示发送时间与复制图标（不再提供单条消息编辑/重发/回退按钮）；只读子会话/文件页不显示引用操作。
@@ -41,7 +42,7 @@
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具与工具组/常驻宿主工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束与可用技能目录；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。
-- UI 页面由 WebXUI SPK 的项目 `agent_console` 页面 `home` 通过语义 ops 绘制，AOT 导出到 `package/payload/web/index.html`；页面源快照保存在 `ui/agent_console.home.json`。`agent.js` / `agent.css` / `agent-markdown.js` 是插件自己的交互与渲染组件（流式 SSE、审批、Markdown、会话管理），不修改 WebXUI 页面布局源。
+- UI 页面由 WebXUI SPK 的项目 `agent_console` 页面 `home` 通过语义 ops 绘制，AOT 导出到 `package/payload/web/index.html`；页面源快照保存在 `ui/agent_console.home.json`。`agent.js` / `agent.css` / `agent-markdown.js` / `agent-content*.js` 是插件自己的交互与渲染组件（流式 SSE、审批、Markdown、内容增强、会话管理），不修改 WebXUI 页面布局源。
 
 ## 能力
 
@@ -121,7 +122,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 
 ## 本地验证
 
-插件单测：`cargo test`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；Markdown 组件测试：`node tests/markdown.test.mjs`。
+插件单测：`cargo test`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；Markdown 组件测试：`node tests/markdown.test.mjs`；产出文件匹配测试：`node tests/content.test.mjs`。
 
 端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，设置 `base_url`/`model`/`auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
 

@@ -171,6 +171,35 @@ const stateTrimmedTurn = {
   ],
 };
 
+const stateProducedOnly = {
+  ...stateMarkdown,
+  user_prompts: ['产出文件'],
+  messages: [
+    { role: 'user', content: '产出文件', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'c3', name: 'write_file', arguments: '{"path":"notes/out.md","content":"x"}' },
+        { id: 'c4', name: 'write_file', arguments: '{"path":"a/dup.txt","content":"x"}' },
+        { id: 'c5', name: 'write_file', arguments: '{"path":"b/dup.txt","content":"x"}' },
+      ],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    { role: 'tool', content: 'done', tool_calls: [], tool_call_id: 'c3', image_count: 0 },
+    { role: 'tool', content: 'done', tool_calls: [], tool_call_id: 'c4', image_count: 0 },
+    { role: 'tool', content: 'done', tool_calls: [], tool_call_id: 'c5', image_count: 0 },
+    {
+      role: 'assistant',
+      content: '产出：`out.md`、`debug.log`、`dup.txt`、`a/dup.txt`。',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+
 const stateToken = {
   ...stateMarkdown,
   usage: { input_tokens: 12000, output_tokens: 3000, total_tokens: 15000 },
@@ -1041,6 +1070,84 @@ await runCheck(
   { trimchip: 'true', trimpreview: 'true' },
 );
 console.log('ui-dom trimmed turn file chip test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateProducedOnly }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 200));
+    const names = [...document.querySelectorAll('.agent-assistant .agent-file-name')]
+      .map((el) => el.textContent)
+      .sort();
+    const plainCodes = [...document.querySelectorAll('.agent-assistant .agent-content code')]
+      .filter((code) => !code.querySelector('.agent-file-chip'))
+      .map((code) => code.textContent);
+    body.dataset.producedfiles = String(
+      names.length === 2 && names[0] === 'a/dup.txt' && names[1] === 'out.md',
+    );
+    body.dataset.plainpaths = String(
+      plainCodes.includes('debug.log') &&
+        plainCodes.includes('dup.txt') &&
+        !plainCodes.includes('out.md'),
+    );
+  }, 1200);`,
+  { producedfiles: 'true', plainpaths: 'true' },
+);
+console.log('ui-dom produced-only file mention test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const mod = await import('/agent-content.js');
+    mod.registerContentEnhancer({
+      id: 'test-fence',
+      priority: 1,
+      accepts: ['fence'],
+      detect(unit) {
+        return unit.lang === 'demo' ? { code: unit.code } : null;
+      },
+      async render(match, context) {
+        await new Promise((r) => setTimeout(r, 20));
+        if (context.signal?.aborted) return null;
+        const el = document.createElement('div');
+        el.className = 'test-fence-rendered';
+        el.textContent = 'RENDERED:' + match.code;
+        return el;
+      },
+    });
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">demo</span></div><pre><code>hello</code></pre></div>' +
+      '<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">other</span></div><pre><code>fallback</code></pre></div>';
+    document.body.append(root);
+    await mod.enhanceContent(root, {});
+    const rendered = root.querySelector('.test-fence-rendered');
+    const blocks = [...root.querySelectorAll('.md-code-block')];
+    body.dataset.fenceenhance = String(
+      rendered?.textContent === 'RENDERED:hello' &&
+        blocks.length === 1 &&
+        blocks[0].querySelector('.md-code-lang')?.textContent === 'other' &&
+        blocks[0].querySelector('pre code')?.textContent === 'fallback',
+    );
+    const abortRoot = document.createElement('div');
+    abortRoot.innerHTML =
+      '<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">demo</span></div><pre><code>abort</code></pre></div>';
+    document.body.append(abortRoot);
+    const controller = new AbortController();
+    const pending = mod.enhanceContent(abortRoot, { signal: controller.signal });
+    setTimeout(() => controller.abort(), 5);
+    await pending;
+    body.dataset.fenceabort = String(
+      abortRoot.querySelector('.test-fence-rendered') === null &&
+        abortRoot.querySelector('.md-code-lang')?.textContent === 'demo',
+    );
+  }, 1200);`,
+  { fenceenhance: 'true', fenceabort: 'true' },
+);
+console.log('ui-dom content pipeline fence test passed');
 
 await runCheck(
   browser,
