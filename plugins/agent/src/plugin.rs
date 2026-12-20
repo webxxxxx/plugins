@@ -7713,6 +7713,15 @@ mod tests {
     }
 
     #[test]
+    fn packaged_grilling_skill_mentions_question_fence() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("package/payload/skills/matt-pocock-skills/productivity/grilling/SKILL.md");
+        let text = std::fs::read_to_string(&path).expect("packaged grilling skill");
+        assert!(text.contains("`question` JSON 围栏"), "{text}");
+        assert!(text.contains("没有 `question` 语法时继续使用上面的文本格式"));
+    }
+
+    #[test]
     fn enabling_extension_updates_active_session_prompt() {
         let temp = tempfile::tempdir().expect("tempdir");
         std::fs::write(
