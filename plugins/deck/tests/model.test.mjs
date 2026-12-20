@@ -255,8 +255,19 @@ assert.equal(specOnly.length, 2);
 assert.equal(specOnly[0].mapItem, true);
 assert.equal(specOnly[0].containerKind, 'spec');
 assert.equal(specOnly[0].title, 'Spec: legacy');
-assert.deepEqual(specOnly[0].labels, ['wayfinder:map']);
+assert.deepEqual(specOnly[0].labels, []);
 assert.equal(specOnly[1].mapItem, false);
+const specWithLabel = unifiedListItems({
+  efforts: [
+    {
+      slug: 'labeled-spec',
+      map: null,
+      spec: { path: 'spec.md', title: '规格', labels: ['custom'] },
+      issues: [],
+    },
+  ],
+});
+assert.deepEqual(specWithLabel[0].labels, ['custom']);
 const specParent = parentTicketOf(specOnly[1], specOnly);
 assert.equal(specParent.kind, 'spec');
 assert.equal(specParent.number, 'legacy');

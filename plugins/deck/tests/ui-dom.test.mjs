@@ -1442,7 +1442,9 @@ await runCheck(
         mapRows.length === 3 &&
         mapTitles.join(',') === 'Beta 地图,Gamma 规格,Alpha 地图' &&
         mapRows[1]?.querySelector('.deck-ticket-number')?.textContent === '规格' &&
-        mapTags.every((tag) => tag === 'wayfinder:map') &&
+        mapTags[0] === 'wayfinder:map' &&
+        mapTags[1] === undefined &&
+        mapTags[2] === 'wayfinder:map' &&
         Boolean(mapBack) &&
         pillNowrap &&
         backToAll,
