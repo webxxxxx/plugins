@@ -752,6 +752,66 @@ console.log('ui-dom subagent naming test passed');
 await runCheck(
   browser,
   makeStub({
+    state: stateBase,
+    subagentChildren: {
+      ok: true,
+      pending: [
+        {
+          title: 'Spec 审查 4042afb..HEAD',
+          label: 'Spec 审查 4042afb..HEAD',
+          prompt: 'running spec prompt',
+          session_id: 'running-spec',
+        },
+      ],
+      children: [
+        {
+          id: 'old-spec',
+          parent_id: 'session-1',
+          depth: 1,
+          title: 'Spec 审查 4042afb..HEAD',
+          prompt: 'old spec prompt',
+          workspace: 'D:/repo',
+          access: 'read',
+          status: 'done',
+        },
+        {
+          id: 'failed-standards',
+          parent_id: 'session-1',
+          depth: 1,
+          title: 'Standards 审查 4042afb..HEAD',
+          prompt: 'failed standards prompt',
+          workspace: 'D:/repo',
+          access: 'read',
+          status: 'failed',
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const rows = [...document.querySelectorAll('.agent-popover-row')];
+    const labels = rows.map((row) => row.querySelector('.agent-popover-label')?.textContent ?? '');
+    const specRows = labels.filter((text) => text === 'Spec 审查 4042afb..HEAD');
+    const failed = rows.find(
+      (row) => row.querySelector('.agent-popover-label')?.textContent === 'Standards 审查 4042afb..HEAD',
+    );
+    body.dataset.duplicatehidden = String(specRows.length === 1);
+    body.dataset.failedstatus = String(
+      Boolean(failed) &&
+        failed.querySelector('.agent-popover-detail')?.textContent?.startsWith('失败 · read · ') &&
+        Boolean(failed.querySelector('.agent-session-dot.failed')) &&
+        Boolean(failed.querySelector('.agent-subagent-delete')),
+    );
+  }, 1200);`,
+  { duplicatehidden: 'true', failedstatus: 'true' },
+);
+console.log('ui-dom subagent status test passed');
+
+await runCheck(
+  browser,
+  makeStub({
     state: stateMarkdown,
     subagentChildren: {
       ok: true,

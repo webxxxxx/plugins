@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 enum Step {
     Tool(Vec<ToolCall>),
     Text(String),
+    Error(ModelError),
 }
 
 struct ScriptedProvider {
@@ -58,6 +59,7 @@ impl ModelProvider for ScriptedProvider {
                     usage: Some(Usage::new(1, 1)),
                 },
             ],
+            Step::Error(error) => return Err(error),
         };
         Ok(Box::pin(stream::iter(events)))
     }
@@ -150,6 +152,11 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
             .as_str()
             .is_some_and(|text| text.contains("TurnFinished"))
     }));
+    assert!(returned_events.iter().all(|event| {
+        event
+            .as_str()
+            .is_some_and(|text| !text.contains("TextDelta") && !text.contains("ToolCallDelta"))
+    }));
 
     let approvals = approvals.lock().expect("approvals");
     assert!(
@@ -220,6 +227,75 @@ async fn read_subagent_inherits_parent_approval_policy() {
     let result = tool_message(requests.last().expect("last request"), "sub_call");
     let payload: Value = serde_json::from_str(&result.content).expect("subagent JSON result");
     assert_eq!(payload["access"], "read");
+    parent.close();
+}
+
+#[tokio::test]
+async fn subagent_model_error_is_reported_as_tool_failure_and_persisted() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "sub_call",
+            "subagent",
+            r#"{"prompt":"inspect failing workspace","access":"read","name":"Failing inspect"}"#,
+        )]),
+        Step::Error(ModelError::Provider("上下文超过模型上限".to_string())),
+        Step::Text("parent handled failure".to_string()),
+    ]));
+    let requests = Arc::clone(&provider.requests);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::new(Mutex::new(Vec::new())),
+            })),
+    );
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open parent");
+    let events: Vec<AgentEvent> = parent
+        .run("delegate failing child")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolCallCompleted {
+            tool_name,
+            success: false,
+            kind,
+            ..
+        } if tool_name == "subagent" && kind == "failed"
+    )));
+    let requests = requests.lock().expect("requests");
+    let result = tool_message(requests.last().expect("last request"), "sub_call");
+    assert!(
+        result.content.contains("子代理执行失败")
+            && result.content.contains("上下文超过模型上限"),
+        "子代理失败应回传给父代理：{}",
+        result.content
+    );
+    assert!(
+        !result.content.contains("TurnStarted"),
+        "失败结果不应再携带事件流"
+    );
+    let session_dir = data_dir.join("sessions");
+    let mut found_error_record = false;
+    for entry in std::fs::read_dir(&session_dir).expect("sessions dir") {
+        let path = entry.expect("entry").path().join("transcript.jsonl");
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        if text.contains("\"type\":\"error\"") && text.contains("上下文超过模型上限") {
+            found_error_record = true;
+        }
+    }
+    assert!(found_error_record, "子会话日志应持久化错误记录");
     parent.close();
 }
 
