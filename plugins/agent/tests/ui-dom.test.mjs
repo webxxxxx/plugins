@@ -1907,6 +1907,16 @@ await runCheck(
             call.init?.method === 'POST',
         ),
     );
+    const resizeHandle = document.querySelector('.agent-panel-resize');
+    const panelCard = document.querySelector('.agent-panel-card');
+    resizeHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    body.dataset.panelresize = String(
+      Boolean(resizeHandle) &&
+        resizeHandle.getAttribute('role') === 'separator' &&
+        Boolean(panelCard?.style.width) &&
+        resizeHandle.getAttribute('aria-valuenow') ===
+          String(Math.round(parseFloat(panelCard.style.width))),
+    );
     const initialTheme = init?.theme;
     document.querySelector('.agent-theme-toggle')?.click();
     await new Promise((r) => setTimeout(r, 120));
@@ -2037,6 +2047,7 @@ await runCheck(
     panelreveal: 'true',
     panelnotify: 'true',
     panelclose: 'true',
+    panelresize: 'true',
     panelswitch: 'true',
   },
   6000,
