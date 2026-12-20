@@ -17,6 +17,8 @@
 | `comment_add` | 在 `## Comments` / `## 评论` 节追加评论，不存在则创建该节 |
 | `init_tracker` | 在当前工作区初始化本地 tracker：创建 `.scratch/<effort>/` 的 `map.md`、`spec.md` 与 `issues/` 骨架；只读后端拒绝，已有 effort 不覆盖 |
 | `list_directories` | 面板目录选择器用：列出指定绝对目录的直接子目录（不读文件内容），省略 `path` 返回根目录/盘符；最多 500 项 |
+| `preferences_get` | 读取当前 Agent 工作区在插件 `data/preferences.json` 保存的面板偏好（Tracker 位置/后端选择），桌面版与 Web 版共享 |
+| `preferences_set` | 保存/清除当前 Agent 工作区的 Deck 面板偏好；写入插件 data 目录，原子替换 |
 | `list_backends` | 列出可切换的后端适配器（`auto` 与已注册后端），供面板后端选择器使用 |
 | `pick_directory` | 打开系统文件夹选择器（Windows FolderBrowserDialog / macOS choose folder / Linux zenity/kdialog）；返回所选绝对路径或取消标志，服务会话/无桌面工具时由面板回退内置目录选择器 |
 
@@ -85,14 +87,14 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
 - 面板头部只保留一套标题：Agent 宿主只提供无边框 iframe 容器，不画外层标题/关闭条；面板内
   标题同一行显示后端（带切换图标）与 Tracker 位置（路径后带更改/刷新图标），右侧只留关闭图标。
-- 后端图标可切换 `auto`/已注册后端；选择按当前 Agent 工作区保存在 `localStorage`
-  （`deck.tracker.backends.v1`），未选择时跟随插件配置，避免把配置写死进面板。
+- 后端图标可切换 `auto`/已注册后端；选择按当前 Agent 工作区保存在插件 `data/preferences.json`
+  （`preferences_set`），桌面版/Web 版共享，未选择时跟随插件配置。
 - Tracker 位置图标优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
   对话框 FolderBrowserDialog / macOS `choose folder` / Linux zenity 或 kdialog）；服务会话
   （Windows Session 0）或缺少桌面工具时自动回退到内置目录选择器（`list_directories`，列出
   服务端绝对目录、支持上一级/路径输入/当前工作区）。关联已有项目目录或 tracker 根目录
-  （含尚无 tracker 的外部目录）后按当前工作区保存在 `localStorage`
-  （`deck.tracker.locations.v1`），重载/切换会话恢复，“使用当前工作区”清除；选择外部项目
+  （含尚无 tracker 的外部目录）后按当前工作区保存在插件 `data/preferences.json`，
+  重载/切换会话/桌面版与 Web 版同步恢复，“使用当前工作区”清除；选择外部项目
   路径后打开/定位文件由 Agent 权限决定。
 - 内容区对齐 DSH Deck 面板的核心页面：efforts 侧栏；地图详情卡（标题/标签/进度/子票统计、
   Destination/Notes/Decisions 等正文分段、开始/继续提示词与打开/定位）；任务列表 KPI
@@ -119,7 +121,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），
   因此 tracker 文件与打开/定位路径都落在当前项目里。面板始终显式传 `workspace` 与
   `trackerRoot`（不读取 Deck 配置里的位置）；`backend` 在面板未切换时跟随插件配置，切换后按
-  工作区记在 `localStorage`（`deck.tracker.backends.v1`）；打开/定位文件与“开始/继续”提示词里的
+  工作区记在插件 `data/preferences.json`；打开/定位文件与“开始/继续”提示词里的
   路径都按工作区解析为绝对路径。
 - 空状态不重复：后端仍为 CLI/工具调用保留“未找到 tracker 目录”warning，面板过滤该条。
 - `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
@@ -127,8 +129,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   `entry: index.html`；manifest 通过固定指针 `agentExtensions` 暴露给宿主，Agent 只负责
   发现/启停与提供 iframe 宿主，不出现 deck 专属能力或重复配置表单。
 - Deck 的配置（backend/workspace/tracker_root/read_only）仍归本插件的 `config/config.json`
-  与 `config.schema.json`，作为 CLI/工具调用的回退；面板内的位置/后端选择保存在本机
-  `localStorage`，不写入 Agent `extensions.json` 或 Deck 配置。
+  与 `config.schema.json`，作为 CLI/工具调用的回退；面板内的位置/后端选择保存在本插件的
+  `data/preferences.json`（跨客户端同步），不写入 Agent `extensions.json` 或 Deck 配置。
 
 `deck-panel-model.js` 的纯逻辑（分组/KPI、筛选排序、阻塞解析、地图分段、提示词模板、位置/后端
 存储、摘要与只读判断）与 `deck-markdown.js` 的安全渲染可在 Node 下直接测试；
@@ -151,7 +153,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 
 - `backend`：`auto`（默认，解析为本地 Markdown）、`local-markdown`、`local-git`，或注册到
   `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。面板未在头部切换后端时跟随这里的值，
-  切换后按当前 Agent 工作区保存在 `localStorage`（`deck.tracker.backends.v1`）。
+  切换后按当前 Agent 工作区保存在插件 `data/preferences.json`（桌面版/Web 版共享）。
 - `workspace`：CLI/工具调用的默认工作区；面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置。
 - `tracker_root`：CLI/工具调用的默认 tracker 根目录；面板显式传 `trackerRoot`（空串表示强制自动探测），不读取这里的值。
 - `read_only`：强制只读模式，用于跨平台验证只读降级。

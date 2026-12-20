@@ -351,6 +351,85 @@
       }
     },
     {
+      "name": "preferences_get",
+      "effect": "read",
+      "desc": "读取当前 Agent 工作区在 Deck 插件 data 中保存的面板偏好（Tracker 位置与后端选择），桌面版/Web 版共享",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区，用作偏好键"
+          }
+        },
+        "required": ["workspace"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": ["object", "null"],
+            "properties": {
+              "workspace": { "type": "string" },
+              "trackerRoot": { "type": "string" },
+              "label": { "type": "string" }
+            }
+          },
+          "backend": { "type": ["string", "null"] }
+        },
+        "required": ["location", "backend"]
+      }
+    },
+    {
+      "name": "preferences_set",
+      "effect": "write",
+      "desc": "保存当前 Agent 工作区的 Deck 面板偏好（可按字段更新/清除 Tracker 位置与后端选择）；数据落在插件 data/preferences.json，桌面版与 Web 版同步",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区，用作偏好键"
+          },
+          "location": {
+            "type": ["object", "null"],
+            "properties": {
+              "workspace": { "type": "string", "minLength": 1, "maxLength": 4096 },
+              "trackerRoot": { "type": "string", "maxLength": 4096 },
+              "label": { "type": "string", "maxLength": 4096 }
+            },
+            "additionalProperties": false
+          },
+          "backend": {
+            "type": ["string", "null"],
+            "maxLength": 64
+          }
+        },
+        "required": ["workspace"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": ["object", "null"],
+            "properties": {
+              "workspace": { "type": "string" },
+              "trackerRoot": { "type": "string" },
+              "label": { "type": "string" }
+            }
+          },
+          "backend": { "type": ["string", "null"] }
+        },
+        "required": ["location", "backend"]
+      }
+    },
+    {
       "name": "list_directories",
       "effect": "read",
       "desc": "面板目录选择器用：列出指定绝对目录的直接子目录（不读文件内容）；path 省略时返回根目录/盘符列表",

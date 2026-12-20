@@ -16,8 +16,6 @@ import {
   nextStatus,
   normalizeLocalPath,
   normalizeTheme,
-  readTrackerBackends,
-  readTrackerLocations,
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
@@ -27,8 +25,6 @@ import {
   ticketGroupOf,
   ticketLabels,
   workspaceArgs,
-  writeTrackerBackends,
-  writeTrackerLocations,
 } from '../package/payload/web/deck-panel-model.js';
 
 const tickets = [
@@ -112,32 +108,6 @@ assert.deepEqual(locationArgs({ workspace: 'D:\\work\\proj', trackerRoot: '' }),
   workspace: 'D:\\work\\proj',
   trackerRoot: '',
 });
-const memoryStorage = {
-  data: new Map(),
-  getItem(key) {
-    return this.data.get(key) ?? null;
-  },
-  setItem(key, value) {
-    this.data.set(key, String(value));
-  },
-  removeItem(key) {
-    this.data.delete(key);
-  },
-};
-writeTrackerLocations(memoryStorage, {
-  'D:\\work\\proj': { workspace: 'D:\\other', trackerRoot: '.scratch', label: 'D:\\other\\.scratch' },
-});
-assert.deepEqual(readTrackerLocations(memoryStorage)['D:\\work\\proj'], {
-  workspace: 'D:\\other',
-  trackerRoot: '.scratch',
-  label: 'D:\\other\\.scratch',
-});
-writeTrackerLocations(memoryStorage, {});
-assert.equal(readTrackerLocations(memoryStorage)['D:\\work\\proj'], undefined);
-writeTrackerBackends(memoryStorage, { 'D:\\work\\proj': 'local-git' });
-assert.deepEqual(readTrackerBackends(memoryStorage), { 'D:\\work\\proj': 'local-git' });
-writeTrackerBackends(memoryStorage, {});
-assert.deepEqual(readTrackerBackends(memoryStorage), {});
 assert.equal(canEdit({ writable: true, capabilities: { write: true, labels: true } }), true);
 assert.equal(canEdit({ writable: false, capabilities: { write: true, labels: true } }), false);
 assert.equal(nextStatus({ isOpen: true }), 'done');

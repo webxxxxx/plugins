@@ -182,6 +182,7 @@ globalThis.__panelMap = ${JSON.stringify(mapView)};
 globalThis.__panelDetails = ${JSON.stringify(details)};
 globalThis.__panelMessages = [];
 globalThis.__panelCalls = [];
+globalThis.__panelPrefs = {};
 globalThis.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || data.source !== 'agent-panel') return;
@@ -236,6 +237,20 @@ const pluginUiStub = `export function pluginUI() {
           });
         }
         return JSON.stringify({ path: target, parent: 'D:/work', entries: [], truncated: false });
+      }
+      if (name === 'preferences_get') {
+        const target = String(args.workspace ?? '');
+        return JSON.stringify(
+          globalThis.__panelPrefs?.[target] ?? { location: null, backend: null },
+        );
+      }
+      if (name === 'preferences_set') {
+        const target = String(args.workspace ?? '');
+        const current = { ...(globalThis.__panelPrefs?.[target] ?? { location: null, backend: null }) };
+        if (Object.prototype.hasOwnProperty.call(args, 'location')) current.location = args.location;
+        if (Object.prototype.hasOwnProperty.call(args, 'backend')) current.backend = args.backend;
+        globalThis.__panelPrefs = { ...(globalThis.__panelPrefs ?? {}), [target]: current };
+        return JSON.stringify(current);
       }
       if (name === 'pick_directory') {
         if (globalThis.__panelPickResult) {
@@ -785,8 +800,7 @@ await runCheck(
         call.args.trackerRoot === '.scratch',
     );
     const effortButton = document.querySelector('.deck-effort');
-    const stored = JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}');
-    const mapping = stored['D:\\\\work\\\\proj'];
+    const mapping = globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
     const header = document.getElementById('workspace_line')?.textContent ?? '';
     body.dataset.location = String(
       pickerOpened &&
@@ -797,7 +811,13 @@ await runCheck(
         effortButton?.dataset?.effort === 'alpha' &&
         mapping?.workspace === 'D:/work/other' &&
         mapping?.trackerRoot === '.scratch' &&
-        header.includes('D:/work/other/.scratch'),
+        header.includes('D:/work/other/.scratch') &&
+        (globalThis.__panelCalls ?? []).some(
+          (call) =>
+            call.name === 'preferences_set' &&
+            call.args.workspace === 'D:\\\\work\\\\proj' &&
+            call.args.location?.workspace === 'D:/work/other',
+        ),
     );
     window.postMessage(
       {
@@ -845,9 +865,7 @@ await runCheck(
     );
     pickerReset?.click();
     await new Promise((r) => setTimeout(r, 450));
-    const cleared = !JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
-      'D:\\\\work\\\\proj'
-    ];
+    const cleared = !globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
     const currentCall = (globalThis.__panelCalls ?? [])
       .filter(
         (call) =>
@@ -871,9 +889,7 @@ await runCheck(
       .find((node) => node.textContent.trim() === '选择此目录')
       ?.click();
     await new Promise((r) => setTimeout(r, 450));
-    const emptyMapping = JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
-      'D:\\\\work\\\\proj'
-    ];
+    const emptyMapping = globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
     const emptyTitle = document.querySelector('.deck-init .deck-card-title')?.textContent ?? '';
     const initInput = document.querySelector('.deck-init .deck-input');
     if (initInput) {
@@ -902,10 +918,9 @@ await runCheck(
     const gitOption = [...backendOptions].find((node) => node.textContent.includes('本地 Git'));
     gitOption?.click();
     await new Promise((r) => setTimeout(r, 450));
-    const storedBackends = JSON.parse(localStorage.getItem('deck.tracker.backends.v1') || '{}');
     body.dataset.backend = String(
       backendOptions.length >= 4 &&
-        storedBackends['D:\\\\work\\\\proj'] === 'local-git' &&
+        globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.backend === 'local-git' &&
         (globalThis.__panelCalls ?? []).some(
           (call) => call.name === 'snapshot' && call.args.backend === 'local-git',
         ) &&
@@ -919,16 +934,16 @@ console.log('deck panel tracker location test passed');
 
 await runCheck(
   browser,
-  `localStorage.setItem(
-    'deck.tracker.locations.v1',
-    JSON.stringify({
-      'D:\\\\work\\\\proj': {
+  `globalThis.__panelPrefs = {
+    'D:\\\\work\\\\proj': {
+      location: {
         workspace: 'D:\\\\work\\\\other',
         trackerRoot: '.scratch',
         label: 'D:\\\\work\\\\other\\\\.scratch',
       },
-    }),
-  );
+      backend: null,
+    },
+  };
   globalThis.__panelOtherSnapshot = { ...globalThis.__panelSnapshot };
   globalThis.__panelSnapshot = { ...globalThis.__panelSnapshot, efforts: [], warnings: [] };
   setTimeout(async () => {
@@ -987,9 +1002,7 @@ await runCheck(
     const nativeCall = (globalThis.__panelCalls ?? []).find(
       (call) => call.name === 'pick_directory',
     );
-    const mapping = JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
-      'D:\\\\work\\\\proj'
-    ];
+    const mapping = globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
     document.body.dataset.native = String(
       nativeCall?.args?.initialPath === 'D:\\\\work\\\\proj' &&
         !document.querySelector('.deck-picker') &&
