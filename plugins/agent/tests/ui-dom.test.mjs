@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView }) {
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
@@ -93,6 +93,7 @@ function makeStub({ state, filePreview, filePreviewError, subagentChildren, back
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
+const sessionViewDefault = ${JSON.stringify(sessionView ?? null)};
 const subagentChildren = ${JSON.stringify(subagentChildren ?? { ok: true, children: [], pending: [] })};
 const backgroundTasks = ${JSON.stringify(backgroundTasks ?? { ok: true, tasks: [], jobs: [] })};
 const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
@@ -189,6 +190,10 @@ export function pluginUI() {
         });
       }
       if (name === 'session_view') {
+        if (globalThis.__sessionViewOverride) {
+          return JSON.stringify(globalThis.__sessionViewOverride);
+        }
+        if (sessionViewDefault) return JSON.stringify(sessionViewDefault);
         if (historyOlder && args.session_id === state.session_id) {
           return JSON.stringify({
             ok: true,
@@ -3403,3 +3408,87 @@ await runCheck(
   3500,
 );
 console.log('ui-dom exec purpose label test passed');
+
+const childToolMessages = [
+  { role: 'user', content: '子代理任务', tool_calls: [], tool_call_id: null, image_count: 0 },
+  {
+    role: 'assistant',
+    content: '',
+    tool_calls: [
+      {
+        id: 'ct1',
+        name: 'exec',
+        arguments: JSON.stringify({ argv: ['echo', 'hi'], description: '子代理执行命令' }),
+      },
+    ],
+    tool_call_id: null,
+    image_count: 0,
+  },
+  { role: 'tool', content: 'done', tool_calls: [], tool_call_id: 'ct1', image_count: 0 },
+  {
+    role: 'assistant',
+    content: Array.from({ length: 80 }, (_, index) => `子代理输出行 ${index}`).join('\n'),
+    tool_calls: [],
+    tool_call_id: null,
+    image_count: 0,
+  },
+];
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    subagentChildren: {
+      ok: true,
+      children: [],
+      pending: [{ label: '运行中子代理', prompt: 'running-prompt', session_id: 'child-1' }],
+    },
+    sessionView: {
+      ok: true,
+      session_id: 'child-1',
+      title: '运行中子代理',
+      messages: childToolMessages,
+      user_message_times: [Date.now()],
+      last_user_at: Date.now(),
+      running: true,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    document.querySelector('.agent-popover-row.agent-popover-clickable')?.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    scroller.scrollTop = 120;
+    const details = document.querySelector('.agent-process');
+    const summary = details?.querySelector('.agent-process-summary');
+    summary?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const opened = Boolean(details?.open);
+    const scrollBefore = scroller.scrollTop;
+    globalThis.__sessionViewOverride = {
+      ok: true,
+      session_id: 'child-1',
+      title: '运行中子代理',
+      messages: [
+        ...${JSON.stringify(childToolMessages)},
+        { role: 'assistant', content: '新增一段子代理输出。', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+      user_message_times: [Date.now()],
+      last_user_at: Date.now(),
+      running: true,
+    };
+    await new Promise((r) => setTimeout(r, 2400));
+    const after = document.querySelector('.agent-process');
+    body.dataset.childdetails = String(
+      opened &&
+        Boolean(after?.open) &&
+        after.querySelector('.agent-tool-card') &&
+        Math.abs((scroller?.scrollTop ?? 0) - scrollBefore) <= 2,
+    );
+  }, 1000);`,
+  { childdetails: 'true' },
+  6000,
+);
+console.log('ui-dom child details state across refresh test passed');

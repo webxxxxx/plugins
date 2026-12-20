@@ -91,6 +91,8 @@ const view = {
   activeTab: 'main',
   mainMessages: [],
   childMessages: new Map(),
+  childMessageVersions: new Map(),
+  childPaintedId: null,
   childTitles: new Map(),
   userTimes: [],
   lastUserAt: null,
@@ -1620,7 +1622,10 @@ async function loadChildSession(id) {
   try {
     const raw = await ui.invoke('session_view', { session_id: id }, { timeoutMs: 30000 });
     const data = JSON.parse(raw);
-    view.childMessages.set(id, data.messages ?? []);
+    const messages = Array.isArray(data.messages) ? data.messages : [];
+    const fingerprint = JSON.stringify(messages);
+    const previousVersion = view.childMessageVersions.get(id);
+    view.childMessages.set(id, messages);
     const currentTab = view.childTabs.find((item) => item.id === id);
     const title =
       (currentTab?.title && currentTab.title !== id ? currentTab.title : data.title) || id;
@@ -1635,7 +1640,15 @@ async function loadChildSession(id) {
       currentTab.running = Boolean(data.running);
     }
     if (view.activeTab === id) {
-      paintMessages(view.childMessages.get(id) ?? [], id);
+      const alreadyPainted = view.childPaintedId === id;
+      const changed = !alreadyPainted || previousVersion !== fingerprint;
+      if (changed) {
+        const savedState = alreadyPainted ? captureMessageViewState() : null;
+        paintMessages(messages, id, { autoScroll: false });
+        view.childPaintedId = id;
+        view.childMessageVersions.set(id, fingerprint);
+        restoreMessageViewState(savedState);
+      }
       updateChrome();
     }
     renderChatTabs();
@@ -1669,6 +1682,8 @@ async function openChildTab(entry) {
 function closeChildTab(id) {
   view.childTabs = view.childTabs.filter((tab) => tab.id !== id);
   view.childMessages.delete(id);
+  view.childMessageVersions.delete(id);
+  if (view.childPaintedId === id) view.childPaintedId = null;
   view.childTitles.delete(id);
   if (view.activeTab === id) {
     setActiveTab('main');
@@ -1681,6 +1696,7 @@ function setActiveFileTab(key) {
   const tab = view.fileTabs.find((item) => item.key === key);
   if (!tab) return;
   saveActiveFileScroll();
+  view.childPaintedId = null;
   view.activeTab = key;
   hideTurnRail();
   renderActiveChat();
@@ -1796,6 +1812,7 @@ async function setActiveTab(id) {
   view.activeTab = id;
   view.followBottom = true;
   if (id === 'main') {
+    view.childPaintedId = null;
     paintMessages(view.mainMessages ?? []);
     resetTurnRailState();
     loadTurnRail({ reset: true });
@@ -1803,7 +1820,10 @@ async function setActiveTab(id) {
     refreshHeaderData();
   } else {
     hideTurnRail();
-    paintMessages(view.childMessages.get(id) ?? [], id);
+    const cached = view.childMessages.get(id) ?? [];
+    paintMessages(cached, id);
+    view.childPaintedId = id;
+    view.childMessageVersions.set(id, JSON.stringify(cached));
     updateChrome();
     await loadChildSession(id);
   }
@@ -1819,7 +1839,10 @@ function renderActiveChat() {
     renderFilePage(fileTab);
   } else {
     hideTurnRail();
-    paintMessages(view.childMessages.get(view.activeTab) ?? [], view.activeTab);
+    const messages = view.childMessages.get(view.activeTab) ?? [];
+    paintMessages(messages, view.activeTab);
+    view.childPaintedId = view.activeTab;
+    view.childMessageVersions.set(view.activeTab, JSON.stringify(messages));
   }
   updateChrome();
   renderChatTabs();
@@ -4372,6 +4395,29 @@ function appendAssistantMessage(
   container.append(node);
 }
 
+function captureMessageViewState() {
+  const container = messagesEl();
+  const scroller = byId('messages_scroll');
+  if (!container) return null;
+  return {
+    details: [...container.querySelectorAll('details')].map((node) => node.open),
+    scrollTop: scroller?.scrollTop ?? 0,
+  };
+}
+
+function restoreMessageViewState(state) {
+  if (!state) return;
+  const container = messagesEl();
+  const scroller = byId('messages_scroll');
+  if (container) {
+    const details = [...container.querySelectorAll('details')];
+    details.forEach((node, index) => {
+      if (state.details[index]) node.open = true;
+    });
+  }
+  if (scroller) scroller.scrollTop = state.scrollTop ?? 0;
+}
+
 function paintMessages(messages, childId = null, renderOptions = {}) {
   const userTimes = childId
     ? view.childUserTimes.get(childId) ?? []
@@ -5088,6 +5134,7 @@ async function openFilePath(filePath, options = {}) {
       view.fileTabs.push(tab);
     }
     saveActiveFileScroll();
+    view.childPaintedId = null;
     closeHeaderPopover();
     view.activeTab = key;
     hideTurnRail();
@@ -7142,6 +7189,8 @@ function applyState(data) {
     view.fileScroll.clear();
     view.activeTab = 'main';
     view.childMessages.clear();
+    view.childMessageVersions.clear();
+    view.childPaintedId = null;
     view.childTitles.clear();
     view.childUserTimes.clear();
     view.childLastUserAt.clear();
