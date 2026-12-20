@@ -58,7 +58,7 @@ struct ExecArgs {
     argv: Vec<String>,
     cwd: Option<String>,
     #[serde(default, rename = "description")]
-    description: Option<String>,
+    _description: Option<String>,
 }
 
 #[async_trait]
@@ -98,17 +98,6 @@ impl Tool for ExecTool {
     ) -> Result<ToolOutput, ToolError> {
         let args: ExecArgs = serde_json::from_value(arguments)
             .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
-        if args
-            .description
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .is_none()
-        {
-            return Err(ToolError::InvalidArguments(
-                "description 必填：用一句简短中文说明这条命令要做什么".to_string(),
-            ));
-        }
         Ok(self
             .run_argv(context, args.argv, args.cwd.as_deref(), None)
             .await?
