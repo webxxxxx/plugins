@@ -87,6 +87,7 @@ const view = {
   sessionRunningStates: new Map(),
   childTabs: [],
   fileTabs: [],
+  fileScroll: new Map(),
   activeTab: 'main',
   mainMessages: [],
   childMessages: new Map(),
@@ -1506,6 +1507,20 @@ function activeFileTab() {
   return view.fileTabs.find((tab) => tab.key === view.activeTab) ?? null;
 }
 
+function saveFileTabScroll(key = view.activeTab) {
+  const tab = view.fileTabs.find((item) => item.key === key);
+  if (!tab) return;
+  const scroller = byId('messages_scroll');
+  const body = scroller?.querySelector('.agent-file-page-body');
+  if (!scroller || !body) return;
+  view.fileScroll.set(key, { outer: scroller.scrollTop, inner: body.scrollTop });
+}
+
+function saveActiveFileScroll() {
+  const tab = activeFileTab();
+  if (tab) saveFileTabScroll(tab.key);
+}
+
 function activeChildTabId() {
   if (view.activeTab === 'main' || activeFileTab()) return null;
   return view.activeTab;
@@ -1657,12 +1672,14 @@ function closeChildTab(id) {
 function setActiveFileTab(key) {
   const tab = view.fileTabs.find((item) => item.key === key);
   if (!tab) return;
+  saveActiveFileScroll();
   view.activeTab = key;
   hideTurnRail();
   renderActiveChat();
 }
 
 function closeFileTab(key) {
+  if (view.activeTab === key) saveActiveFileScroll();
   view.fileTabs = view.fileTabs.filter((tab) => tab.key !== key);
   if (view.activeTab === key) {
     setActiveTab('main');
@@ -1674,6 +1691,9 @@ function closeFileTab(key) {
 function renderFilePage(tab) {
   const container = messagesEl();
   if (!container) return;
+  destroyVirtualList();
+  container.classList.remove('agent-virtualized');
+  view.turnAnchors = null;
   container.replaceChildren();
   const page = document.createElement('div');
   page.className = 'agent-file-page';
@@ -1732,11 +1752,39 @@ function renderFilePage(tab) {
   }
   page.append(head, body);
   container.append(page);
-  scrollToBottom();
+  view.followBottom = false;
+  if (view.virtualList) view.virtualList.stickToBottom = false;
+  const saved = view.fileScroll.get(tab.key);
+  const innerTop = saved?.inner ?? 0;
+  const outerTop = saved?.outer ?? 0;
+  const scroller = byId('messages_scroll');
+  body.addEventListener(
+    'scroll',
+    () => {
+      if (activeFileTab()?.key !== tab.key) return;
+      view.fileScroll.set(tab.key, {
+        outer: scroller?.scrollTop ?? 0,
+        inner: body.scrollTop,
+      });
+    },
+    { passive: true },
+  );
+  const restoreScroll = () => {
+    if (activeFileTab()?.key !== tab.key) return;
+    body.scrollTop = innerTop;
+    const current = byId('messages_scroll');
+    if (current) current.scrollTop = outerTop;
+  };
+  restoreScroll();
+  if (saved && typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(restoreScroll);
+  }
+  updateScrollBottomButton();
 }
 
 async function setActiveTab(id) {
   if (view.activeTab === id) return;
+  saveActiveFileScroll();
   view.activeTab = id;
   view.followBottom = true;
   if (id === 'main') {
@@ -4936,6 +4984,7 @@ async function openFilePath(filePath, options = {}) {
       tab = { key, path, name: data.name || baseName(path), data };
       view.fileTabs.push(tab);
     }
+    saveActiveFileScroll();
     closeHeaderPopover();
     view.activeTab = key;
     hideTurnRail();
@@ -6987,6 +7036,7 @@ function applyState(data) {
     view.followBottom = true;
     view.childTabs = [];
     view.fileTabs = [];
+    view.fileScroll.clear();
     view.activeTab = 'main';
     view.childMessages.clear();
     view.childTitles.clear();
@@ -7114,6 +7164,7 @@ async function refresh({ skipStatic = false } = {}) {
       paintMessages(view.mainMessages);
       resetTurnRailState();
     } else {
+      if (activeFileTab()) saveActiveFileScroll();
       renderActiveChat();
     }
     updateChrome();
@@ -8162,6 +8213,7 @@ function bindEvents() {
         view.followBottom = atBottom;
         if (vl) vl.stickToBottom = atBottom;
       }
+      saveActiveFileScroll();
       updateScrollBottomButton();
       maybeLoadOlderMessages();
       scheduleVirtualUpdate();
