@@ -22,7 +22,8 @@
   ],
   "ui": {
     "type": "web",
-    "entry": "index.html"
+    "entry": "index.html",
+    "hidden": true
   },
   "agentExtensions": "payload/web/agent-extensions.json",
   "exec": {
