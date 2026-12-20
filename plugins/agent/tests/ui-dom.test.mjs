@@ -1868,8 +1868,14 @@ await runCheck(
     const drawerEntry = document.querySelector('[data-panel-extension="deck/drawer"]');
     const composerEntry = document.querySelector('[data-panel-extension="deck/composer"]');
     const composerRegion = document.querySelector('.agent-panel-entries-composer');
+    const emptyDrawerProbe = document.createElement('div');
+    emptyDrawerProbe.className = 'agent-panel-drawer';
+    document.body.append(emptyDrawerProbe);
+    const emptyDrawerHidden = getComputedStyle(emptyDrawerProbe).display === 'none';
+    emptyDrawerProbe.remove();
     body.dataset.panelentry = String(
-      Boolean(entry) &&
+      emptyDrawerHidden &&
+        Boolean(entry) &&
         Boolean(entry.closest('[data-a2ui-id="header_actions"]')) &&
         Boolean(sidebarEntry) &&
         Boolean(sidebarEntry.closest('[data-a2ui-id="sidebar_footer"]')) &&
