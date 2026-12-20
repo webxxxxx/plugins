@@ -2761,16 +2761,25 @@ impl AgentPlugin {
         session_id: Option<SessionId>,
         raw_path: &str,
     ) -> Result<(PathBuf, String), String> {
-        let workspace = match session_id {
-            Some(id) => self
-                .store
-                .list_sessions()
-                .map_err(|error| format!("读取会话列表失败：{error}"))?
-                .into_iter()
-                .find(|meta| meta.id == id)
-                .map(|meta| meta.workspace)
-                .ok_or_else(|| format!("会话不存在：{id}"))?,
-            None => self.ensure_session().await?.workspace().to_path_buf(),
+        let (workspace, policy_session_id, root_session_id) = match session_id {
+            Some(id) => {
+                let meta = self
+                    .store
+                    .list_sessions()
+                    .map_err(|error| format!("读取会话列表失败：{error}"))?
+                    .into_iter()
+                    .find(|meta| meta.id == id)
+                    .ok_or_else(|| format!("会话不存在：{id}"))?;
+                (meta.workspace, id, meta.root_session_id)
+            }
+            None => {
+                let session = self.ensure_session().await?;
+                (
+                    session.workspace().to_path_buf(),
+                    session.id(),
+                    None,
+                )
+            }
         };
         let workspace_canon = std::fs::canonicalize(&workspace)
             .map_err(|error| format!("当前项目工作区不存在 {}：{error}", workspace.display()))?;
@@ -2782,8 +2791,13 @@ impl AgentPlugin {
         };
         let canonical =
             std::fs::canonicalize(&candidate).map_err(|_| format!("文件不存在：{raw_path}"))?;
-        if !canonical.starts_with(&workspace_canon) {
-            return Err("文件路径超出当前项目工作区".to_string());
+        let allow_outside = self
+            .bridge
+            .allows_outside_workspace(policy_session_id, root_session_id);
+        if !canonical.starts_with(&workspace_canon) && !allow_outside {
+            return Err(
+                "文件路径超出当前项目工作区（仅完全权限会话可访问工作区外文件）".to_string(),
+            );
         }
         let metadata = std::fs::metadata(&canonical)
             .map_err(|error| format!("读取文件元数据失败：{error}"))?;
@@ -10148,6 +10162,60 @@ mod tests {
                 panic!("{name} should reject {args:?}");
             };
         }
+    }
+
+    #[test]
+    fn full_access_session_previews_and_downloads_files_outside_workspace() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let outside = temp.path().join("outside.txt");
+        std::fs::write(&outside, "outside").expect("outside file");
+        let relative_outside = temp.path().join("workspace").join("relative.txt");
+        std::fs::write(&relative_outside, "relative").expect("relative outside file");
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": state["session_id"], "mode": "full_access"}),
+        );
+        let absolute = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({"session_id": state["session_id"], "path": outside}),
+        );
+        assert_eq!(absolute["kind"], "text");
+        assert_eq!(absolute["text"], "outside");
+        let relative = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({"session_id": state["session_id"], "path": "../relative.txt"}),
+        );
+        assert_eq!(relative["text"], "relative");
+        let download = call_json(
+            &mut plugin,
+            "file_download",
+            &json!({"session_id": state["session_id"], "path": outside}),
+        );
+        assert_eq!(
+            download["base64"],
+            base64::engine::general_purpose::STANDARD.encode("outside")
+        );
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": state["session_id"], "mode": "workspace_write"}),
+        );
+        let ToolOutcome::Error(_) = plugin.call(
+            "file_preview",
+            &json!({"session_id": state["session_id"], "path": outside}),
+        ) else {
+            panic!("workspace_write session should reject workspace-outside files");
+        };
     }
 
     #[test]
