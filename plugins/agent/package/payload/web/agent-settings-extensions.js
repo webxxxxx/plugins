@@ -18,8 +18,8 @@ function el(tag, className, text) {
 
 function sourceText(extension) {
   const source = extension.source || {};
-  if (source.kind === 'builtin') return '内置';
   const version = source.version ? ` v${source.version}` : '';
+  if (source.kind === 'builtin') return `内置${version}`;
   return `插件 ${source.pluginId || extension.pluginId}${version}`;
 }
 

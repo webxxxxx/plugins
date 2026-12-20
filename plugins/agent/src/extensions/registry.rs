@@ -155,10 +155,15 @@ impl ExtensionRegistry {
             .map(|record| (record.id.clone(), self.view_json(record)))
             .collect();
         for (id, enabled) in &self.enabled {
-            if !*enabled || self.catalog.contains(id) {
+            if self.catalog.contains(id) {
                 continue;
             }
             let (plugin_id, extension_id) = id.split_once('/').unwrap_or(("", id.as_str()));
+            let source_kind = if plugin_id == "agent" {
+                "builtin"
+            } else {
+                "plugin"
+            };
             items.push((
                 id.clone(),
                 json!({
@@ -173,10 +178,10 @@ impl ExtensionRegistry {
                     "permissions": [],
                     "icon": Value::Null,
                     "source": {
-                        "kind": "plugin",
+                        "kind": source_kind,
                         "pluginId": plugin_id,
                     },
-                    "enabled": true,
+                    "enabled": *enabled,
                     "status": "missing",
                     "reason": "来源插件未安装，或扩展声明已移除",
                     "configurable": false,
@@ -221,9 +226,13 @@ impl ExtensionRegistry {
         if !self.catalog.contains(id) && !self.enabled.contains_key(id) {
             return Err(format!("未知扩展：{id}"));
         }
-        self.enabled.insert(id.to_string(), enabled);
+        // 先写盘成功再更新内存，写失败时不留下与磁盘不一致的启用状态。
+        let mut next = self.enabled.clone();
+        next.insert(id.to_string(), enabled);
+        save_enabled(data_dir, &next)?;
+        self.enabled = next;
         self.revision = self.revision.wrapping_add(1);
-        save_enabled(data_dir, &self.enabled)
+        Ok(())
     }
 }
 
@@ -422,6 +431,71 @@ mod tests {
             .expect("missing");
         assert_eq!(missing["status"], "missing");
         assert_eq!(missing["reason"], "来源插件未安装，或扩展声明已移除");
+    }
+
+    #[test]
+    fn disabled_or_missing_entries_keep_the_missing_status_and_kind() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mut registry = registry(temp.path());
+        registry.replace_external(vec![
+            plugin("deck", true, ext("board", "panel", json!(["context.read"]))),
+            plugin(
+                "other",
+                true,
+                ext("ghost", "panel", json!(["context.read"])),
+            ),
+        ]);
+        registry
+            .set_enabled("deck/board", false, temp.path())
+            .expect("disable");
+        registry
+            .set_enabled("other/ghost", false, temp.path())
+            .expect("disable");
+        // 内置扩展从清单移除后，持久化里仍保留它的启用状态。
+        registry.enabled.insert("agent/ghost".to_string(), false);
+        registry.replace_external(vec![]);
+        let value: Value = serde_json::from_str(&registry.list_json()).expect("json");
+        let items = value["extensions"].as_array().expect("items");
+        let board = items
+            .iter()
+            .find(|item| item["id"] == "deck/board")
+            .expect("deck/board missing");
+        assert_eq!(board["status"], "missing");
+        assert_eq!(board["enabled"], false);
+        assert_eq!(board["source"]["kind"], "plugin");
+        let builtin = items
+            .iter()
+            .find(|item| item["id"] == "agent/ghost")
+            .expect("builtin missing");
+        assert_eq!(builtin["status"], "missing");
+        assert_eq!(builtin["enabled"], false);
+        assert_eq!(builtin["source"]["kind"], "builtin");
+    }
+
+    #[test]
+    fn a_failed_persist_does_not_change_in_memory_enable_state() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mut registry = registry(temp.path());
+        registry.replace_external(vec![plugin(
+            "deck",
+            true,
+            ext("board", "panel", json!(["context.read"])),
+        )]);
+        // 用一个不存在的目录作为 data_dir，让写入失败。
+        let missing = temp.path().join("missing-dir");
+        let error = registry
+            .set_enabled("deck/board", true, &missing)
+            .expect_err("write failure");
+        assert!(error.contains("写入"), "{error}");
+        let value: Value = serde_json::from_str(&registry.list_json()).expect("json");
+        let board = value["extensions"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["id"] == "deck/board")
+            .expect("deck/board");
+        assert_eq!(board["enabled"], false);
+        assert_eq!(board["status"], "disabled");
     }
 
     #[test]

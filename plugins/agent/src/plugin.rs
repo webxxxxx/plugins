@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool,
@@ -498,6 +498,9 @@ struct McpServer {
 const HOST_RESIDENT_TOOL_LIMIT: usize = 8;
 /// 宿主 MCP 出站组件里预留给宿主工具桥接的 server 名；由 `host_tools` 统一控制，不按项目分配。
 const HOST_TOOL_SERVER: &str = "local";
+/// 外部扩展目录缓存的有效期：过期后 `extensions_list` 自动重新读取宿主插件
+/// 目录，使安装/启停插件的变化无需重启 Agent 就能反映到设置页。
+const EXTENSION_REFRESH_TTL: Duration = Duration::from_secs(5);
 /// 宿主内置桥接 server：允许经 host_tools 暴露宿主工具，但禁止按项目分配。
 const RESERVED_MCP_SERVERS: &[&str] = &[HOST_TOOL_SERVER];
 /// 保留能力命名空间：任何 MCP server 都不能向 agent 暴露这些工具。
@@ -1814,6 +1817,10 @@ pub struct AgentPlugin {
     extensions: StdMutex<ExtensionRegistry>,
     /// 首次能力调用时从宿主插件目录刷新外部扩展声明。
     extension_host_pending: bool,
+    /// 是否处于可用宿主 Peer 的模式；单元测试/独立运行时不自动访问宿主。
+    extension_host_available: bool,
+    /// 上次成功读取宿主插件目录的时刻，用于扩展目录缓存过期。
+    extension_refreshed_at: StdMutex<Option<Instant>>,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
 }
 
@@ -1955,6 +1962,8 @@ impl AgentPlugin {
             host_tools_pending,
             extensions: StdMutex::new(extensions),
             extension_host_pending,
+            extension_host_available: defer_host_tools,
+            extension_refreshed_at: StdMutex::new(None),
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
         })
     }
@@ -2011,7 +2020,37 @@ impl AgentPlugin {
         let before = registry.model_prompt();
         registry.replace_external(plugins);
         let after = registry.model_prompt();
+        drop(registry);
+        *self
+            .extension_refreshed_at
+            .lock()
+            .expect("extension refresh timestamp lock poisoned") = Some(Instant::now());
         Ok(before != after)
+    }
+
+    /// 扩展目录缓存过期时自动重新发现；失败保留现有缓存并记录日志。
+    fn refresh_extensions_if_stale(&self) {
+        if !self.extension_host_available {
+            return;
+        }
+        let stale = self
+            .extension_refreshed_at
+            .lock()
+            .expect("extension refresh timestamp lock poisoned")
+            .map_or(true, |at| at.elapsed() >= EXTENSION_REFRESH_TTL);
+        if !stale {
+            return;
+        }
+        match self.refresh_extensions_from_host() {
+            Ok(changed) => {
+                if changed {
+                    if let Err(error) = self.rebuild_core_for_new_sessions() {
+                        log_warn!("刷新 Agent 扩展语法后重建核心失败：{error}");
+                    }
+                }
+            }
+            Err(error) => log_warn!("刷新 Agent 扩展目录失败：{error}"),
+        }
     }
 
     fn extensions_list_payload(&self) -> String {
@@ -2033,6 +2072,7 @@ impl AgentPlugin {
 
     fn extensions_list(&self, arguments: &Value) -> Result<String, String> {
         Self::ensure_no_arguments(arguments, "extensions_list")?;
+        self.refresh_extensions_if_stale();
         Ok(self.extensions_list_payload())
     }
 
@@ -10096,6 +10136,14 @@ mod tests {
             *calls.lock().expect("counter lock poisoned"),
             vec!["call".to_string(), "tools".to_string(), "call".to_string()]
         );
+        // TTL 内读取扩展列表复用缓存；手动刷新才会再次访问宿主目录。
+        let before = calls.lock().expect("counter lock poisoned").len();
+        let listed = call_json(&mut plugin, "extensions_list", &json!({}));
+        assert_eq!(listed["ok"], true);
+        assert_eq!(calls.lock().expect("counter lock poisoned").len(), before);
+        let refreshed = call_json(&mut plugin, "extensions_refresh", &json!({}));
+        assert_eq!(refreshed["ok"], true);
+        assert_eq!(calls.lock().expect("counter lock poisoned").len(), before + 1);
     }
 
     #[test]
