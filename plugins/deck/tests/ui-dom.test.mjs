@@ -196,7 +196,31 @@ const pluginUiStub = `export function pluginUI() {
     async invoke(name, args = {}) {
       globalThis.__panelCalls.push({ name, args });
       document.body.dataset.calls = JSON.stringify(globalThis.__panelCalls);
-      if (name === 'snapshot') return JSON.stringify(globalThis.__panelSnapshot);
+      if (name === 'snapshot') {
+        const ws = String(args.workspace ?? '');
+        const tr = String(args.trackerRoot ?? '');
+        if (ws.includes('other') && ws.endsWith('.scratch') && !tr) {
+          return JSON.stringify({
+            ...globalThis.__panelSnapshot,
+            workspace: ws,
+            trackerRoot: '.scratch',
+            efforts: [],
+            warnings: [],
+          });
+        }
+        if (ws.includes('other') && tr === '.scratch') {
+          return JSON.stringify({
+            ...(globalThis.__panelOtherSnapshot ?? globalThis.__panelSnapshot),
+            workspace: ws,
+            trackerRoot: tr,
+            warnings: [],
+          });
+        }
+        return JSON.stringify({
+          ...globalThis.__panelSnapshot,
+          workspace: ws || globalThis.__panelSnapshot.workspace,
+        });
+      }
       if (name === 'map_tickets') return JSON.stringify(globalThis.__panelMap);
       if (name === 'issue_detail') {
         const detail = globalThis.__panelDetails[args.id];
@@ -236,12 +260,7 @@ const pluginUiStub = `export function pluginUI() {
           tickets: [],
           edges: [],
         };
-        return JSON.stringify({
-          effort,
-          title: effort,
-          path: '.scratch/' + effort,
-          created: true,
-        });
+        return JSON.stringify({ effort, title: effort, path: '.scratch/' + effort });
       }
       if (name === 'issue_update') {
         const detail = globalThis.__panelDetails[args.id];
@@ -443,8 +462,8 @@ await runCheck(
     const reveal = messages.find((message) => message.type === 'revealPath');
     const prompts = messages.filter((message) => message.type === 'insertPrompt');
     body.dataset.actions = String(
-      open?.path === '.scratch/alpha/issues/01-first.md' &&
-        reveal?.path === '.scratch/alpha/issues/01-first.md' &&
+      open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/issues/01-first.md' &&
+        reveal?.path === 'D:\\\\work\\\\proj/.scratch/alpha/issues/01-first.md' &&
         prompts.length === 2 &&
         prompts.some((message) => message.text.includes('开始处理 Deck 任务：第一张票') && message.send === false) &&
         prompts.some((message) => message.text.includes('继续 Deck 地图工作：Alpha 地图')),
@@ -553,7 +572,7 @@ await runCheck(
   `globalThis.__panelSnapshot = {
     ...globalThis.__panelSnapshot,
     efforts: [],
-    warnings: ['未找到本地 Markdown tracker 目录：.scratch'],
+    warnings: [],
   };
   setTimeout(async () => {
     window.postMessage(
@@ -603,3 +622,216 @@ await runCheck(
   4500,
 );
 console.log('deck panel init tracker test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelOtherSnapshot = { ...globalThis.__panelSnapshot };
+  globalThis.__panelSnapshot = {
+    ...globalThis.__panelSnapshot,
+    efforts: [],
+    warnings: [],
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const body = document.body;
+    const locationButton = [...document.querySelectorAll('button')].find(
+      (node) => node.textContent.trim() === 'Tracker 位置',
+    );
+    const before = Boolean(locationButton);
+    locationButton?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const input = document.querySelector('.deck-location .deck-input');
+    if (input) {
+      input.value = 'D:\\\\work\\\\other\\\\.scratch';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const associate = [...document.querySelectorAll('button')].find(
+      (node) => node.textContent.trim() === '关联位置',
+    );
+    associate?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const calls = globalThis.__panelCalls ?? [];
+    const triedWorkspace = calls.some(
+      (call) =>
+        call.name === 'snapshot' &&
+        call.args.workspace === 'D:\\\\work\\\\other\\\\.scratch' &&
+        call.args.trackerRoot === '',
+    );
+    const triedTracker = calls.some(
+      (call) =>
+        call.name === 'snapshot' &&
+        call.args.workspace === 'D:\\\\work\\\\other' &&
+        call.args.trackerRoot === '.scratch',
+    );
+    const effortButton = document.querySelector('.deck-effort');
+    const stored = JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}');
+    const mapping = stored['D:\\\\work\\\\proj'];
+    const header = document.getElementById('workspace_line')?.textContent ?? '';
+    body.dataset.location = String(
+      before &&
+        triedWorkspace &&
+        triedTracker &&
+        effortButton?.dataset?.effort === 'alpha' &&
+        mapping?.workspace === 'D:\\\\work\\\\other' &&
+        mapping?.trackerRoot === '.scratch' &&
+        header.includes('D:\\\\work\\\\other\\\\.scratch'),
+    );
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'context',
+        sessionId: 's2',
+        workspace: 'D:\\\\work\\\\new',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const switched = (globalThis.__panelCalls ?? []).some(
+      (call) =>
+        call.name === 'snapshot' &&
+        call.args.workspace === 'D:\\\\work\\\\new' &&
+        call.args.trackerRoot === '',
+    );
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'context',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 450));
+    const restored = (globalThis.__panelCalls ?? [])
+      .filter(
+        (call) =>
+          call.name === 'snapshot' &&
+          call.args.workspace === 'D:\\\\work\\\\other' &&
+          call.args.trackerRoot === '.scratch',
+      )
+      .length >= 2;
+    body.dataset.context = String(
+      switched && restored && document.querySelector('.deck-effort')?.dataset?.effort === 'alpha',
+    );
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === 'Tracker 位置')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '使用当前工作区')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 450));
+    const cleared = !JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
+      'D:\\\\work\\\\proj'
+    ];
+    const currentCall = (globalThis.__panelCalls ?? [])
+      .filter(
+        (call) =>
+          call.name === 'snapshot' &&
+          call.args.workspace === 'D:\\\\work\\\\proj' &&
+          call.args.trackerRoot === '',
+      )
+      .length >= 2;
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === 'Tracker 位置')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const emptyInput = document.querySelector('.deck-location .deck-input');
+    if (emptyInput) {
+      emptyInput.value = 'D:\\\\work\\\\empty';
+      emptyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '关联位置')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 450));
+    const emptyMapping = JSON.parse(localStorage.getItem('deck.tracker.locations.v1') || '{}')[
+      'D:\\\\work\\\\proj'
+    ];
+    const emptyTitle = document.querySelector('.deck-init .deck-card-title')?.textContent ?? '';
+    const initInput = document.querySelector('.deck-init .deck-input');
+    if (initInput) {
+      initInput.value = 'alpha';
+      initInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '初始化本地 tracker')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const emptyInit = (globalThis.__panelCalls ?? []).find(
+      (call) => call.name === 'init_tracker',
+    );
+    body.dataset.emptyinit = String(
+      cleared &&
+        currentCall &&
+        emptyMapping?.workspace === 'D:\\\\work\\\\empty' &&
+        emptyMapping?.trackerRoot === '' &&
+        emptyTitle.includes('关联的位置尚未包含 tracker') &&
+        emptyInit?.args?.workspace === 'D:\\\\work\\\\empty' &&
+        document.querySelector('.deck-effort')?.dataset?.effort === 'alpha',
+    );
+  }, 1600);`,
+  { location: 'true', context: 'true', emptyinit: 'true' },
+  7500,
+);
+console.log('deck panel tracker location test passed');
+
+await runCheck(
+  browser,
+  `localStorage.setItem(
+    'deck.tracker.locations.v1',
+    JSON.stringify({
+      'D:\\\\work\\\\proj': {
+        workspace: 'D:\\\\work\\\\other',
+        trackerRoot: '.scratch',
+        label: 'D:\\\\work\\\\other\\\\.scratch',
+      },
+    }),
+  );
+  globalThis.__panelOtherSnapshot = { ...globalThis.__panelSnapshot };
+  globalThis.__panelSnapshot = { ...globalThis.__panelSnapshot, efforts: [], warnings: [] };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    const calls = globalThis.__panelCalls ?? [];
+    const header = document.getElementById('workspace_line')?.textContent ?? '';
+    document.body.dataset.restore = String(
+      calls.some(
+        (call) =>
+          call.name === 'snapshot' &&
+          call.args.workspace === 'D:\\\\work\\\\other' &&
+          call.args.trackerRoot === '.scratch',
+      ) &&
+        document.querySelector('.deck-effort')?.dataset?.effort === 'alpha' &&
+        header.includes('D:\\\\work\\\\other\\\\.scratch'),
+    );
+  }, 600);`,
+  { restore: 'true' },
+  4000,
+);
+console.log('deck panel tracker location restore test passed');

@@ -1,13 +1,6 @@
 {
   "versions": [
     {
-      "version": "0.2.2",
-      "date": "2026-12-20",
-      "changes": [
-        "面板空状态新增“初始化本地 tracker”按钮与 effort 名称输入：调用 init_tracker 在当前工作区创建 .scratch/<effort> 的 map.md/spec.md/issues 骨架并刷新快照，只读后端禁用；修复 Agent 顶栏面板入口按钮宽度被压缩导致文字重叠，并让面板上下文使用当前会话/项目工作区而非工作区根目录。"
-      ]
-    },
-    {
       "version": "0.2.1",
       "date": "2026-12-20",
       "changes": [

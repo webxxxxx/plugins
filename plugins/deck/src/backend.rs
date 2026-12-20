@@ -131,6 +131,17 @@ impl BackendRegistry {
         config: &Config,
         workspace_arg: Option<&str>,
     ) -> Result<Box<dyn TrackerBackend>, String> {
+        self.select_with_location(config, workspace_arg, None)
+    }
+
+    /// 选择后端并允许调用方覆盖 tracker_root：`Some("")` 表示强制自动探测并忽略
+    /// Deck 插件配置里的 workspace/tracker_root（面板路径）；`None` 保留配置回退。
+    pub fn select_with_location(
+        &self,
+        config: &Config,
+        workspace_arg: Option<&str>,
+        tracker_root_override: Option<&str>,
+    ) -> Result<Box<dyn TrackerBackend>, String> {
         let raw = workspace_arg
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -150,9 +161,20 @@ impl BackendRegistry {
         } else {
             config.backend.as_str()
         };
+        let tracker_root = match tracker_root_override {
+            None => config.tracker_root.clone(),
+            Some(value) => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(trimmed))
+                }
+            }
+        };
         let request = BackendRequest {
             workspace,
-            tracker_root: config.tracker_root.clone(),
+            tracker_root,
             read_only: config.read_only,
         };
         self.select_named(id, &request)

@@ -5,13 +5,20 @@ import {
   groupIssues,
   issueBlockedByOpen,
   issuePrompt,
+  isAbsoluteLocalPath,
+  joinLocalPath,
+  locationArgs,
   mapPrompt,
   nextStatus,
+  normalizeLocalPath,
   normalizeTheme,
+  readTrackerLocations,
   resolveBlockers,
+  splitTrackerPath,
   statusLabel,
   summaryLine,
   workspaceArgs,
+  writeTrackerLocations,
 } from '../package/payload/web/deck-panel-model.js';
 
 const tickets = [
@@ -36,6 +43,12 @@ assert.equal(resolveBlockers({ blockedByIds: ['missing'] }, tickets)[0].title, '
 const prompt = issuePrompt({ ...tickets[2], path: '.scratch/x/issues/01-a.md', status: 'open' }, 'start');
 assert.match(prompt, /开始处理 Deck 任务：第一张/);
 assert.match(prompt, /路径：\.scratch\/x\/issues\/01-a\.md/);
+const externalPrompt = issuePrompt(
+  { ...tickets[2], path: '.scratch/x/issues/01-a.md', status: 'open' },
+  'start',
+  'D:\\work\\other',
+);
+assert.match(externalPrompt, /路径：D:\\work\\other\/\.scratch\/x\/issues\/01-a\.md/);
 assert.match(prompt, /标签：ui/);
 assert.match(prompt, /正文/);
 const continued = issuePrompt({ ...tickets[2], body: 'x'.repeat(3000) }, 'continue');
@@ -53,11 +66,67 @@ assert.match(map, /\.scratch\/x\/map\.md/);
 assert.match(map, /#1 第一张/);
 assert.match(map, /#2 第二张/);
 assert.doesNotMatch(map, /#3 已完成/);
+const externalMap = mapPrompt(
+  'x',
+  {
+    title: '地图标题',
+    map: { path: '.scratch/x/map.md' },
+    spec: { path: '.scratch/x/spec.md' },
+    tickets,
+  },
+  'continue',
+  'D:\\work\\other',
+);
+assert.match(externalMap, /地图：D:\\work\\other\/\.scratch\/x\/map\.md/);
+assert.match(externalMap, /#1 第一张（D:\\work\\other\/\.scratch\/x\/issues\/01-a\.md）/);
 
 assert.equal(normalizeTheme('dark'), 'dark');
 assert.equal(normalizeTheme('weird'), 'light');
 assert.deepEqual(workspaceArgs('D:/work'), { workspace: 'D:/work' });
 assert.deepEqual(workspaceArgs(''), {});
+assert.equal(normalizeLocalPath('  D:\\work\\proj\\  '), 'D:\\work\\proj');
+assert.equal(isAbsoluteLocalPath('D:\\work\\proj'), true);
+assert.equal(isAbsoluteLocalPath('C:/work'), true);
+assert.equal(isAbsoluteLocalPath('/repo/.scratch'), true);
+assert.equal(isAbsoluteLocalPath('relative/project'), false);
+assert.deepEqual(splitTrackerPath('D:\\work\\proj\\.scratch'), {
+  parent: 'D:\\work\\proj',
+  name: '.scratch',
+  path: 'D:\\work\\proj\\.scratch',
+});
+assert.deepEqual(splitTrackerPath('/repo/.scratch/'), {
+  parent: '/repo',
+  name: '.scratch',
+  path: '/repo/.scratch',
+});
+assert.equal(joinLocalPath('D:\\work\\proj', '.scratch/alpha/issues/01-a.md'), 'D:\\work\\proj/.scratch/alpha/issues/01-a.md');
+assert.equal(joinLocalPath('D:\\work\\proj', 'D:\\other\\file.md'), 'D:\\other\\file.md');
+assert.deepEqual(locationArgs({ workspace: 'D:\\work\\proj', trackerRoot: '' }), {
+  workspace: 'D:\\work\\proj',
+  trackerRoot: '',
+});
+const memoryStorage = {
+  data: new Map(),
+  getItem(key) {
+    return this.data.get(key) ?? null;
+  },
+  setItem(key, value) {
+    this.data.set(key, String(value));
+  },
+  removeItem(key) {
+    this.data.delete(key);
+  },
+};
+writeTrackerLocations(memoryStorage, {
+  'D:\\work\\proj': { workspace: 'D:\\other', trackerRoot: '.scratch', label: 'D:\\other\\.scratch' },
+});
+assert.deepEqual(readTrackerLocations(memoryStorage)['D:\\work\\proj'], {
+  workspace: 'D:\\other',
+  trackerRoot: '.scratch',
+  label: 'D:\\other\\.scratch',
+});
+writeTrackerLocations(memoryStorage, {});
+assert.equal(readTrackerLocations(memoryStorage)['D:\\work\\proj'], undefined);
 assert.equal(canEdit({ writable: true, capabilities: { write: true, labels: true } }), true);
 assert.equal(canEdit({ writable: false, capabilities: { write: true, labels: true } }), false);
 assert.equal(nextStatus({ isOpen: true }), 'done');

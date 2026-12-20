@@ -878,7 +878,6 @@ impl TrackerBackend for LocalMarkdownBackend {
             effort: effort.clone(),
             title,
             path: self.workspace.relative(&effort_dir)?,
-            created: true,
         })
     }
 
@@ -1226,7 +1225,6 @@ mod tests {
             .expect("init");
         assert_eq!(created.effort, "alpha");
         assert_eq!(created.path, ".scratch/alpha");
-        assert!(created.created);
         let snapshot = backend.snapshot().expect("snapshot");
         assert_eq!(snapshot.efforts.len(), 1);
         let effort = &snapshot.efforts[0];
@@ -1315,6 +1313,24 @@ mod tests {
             .select(&config, None)
             .expect("auto");
         assert_eq!(backend.id(), "local-markdown");
+        config.tracker_root = Some(std::path::PathBuf::from(".missing"));
+        let backend = BackendRegistry::builtin()
+            .select_with_location(&config, None, Some(""))
+            .expect("explicit empty override ignores config tracker_root");
+        assert_eq!(backend.snapshot().expect("snapshot").efforts.len(), 2);
+        let backend = BackendRegistry::builtin()
+            .select_with_location(&config, None, Some(".scratch"))
+            .expect("explicit tracker root");
+        assert_eq!(backend.snapshot().expect("snapshot").efforts.len(), 2);
+        let missing =
+            BackendRegistry::builtin().select_with_location(&config, None, Some(".missing"));
+        let missing = missing.expect("missing override selected");
+        assert!(missing
+            .snapshot()
+            .expect("missing tracker snapshot")
+            .efforts
+            .is_empty());
+        config.tracker_root = None;
         config.backend = "missing-adapter".into();
         let error = BackendRegistry::builtin()
             .select(&config, None)

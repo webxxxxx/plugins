@@ -5,15 +5,21 @@ import { pluginUI } from './plugin-ui.mjs';
 import {
   canEdit,
   groupIssues,
+  isAbsoluteLocalPath,
   issueBlockedByOpen,
   issuePrompt,
+  joinLocalPath,
+  locationArgs,
   mapPrompt,
   nextStatus,
+  normalizeLocalPath,
   normalizeTheme,
+  readTrackerLocations,
   resolveBlockers,
+  splitTrackerPath,
   statusLabel,
   summaryLine,
-  workspaceArgs,
+  writeTrackerLocations,
 } from './deck-panel-model.js';
 
 const ui = pluginUI();
@@ -30,6 +36,10 @@ function createPanel() {
     error: '',
     notice: '',
     initEffort: 'default',
+    locations: {},
+    locationOpen: false,
+    locationDraft: '',
+    locationError: '',
     hosted: false,
     host: {
       workspace: '',
@@ -39,6 +49,15 @@ function createPanel() {
     },
   };
   let noticeTimer = null;
+
+  function panelStorage() {
+    try {
+      return globalThis.localStorage ?? null;
+    } catch {
+      return null;
+    }
+  }
+  state.locations = readTrackerLocations(panelStorage());
 
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -86,6 +105,8 @@ function createPanel() {
       state.host.sessionId = data.sessionId ?? null;
       state.host.locale = typeof data.locale === 'string' ? data.locale : 'zh-CN';
       applyTheme(data.theme);
+      state.locationDraft = '';
+      state.locationError = '';
       sendToHost({ type: 'ready' });
       loadSnapshot({ resetSelection: true });
       return;
@@ -99,14 +120,119 @@ function createPanel() {
       const changed = nextWorkspace !== state.host.workspace;
       state.host.workspace = nextWorkspace;
       state.host.sessionId = data.sessionId ?? null;
-      if (changed) loadSnapshot({ resetSelection: true });
-      else renderHeader();
+      if (changed) {
+        state.locationOpen = false;
+        state.locationDraft = '';
+        state.locationError = '';
+        loadSnapshot({ resetSelection: true });
+      } else renderHeader();
+    }
+  }
+
+  function currentLocation() {
+    const key = state.host.workspace || '';
+    const saved = state.locations[key];
+    if (saved) return saved;
+    return { workspace: state.host.workspace || '', trackerRoot: '', label: '' };
+  }
+
+  function locationLabel(location = currentLocation()) {
+    return (
+      location.label ||
+      joinLocalPath(location.workspace || state.host.workspace, location.trackerRoot) ||
+      state.host.workspace ||
+      ''
+    );
+  }
+
+  function rememberLocation(location) {
+    const key = state.host.workspace || '';
+    state.locations = { ...state.locations, [key]: location };
+    writeTrackerLocations(panelStorage(), state.locations);
+  }
+
+  function forgetLocation() {
+    const key = state.host.workspace || '';
+    const next = { ...state.locations };
+    delete next[key];
+    state.locations = next;
+    writeTrackerLocations(panelStorage(), state.locations);
+  }
+
+  async function rpcAt(location, name, args = {}) {
+    if (!location?.workspace) {
+      throw new Error('缺少当前会话工作区，无法定位 tracker（面板不会回退到 Deck 插件配置）');
+    }
+    const raw = await ui.invoke(name, { ...locationArgs(location), ...args });
+    return JSON.parse(raw);
+  }
+
+  async function probeLocation(location) {
+    try {
+      const snapshot = await rpcAt(location, 'snapshot', {});
+      return snapshot && typeof snapshot === 'object' ? snapshot : null;
+    } catch {
+      return null;
     }
   }
 
   async function rpc(name, args = {}) {
-    const raw = await ui.invoke(name, { ...workspaceArgs(state.host.workspace), ...args });
-    return JSON.parse(raw);
+    return rpcAt(currentLocation(), name, args);
+  }
+
+  async function associateLocation(rawValue) {
+    const raw = normalizeLocalPath(rawValue);
+    state.locationError = '';
+    if (!raw) {
+      state.locationError = '请输入 tracker 或项目目录的绝对路径。';
+      render();
+      return;
+    }
+    if (!isAbsoluteLocalPath(raw)) {
+      state.locationError = '请输入绝对路径，例如 D:\\project 或 D:\\project\\.scratch。';
+      render();
+      return;
+    }
+    const workspaceLocation = { workspace: raw, trackerRoot: '', label: raw };
+    const workspaceSnapshot = await probeLocation(workspaceLocation);
+    let found = null;
+    if (workspaceSnapshot) {
+      found = workspaceLocation;
+      const parts = splitTrackerPath(raw);
+      if (parts) {
+        const trackerLocation = {
+          workspace: parts.parent,
+          trackerRoot: parts.name,
+          label: raw,
+        };
+        const trackerSnapshot = await probeLocation(trackerLocation);
+        const hasEfforts =
+          Array.isArray(trackerSnapshot?.efforts) && trackerSnapshot.efforts.length > 0;
+        if (hasEfforts || parts.name.toLowerCase() === '.scratch') {
+          found = trackerLocation;
+        }
+      }
+    }
+    if (!found) {
+      state.locationError =
+        '该位置不存在或不可访问；请输入已存在的项目目录或 tracker 根目录的绝对路径。';
+      state.locationOpen = true;
+      render();
+      return;
+    }
+    rememberLocation(found);
+    state.locationOpen = false;
+    state.locationDraft = found.label;
+    state.locationError = '';
+    await loadSnapshot({ resetSelection: true });
+  }
+
+  function useWorkspaceLocation() {
+    forgetLocation();
+    state.locationOpen = false;
+    state.locationError = '';
+    state.locationDraft = '';
+    loadSnapshot({ resetSelection: true });
   }
 
   async function loadSnapshot({ resetSelection = false } = {}) {
@@ -250,7 +376,7 @@ function createPanel() {
     if (!state.detail) return;
     sendToHost({
       type: 'insertPrompt',
-      text: issuePrompt(state.detail, mode),
+      text: issuePrompt(state.detail, mode, state.snapshot?.workspace ?? ''),
       send: false,
     });
     showNotice('已把提示词填入 Agent 输入框');
@@ -260,20 +386,31 @@ function createPanel() {
     if (!state.activeEffort || !state.mapView) return;
     sendToHost({
       type: 'insertPrompt',
-      text: mapPrompt(state.activeEffort, state.mapView, mode),
+      text: mapPrompt(
+        state.activeEffort,
+        state.mapView,
+        mode,
+        state.snapshot?.workspace ?? '',
+      ),
       send: false,
     });
     showNotice('已把地图提示词填入 Agent 输入框');
   }
 
+  function absoluteOpenPath(path) {
+    const base =
+      state.snapshot?.workspace || currentLocation().workspace || state.host.workspace || '';
+    return joinLocalPath(base, path);
+  }
+
   function openFile(path) {
     if (!path) return;
-    sendToHost({ type: 'openFile', path });
+    sendToHost({ type: 'openFile', path: absoluteOpenPath(path) });
   }
 
   function revealFile(path) {
     if (!path) return;
-    sendToHost({ type: 'revealPath', path });
+    sendToHost({ type: 'revealPath', path: absoluteOpenPath(path) });
   }
 
   function renderHeader() {
@@ -284,12 +421,13 @@ function createPanel() {
     }
     const workspace = byId('workspace_line');
     if (workspace) {
-      workspace.textContent = state.host.workspace
-        ? `工作区：${state.host.workspace}`
-        : '工作区：未提供（可使用 Deck 插件设置里的默认工作区）';
+      const label = locationLabel();
+      workspace.textContent = label ? `Tracker 位置：${label}` : 'Tracker 位置：等待 Agent 工作区';
     }
     const refresh = byId('refresh_button');
     if (refresh) refresh.disabled = state.loading;
+    const location = byId('location_button');
+    if (location) location.disabled = state.loading;
   }
 
   function renderNotice() {
@@ -305,10 +443,7 @@ function createPanel() {
     clear(list);
     if (!state.snapshot) return;
     const efforts = Array.isArray(state.snapshot.efforts) ? state.snapshot.efforts : [];
-    if (efforts.length === 0) {
-      list.append(el('div', 'deck-empty', '当前工作区还没有本地 tracker（.scratch/<effort>/）。'));
-      return;
-    }
+    if (efforts.length === 0) return;
     for (const effort of efforts) {
       const button = el('button', `deck-effort${effort.slug === state.activeEffort ? ' active' : ''}`);
       button.type = 'button';
@@ -548,6 +683,60 @@ function createPanel() {
     container.append(card);
   }
 
+  function renderLocationEditor(container) {
+    if (!state.locationOpen) return;
+    const location = currentLocation();
+    const card = el('section', 'deck-card deck-location');
+    const head = el('div', 'deck-card-head');
+    const titleBox = el('div');
+    titleBox.append(el('div', 'deck-card-title', 'Tracker 位置'));
+    titleBox.append(
+      el(
+        'div',
+        'deck-card-meta',
+        state.host.workspace
+          ? `当前会话工作区：${state.host.workspace}`
+          : '未收到当前会话工作区',
+      ),
+    );
+    head.append(titleBox);
+    const actions = el('div', 'deck-actions');
+    const reset = actionButton('使用当前工作区', () => useWorkspaceLocation());
+    reset.disabled = !state.host.workspace || state.loading;
+    actions.append(reset);
+    head.append(actions);
+    card.append(head);
+    card.append(
+      el(
+        'div',
+        'deck-empty',
+        '关联已有 tracker 的项目目录或 tracker 根目录；可选其它项目路径。读写范围以 Deck 后端权限为准，打开/定位外部文件时由 Agent 权限决定。',
+      ),
+    );
+    const row = el('div', 'deck-init-row');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'deck-input';
+    input.placeholder = '例如 D:\\project 或 D:\\project\\.scratch';
+    input.value = state.locationDraft || location.label || state.host.workspace || '';
+    input.setAttribute('aria-label', 'Tracker 位置');
+    input.addEventListener('input', () => {
+      state.locationDraft = input.value;
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') associateLocation(input.value);
+    });
+    const associate = actionButton('关联位置', () => associateLocation(input.value));
+    associate.classList.add('deck-primary');
+    associate.disabled = state.loading;
+    row.append(input, associate);
+    card.append(row);
+    if (state.locationError) {
+      card.append(el('div', 'deck-error-text', state.locationError));
+    }
+    container.append(card);
+  }
+
   function render() {
     renderHeader();
     renderNotice();
@@ -569,20 +758,32 @@ function createPanel() {
       else if (!state.error) main.append(el('div', 'deck-empty', '等待 Agent 面板上下文…'));
       return;
     }
-    const warnings = Array.isArray(state.snapshot.warnings) ? state.snapshot.warnings : [];
+    renderLocationEditor(main);
+    const warnings = (Array.isArray(state.snapshot.warnings) ? state.snapshot.warnings : []).filter(
+      (warning) => !String(warning).startsWith('未找到本地 Markdown tracker 目录：'),
+    );
     if (warnings.length) {
       const warning = el('div', 'deck-warning');
       warning.textContent = warnings.join(' · ');
       main.append(warning);
     }
     if (!state.activeEffort) {
+      const hasOverride = Boolean(state.locations[state.host.workspace || '']);
       const init = el('section', 'deck-card deck-init');
-      init.append(el('div', 'deck-card-title', '还没有本地 tracker'));
+      init.append(
+        el(
+          'div',
+          'deck-card-title',
+          hasOverride ? '关联的位置尚未包含 tracker' : '当前工作空间尚未初始化 tracker',
+        ),
+      );
       init.append(
         el(
           'div',
           'deck-empty',
-          '当前工作区还没有 .scratch/<effort>/。可以在这里创建默认 map.md、spec.md 与 issues 目录；也可以在 Deck 插件设置里指定其他工作区或 tracker_root。',
+          hasOverride
+            ? '该位置还没有 .scratch/<effort>/；可以改选其它位置，或直接在这里初始化。'
+            : '关联已有的 tracker 位置，或直接在下方创建 .scratch/<effort>/ 的 map.md、spec.md 与 issues 目录骨架。',
         ),
       );
       const row = el('div', 'deck-init-row');
@@ -620,6 +821,14 @@ function createPanel() {
 
   function bind() {
     byId('refresh_button')?.addEventListener('click', () => loadSnapshot());
+    byId('location_button')?.addEventListener('click', () => {
+      state.locationOpen = !state.locationOpen;
+      state.locationError = '';
+      if (state.locationOpen) {
+        state.locationDraft = currentLocation().label || state.host.workspace || '';
+      }
+      render();
+    });
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
   }
