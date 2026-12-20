@@ -59,6 +59,10 @@ struct ReadArgs {
 
 #[async_trait]
 impl Tool for ReadFileTool {
+    fn is_concurrency_safe(&self, _arguments: &Value) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
@@ -243,6 +247,10 @@ struct GrepArgs {
 
 #[async_trait]
 impl Tool for GrepTool {
+    fn is_concurrency_safe(&self, _arguments: &Value) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "grep",
@@ -348,6 +356,10 @@ struct GlobArgs {
 
 #[async_trait]
 impl Tool for GlobTool {
+    fn is_concurrency_safe(&self, _arguments: &Value) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "glob",

@@ -84,6 +84,10 @@ impl Tool for SubagentTool {
         }
     }
 
+    fn is_concurrency_safe(&self, _arguments: &Value) -> bool {
+        true
+    }
+
     async fn execute(
         &self,
         context: &ToolContext,

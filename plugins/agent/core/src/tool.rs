@@ -196,6 +196,13 @@ pub trait Tool: Send + Sync {
         true
     }
 
+    /// 该调用是否可与同一批里的其他调用并行执行。
+    ///
+    /// 只有明确返回 `true` 的调用才会进入并行池；未声明或返回 `false` 的调用按独占屏障处理。
+    fn is_concurrency_safe(&self, _arguments: &Value) -> bool {
+        false
+    }
+
     /// 执行工具。
     async fn execute(
         &self,
