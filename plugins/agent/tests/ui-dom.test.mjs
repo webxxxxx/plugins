@@ -1906,7 +1906,7 @@ const panelExtensions = {
       entry: 'panel.html',
       permissions: ['context.read'],
       placement: 'composer',
-      icon: 'layers',
+      icon: 'taskList',
       source: { kind: 'plugin', pluginId: 'deck', version: '0.1.0', enabled: true },
       enabled: true,
       status: 'active',
@@ -3105,7 +3105,8 @@ await runCheck(
         topIcon.dataset.composerCollapsed === 'true' &&
         getComputedStyle(topIcon).display !== 'none' &&
         topIcon.getBoundingClientRect().width > 0 &&
-        topIcon.querySelector('svg') &&
+        topIcon.querySelector('svg path')?.getAttribute('d') ===
+          'M3 6l2 2 3-4M11 6h9M3 12l2 2 3-4M11 12h9M3 18l2 2 3-4M11 18h7' &&
         getComputedStyle(topIcon.querySelector('span')).display === 'none',
     );
     body.dataset.composerclose = String(
