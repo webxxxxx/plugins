@@ -11,6 +11,7 @@ use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, Tool
 
 use super::path::{resolve_read_root_path, resolve_workspace_path};
 
+const MAX_READ_FILE_BYTES: usize = 128 * 1024;
 const MAX_GREP_MATCHES: usize = 200;
 const MAX_GREP_LINE_CHARS: usize = 300;
 const MAX_GREP_OUTPUT_BYTES: usize = 64 * 1024;
@@ -57,6 +58,10 @@ pub struct ReadFileTool;
 #[derive(Deserialize)]
 struct ReadArgs {
     path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 #[async_trait]
@@ -68,11 +73,21 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取 UTF-8 文本文件；path 通常是工作区相对路径；full_access 模式允许工作区之外的路径；技能资源可使用技能目录给出的绝对路径。",
+            "读取 UTF-8 文本文件；path 通常是工作区相对路径；full_access 模式允许工作区之外的路径；技能资源可使用技能目录给出的绝对路径。单次最多返回 128KB，超出会截断；大文件请用 offset（从 1 开始的行号）和 limit（行数）分段读取。",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string"}
+                    "path": {"type": "string"},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "可选；起始行号（从 1 开始）"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "可选；最多读取的行数"
+                    }
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -86,6 +101,11 @@ impl Tool for ReadFileTool {
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
         let args: ReadArgs = parse_arguments(arguments)?;
+        if matches!(args.offset, Some(0)) || matches!(args.limit, Some(0)) {
+            return Err(ToolError::InvalidArguments(
+                "offset 和 limit 必须大于 0".to_string(),
+            ));
+        }
         let path = if Path::new(&args.path).is_absolute() && !context.full_access {
             resolve_read_root_path(&context.read_roots, &args.path)?
         } else {
@@ -99,7 +119,32 @@ impl Tool for ReadFileTool {
         let content = tokio::fs::read_to_string(&path)
             .await
             .map_err(|error| ToolError::Failed(format!("读取 {} 失败：{error}", args.path)))?;
-        Ok(ToolOutput::success(content))
+        let mut output = if args.offset.is_some() || args.limit.is_some() {
+            let skip = args.offset.unwrap_or(1).saturating_sub(1);
+            let lines: Vec<&str> = content
+                .lines()
+                .skip(skip)
+                .take(args.limit.unwrap_or(usize::MAX))
+                .collect();
+            lines.join("\n")
+        } else {
+            content
+        };
+        if output.len() > MAX_READ_FILE_BYTES {
+            let mut end = MAX_READ_FILE_BYTES;
+            while !output.is_char_boundary(end) {
+                end -= 1;
+            }
+            if let Some(newline) = output[..end].rfind('\n') {
+                end = newline + 1;
+            }
+            output.truncate(end);
+            output.push_str(&format!(
+                "\n\n[内容已截断：单次最多读取 {}KB。请用 offset/limit 分段继续读取。]",
+                MAX_READ_FILE_BYTES / 1024
+            ));
+        }
+        Ok(ToolOutput::success(output))
     }
 }
 

@@ -1056,7 +1056,20 @@ impl SessionInner {
             keep_count += 1;
         }
         if keep_count >= active.len() {
-            return ToolLoopControl::Continue;
+            if active.iter().any(|message| message.role == Role::Tool) {
+                keep_count = 0;
+            } else {
+                return ToolLoopControl::Continue;
+            }
+        }
+        if keep_count > 0
+            && policy.keep_recent_tokens > 0
+            && estimate_context_tokens(&active[active.len() - keep_count..])
+                > policy.keep_recent_tokens
+        {
+            // 单条大工具结果或整组工具交换本身已经超出保留预算时，整体交给摘要，
+            // 不在模型请求里原样保留超大正文。
+            keep_count = 0;
         }
         let keep_start = messages.len() - keep_count;
         let old_messages = &messages[retained_from..keep_start];
@@ -1076,9 +1089,11 @@ impl SessionInner {
                 summary_messages.push(Message::system(SUMMARY_RETRY_NOTE));
             }
             if let Some(previous) = &summary {
+                let budget = summary_char_budget(policy);
+                let previous = truncate_summary_text(previous, (budget / 4).max(1000));
                 summary_messages.push(Message::system(format!("已有摘要：\n{previous}")));
             }
-            summary_messages.extend(old_messages.iter().cloned());
+            summary_messages.extend(bounded_summary_messages(old_messages, policy));
             let summary_request = ModelRequest::new(summary_messages, cancel.clone());
             let stream = tokio::select! {
                 _ = cancel.cancelled() => {
@@ -1822,6 +1837,43 @@ fn sanitize_summary_text(text: &str) -> String {
 }
 
 /// 摘要模型多次输出工具调用标记时的确定性降级摘要，避免中断用户回合。
+const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;
+
+fn summary_char_budget(policy: ContextPolicy) -> usize {
+    (policy.context_window as usize)
+        .saturating_mul(2)
+        .clamp(8_000, 200_000)
+}
+
+fn truncate_summary_text(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut clipped: String = text.chars().take(max_chars).collect();
+    clipped.push_str("\n…[摘要输入已截断]");
+    clipped
+}
+
+/// 摘要请求本身也必须受模型上下文限制：逐条截断超大工具输出，并控制总字符预算。
+fn bounded_summary_messages(old_messages: &[Message], policy: ContextPolicy) -> Vec<Message> {
+    let budget = summary_char_budget(policy);
+    let per_message = (budget / old_messages.len().max(1)).clamp(200, SUMMARY_MESSAGE_CHAR_LIMIT);
+    old_messages
+        .iter()
+        .map(|message| {
+            let mut bounded = message.clone();
+            bounded.content = truncate_summary_text(&bounded.content, per_message);
+            bounded.reasoning = bounded
+                .reasoning
+                .map(|text| truncate_summary_text(&text, per_message.min(1000)));
+            for call in &mut bounded.tool_calls {
+                call.arguments = truncate_summary_text(&call.arguments, per_message.min(1000));
+            }
+            bounded
+        })
+        .collect()
+}
+
 fn fallback_summary(old_messages: &[Message], previous: Option<&str>) -> String {
     let mut out = String::new();
     if let Some(prev) = previous {

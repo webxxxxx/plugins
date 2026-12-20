@@ -117,6 +117,44 @@ async fn builtin_file_tools_operate_inside_workspace() {
 }
 
 #[tokio::test]
+async fn read_file_supports_offset_limit_and_truncates_large_files() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+    let mut large = String::new();
+    for index in 0..4000 {
+        large.push_str(&format!("line-{index:04}-{}\n", "x".repeat(80)));
+    }
+    std::fs::write(temp.path().join("large.txt"), &large).expect("write large");
+    let sliced = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": "large.txt", "offset": 2, "limit": 2}),
+        )
+        .await
+        .expect("read slice");
+    let lines: Vec<&str> = sliced.content.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("line-0001-"));
+    assert!(lines[1].starts_with("line-0002-"));
+    let full = ReadFileTool
+        .execute(&context, json!({"path": "large.txt"}))
+        .await
+        .expect("read large");
+    assert!(
+        full.content.len() <= 128 * 1024 + 256,
+        "read_file 输出超过上限：{} 字节",
+        full.content.len()
+    );
+    assert!(full.content.contains("内容已截断"));
+    assert!(full.content.contains("offset/limit"));
+    let invalid = ReadFileTool
+        .execute(&context, json!({"path": "large.txt", "offset": 0}))
+        .await
+        .expect_err("offset 0 must fail");
+    assert!(matches!(invalid, ToolError::InvalidArguments(_)));
+}
+
+#[tokio::test]
 async fn grep_truncates_long_lines_and_total_output() {
     let temp = tempfile::tempdir().expect("tempdir");
     let context = test_context(temp.path());
