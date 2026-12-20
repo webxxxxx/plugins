@@ -896,6 +896,64 @@ impl TrackerBackend for LocalMarkdownBackend {
         })
     }
 
+    fn revision(&self) -> Result<String, String> {
+        fn walk(
+            root: &Path,
+            dir: &Path,
+            entries: &mut Vec<(String, u64, u64)>,
+            limit: usize,
+        ) -> Result<(), String> {
+            let Ok(read) = fs::read_dir(dir) else {
+                return Ok(());
+            };
+            for entry in read.flatten() {
+                if entries.len() >= limit {
+                    break;
+                }
+                let path = entry.path();
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if metadata.file_type().is_symlink() || entry.file_name().to_string_lossy() == "." {
+                    continue;
+                }
+                if metadata.is_dir() {
+                    walk(root, &path, entries, limit)?;
+                } else if metadata.is_file() {
+                    let relative = path
+                        .strip_prefix(root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .to_string();
+                    let mtime = metadata
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                        .map(|duration| duration.as_nanos() as u64)
+                        .unwrap_or(0);
+                    entries.push((relative, metadata.len(), mtime));
+                }
+            }
+            Ok(())
+        }
+
+        let mut entries = Vec::new();
+        walk(&self.tracker_root, &self.tracker_root, &mut entries, 5000)?;
+        entries.sort();
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for (path, size, mtime) in entries {
+            for byte in path.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            hash ^= size;
+            hash = hash.wrapping_mul(0x100000001b3);
+            hash ^= mtime;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        Ok(format!("{hash:016x}"))
+    }
+
     fn comment_add(&self, request: &CommentAdd) -> Result<Comment, String> {
         self.ensure_writable()?;
         let (_, path) = self.resolve_issue_id(&request.id)?;

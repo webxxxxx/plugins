@@ -1530,6 +1530,44 @@
           "text"
         ]
       }
+    },
+    {
+      "name": "revision",
+      "effect": "read",
+      "desc": "轻量变更探针：返回 tracker 文件与在办表指纹，面板据此决定是否重新读取快照（不读正文）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "当前 Agent 会话工作区；由宿主自动注入"
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "可选 tracker 根目录"
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "可选后端覆盖"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ]
+      }
     }
   ]
 }

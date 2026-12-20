@@ -29,6 +29,7 @@
 | `map_plan_create` | Agent 工具：一次建整张地图骨架（地图 + 子票 + 边），planId 复用已完成结果 |
 | `work_route` | Agent 工具：读取本工作区在办表（按会话分组，默认近 24 小时，可 includeStale） |
 | `probe` | Agent 工具：返回 Deck 工具通道与版本诊断信息 |
+| `revision` | 面板辅助：轻量变更探针，返回 tracker 文件与在办表指纹，供面板决定是否重读快照 |
 | `list_backends` | 列出已注册的后端适配器（本地 Markdown 在前，本地 Git 在后），供面板后端选择器使用 |
 | `pick_directory` | 打开系统文件夹选择器（Windows FolderBrowserDialog / macOS choose folder / Linux zenity/kdialog）；返回所选绝对路径或取消标志，服务会话/无桌面工具时由面板回退内置目录选择器 |
 
@@ -128,8 +129,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   （无标签或 `needs-triage`）数量，并提供“可接/故障/诊断”（打开面板并应用筛选）、“沉淀/交接”
   （把对应提示词填入 Agent 输入框）与“打开任务板”动作；当前会话在办表有记录时还会带 `#票号`
   项。Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。
-- 面板打开后每 4 秒静默刷新快照/在办表（窗口获得焦点、页面重新可见时也会刷新）；Agent 通过
-  `deck_*` 工具或直接写文件改动票面后，胶囊与面板状态会自动更新，无需手动点刷新。
+- 面板刷新对齐 DSH 的探针节奏：面板可见时每 5 秒（DSH `probeIntervalMs`）调用 `revision` 轻量
+  探针，只有 tracker 文件/在办表指纹变化才重新读取快照与在办表；页面隐藏时不探测；窗口获得焦点
+  或重新可见时触发探针并限制 60 秒一次（DSH `syncFocusProbeMinMs`）；面板内操作仍立即刷新。
+  与 DSH 的差异：DSH 通过 Agent 工具写事件立即 patch，我们当前没有工具写事件订阅，Agent 通过
+  `deck_*` 工具写入后最迟在一个 5 秒探针周期内自动更新。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。
 - Agent 工具使用 `deck_*` 名字：Deck 能力名投影为 `deck.context` / `deck.issue_list` 等 canonical 名，
