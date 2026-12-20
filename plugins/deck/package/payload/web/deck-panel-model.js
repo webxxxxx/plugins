@@ -121,12 +121,16 @@ export function filterAndSortTickets(
   { tickets = issues, group = 'all', label = '', sort = 'number' } = {},
 ) {
   const filtered = (issues ?? []).filter((issue) => {
+    const labels = Array.isArray(issue?.labels) ? issue.labels : [];
     if (group === 'open') {
       if (issue?.isOpen === false) return false;
+    } else if (group === 'triage') {
+      if (issue?.isOpen === false) return false;
+      if (labels.length > 0 && !labels.includes('needs-triage')) return false;
     } else if (group !== 'all' && ticketGroupOf(issue, tickets) !== group) {
       return false;
     }
-    if (label && !(issue?.labels ?? []).includes(label)) return false;
+    if (label && !labels.includes(label)) return false;
     return true;
   });
   const byNumber = (left, right) =>
@@ -313,7 +317,7 @@ export function summaryItems(snapshot = {}, workRoute = null) {
       tone: 'amber',
       icon: 'search',
       title: '诊断 = 未完成且待分诊（无标签或 needs-triage）的任务数',
-      action: { type: 'filter', filter: 'open', label: 'needs-triage' },
+      action: { type: 'filter', filter: 'triage', label: '' },
     },
     {
       id: 'fixate',

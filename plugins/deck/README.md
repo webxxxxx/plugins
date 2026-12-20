@@ -96,8 +96,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
   `issue_update` / `comment_add`，展示 efforts、地图/规格、任务列表、详情、标签、阻塞关系
   （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
-- 面板头部只保留一套标题：Agent 宿主只提供无边框 iframe 容器，不画外层标题/关闭条；面板内
-  标题同一行显示后端（带切换图标）与 Tracker 位置（路径后带更改/刷新图标），右侧只留关闭图标。
+- 面板头部只保留一套紧凑的两行标题：第一行标题、后端与 tracker 摘要，第二行 Tracker 位置；
+  后端切换、位置、刷新、关闭图标集中在右侧，头部固定不随内容滚动。整个面板高度锁定在视口内，
+  只有 efforts 侧栏与主内容区各自滚动，避免滚动时标题栏被卷走。
 - 后端图标可切换已注册后端（本地 Markdown、本地 Git）；选择按当前 Agent 工作区保存在插件 `data/preferences.json`
   （`preferences_set`），桌面版/Web 版共享，未选择时跟随插件配置。
 - Tracker 位置图标优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
@@ -129,6 +130,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   （无标签或 `needs-triage`）数量，并提供“可接/故障/诊断”（打开面板并应用筛选）、“沉淀/交接”
   （把对应提示词填入 Agent 输入框）与“打开任务板”动作；当前会话在办表有记录时还会带 `#票号`
   项。Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。
+- 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到跨 effort 的“全部任务”视图，筛选与列表都按
+  整个快照计算，数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。
+  “未完成”筛选按未关闭任务渲染，不会因 stateFilter=open 显示空列表。侧栏顶部提供“全部任务”
+  入口，点选 effort 回到该 effort 的地图/任务视图并清空筛选。每个任务行始终显示标签与 effort
+  标识，颜色与地图标签一致。
 - 面板刷新对齐 DSH 的探针节奏：面板可见时每 5 秒（DSH `probeIntervalMs`）调用 `revision` 轻量
   探针，只有 tracker 文件/在办表指纹变化才重新读取快照与在办表；页面隐藏时不探测；窗口获得焦点
   或重新可见时触发探针并限制 60 秒一次（DSH `syncFocusProbeMinMs`）；面板内操作仍立即刷新。

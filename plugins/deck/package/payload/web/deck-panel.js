@@ -38,6 +38,7 @@ function createPanel() {
     activeEffort: null,
     activeIssueId: null,
     loading: false,
+    global: false,
     error: '',
     notice: '',
     initEffort: 'default',
@@ -129,6 +130,7 @@ function createPanel() {
       state.host.locale = typeof data.locale === 'string' ? data.locale : 'zh-CN';
       state.picker = { ...state.picker, open: false, error: '' };
       state.backendPicker = { ...state.backendPicker, open: false, error: '' };
+      state.global = false;
       state.pendingFilter = normalizeHostFilter(data.filter);
       applyTheme(data.theme);
       sendToHost({ type: 'ready' });
@@ -148,6 +150,7 @@ function createPanel() {
       if (!filter) return;
       state.filter = filter.group;
       state.labelFilter = filter.label;
+      state.global = true;
       state.activeIssueId = null;
       state.detail = null;
       render();
@@ -163,6 +166,7 @@ function createPanel() {
         state.backendPicker = { ...state.backendPicker, open: false, error: '' };
         state.filter = 'all';
         state.labelFilter = '';
+        state.global = false;
         state.commentDraft = '';
         loadWorkspaceState({ resetSelection: true });
       } else {
@@ -173,7 +177,11 @@ function createPanel() {
 
   function normalizeHostFilter(value) {
     if (!value || typeof value !== 'object') return null;
-    if (!['all', 'open', 'takeable', 'claimed', 'blocked', 'closed'].includes(value.group)) {
+    if (
+      !['all', 'open', 'triage', 'takeable', 'claimed', 'blocked', 'closed'].includes(
+        value.group,
+      )
+    ) {
       return null;
     }
     return {
@@ -501,6 +509,7 @@ function createPanel() {
         state.activeIssueId = null;
         state.mapView = null;
         state.detail = null;
+        state.global = false;
         state.commentDraft = '';
       }
       const efforts = Array.isArray(snapshot.efforts) ? snapshot.efforts : [];
@@ -515,6 +524,7 @@ function createPanel() {
       if (pendingFilter) {
         state.filter = pendingFilter.group;
         state.labelFilter = pendingFilter.label;
+        state.global = true;
       }
       if (state.activeEffort) {
         await loadEffort(state.activeEffort, { keepIssue: !resetSelection });
@@ -645,6 +655,7 @@ function createPanel() {
     state.commentDraft = '';
     state.filter = 'all';
     state.labelFilter = '';
+    state.global = false;
     render();
     try {
       await loadEffort(slug, { keepIssue: false });
@@ -791,6 +802,34 @@ function createPanel() {
     if (!state.snapshot) return;
     const efforts = Array.isArray(state.snapshot.efforts) ? state.snapshot.efforts : [];
     if (efforts.length === 0) return;
+    const allIssues = efforts.flatMap((effort) =>
+      Array.isArray(effort.issues) ? effort.issues : [],
+    );
+    const allButton = el(
+      'button',
+      `deck-effort-all${state.global ? ' active' : ''}`,
+    );
+    allButton.type = 'button';
+    allButton.dataset.effort = 'all';
+    allButton.title = '查看全部 effort 的任务';
+    const allHead = el('div', 'deck-effort-head');
+    allHead.append(el('span', 'deck-effort-title', '全部任务'));
+    const allOpen = allIssues.filter((issue) => issue.isOpen !== false).length;
+    allHead.append(el('span', 'deck-effort-count', `${allOpen}/${allIssues.length}`));
+    allButton.append(allHead);
+    allButton.append(
+      el('div', 'deck-effort-meta', `${efforts.length} 个 effort · 跨 effort 汇总`),
+    );
+    allButton.addEventListener('click', () => {
+      state.global = true;
+      state.filter = 'all';
+      state.labelFilter = '';
+      state.activeIssueId = null;
+      state.detail = null;
+      state.commentDraft = '';
+      render();
+    });
+    list.append(allButton);
     for (const effort of efforts) {
       const button = el(
         'button',
@@ -975,6 +1014,7 @@ function createPanel() {
     const filterItems = [
       ['all', '全部'],
       ['open', '未完成'],
+      ['triage', '诊断'],
       ['takeable', '可接'],
       ['claimed', '已认领'],
       ['blocked', '被阻塞'],
@@ -1084,6 +1124,11 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
+    if (issue.effortSlug) {
+      const effortTag = el('span', 'deck-effort-tag', issue.effortSlug);
+      effortTag.title = `Effort：${issue.effortTitle || issue.effortSlug}`;
+      meta.append(effortTag);
+    }
     for (const label of issue.labels ?? []) meta.append(labelChip(label));
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
     if (ticketGroupOf(issue, tickets) === 'blocked') {
@@ -1109,15 +1154,8 @@ function createPanel() {
       ['closed', '已完成'],
     ];
     let rendered = 0;
-    for (const [key, label] of groups) {
-      if (state.filter !== 'all' && state.filter !== key) continue;
-      const items = filterAndSortTickets(tickets, {
-        tickets,
-        group: key,
-        label: state.labelFilter,
-        sort: state.sort,
-      });
-      if (items.length === 0) continue;
+    const appendGroup = (key, label, items) => {
+      if (items.length === 0) return;
       rendered += items.length;
       const section = el('section', `deck-ticket-group is-${key}`);
       section.append(el('h3', 'deck-section-title', `${label}（${items.length}）`));
@@ -1125,6 +1163,27 @@ function createPanel() {
       for (const issue of items) list.append(renderTicketRow(issue, tickets));
       section.append(list);
       container.append(section);
+    };
+    if (state.filter === 'open' || state.filter === 'triage') {
+      const label = state.filter === 'triage' ? '诊断' : '未完成';
+      const items = filterAndSortTickets(tickets, {
+        tickets,
+        group: state.filter,
+        label: state.labelFilter,
+        sort: state.sort,
+      });
+      appendGroup(state.filter, label, items);
+    } else {
+      for (const [key, label] of groups) {
+        if (state.filter !== 'all' && state.filter !== key) continue;
+        const items = filterAndSortTickets(tickets, {
+          tickets,
+          group: key,
+          label: state.labelFilter,
+          sort: state.sort,
+        });
+        appendGroup(key, label, items);
+      }
     }
     if (rendered === 0) {
       container.append(el('div', 'deck-empty', '没有符合筛选条件的任务。'));
@@ -1136,6 +1195,46 @@ function createPanel() {
     const view = state.mapView;
     if (!view) return;
     const tickets = Array.isArray(view.tickets) ? view.tickets : [];
+    renderToolbar(container, tickets);
+    renderTickets(container, tickets);
+  }
+
+  function renderGlobalView(container) {
+    const efforts = Array.isArray(state.snapshot?.efforts) ? state.snapshot.efforts : [];
+    const tickets = [];
+    for (const effort of efforts) {
+      for (const issue of Array.isArray(effort.issues) ? effort.issues : []) {
+        tickets.push({
+          ...issue,
+          effortSlug: effort.slug,
+          effortTitle: effort.title || effort.slug,
+        });
+      }
+    }
+    const head = el('section', 'deck-card deck-global-card');
+    head.append(el('div', 'deck-card-title', '全部任务'));
+    const filterNames = {
+      all: '全部',
+      open: '未完成',
+      triage: '诊断',
+      takeable: '可接',
+      claimed: '已认领',
+      blocked: '被阻塞',
+      closed: '已完成',
+    };
+    const filterParts = [];
+    if (state.filter !== 'all') filterParts.push(filterNames[state.filter] || state.filter);
+    if (state.labelFilter) filterParts.push(`标签 ${state.labelFilter}`);
+    head.append(
+      el(
+        'div',
+        'deck-card-meta',
+        `${efforts.length} 个 effort · ${tickets.length} 张任务${
+          filterParts.length ? ` · 当前筛选：${filterParts.join(' · ')}` : ''
+        }`,
+      ),
+    );
+    container.append(head);
     renderToolbar(container, tickets);
     renderTickets(container, tickets);
   }
@@ -1516,6 +1615,7 @@ function createPanel() {
       return;
     }
     if (state.activeIssueId) renderIssuePage(main);
+    else if (state.global) renderGlobalView(main);
     else renderEffortView(main);
     renderOverlays();
   }
