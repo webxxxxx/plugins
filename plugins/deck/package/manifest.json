@@ -1,0 +1,328 @@
+{
+  "schema": 1,
+  "id": "deck",
+  "name": "Deck 任务板",
+  "version": "0.1.0",
+  "desc": "本地优先的 tracker 后端：读取与写入工作区 Markdown（.scratch 的 map/spec/issues 与 docs 显式目录），可附带本地 git 仓库/分支/worktree/状态上下文；不依赖 GitHub 或网络",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/deck",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/deck/README.md",
+  "license": "Apache-2.0",
+  "minSvcd": "0.2.9",
+  "icons": {
+    "svg": "payload/icons/deck.svg"
+  },
+  "protocol": 1,
+  "modes": [
+    "service"
+  ],
+  "exec": {
+    "path": "payload/bin/deck",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/deck",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "snapshot",
+      "effect": "read",
+      "desc": "读取当前工作区的完整 tracker 快照：efforts（map/spec/issues）、阻塞引用、评论数、能力/只读状态与可选的本地 git 上下文",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "项目工作区路径；省略时使用 deck 配置的 workspace，所有路径都限制在该工作区内"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "backend": { "type": "string" },
+          "workspace": { "type": "string" },
+          "trackerRoot": { "type": "string" },
+          "writable": { "type": "boolean" },
+          "capabilities": { "type": "object" },
+          "efforts": { "type": "array", "items": { "type": "object" } },
+          "git": { "type": "object" },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": [
+          "backend",
+          "workspace",
+          "trackerRoot",
+          "writable",
+          "capabilities",
+          "efforts",
+          "warnings"
+        ]
+      }
+    },
+    {
+      "name": "issue_detail",
+      "effect": "read",
+      "desc": "读取单票详情：规范字段、正文、frontmatter、评论与本地文件打开信息；id 来自 snapshot/map_tickets 的工作区相对路径",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "issue 的工作区相对路径（通常为 .scratch/<effort>/issues/NN-slug.md）"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "path": { "type": "string" },
+          "effort": { "type": "string" },
+          "title": { "type": "string" },
+          "isOpen": { "type": "boolean" },
+          "labels": { "type": "array", "items": { "type": "string" } },
+          "blockedBy": { "type": "array", "items": { "type": "string" } },
+          "blockedByIds": { "type": "array", "items": { "type": "string" } },
+          "body": { "type": "string" },
+          "frontmatter": { "type": "object" },
+          "comments": { "type": "array", "items": { "type": "object" } },
+          "open": { "type": "object" }
+        },
+        "required": ["id", "path", "effort", "title", "isOpen", "labels", "blockedBy", "blockedByIds", "body", "frontmatter", "comments", "open"]
+      }
+    },
+    {
+      "name": "map_tickets",
+      "effect": "read",
+      "desc": "读取一个 effort 的地图视图：map/spec 文档、全部子票与阻塞边（阻塞方是否仍未完成）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "effort": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "工作区 tracker 下的 effort/feature 目录名"
+          }
+        },
+        "required": ["effort"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "effort": { "type": "string" },
+          "title": { "type": "string" },
+          "map": { "type": ["object", "null"] },
+          "spec": { "type": ["object", "null"] },
+          "tickets": { "type": "array", "items": { "type": "object" } },
+          "edges": { "type": "array", "items": { "type": "object" } }
+        },
+        "required": ["effort", "title", "tickets", "edges"]
+      }
+    },
+    {
+      "name": "issue_comments",
+      "effect": "read",
+      "desc": "读取单票评论列表（来自 issue 的 ## Comments / ## 评论 节）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "issueId": { "type": "string" },
+          "comments": { "type": "array", "items": { "type": "object" } }
+        },
+        "required": ["issueId", "comments"]
+      }
+    },
+    {
+      "name": "issue_create",
+      "effect": "write",
+      "desc": "在指定 effort 下创建一张本地 Markdown issue（自动编号 NN-slug.md，frontmatter 结构化字段，原子写入）；只读后端拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "effort": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 524288
+          },
+          "labels": {
+            "type": "array",
+            "maxItems": 256,
+            "items": { "type": "string" }
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "issue 类型（research / prototype / grilling / task / bug / enhancement 等，由调用方约定）"
+          },
+          "blockedBy": {
+            "type": "array",
+            "maxItems": 256,
+            "items": { "type": "string" },
+            "description": "阻塞引用；同一 effort 内可写编号或 slug"
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "缺省 open"
+          },
+          "partOf": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": ["effort", "title"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "number": { "type": ["integer", "null"] },
+          "title": { "type": "string" },
+          "isOpen": { "type": "boolean" }
+        },
+        "required": ["id", "title", "isOpen"]
+      }
+    },
+    {
+      "name": "issue_update",
+      "effect": "write",
+      "desc": "更新单票的 title/status/labels/blockedBy/type/partOf（保留未知 frontmatter 与正文，原子写入）；只读后端拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "title": { "type": "string", "maxLength": 256 },
+          "status": { "type": "string", "maxLength": 128 },
+          "labels": {
+            "type": "array",
+            "maxItems": 256,
+            "items": { "type": "string" }
+          },
+          "blockedBy": {
+            "type": "array",
+            "maxItems": 256,
+            "items": { "type": "string" }
+          },
+          "type": { "type": "string", "maxLength": 128 },
+          "partOf": { "type": "string", "maxLength": 256 }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "status": { "type": ["string", "null"] },
+          "labels": { "type": "array", "items": { "type": "string" } },
+          "blockedByIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["id", "title"]
+      }
+    },
+    {
+      "name": "comment_add",
+      "effect": "write",
+      "desc": "在单票 ## Comments 节追加一条评论（不存在则创建该节，原子写入）；只读后端拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 524288
+          },
+          "author": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": ["id", "body"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "author": { "type": ["string", "null"] },
+          "body": { "type": "string" }
+        },
+        "required": ["id", "body"]
+      }
+    }
+  ]
+}

@@ -1,0 +1,1248 @@
+//! 本地 Markdown tracker 后端：兼容 `.scratch/<effort>/`（map/spec/issues/*.md）
+//! 与 `docs/agents/issue-tracker.md` 的显式目录声明；所有读写限制在工作区内。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use crate::backend::{BackendRequest, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
+use crate::domain::{
+    BlockEdge, Capabilities, Comment, Document, Effort, IssueDetail, IssueSummary, MapView,
+    OpenInfo, Snapshot,
+};
+use crate::markdown::{is_open_status, parse_markdown, ParsedMarkdown};
+use crate::markdown_write::{
+    append_comment, apply_metadata, new_issue_text, FieldUpdate, FieldValue,
+};
+use crate::workspace::{display_path, Workspace};
+
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_BODY_BYTES: usize = 512 * 1024;
+const MAX_LABEL_CHARS: usize = 64;
+const MAX_REF_CHARS: usize = 128;
+
+pub struct LocalMarkdownBackend {
+    workspace: Workspace,
+    tracker_root: PathBuf,
+    writable: bool,
+}
+
+pub fn open(request: &BackendRequest) -> Result<Box<dyn TrackerBackend>, String> {
+    let workspace = request.workspace.clone();
+    let tracker_root = resolve_tracker_root(&workspace, request.tracker_root.as_deref())?;
+    let writable = !request.read_only && workspace.probe_writable(&tracker_root);
+    Ok(Box::new(LocalMarkdownBackend {
+        workspace,
+        tracker_root,
+        writable,
+    }))
+}
+
+fn tracker_root_relative(workspace: &Workspace, tracker_root: &Path) -> String {
+    let relative = workspace.relative(tracker_root).unwrap_or_default();
+    if relative.is_empty() {
+        ".".to_string()
+    } else {
+        relative
+    }
+}
+
+/// 从 `docs/agents/issue-tracker.md` 反引号/目录词元里找本地 tracker 目录。
+fn detect_tracker_from_doc(workspace: &Workspace) -> Option<PathBuf> {
+    let doc = workspace.root().join("docs/agents/issue-tracker.md");
+    let text = fs::read_to_string(&doc).ok()?;
+    let mut candidates = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find('`') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('`') else {
+            break;
+        };
+        candidates.push(after[..end].trim().to_string());
+        rest = &after[end + 1..];
+    }
+    for token in candidates {
+        let token = token.trim().trim_end_matches('/');
+        if token.is_empty()
+            || token.starts_with('/')
+            || token.contains("..")
+            || token.contains('*')
+            || token.contains(' ')
+            || token.ends_with(".md")
+            || token.ends_with(".json")
+        {
+            continue;
+        }
+        let path = workspace.root().join(token);
+        if path.is_dir() {
+            if let Ok(canonical) = path.canonicalize() {
+                if canonical.starts_with(workspace.root()) {
+                    return Some(canonical);
+                }
+            }
+        }
+    }
+    // 没写反引号时，接受 “in docs/tracker” 这种显式路径词。
+    for word in text.split_whitespace() {
+        let token = word
+            .trim_matches(|ch: char| {
+                !(ch.is_ascii_alphanumeric() || matches!(ch, '.' | '/' | '_' | '-'))
+            })
+            .trim_end_matches('/');
+        if token.is_empty()
+            || token.starts_with('/')
+            || token.contains("..")
+            || token.ends_with(".md")
+            || !token.contains('/')
+        {
+            continue;
+        }
+        let path = workspace.root().join(token);
+        if path.is_dir() {
+            if let Ok(canonical) = path.canonicalize() {
+                if canonical.starts_with(workspace.root()) {
+                    return Some(canonical);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_tracker_root(workspace: &Workspace, explicit: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(explicit) = explicit {
+        let path = workspace.resolve_relative(explicit)?;
+        if path.exists() {
+            let canonical = path.canonicalize().map_err(|error| {
+                format!("解析 tracker_root 失败：{}（{error}）", display_path(&path))
+            })?;
+            if !canonical.starts_with(workspace.root()) {
+                return Err("tracker_root 超出工作区".to_string());
+            }
+            if !canonical.is_dir() {
+                return Err(format!(
+                    "tracker_root 不是目录：{}",
+                    display_path(&canonical)
+                ));
+            }
+            return Ok(canonical);
+        }
+        return Ok(path);
+    }
+    if let Some(detected) = detect_tracker_from_doc(workspace) {
+        return Ok(detected);
+    }
+    Ok(workspace.root().join(".scratch"))
+}
+
+fn read_document(workspace: &Workspace, path: &Path) -> Result<Option<Document>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let relative = workspace.relative(path)?;
+    let (_, text) = workspace.read_existing(path)?;
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("document");
+    let parsed = parse_markdown(&text, stem);
+    Ok(Some(Document {
+        path: relative.clone(),
+        title: parsed.title.clone(),
+        status: parsed.status(),
+        labels: parsed.labels(),
+        body: parsed.body.clone(),
+        progress: parsed.progress(),
+        open: OpenInfo::file(relative),
+        frontmatter: parsed.frontmatter.clone(),
+    }))
+}
+
+fn parse_issue_filename(name: &str) -> (Option<u32>, String) {
+    let stem = name.strip_suffix(".md").unwrap_or(name);
+    let digits: String = stem.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    if !digits.is_empty() {
+        let number = digits.parse::<u32>().ok();
+        let rest = stem[digits.len()..].trim_start_matches(['-', '_']);
+        let slug = if rest.is_empty() {
+            stem.to_string()
+        } else {
+            rest.to_string()
+        };
+        (number, slug)
+    } else {
+        (None, stem.to_string())
+    }
+}
+
+fn modified_seconds(path: &Path) -> Option<u64> {
+    fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_secs())
+}
+
+struct EffortDir {
+    slug: String,
+    path: PathBuf,
+}
+
+fn has_effort_markers(path: &Path) -> bool {
+    path.is_dir()
+        && (path.join("map.md").is_file()
+            || path.join("spec.md").is_file()
+            || path.join("issues").is_dir())
+}
+
+fn effort_dirs(workspace: &Workspace, tracker_root: &Path) -> Result<Vec<EffortDir>, String> {
+    if !tracker_root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let canonical_root = tracker_root
+        .canonicalize()
+        .map_err(|error| format!("解析 tracker 目录失败：{error}"))?;
+    if has_effort_markers(&canonical_root) {
+        // tracker_root 本身就是一个 effort 目录（例如显式指向 .scratch/<effort>）。
+        let slug = canonical_root
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("effort")
+            .to_string();
+        return Ok(vec![EffortDir {
+            slug,
+            path: canonical_root,
+        }]);
+    }
+    let mut efforts = Vec::new();
+    let entries =
+        fs::read_dir(&canonical_root).map_err(|error| format!("读取 tracker 目录失败：{error}"))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if has_effort_markers(&path) {
+            let canonical = path
+                .canonicalize()
+                .map_err(|error| format!("解析 effort 目录失败：{error}"))?;
+            if canonical.starts_with(workspace.root()) {
+                efforts.push(EffortDir {
+                    slug: name,
+                    path: canonical,
+                });
+            }
+        }
+    }
+    efforts.sort_by(|left, right| left.slug.cmp(&right.slug));
+    Ok(efforts)
+}
+
+struct RawIssue {
+    summary: IssueSummary,
+    parsed: ParsedMarkdown,
+    file_path: PathBuf,
+}
+
+fn read_issue(workspace: &Workspace, effort_slug: &str, path: &Path) -> Result<RawIssue, String> {
+    let (canonical, text) = workspace.read_existing(path)?;
+    let relative = workspace.relative(&canonical)?;
+    let filename = canonical
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("issue.md");
+    let (number, slug) = parse_issue_filename(filename);
+    let parsed = parse_markdown(&text, &slug);
+    let status = parsed.status();
+    let summary = IssueSummary {
+        id: relative.clone(),
+        path: relative.clone(),
+        effort: effort_slug.to_string(),
+        number,
+        slug,
+        title: parsed.title.clone(),
+        is_open: is_open_status(status.as_deref()),
+        status,
+        issue_type: parsed.issue_type(),
+        labels: parsed.labels(),
+        blocked_by: parsed.blocked_by(),
+        blocked_by_ids: Vec::new(),
+        part_of: parsed.part_of(),
+        comments_count: parsed.comments.len(),
+        updated_at: modified_seconds(&canonical),
+        open: OpenInfo::file(relative),
+    };
+    Ok(RawIssue {
+        summary,
+        parsed,
+        file_path: canonical,
+    })
+}
+
+fn issues_for_effort(
+    workspace: &Workspace,
+    effort_slug: &str,
+    effort_path: &Path,
+) -> (Vec<RawIssue>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let issues_dir = effort_path.join("issues");
+    let mut paths = Vec::new();
+    if issues_dir.is_dir() {
+        match fs::read_dir(&issues_dir) {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') || !name.ends_with(".md") || !path.is_file() {
+                        continue;
+                    }
+                    paths.push(path);
+                }
+            }
+            Err(error) => {
+                warnings.push(format!("读取 {} 失败：{error}", display_path(&issues_dir)))
+            }
+        }
+    }
+    paths.sort();
+    let mut issues = Vec::new();
+    for path in paths {
+        match read_issue(workspace, effort_slug, &path) {
+            Ok(issue) => issues.push(issue),
+            Err(error) => warnings.push(format!("跳过 {}：{error}", display_path(&path))),
+        }
+    }
+    // 解析同一 effort 内的阻塞引用。
+    let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    for (position, issue) in issues.iter().enumerate() {
+        if let Some(number) = issue.summary.number {
+            index.insert(number.to_string(), position);
+            index.insert(format!("{number:02}"), position);
+        }
+        index.insert(issue.summary.slug.to_ascii_lowercase(), position);
+        if let Some(filename) = issue.file_path.file_stem().and_then(|value| value.to_str()) {
+            index.insert(filename.to_string(), position);
+            index.insert(filename.to_ascii_lowercase(), position);
+        }
+    }
+    for position in 0..issues.len() {
+        let refs = issues[position].summary.blocked_by.clone();
+        let mut ids = Vec::new();
+        for raw in refs {
+            let reference = raw.trim().trim_start_matches('#');
+            let lower = reference.to_ascii_lowercase();
+            let target = if let Some((effort_part, rest)) = reference.split_once('/') {
+                if effort_part.eq_ignore_ascii_case(effort_slug) {
+                    index
+                        .get(rest)
+                        .or_else(|| index.get(&rest.to_ascii_lowercase()))
+                        .copied()
+                } else {
+                    None
+                }
+            } else {
+                index
+                    .get(reference)
+                    .copied()
+                    .or_else(|| index.get(&lower).copied())
+                    .or_else(|| {
+                        reference
+                            .parse::<u32>()
+                            .ok()
+                            .and_then(|number| index.get(&number.to_string()).copied())
+                    })
+            };
+            if let Some(target) = target {
+                let id = issues[target].summary.id.clone();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        issues[position].summary.blocked_by_ids = ids;
+    }
+    issues.sort_by(|left, right| {
+        left.summary
+            .number
+            .cmp(&right.summary.number)
+            .then_with(|| left.summary.path.cmp(&right.summary.path))
+    });
+    (issues, warnings)
+}
+
+impl LocalMarkdownBackend {
+    fn compute_capabilities(&self) -> Capabilities {
+        if self.writable {
+            Capabilities {
+                read: true,
+                write: true,
+                comments: true,
+                labels: true,
+                create: true,
+                blocked_by: true,
+                git: false,
+            }
+        } else {
+            Capabilities::read_only()
+        }
+    }
+
+    fn ensure_writable(&self) -> Result<(), String> {
+        if !self.writable {
+            return Err(
+                "deck 本地 Markdown 后端为只读（配置 read_only 或工作区不可写），不能执行写操作"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    fn effort_exists(&self, slug: &str) -> bool {
+        effort_dirs(&self.workspace, &self.tracker_root)
+            .map(|efforts| efforts.iter().any(|effort| effort.slug == slug))
+            .unwrap_or(false)
+    }
+
+    fn resolve_issue_id(&self, id: &str) -> Result<(EffortDir, PathBuf), String> {
+        let candidate = self.workspace.resolve_relative(Path::new(id))?;
+        let canonical = candidate
+            .canonicalize()
+            .map_err(|error| format!("读取 issue 失败：{id}（{error}）"))?;
+        if !canonical.starts_with(self.workspace.root()) {
+            return Err(format!("issue 路径超出工作区：{id}"));
+        }
+        let root = self
+            .tracker_root
+            .canonicalize()
+            .map_err(|error| format!("本地 tracker 目录不可用：{error}"))?;
+        if !canonical.starts_with(&root) {
+            return Err(format!("issue 不在本地 tracker 目录内：{id}"));
+        }
+        if canonical.extension().and_then(|value| value.to_str()) != Some("md") {
+            return Err(format!("issue 必须是 .md 文件：{id}"));
+        }
+        let relative_issue = canonical
+            .strip_prefix(&root)
+            .map_err(|_| format!("issue 不在本地 tracker 目录内：{id}"))?;
+        let components: Vec<String> = relative_issue
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let (effort_slug, effort_path) = if components.len() == 2 && components[0] == "issues" {
+            let slug = root
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("effort")
+                .to_string();
+            (slug, root.clone())
+        } else if components.len() == 3 && components[1] == "issues" {
+            let effort_slug = components[0].clone();
+            let effort_path = root.join(&effort_slug);
+            (effort_slug, effort_path)
+        } else {
+            return Err(format!("issue 必须位于 <effort>/issues/ 下：{id}"));
+        };
+        let effort = EffortDir {
+            slug: effort_slug,
+            path: effort_path,
+        };
+        let issues_dir = effort.path.join("issues");
+        if !issues_dir.is_dir() {
+            return Err(format!("effort 的 issues 目录不存在：{id}"));
+        }
+        Ok((effort, canonical))
+    }
+
+    fn issue_detail_from_path(
+        &self,
+        effort: &EffortDir,
+        path: &Path,
+    ) -> Result<IssueDetail, String> {
+        let (issues, _) = issues_for_effort(&self.workspace, &effort.slug, &effort.path);
+        let raw = issues
+            .into_iter()
+            .find(|issue| issue.file_path == path)
+            .ok_or_else(|| {
+                format!(
+                    "issue 不在 effort {} 中：{}",
+                    effort.slug,
+                    display_path(path)
+                )
+            })?;
+        Ok(IssueDetail {
+            summary: raw.summary,
+            body: raw.parsed.body,
+            frontmatter: raw.parsed.frontmatter,
+            comments: raw.parsed.comments,
+        })
+    }
+
+    fn refreshed_issue(&self, id: &str) -> Result<IssueSummary, String> {
+        let detail = self.issue_detail(id)?;
+        Ok(detail.summary)
+    }
+
+    fn find_effort(&self, slug: &str) -> Result<EffortDir, String> {
+        if slug.trim().is_empty() {
+            return Err("effort 不能为空".to_string());
+        }
+        effort_dirs(&self.workspace, &self.tracker_root)?
+            .into_iter()
+            .find(|effort| effort.slug == slug)
+            .ok_or_else(|| format!("effort 不存在：{slug}"))
+    }
+}
+
+fn validate_text(value: &str, field: &str, max_chars: usize) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > max_chars {
+        return Err(format!("{field} 必须为 1..={max_chars} 个字符"));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(format!("{field} 不能包含控制字符"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_body(body: &str) -> Result<String, String> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err(format!("正文过大（上限 {MAX_BODY_BYTES} 字节）"));
+    }
+    if body.contains('\u{0}') {
+        return Err("正文不能包含 NUL".to_string());
+    }
+    Ok(body.to_string())
+}
+
+fn validate_labels(labels: &[String]) -> Result<Vec<String>, String> {
+    let mut output = Vec::new();
+    let mut seen = BTreeSet::new();
+    for label in labels {
+        let label = validate_text(label, "label", MAX_LABEL_CHARS)?;
+        if label
+            .chars()
+            .any(|ch| matches!(ch, ',' | ';' | '"' | '\'' | '[' | ']') || ch.is_whitespace())
+        {
+            return Err(format!("label 含非法分隔或空白：{label}"));
+        }
+        if seen.insert(label.clone()) {
+            output.push(label);
+        }
+    }
+    Ok(output)
+}
+
+fn validate_refs(refs: &[String]) -> Result<Vec<String>, String> {
+    let mut output = Vec::new();
+    for raw in refs {
+        let trimmed = raw.trim().trim_start_matches('#');
+        let trimmed = trimmed.strip_suffix(".md").unwrap_or(trimmed);
+        if trimmed.is_empty() || trimmed.chars().count() > MAX_REF_CHARS {
+            return Err(format!("blockedBy 引用不合法：{raw}"));
+        }
+        if trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+        {
+            return Err(format!("blockedBy 引用不能包含空白或控制字符：{raw}"));
+        }
+        if !output.contains(&trimmed.to_string()) {
+            output.push(trimmed.to_string());
+        }
+    }
+    Ok(output)
+}
+
+fn validate_effort_slug(slug: &str) -> Result<String, String> {
+    let trimmed = slug.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(format!("effort 名称不合法：{slug}"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn slugify(title: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in title.chars().flat_map(char::to_lowercase) {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "issue".to_string()
+    } else {
+        slug.chars()
+            .take(60)
+            .collect::<String>()
+            .trim_end_matches('-')
+            .to_string()
+    }
+}
+
+impl TrackerBackend for LocalMarkdownBackend {
+    fn id(&self) -> &'static str {
+        "local-markdown"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.compute_capabilities()
+    }
+
+    fn snapshot(&self) -> Result<Snapshot, String> {
+        let mut warnings = Vec::new();
+        let efforts_dirs = effort_dirs(&self.workspace, &self.tracker_root)?;
+        if efforts_dirs.is_empty() {
+            warnings.push(format!(
+                "未找到本地 Markdown tracker 目录：{}",
+                tracker_root_relative(&self.workspace, &self.tracker_root)
+            ));
+        }
+        let mut efforts = Vec::new();
+        for effort_dir in efforts_dirs {
+            let map = match read_document(&self.workspace, &effort_dir.path.join("map.md")) {
+                Ok(doc) => doc,
+                Err(error) => {
+                    warnings.push(format!("读取 {} 失败：{error}", effort_dir.slug));
+                    None
+                }
+            };
+            let spec = match read_document(&self.workspace, &effort_dir.path.join("spec.md")) {
+                Ok(doc) => doc,
+                Err(error) => {
+                    warnings.push(format!("读取 {} 失败：{error}", effort_dir.slug));
+                    None
+                }
+            };
+            let (issues, issue_warnings) =
+                issues_for_effort(&self.workspace, &effort_dir.slug, &effort_dir.path);
+            warnings.extend(issue_warnings);
+            let title = map
+                .as_ref()
+                .map(|doc| doc.title.clone())
+                .or_else(|| spec.as_ref().map(|doc| doc.title.clone()))
+                .unwrap_or_else(|| effort_dir.slug.clone());
+            let path = self
+                .workspace
+                .relative(&effort_dir.path)
+                .unwrap_or_else(|_| effort_dir.slug.clone());
+            efforts.push(Effort {
+                slug: effort_dir.slug,
+                title,
+                path: path.clone(),
+                open: OpenInfo::folder(path),
+                map,
+                spec,
+                issues: issues.into_iter().map(|issue| issue.summary).collect(),
+            });
+        }
+        Ok(Snapshot {
+            backend: self.id().to_string(),
+            workspace: self.workspace.display(),
+            tracker_root: tracker_root_relative(&self.workspace, &self.tracker_root),
+            writable: self.writable,
+            capabilities: self.compute_capabilities(),
+            efforts,
+            git: None,
+            warnings,
+        })
+    }
+
+    fn issue_detail(&self, id: &str) -> Result<IssueDetail, String> {
+        let (effort, path) = self.resolve_issue_id(id)?;
+        self.issue_detail_from_path(&effort, &path)
+    }
+
+    fn map_tickets(&self, effort_slug: &str) -> Result<MapView, String> {
+        let effort = self.find_effort(effort_slug)?;
+        let map = read_document(&self.workspace, &effort.path.join("map.md"))?;
+        let spec = read_document(&self.workspace, &effort.path.join("spec.md"))?;
+        let (raw_issues, _) = issues_for_effort(&self.workspace, &effort.slug, &effort.path);
+        let open_by_id: BTreeMap<String, bool> = raw_issues
+            .iter()
+            .map(|issue| (issue.summary.id.clone(), issue.summary.is_open))
+            .collect();
+        let mut edges = Vec::new();
+        for issue in &raw_issues {
+            for blocker in &issue.summary.blocked_by_ids {
+                edges.push(BlockEdge {
+                    from: issue.summary.id.clone(),
+                    to: blocker.clone(),
+                    blocker_open: open_by_id.get(blocker).copied(),
+                });
+            }
+        }
+        let title = map
+            .as_ref()
+            .map(|doc| doc.title.clone())
+            .or_else(|| spec.as_ref().map(|doc| doc.title.clone()))
+            .unwrap_or_else(|| effort.slug.clone());
+        Ok(MapView {
+            effort: effort.slug,
+            title,
+            map,
+            spec,
+            tickets: raw_issues.into_iter().map(|issue| issue.summary).collect(),
+            edges,
+        })
+    }
+
+    fn issue_create(&self, request: &IssueCreate) -> Result<IssueSummary, String> {
+        self.ensure_writable()?;
+        let effort_slug = validate_effort_slug(&request.effort)?;
+        let title = validate_text(&request.title, "title", MAX_TITLE_CHARS)?;
+        let body = match &request.body {
+            Some(body) => validate_body(body)?,
+            None => String::new(),
+        };
+        let labels = validate_labels(&request.labels)?;
+        let blocked_by = validate_refs(&request.blocked_by)?;
+        let status = match &request.status {
+            Some(status) => validate_text(status, "status", 64)?,
+            None => "open".to_string(),
+        };
+        let issue_type = match &request.issue_type {
+            Some(value) if !value.trim().is_empty() => Some(validate_text(value, "type", 64)?),
+            _ => None,
+        };
+        let part_of = match &request.part_of {
+            Some(value) if !value.trim().is_empty() => Some(validate_text(value, "partOf", 128)?),
+            _ => None,
+        };
+        let effort_path = if self.effort_exists(&effort_slug) {
+            self.find_effort(&effort_slug)?.path
+        } else {
+            // 单 effort 布局：tracker_root 自身有 issues 目录且名称匹配时直接写根部。
+            let root_is_effort = has_effort_markers(&self.tracker_root);
+            let root_slug = self
+                .tracker_root
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("");
+            if root_is_effort && root_slug == effort_slug {
+                self.tracker_root.clone()
+            } else {
+                self.tracker_root.join(&effort_slug)
+            }
+        };
+        let issues_dir = effort_path.join("issues");
+        fs::create_dir_all(&issues_dir)
+            .map_err(|error| format!("创建 issues 目录失败：{error}"))?;
+        let canonical_issues = issues_dir
+            .canonicalize()
+            .map_err(|error| format!("解析 issues 目录失败：{error}"))?;
+        if !canonical_issues.starts_with(self.workspace.root()) {
+            return Err("issues 目录超出工作区".to_string());
+        }
+        let mut max_number = 0_u32;
+        if let Ok(entries) = fs::read_dir(&canonical_issues) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !name.ends_with(".md") || name.starts_with('.') {
+                    continue;
+                }
+                let (number, _) = parse_issue_filename(&name);
+                if let Some(number) = number {
+                    max_number = max_number.max(number);
+                }
+            }
+        }
+        let number = max_number.saturating_add(1);
+        let slug = slugify(&title);
+        let stem = format!("{number:02}-{slug}");
+        let target = canonical_issues.join(format!("{stem}.md"));
+        if target.exists() {
+            return Err(format!("目标 issue 已存在：{}", display_path(&target)));
+        }
+        let text = new_issue_text(
+            &stem,
+            &title,
+            if body.trim().is_empty() {
+                None
+            } else {
+                Some(&body)
+            },
+            &status,
+            issue_type.as_deref(),
+            &labels,
+            &blocked_by,
+            part_of.as_deref(),
+            None,
+        );
+        self.workspace.write_atomic(&target, &text)?;
+        let relative = self.workspace.relative(&target)?;
+        self.refreshed_issue(&relative)
+    }
+
+    fn issue_update(&self, request: &IssueUpdate) -> Result<IssueDetail, String> {
+        self.ensure_writable()?;
+        let (effort, path) = self.resolve_issue_id(&request.id)?;
+        let (_, existing_text) = self.workspace.read_existing(&path)?;
+        let mut updates = Vec::new();
+        if let Some(title) = &request.title {
+            let title = validate_text(title, "title", MAX_TITLE_CHARS)?;
+            updates.push(FieldUpdate {
+                key: "title",
+                label: "Title",
+                value: Some(FieldValue::Text(title)),
+            });
+        }
+        if let Some(status) = &request.status {
+            let status = validate_text(status, "status", 64)?;
+            updates.push(FieldUpdate {
+                key: "status",
+                label: "Status",
+                value: Some(FieldValue::Text(status)),
+            });
+        }
+        if let Some(labels) = &request.labels {
+            let labels = validate_labels(labels)?;
+            updates.push(FieldUpdate {
+                key: "labels",
+                label: "Labels",
+                value: Some(FieldValue::List(labels)),
+            });
+        }
+        if let Some(blocked_by) = &request.blocked_by {
+            let refs = validate_refs(blocked_by)?;
+            updates.push(FieldUpdate {
+                key: "blocked_by",
+                label: "Blocked by",
+                value: Some(FieldValue::List(refs)),
+            });
+        }
+        if let Some(issue_type) = &request.issue_type {
+            let issue_type = validate_text(issue_type, "type", 64)?;
+            updates.push(FieldUpdate {
+                key: "type",
+                label: "Type",
+                value: Some(FieldValue::Text(issue_type)),
+            });
+        }
+        if let Some(part_of) = &request.part_of {
+            let part_of = validate_text(part_of, "partOf", 128)?;
+            updates.push(FieldUpdate {
+                key: "part_of",
+                label: "Part of",
+                value: Some(FieldValue::Text(part_of)),
+            });
+        }
+        if updates.is_empty() {
+            return self.issue_detail_from_path(&effort, &path);
+        }
+        let updated = apply_metadata(&existing_text, &updates);
+        self.workspace.write_atomic(&path, &updated)?;
+        self.issue_detail_from_path(&effort, &path)
+    }
+
+    fn comment_add(&self, request: &CommentAdd) -> Result<Comment, String> {
+        self.ensure_writable()?;
+        let (_, path) = self.resolve_issue_id(&request.id)?;
+        let (_, existing_text) = self.workspace.read_existing(&path)?;
+        let body = validate_body(&request.body)?;
+        if body.trim().is_empty() {
+            return Err("comment body 不能为空".to_string());
+        }
+        let author = match &request.author {
+            Some(author) => {
+                let author = validate_text(author, "author", 64)?;
+                if author.contains('\n') || author.contains('\r') {
+                    return Err("author 不能包含换行".to_string());
+                }
+                Some(author)
+            }
+            None => None,
+        };
+        let updated = append_comment(&existing_text, &body, author.as_deref());
+        self.workspace.write_atomic(&path, &updated)?;
+        let (_, refreshed) = self.workspace.read_existing(&path)?;
+        let parsed = parse_markdown(&refreshed, "issue");
+        parsed
+            .comments
+            .last()
+            .cloned()
+            .ok_or_else(|| "评论写入后未能读回".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::BackendRegistry;
+    use crate::config::Config;
+    use crate::domain::Capabilities;
+    use crate::workspace::Workspace;
+
+    struct TempWorkspace {
+        path: PathBuf,
+    }
+
+    impl TempWorkspace {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "deck-test-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&path).expect("temp workspace");
+            Self { path }
+        }
+
+        fn write(&self, relative: &str, text: &str) {
+            let path = self.path.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("parent");
+            }
+            fs::write(path, text).expect("write fixture");
+        }
+
+        fn backend(&self, read_only: bool) -> Box<dyn TrackerBackend> {
+            let request = BackendRequest {
+                workspace: Workspace::open(&self.path.to_string_lossy()).expect("workspace"),
+                tracker_root: None,
+                read_only,
+            };
+            open(&request).expect("backend")
+        }
+    }
+
+    impl Drop for TempWorkspace {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn fixture() -> TempWorkspace {
+        let workspace = TempWorkspace::new("fixture");
+        workspace.write(
+            ".scratch/alpha/map.md",
+            "---\ntitle: Alpha 地图\nstatus: active\nlabels: [wayfinder:map]\nprogress: 35\n---\n\n# Alpha 地图\n\n## Decisions so far\n\n- 已决定\n",
+        );
+        workspace.write(
+            ".scratch/alpha/spec.md",
+            "# Alpha 规格\n\nStatus: open\n\n一段规格正文。\n",
+        );
+        workspace.write(
+            ".scratch/alpha/issues/01-first.md",
+            "---\nid: 01-first\ntitle: 第一张票\nstatus: claimed\ntype: task\nlabels: [backend, api]\nblocked_by: [02]\npart_of: map\n---\n\n# 第一张票\n\n正文一。\n\n## Comments\n\n### alice\n\n先看看。\n",
+        );
+        workspace.write(
+            ".scratch/alpha/issues/02-second.md",
+            "<!-- ticket -->\n# 第二张票\n\nStatus: open\nType: research\nLabels: frontend\nBlocked by: #01\nPart of: alpha\n\n## 目的\n\n正文二。\n",
+        );
+        workspace.write(
+            ".scratch/alpha/issues/03-done.md",
+            "---\ntitle: 已完成票\nstatus: resolved\nlabels: [done]\n---\n\n正文三。\n",
+        );
+        workspace.write(".scratch/alpha/notes.txt", "not an issue");
+        workspace.write(".scratch/beta/spec.md", "# Beta 规格\n");
+        workspace
+    }
+
+    #[test]
+    fn snapshot_reads_maps_specs_issues_and_top_line_metadata() {
+        let workspace = fixture();
+        let backend = workspace.backend(false);
+        assert_eq!(backend.id(), "local-markdown");
+        assert_eq!(
+            backend.capabilities(),
+            Capabilities {
+                read: true,
+                write: true,
+                comments: true,
+                labels: true,
+                create: true,
+                blocked_by: true,
+                git: false,
+            }
+        );
+        let snapshot = backend.snapshot().expect("snapshot");
+        assert_eq!(snapshot.backend, "local-markdown");
+        assert_eq!(snapshot.tracker_root, ".scratch");
+        assert!(snapshot.writable);
+        assert_eq!(snapshot.efforts.len(), 2);
+        let alpha = snapshot
+            .efforts
+            .iter()
+            .find(|e| e.slug == "alpha")
+            .expect("alpha");
+        assert_eq!(alpha.title, "Alpha 地图");
+        assert_eq!(alpha.map.as_ref().unwrap().progress, Some(35));
+        assert_eq!(alpha.spec.as_ref().unwrap().status.as_deref(), Some("open"));
+        assert_eq!(alpha.issues.len(), 3);
+        let first = &alpha.issues[0];
+        assert_eq!(first.number, Some(1));
+        assert_eq!(first.title, "第一张票");
+        assert_eq!(first.status.as_deref(), Some("claimed"));
+        assert!(first.is_open);
+        assert_eq!(first.labels, vec!["backend", "api"]);
+        assert_eq!(first.blocked_by, vec!["02"]);
+        assert_eq!(
+            first.blocked_by_ids,
+            vec![".scratch/alpha/issues/02-second.md"]
+        );
+        assert_eq!(first.comments_count, 1);
+        assert_eq!(
+            first.open.path.as_deref(),
+            Some(".scratch/alpha/issues/01-first.md")
+        );
+        let second = &alpha.issues[1];
+        assert_eq!(second.title, "第二张票");
+        assert_eq!(second.issue_type.as_deref(), Some("research"));
+        assert_eq!(second.labels, vec!["frontend"]);
+        assert_eq!(second.part_of.as_deref(), Some("alpha"));
+        assert!(!alpha.issues[2].is_open);
+    }
+
+    #[test]
+    fn detail_comments_and_map_tickets_include_block_edges() {
+        let workspace = fixture();
+        let backend = workspace.backend(false);
+        let detail = backend
+            .issue_detail(".scratch/alpha/issues/01-first.md")
+            .expect("detail");
+        assert_eq!(detail.body, "正文一。");
+        assert_eq!(detail.comments.len(), 1);
+        assert_eq!(detail.comments[0].author.as_deref(), Some("alice"));
+        assert_eq!(detail.comments[0].body, "先看看。");
+        let comments = backend
+            .issue_comments(".scratch/alpha/issues/01-first.md")
+            .expect("comments");
+        assert_eq!(comments.comments.len(), 1);
+        let view = backend.map_tickets("alpha").expect("map");
+        assert_eq!(view.effort, "alpha");
+        assert_eq!(view.tickets.len(), 3);
+        assert_eq!(view.edges.len(), 2);
+        let edge = view
+            .edges
+            .iter()
+            .find(|edge| edge.from.ends_with("01-first.md"))
+            .expect("edge 01 -> 02");
+        assert_eq!(edge.to, ".scratch/alpha/issues/02-second.md");
+        assert_eq!(edge.blocker_open, Some(true));
+        assert!(backend.map_tickets("missing").is_err());
+    }
+
+    #[test]
+    fn markdown_writes_are_atomic_and_read_only_mode_degrades() {
+        let workspace = fixture();
+        let backend = workspace.backend(false);
+        let created = backend
+            .issue_create(&IssueCreate {
+                effort: "alpha".into(),
+                title: "新票：支持写入".into(),
+                body: Some("正文内容".into()),
+                labels: vec!["ui".into()],
+                issue_type: Some("task".into()),
+                blocked_by: vec!["01".into()],
+                status: Some("open".into()),
+                part_of: Some("map".into()),
+            })
+            .expect("create");
+        assert_eq!(created.number, Some(4));
+        assert_eq!(created.title, "新票：支持写入");
+        assert!(created.id.ends_with("04-issue.md"), "{}", created.id);
+        assert!(created
+            .blocked_by_ids
+            .iter()
+            .any(|id| id.ends_with("01-first.md")));
+        assert!(!workspace
+            .path
+            .join(".scratch/alpha/issues")
+            .read_dir()
+            .unwrap()
+            .any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".tmp")
+            }));
+
+        let updated = backend
+            .issue_update(&IssueUpdate {
+                id: created.id.clone(),
+                title: None,
+                status: Some("done".into()),
+                labels: Some(vec!["done".into()]),
+                blocked_by: Some(vec![]),
+                issue_type: None,
+                part_of: None,
+            })
+            .expect("update");
+        assert_eq!(updated.summary.status.as_deref(), Some("done"));
+        assert!(!updated.summary.is_open);
+        assert_eq!(updated.summary.labels, vec!["done"]);
+        assert!(updated.summary.blocked_by.is_empty());
+
+        let comment = backend
+            .comment_add(&CommentAdd {
+                id: created.id.clone(),
+                body: "写一条评论".into(),
+                author: Some("bob".into()),
+            })
+            .expect("comment");
+        assert_eq!(comment.author.as_deref(), Some("bob"));
+        assert_eq!(
+            backend
+                .issue_detail(&created.id)
+                .expect("detail")
+                .comments
+                .len(),
+            1
+        );
+
+        let readonly = workspace.backend(true);
+        assert!(!readonly.capabilities().write);
+        assert!(!readonly.capabilities().comments);
+        assert!(!readonly.capabilities().create);
+        let snapshot = readonly.snapshot().expect("snapshot");
+        assert!(!snapshot.writable);
+        assert!(!snapshot.capabilities.write);
+        let error = readonly
+            .issue_create(&IssueCreate {
+                effort: "alpha".into(),
+                title: "不能写".into(),
+                ..IssueCreate::default()
+            })
+            .expect_err("readonly");
+        assert!(error.contains("只读"), "{error}");
+        let error = readonly
+            .issue_update(&IssueUpdate {
+                id: created.id,
+                status: Some("open".into()),
+                ..IssueUpdate::default()
+            })
+            .expect_err("readonly");
+        assert!(error.contains("只读"), "{error}");
+        let error = readonly
+            .comment_add(&CommentAdd {
+                id: ".scratch/alpha/issues/01-first.md".into(),
+                body: "x".into(),
+                author: None,
+            })
+            .expect_err("readonly");
+        assert!(error.contains("只读"), "{error}");
+    }
+
+    #[test]
+    fn top_line_update_preserves_comments_and_sections() {
+        let workspace = fixture();
+        let backend = workspace.backend(false);
+        let updated = backend
+            .issue_update(&IssueUpdate {
+                id: ".scratch/alpha/issues/02-second.md".into(),
+                status: Some("resolved".into()),
+                labels: Some(vec!["frontend".into(), "done".into()]),
+                blocked_by: Some(vec!["03".into()]),
+                ..IssueUpdate::default()
+            })
+            .expect("update");
+        assert_eq!(updated.summary.status.as_deref(), Some("resolved"));
+        assert_eq!(updated.summary.labels, vec!["frontend", "done"]);
+        assert!(updated
+            .summary
+            .blocked_by_ids
+            .iter()
+            .any(|id| id.ends_with("03-done.md")));
+        assert!(updated.body.contains("正文二。"));
+
+        let comment = backend
+            .comment_add(&CommentAdd {
+                id: ".scratch/alpha/issues/02-second.md".into(),
+                body: "补充评论".into(),
+                author: None,
+            })
+            .expect("comment");
+        assert_eq!(comment.body, "补充评论");
+        let detail = backend
+            .issue_detail(".scratch/alpha/issues/02-second.md")
+            .expect("detail");
+        assert_eq!(detail.comments.len(), 1);
+        assert!(detail.body.contains("正文二。"));
+    }
+
+    #[test]
+    fn rejects_unsafe_paths_and_invalid_arguments() {
+        let workspace = fixture();
+        workspace.write("outside.md", "# outside\n");
+        let backend = workspace.backend(false);
+        assert!(backend.issue_detail("outside.md").is_err());
+        assert!(backend.issue_detail("../outside.md").is_err());
+        assert!(backend.issue_detail(".scratch/alpha/map.md").is_err());
+        assert!(backend
+            .issue_create(&IssueCreate {
+                effort: "../escape".into(),
+                title: "x".into(),
+                ..IssueCreate::default()
+            })
+            .is_err());
+        assert!(backend
+            .issue_create(&IssueCreate {
+                effort: "alpha".into(),
+                title: "x".into(),
+                labels: vec!["a,b".into()],
+                ..IssueCreate::default()
+            })
+            .is_err());
+        assert!(backend
+            .issue_create(&IssueCreate {
+                effort: "alpha".into(),
+                title: "多行\n标题".into(),
+                ..IssueCreate::default()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn tracker_root_can_be_declared_in_docs() {
+        let workspace = TempWorkspace::new("docs-declared");
+        workspace.write(
+            "docs/agents/issue-tracker.md",
+            "# Issue tracker: Local Markdown\n\nIssues and specs live as markdown files in `.board/`.\n",
+        );
+        workspace.write(".board/feature/map.md", "# 声明目录地图\n\n## Notes\n");
+        workspace.write(".board/feature/issues/01-one.md", "# 一\n\nStatus: open\n");
+        let backend = workspace.backend(false);
+        let snapshot = backend.snapshot().expect("snapshot");
+        assert_eq!(snapshot.tracker_root, ".board");
+        assert_eq!(snapshot.efforts.len(), 1);
+        assert_eq!(snapshot.efforts[0].slug, "feature");
+        assert_eq!(snapshot.efforts[0].issues.len(), 1);
+    }
+
+    #[test]
+    fn backend_selection_uses_registry_priority() {
+        let workspace = fixture();
+        let mut config = Config::default();
+        config.workspace = Some(workspace.path.clone());
+        let backend = BackendRegistry::builtin()
+            .select(&config, None)
+            .expect("auto");
+        assert_eq!(backend.id(), "local-markdown");
+        config.backend = "missing-adapter".into();
+        let error = BackendRegistry::builtin()
+            .select(&config, None)
+            .err()
+            .expect("unknown backend");
+        assert!(error.contains("未知 deck 后端"), "{error}");
+    }
+}

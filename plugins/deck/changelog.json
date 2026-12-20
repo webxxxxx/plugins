@@ -1,0 +1,11 @@
+{
+  "versions": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-20",
+      "changes": [
+        "新增独立 SPK 插件 deck：本地优先 tracker 后端与 TrackerBackend 适配器接缝，首批本地 Markdown 与本地 git 上下文后端；提供 snapshot/issue_detail/map_tickets/issue_comments 读取能力与 issue_create/issue_update/comment_add 原子写能力，不可写时降级只读；不依赖 GitHub/网络。"
+      ]
+    }
+  ]
+}
