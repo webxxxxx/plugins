@@ -66,7 +66,7 @@ impl Tool for ExecTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "exec",
-            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码。请尽量填写 description：用一句简短中文说明这条命令要做什么，思考过程会优先显示它，不直接显示完整命令。",
+            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码。description 必填：用一句简短中文说明这条命令要做什么，思考过程会显示它而不是完整命令。",
             json!({
                 "type": "object",
                 "properties": {
@@ -81,7 +81,7 @@ impl Tool for ExecTool {
                         "description": "一句话说明这条命令要做什么（例如“查看插件目录结构”），会显示在思考过程中；不要重复完整命令。"
                     }
                 },
-                "required": ["argv"],
+                "required": ["argv", "description"],
                 "additionalProperties": false
             }),
         )
