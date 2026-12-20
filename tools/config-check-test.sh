@@ -160,6 +160,9 @@ EOF
     meow)
         cp "$REPO/plugins/meow/package/payload/config.yaml" "$_path"
         ;;
+    deck)
+        cp "$REPO/plugins/deck/package/config/config.json" "$_path"
+        ;;
     *) fail "没有 $1 的好配置" ;;
     esac
     printf '%s' "$_path"
@@ -197,6 +200,9 @@ bad_fixture() { # $1=插件 → 打印路径
         ;;
     meow)
         sed 's/^mixed-port: .*/mixed-port: 70000/' "$REPO/plugins/meow/package/payload/config.yaml" >"$_path"
+        ;;
+    deck)
+        printf '{"backend":"bogus"}\n' >"$_path"
         ;;
     *) fail "没有 $1 的坏配置" ;;
     esac
@@ -350,6 +356,14 @@ check_plugin mcp "$mcp_bin" --check-config
 openai_bin=$(cargo_bin plugins/openai openai)
 check_plugin openai "$openai_bin" --check-config
 
+deck_bin=$(cargo_bin plugins/deck deck)
+check_plugin deck "$deck_bin" --check-config
+# 未知配置项也必须被 configCheck 拒绝，不能等到首次能力调用才暴露。
+printf '{"unknown_field":true}\n' >"$WORK/deck.unknown"
+run_check deck "$deck_bin" "$WORK/deck.unknown" --check-config
+[ "$_status" != 0 ] || fail "deck: 未知配置项通过了 configCheck"
+[ -n "$_err" ] || fail "deck: 未知配置项被拒，但 stderr 没写原因"
+
 # turso 的 check 和宿主一样，只从 current_exe() 旁边找 tursodb；装好的包就是
 # payload/bin 里两个可执行文件并排，这里把引擎复制到 target/debug 模拟一下。
 turso_bin=$(cargo_bin plugins/turso turso)
@@ -403,6 +417,8 @@ template_passes mcp "$mcp_bin" \
     "$REPO/plugins/mcp/package/config/config.json" --check-config
 template_passes openai "$openai_bin" \
     "$REPO/plugins/openai/package/config/config.json" --check-config
+template_passes deck "$deck_bin" \
+    "$REPO/plugins/deck/package/config/config.json" --check-config
 if [ -f "$turso_engine" ]; then
     template_passes turso "$turso_bin" \
         "$REPO/plugins/turso/package/config/config.json" --check-config

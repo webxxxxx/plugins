@@ -164,7 +164,7 @@ pub fn parse_top_line(line: &str) -> Option<(String, String, String)> {
     ))
 }
 
-fn is_comments_heading(line: &str) -> bool {
+pub fn is_comments_heading(line: &str) -> bool {
     let lower = line.trim().to_ascii_lowercase();
     lower == "## comments" || lower == "## 评论"
 }

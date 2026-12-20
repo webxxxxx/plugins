@@ -46,7 +46,7 @@ impl Config {
         Self::parse(&text, path)
     }
 
-    fn parse(text: &str, path: &Path) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str, path: &Path) -> Result<Self, String> {
         let value: Value =
             serde_json::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
         let object = value

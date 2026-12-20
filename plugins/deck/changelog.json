@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.1",
+      "date": "2026-12-20",
+      "changes": [
+        "评审收口：configCheck 校验 backend 必须是 auto 或已注册后端（拒绝未知配置项/后端），并加入 tools/config-check-test.sh；共享评论标题判断，去除重复 helper。"
+      ]
+    },
+    {
       "version": "0.2.0",
       "date": "2026-12-20",
       "changes": [

@@ -776,7 +776,7 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 | `config` | 否 | 配置模板路径；见 §5.4 |
 | `configSchema` | 否 | 配置表单文件；见 §7 |
 | `configCheck` | 否 | 跨字段语义校验；见 §7.7 |
-| `agentExtensions` | 否 | Agent 扩展声明指针；固定为 `payload/web/agent-extensions.json`，见 §5.10 |
+| `agentExtensions` | 否 | Agent 扩展声明指针；固定为 `payload/web/agent-extensions.json`，见 §5.4.1 |
 | `ui` | 否 | `{type, entry?}`；见 §5.5 |
 | `icons` | 否 | `{png?, ico?, icns?, svg?}`；见 §5.5 |
 | `tray` | 否 | 桌面托盘项，**一个对象**；可用 `items[]` 声明多个菜单动作；见 §5.5 |
@@ -908,8 +908,8 @@ ps -e -o pid,ppid,args | grep <id>   # 稳定态只应看到本体
 - 宿主在安装/启动扫描时解析并缓存摘要，通过插件列表/清单接口暴露；插件列表图标右下角出现 Agent 扩展角标，悬停与详情展示扩展 id、类型、权限。Agent 侧 `extensions.json` 只保存启用状态，不重复保存插件配置。
 - 宿主校验入口见 plugin-manager 的 `src/manage/model/agent_extensions.rs`；扩展类型与运行时由 Agent 插件解释。
 - 新增一种扩展：先为扩展类型新增独立模块并注册（Agent 的 `src/extensions/kinds/<type>.rs` + 前端对应宿主模块），再新增扩展模块目录（入口文件与可选渲染器）并在 `agent-extensions.json` 添加一条 `type` 指向该类型的声明；不改核心注册表或设置页表单，插件自己的配置留在来源插件/扩展页面。
-- `panel` 扩展可声明可选 `placement`（`topbar` / `sidebar` / `drawer`，缺省 `topbar`）决定 Agent 入口挂载位置；入口由 Agent 在独立 iframe 中加载来源插件的 `/plugin-ui/<id>/<token>/` 页面，面板 JS 不注入 Agent 主 DOM。iframe 消息桥协议 v1 使用 `{source, version, type, ...}`：Agent→面板 `init`/`theme`/`context`，面板→Agent `ready`/`insertPrompt`/`openFile`/`revealPath`/`notify`/`close`；`insertPrompt` 需 `composer.insert`、`openFile` 需 `file.open`、`revealPath` 需 `file.reveal`，`context.read` 控制会话/工作区是否下发，消息按来源/版本/字段/大小与权限白名单校验。
-- `interactive` 扩展用于回复里的受控交互：当前内置 `question` 扩展用 `question` 围栏输出 JSON 题目（`id`、`title`、`multiple?`、`options[{id,label}]`），原位置渲染单选/多选控件；下一轮 `chat` 可无文字但必须携带 `interaction_responses`（仅 `kind`、`interactionId`、`sourceMessageIndex`、`selected` option id），后端按来源 assistant 消息校验并持久化到用户消息 metadata，只把受控选择结果序列化给模型。前端提交/已答状态由交互核心状态存储管理，支持虚拟列表重建、刷新、fork/rewind/裁剪后重放；新增评分/表单等交互只需注册新 interaction kind 模块与清单，不改 chat 协议与核心存储。
+- `panel` 扩展可声明可选 `placement`（`topbar` / `sidebar` / `drawer`，缺省 `topbar`）决定 Agent 入口挂载位置（顶栏按钮、侧栏按钮或右侧抽屉边缘入口）；入口由 Agent 在独立 iframe 中加载来源插件的 `/plugin-ui/<id>/<token>/` 页面，面板 JS 不注入 Agent 主 DOM（同源沙箱是宿主 `/plugin-ui/<id>/<token>/rpc` 令牌/cookie 校验所需）。iframe 消息桥协议 v1 使用 `{source, version, type, ...}`：Agent→面板 `init`/`theme`/`context`，面板→Agent `ready`/`insertPrompt`/`openFile`/`revealPath`/`notify`/`close`；`insertPrompt` 需 `composer.insert`、`openFile` 需 `file.open`、`revealPath` 需 `file.reveal`，`context.read` 控制会话/工作区是否下发，消息按来源/版本/字段/大小与权限白名单校验。
+- `interactive` 扩展用于回复里的受控交互：当前内置 `question` 扩展用 `question` 围栏输出 JSON 题目（`id`、`title`、`multiple?`、`options[{id,label}]`），原位置渲染单选/多选控件；下一轮 `chat` 可无文字但必须携带 `interaction_responses`（仅 `kind`、`interactionId`、`sourceMessageIndex`、`selected` option id），后端按来源 assistant 消息校验并持久化到用户消息 metadata，只把受控选择结果序列化给模型。前端提交/已答状态由交互核心状态存储管理：待提交选择持久化到 `localStorage`（虚拟列表重建、切换会话、页面重载和更早分页窗口可恢复），已答状态按用户消息 metadata 重放，fork/rewind/裁剪后清理失效来源；新增评分/表单等交互只需注册新 interaction kind 模块与清单，不改 chat 协议与核心存储。
 
 ### 5.5 `ui` / `icons` / `tray`
 

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "deck",
   "name": "Deck 任务板",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "desc": "本地优先的 tracker 后端：读取与写入工作区 Markdown（.scratch 的 map/spec/issues 与 docs 显式目录），可附带本地 git 仓库/分支/worktree/状态上下文；不依赖 GitHub 或网络",
   "category": "tools",
   "author": {

@@ -2,8 +2,74 @@
 // sessionId + 来源 assistant 消息索引 + kind + interactionId 保存未提交选择，
 // 并用 transcript 里用户消息 metadata 的 interaction_responses 重建已答状态。
 
+// 未提交选择按策略持久化到 localStorage：虚拟列表卸载、切换会话与页面重载后
+// 只要来源 assistant 消息还在已加载窗口里就能恢复；已答状态只认消息 metadata。
+const STORAGE_KEY = 'agent.interactions.pending.v1';
+const MAX_STORED_PENDING = 64;
+
 function keyOf(sessionId, kind, interactionId, sourceMessageIndex) {
   return [sessionId ?? '', kind ?? '', interactionId ?? '', sourceMessageIndex].join('\u0000');
+}
+
+function storage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function loadStoredPending() {
+  const store = storage();
+  if (!store) return [];
+  try {
+    const raw = store.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const sourceMessageIndex = Number(item.sourceMessageIndex);
+        const kind = String(item.kind ?? '');
+        const interactionId = String(item.interactionId ?? '');
+        const sessionId = String(item.sessionId ?? '');
+        const selected = Array.isArray(item.selected)
+          ? [...new Set(item.selected.map((value) => String(value)).filter(Boolean))].slice(0, 32)
+          : [];
+        if (
+          !Number.isInteger(sourceMessageIndex) ||
+          sourceMessageIndex < 0 ||
+          !kind ||
+          !interactionId ||
+          selected.length === 0
+        ) {
+          return null;
+        }
+        return { sessionId, kind, interactionId, sourceMessageIndex, selected };
+      })
+      .filter(Boolean)
+      .slice(0, MAX_STORED_PENDING);
+  } catch {
+    return [];
+  }
+}
+
+function persistPending(pending) {
+  const store = storage();
+  if (!store) return;
+  try {
+    if (pending.size === 0) {
+      store.removeItem(STORAGE_KEY);
+      return;
+    }
+    store.setItem(
+      STORAGE_KEY,
+      JSON.stringify([...pending.values()].slice(0, MAX_STORED_PENDING)),
+    );
+  } catch (error) {
+    console.warn('保存未提交交互选择失败', error);
+  }
 }
 
 function normalizeResponse(response) {
@@ -23,6 +89,12 @@ export function createInteractionStore() {
   const pending = new Map();
   const answered = new Map();
   const listeners = new Set();
+  for (const entry of loadStoredPending()) {
+    pending.set(
+      keyOf(entry.sessionId, entry.kind, entry.interactionId, entry.sourceMessageIndex),
+      entry,
+    );
+  }
 
   function emit() {
     for (const listener of [...listeners]) {
@@ -67,9 +139,14 @@ export function createInteractionStore() {
         continue;
       }
       const local = value.sourceMessageIndex - offset;
+      if (local < 0) {
+        // 来源消息在更早的分页窗口里：保留待选，等用户加载到那一页再恢复。
+        continue;
+      }
       const source = messages[local];
       if (!source || source.role !== 'assistant') pending.delete(key);
     }
+    persistPending(pending);
     emit();
   }
 
@@ -111,6 +188,7 @@ export function createInteractionStore() {
         selected,
       });
     }
+    persistPending(pending);
     emit();
     return [...selected];
   }
@@ -119,6 +197,7 @@ export function createInteractionStore() {
     pending.delete(
       keyOf(query.sessionId, query.kind, query.interactionId, query.sourceMessageIndex),
     );
+    persistPending(pending);
     emit();
   }
 
@@ -159,6 +238,7 @@ export function createInteractionStore() {
       answered.set(key, { ...response, sessionId: sid });
       pending.delete(key);
     }
+    persistPending(pending);
     emit();
   }
 
@@ -176,6 +256,7 @@ export function createInteractionStore() {
     clearAllForSession(sessionId) {
       const sid = sessionId ?? '';
       for (const [key, value] of [...pending]) if (value.sessionId === sid) pending.delete(key);
+      persistPending(pending);
       emit();
     },
   };

@@ -114,7 +114,7 @@ impl InteractionKindRegistry {
         }
         let items = value
             .as_array()
-            .ok_or_else(|| "interaction_responses must be an array".to_string())?;
+            .ok_or_else(|| "interaction_responses 必须是数组".to_string())?;
         if items.len() > MAX_INTERACTION_RESPONSES {
             return Err(format!(
                 "interaction_responses 最多 {MAX_INTERACTION_RESPONSES} 项"

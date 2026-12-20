@@ -1683,6 +1683,7 @@ await runCheck(
         after?.disabled === false &&
         !document.querySelector('.agent-question')?.classList.contains('is-answered') &&
         send?.disabled === false &&
+        !document.querySelector('.agent-user-interaction-summary') &&
         body.textContent.includes('模型连接失败'),
     );
   }, 1200);`,
@@ -1792,6 +1793,24 @@ const panelExtensions = {
       reason: null,
       configurable: true,
     },
+    {
+      id: 'deck/drawer',
+      pluginId: 'deck',
+      extensionId: 'drawer',
+      title: '抽屉板',
+      description: '抽屉入口',
+      type: 'panel',
+      typeLabel: '面板',
+      entry: 'panel.html',
+      permissions: ['context.read'],
+      placement: 'drawer',
+      icon: 'layers',
+      source: { kind: 'plugin', pluginId: 'deck', version: '0.1.0', enabled: true },
+      enabled: true,
+      status: 'active',
+      reason: null,
+      configurable: true,
+    },
   ],
   warnings: [],
 };
@@ -1816,11 +1835,14 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 500));
     const entry = document.querySelector('[data-panel-extension="deck/board"]');
     const sidebarEntry = document.querySelector('[data-panel-extension="deck/sidebar"]');
+    const drawerEntry = document.querySelector('[data-panel-extension="deck/drawer"]');
     body.dataset.panelentry = String(
       Boolean(entry) &&
         Boolean(entry.closest('[data-a2ui-id="header_actions"]')) &&
         Boolean(sidebarEntry) &&
-        Boolean(sidebarEntry.closest('[data-a2ui-id="sidebar_footer"]')),
+        Boolean(sidebarEntry.closest('[data-a2ui-id="sidebar_footer"]')) &&
+        Boolean(drawerEntry) &&
+        Boolean(drawerEntry.closest('.agent-panel-drawer')),
     );
     entry?.click();
     await new Promise((r) => setTimeout(r, 700));

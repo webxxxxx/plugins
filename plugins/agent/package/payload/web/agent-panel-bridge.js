@@ -18,28 +18,17 @@ const PANEL_MESSAGE_TYPES = new Set([
   'close',
 ]);
 
-const PANEL_FIELDS = {
-  ready: [],
-  close: [],
-  insertPrompt: ['text', 'send'],
-  openFile: ['path'],
-  revealPath: ['path'],
-  notify: ['message', 'level'],
-};
-
-const PANEL_REQUIRED_FIELDS = {
-  ready: [],
-  close: [],
-  insertPrompt: ['text'],
-  openFile: ['path'],
-  revealPath: ['path'],
-  notify: ['message'],
-};
-
-const PANEL_PERMISSION = {
-  insertPrompt: 'composer.insert',
-  openFile: 'file.open',
-  revealPath: 'file.reveal',
+const PANEL_SCHEMAS = {
+  ready: { fields: [], required: [], permission: null },
+  close: { fields: [], required: [], permission: null },
+  insertPrompt: {
+    fields: ['text', 'send'],
+    required: ['text'],
+    permission: 'composer.insert',
+  },
+  openFile: { fields: ['path'], required: ['path'], permission: 'file.open' },
+  revealPath: { fields: ['path'], required: ['path'], permission: 'file.reveal' },
+  notify: { fields: ['message', 'level'], required: ['message'], permission: null },
 };
 
 const ENVELOPE_KEYS = ['source', 'version', 'type'];
@@ -92,14 +81,15 @@ export function validatePanelMessage(raw, permissions = []) {
   if (typeof raw.type !== 'string' || !PANEL_MESSAGE_TYPES.has(raw.type)) {
     return { ok: false, error: `未知消息类型：${String(raw.type ?? '')}` };
   }
-  const allowed = new Set([...ENVELOPE_KEYS, ...PANEL_FIELDS[raw.type]]);
+  const schema = PANEL_SCHEMAS[raw.type];
+  const allowed = new Set([...ENVELOPE_KEYS, ...schema.fields]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) return { ok: false, error: `消息包含未知字段：${key}` };
   }
-  for (const key of PANEL_REQUIRED_FIELDS[raw.type]) {
+  for (const key of schema.required) {
     if (!(key in raw)) return { ok: false, error: `消息缺少字段：${key}` };
   }
-  const requiredPermission = PANEL_PERMISSION[raw.type];
+  const requiredPermission = schema.permission;
   if (
     requiredPermission &&
     !(Array.isArray(permissions) ? permissions : []).includes(requiredPermission)

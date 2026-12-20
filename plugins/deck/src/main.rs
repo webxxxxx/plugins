@@ -271,6 +271,21 @@ impl Plugin for Deck {
     }
 }
 
+fn validate_backend_config(config: &Config) -> Result<(), String> {
+    if config.backend == "auto" {
+        return Ok(());
+    }
+    let registry = BackendRegistry::builtin();
+    if registry.available().iter().any(|id| id == &config.backend) {
+        return Ok(());
+    }
+    Err(format!(
+        "未知 deck 后端：{}；可用后端：auto、{}",
+        config.backend,
+        registry.available().join("、")
+    ))
+}
+
 fn check_config() -> ExitCode {
     let Some(path) = std::env::var("SVCD_CONFIG")
         .ok()
@@ -279,7 +294,10 @@ fn check_config() -> ExitCode {
         eprintln!("deck: no config to check: SVCD_CONFIG is unset");
         return ExitCode::FAILURE;
     };
-    match Config::check(Path::new(&path)) {
+    match Config::check(Path::new(&path)).and_then(|config| {
+        validate_backend_config(&config)?;
+        Ok(config)
+    }) {
         Ok(config) => {
             println!("{}", config.summary());
             ExitCode::SUCCESS
@@ -472,6 +490,15 @@ mod tests {
         let config = Config::check(&path).expect("config");
         assert_eq!(config.tracker_root.as_deref(), Some(Path::new(".scratch")));
         assert!(config.read_only);
+        validate_backend_config(&config).expect("auto allowed");
+        for backend in ["local-markdown", "local-git"] {
+            let config = Config::parse(&format!(r#"{{"backend":"{backend}"}}"#), &path)
+                .expect("known backend");
+            validate_backend_config(&config).expect("registered backend allowed");
+        }
+        let bogus = Config::parse(r#"{"backend":"bogus"}"#, &path).expect("slug accepted");
+        let error = validate_backend_config(&bogus).expect_err("unknown backend rejected");
+        assert!(error.contains("未知 deck 后端"), "{error}");
         fs::write(&path, r#"{"backend":"bad value"}"#).expect("bad config");
         assert!(Config::check(&path).is_err());
         let _ = fs::remove_dir_all(workspace);
