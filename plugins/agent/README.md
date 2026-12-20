@@ -20,7 +20,7 @@
 - 对话内容由 `agent-markdown.js` 安全渲染 Markdown：标题、段落、粗斜体、行内代码、围栏代码块（语言标签与复制按钮）、列表、引用、表格、链接、图片；所有文本转义、URL 白名单，支持流式刷新。
 - 文件高亮与预览：`write_file`/`edit_file` 写入的文件名在工具卡片与 assistant 文本中高亮；点击文本/图片在聊天区顶部独立文件标签页中预览（多文件可切换/关闭，含下载/定位图标；文件预览标签页激活时隐藏底部输入区，切回主会话恢复），其它文件直接下载；Markdown 中的相对文件链接按项目工作区解析并以同样方式打开；路径默认限制在当前项目工作区内，`full_access`（完全权限）会话可打开/下载/定位工作区外文件。
 - 扩展运行时与设置页：Agent 内置 `payload/web/agent-extensions.json` 声明内置扩展，宿主的插件目录索引提供外部 SPK 扩展声明；Rust `ExtensionCatalog` 缓存声明，`ExtensionRegistry` 结合类型注册表与 `data/extensions.json` 的启用状态计算 active/disabled/plugin-disabled/missing/incompatible，并只从 active 扩展收集结构化 `model.syntax` 注入模型系统提示（固定格式参考区段，未知 model 字段判为不兼容，外部扩展不能注入任意系统提示）。设置页新增“扩展”列表：显示来源、版本、类型、权限、状态与不可用原因，提供启用开关与“打开来源插件”入口；来源插件配置仍在自己的页面里，模型/MCP/预设/项目仍是 Agent 核心设置。新增扩展类型只需新增类型模块并注册，内置与外部扩展走同一协议（`protocol: 1`，`id` 为 `<pluginId>/<extensionId>`）。
-- 内容增强管线：`agent-content.js` 异步分片处理 Markdown 渲染出的内容单元（文本节点、围栏代码块），增强器通过 `accepts`/`priority`/`detect`/`render` 注册，支持异步识别与渲染、`AbortSignal` 取消、异常回退原文，未命中任何内容时不遍历 DOM。`agent-content-files.js` 只识别当前回合 `write_file`/`edit_file` 产出的文件：完整路径始终命中，裸文件名只在产出文件中唯一时命中（歧义保持原文）。后续新增流程图等渲染只需在 `agent-content-enhancers.js` 注册一个 `accepts: ['fence']` 的增强器并异步加载渲染组件。
+- 内容扩展运行时：`agent-content.js` 负责按内容单元（文本、围栏代码块）异步分片增强，`agent-content-runtime.js` 只加载 active 的 `content` 扩展入口并在停用/替换时卸载；扩展入口通过 `context.content.register({ accepts, detect, render })` 注册渲染器，渲染上下文提供 `signal`、主题/locale、会话/工作区与文件动作，`render(match, ctx)` 可返回 `Node` 或 `Promise<Node>`。只处理最终渲染的可见块，流式 `text_delta` 不触发；支持 `AbortSignal` 取消、节点卸载检查、异常回退原文/代码块。内置产出文件扩展（`extensions/produced-files`）沿用唯一 basename/完整路径匹配规则；内置 Mermaid 扩展（`extensions/mermaid`）通过 `agent-extensions.json` 声明围栏匹配与结构化 `model.syntax`，入口只注册 matcher，首次命中 mermaid 才加载渲染器与随包 `vendor/mermaid.min.js`（MIT，官方 11.17.2 构建），生成 SVG；错误保留原代码块，主题切换时按新主题重渲染。新增 PlantUML/公式等类型只需新增 `extensions/<name>` 入口模块并在 `agent-extensions.json` 登记。
 - 运行中插话（Steering）：长耗时回合运行期间发送的消息先进入待发送队列；每条队列消息带“插话”图标（闪电），点击后该条消息移出队列、立即乐观显示在聊天区并通过 `chat(steer=true)` 加入当前回合 steering 队列，在下一个模型步骤前作为 user 消息持久化并交给模型（无需等待回合完成）；模型无工具调用准备收尾时也会先处理待处理插话。带附件的队列消息禁用插话并提示暂不支持；无运行中回合时点击插话按普通发送处理。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
 - 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡下方只显示发送时间与复制图标（不再提供单条消息编辑/重发/回退按钮）；只读子会话/文件页不显示引用操作。
@@ -126,7 +126,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 
 ## 本地验证
 
-插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；Markdown 组件测试：`node tests/markdown.test.mjs`；产出文件匹配测试：`node tests/content.test.mjs`；扩展客户端/上下文测试：`node tests/extensions.test.mjs`；UI DOM 回归：`node tests/ui-dom.test.mjs`。
+插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；Markdown 组件测试：`node tests/markdown.test.mjs`；产出文件与内容扩展运行时测试：`node tests/content.test.mjs`；扩展客户端/上下文测试：`node tests/extensions.test.mjs`；UI DOM 回归（含 Mermaid 正常渲染/错误回退/主题切换/流式不增强）：`node tests/ui-dom.test.mjs`。
 
 端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，设置 `base_url`/`model`/`auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
 

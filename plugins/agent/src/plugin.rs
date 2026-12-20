@@ -7527,7 +7527,21 @@ mod tests {
         assert!(type_ids.contains(&"content"));
         assert!(type_ids.contains(&"panel"));
         assert!(type_ids.contains(&"interactive"));
-        assert_eq!(listed["extensions"], json!([]));
+        let extension_ids: Vec<&str> = listed["extensions"]
+            .as_array()
+            .expect("extensions")
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert!(extension_ids.contains(&"agent/produced-files"));
+        assert!(extension_ids.contains(&"agent/mermaid"));
+        let mermaid = listed["extensions"]
+            .as_array()
+            .expect("extensions")
+            .iter()
+            .find(|item| item["id"] == "agent/mermaid")
+            .expect("mermaid");
+        assert_eq!(mermaid["status"], "active");
         assert!(matches!(
             plugin.call(
                 "extensions_set_enabled",

@@ -129,6 +129,14 @@ fn clean_label(value: &str, max: usize) -> bool {
     !value.is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
 }
 
+fn clean_multiline_label(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= max
+        && !value
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+}
+
 fn validate_model(model: &ModelContribution) -> Result<(), String> {
     if model.syntax.len() > MAX_SYNTAX_ENTRIES {
         return Err(format!(
@@ -150,9 +158,9 @@ fn validate_model(model: &ModelContribution) -> Result<(), String> {
             }
         }
         if let Some(example) = &item.example {
-            if !clean_label(example, MAX_MODEL_EXAMPLE_CHARS) {
+            if !clean_multiline_label(example, MAX_MODEL_EXAMPLE_CHARS) {
                 return Err(format!(
-                    "model.syntax[{index}].example 必须为 1..={MAX_MODEL_EXAMPLE_CHARS} 个非控制字符"
+                    "model.syntax[{index}].example 必须为 1..={MAX_MODEL_EXAMPLE_CHARS} 个字符（允许换行/制表，不允许其它控制字符）"
                 ));
             }
         }

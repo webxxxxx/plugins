@@ -106,6 +106,8 @@ plugin-tools units
 }
 ```
 
+可选 `agentExtensions` 字段指向固定文件 `payload/web/agent-extensions.json`（须在 `files[]`），用于向 Agent 声明 `panel` / `content` / `interactive` 扩展；详细契约见 `README.md` §5.4.1，启用状态由 Agent 管理，不要把扩展配置重复写进 Agent 配置。
+
 `src/main.rs`：
 
 ```rust
