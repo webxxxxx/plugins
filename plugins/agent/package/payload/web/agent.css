@@ -2107,6 +2107,11 @@ html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { 
 .agent-panel-entry-sidebar:hover { background: #f2f6ff; color: #1d4ed8; }
 .agent-panel-entry.is-active { border-color: #93b4ef; background: #e8f0ff; color: #1d4ed8; }
 .agent-panel-entry svg { flex: none; }
+.agent-panel-entries-composer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; padding: 6px 8px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 3px rgba(15, 23, 42, .04); }
+.agent-panel-entry-composer { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #4b5563; padding: 4px 8px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.agent-panel-entry-composer:hover { background: #f2f6ff; color: #1d4ed8; }
+.agent-panel-entry-composer.is-active { border-color: #93b4ef; background: #e8f0ff; color: #1d4ed8; }
+.agent-panel-entries-composer:empty { display: none; }
 .agent-panel-overlay { position: fixed; inset: 0; z-index: 230; display: flex; align-items: stretch; justify-content: flex-end; background: rgba(15, 23, 42, .32); }
 .agent-panel-card { display: flex; flex-direction: column; width: min(1080px, 94vw); height: 100%; background: #ffffff; color: #1f2937; border-left: 1px solid #dbe3ef; box-shadow: -12px 0 40px rgba(15, 23, 42, .22); }
 .agent-panel-warning { flex: none; padding: 7px 14px; background: #fff7e6; color: #92400e; border-bottom: 1px solid #fde5b0; font-size: 12px; }
@@ -2124,6 +2129,9 @@ html[data-theme="dark"] .agent-panel-entry-drawer { color: #cbd5e1; }
 html[data-theme="dark"] .agent-panel-entry-drawer:hover { background: #1c2c4a; color: #93c5fd; }
 html[data-theme="dark"] .agent-panel-entry-sidebar:hover { background: #1c2c4a; color: #93c5fd; }
 html[data-theme="dark"] .agent-panel-entry.is-active { border-color: #3f6bb5; background: #172238; color: #93c5fd; }
+html[data-theme="dark"] .agent-panel-entries-composer { border-color: #2b3a52; background: #111827; }
+html[data-theme="dark"] .agent-panel-entry-composer { color: #cbd5e1; }
+html[data-theme="dark"] .agent-panel-entry-composer:hover { background: #1c2c4a; color: #93c5fd; }
 html[data-theme="dark"] .agent-panel-overlay { background: rgba(0, 0, 0, .55); }
 html[data-theme="dark"] .agent-panel-card { background: #111827; color: #e2e8f0; border-left-color: #2b3a52; }
 html[data-theme="dark"] .agent-panel-warning { background: #2b2415; color: #fcd34d; border-bottom-color: #4a3a1a; }

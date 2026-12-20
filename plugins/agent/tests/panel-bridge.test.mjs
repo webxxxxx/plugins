@@ -206,6 +206,7 @@ assert.throws(() =>
   resolvePanelEntryUrl('https://evil.test/x.html', 'http://127.0.0.1:8787/plugin-ui/deck/tok/'),
 );
 assert.equal(panelPlacement('sidebar'), 'sidebar');
+assert.equal(panelPlacement('composer'), 'composer');
 assert.equal(panelPlacement('bogus'), 'topbar');
 
 console.log('panel bridge tests passed');

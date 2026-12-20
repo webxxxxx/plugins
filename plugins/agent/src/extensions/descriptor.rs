@@ -96,7 +96,7 @@ pub struct ExtensionRecord {
     pub entry: String,
     pub permissions: Vec<String>,
     pub icon: Option<String>,
-    /// panel 扩展的入口挂载位置：topbar / sidebar / drawer；非 panel 为 None。
+    /// panel 扩展的入口挂载位置：topbar / sidebar / drawer / composer；非 panel 为 None。
     pub placement: Option<String>,
     pub model: Option<ModelContribution>,
     pub source: ExtensionSource,
@@ -220,13 +220,16 @@ impl RawExtension {
         let placement = match (self.kind.as_str(), self.placement) {
             ("panel", None) => Some("topbar".to_string()),
             ("panel", Some(placement))
-                if matches!(placement.as_str(), "topbar" | "sidebar" | "drawer") =>
+                if matches!(
+                    placement.as_str(),
+                    "topbar" | "sidebar" | "drawer" | "composer"
+                ) =>
             {
                 Some(placement)
             }
             ("panel", Some(placement)) => {
                 return Err(format!(
-                    "扩展 {} 的 placement 必须是 topbar / sidebar / drawer：{placement}",
+                    "扩展 {} 的 placement 必须是 topbar / sidebar / drawer / composer：{placement}",
                     self.id
                 ));
             }
@@ -400,6 +403,18 @@ mod tests {
         });
         let records = parse_host_extensions("deck", "1.0.0", true, &sidebar).expect("sidebar");
         assert_eq!(records[0].placement.as_deref(), Some("sidebar"));
+        let composer = serde_json::json!({
+            "protocol": 1,
+            "extensions": [{
+                "id": "composer",
+                "type": "panel",
+                "title": "输入框上方面板",
+                "entry": "panel.html",
+                "placement": "composer"
+            }]
+        });
+        let records = parse_host_extensions("deck", "1.0.0", true, &composer).expect("composer");
+        assert_eq!(records[0].placement.as_deref(), Some("composer"));
 
         let invalid = serde_json::json!({
             "protocol": 1,
