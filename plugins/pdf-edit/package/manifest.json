@@ -108,7 +108,7 @@
     },
     {
       "name": "edit",
-      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。02 阶段原样另存，内容改写见后续能力。",
+      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。带 edits 时用 lopdf 原地改 Tj/TJ 字符串（按 inspect 的 id 或按文本 find 定位）；找不到目标整批不写盘并返回 errors[]。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -124,6 +124,35 @@
           "overwrite": {
             "type": "boolean",
             "description": "目标已存在时是否允许覆盖（默认 false）"
+          },
+          "edits": {
+            "type": "array",
+            "description": "文本改写列表：每项用 id（inspect 的片段 id，如 p0-t0）或 find（按文本查找）定位，text 是新内容。找不到目标则整批不写盘，返回 errors[]。",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "inspect 返回的片段 id（p<页>-t<序号>，页 0 起）"
+                },
+                "find": {
+                  "type": "string",
+                  "description": "按文本查找；解码后的整段文本完全相等才命中"
+                },
+                "page": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "find 时可选：只在第 page 页（0 起，与 inspect 的 page 一致）找"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "新的文本内容"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
           }
         },
         "required": [
@@ -139,6 +168,10 @@
           },
           "bytes": {
             "type": "integer"
+          },
+          "edits": {
+            "type": "integer",
+            "description": "成功应用的改写次数（按页计）"
           }
         },
         "required": [
