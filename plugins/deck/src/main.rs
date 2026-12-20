@@ -17,6 +17,7 @@ use svcd_plugin::{log_info, serve, Context, Plugin, ToolOutcome};
 
 use backend::{BackendRegistry, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
 use config::Config;
+use domain::TrackerInit;
 
 const SNAPSHOT: &str = "snapshot";
 const ISSUE_DETAIL: &str = "issue_detail";
@@ -25,6 +26,7 @@ const ISSUE_COMMENTS: &str = "issue_comments";
 const ISSUE_CREATE: &str = "issue_create";
 const ISSUE_UPDATE: &str = "issue_update";
 const COMMENT_ADD: &str = "comment_add";
+const INIT_TRACKER: &str = "init_tracker";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -34,6 +36,7 @@ const CAPABILITIES: &[&str] = &[
     ISSUE_CREATE,
     ISSUE_UPDATE,
     COMMENT_ADD,
+    INIT_TRACKER,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -146,6 +149,16 @@ impl Deck {
                     author: optional_string(object, "author", 128)?,
                 };
                 serde_json::to_value(backend.comment_add(&request)?)
+            }
+            INIT_TRACKER => {
+                allow_keys(object, &["workspace", "effort", "title"])?;
+                let effort = optional_string(object, "effort", 256)?
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| "default".to_string());
+                let title = optional_string(object, "title", 256)?
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| "任务地图".to_string());
+                serde_json::to_value(backend.initialize_tracker(&TrackerInit { effort, title })?)
             }
             other => return Err(format!("unknown tool: {other}")),
         };
@@ -410,6 +423,17 @@ mod tests {
         assert_eq!(comments["comments"].as_array().expect("comments").len(), 0);
         let map = call_json(&mut deck, MAP_TICKETS, &json!({"effort": "alpha"}));
         assert_eq!(map["tickets"].as_array().expect("tickets").len(), 1);
+
+        let initialized = call_json(
+            &mut deck,
+            INIT_TRACKER,
+            &json!({"effort": "beta", "title": "Beta 地图"}),
+        );
+        assert_eq!(initialized["effort"], "beta");
+        assert_eq!(initialized["path"], ".scratch/beta");
+        assert_eq!(initialized["created"], true);
+        let beta = call_json(&mut deck, MAP_TICKETS, &json!({"effort": "beta"}));
+        assert_eq!(beta["tickets"].as_array().expect("tickets").len(), 0);
 
         let created = call_json(
             &mut deck,

@@ -203,3 +203,19 @@ pub struct CommentList {
     pub issue_id: String,
     pub comments: Vec<Comment>,
 }
+
+/// 初始化本地 tracker 的请求与结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerInit {
+    pub effort: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackerInitResult {
+    pub effort: String,
+    pub title: String,
+    pub path: String,
+    pub created: bool,
+}

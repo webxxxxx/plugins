@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "deck",
   "name": "Deck 任务板",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "desc": "本地优先的 tracker 后端：读取与写入工作区 Markdown（.scratch 的 map/spec/issues 与 docs 显式目录），可附带本地 git 仓库/分支/worktree/状态上下文；不依赖 GitHub 或网络",
   "category": "tools",
   "author": {
@@ -288,6 +288,41 @@
           "blockedByIds": { "type": "array", "items": { "type": "string" } }
         },
         "required": ["id", "title"]
+      }
+    },
+    {
+      "name": "init_tracker",
+      "effect": "write",
+      "desc": "初始化当前工作区的本地 Markdown tracker：创建 tracker 根目录与指定 effort 的 map.md/spec.md/issues 骨架；只读后端拒绝，已存在的 effort 不覆盖",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "effort": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "effort/feature 目录名；缺省 default"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "地图标题；缺省 任务地图"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "effort": { "type": "string" },
+          "title": { "type": "string" },
+          "path": { "type": "string" },
+          "created": { "type": "boolean" }
+        },
+        "required": ["effort", "title", "path", "created"]
       }
     },
     {

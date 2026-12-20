@@ -9,7 +9,7 @@ use std::time::UNIX_EPOCH;
 use crate::backend::{BackendRequest, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
 use crate::domain::{
     BlockEdge, Capabilities, Comment, Document, Effort, IssueDetail, IssueSummary, MapView,
-    OpenInfo, Snapshot,
+    OpenInfo, Snapshot, TrackerInit, TrackerInitResult,
 };
 use crate::markdown::{is_open_status, parse_markdown, ParsedMarkdown};
 use crate::markdown_write::{
@@ -850,6 +850,38 @@ impl TrackerBackend for LocalMarkdownBackend {
         self.issue_detail_from_path(&effort, &path)
     }
 
+    fn initialize_tracker(&self, request: &TrackerInit) -> Result<TrackerInitResult, String> {
+        self.ensure_writable()?;
+        let effort = validate_effort_slug(&request.effort)?;
+        let title = validate_text(&request.title, "title", MAX_TITLE_CHARS)?;
+        let existing = effort_dirs(&self.workspace, &self.tracker_root)?;
+        if existing.iter().any(|item| item.slug == effort) {
+            return Err(format!("effort 已存在：{effort}"));
+        }
+        let effort_dir = self.tracker_root.join(&effort);
+        if effort_dir.join("map.md").exists() || effort_dir.join("spec.md").exists() {
+            return Err(format!("目标 effort 目录已有文件：{effort}"));
+        }
+        let quoted_title = title.replace('\\', "\\\\").replace('"', "\\\"");
+        let map_text = format!(
+            "---\ntitle: \"{quoted_title}\"\nstatus: active\nlabels: [wayfinder:map]\nprogress: 0\n---\n\n# {title}\n\n## 目的\n\n## Notes\n\n## Decisions so far\n\n## Not yet specified\n\n## Out of scope\n\n## 进度\n"
+        );
+        let spec_text = format!(
+            "---\ntitle: \"{quoted_title} 规格\"\nstatus: open\nlabels: []\n---\n\n# {title} 规格\n\n## 背景\n\n## 范围\n\n## 验收\n"
+        );
+        self.workspace
+            .write_atomic(&effort_dir.join("map.md"), &map_text)?;
+        self.workspace
+            .write_atomic(&effort_dir.join("spec.md"), &spec_text)?;
+        self.workspace.create_dir_all(&effort_dir.join("issues"))?;
+        Ok(TrackerInitResult {
+            effort: effort.clone(),
+            title,
+            path: self.workspace.relative(&effort_dir)?,
+            created: true,
+        })
+    }
+
     fn comment_add(&self, request: &CommentAdd) -> Result<Comment, String> {
         self.ensure_writable()?;
         let (_, path) = self.resolve_issue_id(&request.id)?;
@@ -1179,6 +1211,50 @@ mod tests {
             .expect("detail");
         assert_eq!(detail.comments.len(), 1);
         assert!(detail.body.contains("正文二。"));
+    }
+
+    #[test]
+    fn initializes_tracker_skeleton_and_respects_readonly() {
+        let workspace = TempWorkspace::new("init");
+        let backend = workspace.backend(false);
+        assert!(backend.snapshot().expect("empty").efforts.is_empty());
+        let created = backend
+            .initialize_tracker(&TrackerInit {
+                effort: "alpha".into(),
+                title: "Alpha 地图".into(),
+            })
+            .expect("init");
+        assert_eq!(created.effort, "alpha");
+        assert_eq!(created.path, ".scratch/alpha");
+        assert!(created.created);
+        let snapshot = backend.snapshot().expect("snapshot");
+        assert_eq!(snapshot.efforts.len(), 1);
+        let effort = &snapshot.efforts[0];
+        assert_eq!(effort.slug, "alpha");
+        assert_eq!(effort.title, "Alpha 地图");
+        assert_eq!(
+            effort.map.as_ref().unwrap().status.as_deref(),
+            Some("active")
+        );
+        assert_eq!(effort.map.as_ref().unwrap().progress, Some(0));
+        assert!(effort.spec.is_some());
+        assert!(effort.issues.is_empty());
+        assert!(workspace.path.join(".scratch/alpha/issues").is_dir());
+        let error = backend
+            .initialize_tracker(&TrackerInit {
+                effort: "alpha".into(),
+                title: "重复".into(),
+            })
+            .expect_err("existing effort");
+        assert!(error.contains("已存在"), "{error}");
+        let readonly = workspace.backend(true);
+        let error = readonly
+            .initialize_tracker(&TrackerInit {
+                effort: "beta".into(),
+                title: "只读".into(),
+            })
+            .expect_err("readonly");
+        assert!(error.contains("只读"), "{error}");
     }
 
     #[test]

@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use crate::config::Config;
 use crate::domain::{
-    Capabilities, Comment, CommentList, IssueDetail, IssueSummary, MapView, Snapshot,
+    Capabilities, Comment, CommentList, IssueDetail, IssueSummary, MapView, Snapshot, TrackerInit,
+    TrackerInitResult,
 };
 use crate::workspace::Workspace;
 
@@ -76,6 +77,10 @@ pub trait TrackerBackend: Send + Sync {
 
     fn comment_add(&self, _request: &CommentAdd) -> Result<Comment, String> {
         Err(format!("后端 {} 不支持评论", self.id()))
+    }
+
+    fn initialize_tracker(&self, _request: &TrackerInit) -> Result<TrackerInitResult, String> {
+        Err(format!("后端 {} 不支持初始化本地 tracker", self.id()))
     }
 }
 

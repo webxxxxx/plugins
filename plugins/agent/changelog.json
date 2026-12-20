@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.37",
+      "date": "2026-12-20",
+      "changes": [
+        "修复顶栏 panel 入口按钮被 header_actions 的 30px 固定宽度压扁导致文字重叠；panel 扩展上下文 workspace 改为当前会话/项目工作区路径（优先 sessions[].workspace，其次项目 path，再回退工作区根），使面板打开/定位文件与 Agent 文件预览的相对路径一致。"
+      ]
+    },
+    {
       "version": "0.41.36",
       "date": "2026-12-20",
       "changes": [

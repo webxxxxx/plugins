@@ -6635,6 +6635,16 @@ function handleTextSelection() {
   button.style.top = `${Math.max(8, top)}px`;
 }
 
+function extensionWorkspaceForState(data) {
+  const session = (data.sessions ?? []).find(
+    (item) => String(item.id) === String(data.session_id),
+  );
+  if (session?.workspace) return String(session.workspace);
+  const project = (data.projects ?? []).find((item) => item.name === data.project);
+  if (project?.path) return String(project.path);
+  return data.workspace ?? '';
+}
+
 function applyState(data) {
   const previousSession = view.sessionId;
   view.sessionId = data.session_id ?? null;
@@ -6665,7 +6675,11 @@ function applyState(data) {
     view.liveSubagents = new Map();
   }
   view.workspace = data.workspace ?? '';
-  extensionHost.update({ sessionId: view.sessionId, workspace: view.workspace });
+  view.extensionWorkspace = extensionWorkspaceForState(data);
+  extensionHost.update({
+    sessionId: view.sessionId,
+    workspace: view.extensionWorkspace,
+  });
   view.model = data.model ?? '';
   view.baseUrl = data.base_url ?? '';
   view.apiKeySource = data.api_key ?? 'missing';
@@ -7536,7 +7550,14 @@ function handleMessage(method, params) {
       }
       if (params.session_id) {
         view.sessionId = params.session_id;
-        extensionHost.update({ sessionId: view.sessionId });
+        const session = view.sessions.find(
+          (item) => String(item.id) === String(params.session_id),
+        );
+        if (session?.workspace) view.extensionWorkspace = String(session.workspace);
+        extensionHost.update({
+          sessionId: view.sessionId,
+          workspace: view.extensionWorkspace ?? view.workspace,
+        });
       }
       if (previousSession && params.session_id && previousSession !== params.session_id) {
         view.childTabs = [];

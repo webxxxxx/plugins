@@ -2092,6 +2092,12 @@ html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { 
 
 /* #1136：通用 panel 扩展宿主与 iframe 消息桥。 */
 .agent-panel-entries { display: flex; align-items: center; gap: 4px; }
+[data-a2ui-id="header_actions"] .agent-panel-entries .agent-panel-entry {
+  width: auto !important;
+  min-width: 0 !important;
+  padding: 5px 8px !important;
+  gap: 4px;
+}
 .agent-panel-drawer { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 90; display: flex; flex-direction: column; gap: 6px; padding: 6px 4px; border: 1px solid #d9dfe8; border-right: 0; border-radius: 10px 0 0 10px; background: #ffffff; box-shadow: -4px 0 16px rgba(15, 23, 42, .1); }
 .agent-panel-entry-drawer { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 42px; padding: 6px 3px; border: 0; border-radius: 8px; background: transparent; color: #4b5563; font-size: 10px; line-height: 1.2; cursor: pointer; }
 .agent-panel-entry-drawer:hover { background: #f2f6ff; color: #1d4ed8; }
