@@ -1,0 +1,20 @@
+{
+  "protocol": 1,
+  "extensions": [
+    {
+      "id": "board",
+      "title": "Deck 任务板",
+      "description": "在 Agent 中查看本地 Markdown tracker 的任务、地图与单票详情，并把开始/继续模板提示词填入输入框",
+      "type": "panel",
+      "entry": "index.html",
+      "placement": "topbar",
+      "icon": "layers",
+      "permissions": [
+        "context.read",
+        "composer.insert",
+        "file.open",
+        "file.reveal"
+      ]
+    }
+  ]
+}

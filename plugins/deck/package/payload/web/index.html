@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deck 任务板</title>
+  <link rel="stylesheet" href="./deck-panel.css" />
+</head>
+<body>
+  <div id="app" class="deck-app">
+    <header class="deck-header">
+      <div class="deck-brand">
+        <div class="deck-logo" aria-hidden="true">▦</div>
+        <div class="deck-brand-text">
+          <h1>Deck 任务板</h1>
+          <div id="status_line" class="deck-status-line">等待 Agent 面板上下文…</div>
+          <div id="workspace_line" class="deck-workspace-line"></div>
+        </div>
+      </div>
+      <div class="deck-header-actions">
+        <button id="refresh_button" class="deck-button" type="button" title="重新读取本地 tracker">刷新</button>
+        <button id="close_button" class="deck-button deck-close" type="button" title="关闭面板">关闭</button>
+      </div>
+    </header>
+    <div id="notice_line" class="deck-notice" role="status" hidden></div>
+    <div id="error_box" class="deck-error" role="alert" hidden></div>
+    <div class="deck-layout">
+      <aside class="deck-sidebar">
+        <div class="deck-sidebar-title">Efforts</div>
+        <div id="effort_list" class="deck-effort-list"></div>
+      </aside>
+      <main id="main_area" class="deck-main" aria-live="polite"></main>
+    </div>
+    <footer class="deck-footer">
+      配置归 Deck 插件自己的设置（后端/工作区/Tracker 目录/只读模式）；Agent 只负责启用扩展与提供面板宿主。
+    </footer>
+  </div>
+  <script type="module" src="./deck-panel.js"></script>
+</body>
+</html>

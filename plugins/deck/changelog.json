@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.0",
+      "date": "2026-12-20",
+      "changes": [
+        "新增 Deck 任务板面板 UI 与 Agent panel 扩展声明：在独立 iframe 中读取本地 Markdown tracker，显示 efforts/map/spec/任务列表/详情/标签/阻塞关系/评论与本地 git 摘要；支持刷新、打开/定位本地文件、把开始/继续模板提示词通过消息桥填入 Agent 输入框、只读降级与状态更新通知；跟随 host 主题/上下文。面板配置仍归 deck 插件自己的 config/configSchema，不在 Agent 重复配置。"
+      ]
+    },
+    {
       "version": "0.1.0",
       "date": "2026-12-20",
       "changes": [
