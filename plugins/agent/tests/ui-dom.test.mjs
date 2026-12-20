@@ -547,6 +547,192 @@ console.log('ui-dom subagent naming test passed');
 await runCheck(
   browser,
   makeStub({
+    state: stateMarkdown,
+    subagentChildren: {
+      ok: true,
+      pending: [{ label: '运行中子代理', prompt: 'running-prompt', session_id: 'running-1' }],
+      children: [
+        {
+          id: 'child-1',
+          parent_id: 'session-1',
+          depth: 1,
+          title: '已完成一',
+          prompt: 'done-one',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+        {
+          id: 'grand-1',
+          parent_id: 'child-1',
+          depth: 2,
+          title: '孙会话',
+          prompt: 'nested',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+        {
+          id: 'child-2',
+          parent_id: 'session-1',
+          depth: 1,
+          title: '已完成二',
+          prompt: 'done-two',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+        {
+          id: 'running-1',
+          parent_id: 'session-1',
+          depth: 1,
+          title: '运行中重复',
+          prompt: 'running-prompt',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const rowByLabel = (text) =>
+      [...document.querySelectorAll('.agent-popover-row')].find(
+        (row) => row.querySelector('.agent-popover-label')?.textContent === text,
+      );
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const clear = document.querySelector('.agent-popover-clear');
+    const runningRow = rowByLabel('运行中重复');
+    body.dataset.subbuttons = String(
+      document.querySelectorAll('.agent-subagent-delete').length === 3 &&
+        Boolean(clear) &&
+        !clear.disabled &&
+        Boolean(runningRow) &&
+        !runningRow.querySelector('.agent-subagent-delete'),
+    );
+    rowByLabel('已完成一')?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const openedChild = document
+      .querySelector('.agent-chat-tab.active .agent-chat-tab-label')
+      ?.textContent?.includes('已完成一');
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    rowByLabel('已完成一')?.querySelector('.agent-subagent-delete')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const dialog = document.querySelector('.agent-dialog');
+    const message = dialog?.querySelector('.agent-dialog-message')?.textContent ?? '';
+    body.dataset.subdialog = String(
+      Boolean(openedChild) &&
+        Boolean(dialog) &&
+        message.includes('下级子会话') &&
+        message.includes('工作区文件'),
+    );
+    dialog?.querySelector('.agent-dialog-confirm')?.click();
+    await new Promise((r) => setTimeout(r, 700));
+    const deletes = (globalThis.__pluginArgs ?? [])
+      .filter((item) => item.name === 'session_delete')
+      .map((item) => item.args.session_id);
+    body.dataset.subdeletecalls = String(
+      deletes.length === 2 && deletes[0] === 'grand-1' && deletes[1] === 'child-1',
+    );
+    body.dataset.subdeletecleanup = String(
+      document.querySelector('.agent-chat-tabs')?.hidden === true &&
+        !document.querySelector('.agent-chat-tab.active') &&
+        document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.disabled === false,
+    );
+  }, 1200);`,
+  { subbuttons: 'true', subdialog: 'true', subdeletecalls: 'true', subdeletecleanup: 'true' },
+  4500,
+);
+console.log('ui-dom subagent delete test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    subagentChildren: {
+      ok: true,
+      pending: [{ label: '运行中', prompt: 'run', session_id: 'running-a' }],
+      children: [
+        {
+          id: 'child-a',
+          parent_id: 'session-1',
+          depth: 1,
+          title: '已完成甲',
+          prompt: 'a',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+        {
+          id: 'grand-a',
+          parent_id: 'child-a',
+          depth: 2,
+          title: '孙会话甲',
+          prompt: 'aa',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+        {
+          id: 'child-b',
+          parent_id: 'session-1',
+          depth: 1,
+          title: '已完成乙',
+          prompt: 'b',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+        {
+          id: 'running-a',
+          parent_id: 'session-1',
+          depth: 1,
+          title: '运行中甲',
+          prompt: 'run',
+          workspace: 'D:/work',
+          access: 'read',
+          status: 'done',
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    document.querySelector('.agent-popover-clear')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const dialog = document.querySelector('.agent-dialog');
+    const message = dialog?.querySelector('.agent-dialog-message')?.textContent ?? '';
+    body.dataset.cleardialog = String(
+      Boolean(dialog) &&
+        message.includes('清空 3 个') &&
+        message.includes('运行中的子会话会保留'),
+    );
+    dialog?.querySelector('.agent-dialog-confirm')?.click();
+    await new Promise((r) => setTimeout(r, 700));
+    const deletes = (globalThis.__pluginArgs ?? [])
+      .filter((item) => item.name === 'session_delete')
+      .map((item) => item.args.session_id);
+    body.dataset.clearcalls = String(
+      deletes.length === 3 &&
+        deletes[0] === 'grand-a' &&
+        deletes.includes('child-a') &&
+        deletes.includes('child-b'),
+    );
+    body.dataset.clearrunning = String(!deletes.includes('running-a'));
+  }, 1200);`,
+  { cleardialog: 'true', clearcalls: 'true', clearrunning: 'true' },
+  4000,
+);
+console.log('ui-dom subagent clear test passed');
+
+await runCheck(
+  browser,
+  makeStub({
     state: {
       ...stateBase,
       agent_mode: 'full_access',

@@ -378,6 +378,9 @@ body {
 .agent-popover-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .agent-popover-label { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-popover-detail { font-size: 11px; color: #8a909a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-popover-row.agent-subagent-row { align-items: center; gap: 2px; padding: 0 4px 0 0; }
+.agent-subagent-open { display: flex; align-items: flex-start; gap: 6px; flex: 1 1 auto; min-width: 0; padding: 7px 4px 7px 10px; }
+.agent-subagent-delete { flex: 0 0 auto; width: 24px; height: 24px; padding: 4px; }
 .agent-chat-tabs { display: flex; align-items: center; gap: 8px; padding: 6px 24px 0; border-bottom: 1px solid #e5e7eb; background: #ffffff; overflow-x: auto; }
 .agent-chat-tabs[hidden] { display: none; }
 .agent-chat-tab-holder { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
