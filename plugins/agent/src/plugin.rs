@@ -429,9 +429,6 @@ struct SessionOverride {
     forked_from: Option<String>,
     #[serde(default)]
     approved_tools: Vec<String>,
-    /// 已在后台任务弹窗中清空的已完成子代理任务 id。
-    #[serde(default)]
-    dismissed_tasks: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3638,18 +3635,6 @@ impl AgentPlugin {
                 session_running(&state, session_id)
             };
             let title = session_title_from_messages(&loaded.messages);
-            let (children, pending) = subagent_references(&loaded.messages);
-            let dismissed_tasks = {
-                let overrides = self
-                    .session_overrides
-                    .lock()
-                    .expect("session override lock poisoned");
-                overrides
-                    .sessions
-                    .get(&session_id.to_string())
-                    .map(|entry| entry.dismissed_tasks.clone())
-                    .unwrap_or_default()
-            };
             let mut tasks = Vec::new();
             if running {
                 tasks.push(json!({
@@ -3659,53 +3644,6 @@ impl AgentPlugin {
                     "status": "running",
                     "detail": "主会话回合运行中",
                     "session_id": session_id.to_string(),
-                }));
-            }
-            if running {
-                for (index, reference) in pending.iter().enumerate() {
-                    let title = subagent_title(reference.name.as_deref(), &reference.prompt);
-                    tasks.push(json!({
-                        "id": format!("pending-subagent-{index}"),
-                        "kind": "subagent",
-                        "label": title,
-                        "title": title,
-                        "name": reference.name,
-                        "prompt": reference.prompt,
-                        "status": "running",
-                        "detail": reference.prompt,
-                    }));
-                }
-            }
-            for reference in &children {
-                let Some(child_id) = reference.id.as_deref() else {
-                    continue;
-                };
-                if dismissed_tasks.iter().any(|id| id == child_id) {
-                    continue;
-                }
-                let Ok(parsed) = parse_session_id(child_id) else {
-                    continue;
-                };
-                if self
-                    .store
-                    .load_session(parsed)
-                    .await
-                    .map_err(|error| format!("读取子会话失败：{error}"))?
-                    .is_none()
-                {
-                    continue;
-                }
-                let title = subagent_title(reference.name.as_deref(), &reference.prompt);
-                tasks.push(json!({
-                    "id": child_id,
-                    "kind": "subagent",
-                    "label": title,
-                    "title": title,
-                    "name": reference.name,
-                    "prompt": reference.prompt,
-                    "status": "done",
-                    "detail": reference.prompt,
-                    "session_id": child_id,
                 }));
             }
             let running_count = tasks
@@ -3753,41 +3691,9 @@ impl AgentPlugin {
                     removed_jobs += 1;
                 }
             }
-            let mut cleared_tasks = 0usize;
-            if let Some(loaded) = self
-                .store
-                .load_session(session_id)
-                .await
-                .map_err(|error| format!("读取会话失败：{error}"))?
-            {
-                let (children, _) = subagent_references(&loaded.messages);
-                if !children.is_empty() {
-                    let mut overrides = self
-                        .session_overrides
-                        .lock()
-                        .expect("session override lock poisoned");
-                    let entry = overrides
-                        .sessions
-                        .entry(session_id.to_string())
-                        .or_default();
-                    for reference in children {
-                        let Some(child_id) = reference.id else {
-                            continue;
-                        };
-                        if !entry.dismissed_tasks.iter().any(|id| id == &child_id) {
-                            entry.dismissed_tasks.push(child_id);
-                            cleared_tasks += 1;
-                        }
-                    }
-                }
-            }
-            if cleared_tasks > 0 {
-                self.save_session_overrides()?;
-            }
             Ok(json!({
                 "ok": true,
                 "removed_jobs": removed_jobs,
-                "cleared_tasks": cleared_tasks,
             })
             .to_string())
         })
@@ -10126,65 +10032,6 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let child_id = SessionId::from(424242);
-        plugin.runtime.block_on(async {
-            plugin
-                .store
-                .create_session(SessionMeta {
-                    id: child_id,
-                    workspace: temp.path().join("workspace").join("default"),
-                    access: SessionAccess::ReadOnly,
-                    root_session_id: None,
-                })
-                .await
-                .expect("create child session");
-            plugin
-                .store
-                .append(
-                    active_session,
-                    SessionRecord::Message {
-                        turn_id: TurnId::from(1),
-                        message: StoredMessage {
-                            role: Role::Assistant,
-                            content: StoredContent::Text {
-                                text: String::new(),
-                            },
-                            tool_calls: vec![agent_core::ToolCall::new(
-                                "call-1",
-                                "subagent",
-                                r#"{"prompt":"research task","access":"read"}"#,
-                            )],
-                            tool_call_id: None,
-                            images: Vec::new(),
-                            metadata: None,
-                        
-                        reasoning_content: None,},
-                    },
-                )
-                .await
-                .expect("append assistant message");
-            plugin
-                .store
-                .append(
-                    active_session,
-                    SessionRecord::Message {
-                        turn_id: TurnId::from(1),
-                        message: StoredMessage {
-                            role: Role::Tool,
-                            content: StoredContent::Text {
-                                text: json!({"session_id": "424242", "output": "ok"}).to_string(),
-                            },
-                            tool_calls: Vec::new(),
-                            tool_call_id: Some("call-1".to_string()),
-                            images: Vec::new(),
-                            metadata: None,
-                        
-                        reasoning_content: None,},
-                    },
-                )
-                .await
-                .expect("append tool message");
-        });
         let tasks = call_json(&mut plugin, "background_tasks", &json!({}));
         assert!(tasks["jobs"]
             .as_array()
@@ -10195,17 +10042,16 @@ mod tests {
             .as_array()
             .expect("tasks")
             .iter()
-            .any(|task| task["id"] == "424242" && task["status"] == "done"));
+            .all(|task| task["kind"] != "subagent"));
         let cleared = call_json(&mut plugin, "background_tasks_clear", &json!({}));
         assert_eq!(cleared["removed_jobs"], 1);
-        assert_eq!(cleared["cleared_tasks"], 1);
         let after_clear = call_json(&mut plugin, "background_tasks", &json!({}));
         assert!(after_clear["jobs"].as_array().expect("jobs").is_empty());
-        assert!(!after_clear["tasks"]
+        assert!(after_clear["tasks"]
             .as_array()
             .expect("tasks")
             .iter()
-            .any(|task| task["id"] == "424242"));
+            .all(|task| task["kind"] != "subagent"));
         let started2 = plugin
             .runtime
             .block_on(plugin.jobs.start(

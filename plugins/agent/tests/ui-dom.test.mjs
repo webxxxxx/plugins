@@ -151,7 +151,7 @@ export function pluginUI() {
       }
       if (name === 'background_tasks_clear') {
         backgroundCleared = true;
-        return JSON.stringify({ ok: true, removed_jobs: 1, cleared_tasks: 1 });
+        return JSON.stringify({ ok: true, removed_jobs: 1 });
       }
       if (name === 'jobs_output') return JSON.stringify({ ok: true, job: { output: jobsOutput } });
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
@@ -981,14 +981,6 @@ await runCheck(
           detail: '主会话回合运行中',
           session_id: 'session-1',
         },
-        {
-          id: 'done-task',
-          kind: 'subagent',
-          label: '已完成子代理',
-          status: 'done',
-          detail: '旧任务',
-          session_id: 'done-session',
-        },
       ],
       jobs: [
         {
@@ -1040,7 +1032,6 @@ await runCheck(
     body.dataset.popoverclear = String(
       (globalThis.__pluginCalls ?? []).includes('background_tasks_clear') &&
         labels.includes('运行中会话') &&
-        !labels.includes('已完成子代理') &&
         !labels.some((label) => label.includes('finished-job')) &&
         document.querySelector('.agent-popover-clear')?.disabled === true,
     );
