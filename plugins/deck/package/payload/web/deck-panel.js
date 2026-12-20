@@ -1264,7 +1264,17 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
-    const parent = issue.mapItem ? null : parentTicketOf(issue, tickets);
+    let parent = issue.mapItem ? null : parentTicketOf(issue, tickets);
+    if (!parent && !issue.mapItem && !state.global && state.activeEffort && state.mapView) {
+      const container = state.mapView.map ?? state.mapView.spec;
+      if (container) {
+        parent = {
+          number: state.activeEffort,
+          title: container.title || state.mapView.title || state.activeEffort,
+          kind: state.mapView.map ? 'map' : 'spec',
+        };
+      }
+    }
     if (parent) {
       const parentTag = el(
         'span',

@@ -556,6 +556,9 @@ await runCheck(
         !mapActionLabels.includes('打开地图') &&
         !mapActionLabels.includes('定位地图') &&
         !document.querySelector('.deck-map-sections') &&
+        document.querySelectorAll('.deck-ticket .deck-parent-ticket').length === 3 &&
+        Boolean(document.querySelector('.deck-ticket .deck-fallback-label')) &&
+        Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/02-second.md"] .deck-fallback-label')) &&
         Boolean(document.querySelector('.deck-back-bar')) &&
         Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')),
     );
