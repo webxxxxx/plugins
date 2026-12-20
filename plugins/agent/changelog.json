@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.28",
+      "date": "2026-12-20",
+      "changes": [
+        "修复首屏裁剪消息后最终回复正文里的文件标签无法打开：writtenFilesByTurn 补充 turnOffset（user_turns_before），与渲染块的 turn 号保持一致，使当前回合写入/编辑的文件在正文中可点击打开与定位。"
+      ]
+    },
+    {
       "version": "0.41.27",
       "date": "2026-12-20",
       "changes": [

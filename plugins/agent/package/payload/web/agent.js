@@ -3217,9 +3217,9 @@ function createFileChip(filePath, label) {
   return wrap;
 }
 
-function writtenFilesByTurn(messages) {
+function writtenFilesByTurn(messages, turnOffset = 0) {
   const result = new Map();
-  let turn = 0;
+  let turn = Number(turnOffset) || 0;
   for (const message of messages ?? []) {
     if (message.role === 'user') {
       turn += 1;
@@ -4072,7 +4072,7 @@ function renderMessages(messages, options = {}) {
   const totalUsers =
     (messages ?? []).filter((message) => message.role === 'user').length + turnOffset;
   const blocks = groupMessagesIntoBlocks(messages ?? [], turnOffset);
-  const turnFiles = writtenFilesByTurn(messages ?? []);
+  const turnFiles = writtenFilesByTurn(messages ?? [], turnOffset);
   container.classList.add('agent-virtualized');
   const canvas = document.createElement('div');
   canvas.className = 'agent-virtual-canvas';

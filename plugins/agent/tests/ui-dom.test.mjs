@@ -151,6 +151,26 @@ const stateMarkdown = {
   ],
 };
 
+const stateTrimmedTurn = {
+  ...stateMarkdown,
+  messages_offset: 3,
+  messages_total: 9,
+  user_turns_before: 1,
+  user_prompts: ['上一轮', '生成图片'],
+  messages: [
+    { role: 'user', content: '生成图片', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'c2', name: 'write_file', arguments: '{"path":"cat-fishing.svg","content":"x"}' }],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    { role: 'tool', content: 'done', tool_calls: [], tool_call_id: 'c2', image_count: 0 },
+    { role: 'assistant', content: '画好了。`cat-fishing.svg` 已生成。', tool_calls: [], tool_call_id: null, image_count: 0 },
+  ],
+};
+
 const stateToken = {
   ...stateMarkdown,
   usage: { input_tokens: 12000, output_tokens: 3000, total_tokens: 15000 },
@@ -991,6 +1011,36 @@ await runCheck(
   { useractions: 'true', sendidle: 'true', sendgray: 'true', norole: 'true', chip: 'true', md: 'true', raw: 'false' },
 );
 console.log('ui-dom markdown preview test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateTrimmedTurn,
+    filePreview: {
+      ok: true,
+      kind: 'image',
+      path: 'cat-fishing.svg',
+      name: 'cat-fishing.svg',
+      size: 6,
+      mime: 'image/svg+xml',
+      data_url: 'data:image/svg+xml;base64,PHN2Zy8+',
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const chip = document.querySelector('.agent-assistant .agent-file-chip .agent-file-name');
+    body.dataset.trimchip = String(chip?.textContent === 'cat-fishing.svg');
+    chip?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const previewCall = (globalThis.__pluginArgs ?? []).find((item) => item.name === 'file_preview');
+    body.dataset.trimpreview = String(
+      previewCall?.args?.path === 'cat-fishing.svg' &&
+        previewCall?.args?.session_id === 'session-1',
+    );
+  }, 1200);`,
+  { trimchip: 'true', trimpreview: 'true' },
+);
+console.log('ui-dom trimmed turn file chip test passed');
 
 await runCheck(
   browser,
