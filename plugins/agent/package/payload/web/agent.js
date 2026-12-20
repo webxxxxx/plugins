@@ -4548,23 +4548,21 @@ function renderBlockElement(block, context) {
         toolNames.set(call.id, call.name);
       }
       if (message.content) {
+        // 带工具调用的 assistant 正文是用户可见的回复（例如 grilling 的问题清单），
+        // 不能塞进默认折叠的「思考过程」；工具调用仍按过程步骤展示。
+        currentProcess = null;
         const wrapper = document.createElement('div');
-        wrapper.className = 'agent-step-thinking';
-        const label = document.createElement('div');
-        label.className = 'agent-step-label';
-        label.append(iconSvg('sparkles', 14), document.createTextNode('思考'));
-        const content = document.createElement('div');
-        content.className = 'agent-content';
-        content.innerHTML = renderMarkdown(message.content);
-        enhanceAssistantContent(
-          content,
+        wrapper.className = 'agent-msg';
+        appendAssistantMessage(
+          wrapper,
+          { ...message, tool_calls: [] },
           context.turnFiles.get(turnNumber) ?? [],
           contentSignal,
           sourceMessageIndex,
           context.readOnly,
         );
-        wrapper.append(label, content);
-        addStep('思考', wrapper);
+        el.append(wrapper);
+        rendered += 1;
       }
       for (const call of message.tool_calls ?? []) {
         const wrapper = document.createElement('div');
