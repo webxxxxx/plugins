@@ -2089,3 +2089,46 @@ html[data-theme="dark"] .agent-question-status { color: #cbd5e1; }
 html[data-theme="dark"] .agent-question-hint { color: #7f8b9c; }
 html[data-theme="dark"] .agent-interaction.is-answered { border-color: #2b5a43; background: #12271d; }
 html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { color: #4ade80; }
+
+/* #1136：通用 panel 扩展宿主与 iframe 消息桥。 */
+.agent-panel-entries { display: flex; align-items: center; gap: 4px; }
+.agent-panel-entries-sidebar { flex-direction: column; align-items: stretch; gap: 4px; margin-bottom: 4px; }
+.agent-panel-entry-sidebar { display: flex; align-items: center; gap: 7px; width: 100%; border: 1px solid transparent; background: transparent; color: #4b5563; border-radius: 8px; padding: 7px 8px; font-size: 12px; text-align: left; cursor: pointer; }
+.agent-panel-entry-sidebar:hover { background: #f2f6ff; color: #1d4ed8; }
+.agent-panel-entry.is-active { border-color: #93b4ef; background: #e8f0ff; color: #1d4ed8; }
+.agent-panel-entry svg { flex: none; }
+.agent-panel-overlay { position: fixed; inset: 0; z-index: 230; display: flex; align-items: stretch; justify-content: flex-end; background: rgba(15, 23, 42, .32); }
+.agent-panel-card { display: flex; flex-direction: column; width: min(1080px, 94vw); height: 100%; background: #ffffff; color: #1f2937; border-left: 1px solid #dbe3ef; box-shadow: -12px 0 40px rgba(15, 23, 42, .22); }
+.agent-panel-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #e5e7eb; flex: none; }
+.agent-panel-title { font-size: 14px; font-weight: 650; color: #111827; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-panel-status { font-size: 11px; color: #6b7280; margin-left: auto; white-space: nowrap; }
+.agent-panel-close { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #4b5563; cursor: pointer; font-size: 18px; line-height: 1; }
+.agent-panel-close:hover { background: #f1f5f9; color: #1d4ed8; }
+.agent-panel-warning { flex: none; padding: 7px 14px; background: #fff7e6; color: #92400e; border-bottom: 1px solid #fde5b0; font-size: 12px; }
+.agent-panel-body { position: relative; flex: 1 1 auto; min-height: 0; background: #f8fafc; }
+.agent-panel-frame { display: block; width: 100%; height: 100%; border: 0; background: #ffffff; }
+.agent-panel-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 100%; height: 100%; padding: 24px; text-align: center; color: #4b5563; font-size: 13px; }
+.agent-panel-error[hidden], .agent-panel-warning[hidden], .agent-panel-frame[hidden] { display: none; }
+.agent-panel-error-message { max-width: 420px; line-height: 1.6; color: #b45309; }
+.agent-panel-retry { border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 8px; padding: 6px 14px; font-size: 12px; cursor: pointer; }
+.agent-panel-retry:hover { background: #f1f5f9; color: #1d4ed8; }
+html[data-theme="dark"] .agent-panel-entry-sidebar { color: #cbd5e1; }
+html[data-theme="dark"] .agent-panel-entry-sidebar:hover { background: #1c2c4a; color: #93c5fd; }
+html[data-theme="dark"] .agent-panel-entry.is-active { border-color: #3f6bb5; background: #172238; color: #93c5fd; }
+html[data-theme="dark"] .agent-panel-overlay { background: rgba(0, 0, 0, .55); }
+html[data-theme="dark"] .agent-panel-card { background: #111827; color: #e2e8f0; border-left-color: #2b3a52; }
+html[data-theme="dark"] .agent-panel-header { border-bottom-color: #2b3a52; }
+html[data-theme="dark"] .agent-panel-title { color: #f3f4f6; }
+html[data-theme="dark"] .agent-panel-status { color: #9aa8bc; }
+html[data-theme="dark"] .agent-panel-close { color: #cbd5e1; }
+html[data-theme="dark"] .agent-panel-close:hover { background: #1f2937; color: #93c5fd; }
+html[data-theme="dark"] .agent-panel-warning { background: #2b2415; color: #fcd34d; border-bottom-color: #4a3a1a; }
+html[data-theme="dark"] .agent-panel-body { background: #0f172a; }
+html[data-theme="dark"] .agent-panel-frame { background: #0f172a; }
+html[data-theme="dark"] .agent-panel-error { color: #cbd5e1; }
+html[data-theme="dark"] .agent-panel-error-message { color: #fbbf24; }
+html[data-theme="dark"] .agent-panel-retry { border-color: #2b3a52; background: #172238; color: #cbd5e1; }
+@media (max-width: 760px) {
+  .agent-panel-card { width: 100vw; }
+  .agent-panel-entries-topbar .agent-panel-entry span { display: none; }
+}

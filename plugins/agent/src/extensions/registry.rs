@@ -139,6 +139,7 @@ impl ExtensionRegistry {
             "entry": record.entry,
             "permissions": record.permissions,
             "icon": record.icon,
+            "placement": record.placement,
             "source": record.source,
             "enabled": enabled,
             "status": status.status,
@@ -177,6 +178,7 @@ impl ExtensionRegistry {
                     "entry": "",
                     "permissions": [],
                     "icon": Value::Null,
+                    "placement": Value::Null,
                     "source": {
                         "kind": source_kind,
                         "pluginId": plugin_id,

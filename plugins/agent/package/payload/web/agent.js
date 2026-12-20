@@ -5,6 +5,7 @@ import { createExtensionClient } from './agent-extensions-client.js';
 import { createExtensionHostContext } from './agent-extensions-context.js';
 import { createExtensionModuleRuntime } from './agent-extension-runtime.js';
 import { createInteractionSystem } from './agent-interactions.js';
+import { createPanelHost } from './agent-panel-host.js';
 import { renderExtensionSettings } from './agent-settings-extensions.js';
 
 const ui = pluginUI();
@@ -18,6 +19,20 @@ const extensionRuntime = createExtensionModuleRuntime({
   extensionClient,
   extensionHost,
   interactions: interactionSystem.forExtensions(),
+});
+const panelHost = createPanelHost({
+  extensionClient,
+  extensionHost,
+  ui,
+  getRegions: () => ensurePanelRegions(),
+  renderIcon: (name, size = 14) =>
+    iconSvg(ICON_PATHS[name] ? name : 'layers', size),
+  actions: {
+    insertPrompt: (text, options) => panelInsertPrompt(text, options),
+    openFile: (path) => openFilePath(path),
+    revealPath: (path) => revealFilePath(path),
+    notify: (message, level) => showToast(message, level === 'error' ? 6000 : 4000),
+  },
 });
 interactionSystem.store.subscribe(() => updateSendButton());
 const byId = (id) => document.querySelector(`[data-a2ui-id="${id}"]`);
@@ -427,6 +442,54 @@ function showError(message) {
     appendErrorNode(container, message);
   }
   followBottom();
+}
+
+function ensurePanelRegions() {
+  const regions = { topbar: null, sidebar: null };
+  const header = ensureHeaderControls();
+  if (header?.root) {
+    let node = header.root.querySelector('.agent-panel-entries-topbar');
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'agent-panel-entries agent-panel-entries-topbar';
+      header.root.prepend(node);
+    }
+    regions.topbar = node;
+  }
+  const footer = byId('sidebar_footer');
+  if (footer) {
+    let node = footer.querySelector('.agent-panel-entries-sidebar');
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'agent-panel-entries agent-panel-entries-sidebar';
+      footer.append(node);
+    }
+    regions.sidebar = node;
+  }
+  return regions;
+}
+
+function panelInsertPrompt(text, { send = false } = {}) {
+  const input = promptInput();
+  if (!input || view.activeTab !== 'main') {
+    showToast('当前不在主会话输入区，无法填入提示词', 4000);
+    return false;
+  }
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  autoSize(input);
+  updateSendButton();
+  if (send) {
+    if (view.running) {
+      showToast('Agent 正在运行，提示词已填入输入框，可排队发送', 4000);
+      return true;
+    }
+    input.value = '';
+    autoSize(input);
+    updateSendButton();
+    sendPrompt(text);
+  }
+  return true;
 }
 
 function showToast(message, duration = 4000) {
@@ -1863,6 +1926,7 @@ function updateChrome() {
   if (compact) compact.disabled = view.running || readonlyActive;
   if (newSession) newSession.disabled = false;
   updateHeaderControls();
+  panelHost.setRegions(ensurePanelRegions());
   updateSidebarUsage();
   applyMobileLayout();
   renderChatTabs();
@@ -7459,7 +7523,10 @@ function handleMessage(method, params) {
         view.cancelling = false;
         view.stopRequested = false;
       }
-      if (params.session_id) view.sessionId = params.session_id;
+      if (params.session_id) {
+        view.sessionId = params.session_id;
+        extensionHost.update({ sessionId: view.sessionId });
+      }
       if (previousSession && params.session_id && previousSession !== params.session_id) {
         view.childTabs = [];
         view.activeTab = 'main';

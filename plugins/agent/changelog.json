@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.35",
+      "date": "2026-12-20",
+      "changes": [
+        "新增通用 panel 扩展宿主与 iframe postMessage 消息桥协议 v1：按扩展清单 placement（topbar/sidebar/drawer）挂载入口，首次打开获取来源 SPK UI token 并加载独立 iframe；支持 init/theme/context 与 ready/insertPrompt/openFile/revealPath/notify/close，校验 source/version/字段/大小/权限、同源与 iframe 来源、token 地址/插件/有效期及 web 根内入口；关闭/停用/会话切换/令牌到期清理 iframe 与 token，令牌失败/加载失败/未就绪时降级提示。扩展列表与客户端透传 placement；Agent 核心不包含 deck 业务接口。"
+      ]
+    },
+    {
       "version": "0.41.34",
       "date": "2026-12-20",
       "changes": [

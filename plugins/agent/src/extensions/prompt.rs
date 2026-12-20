@@ -98,6 +98,7 @@ mod tests {
             entry: "entry.js".to_string(),
             permissions: Vec::new(),
             icon: None,
+            placement: None,
             model,
             source: ExtensionSource {
                 kind: SourceKind::Builtin,

@@ -42,6 +42,7 @@ function normalizeExtension(raw) {
       ? item.permissions.map((value) => asString(value)).filter(Boolean)
       : [],
     icon: item.icon == null ? null : asString(item.icon),
+    placement: item.placement == null ? null : asString(item.placement),
     source: normalizeSource(item.source),
     enabled: Boolean(item.enabled),
     status: asString(item.status || 'incompatible'),
