@@ -621,6 +621,167 @@ async fn context_usage_falls_back_to_heuristic_when_provider_usage_is_too_low() 
     session.close();
 }
 
+struct HugeOutputTool;
+
+#[async_trait]
+impl Tool for HugeOutputTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "huge_output",
+            "返回超大输出的测试工具",
+            json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::success("A".repeat(400_000)))
+    }
+}
+
+struct HugeCompactionProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ModelProvider for HugeCompactionProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let is_summary = request.messages.first().is_some_and(|message| {
+            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        });
+        self.requests.lock().expect("requests lock").push(request);
+        if is_summary {
+            let text = "SUMMARY_AFTER_HUGE".to_string();
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::TextDelta(text.clone()),
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant(text),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        let call_index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        if call_index == 0 {
+            let calls = vec![ToolCall::new("huge_1", "huge_output", "{}")];
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(calls),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        let text = "done".to_string();
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta(text.clone()),
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant(text),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn compaction_drops_oversized_retained_tool_outputs_and_bounds_summary_request() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(HugeCompactionProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(500)
+        .with_keep_recent_messages(8)
+        .with_keep_recent_tokens(100);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy)
+            .with_tool(Arc::new(HugeOutputTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect huge output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let compaction = events.iter().find_map(|event| match event {
+        AgentEvent::Compaction {
+            tokens_before,
+            tokens_after,
+            summary,
+            ..
+        } => Some((*tokens_before, *tokens_after, summary.clone())),
+        _ => None,
+    });
+    let (tokens_before, tokens_after, summary) = compaction.expect("compaction event");
+    assert_eq!(summary, "SUMMARY_AFTER_HUGE");
+    assert!(
+        tokens_before > tokens_after,
+        "压缩后应明显变小：{tokens_before} -> {tokens_after}"
+    );
+    assert!(
+        tokens_after < 2_000,
+        "超大工具结果不应留在保留窗口：{tokens_after}"
+    );
+    let requests = requests.lock().expect("requests lock");
+    let summary_request = requests
+        .iter()
+        .find(|request| {
+            request.messages.first().is_some_and(|message| {
+                message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            })
+        })
+        .expect("summary request");
+    let total_chars: usize = summary_request
+        .messages
+        .iter()
+        .map(|message| message.content.len())
+        .sum();
+    assert!(
+        total_chars < 20_000,
+        "摘要请求应受字符预算限制：{total_chars}"
+    );
+    assert!(summary_request
+        .messages
+        .iter()
+        .any(|message| message.content.contains("摘要输入已截断")));
+    let final_request = requests.last().expect("final request");
+    assert!(
+        final_request
+            .messages
+            .iter()
+            .all(|message| message.content.len() < 100_000),
+        "压缩后的模型请求不应再包含超大工具正文"
+    );
+    session.close();
+}
+
 #[tokio::test]
 async fn compaction_uses_anchored_context_pressure() {
     let temp = tempfile::tempdir().expect("tempdir");

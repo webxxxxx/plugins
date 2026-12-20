@@ -221,12 +221,14 @@ fn estimate_message_tokens(message: &Message) -> u64 {
 }
 
 fn estimate_text_tokens(text: &str) -> u64 {
+    // 代码、JSON 与压缩后的文本实际约 2.5~3 字符/token；按 3 字符/token 保守估算，
+    // 避免 4 字符/token 低估导致请求在压缩触发前就超过模型上限。
     let mut tokens = 0_u64;
     let mut ascii_run = 0_u64;
     for character in text.chars() {
         if character.is_ascii() {
             ascii_run += 1;
-            if ascii_run == 4 {
+            if ascii_run == 3 {
                 tokens += 1;
                 ascii_run = 0;
             }
