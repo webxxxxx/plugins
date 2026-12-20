@@ -67,6 +67,32 @@
 无论 `.scratch` 里的 Markdown 是 git 跟踪还是未跟踪文件，快照都能读；git 上下文只是附加信息，
 不会修改文件、不拉取、不推送。没有 git 仓库时显式选择 `local-git` 会返回明确错误。
 
+## 面板 UI 与 Agent 接入
+
+`package/payload/web/` 是 Deck 自己独立运行的面板页面（`index.html` / `deck-panel.js` /
+`deck-panel.css` / `deck-panel-model.js` / `plugin-ui.mjs`），不依赖 Agent 的 DOM 或内部状态：
+
+- 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
+  `issue_update`，展示 efforts、地图/规格、未完成/已完成任务、详情正文、标签、阻塞关系
+  （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
+- 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“开始处理/继续处理/继续地图”
+  模板填入 Agent 输入框，`send:false`）、`openFile`（打开地图/规格/任务文件）、
+  `revealPath`（在资源管理器定位）、`notify`（状态更新成功/失败提示）与 `close`；
+  同时响应宿主 `init` / `theme` / `context` 消息，显示主题跟随 Agent 亮/暗主题与宿主上下文，
+  收到 `init` 后回复 `ready`。所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
+- 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
+  （`writable=false` 或 `capabilities.write=false`）不显示状态更新按钮并标记“只读”。
+- `package/payload/web/agent-extensions.json` 声明 `board` panel 扩展：
+  `permissions: [context.read, composer.insert, file.open, file.reveal]`，`placement: topbar`，
+  `entry: index.html`；manifest 通过固定指针 `agentExtensions` 暴露给宿主，Agent 只负责
+  发现/启停与提供 iframe 宿主，不出现 deck 专属能力或重复配置表单。
+- Deck 的配置（backend/workspace/tracker_root/read_only）仍完全归本插件的 `config/config.json`
+  与 `config.schema.json`；面板页只显示当前后端/工作区信息，修改入口在宿主的 Deck 插件设置里。
+
+`deck-panel-model.js` 的纯逻辑（分组、阻塞解析、提示词模板、摘要与只读判断）可在 Node 下
+直接测试；`tests/ui-dom.test.mjs` 用 headless 浏览器 + 桩 `plugin-ui.mjs` 验证面板渲染、
+主题切换、打开/定位文件、提示词注入、状态更新通知与关闭消息。
+
 ## 配置
 
 `package/config/config.json`：
@@ -103,10 +129,13 @@
 
 ```bash
 cargo fmt --check && cargo test
+node tests/model.test.mjs
+node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.1.0-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.0-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
 原子创建/更新/评论写、只读降级与能力开关、路径逃逸拒绝、大量非法输入、本地 git 探测（未跟踪/已跟踪/
-worktree）以及后端注册优先级；全部使用临时工作区夹具，不依赖网络。
+worktree）以及后端注册优先级；面板逻辑与 headless 浏览器回归覆盖渲染、主题/上下文同步、打开/定位、
+开始/继续提示词注入、阻塞跳转、状态更新通知与关闭消息；全部使用临时夹具/桩，不依赖网络。

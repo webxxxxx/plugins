@@ -1,0 +1,509 @@
+// Deck 面板 UI DOM 回归：headless Edge/Chrome 打开真实 index.html/deck-panel.js，
+// 用桩 plugin-ui.mjs 模拟 deck 能力，并通过 window message 模拟 Agent 面板宿主。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const webDir = path.join(root, 'package/payload/web');
+
+function findBrowser() {
+  const candidates = [
+    process.env.BROWSER,
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
+const snapshot = {
+  backend: 'local-git',
+  workspace: 'D:\\work\\proj',
+  trackerRoot: '.scratch',
+  writable: true,
+  capabilities: {
+    read: true,
+    write: true,
+    comments: true,
+    labels: true,
+    create: true,
+    blockedBy: true,
+    git: true,
+  },
+  efforts: [
+    {
+      slug: 'alpha',
+      title: 'Alpha 地图',
+      path: '.scratch/alpha',
+      open: { kind: 'folder', path: '.scratch/alpha' },
+      map: {
+        path: '.scratch/alpha/map.md',
+        title: 'Alpha 地图',
+        status: 'active',
+        labels: ['wayfinder:map'],
+        body: '## Decisions so far\n\n- 决定 A\n- 决定 B',
+        progress: 35,
+        open: { kind: 'file', path: '.scratch/alpha/map.md' },
+        frontmatter: { title: 'Alpha 地图' },
+      },
+      spec: {
+        path: '.scratch/alpha/spec.md',
+        title: 'Alpha 规格',
+        status: 'open',
+        labels: [],
+        body: '规格正文',
+        progress: null,
+        open: { kind: 'file', path: '.scratch/alpha/spec.md' },
+        frontmatter: {},
+      },
+      issues: [],
+    },
+  ],
+  git: {
+    repoRoot: 'D:\\work\\proj',
+    branch: 'main',
+    worktrees: [
+      { path: 'D:\\work\\proj', branch: 'main', current: true },
+      { path: 'D:\\work\\wt', branch: 'wt', current: false },
+    ],
+    status: [{ path: '.scratch/alpha/issues/01-first.md', status: '??' }],
+    statusTruncated: false,
+  },
+  warnings: [],
+};
+
+const tickets = [
+  {
+    id: '.scratch/alpha/issues/01-first.md',
+    path: '.scratch/alpha/issues/01-first.md',
+    effort: 'alpha',
+    number: 1,
+    slug: 'first',
+    title: '第一张票',
+    status: 'open',
+    isOpen: true,
+    type: 'task',
+    labels: ['backend', 'api'],
+    blockedBy: ['02'],
+    blockedByIds: ['.scratch/alpha/issues/02-second.md'],
+    partOf: 'map',
+    commentsCount: 1,
+    updatedAt: 123,
+    open: { kind: 'file', path: '.scratch/alpha/issues/01-first.md' },
+  },
+  {
+    id: '.scratch/alpha/issues/02-second.md',
+    path: '.scratch/alpha/issues/02-second.md',
+    effort: 'alpha',
+    number: 2,
+    slug: 'second',
+    title: '第二张票',
+    status: 'open',
+    isOpen: true,
+    type: 'research',
+    labels: ['frontend'],
+    blockedBy: [],
+    blockedByIds: [],
+    partOf: null,
+    commentsCount: 0,
+    updatedAt: 124,
+    open: { kind: 'file', path: '.scratch/alpha/issues/02-second.md' },
+  },
+  {
+    id: '.scratch/alpha/issues/03-done.md',
+    path: '.scratch/alpha/issues/03-done.md',
+    effort: 'alpha',
+    number: 3,
+    slug: 'done',
+    title: '已完成票',
+    status: 'done',
+    isOpen: false,
+    type: 'task',
+    labels: ['done'],
+    blockedBy: [],
+    blockedByIds: [],
+    partOf: null,
+    commentsCount: 0,
+    updatedAt: 125,
+    open: { kind: 'file', path: '.scratch/alpha/issues/03-done.md' },
+  },
+];
+snapshot.efforts[0].issues = tickets;
+
+const mapView = {
+  effort: 'alpha',
+  title: 'Alpha 地图',
+  map: snapshot.efforts[0].map,
+  spec: snapshot.efforts[0].spec,
+  tickets,
+  edges: [
+    {
+      from: '.scratch/alpha/issues/01-first.md',
+      to: '.scratch/alpha/issues/02-second.md',
+      blockerOpen: true,
+    },
+  ],
+};
+
+const details = {
+  '.scratch/alpha/issues/01-first.md': {
+    ...tickets[0],
+    body: '正文一。\n\n需要实现完整流程。',
+    frontmatter: { title: '第一张票' },
+    comments: [{ id: 'comment-1', author: 'alice', body: '先看看。' }],
+  },
+  '.scratch/alpha/issues/02-second.md': {
+    ...tickets[1],
+    body: '正文二。',
+    frontmatter: {},
+    comments: [],
+  },
+  '.scratch/alpha/issues/03-done.md': {
+    ...tickets[2],
+    body: '正文三。',
+    frontmatter: {},
+    comments: [],
+  },
+};
+
+function stubDataScript() {
+  return `<script>
+globalThis.__panelSnapshot = ${JSON.stringify(snapshot)};
+globalThis.__panelMap = ${JSON.stringify(mapView)};
+globalThis.__panelDetails = ${JSON.stringify(details)};
+globalThis.__panelMessages = [];
+globalThis.__panelCalls = [];
+globalThis.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.source !== 'agent-panel') return;
+  globalThis.__panelMessages.push(data);
+  document.body.dataset.messages = JSON.stringify(globalThis.__panelMessages);
+});
+</script>`;
+}
+
+const pluginUiStub = `export function pluginUI() {
+  return {
+    async invoke(name, args = {}) {
+      globalThis.__panelCalls.push({ name, args });
+      document.body.dataset.calls = JSON.stringify(globalThis.__panelCalls);
+      if (name === 'snapshot') return JSON.stringify(globalThis.__panelSnapshot);
+      if (name === 'map_tickets') return JSON.stringify(globalThis.__panelMap);
+      if (name === 'issue_detail') {
+        const detail = globalThis.__panelDetails[args.id];
+        if (!detail) throw new Error('missing detail');
+        return JSON.stringify(detail);
+      }
+      if (name === 'issue_update') {
+        const detail = globalThis.__panelDetails[args.id];
+        if (!detail) throw new Error('missing detail');
+        const isOpen = !['done', 'closed', 'resolved'].includes(args.status);
+        const updated = { ...detail, status: args.status, isOpen };
+        globalThis.__panelDetails[args.id] = updated;
+        const updateTicket = (ticket) =>
+          ticket.id === args.id ? { ...ticket, status: args.status, isOpen } : ticket;
+        globalThis.__panelMap = {
+          ...globalThis.__panelMap,
+          tickets: globalThis.__panelMap.tickets.map(updateTicket),
+        };
+        globalThis.__panelSnapshot = {
+          ...globalThis.__panelSnapshot,
+          efforts: globalThis.__panelSnapshot.efforts.map((effort) => ({
+            ...effort,
+            issues: (effort.issues ?? []).map(updateTicket),
+          })),
+        };
+        return JSON.stringify(updated);
+      }
+      return JSON.stringify({ ok: true });
+    },
+  };
+}`;
+
+function startServer(checkScript) {
+  const server = http.createServer((req, res) => {
+    res.setHeader('Connection', 'close');
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/plugin-ui.mjs') {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+      res.end(pluginUiStub);
+      return;
+    }
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(
+        html.replace(
+          '</body>',
+          `${stubDataScript()}<script>${checkScript}</script></body>`,
+        ),
+      );
+      return;
+    }
+    const file = path.join(webDir, url.pathname.replace(/^\/+/, ''));
+    if (!file.startsWith(webDir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      res.writeHead(404);
+      res.end('not found');
+      return;
+    }
+    const ext = path.extname(file);
+    const types = {
+      '.js': 'text/javascript; charset=utf-8',
+      '.mjs': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.html': 'text/html; charset=utf-8',
+      '.svg': 'image/svg+xml',
+    };
+    res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream' });
+    res.end(fs.readFileSync(file));
+  });
+  server.keepAliveTimeout = 100;
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+
+function runCheck(browser, checkScript, expected, budget = 5000) {
+  return new Promise(async (resolve, reject) => {
+    const server = await startServer(checkScript);
+    const port = server.address().port;
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-ui-dom-'));
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const cleanup = () => {
+      server.close();
+      fs.rmSync(profile, { recursive: true, force: true });
+    };
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    try {
+      const child = spawn(
+        browser,
+        [
+          '--headless=new',
+          '--disable-gpu',
+          '--no-first-run',
+          `--user-data-dir=${profile}`,
+          `--virtual-time-budget=${budget}`,
+          '--dump-dom',
+          `http://127.0.0.1:${port}/index.html`,
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        fail(new Error(`browser timed out; stderr=${stderr.slice(0, 600)}`));
+      }, 30000);
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        fail(error);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (settled) return;
+        try {
+          if (!stdout) {
+            throw new Error(`browser produced no DOM (code=${code}, stderr=${stderr.slice(0, 600)})`);
+          }
+          const body = stdout.match(/<body[^>]*>/)?.[0] ?? '';
+          for (const [name, value] of Object.entries(expected)) {
+            const pattern = new RegExp(`data-${name}="${value}"`);
+            assert.ok(pattern.test(body), `${name} expected ${value}, got: ${body}`);
+          }
+          settled = true;
+          cleanup();
+          resolve();
+        } catch (error) {
+          fail(error);
+        }
+      });
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+const browser = findBrowser();
+if (!browser) throw new Error('no headless browser found');
+
+await runCheck(
+  browser,
+  `setTimeout(async () => {
+    const initUi = () => {
+      window.postMessage(
+        {
+          source: 'agent-host',
+          version: 1,
+          type: 'init',
+          sessionId: 's1',
+          workspace: 'D:\\\\work\\\\proj',
+          theme: 'light',
+          locale: 'zh-CN',
+        },
+        '*',
+      );
+    };
+    const hostMessages = () => JSON.parse(document.body.dataset.messages ?? '[]');
+    initUi();
+    await new Promise((r) => setTimeout(r, 450));
+    const body = document.body;
+    const efforts = document.querySelectorAll('.deck-effort');
+    const rows = document.querySelectorAll('.deck-ticket');
+    const detail = document.querySelector('.deck-detail-card');
+    const blockers = [...document.querySelectorAll('.deck-blocker')].map((node) => node.textContent);
+    body.dataset.render = String(
+      efforts.length === 1 &&
+        rows.length === 3 &&
+        Boolean(detail) &&
+        detail.textContent.includes('第一张票') &&
+        detail.textContent.includes('正文一') &&
+        blockers.length === 1 &&
+        blockers[0].includes('第二张票') &&
+        hostMessages().some((message) => message.type === 'ready') &&
+        (globalThis.__panelCalls ?? []).some(
+          (call) => call.name === 'snapshot' && call.args.workspace === 'D:\\\\work\\\\proj',
+        ),
+    );
+
+    window.postMessage({ source: 'agent-host', version: 1, type: 'theme', theme: 'dark' }, '*');
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.theme = String(document.documentElement.getAttribute('data-theme') === 'dark');
+
+    const click = (label) => {
+      const button = [...document.querySelectorAll('button')].find(
+        (node) => node.textContent.trim() === label,
+      );
+      button?.click();
+    };
+    click('打开文件');
+    click('定位文件');
+    click('开始处理');
+    click('继续地图');
+    await new Promise((r) => setTimeout(r, 150));
+    const messages = hostMessages();
+    const open = messages.find((message) => message.type === 'openFile');
+    const reveal = messages.find((message) => message.type === 'revealPath');
+    const prompts = messages.filter((message) => message.type === 'insertPrompt');
+    body.dataset.actions = String(
+      open?.path === '.scratch/alpha/issues/01-first.md' &&
+        reveal?.path === '.scratch/alpha/issues/01-first.md' &&
+        prompts.length === 2 &&
+        prompts.some((message) => message.text.includes('开始处理 Deck 任务：第一张票') && message.send === false) &&
+        prompts.some((message) => message.text.includes('继续 Deck 地图工作：Alpha 地图')),
+    );
+
+    document.querySelector('.deck-blocker')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    body.dataset.blockerjump = String(
+      document.querySelector('.deck-detail-card')?.textContent.includes('第二张票'),
+    );
+
+    // 回到第一张票并标记完成；面板随后刷新快照并 notify。
+    [...document.querySelectorAll('.deck-ticket')][0]?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    click('标记完成');
+    await new Promise((r) => setTimeout(r, 350));
+    const updatedMessages = hostMessages();
+    const closedRows = [...document.querySelectorAll('.deck-ticket.done')];
+    body.dataset.update = String(
+      (globalThis.__panelCalls ?? []).some(
+        (call) =>
+          call.name === 'issue_update' &&
+          call.args.id === '.scratch/alpha/issues/01-first.md' &&
+          call.args.status === 'done',
+      ) &&
+        updatedMessages.some(
+          (message) =>
+            message.type === 'notify' &&
+            message.level === 'success' &&
+            message.message.includes('已更新任务状态'),
+        ) &&
+        closedRows.length >= 2,
+    );
+
+    click('刷新');
+    click('关闭');
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.close = String(
+      hostMessages().some((message) => message.type === 'close') &&
+        (globalThis.__panelCalls ?? []).filter((call) => call.name === 'snapshot').length >= 3,
+    );
+  }, 1800);`,
+  {
+    render: 'true',
+    theme: 'true',
+    actions: 'true',
+    blockerjump: 'true',
+    update: 'true',
+    close: 'true',
+  },
+  5500,
+);
+console.log('deck panel UI DOM test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshot = {
+    ...globalThis.__panelSnapshot,
+    writable: false,
+    capabilities: { ...globalThis.__panelSnapshot.capabilities, write: false, labels: false },
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 400));
+    const editButton = [...document.querySelectorAll('button')].find(
+      (node) => node.textContent.trim() === '标记完成',
+    );
+    document.body.dataset.readonly = String(
+      !editButton && Boolean(document.querySelector('.deck-pill.is-readonly')),
+    );
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'context',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\other',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    document.body.dataset.context = String(
+      (globalThis.__panelCalls ?? []).some(
+        (call) => call.name === 'snapshot' && call.args.workspace === 'D:\\\\work\\\\other',
+      ),
+    );
+  }, 1600);`,
+  { readonly: 'true', context: 'true' },
+  4000,
+);
+console.log('deck panel read-only/context test passed');
