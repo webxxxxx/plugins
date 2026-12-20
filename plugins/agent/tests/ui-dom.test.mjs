@@ -2860,27 +2860,37 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 500));
     document.querySelector('[data-panel-extension="deck/board"]')?.click();
     await new Promise((r) => setTimeout(r, 700));
+    const overlay = document.querySelector('.agent-panel-overlay');
+    const panelCard = document.querySelector('.agent-panel-card');
     const suggestions = document.querySelector('.agent-suggestions');
     const capsule = document.querySelector('.agent-panel-entries-composer');
-    const pills = [...document.querySelectorAll('.agent-suggestion-pill')];
-    const pill = pills[pills.length - 1];
-    const rect = pill?.getBoundingClientRect();
-    const hit =
-      rect && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    body.dataset.suggestabovepanel = String(
-      Boolean(document.querySelector('.agent-panel-overlay')) &&
+    const suggestionsRect = suggestions?.getBoundingClientRect();
+    const capsuleRect = capsule?.getBoundingClientRect();
+    const panelRect = panelCard?.getBoundingClientRect();
+    const x = suggestionsRect && panelRect
+      ? Math.max(panelRect.left, suggestionsRect.left) + 8
+      : 0;
+    const y = suggestionsRect ? suggestionsRect.top + 8 : 0;
+    const hit = document.elementFromPoint(x, y);
+    body.dataset.suggestabovecapsule = String(
+      Boolean(suggestions) &&
+        Boolean(capsule) &&
+        (suggestions.compareDocumentPosition(capsule) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+        Boolean(suggestionsRect && capsuleRect) &&
+        suggestionsRect.bottom <= capsuleRect.top + 1,
+    );
+    body.dataset.drawertop = String(
+      Boolean(overlay) &&
+        Boolean(panelCard) &&
+        getComputedStyle(overlay).zIndex === '230' &&
+        getComputedStyle(suggestions).zIndex !== '240' &&
         Boolean(suggestions) &&
         Boolean(capsule) &&
-        getComputedStyle(suggestions).zIndex === '240' &&
-        getComputedStyle(capsule).zIndex === '240' &&
-        Boolean(pill) &&
-        Boolean(hit) &&
-        (hit === pill || pill.contains(hit)),
+        Boolean(hit?.closest('.agent-panel-card')),
     );
-
   }, 1300);`,
-  { suggestabovepanel: 'true' },
+  { suggestabovecapsule: 'true', drawertop: 'true' },
   4000,
   '1200,800',
 );
-console.log('ui-dom suggestions above deck panel test passed');
+console.log('ui-dom suggestions above deck capsule and drawer top test passed');
