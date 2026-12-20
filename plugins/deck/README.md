@@ -19,7 +19,7 @@
 | `list_directories` | 面板目录选择器用：列出指定绝对目录的直接子目录（不读文件内容），省略 `path` 返回根目录/盘符；最多 500 项 |
 | `preferences_get` | 读取当前 Agent 工作区在插件 `data/preferences.json` 保存的面板偏好（Tracker 位置/后端选择），桌面版与 Web 版共享 |
 | `preferences_set` | 保存/清除当前 Agent 工作区的 Deck 面板偏好；写入插件 data 目录，原子替换 |
-| `list_backends` | 列出可切换的后端适配器（`auto` 与已注册后端），供面板后端选择器使用 |
+| `list_backends` | 列出已注册的后端适配器（本地 Markdown 在前，本地 Git 在后），供面板后端选择器使用 |
 | `pick_directory` | 打开系统文件夹选择器（Windows FolderBrowserDialog / macOS choose folder / Linux zenity/kdialog）；返回所选绝对路径或取消标志，服务会话/无桌面工具时由面板回退内置目录选择器 |
 
 tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issue_comments` /
@@ -87,7 +87,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
 - 面板头部只保留一套标题：Agent 宿主只提供无边框 iframe 容器，不画外层标题/关闭条；面板内
   标题同一行显示后端（带切换图标）与 Tracker 位置（路径后带更改/刷新图标），右侧只留关闭图标。
-- 后端图标可切换 `auto`/已注册后端；选择按当前 Agent 工作区保存在插件 `data/preferences.json`
+- 后端图标可切换已注册后端（本地 Markdown、本地 Git）；选择按当前 Agent 工作区保存在插件 `data/preferences.json`
   （`preferences_set`），桌面版/Web 版共享，未选择时跟随插件配置。
 - Tracker 位置图标优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
   对话框 FolderBrowserDialog / macOS `choose folder` / Linux zenity 或 kdialog）；服务会话
@@ -111,9 +111,13 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
 - 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图/体检”等模板填入
   Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`、`revealPath`、
-  `notify` 与 `close`；
-  响应 `init` / `theme` / `context`，主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
+  `notify`、`summary` 与 `close`；
+  响应 `init` / `theme` / `context` / `filter`，主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
+- `summary` 把输入框上方胶囊条需要的摘要发给 Agent：统计整个快照的未完成可接/故障（`bug`）/诊断
+  （无标签或 `needs-triage`）数量，并提供“可接/故障/诊断”（打开面板并应用筛选）、“沉淀/交接”
+  （把对应提示词填入 Agent 输入框）与“打开任务板”动作；Agent 在主面板与隐藏摘要 iframe 两处都
+  接收摘要，所以面板未打开时胶囊也能显示实时数量。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。
 - 当前工作区没有 effort 时显示单一“当前工作空间尚未初始化 tracker”说明与初始化表单；
@@ -144,14 +148,14 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 
 ```json
 {
-  "backend": "auto",
+  "backend": "local-markdown",
   "workspace": "",
   "tracker_root": "",
   "read_only": false
 }
 ```
 
-- `backend`：`auto`（默认，解析为本地 Markdown）、`local-markdown`、`local-git`，或注册到
+- `backend`：`local-markdown`（默认）、`local-git`，或注册到
   `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。面板未在头部切换后端时跟随这里的值，
   切换后按当前 Agent 工作区保存在插件 `data/preferences.json`（桌面版/Web 版共享）。
 - `workspace`：CLI/工具调用的默认工作区；面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置。

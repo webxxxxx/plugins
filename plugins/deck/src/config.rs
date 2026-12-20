@@ -7,7 +7,7 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    /// `auto` 选择本地 Markdown；其它值按已注册的 TrackerBackend 查找。
+    /// 按已注册的 TrackerBackend 查找。
     pub backend: String,
     /// 显式工作区路径；空时由能力参数或后端探测提供。
     pub workspace: Option<PathBuf>,
@@ -20,7 +20,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            backend: "auto".to_string(),
+            backend: "local-markdown".to_string(),
             workspace: None,
             tracker_root: None,
             read_only: false,
@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn defaults_are_local_first() {
         let config = Config::parse("{}", Path::new("config.json")).expect("empty");
-        assert_eq!(config.backend, "auto");
+        assert_eq!(config.backend, "local-markdown");
         assert!(config.workspace.is_none());
         assert!(config.tracker_root.is_none());
         assert!(!config.read_only);

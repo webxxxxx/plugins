@@ -2112,6 +2112,22 @@ html[data-theme="dark"] .agent-interaction.is-answered .agent-question-status { 
 .agent-panel-entry-composer:hover { background: #f2f6ff; color: #1d4ed8; }
 .agent-panel-entry-composer.is-active { background: #e8f0ff; color: #1d4ed8; }
 .agent-panel-entries-composer:empty { display: none; }
+.agent-panel-summary-frame { display: none !important; }
+.agent-composer-seg { border: 0; border-radius: 999px; background: transparent; color: #4b5563; padding: 2px 8px; font-size: 12px; font-weight: 600; line-height: 1.5; cursor: pointer; white-space: nowrap; }
+.agent-composer-seg .agent-composer-seg-count { font-variant-numeric: tabular-nums; }
+.agent-composer-seg.is-green { color: #16a34a; }
+.agent-composer-seg.is-red { color: #dc2626; }
+.agent-composer-seg.is-amber { color: #d97706; }
+.agent-composer-seg.is-purple { color: #9333ea; }
+.agent-composer-seg.is-blue { color: #2563eb; }
+.agent-composer-seg.is-cyan { color: #0891b2; }
+.agent-composer-seg.is-gray { color: #4b5563; }
+.agent-composer-seg:hover { background: #f2f6ff; filter: brightness(.96); }
+.agent-composer-seg.is-green:hover { background: #f0fdf4; }
+.agent-composer-seg.is-red:hover { background: #fef2f2; }
+.agent-composer-seg.is-amber:hover { background: #fffbeb; }
+.agent-composer-seg.is-purple:hover { background: #faf5ff; }
+.agent-composer-seg.is-blue:hover { background: #eff6ff; }
 .agent-panel-overlay { position: fixed; inset: 0; z-index: 230; display: flex; align-items: stretch; justify-content: flex-end; background: transparent; pointer-events: none; }
 .agent-panel-card { position: relative; display: flex; flex-direction: column; width: min(640px, 42vw); min-width: min(360px, 92vw); height: 100%; pointer-events: auto; background: #ffffff; color: #1f2937; border-left: 1px solid #dbe3ef; box-shadow: -12px 0 40px rgba(15, 23, 42, .22); }
 .agent-panel-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; z-index: 3; cursor: col-resize; touch-action: none; outline: none; }
@@ -2135,6 +2151,14 @@ html[data-theme="dark"] .agent-panel-entry.is-active { border-color: #3f6bb5; ba
 html[data-theme="dark"] .agent-panel-entries-composer { border-color: #2b3a52; background: #111827; }
 html[data-theme="dark"] .agent-panel-entry-composer { color: #cbd5e1; }
 html[data-theme="dark"] .agent-panel-entry-composer:hover { background: #1c2c4a; color: #93c5fd; }
+html[data-theme="dark"] .agent-composer-seg.is-green { color: #4ade80; }
+html[data-theme="dark"] .agent-composer-seg.is-red { color: #f87171; }
+html[data-theme="dark"] .agent-composer-seg.is-amber { color: #fbbf24; }
+html[data-theme="dark"] .agent-composer-seg.is-purple { color: #c084fc; }
+html[data-theme="dark"] .agent-composer-seg.is-blue { color: #60a5fa; }
+html[data-theme="dark"] .agent-composer-seg.is-cyan { color: #22d3ee; }
+html[data-theme="dark"] .agent-composer-seg.is-gray { color: #cbd5e1; }
+html[data-theme="dark"] .agent-composer-seg:hover { background: #1c2c4a; }
 html[data-theme="dark"] .agent-panel-overlay { background: transparent; }
 html[data-theme="dark"] .agent-panel-card { background: #111827; color: #e2e8f0; border-left-color: #2b3a52; }
 html[data-theme="dark"] .agent-panel-warning { background: #2b2415; color: #fcd34d; border-bottom-color: #4a3a1a; }

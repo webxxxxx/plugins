@@ -1917,6 +1917,66 @@ await runCheck(
         resizeHandle.getAttribute('aria-valuenow') ===
           String(Math.round(parseFloat(panelCard.style.width))),
     );
+    const summaryFrame = document.querySelector('.agent-panel-summary-frame');
+    summaryFrame?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'summary',
+      items: [
+        {
+          id: 'takeable',
+          label: '可接',
+          count: 3,
+          tone: 'green',
+          icon: 'target',
+          title: '可接 = 未认领可执行的任务数',
+          action: { type: 'filter', filter: 'takeable', label: '' },
+        },
+        {
+          id: 'fixate',
+          label: '沉淀',
+          tone: 'purple',
+          icon: 'note',
+          action: { type: 'insertPrompt', text: '请沉淀结论' },
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 220));
+    const summarySeg = document.querySelector(
+      '.agent-composer-seg[data-composer-segment="takeable"]',
+    );
+    const fixateSeg = document.querySelector('.agent-composer-seg[data-composer-segment="fixate"]');
+    const summaryRendered = Boolean(
+      summarySeg?.classList.contains('is-green') &&
+        summarySeg?.textContent.includes('可接') &&
+        summarySeg?.textContent.includes('3') &&
+        Boolean(summaryFrame),
+    );
+    summarySeg?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    iframe = document.querySelector('.agent-panel-frame');
+    overlay = document.querySelector('.agent-panel-overlay');
+    const summaryFilterInit = received().find((item) => item.type === 'init');
+    fixateSeg?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    body.dataset.panelsummary = String(
+      summaryRendered &&
+        Boolean(iframe) &&
+        Boolean(overlay) &&
+        summaryFilterInit?.filter?.group === 'takeable' &&
+        document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value ===
+          '请沉淀结论',
+    );
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'close',
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    document.querySelector('[data-panel-extension="deck/board"]')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    iframe = document.querySelector('.agent-panel-frame');
+    overlay = document.querySelector('.agent-panel-overlay');
     const initialTheme = init?.theme;
     document.querySelector('.agent-theme-toggle')?.click();
     await new Promise((r) => setTimeout(r, 120));
@@ -2048,9 +2108,10 @@ await runCheck(
     panelnotify: 'true',
     panelclose: 'true',
     panelresize: 'true',
+    panelsummary: 'true',
     panelswitch: 'true',
   },
-  6000,
+  15000,
 );
 console.log('ui-dom panel host bridge test passed');
 

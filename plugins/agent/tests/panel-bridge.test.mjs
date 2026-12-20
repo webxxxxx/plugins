@@ -208,5 +208,51 @@ assert.throws(() =>
 assert.equal(panelPlacement('sidebar'), 'sidebar');
 assert.equal(panelPlacement('composer'), 'composer');
 assert.equal(panelPlacement('bogus'), 'topbar');
+const summary = validatePanelMessage(
+  {
+    source: 'agent-panel',
+    version: 1,
+    type: 'summary',
+    items: [
+      { id: 'takeable', label: '可接', count: 3, tone: 'green', icon: 'target', action: { type: 'filter', filter: 'takeable', label: '' } },
+      { id: 'fixate', label: '沉淀', tone: 'purple', icon: 'note', action: { type: 'insertPrompt', text: '沉淀一下' } },
+    ],
+  },
+  allPermissions,
+);
+assert.equal(summary.ok, true);
+assert.equal(summary.message.items[0].count, 3);
+assert.equal(summary.message.items[0].action.filter, 'takeable');
+assert.equal(
+  validatePanelMessage(
+    { source: 'agent-panel', version: 1, type: 'summary', items: [] },
+    [],
+  ).ok,
+  false,
+);
+assert.equal(
+  validatePanelMessage(
+    {
+      source: 'agent-panel',
+      version: 1,
+      type: 'summary',
+      items: [{ id: 'bug', count: -1 }],
+    },
+    allPermissions,
+  ).ok,
+  false,
+);
+assert.equal(
+  validatePanelMessage(
+    {
+      source: 'agent-panel',
+      version: 1,
+      type: 'summary',
+      items: [{ id: 'bug', action: { type: 'filter', filter: 'bogus' } }],
+    },
+    allPermissions,
+  ).ok,
+  false,
+);
 
 console.log('panel bridge tests passed');

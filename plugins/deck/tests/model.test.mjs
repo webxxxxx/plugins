@@ -4,6 +4,7 @@ import {
   canComment,
   canEdit,
   filterAndSortTickets,
+  fixatePrompt,
   healthPrompt,
   labelTone,
   parseDocumentSections,
@@ -19,6 +20,8 @@ import {
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
+  summaryCounts,
+  summaryItems,
   summaryLine,
   summaryParts,
   ticketCounts,
@@ -110,6 +113,38 @@ assert.deepEqual(locationArgs({ workspace: 'D:\\work\\proj', trackerRoot: '' }),
 });
 assert.equal(canEdit({ writable: true, capabilities: { write: true, labels: true } }), true);
 assert.equal(canEdit({ writable: false, capabilities: { write: true, labels: true } }), false);
+assert.deepEqual(
+  summaryCounts({
+    efforts: [
+      { issues: tickets },
+      {
+        issues: [
+          { id: 'd', isOpen: true, labels: [] },
+          { id: 'e', isOpen: true, labels: ['bug'] },
+        ],
+      },
+    ],
+  }),
+  { takeable: 3, bug: 2, triage: 2 },
+);
+const summary = summaryItems({ efforts: [{ issues: tickets }] });
+assert.deepEqual(
+  summary.slice(0, 3).map((item) => [item.id, item.label, item.count, item.tone]),
+  [
+    ['takeable', '可接', 1, 'green'],
+    ['bug', '故障', 1, 'red'],
+    ['triage', '诊断', 1, 'amber'],
+  ],
+);
+assert.deepEqual(summary[3].action, {
+  type: 'insertPrompt',
+  text: fixatePrompt(),
+});
+assert.equal(summary[5].action.type, 'open');
+assert.deepEqual(
+  filterAndSortTickets(tickets, { tickets, group: 'open' }).map((item) => item.id),
+  ['a', 'b'],
+);
 assert.equal(nextStatus({ isOpen: true }), 'done');
 assert.equal(nextStatus({ isOpen: false }), 'open');
 assert.match(
