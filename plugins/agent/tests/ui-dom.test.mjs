@@ -3080,6 +3080,9 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom chat spacing test passed');
+
+await runCheck(
+  browser,
   makeStub({ state: statePanel, extensions: panelExtensions }),
   `setTimeout(async () => {
     const body = document.body;
