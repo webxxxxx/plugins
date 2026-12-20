@@ -44,6 +44,43 @@ export function issueActionKind(issue) {
   return 'execute';
 }
 
+export const ISSUE_ACTION_META = {
+  diagnose: { label: '诊断', tone: 'amber', tip: '生成分流提示并注入输入框', icon: 'chat' },
+  takeover: {
+    label: '接手',
+    tone: 'purple',
+    tip: '注入接手提示：为什么不能委托写进正文，并给出你的实施清单',
+    icon: 'play',
+  },
+  supplement: {
+    label: '补充',
+    tone: 'purple',
+    tip: '注入补充提示：问清缺的关键信息，等你回复后重新分流',
+    icon: 'play',
+  },
+  fix: { label: '修复', tone: 'red', tip: '生成 bug 修复提示并注入输入框', icon: 'hammer' },
+  discuss: { label: '讨论', tone: 'orange', tip: '注入 grilling 讨论提示，梳理开放问题', icon: 'chat' },
+  research: { label: '研究', tone: 'blue', tip: '注入 research 调研提示，沉淀为文档', icon: 'search' },
+  prototype: {
+    label: '原型',
+    tone: 'orange',
+    tip: '注入 prototype 验证提示，快速验证方案',
+    icon: 'prototype',
+  },
+  implement: {
+    label: '实施',
+    tone: 'blue',
+    tip: '按这张票的验收判据实施（注入 /implement 提示词）',
+    icon: 'hammer',
+  },
+  execute: { label: '执行', tone: 'purple', tip: '注入开始提示，从头推进任务', icon: 'play' },
+};
+
+export function issueActionMeta(issue) {
+  const kind = issueActionKind(issue);
+  return { kind, ...ISSUE_ACTION_META[kind] };
+}
+
 export function issueUrlFor(issue) {
   const number = issue?.number;
   if (number != null && String(number).trim() !== '') return `#${String(number).trim()}`;

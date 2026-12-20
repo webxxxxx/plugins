@@ -529,6 +529,11 @@ await runCheck(
         Boolean(document.querySelector('.deck-ticket .deck-label.is-cyan')) &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-purple')) &&
         document.querySelectorAll('.deck-ticket .deck-parent-ticket').length === 3 &&
+        document.querySelectorAll('.deck-ticket .deck-action-chip').length === 3 &&
+        Boolean(document.querySelector('.deck-ticket .deck-action-chip.is-amber[data-action-kind="diagnose"]')) &&
+        Boolean(document.querySelector('.deck-ticket .deck-action-chip.is-purple[data-action-kind="execute"]')) &&
+        Boolean(document.querySelector('.deck-ticket .deck-action-chip.is-blue[data-action-kind="implement"]')) &&
+        Boolean(document.querySelector('.deck-ticket .deck-parent-ticket.is-map')) &&
         document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-parent-ticket')?.textContent === '#alpha' &&
         document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-parent-ticket')?.title.includes('Alpha 地图') &&
         document.querySelectorAll('.deck-filter').length >= 5 &&
@@ -678,12 +683,12 @@ await runCheck(
     const actionLabels = [...document.querySelectorAll('.deck-detail-card .deck-action-button')].map(
       (node) => node.textContent.trim(),
     );
-    click('实施');
+    click('诊断');
     click('新会话');
     await new Promise((r) => setTimeout(r, 180));
     const detailMessages = hostMessages();
     body.dataset.actions = String(
-      actionLabels.join(',') === '实施,新会话' &&
+      actionLabels.join(',') === '诊断,新会话' &&
         ![...document.querySelectorAll('.deck-detail-card button')].some((node) =>
           ['打开文件', '定位文件', '开始处理', '继续处理', '标记完成'].includes(
             node.textContent.trim(),

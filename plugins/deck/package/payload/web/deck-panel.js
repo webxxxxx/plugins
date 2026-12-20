@@ -3,6 +3,7 @@
 
 import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './deck-markdown.js';
+import { issueActionMeta } from './deck-prompts.js';
 import {
   canComment,
   canEdit,
@@ -1054,6 +1055,22 @@ function createPanel() {
   const ACTION_NEW_SESSION_ICON =
     '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9 2h5v5h-1.5V4.6L6.8 10.3 5.7 9.2l5.7-5.7H9V2ZM3 4.5A1.5 1.5 0 0 1 4.5 3H8v1.5H4.5v8H12V9h1.5v3.5A1.5 1.5 0 0 1 12 14H4.5A1.5 1.5 0 0 1 3 12.5v-8Z" fill="currentColor"/></svg>';
 
+  function actionIcon(name) {
+    if (name === 'chat') {
+      return '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 3.5h11v7h-6L4 13v-2.5H2.5v-7Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+    }
+    if (name === 'play') {
+      return '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M5 3l8 5-8 5V3Z" fill="currentColor"/></svg>';
+    }
+    if (name === 'search') {
+      return '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 10l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+    }
+    if (name === 'prototype') {
+      return '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.5" y="5.5" width="7.5" height="5.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5.5" y="2.5" width="8" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+    }
+    return ACTION_IMPLEMENT_ICON;
+  }
+
   function renderMapCard(container) {
     const view = state.mapView;
     if (!view) return;
@@ -1247,9 +1264,20 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
+    if (!issue.mapItem) {
+      const action = issueActionMeta(issue);
+      const actionChip = el('span', `deck-action-chip is-${action.tone}`, action.label);
+      actionChip.title = action.tip;
+      actionChip.dataset.actionKind = action.kind;
+      meta.append(actionChip);
+    }
     const parent = issue.mapItem ? null : parentTicketOf(issue, tickets);
     if (parent) {
-      const parentTag = el('span', 'deck-parent-ticket', `#${parent.number}`);
+      const parentTag = el(
+        'span',
+        `deck-parent-ticket is-${parent.kind === 'spec' ? 'spec' : 'map'}`,
+        `#${parent.number}`,
+      );
       parentTag.title = `父票标题：${parent.title}`;
       parentTag.setAttribute('aria-label', `父票 #${parent.number}：${parent.title}`);
       meta.append(parentTag);
@@ -1513,14 +1541,16 @@ function createPanel() {
     head.append(titleBox);
     if (detail.isOpen !== false) {
       const actions = el('div', 'deck-actions');
-      actions.append(
-        iconActionButton(
-          '实施',
-          ACTION_IMPLEMENT_ICON,
-          () => promptIssue('start'),
-          '把实施提示词填入 Agent 输入框',
-        ),
+      const actionMeta = issueActionMeta(detail);
+      const mainAction = iconActionButton(
+        actionMeta.label,
+        actionIcon(actionMeta.icon),
+        () => promptIssue('start'),
+        actionMeta.tip,
       );
+      mainAction.classList.add(`is-${actionMeta.tone}`);
+      mainAction.dataset.actionKind = actionMeta.kind;
+      actions.append(mainAction);
       actions.append(
         iconActionButton(
           '新会话',
