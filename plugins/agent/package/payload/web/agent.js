@@ -380,10 +380,6 @@ function ensureScrollBottomButton() {
   button.setAttribute('aria-label', '回到底部');
   button.hidden = true;
   button.append(iconSvg('chevronDown', 14));
-  const label = document.createElement('span');
-  label.className = 'agent-scroll-bottom-label';
-  label.textContent = '回到底部';
-  button.append(label);
   button.addEventListener('click', () => scrollToBottom());
   document.body.append(button);
   view.scrollBottomButton = button;
@@ -405,8 +401,22 @@ function positionScrollBottomButton() {
     button.style.transform = 'none';
     return;
   }
-  const width = button.offsetWidth || 72;
+  const width = button.offsetWidth || 30;
   const height = button.offsetHeight || 30;
+  const capsule = document.querySelector('.agent-panel-entries-composer');
+  const capsuleRect =
+    capsule && !capsule.hidden && capsule.getClientRects().length
+      ? capsule.getBoundingClientRect()
+      : null;
+  if (capsuleRect) {
+    const parentRect = capsule.parentElement?.getBoundingClientRect() ?? capsuleRect;
+    button.style.left = `${Math.max(rect.left + 8, parentRect.right - width - 8)}px`;
+    button.style.right = 'auto';
+    button.style.top = `${capsuleRect.top + (capsuleRect.height - height) / 2}px`;
+    button.style.bottom = 'auto';
+    button.style.transform = 'none';
+    return;
+  }
   button.style.left = `${Math.max(rect.left + 8, rect.right - width - 64)}px`;
   button.style.right = 'auto';
   button.style.top = `${Math.max(rect.top + 8, rect.bottom - height - 12)}px`;

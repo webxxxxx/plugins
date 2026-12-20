@@ -1098,7 +1098,7 @@ await runCheck(
       scroller.dispatchEvent(new Event('scroll'));
     }
     await new Promise((r) => setTimeout(r, 150));
-    body.dataset.scrollshown = String(Boolean(findButton()) && findButton().hidden === false && findButton().textContent.includes('回到底部'));
+    body.dataset.scrollshown = String(Boolean(findButton()) && findButton().hidden === false && findButton().title.includes('回到底部') && !findButton().querySelector('.agent-scroll-bottom-label') && findButton().textContent.trim() === '');
     const scrollerRect = scroller?.getBoundingClientRect();
     const buttonRect = findButton()?.getBoundingClientRect();
     body.dataset.scrollright = String(
@@ -1120,6 +1120,7 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom scroll bottom button test passed');
+
 
 const stateHistoryPaged = {
   ...stateMarkdown,
@@ -2718,7 +2719,7 @@ await runCheck(
       Boolean(button) &&
         button.hidden === false &&
         Boolean(button.querySelector('svg')) &&
-        getComputedStyle(label).display === 'none' &&
+        !label &&
         Boolean(rect && scrollerRect) &&
         Math.round(rect.width) === 32 &&
         Math.round(rect.height) === 32 &&
@@ -2946,18 +2947,53 @@ await runCheck(
     );
     const capsuleParent = capsule?.parentElement;
     const capsuleParentRect = capsuleParent?.getBoundingClientRect();
-    body.dataset.capsulecenter = String(
+    body.dataset.capsuleleft = String(
       Boolean(capsuleRect && capsuleParentRect) &&
         getComputedStyle(capsule).width !== '100%' &&
         capsuleRect.width < capsuleParentRect.width - 40 &&
-        Math.abs(
-          (capsuleRect.left + capsuleRect.right) / 2 -
-            (capsuleParentRect.left + capsuleParentRect.right) / 2,
-        ) <= 2,
+        Math.abs(capsuleRect.left - capsuleParentRect.left) <= 2,
     );
   }, 1300);`,
-  { suggestabovecapsule: 'true', drawertop: 'true', capsulecenter: 'true' },
+  { suggestabovecapsule: 'true', drawertop: 'true', capsuleleft: 'true' },
   4000,
   '1200,800',
 );
 console.log('ui-dom suggestions above deck capsule and drawer top test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateTall, extensions: panelExtensions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    await new Promise((r) => setTimeout(r, 450));
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+    await new Promise((r) => setTimeout(r, 180));
+    const button = document.querySelector('.agent-scroll-bottom');
+    const capsule = document.querySelector('.agent-panel-entries-composer');
+    const capsuleParent = capsule?.parentElement;
+    const buttonRect = button?.getBoundingClientRect();
+    const capsuleRect = capsule?.getBoundingClientRect();
+    const parentRect = capsuleParent?.getBoundingClientRect();
+    body.dataset.scrollaligned = String(
+      Boolean(button && capsule && buttonRect && capsuleRect && parentRect) &&
+        button.hidden === false &&
+        button.title.includes('回到底部') &&
+        button.textContent.trim() === '' &&
+        Boolean(button.querySelector('svg')) &&
+        capsuleRect.left <= parentRect.left + 2 &&
+        Math.abs(
+          buttonRect.top + buttonRect.height / 2 -
+            (capsuleRect.top + capsuleRect.height / 2),
+        ) <= 2 &&
+        Math.abs(parentRect.right - buttonRect.right - 8) <= 3,
+    );
+  }, 900);`,
+  { scrollaligned: 'true' },
+  4000,
+  '1200,800',
+);
+console.log('ui-dom scroll bottom icon aligned with deck bar test passed');
