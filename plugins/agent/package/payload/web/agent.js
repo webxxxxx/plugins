@@ -38,6 +38,23 @@ const panelHost = createPanelHost({
 interactionSystem.store.subscribe(() => updateSendButton());
 const byId = (id) => document.querySelector(`[data-a2ui-id="${id}"]`);
 const promptInput = () => byId('prompt_input')?.querySelector('textarea');
+
+if (typeof document !== 'undefined') {
+  const closePanelForComposer = (event) => {
+    const target = event?.target;
+    if (!panelHost.activeId) return;
+    if (!(target instanceof Element)) return;
+    if (
+      !target.matches('textarea, input, [contenteditable="true"]') ||
+      !target.closest('[data-a2ui-id="prompt_input"]')
+    ) {
+      return;
+    }
+    panelHost.close('composer-focus');
+  };
+  document.addEventListener('focusin', closePanelForComposer);
+  document.addEventListener('pointerdown', closePanelForComposer, true);
+}
 const sessionList = () => byId('session_list');
 const messagesEl = () => byId('messages');
 
