@@ -666,8 +666,8 @@ fn running_session_count(state: &InnerState) -> usize {
             .count()
 }
 
-/// 单帧 JSON 上限约 1MB；消息历史超过预算时从最旧消息开始裁剪，避免整帧被协议层拒绝。
-const RESPONSE_MESSAGE_BUDGET_BYTES: usize = 512 * 1024;
+/// 单帧 JSON 上限约 1MB；首屏只带最近约 256KB 消息，更早历史由滚动到顶按页加载。
+const RESPONSE_MESSAGE_BUDGET_BYTES: usize = 256 * 1024;
 const MAX_MESSAGE_CONTENT_CHARS: usize = 12_000;
 const MAX_TOOL_ARGS_CHARS: usize = 8_000;
 
@@ -721,21 +721,52 @@ fn trim_messages_for_frame(messages: Value) -> (Value, usize, usize) {
     if total == 0 {
         return (Value::Array(items), 0, 0);
     }
-    let mut start = 0;
-    loop {
-        let slice = Value::Array(items[start..].to_vec());
-        let len = serde_json::to_string(&slice)
-            .map(|text| text.len())
-            .unwrap_or(usize::MAX);
-        if len <= RESPONSE_MESSAGE_BUDGET_BYTES || start + 1 >= total {
-            if len > RESPONSE_MESSAGE_BUDGET_BYTES {
-                return (Value::Array(Vec::new()), total, user_turn_count(&items));
-            }
-            return (slice, start, user_turn_count(&items[..start]));
+    // 从最新消息往前累加单条序列化长度，只序列化真正可能保留的后缀，
+    // 不再反复复制并序列化整段数组来找裁剪点。
+    let mut start = total;
+    let mut used = 2usize; // JSON 数组的 "[]"
+    while start > 0 {
+        let Ok(text) = serde_json::to_string(&items[start - 1]) else {
+            break;
+        };
+        let separator = usize::from(start < total);
+        let Some(next) = used
+            .checked_add(separator)
+            .and_then(|value| value.checked_add(text.len()))
+        else {
+            break;
+        };
+        if next > RESPONSE_MESSAGE_BUDGET_BYTES {
+            break;
         }
-        let drop = ((total - start) / 4).max(1);
-        start = (start + drop).min(total - 1);
+        used = next;
+        start -= 1;
     }
+    if start == total {
+        return (Value::Array(Vec::new()), total, user_turn_count(&items));
+    }
+    let user_turns_before = user_turn_count(&items[..start]);
+    (Value::Array(items.split_off(start)), start, user_turns_before)
+}
+
+fn compactions_json(records: &[SessionRecord]) -> Value {
+    Value::Array(
+        records
+            .iter()
+            .filter_map(|record| match record {
+                SessionRecord::Summary {
+                    turn_id,
+                    content,
+                    retained_from,
+                } => Some(json!({
+                    "turn_id": turn_id.to_string(),
+                    "content": content,
+                    "retained_from": retained_from,
+                })),
+                _ => None,
+            })
+            .collect(),
+    )
 }
 
 /// 把当前聚焦会话移出 active：运行中则保留到 background，空闲则关闭并返回其 ID。
@@ -2028,28 +2059,28 @@ impl AgentPlugin {
         }
     }
 
-    async fn session_index_entry(&self, meta: &SessionMeta) -> (SessionIndexEntry, bool) {
-        let fingerprint = self.transcript_fingerprint(meta.id);
-        if let Some(entry) = self
-            .session_index
+    fn cached_session_index_entry_for(
+        &self,
+        session_id: SessionId,
+        fingerprint: &str,
+    ) -> Option<SessionIndexEntry> {
+        self.session_index
             .lock()
             .expect("session index lock poisoned")
-            .get(&meta.id.to_string())
+            .get(&session_id.to_string())
             .filter(|entry| {
                 entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
             })
-        {
-            return (entry.clone(), false);
-        }
-        let messages = match self.store.load_session(meta.id).await {
-            Ok(Some(loaded)) => loaded.messages,
-            Ok(None) => Vec::new(),
-            Err(error) => {
-                log_warn!("读取会话日志失败：{error}");
-                Vec::new()
-            }
-        };
-        let (children, pending) = subagent_references(&messages);
+            .cloned()
+    }
+
+    fn build_session_index_entry(
+        &self,
+        meta: &SessionMeta,
+        fingerprint: String,
+        messages: &[Message],
+    ) -> SessionIndexEntry {
+        let (children, pending) = subagent_references(messages);
         let child_ids = children
             .iter()
             .filter_map(|reference| reference.id.as_deref())
@@ -2057,7 +2088,7 @@ impl AgentPlugin {
             .map(|id| id.to_string())
             .collect();
         let mut search_text = String::new();
-        for message in &messages {
+        for message in messages {
             if message.role == Role::System {
                 continue;
             }
@@ -2072,14 +2103,14 @@ impl AgentPlugin {
             .find(|message| message.role == Role::User)
             .map(|message| message.content.trim().to_string())
             .unwrap_or_default();
-        let subagent_prompts = subagent_call_specs(&messages)
+        let subagent_prompts = subagent_call_specs(messages)
             .into_iter()
             .map(|(prompt, _)| prompt)
             .collect();
         let entry = SessionIndexEntry {
             index_version: SESSION_INDEX_VERSION,
             fingerprint,
-            title: session_title_from_messages(&messages),
+            title: session_title_from_messages(messages),
             subagent_count: children.len(),
             pending_subagents: pending.len(),
             child_ids,
@@ -2091,7 +2122,31 @@ impl AgentPlugin {
             .lock()
             .expect("session index lock poisoned")
             .insert(meta.id.to_string(), entry.clone());
-        (entry, true)
+        entry
+    }
+
+    async fn session_index_entry(&self, meta: &SessionMeta) -> (SessionIndexEntry, bool) {
+        self.session_index_entry_with_fingerprint(meta, self.transcript_fingerprint(meta.id))
+            .await
+    }
+
+    async fn session_index_entry_with_fingerprint(
+        &self,
+        meta: &SessionMeta,
+        fingerprint: String,
+    ) -> (SessionIndexEntry, bool) {
+        if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
+            return (entry, false);
+        }
+        let messages = match self.store.load_session(meta.id).await {
+            Ok(Some(loaded)) => loaded.messages,
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                log_warn!("读取会话日志失败：{error}");
+                Vec::new()
+            }
+        };
+        (self.build_session_index_entry(meta, fingerprint, &messages), true)
     }
 
     fn active_path(&self) -> PathBuf {
@@ -2263,62 +2318,6 @@ impl AgentPlugin {
         Ok(session)
     }
 
-    async fn load_compactions(&self, session_id: SessionId) -> Value {
-        match self.store.load_session(session_id).await {
-            Ok(Some(loaded)) => Value::Array(
-                loaded
-                    .records
-                    .iter()
-                    .filter_map(|record| match record {
-                        SessionRecord::Summary {
-                            turn_id,
-                            content,
-                            retained_from,
-                        } => Some(json!({
-                            "turn_id": turn_id.to_string(),
-                            "content": content,
-                            "retained_from": retained_from,
-                        })),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
-            _ => json!([]),
-        }
-    }
-
-    async fn load_transcript_and_compactions(&self, session_id: SessionId) -> (Value, Value) {
-        match self.store.load_session(session_id).await {
-            Ok(Some(loaded)) => {
-                let messages = messages_json(&loaded.messages);
-                let compactions = Value::Array(
-                    loaded
-                        .records
-                        .iter()
-                        .filter_map(|record| match record {
-                            SessionRecord::Summary {
-                                turn_id,
-                                content,
-                                retained_from,
-                            } => Some(json!({
-                                "turn_id": turn_id.to_string(),
-                                "content": content,
-                                "retained_from": retained_from,
-                            })),
-                            _ => None,
-                        })
-                        .collect(),
-                );
-                (messages, compactions)
-            }
-            Ok(None) => (json!([]), json!([])),
-            Err(error) => {
-                log_warn!("读取会话日志失败：{error}");
-                (json!([]), json!([]))
-            }
-        }
-    }
-
     async fn load_transcript(&self, session_id: SessionId) -> Value {
         match self.store.load_session(session_id).await {
             Ok(Some(loaded)) => messages_json(&loaded.messages),
@@ -2331,6 +2330,13 @@ impl AgentPlugin {
     }
 
     async fn sessions_json(&self) -> Result<Value, String> {
+        self.sessions_json_with_preloaded(None).await
+    }
+
+    async fn sessions_json_with_preloaded(
+        &self,
+        preloaded: Option<(SessionId, &str, &[Message])>,
+    ) -> Result<Value, String> {
         let metas = self
             .store
             .list_sessions()
@@ -2358,7 +2364,25 @@ impl AgentPlugin {
         let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
         let mut index_changed = false;
         for meta in &metas {
-            let (entry, changed) = self.session_index_entry(meta).await;
+            let fingerprint = self.transcript_fingerprint(meta.id);
+            let (entry, changed) =
+                if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
+                    (entry, false)
+                } else if let Some((_, preloaded_fingerprint, messages)) =
+                    preloaded.filter(|(id, _, _)| *id == meta.id)
+                {
+                    (
+                        self.build_session_index_entry(
+                            meta,
+                            preloaded_fingerprint.to_string(),
+                            messages,
+                        ),
+                        true,
+                    )
+                } else {
+                    self.session_index_entry_with_fingerprint(meta, fingerprint)
+                        .await
+                };
             index_changed |= changed;
             entries.insert(meta.id, entry);
         }
@@ -2484,15 +2508,7 @@ impl AgentPlugin {
     }
 
     /// 修复历史命令（/compact、/clear）写入 user_prompts 元数据造成的数组错位。
-    async fn reconcile_user_metadata(&self, session_id: SessionId) {
-        let Ok(Some(loaded)) = self.store.load_session(session_id).await else {
-            return;
-        };
-        let actual_users = loaded
-            .messages
-            .iter()
-            .filter(|message| message.role == Role::User)
-            .count();
+    fn reconcile_user_metadata(&self, session_id: SessionId, actual_users: usize) {
         let mut changed = false;
         {
             let mut overrides = self
@@ -2539,16 +2555,45 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             let session = self.ensure_session().await?;
             let session_id = session.id();
-            self.reconcile_user_metadata(session_id).await;
+            let transcript_fingerprint = self.transcript_fingerprint(session_id);
+            let loaded = match self.store.load_session(session_id).await {
+                Ok(loaded) => loaded,
+                Err(error) => {
+                    log_warn!("读取会话日志失败：{error}");
+                    None
+                }
+            };
+            if let Some(loaded) = loaded.as_ref() {
+                let actual_users = loaded
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == Role::User)
+                    .count();
+                self.reconcile_user_metadata(session_id, actual_users);
+            }
             let running = {
                 let state = self.state.lock().await;
                 session_running(&state, session_id)
             };
-            let (messages, compactions) = self.load_transcript_and_compactions(session_id).await;
+            let (messages, compactions) = match loaded.as_ref() {
+                Some(loaded) => (
+                    messages_json(&loaded.messages),
+                    compactions_json(&loaded.records),
+                ),
+                None => (json!([]), json!([])),
+            };
             let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
             let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
             let pending_approvals = self.bridge.pending_for_session(session_id);
-            let sessions = self.sessions_json().await?;
+            let sessions = self
+                .sessions_json_with_preloaded(loaded.as_ref().map(|loaded| {
+                    (
+                        session_id,
+                        transcript_fingerprint.as_str(),
+                        loaded.messages.as_slice(),
+                    )
+                }))
+                .await?;
             let (
                 last_user_at,
                 user_message_times,
@@ -3097,12 +3142,6 @@ impl AgentPlugin {
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?
                 .ok_or_else(|| format!("会话不存在：{session_id}"))?;
-            let meta = self
-                .store
-                .list_sessions()
-                .map_err(|error| format!("读取会话列表失败：{error}"))?
-                .into_iter()
-                .find(|meta| meta.id == session_id);
             let summary = {
                 let overrides = self
                     .session_overrides
@@ -3132,7 +3171,7 @@ impl AgentPlugin {
             let title = summary
                 .0
                 .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
-            let compactions = self.load_compactions(session_id).await;
+            let compactions = compactions_json(&loaded.records);
             let message_total = loaded.messages.len();
             let start = offset.min(message_total);
             let end = limit
@@ -3157,8 +3196,8 @@ impl AgentPlugin {
                 "offset": offset,
                 "limit": limit,
                 "compactions": compactions,
-                "workspace": meta.as_ref().map(|meta| meta.workspace.display().to_string()),
-                "project": meta.as_ref().and_then(|meta| project_for_workspace(&self.workspace, &meta.workspace)),
+                "workspace": loaded.meta.workspace.display().to_string(),
+                "project": project_for_workspace(&self.workspace, &loaded.meta.workspace),
                 "running": requested_running,
                 "read_only": active_id != Some(session_id),
                 "last_user_at": summary.1,
@@ -10164,5 +10203,100 @@ mod tests {
         assert_eq!(turns[0]["prompt"], "/custom do it");
         assert_eq!(turns[0]["response"], "done");
         assert_eq!(history["has_more"], false);
+    }
+
+    #[test]
+    fn trim_messages_for_frame_keeps_newest_suffix_within_budget() {
+        let messages = Value::Array(
+            (0..30)
+                .map(|index| {
+                    json!({
+                        "role": if index % 2 == 0 { "user" } else { "assistant" },
+                        "content": format!("{index:02}-{}", "x".repeat(10_000)),
+                    })
+                })
+                .collect(),
+        );
+        let (trimmed, offset, turns_before) = trim_messages_for_frame(messages);
+        let kept = trimmed.as_array().expect("trimmed messages");
+        assert!(offset > 0);
+        assert_eq!(kept.len() + offset, 30);
+        assert!(kept.len() < 30);
+        assert!(serde_json::to_string(&trimmed).expect("json").len()
+            <= RESPONSE_MESSAGE_BUDGET_BYTES);
+        assert!(kept
+            .last()
+            .and_then(|message| message["content"].as_str())
+            .is_some_and(|content| content.starts_with("29-")));
+        assert_eq!(turns_before, (0..offset).filter(|index| index % 2 == 0).count());
+    }
+
+    #[test]
+    fn state_returns_newest_messages_under_frame_budget() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let initial = call_json(&mut plugin, "state", &json!({}));
+        let session_id =
+            parse_session_id(initial["session_id"].as_str().expect("session id")).expect("parse");
+        plugin.runtime.block_on(async {
+            for turn in 1..=15_u64 {
+                for (role, text) in [
+                    (Role::User, format!("user-{turn:02}-{}", "x".repeat(10_000))),
+                    (
+                        Role::Assistant,
+                        format!("assistant-{turn:02}-{}", "y".repeat(10_000)),
+                    ),
+                ] {
+                    plugin
+                        .store
+                        .append(
+                            session_id,
+                            SessionRecord::Message {
+                                turn_id: TurnId::from(turn),
+                                message: StoredMessage {
+                                    role,
+                                    content: StoredContent::Text { text },
+                                    reasoning_content: None,
+                                    tool_calls: Vec::new(),
+                                    tool_call_id: None,
+                                    images: Vec::new(),
+                                },
+                            },
+                        )
+                        .await
+                        .expect("append message");
+                }
+            }
+        });
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["messages_total"], 30);
+        let offset = state["messages_offset"].as_u64().expect("offset") as usize;
+        assert!(offset > 0);
+        assert!(state["user_turns_before"].as_u64().expect("turns before") > 0);
+        let messages = state["messages"].as_array().expect("messages");
+        assert_eq!(messages.len() + offset, 30);
+        assert!(serde_json::to_string(&state["messages"]).expect("json").len()
+            <= RESPONSE_MESSAGE_BUDGET_BYTES);
+        assert_eq!(
+            messages
+                .last()
+                .and_then(|message| message["content"].as_str())
+                .map(|content| content.starts_with("assistant-15-")),
+            Some(true)
+        );
+        let older = call_json(
+            &mut plugin,
+            "session_view",
+            &json!({"session_id": state["session_id"], "offset": 0, "limit": 5}),
+        );
+        assert_eq!(older["messages"].as_array().expect("older").len(), 5);
+        assert!(older["messages"][0]["content"]
+            .as_str()
+            .is_some_and(|content| content.starts_with("user-01-")));
     }
 }

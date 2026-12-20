@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.24",
+      "date": "2026-12-20",
+      "changes": [
+        "会话首屏与历史分页性能：首屏消息预算从 512KB 降到 256KB，更早历史继续由滚动到顶按页加载；state 只读一次 transcript 并复用已加载消息构建活动会话索引，session_view 复用同一次加载的 compactions 与 meta，trim 改为从最新消息往前累计单条长度，降低首屏响应体积与耗时。"
+      ]
+    },
+    {
       "version": "0.41.23",
       "date": "2026-12-20",
       "changes": [
