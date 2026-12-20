@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
@@ -637,8 +637,19 @@ async fn pump_sse(
     let mut coalescer = EventCoalescer::new(config.coalesce_deltas, config.coalesce_max_chars);
     let mut bytes_stream = response.bytes_stream();
     let mut flush_deadline: Option<std::time::Instant> = None;
+    let mut last_progress = Instant::now();
 
     loop {
+        let remaining = config.timeout.saturating_sub(last_progress.elapsed());
+        if remaining.is_zero() {
+            fail_stream(
+                &mut coalescer,
+                &sink,
+                ModelError::Transport("读取模型流超时（长时间无有效响应）".to_string()),
+            )
+            .await;
+            return;
+        }
         let next = tokio::select! {
             _ = sink.cancel.cancelled() => return,
             _ = async {
@@ -650,17 +661,26 @@ async fn pump_sse(
                 }
             } => {
                 flush_pending(&mut coalescer, &sink).await;
+                last_progress = Instant::now();
                 flush_deadline = None;
                 continue;
             }
-            timed = tokio::time::timeout(config.timeout, bytes_stream.next()) => timed,
+            timed = tokio::time::timeout(remaining, bytes_stream.next()) => timed,
         };
 
         match next {
             Ok(Some(Ok(chunk))) => {
                 let mut data_events = Vec::new();
                 parser.feed(&chunk, &mut data_events);
+                let had_data = !data_events.is_empty();
                 let processed = process_data_events(&mut state, data_events);
+                if had_data
+                    && (!processed.events.is_empty()
+                        || processed.finished
+                        || processed.error.is_some())
+                {
+                    last_progress = Instant::now();
+                }
                 let finished = processed.finished;
                 if !emit_processed(processed, &mut coalescer, &sink).await {
                     return;
@@ -717,7 +737,7 @@ async fn pump_sse(
                 fail_stream(
                     &mut coalescer,
                     &sink,
-                    ModelError::Transport("读取模型流超时".to_string()),
+                    ModelError::Transport("读取模型流超时（长时间无有效响应）".to_string()),
                 )
                 .await;
                 return;
