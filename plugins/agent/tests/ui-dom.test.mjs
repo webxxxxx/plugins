@@ -2947,15 +2947,18 @@ await runCheck(
     );
     const capsuleParent = capsule?.parentElement;
     const capsuleParentRect = capsuleParent?.getBoundingClientRect();
-    body.dataset.capsuleleft = String(
+    body.dataset.capsulecenter = String(
       Boolean(capsuleRect && capsuleParentRect) &&
         getComputedStyle(capsule).width !== '100%' &&
         capsuleRect.width < capsuleParentRect.width - 40 &&
-        Math.abs(capsuleRect.left - capsuleParentRect.left) <= 2 &&
+        Math.abs(
+          (capsuleRect.left + capsuleRect.right) / 2 -
+            (capsuleParentRect.left + capsuleParentRect.right) / 2,
+        ) <= 2 &&
         parseFloat(getComputedStyle(capsule).borderTopLeftRadius) <= 10,
     );
   }, 1300);`,
-  { suggestabovecapsule: 'true', drawertop: 'true', capsuleleft: 'true' },
+  { suggestabovecapsule: 'true', drawertop: 'true', capsulecenter: 'true' },
   4000,
   '1200,800',
 );
@@ -2985,7 +2988,10 @@ await runCheck(
         button.title.includes('回到底部') &&
         button.textContent.trim() === '' &&
         Boolean(button.querySelector('svg')) &&
-        capsuleRect.left <= parentRect.left + 2 &&
+        Math.abs(
+          (capsuleRect.left + capsuleRect.right) / 2 -
+            (parentRect.left + parentRect.right) / 2,
+        ) <= 2 &&
         Math.abs(
           buttonRect.top + buttonRect.height / 2 -
             (capsuleRect.top + capsuleRect.height / 2),
