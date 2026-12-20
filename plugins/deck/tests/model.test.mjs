@@ -210,6 +210,29 @@ assert.equal(unified[0].mapItem, true);
 assert.equal(unified[0].title, 'Alpha 地图');
 assert.deepEqual(unified[0].labels, ['custom', 'wayfinder:map']);
 assert.equal(unified[1].mapItem, false);
+const specOnly = unifiedListItems({
+  efforts: [
+    {
+      slug: 'legacy',
+      title: 'Legacy',
+      path: '.scratch/legacy',
+      map: null,
+      spec: {
+        path: '.scratch/legacy/spec.md',
+        title: 'Spec: legacy',
+        status: null,
+        labels: [],
+      },
+      issues: [{ id: 'i2', number: 2, title: '规格子票', isOpen: true, labels: [] }],
+    },
+  ],
+});
+assert.equal(specOnly.length, 2);
+assert.equal(specOnly[0].mapItem, true);
+assert.equal(specOnly[0].containerKind, 'spec');
+assert.equal(specOnly[0].title, 'Spec: legacy');
+assert.deepEqual(specOnly[0].labels, ['wayfinder:map']);
+assert.equal(specOnly[1].mapItem, false);
 const parent = parentTicketOf(
   { ...unified[1], partOf: 'alpha' },
   unified,

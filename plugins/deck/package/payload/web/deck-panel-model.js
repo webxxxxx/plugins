@@ -211,12 +211,15 @@ export function unifiedListItems(snapshot = {}) {
   const items = [];
   for (const effort of snapshot?.efforts ?? []) {
     const map = effort?.map;
+    const spec = effort?.spec;
+    const container = map ?? spec;
+    const containerKind = map ? 'map' : spec ? 'spec' : null;
     const issues = Array.isArray(effort?.issues) ? effort.issues : [];
-    if (map) {
+    if (container) {
       const labels = [
-        ...new Set([...(Array.isArray(map.labels) ? map.labels : []), 'wayfinder:map']),
+        ...new Set([...(Array.isArray(container.labels) ? container.labels : []), 'wayfinder:map']),
       ];
-      const status = typeof map.status === 'string' ? map.status.trim() : '';
+      const status = typeof container.status === 'string' ? container.status.trim() : '';
       const closed = ['closed', 'done', 'resolved', 'completed'].includes(
         status.toLowerCase(),
       );
@@ -226,14 +229,15 @@ export function unifiedListItems(snapshot = {}) {
       );
       items.push({
         id: `effort:${effort.slug}`,
-        path: map.path || effort.path,
+        path: container.path || effort.path,
         effort: effort.slug,
         number: null,
         slug: effort.slug,
-        title: map.title || effort.title || effort.slug,
+        title: container.title || effort.title || effort.slug,
         status: status || 'active',
         isOpen: !closed,
-        type: 'map',
+        type: containerKind,
+        containerKind,
         labels,
         blockedBy: [],
         blockedByIds: [],
