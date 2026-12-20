@@ -873,6 +873,32 @@ async fn reports_stream_read_timeout() {
 }
 
 #[tokio::test]
+async fn keepalive_chunks_do_not_prevent_stream_idle_timeout() {
+    let mut chunks = Vec::new();
+    for _ in 0..8 {
+        chunks.push(FakeChunk::delayed(": keep-alive\n\n", Duration::from_millis(40)));
+    }
+    let server = FakeServer::start(vec![FakeResponse::sse(chunks)]);
+    let mut config = base_config(server.base_url());
+    config.timeout = Duration::from_millis(120);
+    config.max_retries = 0;
+    let provider = OpenAiProvider::new(config).expect("provider");
+    let start = Instant::now();
+    let events = collect_events(&provider, vec![Message::user("hi")], Vec::new()).await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ModelEvent::Error(ModelError::Transport(message)) if message.contains("超时")
+    )));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, ModelEvent::Done { .. })));
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "keepalive chunks should not keep an idle stream alive"
+    );
+}
+
+#[tokio::test]
 async fn slow_consumer_drains_bounded_stream_without_loss() {
     let mut chunks = Vec::new();
     for _ in 0..32 {
