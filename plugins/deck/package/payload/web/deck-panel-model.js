@@ -231,9 +231,10 @@ export function unifiedListItems(snapshot = {}) {
     const containerKind = map ? 'map' : spec ? 'spec' : null;
     const issues = Array.isArray(effort?.issues) ? effort.issues : [];
     if (container) {
-      const labels = [
-        ...new Set([...(Array.isArray(container.labels) ? container.labels : []), 'wayfinder:map']),
-      ];
+      const labels = [...new Set(Array.isArray(container.labels) ? container.labels : [])];
+      if (containerKind === 'map' && !labels.includes('wayfinder:map')) {
+        labels.push('wayfinder:map');
+      }
       const status = typeof container.status === 'string' ? container.status.trim() : '';
       const closed = ['closed', 'done', 'resolved', 'completed'].includes(
         status.toLowerCase(),
