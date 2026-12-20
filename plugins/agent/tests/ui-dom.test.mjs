@@ -2029,6 +2029,21 @@ await runCheck(
       ),
     );
 
+    for (const handler of globalThis.__agentHandlers ?? []) {
+      handler.onMessage?.('notifications/message', {
+        type: 'agent_event',
+        event: {
+          type: 'tool_call_completed',
+          tool_name: 'deck_issue_patch',
+          success: true,
+        },
+      });
+    }
+    await new Promise((r) => setTimeout(r, 180));
+    body.dataset.panelwrite = String(
+      received().some((item) => item.type === 'refresh' && item.reason === 'tool-write'),
+    );
+
     iframe?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
@@ -2115,6 +2130,7 @@ await runCheck(
     panelclose: 'true',
     panelresize: 'true',
     panelsummary: 'true',
+    panelwrite: 'true',
     panelswitch: 'true',
   },
   15000,

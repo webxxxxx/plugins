@@ -7418,6 +7418,23 @@ async function cancelRun() {
   }
 }
 
+const PANEL_WRITE_TOOLS = new Set([
+  'deck_issue_create',
+  'deck_issue_patch',
+  'deck_map_plan_create',
+  'deck_map_link',
+  'deck_issue_report',
+  'write_file',
+  'edit_file',
+  'exec',
+  'host_tools_call',
+]);
+
+function notifyPanelToolWrite(name) {
+  if (!PANEL_WRITE_TOOLS.has(String(name ?? ''))) return;
+  panelHost.notifyWrite(name);
+}
+
 function handleAgentEvent(params) {
   const event = params.event ?? {};
   if (params.session_id && view.sessionId && params.session_id !== view.sessionId) {
@@ -7478,6 +7495,9 @@ function handleAgentEvent(params) {
     case 'tool_call_finished':
       appendStreamingTool({ name: event.name, arguments: event.arguments });
       if (event.name === 'subagent') window.setTimeout(refreshHeaderData, 250);
+      break;
+    case 'tool_call_completed':
+      if (event.success !== false) notifyPanelToolWrite(event.tool_name);
       break;
     case 'subagent_started': {
       const id = event.session_id;

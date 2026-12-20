@@ -651,6 +651,18 @@ export function createPanelHost({
     }
   }
 
+  function notifyWrite(tool = '') {
+    const message = {
+      source: 'agent-host',
+      version: PANEL_PROTOCOL_VERSION,
+      type: 'refresh',
+      reason: 'tool-write',
+      tool: String(tool ?? ''),
+    };
+    if (active) post(active, message);
+    for (const state of composerStates.values()) post(state, message);
+  }
+
   function composerSegmentButton(extension, item) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -826,6 +838,7 @@ export function createPanelHost({
     open,
     close,
     dispose,
+    notifyWrite,
     get activeId() {
       return active?.extension?.id ?? null;
     },

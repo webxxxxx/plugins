@@ -571,6 +571,47 @@ await runCheck(
     body.dataset.autorefresh = String(
       latestCounts.takeable === 2 && latestCounts.bug === 2 && latestCounts.triage === 2,
     );
+    globalThis.__panelSnapshot = {
+      ...globalThis.__panelSnapshot,
+      efforts: globalThis.__panelSnapshot.efforts.map((effort, index) =>
+        index === 0
+          ? {
+              ...effort,
+              issues: [
+                ...(effort.issues ?? []),
+                {
+                  id: '.scratch/alpha/issues/100-tool.md',
+                  path: '.scratch/alpha/issues/100-tool.md',
+                  effort: 'alpha',
+                  number: 100,
+                  slug: 'tool',
+                  title: '工具写事件票',
+                  status: 'open',
+                  isOpen: true,
+                  labels: ['bug', 'needs-triage'],
+                  blockedBy: [],
+                  blockedByIds: [],
+                  commentsCount: 0,
+                  open: { kind: 'file', path: '.scratch/alpha/issues/100-tool.md' },
+                },
+              ],
+            }
+          : effort,
+      ),
+    };
+    window.postMessage({ source: 'agent-host', version: 1, type: 'refresh' }, '*');
+    await new Promise((r) => setTimeout(r, 300));
+    const toolSummary = hostMessages()
+      .filter((message) => message.type === 'summary')
+      .at(-1);
+    const toolCounts = Object.fromEntries(
+      (toolSummary?.items ?? [])
+        .filter((item) => typeof item.count === 'number')
+        .map((item) => [item.id, item.count]),
+    );
+    body.dataset.toolrefresh = String(
+      toolCounts.takeable === 3 && toolCounts.bug === 3 && toolCounts.triage === 3,
+    );
 
     document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
     await new Promise((r) => setTimeout(r, 300));
@@ -677,6 +718,7 @@ await runCheck(
     render: 'true',
     theme: 'true',
     autorefresh: 'true',
+    toolrefresh: 'true',
     detail: 'true',
     actions: 'true',
     comment: 'true',
