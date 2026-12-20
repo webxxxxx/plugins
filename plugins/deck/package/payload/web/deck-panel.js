@@ -76,6 +76,8 @@ function createPanel() {
   };
   let noticeTimer = null;
   let polling = false;
+  let probeAgain = false;
+  let probeQueued = false;
   let lastRevision = null;
   let lastFocusProbeAt = 0;
   const PROBE_INTERVAL_MS = 5000;
@@ -135,6 +137,10 @@ function createPanel() {
     }
     if (data.type === 'theme') {
       applyTheme(data.theme);
+      return;
+    }
+    if (data.type === 'refresh') {
+      scheduleRefresh();
       return;
     }
     if (data.type === 'filter') {
@@ -533,9 +539,21 @@ function createPanel() {
     }
   }
 
+  function scheduleRefresh() {
+    if (probeQueued) return;
+    probeQueued = true;
+    globalThis.setTimeout(() => {
+      probeQueued = false;
+      void pollRefresh();
+    }, 60);
+  }
+
   async function pollRefresh() {
+    if (polling) {
+      probeAgain = true;
+      return;
+    }
     if (
-      polling ||
       !state.hosted ||
       state.loading ||
       state.picker.open ||
@@ -556,6 +574,10 @@ function createPanel() {
       // 探针失败不打断当前界面，等下一次刷新。
     } finally {
       polling = false;
+      if (probeAgain) {
+        probeAgain = false;
+        void pollRefresh();
+      }
     }
   }
 

@@ -132,8 +132,10 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 面板刷新对齐 DSH 的探针节奏：面板可见时每 5 秒（DSH `probeIntervalMs`）调用 `revision` 轻量
   探针，只有 tracker 文件/在办表指纹变化才重新读取快照与在办表；页面隐藏时不探测；窗口获得焦点
   或重新可见时触发探针并限制 60 秒一次（DSH `syncFocusProbeMinMs`）；面板内操作仍立即刷新。
-  与 DSH 的差异：DSH 通过 Agent 工具写事件立即 patch，我们当前没有工具写事件订阅，Agent 通过
-  `deck_*` 工具写入后最迟在一个 5 秒探针周期内自动更新。
+  Agent 工具写事件走现有 Agent 插件 SSE（`agent_event` 的 `tool_call_completed`）：Agent 宿主页面
+  收到 `deck_*`/`write_file`/`edit_file`/`exec` 等写工具成功后，经现有面板 postMessage 桥发
+  `refresh`（不新开 SSE），Deck 面板收到后立即跑一次 `revision` 探针、变化才重读快照；隐藏摘要
+  iframe 同样收到 `refresh`，胶囊立即更新。探针周期仍保留作兜底（工具事件丢失时最迟 5 秒更新）。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。
 - Agent 工具使用 `deck_*` 名字：Deck 能力名投影为 `deck.context` / `deck.issue_list` 等 canonical 名，
