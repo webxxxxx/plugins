@@ -732,24 +732,36 @@ function closeHeaderPopover() {
 function pendingSubagentKeys() {
   const ids = new Set();
   const prompts = new Set();
+  const titles = new Set();
   for (const item of view.subagents?.pending ?? []) {
     const id = item?.session_id || item?.id;
     if (id) ids.add(String(id));
     if (item?.prompt) prompts.add(item.prompt);
+    const title = item?.title || item?.label || item?.name;
+    if (title) titles.add(title);
   }
-  return { ids, prompts };
+  return { ids, prompts, titles };
 }
 
 // 只纳入已结束的子会话；运行中/pending 的子会话即使出现在 children 里也排除。
 function endedSubagentChildren() {
-  const { ids, prompts } = pendingSubagentKeys();
+  const { ids, prompts, titles } = pendingSubagentKeys();
   return (view.subagents?.children ?? []).filter((child) => {
     if (!child?.id) return false;
-    if (child.status && !['done', 'interrupted'].includes(child.status)) return false;
+    if (child.status && !['done', 'interrupted', 'failed'].includes(child.status)) return false;
     if (ids.has(String(child.id))) return false;
     if (child.prompt && prompts.has(child.prompt)) return false;
+    if (child.title && titles.has(child.title)) return false;
     return true;
   });
+}
+
+// 正在重跑的任务只显示运行中的那一条，旧重试的已结束/已中断记录不并列展示。
+function visibleSubagentChildren() {
+  const titles = pendingSubagentKeys().titles;
+  return (view.subagents?.children ?? []).filter(
+    (child) => !(child?.title && titles.has(child.title)),
+  );
 }
 
 function subagentSubtreeIds(childId, allChildren, endedIds) {
@@ -1022,7 +1034,7 @@ function renderHeaderPopover() {
       }
       headerUi.popover.append(row);
     }
-    for (const child of children) {
+    for (const child of visibleSubagentChildren()) {
       const row = document.createElement('div');
       row.className = 'agent-popover-row agent-popover-clickable agent-subagent-row';
       row.setAttribute('role', 'button');
@@ -1031,7 +1043,9 @@ function renderHeaderPopover() {
       const content = document.createElement('span');
       content.className = 'agent-subagent-open';
       const dot = document.createElement('span');
-      dot.className = `agent-session-dot${child.status === 'interrupted' ? ' interrupted' : ''}`;
+      const childTone =
+        child.status === 'failed' ? 'failed' : child.status === 'interrupted' ? 'interrupted' : '';
+      dot.className = `agent-session-dot${childTone ? ` ${childTone}` : ''}`;
       const text = document.createElement('div');
       text.className = 'agent-popover-row-main';
       const label = document.createElement('span');
@@ -1041,7 +1055,7 @@ function renderHeaderPopover() {
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
       detail.textContent = [
-        child.status === 'interrupted' ? '已中断' : '',
+        child.status === 'failed' ? '失败' : child.status === 'interrupted' ? '已中断' : '',
         child.access,
         child.prompt || child.workspace,
       ]
@@ -1413,7 +1427,7 @@ function updateHeaderControls() {
   const ui = ensureHeaderControls();
   if (!ui) return;
   const subagentCount =
-    (view.subagents.children?.length ?? 0) + (view.subagents.pending?.length ?? 0);
+    visibleSubagentChildren().length + (view.subagents.pending?.length ?? 0);
   const runningSubagents = view.subagents.pending?.length ?? 0;
   ui.subButton.replaceChildren(iconSvg('users', 14));
   const subLabel = document.createElement('span');

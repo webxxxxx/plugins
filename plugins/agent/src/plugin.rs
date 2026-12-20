@@ -3310,18 +3310,45 @@ impl AgentPlugin {
             let state = self.state.lock().await;
             session_running(&state, root_id)
         };
+        let mut live_child_by_prompt: HashMap<String, SessionId> = HashMap::new();
+        if running {
+            for meta in metas.values() {
+                if meta.id == root_id || meta.root_session_id != Some(root_id) {
+                    continue;
+                }
+                let (entry, _) = self.session_index_entry(meta).await;
+                let prompt = entry.first_user_prompt.clone();
+                if prompt.is_empty() {
+                    continue;
+                }
+                live_child_by_prompt
+                    .entry(prompt)
+                    .and_modify(|existing| {
+                        if meta.id.get() > existing.get() {
+                            *existing = meta.id;
+                        }
+                    })
+                    .or_insert(meta.id);
+            }
+        }
         let pending: Vec<Value> = if running {
             pending_refs
                 .into_iter()
                 .map(|reference| {
                     let title = subagent_title(reference.name.as_deref(), &reference.prompt);
-                    json!({
+                    let mut item = json!({
                         "label": title,
                         "title": title,
                         "name": reference.name,
                         "prompt": reference.prompt,
                         "status": "running",
-                    })
+                    });
+                    if let Some(session_id) = live_child_by_prompt.get(&reference.prompt) {
+                        let session_id = session_id.to_string();
+                        item["id"] = json!(session_id);
+                        item["session_id"] = json!(session_id);
+                    }
+                    item
                 })
                 .collect()
         } else {
@@ -3368,13 +3395,7 @@ impl AgentPlugin {
                 SessionAccess::ReadOnly => "read",
                 SessionAccess::ReadWrite => "write",
             };
-            let status = if loaded.messages.last().is_some_and(|message| {
-                message.role == Role::Assistant && message.tool_calls.is_empty()
-            }) {
-                "done"
-            } else {
-                "interrupted"
-            };
+            let status = child_session_status(&loaded.records);
             children.push(json!({
                 "id": id_text,
                 "parent_id": parent_id.to_string(),
@@ -3430,14 +3451,8 @@ impl AgentPlugin {
                 .await
                 .map_err(|error| format!("读取子会话失败：{error}"))?
             {
-                Some(loaded)
-                    if loaded.messages.last().is_some_and(|message| {
-                        message.role == Role::Assistant && message.tool_calls.is_empty()
-                    }) =>
-                {
-                    "done"
-                }
-                _ => "interrupted",
+                Some(loaded) => child_session_status(&loaded.records),
+                None => "interrupted",
             };
             children.push(json!({
                 "id": meta.id.to_string(),
@@ -7272,6 +7287,27 @@ fn subagent_call_specs(messages: &[Message]) -> Vec<(String, Option<String>)> {
     specs
 }
 
+/// 根据子会话日志末尾记录判定状态：错误记录优先，其次看最后一条模型消息是否正常收尾。
+fn child_session_status(records: &[SessionRecord]) -> &'static str {
+    for record in records.iter().rev() {
+        match record {
+            SessionRecord::Usage { .. }
+            | SessionRecord::ToolAudit { .. }
+            | SessionRecord::Approval { .. } => continue,
+            SessionRecord::Error { .. } => return "failed",
+            SessionRecord::Summary { .. } => return "interrupted",
+            SessionRecord::Message { message, .. } => {
+                return if message.role == Role::Assistant && message.tool_calls.is_empty() {
+                    "done"
+                } else {
+                    "interrupted"
+                };
+            }
+        }
+    }
+    "interrupted"
+}
+
 fn subagent_child_dedupe_key(child: &Value) -> String {
     let prompt = child
         .get("prompt")
@@ -8560,6 +8596,60 @@ mod tests {
         ]);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["id"], "6");
+    }
+
+    #[test]
+    fn child_session_status_uses_tail_outcome() {
+        let message_record = |role: Role, tool_calls: Vec<agent_core::ToolCall>| SessionRecord::Message {
+            turn_id: TurnId::from(1),
+            message: StoredMessage {
+                role,
+                content: StoredContent::Text {
+                    text: "content".to_string(),
+                },
+                reasoning_content: None,
+                tool_calls,
+                tool_call_id: None,
+                images: Vec::new(),
+                metadata: None,
+            },
+        };
+        let final_assistant = message_record(Role::Assistant, Vec::new());
+        let tool_call_assistant = message_record(
+            Role::Assistant,
+            vec![agent_core::ToolCall::new("call-1", "grep", "{}")],
+        );
+        let error = SessionRecord::Error {
+            turn_id: TurnId::from(1),
+            message: "上下文超过上限".to_string(),
+        };
+        let summary = SessionRecord::Summary {
+            turn_id: TurnId::from(1),
+            content: "summary".to_string(),
+            retained_from: 0,
+        };
+        let usage = SessionRecord::Usage {
+            turn_id: TurnId::from(1),
+            usage: agent_core::Usage::new(1, 1),
+        };
+        assert_eq!(child_session_status(&[]), "interrupted");
+        assert_eq!(child_session_status(&[final_assistant.clone()]), "done");
+        assert_eq!(
+            child_session_status(&[final_assistant.clone(), usage.clone()]),
+            "done"
+        );
+        assert_eq!(
+            child_session_status(&[tool_call_assistant, usage.clone()]),
+            "interrupted"
+        );
+        assert_eq!(
+            child_session_status(&[final_assistant.clone(), error]),
+            "failed"
+        );
+        assert_eq!(
+            child_session_status(&[final_assistant, summary]),
+            "interrupted"
+        );
     }
 
     #[test]
