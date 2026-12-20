@@ -718,6 +718,7 @@ body {
 }
 [data-a2ui-id="prompt_input"] textarea::placeholder { color: #9ca3af; }
 .agent-suggestions {
+  position: relative;
   display: flex;
   justify-content: center;
   width: 100%;
@@ -726,6 +727,9 @@ body {
   box-sizing: border-box;
   overflow: visible;
 }
+.agent-panel-entries-composer { position: relative; }
+body:has(.agent-panel-overlay) .agent-suggestions,
+body:has(.agent-panel-overlay) .agent-panel-entries-composer { z-index: 240; }
 .agent-suggestions[hidden] { display: none; }
 .agent-suggestion-group {
   position: relative;
