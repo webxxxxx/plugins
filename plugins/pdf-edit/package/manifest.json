@@ -108,7 +108,7 @@
     },
     {
       "name": "edit",
-      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。带 edits 时用 lopdf 原地改 Tj/TJ 字符串（按 inspect 的 id 或按文本 find 定位）；找不到目标整批不写盘并返回 errors[]。",
+      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。带 edits 时用 lopdf 原地改写：text 改 Tj/TJ 字符串，font_size / color / weight 改样式（按 inspect 的 id 或按文本 find 定位）；找不到目标或样式做不了就整批不写盘并返回 errors[]。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -127,7 +127,7 @@
           },
           "edits": {
             "type": "array",
-            "description": "文本改写列表：每项用 id（inspect 的片段 id，如 p0-t0）或 find（按文本查找）定位，text 是新内容。找不到目标则整批不写盘，返回 errors[]。",
+            "description": "改写列表：每项用 id（inspect 的片段 id，如 p0-t0）或 find（按文本查找）定位，可改 text（新内容）和/或样式 font_size / color / weight；每条至少要有 text 或一个样式字段。找不到目标则整批不写盘，返回 errors[]。",
             "items": {
               "type": "object",
               "properties": {
@@ -146,12 +146,39 @@
                 },
                 "text": {
                   "type": "string",
-                  "description": "新的文本内容"
+                  "description": "新的文本内容；与样式字段同条时先改内容再改样式"
+                },
+                "font_size": {
+                  "type": "number",
+                  "description": "新的字号（改目标文字前紧邻的 Tf 的 size）；不动 Td/Tm、不缩放、不重排"
+                },
+                "color": {
+                  "description": "新的文字颜色：[r, g, b]（0–1 浮点）或 #rrggbb 字符串；只支持 device RGB / 灰度；在目标行前后用 q … Q 包住，只影响该行",
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    }
+                  ]
+                },
+                "weight": {
+                  "type": "string",
+                  "enum": [
+                    "bold"
+                  ],
+                  "description": "新的字重；目前只接受 bold，且源字体须是标准 14（Helvetica / Times-Roman / Courier 及其变体），否则报错"
                 }
-              },
-              "required": [
-                "text"
-              ]
+              }
             }
           }
         },
