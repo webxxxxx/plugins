@@ -3751,6 +3751,75 @@ function execCommandSummary(argv) {
   return truncateStepText(tokens.join(' '), 44);
 }
 
+function execFullCommand(argv) {
+  const tokens = Array.isArray(argv)
+    ? argv.map((item) => singleLineText(String(item ?? ''))).filter(Boolean)
+    : [];
+  if (!tokens.length) return '';
+  const flagIndex = tokens.findIndex((token) =>
+    ['-command', '-c', '/c', '-lc', '-enc'].includes(token.toLowerCase()),
+  );
+  if (flagIndex >= 0 && tokens.length > flagIndex + 1) {
+    return tokens.slice(flagIndex + 1).join(' ');
+  }
+  return tokens.join(' ');
+}
+
+function execCommandTargets(command) {
+  const targets = [];
+  const seen = new Set();
+  for (const match of String(command ?? '').matchAll(/['"]([^'"]+)['"]/g)) {
+    const raw = match[1].trim();
+    if (!raw || raw.length > 260) continue;
+    if (!/[\\/]/.test(raw) && !/\.(?:md|markdown|json|jsonl|toml|txt|rs|ts|tsx|js|mjs|css|html|svg|ps1|log)$/i.test(raw)) {
+      continue;
+    }
+    if (/^[a-z]+:\/\//i.test(raw)) continue;
+    const name = baseName(raw.replace(/[\\/]+$/, ''));
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    targets.push(name);
+  }
+  return targets;
+}
+
+/** exec 缺少 description 时，从命令内容推断动作与目标，避免直接把原始命令当步骤标题。 */
+function execPurposeSummary(argv) {
+  const command = execFullCommand(argv);
+  if (!command) return '';
+  const lower = command.toLowerCase();
+  const targets = execCommandTargets(command);
+  const target = targets.length ? ` · ${targets.slice(0, 2).join('、')}` : '';
+  if (/\b(remove-item|rm|del|erase)\b/i.test(command)) {
+    return `清理临时文件${target}`;
+  }
+  if (/writealltext|set-content|out-file|add-content|copy-item|move-item/i.test(command)) {
+    return `修改文件${target}`;
+  }
+  if (/readalltext|get-content|\btype\b|\bcat\b|\bhead\b|\btail\b/i.test(command)) {
+    return `读取文件${target}`;
+  }
+  if (/select-string|findstr|\brg\b|\bgrep\b/i.test(command)) {
+    return `搜索内容${target}`;
+  }
+  if (/get-childitem|\bdir\b|\bls\b/i.test(command)) {
+    return `查看目录${target}`;
+  }
+  if (/\bgit(?:\.exe)?\b/i.test(command)) {
+    if (/\bstatus\b/i.test(command)) return '查看 git 状态';
+    if (/\bdiff\b/i.test(command)) return '查看 git 差异';
+    if (/\blog\b/i.test(command)) return '查看 git 日志';
+    return '查看 git 信息';
+  }
+  if (/\bcargo(?:\.exe)?\b[^;|&]*\btest\b/i.test(command)) return '运行测试';
+  if (/\bcargo(?:\.exe)?\b[^;|&]*\bcheck\b/i.test(command)) return '检查编译';
+  if (/\bcargo(?:\.exe)?\b[^;|&]*\bbuild\b/i.test(command)) return '构建项目';
+  if (/test-path/i.test(command)) return `检查路径${target}`;
+  if (/\bnode(?:\.exe)?\b|\bpython3?\b/i.test(lower)) return '运行脚本';
+  if (targets.length) return `执行命令${target}`;
+  return '执行命令';
+}
+
 function toolCallDetail(call, args = parseToolArguments(call)) {
   const name = call?.name || '';
   const object = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
@@ -3808,11 +3877,16 @@ function toolCallStepLabel(call) {
       return `${name === 'write_file' ? '写入文件' : '编辑文件'} · ${baseName(filePath)}`;
     }
   }
+  if (name === 'exec') {
+    const description = singleLineText(args.description);
+    if (description) return `执行命令 · ${truncateStepText(description)}`;
+    const purpose = execPurposeSummary(args.argv);
+    return purpose || '执行命令';
+  }
   const labels = {
     read_file: '读取文件',
     write_file: '写入文件',
     edit_file: '编辑文件',
-    exec: '执行命令',
     grep: '搜索',
     glob: '匹配文件',
     subagent: '子代理',
@@ -4004,6 +4078,18 @@ function processStepCategory(label) {
     读取文件: '读取文件',
     写入文件: '修改文件',
     编辑文件: '修改文件',
+    修改文件: '修改文件',
+    清理临时文件: '修改文件',
+    查看目录: '查看目录',
+    搜索内容: '搜索代码',
+    '查看 git 状态': '执行命令',
+    '查看 git 差异': '执行命令',
+    '查看 git 日志': '执行命令',
+    '查看 git 信息': '执行命令',
+    运行测试: '执行命令',
+    检查编译: '执行命令',
+    构建项目: '执行命令',
+    运行脚本: '执行命令',
     搜索: '搜索代码',
     匹配文件: '搜索代码',
     加载技能: '加载上下文',
