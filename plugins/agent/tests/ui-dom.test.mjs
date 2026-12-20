@@ -3004,3 +3004,79 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom scroll bottom icon aligned with deck bar test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateProcess }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const group = () => document.querySelector('.agent-process');
+    const beforeContent = [...document.querySelectorAll('.agent-assistant .agent-content')]
+      .map((node) => node.textContent.trim());
+    const summary = group()?.querySelector('.agent-process-summary');
+    summary?.click();
+    await new Promise((r) => setTimeout(r, 450));
+    const opened = Boolean(group()?.open);
+    const bodyVisible = Boolean(
+      group()?.querySelector('.agent-process-body') &&
+        group().querySelector('.agent-process-body').getBoundingClientRect().height > 0,
+    );
+    const afterContent = [...document.querySelectorAll('.agent-assistant .agent-content')]
+      .map((node) => node.textContent.trim());
+    const block = document.querySelector('.agent-virtual-block');
+    const children = [...(block?.children ?? [])];
+    const firstAssistant = children.findIndex((node) => node.querySelector('.agent-assistant'));
+    const processIndexes = children
+      .map((node, index) => (node.classList.contains('agent-process') ? index : -1))
+      .filter((index) => index >= 0);
+    const processBeforeBody =
+      firstAssistant > 0 &&
+      processIndexes.length === 1 &&
+      processIndexes.every((index) => index < firstAssistant);
+    group()?.querySelector('.agent-process-summary')?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    body.dataset.processtoggle = String(
+      Boolean(summary) &&
+        opened &&
+        bodyVisible &&
+        !group()?.open &&
+        JSON.stringify(beforeContent) === JSON.stringify(afterContent) &&
+        beforeContent.length === 2 &&
+        processBeforeBody &&
+        !group()?.querySelector('.agent-process-body .agent-content'),
+    );
+  }, 1200);`,
+  { processtoggle: 'true' },
+  3500,
+);
+console.log('ui-dom process toggle test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 1000));
+    const scroll = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const messages = document.querySelector('[data-a2ui-id="messages"]');
+    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    const main = document.querySelector('[data-a2ui-id="main"]');
+    const style = getComputedStyle(scroll);
+    const mainRect = main?.getBoundingClientRect();
+    const compRect = composer?.getBoundingClientRect();
+    const msgRect = messages?.getBoundingClientRect();
+    body.dataset.chatspacing = String(
+      Boolean(scroll && composer && mainRect && compRect && msgRect) &&
+        parseFloat(style.paddingLeft) >= 36 &&
+        parseFloat(style.paddingRight) >= 36 &&
+        compRect.left - mainRect.left >= 36 &&
+        mainRect.right - compRect.right >= 36 &&
+        Math.abs(msgRect.left - compRect.left) <= 2 &&
+        Math.abs(msgRect.right - compRect.right) <= 2,
+    );
+  }, 900);`,
+  { chatspacing: 'true' },
+  3500,
+  '1200,800',
+);
+console.log('ui-dom chat spacing test passed');
