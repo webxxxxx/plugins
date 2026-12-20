@@ -461,32 +461,15 @@ async function renderPreview(file, page, seq) {
     showBlank(page, seq);
     return;
   }
-  // 首页预览必须是可交互的 runtime 页面：之前的 `render` 只返回静态 HTML，
-  // Modal/Button 等点击都无效。这里直接嵌独立预览地址，并带上文件上下文。
-  let preview = null;
-  try {
-    const info = await invoke("preview_url", { name: page.name });
-    const url = new URL(info.url);
-    // 预览服务与宿主不同端口：对齐主机名，浏览器才会把宿主会话 cookie 带给
-    // 预览代理（否则 capability.invoke 与 PluginView 的 ui-token 都会 401）。
-    if (location.hostname !== "") url.hostname = location.hostname;
-    url.searchParams.set("file", file.id);
-    // 预览页跑在独立端口：把宿主地址带过去，预览服务据此反代 /api/v1 与
-    // /plugin-ui，PluginView 才能以同源 iframe 加载并接受 DOM 操作。
-    url.searchParams.set("host", location.origin);
-    preview = url.toString();
-  } catch (error) {
-    if (seq !== stageSeq) return;
-    const text = error instanceof Error ? error.message : String(error);
-    frame.hidden = true;
-    $("stage-empty").hidden = false;
-    $("stage-empty").innerHTML = `<strong>预览服务不可用</strong><span>${escapeHtml(text)}</span>`;
-    return;
-  }
+  // 预览页由宿主的 /plugin-ui 静态文件服务托管；页面数据与导入组件走插件
+  // RPC，capability.invoke / PluginView 直接用宿主同源会话，不再依赖预览端口。
+  const preview = new URL("preview/host.html", document.baseURI);
+  preview.searchParams.set("file", file.id);
+  preview.searchParams.set("__wx_page", page.name);
   if (seq !== stageSeq) return;
   frame.hidden = false;
   frame.removeAttribute("srcdoc");
-  frame.src = preview;
+  frame.src = preview.toString();
 }
 
 async function renderStage() {

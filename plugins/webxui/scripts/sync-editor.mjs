@@ -76,6 +76,13 @@ const previewHtml = readFileSync(join(editorSource, "preview.html"), "utf8")
 const previewTarget = join(plugin, "package", "payload", "web", "preview");
 mkdirSync(previewTarget, { recursive: true });
 writeFileSync(join(previewTarget, "preview.html"), previewHtml);
+// The host /plugin-ui static service injects <base href="/plugin-ui/<id>/<token>/">.
+// The host-mode page uses editor/assets relative to that base, so the same
+// preview entry chunk can load its runtime and plugin-ui.mjs from the plugin root.
+const hostPreviewHtml = readFileSync(join(editorSource, "preview.html"), "utf8")
+  .replaceAll('"./assets/', '"editor/assets/')
+  .replace("</head>", '  <link rel="icon" type="image/svg+xml" href="webxui.svg" />\n  </head>');
+writeFileSync(join(previewTarget, "host.html"), hostPreviewHtml);
 rmSync(join(editorTarget, "preview.html"), { force: true });
 rmSync(join(plugin, "package", "payload", "web", "preview.html"), { force: true });
 

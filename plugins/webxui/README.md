@@ -55,7 +55,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 **项目工作台**（`index.html`）是插件首页，面向日常使用而不是演示：
 
-- 没有额外顶栏：左侧项目树 + 右侧主窗口；项目展开显示页面，点页面在主窗口里看 SSR 预览；
+- 没有额外顶栏：左侧项目树 + 右侧主窗口；项目展开显示页面，点页面在主窗口里看宿主同源交互预览；
 - 项目树顶部「新建项目 / 打开 .wxui」；项目行 hover 有「新建页面 / 重命名 / 删除」；
 - 导入同名项目会先问「覆盖 / 导入为副本 / 取消」；副本命名为「… 副本」，不会悄悄多出一行同名项目；
 - 旧 `pages/` 的 synthetic `default` 是兼容视图，删除按钮禁用（不能删，也不会因导入被悄悄接管）；
@@ -98,8 +98,9 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 ## 预览与登录（手机/局域网）
 
-- 预览页由插件内置预览服务提供（默认监听 `0.0.0.0:7788`，可用 `WEBXUI_PREVIEW_BIND` 调整）；本机回环请求直接放行，局域网请求需要宿主启用认证且浏览器已登录宿主，并确保宿主本身可从手机访问。
-- 宿主启用密码后，浏览器需要先登录宿主；工作台与 AOT 预览会把 iframe 对齐到当前宿主主机名，让预览服务代理的 `/api/v1` 与 `/plugin-ui` 请求复用同一份登录会话，`capability.invoke`、`PluginView` 不再 401。
+- 项目工作台的首页预览由宿主 `/plugin-ui/<id>/<token>/` 静态文件服务托管 `preview/host.html`；页面、导入组件和资源经插件 RPC 读取，能力调用与 PluginView 直接走宿主同源 `/api/v1`。它**不依赖 7788 预览端口**，手机只需能访问宿主。
+- 编辑器画布资源、AOT 预览/导出与独立 `/p/<name>` 预览仍由插件内置预览服务提供（默认监听 `0.0.0.0:7788`，可用 `WEBXUI_PREVIEW_BIND` 调整）；本机回环请求直接放行，局域网请求需要宿主启用认证且浏览器已登录宿主，并确保宿主本身可从手机访问。
+- 宿主启用密码后，浏览器需要先登录宿主；AOT 预览会把 iframe 对齐到当前宿主主机名，让预览服务代理的 `/api/v1` 与 `/plugin-ui` 请求复用同一份登录会话，`capability.invoke`、`PluginView` 不再 401。
 
 ## 数据表、公共项目与 CrudBlock
 
@@ -129,7 +130,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 4. 在 svcd 控制台「上传安装」或由宿主安装该 `.spk`：精简包会按引用锁经 store 下载缺失组件，完整包内嵌载荷可离线安装；失败时列出缺项且不留半装状态；
 5. 安装后主列表只多一个应用服务条目，打开应用 UI 即可运行；展开手风琴查看依赖子插件、打开子插件界面、按应用编辑配置 tabs；编排页的应用 flow 按应用分组且只读，可复制到根级；升级/卸载按引用计数保留仍被依赖的载荷与实例。
 
-**预览服务**由插件在 Rust 里启动（std TCP，无框架）：
+**预览服务**由插件在 Rust 里启动（std TCP，无框架），供编辑器画布资源、AOT 预览/导出和 `/p` 独立预览使用；工作台首页预览走宿主静态服务 + 插件 RPC：
 
 ```text
 /                页面索引（已保存页面 + AOT 链接）
@@ -255,7 +256,7 @@ http://127.0.0.1:7788/p/<name>
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
 | `save_version` / `list_versions` / `restore_version` / `delete_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本）、删除历史记录 |
-| `list_assets` / `upload_asset` / `delete_asset` | 项目资源读写；上传走 `$blob`，单文件 8 MiB / 总量 64 MiB，未引用才能删 |
+| `list_assets` / `get_asset` / `upload_asset` / `delete_asset` | 项目资源读写；`get_asset` 返回资源 blob（宿主同源预览加载图片/字体）；上传走 `$blob`，单文件 8 MiB / 总量 64 MiB，未引用才能删 |
 | `export_file_archive` / `import_file_archive` | 带资源的 `.wxui` zip 导出/导入；导入重写 `/f/` 项目 id |
 | `export_site` | 整份文件 AOT zip；资源进 `media/` 并改写页面 URL；`navigation: "hard" | "soft-document"` 切换 MPA / SPA 软导航 |
 | `export_page` | AOT 导出静态 HTML（按页面名或 snapshot） |
@@ -349,8 +350,8 @@ src/preview.rs           内置预览/静态服务（std TCP）
 - 预览服务默认监听 `0.0.0.0:7788`，但**局域网请求有登录门禁**：页面、AOT、导出包、站内资源与 `/api/v1` 代理都会先向宿主确认登录会话与认证开关，未登录返回 401；本机回环直接放行。`/assets`、`/rt` 等共享运行资源与带 token 的 `/plugin-ui` 路径不做会话校验；宿主未启用认证时远程访问一律拒绝。`WEBXUI_PREVIEW_BIND` 可改回指定地址。
 - 预览服务是插件进程内的一个线程，不走宿主反代，也不影响协议通道；`plugin stop`
   随进程一起结束。
-- 编辑器与组件导入仍走宿主 `/plugin-ui/` 与能力 RPC；预览、AOT、页面 JSON 走
-  预览服务。
+- 编辑器与组件导入、工作台首页预览走宿主 `/plugin-ui/` 与能力 RPC；AOT 与独立
+  `/p` 预览、页面 JSON 仍走预览服务。
 - 导入组件不支持相对导入、npm 依赖、面板数组槽；需要这些时先在 WebXUI 侧打包成
   单文件组件。
 - 文件/版本/资源已经有数据层、自动保存、冲突保护、资源面板与 `.wxui` 导入导出；

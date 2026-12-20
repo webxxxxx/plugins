@@ -69,6 +69,7 @@ const CAPABILITIES: &[&str] = &[
     "restore_version",
     "delete_version",
     "list_assets",
+    "get_asset",
     "upload_asset",
     "delete_asset",
     "export_file_archive",
@@ -251,6 +252,10 @@ impl Plugin for Webui {
             },
             "list_assets" => match self.list_assets(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "get_asset" => match self.get_asset(arguments) {
+                Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
             "upload_asset" => match self.upload_asset(arguments) {
@@ -859,6 +864,25 @@ impl Webui {
             .and_then(Value::as_str)
             .ok_or_else(|| "list_assets 需要 fileId".to_string())?;
         assets::list(&self.paths, id)
+    }
+
+    /// 预览页同源加载资源：读成 blob 交给宿主 /api/v1/blobs，不暴露数据目录。
+    fn get_asset(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let id = arguments
+            .get("fileId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_asset 需要 fileId".to_string())?;
+        let stored = arguments
+            .get("stored")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "get_asset 需要 stored".to_string())?;
+        crate::files::get(&self.paths, id)?;
+        let path = assets::asset_path(&self.paths, id, stored)
+            .ok_or_else(|| format!("非法资源名：{stored}"))?;
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("读取资源 {} 失败：{error}", path.display()))?;
+        let mime = assets::mime_for_name(stored).unwrap_or("application/octet-stream");
+        self.write_blob(&bytes, stored, mime)
     }
 
     /// 二进制资源走宿主传输面：编辑器先 uploadBlob，再把 $blob 交给这里。

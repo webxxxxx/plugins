@@ -1,6 +1,6 @@
 # WebXUI 能力参考
 
-对应 `webxui` 插件 manifest（版本 `0.3.84`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
+对应 `webxui` 插件 manifest（版本 `0.3.85`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
 
 ## 创建页面最常用
 
@@ -56,6 +56,7 @@
 | `restore_version` | 把某个版本恢复为工作文档；带 page 时只恢复该页面，恢复前会先把当前内容存成一个 before-restore 版本 | id, version | page |
 | `delete_version` | 删除一个历史版本（不影响当前工作文档；删除后不可恢复该版本） | id, version | - |
 | `list_assets` | 列出项目文件里的二进制资源（图片/字体）与当前引用数；未引用资源可删除 | fileId | - |
+| `get_asset` | 读取一个项目资源并返回 blob（宿主同源预览加载图片/字体） | fileId, stored | - |
 | `delete_asset` | 删除一个未被当前文档引用的资源；仍被引用时拒绝 | fileId, stored | - |
 | `export_file_archive` | 把项目文件连同被引用的资源导出成 .wxui zip（document.json + assets/）；返回 $blob 供浏览器下载 | id | - |
 | `import_file_archive` | 导入 .wxui zip：写文档、还原资源并把页面里的 /f/ URL 改到新项目 id | archive | id |

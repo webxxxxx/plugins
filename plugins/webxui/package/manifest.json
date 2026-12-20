@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.84",
+  "version": "0.3.85",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -548,6 +548,27 @@
         },
         "required": [
           "fileId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_asset",
+      "effect": "read",
+      "desc": "读取项目文件里的一个资源（png/jpeg/webp/svg/woff2）并返回 blob，供宿主同源预览加载图片/字体",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          },
+          "stored": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "stored"
         ],
         "additionalProperties": false
       }
