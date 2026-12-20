@@ -5,7 +5,6 @@ import {
   canEdit,
   filterAndSortTickets,
   fixatePrompt,
-  healthPrompt,
   labelTone,
   parseDocumentSections,
   issueBlockedByOpen,
@@ -27,6 +26,7 @@ import {
   ticketCounts,
   ticketGroupOf,
   ticketLabels,
+  unifiedListItems,
   workspaceArgs,
 } from '../package/payload/web/deck-panel-model.js';
 
@@ -129,14 +129,16 @@ assert.deepEqual(
 );
 const summary = summaryItems({ efforts: [{ issues: tickets }] });
 assert.deepEqual(
-  summary.slice(0, 3).map((item) => [item.id, item.label, item.count, item.tone]),
+  summary.slice(1, 4).map((item) => [item.id, item.label, item.count, item.tone]),
   [
     ['takeable', '可接', 1, 'green'],
     ['bug', '故障', 1, 'red'],
     ['triage', '诊断', 1, 'amber'],
   ],
 );
-assert.deepEqual(summary[2].action, {
+assert.equal(summary[0].id, 'maps');
+assert.deepEqual(summary[0].action, { type: 'open', view: 'maps' });
+assert.deepEqual(summary[3].action, {
   type: 'filter',
   filter: 'triage',
   label: '',
@@ -148,25 +150,66 @@ assert.deepEqual(
   ).map((item) => item.id),
   ['b', 'u'],
 );
-assert.deepEqual(summary[3].action, {
+assert.deepEqual(summary[4].action, {
   type: 'insertPrompt',
   text: fixatePrompt(),
 });
-assert.equal(summary[5].action.type, 'open');
+assert.equal(summary[6].id, 'environment');
+assert.deepEqual(summary[6].action, { type: 'open', view: 'environment' });
 const routed = summaryItems(
   { efforts: [] },
   {
     groups: [
       {
         currentSession: true,
-        items: [{ ticketKey: '1132', title: '当前工单', currentSession: true }],
+        items: [
+          { ticketKey: '1', title: '旧票', state: 'closed', actionAt: 1 },
+          { ticketKey: '1132', title: '当前工单', state: 'open', actionAt: 2 },
+        ],
       },
     ],
   },
 );
-assert.equal(routed[0].id, 'route');
+assert.equal(routed[0].id, 'entry');
 assert.equal(routed[0].label, '#1132');
-assert.equal(routed[0].action.type, 'open');
+assert.equal(routed[0].tone, 'blue');
+assert.deepEqual(routed[0].action, { type: 'open', view: 'task' });
+assert.equal(routed[1].id, 'maps');
+const closedRoute = summaryItems(
+  { efforts: [] },
+  {
+    groups: [
+      {
+        currentSession: true,
+        items: [{ ticketKey: '7', title: '已完成票', state: 'closed', actionAt: 3 }],
+      },
+    ],
+  },
+);
+assert.equal(closedRoute[0].tone, 'gray');
+assert.deepEqual(closedRoute[0].action, { type: 'open', view: 'task' });
+const unified = unifiedListItems({
+  efforts: [
+    {
+      slug: 'alpha',
+      title: 'Alpha',
+      path: '.scratch/alpha',
+      map: {
+        path: '.scratch/alpha/map.md',
+        title: 'Alpha 地图',
+        status: 'active',
+        labels: ['custom'],
+      },
+      issues: [{ id: 'i1', number: 1, title: '票一', isOpen: true, labels: ['bug'] }],
+    },
+  ],
+});
+assert.equal(unified.length, 2);
+assert.equal(unified[0].mapItem, true);
+assert.equal(unified[0].title, 'Alpha 地图');
+assert.deepEqual(unified[0].labels, ['custom', 'wayfinder:map']);
+assert.equal(unified[1].mapItem, false);
+assert.equal(unified[1].floor, undefined);
 assert.deepEqual(
   filterAndSortTickets(tickets, { tickets, group: 'open' }).map((item) => item.id),
   ['a', 'b'],
@@ -240,6 +283,5 @@ assert.deepEqual(summaryParts({ backend: 'local-git', trackerRoot: '.scratch', g
 });
 assert.equal(canComment({ writable: true, capabilities: { comments: true } }), true);
 assert.equal(canComment({ writable: false, capabilities: { comments: true } }), false);
-assert.match(healthPrompt('D:\\work\\proj'), /工作区：D:\\work\\proj/);
 
 console.log('deck panel model tests passed');

@@ -11,24 +11,9 @@
     <header class="deck-header">
       <div class="deck-brand">
         <div class="deck-logo" aria-hidden="true">▦</div>
-        <div class="deck-brand-text">
-          <div class="deck-title-row">
-            <h1>Deck 任务板</h1>
-            <span id="backend_line" class="deck-status-line"></span>
-            <span id="status_line" class="deck-status-line"></span>
-          </div>
-          <div class="deck-location-row">
-            <span id="workspace_line" class="deck-workspace-line"></span>
-          </div>
-        </div>
+        <h1>Deck 任务板</h1>
       </div>
       <div class="deck-header-actions">
-        <button id="backend_button" class="deck-icon-button" type="button" title="切换后端" aria-label="切换后端">
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 5.5 5 3l2.5 2.5H6v2.2H4V5.5H2.5Zm11 5L11 13l-2.5-2.5H10V8.3h2v2.2h1.5ZM5 9.8v1.4a1 1 0 0 0 1 1h2v1.4H6a2.4 2.4 0 0 1-2.4-2.4V9.8H5Zm6-3.6V4.8a1 1 0 0 0-1-1H8V2.4h2a2.4 2.4 0 0 1 2.4 2.4v1.4H11Z" fill="currentColor"/></svg>
-        </button>
-        <button id="location_button" class="deck-icon-button" type="button" title="更改 Tracker 位置" aria-label="更改 Tracker 位置">
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 3.2A1.2 1.2 0 0 1 2.7 2h3.1l1.3 1.4h6.2a1.2 1.2 0 0 1 1.2 1.2v7.2a1.2 1.2 0 0 1-1.2 1.2H2.7a1.2 1.2 0 0 1-1.2-1.2V3.2Zm1.2 0v8.8h10.6V4.6H6.7L5.4 3.2H2.7V3.2Z" fill="currentColor"/></svg>
-        </button>
         <button id="refresh_button" class="deck-icon-button" type="button" title="刷新" aria-label="刷新">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.1 8a5.1 5.1 0 1 1-1.5-3.6l1.1-1.1V7H9.3l1.1-1.1A3.6 3.6 0 1 0 11.6 8h1.5Z" fill="currentColor"/></svg>
         </button>
@@ -40,10 +25,6 @@
     <div id="notice_line" class="deck-notice" role="status" hidden></div>
     <div id="error_box" class="deck-error" role="alert" hidden></div>
     <div class="deck-layout">
-      <aside class="deck-sidebar">
-        <div class="deck-sidebar-title">Efforts</div>
-        <div id="effort_list" class="deck-effort-list"></div>
-      </aside>
       <main id="main_area" class="deck-main" aria-live="polite"></main>
     </div>
   </div>

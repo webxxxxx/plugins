@@ -264,11 +264,13 @@ const pluginUiStub = `export function pluginUI() {
         });
       }
       if (name === 'work_route') {
-        return JSON.stringify({
-          status: 'ok',
-          text: '在办表',
-          data: { total: 0, returned: 0, groups: [] },
-        });
+        return JSON.stringify(
+          globalThis.__panelRoute ?? {
+            status: 'ok',
+            text: '在办表',
+            data: { total: 0, returned: 0, groups: [] },
+          },
+        );
       }
       if (name === 'list_backends') {
         return JSON.stringify({
@@ -491,10 +493,8 @@ await runCheck(
     initUi();
     await new Promise((r) => setTimeout(r, 450));
     const body = document.body;
-    const efforts = document.querySelectorAll('.deck-effort');
-    const rows = document.querySelectorAll('.deck-ticket');
-    const mapText = document.querySelector('.deck-map-card')?.textContent ?? '';
-    const kpiValues = [...document.querySelectorAll('.deck-kpi-value')].map((node) => node.textContent);
+    const rows = [...document.querySelectorAll('.deck-ticket')];
+    const mapRow = document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]');
     const summaryMessage = hostMessages().find((message) => message.type === 'summary');
     const summaryCounts = Object.fromEntries(
       (summaryMessage?.items ?? [])
@@ -502,29 +502,46 @@ await runCheck(
         .map((item) => [item.id, item.count]),
     );
     body.dataset.render = String(
-      efforts.length === 1 &&
-        summaryCounts.takeable === 1 &&
+      summaryCounts.takeable === 1 &&
         summaryCounts.bug === 1 &&
         summaryCounts.triage === 1 &&
-        rows.length === 3 &&
-        [...rows].every((row) => row.querySelector('.deck-label')) &&
+        rows.length === 4 &&
+        rows.every((row) => row.querySelector('.deck-label')) &&
         !document.querySelector('.deck-detail-card') &&
-        mapText.includes('Decisions so far') &&
-        mapText.includes('决定 A') &&
-        Boolean(document.querySelector('.deck-map-card .deck-markdown ul')) &&
+        Boolean(mapRow) &&
+        mapRow?.querySelector('.deck-label')?.textContent === 'wayfinder:map' &&
+        !document.querySelector('.deck-sidebar') &&
+        !document.querySelector('.deck-effort') &&
+        !document.querySelector('.deck-kpi') &&
+        !document.querySelector('.deck-global-card') &&
+        Boolean(document.querySelector('.deck-filter.deck-label-filter.is-purple')) &&
+        Boolean(document.querySelector('.deck-filter.deck-label-filter.is-red')) &&
+        !document.getElementById('location_button') &&
+        !document.getElementById('backend_button') &&
+        Boolean(document.getElementById('refresh_button')) &&
+        Boolean(document.getElementById('close_button')) &&
         document.querySelectorAll('.deck-ticket.done .deck-check').length === 1 &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-red')) &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-amber')) &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-green')) &&
         Boolean(document.querySelector('.deck-ticket .deck-label.is-cyan')) &&
-        Boolean(document.querySelector('.deck-map-card .deck-label.is-purple')) &&
-        mapText.includes('本图 3 张子票（已完成 1 张）') &&
-        kpiValues.join(',') === '1,1,1' &&
+        Boolean(document.querySelector('.deck-ticket .deck-label.is-purple')) &&
         document.querySelectorAll('.deck-filter').length >= 5 &&
         hostMessages().some((message) => message.type === 'ready') &&
         (globalThis.__panelCalls ?? []).some(
           (call) => call.name === 'snapshot' && call.args.workspace === 'D:\\\\work\\\\proj',
         ),
+    );
+    mapRow?.click();
+    await new Promise((r) => setTimeout(r, 350));
+    const mapText = document.querySelector('.deck-map-card')?.textContent ?? '';
+    body.dataset.mapview = String(
+      mapText.includes('Decisions so far') &&
+        mapText.includes('决定 A') &&
+        Boolean(document.querySelector('.deck-map-card .deck-markdown ul')) &&
+        mapText.includes('本图 3 张子票（已完成 1 张）') &&
+        Boolean(document.querySelector('.deck-back-bar')) &&
+        Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')),
     );
 
     window.postMessage({ source: 'agent-host', version: 1, type: 'theme', theme: 'dark' }, '*');
@@ -717,6 +734,7 @@ await runCheck(
   }, 1200);`,
   {
     render: 'true',
+    mapview: 'true',
     theme: 'true',
     autorefresh: 'true',
     toolrefresh: 'true',
@@ -815,13 +833,13 @@ await runCheck(
     const initCall = (globalThis.__panelCalls ?? []).find(
       (call) => call.name === 'init_tracker',
     );
-    const effortButton = document.querySelector('.deck-effort');
+    const listMap = document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]');
     const messages = JSON.parse(body.dataset.messages ?? '[]');
     body.dataset.init = String(
       before &&
         initCall?.args?.effort === 'alpha' &&
         initCall?.args?.workspace === 'D:\\\\work\\\\proj' &&
-        effortButton?.dataset?.effort === 'alpha' &&
+        Boolean(listMap) &&
         messages.some(
           (message) =>
             message.type === 'notify' &&
@@ -870,7 +888,15 @@ await runCheck(
     );
     await new Promise((r) => setTimeout(r, 350));
     const body = document.body;
-    document.getElementById('location_button')?.click();
+    const openEnvironment = async () => {
+      window.postMessage(
+        { source: 'agent-host', version: 1, type: 'view', view: 'environment' },
+        '*',
+      );
+      await new Promise((r) => setTimeout(r, 120));
+    };
+    await openEnvironment();
+    document.getElementById('env_location_button')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const pickerOpened =
       Boolean(document.querySelector('.deck-picker')) &&
@@ -905,16 +931,14 @@ await runCheck(
         call.args.workspace === 'D:/work/other' &&
         call.args.trackerRoot === '.scratch',
     );
-    const effortButton = document.querySelector('.deck-effort');
     const mapping = globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
-    const header = document.getElementById('workspace_line')?.textContent ?? '';
+    const header = document.getElementById('env_location_line')?.textContent ?? '';
     body.dataset.location = String(
       pickerOpened &&
         listed &&
         triedWorkspace &&
         triedTracker &&
         !document.querySelector('.deck-picker') &&
-        effortButton?.dataset?.effort === 'alpha' &&
         mapping?.workspace === 'D:/work/other' &&
         mapping?.trackerRoot === '.scratch' &&
         header.includes('D:/work/other/.scratch') &&
@@ -962,9 +986,10 @@ await runCheck(
       )
       .length >= 2;
     body.dataset.context = String(
-      switched && restored && document.querySelector('.deck-effort')?.dataset?.effort === 'alpha',
+      switched && restored && Boolean(document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]')),
     );
-    document.getElementById('location_button')?.click();
+    await openEnvironment();
+    document.getElementById('env_location_button')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const pickerReset = [...document.querySelectorAll('button')].find(
       (node) => node.textContent.trim() === '使用当前工作区',
@@ -980,7 +1005,8 @@ await runCheck(
           call.args.trackerRoot === '',
       )
       .length >= 2;
-    document.getElementById('location_button')?.click();
+    await openEnvironment();
+    document.getElementById('env_location_button')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const emptyInput = document.querySelector('.deck-picker-path');
     if (emptyInput) {
@@ -995,6 +1021,10 @@ await runCheck(
       .find((node) => node.textContent.trim() === '选择此目录')
       ?.click();
     await new Promise((r) => setTimeout(r, 450));
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.includes('返回任务列表'))
+      ?.click();
+    await new Promise((r) => setTimeout(r, 200));
     const emptyMapping = globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
     const emptyTitle = document.querySelector('.deck-init .deck-card-title')?.textContent ?? '';
     const initInput = document.querySelector('.deck-init .deck-input');
@@ -1016,9 +1046,10 @@ await runCheck(
         emptyMapping?.trackerRoot === '' &&
         emptyTitle.includes('关联的位置尚未包含 tracker') &&
         emptyInit?.args?.workspace === 'D:/work/empty' &&
-        document.querySelector('.deck-effort')?.dataset?.effort === 'alpha',
+        Boolean(document.querySelector('.deck-init') || document.querySelector('.deck-ticket')),
     );
-    document.getElementById('backend_button')?.click();
+    await openEnvironment();
+    document.getElementById('env_backend_button')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const backendOptions = document.querySelectorAll('.deck-backend-option');
     const backendLabels = [...backendOptions].map((node) =>
@@ -1034,7 +1065,7 @@ await runCheck(
         (globalThis.__panelCalls ?? []).some(
           (call) => call.name === 'snapshot' && call.args.backend === 'local-git',
         ) &&
-        document.getElementById('backend_line')?.textContent.includes('local-git'),
+        document.getElementById('env_backend_line')?.textContent.includes('local-git'),
     );
   }, 1500);`,
   { location: 'true', context: 'true', emptyinit: 'true', backend: 'true' },
@@ -1071,7 +1102,13 @@ await runCheck(
     );
     await new Promise((r) => setTimeout(r, 500));
     const calls = globalThis.__panelCalls ?? [];
-    const header = document.getElementById('workspace_line')?.textContent ?? '';
+    const listReady = Boolean(document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]'));
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'view', view: 'environment' },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    const header = document.getElementById('env_location_line')?.textContent ?? '';
     document.body.dataset.restore = String(
       calls.some(
         (call) =>
@@ -1079,7 +1116,7 @@ await runCheck(
           call.args.workspace === 'D:\\\\work\\\\other' &&
           call.args.trackerRoot === '.scratch',
       ) &&
-        document.querySelector('.deck-effort')?.dataset?.effort === 'alpha' &&
+        listReady &&
         header.includes('D:\\\\work\\\\other\\\\.scratch'),
     );
   }, 600);`,
@@ -1107,7 +1144,12 @@ await runCheck(
       '*',
     );
     await new Promise((r) => setTimeout(r, 350));
-    document.getElementById('location_button')?.click();
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'view', view: 'environment' },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    document.getElementById('env_location_button')?.click();
     await new Promise((r) => setTimeout(r, 500));
     const nativeCall = (globalThis.__panelCalls ?? []).find(
       (call) => call.name === 'pick_directory',
@@ -1118,8 +1160,8 @@ await runCheck(
         !document.querySelector('.deck-picker') &&
         mapping?.workspace === 'D:/work/other' &&
         mapping?.trackerRoot === '.scratch' &&
-        document.querySelector('.deck-effort')?.dataset?.effort === 'alpha' &&
-        document.getElementById('workspace_line')?.textContent.includes('D:/work/other/.scratch'),
+        document.querySelector('.deck-env-card') !== null &&
+        document.getElementById('env_location_line')?.textContent.includes('D:/work/other/.scratch'),
     );
   }, 600);`,
   { native: 'true' },
@@ -1188,8 +1230,7 @@ await runCheck(
     if (main) main.scrollTop = main.scrollHeight;
     await new Promise((r) => setTimeout(r, 80));
     body.dataset.triageGlobal = String(
-      Boolean(document.querySelector('.deck-global-card')) &&
-        rows.length === 2 &&
+      rows.length === 2 &&
         triageCount === 2 &&
         heading.includes('诊断（2）') &&
         rows.every((row) =>
@@ -1201,7 +1242,9 @@ await runCheck(
             (label) => label.textContent === 'needs-triage',
           ),
         ) &&
-        rows.every((row) => !row.querySelector('.deck-effort-tag')),
+        rows.every((row) => !row.querySelector('.deck-effort-tag')) &&
+        Boolean(document.querySelector('.deck-filter.deck-label-filter.is-purple')) &&
+        Boolean(document.querySelector('.deck-filter.deck-label-filter.is-red')),
     );
     body.dataset.compactHeader = String(
       beforeScroll.h <= 64 &&
@@ -1213,3 +1256,120 @@ await runCheck(
   4000,
 );
 console.log('deck panel global triage list and compact header test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshot = {
+    ...globalThis.__panelSnapshot,
+    efforts: [
+      ...globalThis.__panelSnapshot.efforts,
+      {
+        slug: 'beta',
+        title: 'Beta 地图',
+        path: '.scratch/beta',
+        map: {
+          path: '.scratch/beta/map.md',
+          title: 'Beta 地图',
+          status: 'active',
+          labels: [],
+          body: 'Beta map body',
+          progress: 0,
+          open: { kind: 'file', path: '.scratch/beta/map.md' },
+          frontmatter: {},
+        },
+        spec: null,
+        issues: [
+          {
+            id: '.scratch/beta/issues/01-new.md',
+            path: '.scratch/beta/issues/01-new.md',
+            effort: 'beta',
+            number: 1,
+            slug: 'new',
+            title: 'Beta 新票',
+            status: 'open',
+            isOpen: true,
+            labels: [],
+            blockedBy: [],
+            blockedByIds: [],
+            commentsCount: 0,
+            updatedAt: 999,
+          },
+        ],
+      },
+    ],
+  };
+  globalThis.__panelRoute = {
+    data: {
+      total: 2,
+      returned: 2,
+      groups: [
+        {
+          currentSession: true,
+          items: [
+            { ticketKey: 'pdf-image-ocr', title: '旧地图', state: 'open', actionAt: 1 },
+            { ticketKey: '1', title: '第一张票', state: 'open', actionAt: 2 },
+          ],
+        },
+      ],
+    },
+  };
+  setTimeout(async () => {
+    const body = document.body;
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+        view: 'task',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 650));
+    const taskView = Boolean(
+      document.querySelector('.deck-detail-card')?.textContent.includes('第一张票'),
+    );
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '返回列表')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const afterBack = [...document.querySelectorAll('.deck-ticket')].length;
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'view', view: 'maps' },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 220));
+    const mapRows = [...document.querySelectorAll('.deck-ticket')];
+    const mapTitles = mapRows.map((row) => row.querySelector('.deck-ticket-title')?.textContent);
+    const mapTags = mapRows.map(
+      (row) => row.querySelector('.deck-label')?.textContent,
+    );
+    const mapBack = [...document.querySelectorAll('button')].find((node) =>
+      node.textContent.includes('全部任务'),
+    );
+    const pillNowrap =
+      getComputedStyle(mapRows[0]?.querySelector('.deck-pill') ?? document.body).whiteSpace ===
+      'nowrap';
+    mapBack?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const backToAll = [...document.querySelectorAll('.deck-ticket')].some(
+      (row) => row.dataset.issueId === '.scratch/beta/issues/01-new.md',
+    );
+    body.dataset.taskview = String(taskView);
+    body.dataset.maplist = String(
+      afterBack >= 4 &&
+        mapRows.length === 2 &&
+        mapTitles.join(',') === 'Beta 地图,Alpha 地图' &&
+        mapTags.every((tag) => tag === 'wayfinder:map') &&
+        Boolean(mapBack) &&
+        pillNowrap &&
+        backToAll,
+    );
+  }, 900);`,
+  { taskview: 'true', maplist: 'true' },
+  5000,
+);
+console.log('deck panel task entry and map list test passed');

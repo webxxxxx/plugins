@@ -137,11 +137,22 @@ export function filterAndSortTickets(
     (left.number ?? Number.MAX_SAFE_INTEGER) - (right.number ?? Number.MAX_SAFE_INTEGER) ||
     String(left.path ?? '').localeCompare(String(right.path ?? ''));
   filtered.sort((left, right) => {
+    const leftMap = left.mapItem ? 1 : 0;
+    const rightMap = right.mapItem ? 1 : 0;
+    if (leftMap !== rightMap) return rightMap - leftMap;
     if (sort === 'title') {
       return (
         String(left.title ?? '').localeCompare(String(right.title ?? ''), 'zh-CN') ||
         byNumber(left, right)
       );
+    }
+    if (sort === 'updated' || sort === 'created') {
+      const leftTime = Number(left.updatedAt ?? 0);
+      const rightTime = Number(right.updatedAt ?? 0);
+      if (leftTime !== rightTime) {
+        return sort === 'updated' ? rightTime - leftTime : leftTime - rightTime;
+      }
+      return byNumber(left, right);
     }
     if (sort === 'status') {
       return (
@@ -151,6 +162,59 @@ export function filterAndSortTickets(
     return byNumber(left, right);
   });
   return filtered;
+}
+
+export function unifiedListItems(snapshot = {}) {
+  const items = [];
+  for (const effort of snapshot?.efforts ?? []) {
+    const map = effort?.map;
+    const issues = Array.isArray(effort?.issues) ? effort.issues : [];
+    if (map) {
+      const labels = [
+        ...new Set([...(Array.isArray(map.labels) ? map.labels : []), 'wayfinder:map']),
+      ];
+      const status = typeof map.status === 'string' ? map.status.trim() : '';
+      const closed = ['closed', 'done', 'resolved', 'completed'].includes(
+        status.toLowerCase(),
+      );
+      const updatedAt = issues.reduce(
+        (latest, issue) => Math.max(latest, Number(issue?.updatedAt ?? 0)),
+        0,
+      );
+      items.push({
+        id: `effort:${effort.slug}`,
+        path: map.path || effort.path,
+        effort: effort.slug,
+        number: null,
+        slug: effort.slug,
+        title: map.title || effort.title || effort.slug,
+        status: status || 'active',
+        isOpen: !closed,
+        type: 'map',
+        labels,
+        blockedBy: [],
+        blockedByIds: [],
+        commentsCount: 0,
+        updatedAt,
+        mapItem: true,
+      });
+    }
+    for (const issue of issues) {
+      items.push({ ...issue, mapItem: false });
+    }
+  }
+  return items;
+}
+
+export function currentRouteItem(workRoute = null) {
+  const group = Array.isArray(workRoute?.groups)
+    ? workRoute.groups.find((item) => item.currentSession) ?? null
+    : null;
+  const routeItems = Array.isArray(group?.items) ? group.items : [];
+  return routeItems.reduce((latest, item) => {
+    if (!latest) return item;
+    return Number(item?.actionAt ?? 0) >= Number(latest?.actionAt ?? 0) ? item : latest;
+  }, null);
 }
 
 export function parseDocumentSections(body) {
@@ -182,15 +246,6 @@ export function parseDocumentSections(body) {
 
 export function canComment(snapshot) {
   return Boolean(snapshot?.writable && snapshot?.capabilities?.comments);
-}
-
-export function healthPrompt(workspace = '') {
-  const lines = [
-    '请检查当前本地 Deck tracker 的健康状况：',
-    '先读取 map/spec 与所有 issue，检查阻塞关系是否自洽、是否存在孤立或缺少 map 归类的未关闭 issue，并给出建议清单；不要直接修改文件。',
-  ];
-  if (workspace) lines.push(`工作区：${workspace}`);
-  return lines.join('\n');
 }
 
 export function resolveBlockers(issue, tickets = []) {
@@ -293,6 +348,14 @@ export function summaryItems(snapshot = {}, workRoute = null) {
   const counts = summaryCounts(snapshot);
   const items = [
     {
+      id: 'maps',
+      label: '地图列表',
+      tone: 'purple',
+      icon: 'map',
+      title: '按最近活动时间倒序查看地图列表',
+      action: { type: 'open', view: 'maps' },
+    },
+    {
       id: 'takeable',
       label: '可接',
       count: counts.takeable,
@@ -336,28 +399,26 @@ export function summaryItems(snapshot = {}, workRoute = null) {
       action: { type: 'insertPrompt', text: handoffPrompt() },
     },
     {
-      id: 'status',
-      label: '',
-      tone: 'green',
-      icon: 'check',
-      title: '打开 Deck 任务板',
-      action: { type: 'open' },
+      id: 'environment',
+      label: '环境配置',
+      tone: 'gray',
+      icon: 'settings',
+      title: '环境配置：切换后端与 Tracker 位置',
+      action: { type: 'open', view: 'environment' },
     },
   ];
-  const group = Array.isArray(workRoute?.groups)
-    ? workRoute.groups.find((item) => item.currentSession) ?? null
-    : null;
-  const current = Array.isArray(group?.items)
-    ? group.items.find((item) => item.currentSession) ?? group.items[0]
-    : null;
+  const current = currentRouteItem(workRoute);
   if (current?.ticketKey) {
+    const key = String(current.ticketKey).replace(/^#/, '');
+    const state = String(current.state ?? '').trim().toLowerCase();
+    const completed = ['closed', 'done', 'resolved', 'completed', 'complete'].includes(state);
     items.unshift({
-      id: 'route',
-      label: `#${String(current.ticketKey).replace(/^#/, '')}`,
-      tone: 'gray',
+      id: 'entry',
+      label: `#${key}`,
+      tone: completed ? 'gray' : 'blue',
       icon: 'pin',
-      title: `当前在办：#${String(current.ticketKey).replace(/^#/, '')} ${current.title ?? ''}`.trim(),
-      action: { type: 'open' },
+      title: `当前任务：#${key} ${current.title ?? ''}${completed ? '（已完成）' : '（未完成）'}（点击看详情）`.trim(),
+      action: { type: 'open', view: 'task' },
     });
   }
   return items;
