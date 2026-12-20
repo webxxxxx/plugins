@@ -726,6 +726,15 @@ await runCheck(
 
     click('返回列表');
     await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/03-done.md"]')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    body.dataset.doneactions = String(
+      Boolean(document.querySelector('.deck-detail-card')) &&
+        !document.querySelector('.deck-detail-card .deck-action-button') &&
+        ![...document.querySelectorAll('.deck-detail-card button')].some((node) =>
+          ['实施', '新会话'].includes(node.textContent.trim()),
+        ),
+    );
 
     document.getElementById('refresh_button')?.click();
     document.getElementById('close_button')?.click();
@@ -745,6 +754,7 @@ await runCheck(
     actions: 'true',
     comment: 'true',
     blockerjump: 'true',
+    doneactions: 'true',
     close: 'true',
   },
   12000,
