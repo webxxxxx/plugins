@@ -44,15 +44,21 @@
    改，那就是撤销。
 4. **保存与另存语义**：**保存** = `edit` 的 `output: "blob"` + 页面 `downloadBlob`（是否覆盖
    本机原文件交给浏览器）；**另存** = `output: "file"` + `out` 填 `write_root` 相对路径并回显
-   落盘路径。`write_root` 未配置时照写，但页面顶部显式提示「另存可写到任意路径」。
+   落盘路径。`write_root` 未配置时照写，但页面顶部显式提示「另存可写到任意路径」——页面靠
+   `inspect` 返回顶层回显的 `write_root`（未配置为 `null`）判断要不要显示这条提示（票 11 补的
+   唯一一处契约回显）。**保存（blob）拿不到 `edits` / `fields` / `images` 计数与 `warnings`**
+   （blob 结果被宿主换成 `resource_link`），页面就把计数显示限定在「另存」这条路径，并在保存
+   的结果里直说这件事，不去扩 SDK。
 5. **只上传、不打开服务器路径**；图片只做「上传新图替换已有图（保持原位置与原显示尺寸）」，
    **新增图片（拖框定位置尺寸）留到下一版**。
-6. **为页面补齐七条契约**：① 新增 `render`；② `inspect` 每页加 `width` / `height`；
+6. **为页面补齐八条契约**：① 新增 `render`；② `inspect` 每页加 `width` / `height`；
    ③ `inspect` 的 `choice` 字段加 `options: [{value, label}]`；④ `edit` 加
    `output: "file" | "blob"`；⑤ `path` 与 `images[].path` 接受 `{"$blob": id}`；
    ⑥ `errors[]` 结构化（`message` + `kind` + 项下标 + 目标 id），页面按项标红；
    ⑦ `inspect` 每页加 `rotate`（0 / 90 / 180 / 270，沿 `/Parent` 继承；读不到页结构时为 `null`，
-   与 `width` / `height` 同一条纪律）—— 旋转页降级靠它判断，**票 08 落地时补的第七条**。
+   与 `width` / `height` 同一条纪律）—— 旋转页降级靠它判断，**票 08 落地时补的第七条**；
+   ⑧ `inspect` 顶层回显 `write_root`（配了是路径、未配置是 `null`）—— 页面靠它判断「另存」有没有
+   边界、要不要提示「另存可写到任意路径」，**票 11 落地时补的第八条**。
 
 ## 考虑过的备选
 

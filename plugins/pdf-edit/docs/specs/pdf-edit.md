@@ -95,6 +95,9 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
     票 05 评审时发现原先 `options_of` 读反了顺序，已连同 `edit` 的 `/V` 与语料一并改正）；
     `/Opt` 数组里解不出文本的那一项跳过；非 `choice` 字段恒为空数组；`/Opt` 缺失或不是数组时
     也是空数组。页面靠它出下拉，避免值不在 `/Opt` 里被整批打回；
+  - `inspect` 的返回顶层新增 `write_root`（pdf-edit-web-ui 票 11）：插件配置的写出根目录，未配置是
+    `null`（不拿空串冒充）。网页端靠它判断「另存」有没有边界 —— 未配置时照写，但页面顶部显式提示
+    「另存可写到任意路径」；
   - `inspect.path` / `edit.path` / `edit.images[].path` 除磁盘路径外还接受宿主解析过的 blob 对象
     `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，
     **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。

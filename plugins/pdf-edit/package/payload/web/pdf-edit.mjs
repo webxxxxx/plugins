@@ -1,10 +1,13 @@
 // pdf-edit 网页：上传 PDF → 按需渲染当前页 → 把 inspect 的 bbox 叠成框点选；
-// 选中的文字行可以整行改文本、改字号 / 颜色 / 粗体，改动攒进内存里的草稿清单（票 09）。
-// 草稿提交（保存 / 另存）与表单字段、图片的草稿由后面的票补上。
+// 选中的文字行可以整行改文本、改字号 / 颜色 / 粗体，改动攒进内存里的草稿清单（票 09）；
+// 点「保存」把全部草稿一次 `edit`（output: "blob"）提交并下载改好的 PDF，点「另存」写到
+// write_root 下的相对路径（票 11）—— 提交成功后源换成刚产出的文件，草稿清空，重新 inspect + 渲染。
+// 表单字段与图片的草稿由后面的票补上。
 //
 // 文件怎么进来：浏览器先把文件上传成宿主内容库里的一个 blob（plugin-ui.mjs 的 uploadBlob），
-// 拿到 `sha256:…`；调用 inspect / render 时把 `ui.blobArg(id)` 塞进 path，宿主把它解析成
+// 拿到 `sha256:…`；调用 inspect / render / edit 时把 `ui.blobArg(id)` 塞进 path，宿主把它解析成
 // `{"$blob": id, "path": …}` 的临时只读副本再交给插件 —— 控制帧里始终只有小 JSON。
+// 另存成功之后源换成一个磁盘路径（write_root 下的那份文件），之后 path 直接传路径字符串。
 import { pluginUI } from './plugin-ui.mjs';
 
 const ui = pluginUI();
@@ -22,6 +25,8 @@ const STANDARD_14 = [
 ];
 // 颜色选择器的初值：黑色（`#rrggbb`）。等于它说明用户没动颜色，别当成改动提交。
 const DEFAULT_COLOR = '#000000';
+// 源 blob 失效（2 小时 TTL）时给用户的那句话：`explain` 与「不再发调用」两处共用。
+const EXPIRED_NOTE = '源文件已过期（blob 只有 2 小时有效）：请重新上传这份 PDF。';
 
 /** 三类对象：`kind` 进 DOM 的 data-kind 与 CSS，`field` 是 inspect 返回里那个数组的名字。 */
 function fieldValue(value) {
@@ -75,8 +80,11 @@ const OBJECT_KINDS = [
 
 const state = {
   file: null, // { name, size }
-  blobId: null, // 源 blob（宿主那边 2 小时 TTL）
+  blobId: null, // 源 blob（宿主那边 2 小时 TTL）；另存产出文件之后源换成 state.path
+  path: null, // 源的磁盘路径（另存之后）；与 blobId 二者只有一个非空
   doc: null, // inspect 的返回
+  writeRoot: null, // 插件配置的 write_root（inspect 回显；null = 未配置 → 另存没有边界）
+  expired: false, // 源 blob 已经被宿主清掉：不再发必然失败的调用
   page: 0,
   renders: new Map(), // page → { status: 'loading' | 'ready' | 'error', src?, error?, dpi }
   selected: null, // { kind, id } —— 只记当前页上的对象
@@ -124,6 +132,15 @@ function formatBbox(bbox) {
 }
 
 /**
+ * 宿主的报错是不是「这个 blob 取不到」（2 小时 TTL 过期 / 被清）。
+ * 认它一次，两处用：`explain` 给出「请重新上传」，以及把源标成失效、不再发必然失败的调用。
+ */
+function isExpiredError(message) {
+  const text = String(message || '');
+  return /blob/i.test(text) && /not found|expired|过期/i.test(text);
+}
+
+/**
  * 插件 / 宿主给的错误文本 → 用户能看懂的原因；认不出来的照原文显示。
  * 认的是插件侧的**稳定短语**（`[need_password]` / `[too_large]` / `[render_too_many_pixels]` …），
  * 不靠中文句子：句子会改写，短语不会。
@@ -148,8 +165,8 @@ function explain(message) {
     // 插件自己那句话已经说清了要多少像素、让调用方降 dpi；这里只把机器短语剥掉。
     return text.replace('[render_too_many_pixels]', '').trim();
   }
-  if (/blob/i.test(text) && /not found|expired|过期/i.test(text)) {
-    return '源文件已过期（blob 只有 2 小时有效），请重新上传这份 PDF。';
+  if (isExpiredError(text)) {
+    return EXPIRED_NOTE;
   }
   return text || '未知错误';
 }
@@ -165,15 +182,27 @@ function isPdf(file) {
 function resetDoc() {
   state.file = null;
   state.blobId = null;
+  state.path = null;
   state.doc = null;
+  state.writeRoot = null;
+  state.expired = false;
   state.page = 0;
   state.selected = null;
   state.renders = new Map();
   state.drafts = [];
   closeEditBar();
+  clearCommitResult();
   paintDoc();
   paintPage();
   paintDrafts();
+}
+
+/**
+ * 当前源的 `path` 入参：上传来的源是 blob（`ui.blobArg(id)`），另存产出的文件是磁盘路径。
+ * inspect / render / edit 都从这里取，切源之后三处自动跟着走。
+ */
+function sourceArg() {
+  return state.blobId ? ui.blobArg(state.blobId) : state.path;
 }
 
 async function openFile(file) {
@@ -193,10 +222,11 @@ async function openFile(file) {
     setStatus('读取文档结构…');
     const text = await ui.invoke(
       'inspect',
-      { path: ui.blobArg(meta.id) },
+      { path: sourceArg() },
       { timeoutMs: CALL_TIMEOUT_MS },
     );
     state.doc = JSON.parse(text);
+    state.writeRoot = state.doc.write_root ?? null;
     paintDoc();
     await showPage(0);
     const first = state.renders.get(0);
@@ -219,7 +249,7 @@ async function openFile(file) {
 
 /** 调 `render` 出这一页的 PNG，返回它的 blob 地址（给 `<img src>` 用）。 */
 async function renderPage(page, dpi) {
-  const args = { path: ui.blobArg(state.blobId), page };
+  const args = { path: sourceArg(), page };
   if (dpi !== DEFAULT_DPI) args.dpi = dpi;
   const result = await ui.invokeResult('render', args, { timeoutMs: CALL_TIMEOUT_MS });
   if (result.isError) throw new Error(result.text || 'render 失败');
@@ -251,12 +281,19 @@ async function renderIntoCache(page, dpi) {
   const entry = { status: 'loading', dpi };
   state.renders.set(page, entry);
   paintStage();
-  try {
-    entry.src = await renderPage(page, dpi);
-    entry.status = 'ready';
-  } catch (error) {
+  if (state.expired) {
+    // 源已经失效：再发 render 只会再失败一次，直接说原因。
     entry.status = 'error';
-    entry.error = errorText(error);
+    entry.error = EXPIRED_NOTE;
+  } else {
+    try {
+      entry.src = await renderPage(page, dpi);
+      entry.status = 'ready';
+    } catch (error) {
+      entry.status = 'error';
+      entry.error = errorText(error);
+      if (isExpiredError(entry.error)) markSourceExpired();
+    }
   }
   paintStage();
 }
@@ -352,6 +389,8 @@ function paintDoc() {
   $('doc-size').textContent = state.file && state.file.size ? formatBytes(state.file.size) : '大小 –';
   $('page-count').textContent = doc ? `${doc.pages.length} 页` : '';
   paintPageList();
+  paintWriteRootWarn();
+  paintSaveControls();
 }
 
 function paintPageList() {
@@ -744,11 +783,213 @@ async function focusDraft(draft) {
   select(draft.kind, draft.id);
 }
 
+/* ---- 保存与另存（一次 edit 提交全部草稿） ------------------------------ */
+
+/** `write_root` 未配置时顶部显式提示「另存可写到任意路径」；配了就不提，别制造噪音。 */
+function paintWriteRootWarn() {
+  const box = $('write-root-warn');
+  const warn = Boolean(state.doc) && !state.writeRoot;
+  box.hidden = !warn;
+  box.textContent = warn ? '插件的 write_root 未配置：另存可写到任意路径（没有边界保护）。' : '';
+}
+
+/** 两个提交按钮能不能点：要有文档、不在忙、源没过期。 */
+function paintSaveControls() {
+  const usable = Boolean(state.doc) && !state.busy && !state.expired;
+  $('btn-save').disabled = !usable;
+  $('btn-save-as').disabled = !usable;
+}
+
+function clearCommitResult() {
+  const line = $('save-result');
+  line.hidden = true;
+  line.textContent = '';
+  line.className = 'save-result';
+  const warnings = $('save-warnings');
+  warnings.hidden = true;
+  warnings.textContent = '';
+}
+
+/** 提交结果区：一句结论 + 可选的小字说明（计数 / 约束）+ 降级提示 `warnings`。 */
+function showCommitResult(tone, line, note, warnings) {
+  clearCommitResult();
+  const box = $('save-result');
+  box.hidden = false;
+  box.className = 'save-result ' + tone;
+  box.textContent = line;
+  if (note) {
+    const span = document.createElement('span');
+    span.className = 'save-note';
+    span.textContent = note;
+    box.append(span);
+  }
+  if (Array.isArray(warnings) && warnings.length) {
+    const list = $('save-warnings');
+    list.hidden = false;
+    for (const text of warnings) {
+      const item = document.createElement('li');
+      item.textContent = text;
+      list.append(item);
+    }
+  }
+}
+
+/** 草稿 → `edit` 的入参：文字行进 `edits`（整行 text + 真改过的样式字段），字段 / 图片各归各的数组。 */
+function draftArgs() {
+  const edits = [];
+  const fields = [];
+  const images = [];
+  for (const draft of state.drafts) {
+    if (draft.kind === 'line') {
+      const edit = { id: draft.id };
+      if (draft.text !== undefined) edit.text = draft.text;
+      if (draft.font_size !== undefined) edit.font_size = draft.font_size;
+      if (draft.color !== undefined) edit.color = draft.color;
+      if (draft.weight !== undefined) edit.weight = draft.weight;
+      edits.push(edit);
+    } else if (draft.kind === 'field') {
+      fields.push({ id: draft.id, value: draft.value });
+    } else if (draft.kind === 'image') {
+      images.push({ id: draft.id, path: ui.blobArg(draft.blobId) });
+    }
+  }
+  const args = {};
+  if (edits.length) args.edits = edits;
+  if (fields.length) args.fields = fields;
+  if (images.length) args.images = images;
+  return args;
+}
+
+/** 一个路径的最后一段（下载文件名 / 另存之后的文件名）。 */
+function baseName(raw) {
+  return (
+    String(raw || '')
+      .split(/[\\/]/)
+      .filter(Boolean)
+      .pop() || 'edited.pdf'
+  );
+}
+
+/** 源 blob 已经被宿主清掉（2h TTL）：之后不再发必然失败的调用，直接让用户重新上传。 */
+function markSourceExpired() {
+  if (state.expired) return;
+  state.expired = true;
+  setNotice(EXPIRED_NOTE);
+  setStatus('');
+  paintSaveControls();
+}
+
+/** 提交失败：整批不写盘 —— 源不变、草稿不动，只把原因说出来。 */
+function failCommit(message) {
+  if (isExpiredError(message)) markSourceExpired();
+  showCommitResult('bad', '提交失败：没有写入任何文件，源与草稿都没动。', explain(message));
+  setStatus('提交失败：没有写入任何文件（草稿还在）。', 'bad');
+}
+
+/**
+ * 提交一次 `edit`：`kind` 是 `download`（保存 = `output: "blob"` + 下载）或 `file`
+ * （另存 = `output: "file"` + `out` 填 write_root 相对路径）。成功才切源、清草稿、
+ * 重新 inspect + 渲染；失败时源与草稿原样保留。
+ */
+async function commit(kind) {
+  if (state.busy || !state.doc) return;
+  if (state.expired) {
+    setNotice(EXPIRED_NOTE);
+    return;
+  }
+  const args = { path: sourceArg(), ...draftArgs() };
+  if (kind === 'download') {
+    args.output = 'blob';
+  } else {
+    args.output = 'file';
+    const rel = $('save-path').value.trim();
+    if (rel) args.out = rel;
+    if ($('save-overwrite').checked) args.overwrite = true;
+  }
+  const submitted = state.drafts.length;
+  setBusy(true);
+  setStatus(kind === 'download' ? '提交草稿并生成下载…' : '提交草稿并另存…');
+  try {
+    const result = await ui.invokeResult('edit', args, { timeoutMs: CALL_TIMEOUT_MS });
+    if (result.isError) throw new Error(result.text || 'edit 失败');
+    let line;
+    let note;
+    let warnings = [];
+    if (kind === 'download') {
+      const id = result.structuredContent && result.structuredContent.$blob;
+      if (!id) throw new Error('edit 没有返回 $blob：' + result.text);
+      const name = baseName(state.file && state.file.name);
+      await ui.downloadBlob(id, { filename: name });
+      // 源换成刚产出的 blob：下一次保存不会把旧草稿重放一遍。
+      state.blobId = id;
+      state.path = null;
+      line = `已提交 ${submitted} 条草稿并下载 ${name}，源已换成刚产出的文件。`;
+      note =
+        '保存走 output:"blob"：插件的返回里带不出 edits / fields / images 计数与 warnings，要看计数请用「另存」。';
+    } else {
+      const payload = JSON.parse(result.text);
+      // 另存之后源换成 write_root 下那份文件（能不能读回来取决于 read_root 覆不覆盖它）。
+      state.blobId = null;
+      state.path = payload.out;
+      state.file = { name: baseName(payload.out), size: null };
+      line = `已另存到 ${payload.out}，源已换成这个文件。`;
+      note = `本次提交：文字改写 ${payload.edits} 处 · 字段 ${payload.fields} 个 · 图片 ${payload.images} 张`;
+      warnings = payload.warnings || [];
+    }
+    await afterCommit('提交成功：草稿已清空，视图按新快照刷新。');
+    showCommitResult('ok', line, note, warnings);
+  } catch (error) {
+    failCommit(errorText(error));
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** 提交成功之后：清草稿、收掉选中与编辑器，按新源重新 inspect + 渲染。 */
+async function afterCommit(statusLine) {
+  state.drafts = [];
+  state.selected = null;
+  closeEditBar();
+  paintDrafts();
+  await reloadDoc();
+  setStatus(statusLine, 'ok');
+}
+
+/** 源变了之后重新 `inspect`：取新快照，渲染缓存整份作废（按新源重新渲染当前页）。 */
+async function reloadDoc() {
+  try {
+    const text = await ui.invoke(
+      'inspect',
+      { path: sourceArg() },
+      { timeoutMs: CALL_TIMEOUT_MS },
+    );
+    state.doc = JSON.parse(text);
+    state.writeRoot = state.doc.write_root ?? null;
+    state.renders = new Map();
+    paintDoc();
+    const page = Math.min(state.page, Math.max(0, state.doc.pages.length - 1));
+    await showPage(page);
+  } catch (error) {
+    // 另存出来的那份文件能不能读回来，取决于 read_root 覆不覆盖 write_root。
+    state.doc = null;
+    state.renders = new Map();
+    state.selected = null;
+    closeEditBar();
+    paintDoc();
+    paintPage();
+    setNotice(
+      `提交成功，但新产物读不回来：${explain(errorText(error))}` +
+        '（另存出来的文件要能被 inspect 读到，read_root 得覆盖 write_root）。',
+    );
+  }
+}
+
 /* ---- 启动 ------------------------------------------------------------- */
 
 function setBusy(busy) {
   state.busy = busy;
   $('drop').classList.toggle('busy', busy);
+  paintSaveControls();
 }
 
 /* ---- 文字行编辑器（在「选中对象」卡里） -------------------------------- */
@@ -895,6 +1136,10 @@ function bind() {
   });
   $('edit-apply').addEventListener('click', applyEditBar);
   $('edit-cancel').addEventListener('click', closeEditBar);
+
+  // 保存（下载）/ 另存（write_root 落盘）：都是一次 edit 把全部草稿提交。
+  $('btn-save').addEventListener('click', () => commit('download'));
+  $('btn-save-as').addEventListener('click', () => commit('file'));
 }
 
 function boot() {

@@ -222,3 +222,33 @@ fn edit_output_defaults_to_file_and_rejects_unknown_values() {
         "output 非法时不该写盘"
     );
 }
+
+// ---------- 票 11：inspect 回显 write_root（页面靠它判断「另存」有没有边界） ----------
+
+#[test]
+fn inspect_echoes_write_root_so_the_page_knows_whether_save_as_is_bounded() {
+    // 配了 write_root → 回显那个路径。
+    let (mut app, _read_root, write_root, _temp) = output_app("write-root-echo");
+    let out = app.call("inspect", &json!({ "path": "a.pdf" }));
+    assert!(!is_error(&out), "{}", show(&out));
+    let snap: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("inspect JSON");
+    assert_eq!(
+        snap["write_root"],
+        serde_json::Value::String(write_root.to_string_lossy().to_string()),
+        "配了 write_root 就回显它（页面靠它判断另存的边界）"
+    );
+
+    // 没配 write_root → null（页面顶部据此提示「另存可写到任意路径」）。
+    let root = tmpdir("write-root-none");
+    let path = root.join("a.pdf");
+    write_min_pdf(&path);
+    let mut free = PdfEdit::from_config(None).expect("config");
+    let out = free.call("inspect", &json!({ "path": path.to_string_lossy() }));
+    assert!(!is_error(&out), "{}", show(&out));
+    let snap: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("inspect JSON");
+    assert_eq!(
+        snap["write_root"],
+        serde_json::Value::Null,
+        "未配置 write_root 回 null，不拿空串冒充"
+    );
+}

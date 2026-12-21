@@ -316,6 +316,12 @@ impl PdfEdit {
             json!({
                 "page_count": page_count,
                 "bytes": size,
+                // 票 11：页面要知道 `write_root` 配没配 —— 「另存」的边界靠它；未配置时照写，
+                // 但页面顶部要显式提示「另存可写到任意路径」。null = 未配置。
+                "write_root": self
+                    .write_root
+                    .as_ref()
+                    .map(|root| root.display().to_string()),
                 "pages": pages,
             })
             .to_string(),

@@ -154,6 +154,47 @@ fn page_standard_14_list_matches_the_plugin_bold_table() {
 }
 
 #[test]
+fn page_save_and_save_as_match_the_edit_contract() {
+    // 票 11：保存走 `edit` 的 blob 模式 + `ui.downloadBlob`，另存走 file 模式；
+    // 「另存有没有边界」靠 `inspect` 回显的 `write_root`。三处都是跨「页面 ↔ 插件契约」的约定，
+    // 这一条只钉它们还在（页面交互本身由票 13 的 headless 浏览器回归覆盖）。
+    let script = read_web("pdf-edit.mjs");
+    let m = manifest();
+    let edit = m["capabilities"]
+        .as_array()
+        .expect("capabilities")
+        .iter()
+        .find(|c| c["name"] == "edit")
+        .expect("edit 能力");
+    let modes: Vec<&str> = edit["inputSchema"]["properties"]["output"]["enum"]
+        .as_array()
+        .expect("edit.output.enum")
+        .iter()
+        .map(|v| v.as_str().expect("enum 项是字符串"))
+        .collect();
+
+    assert!(script.contains("'edit'"), "页面应通过 SDK 调 edit 提交草稿");
+    for mode in ["blob", "file"] {
+        assert!(
+            modes.contains(&mode),
+            "manifest 的 edit.output 应认 {mode}: {modes:?}"
+        );
+        assert!(
+            script.contains(&format!("'{mode}'")),
+            "页面应会传 output: {mode}（保存 / 另存各一种）"
+        );
+    }
+    assert!(
+        script.contains("downloadBlob("),
+        "保存要把改好的 PDF 下载回本机，应走 ui.downloadBlob"
+    );
+    assert!(
+        script.contains("write_root"),
+        "页面应读 inspect 回显的 write_root（另存没有边界时顶部提示）"
+    );
+}
+
+#[test]
 fn vendored_plugin_ui_matches_the_sdk() {
     // 包里那份是 sdk/web 的副本（README：不要手改 vendored 副本，改 sdk/ 后 plugin-tools sync）。
     // 在仓库外跑测试时没有 sdk/ 可比，那时明确打印「跳过」，不静默变绿。

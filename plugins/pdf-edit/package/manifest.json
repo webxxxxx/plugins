@@ -22,7 +22,7 @@
   "capabilities": [
     {
       "name": "inspect",
-      "desc": "打开一个 PDF，逐页返回可编辑性、页尺寸（每页带 width / height，pt，与 bbox 同一个页 box；页上没有页 box 时为 null）、旋转角（每页带 rotate：0 / 90 / 180 / 270，沿 /Parent 继承）、文字行清单（每行带 id、page、text、font、font_size、bbox）、表单字段清单（每个 Widget 字段带 id、name、type、bbox、value，另带 options：下拉字段是 [{value, label}] 的候选项（value = /Opt 导出值、label = 显示值），非 choice 字段恒为空数组；type 由 /FT 映射为 text / checkbox / choice / signature / unknown）与图片清单（每张图带 id、name、bbox、size；id 是 p<页>-i<序号>，序号按该页内容流里图片 Do 的出现顺序；bbox 是按当前 CTM 算出来的显示矩形，左上原点、pt、[x, y, width, height]；size 是 Image 对象的 /Width /Height 像素尺寸；没有图片是空数组）。不可编辑页（无文字层）给出 reason；扫描页（没有文字层但有图片）的 ocr_suggested 为 true，reason 里指引先由 ocr 插件把本页图片转成文字行（本插件不内嵌 OCR、也不调用其它插件），其余页 ocr_suggested 为 false。加密 / 权限受限的 PDF 会被拒绝并给出原因（[need_password] 需要密码 / [permissions_deny_modify] 权限禁止修改 / [encrypted_no_writeback] 加密文件不做解密后写回）。",
+      "desc": "打开一个 PDF，逐页返回可编辑性、页尺寸（每页带 width / height，pt，与 bbox 同一个页 box；页上没有页 box 时为 null）、旋转角（每页带 rotate：0 / 90 / 180 / 270，沿 /Parent 继承）、文字行清单（每行带 id、page、text、font、font_size、bbox）、表单字段清单（每个 Widget 字段带 id、name、type、bbox、value，另带 options：下拉字段是 [{value, label}] 的候选项（value = /Opt 导出值、label = 显示值），非 choice 字段恒为空数组；type 由 /FT 映射为 text / checkbox / choice / signature / unknown）与图片清单（每张图带 id、name、bbox、size；id 是 p<页>-i<序号>，序号按该页内容流里图片 Do 的出现顺序；bbox 是按当前 CTM 算出来的显示矩形，左上原点、pt、[x, y, width, height]；size 是 Image 对象的 /Width /Height 像素尺寸；没有图片是空数组）。不可编辑页（无文字层）给出 reason；扫描页（没有文字层但有图片）的 ocr_suggested 为 true，reason 里指引先由 ocr 插件把本页图片转成文字行（本插件不内嵌 OCR、也不调用其它插件），其余页 ocr_suggested 为 false。加密 / 权限受限的 PDF 会被拒绝并给出原因（[need_password] 需要密码 / [permissions_deny_modify] 权限禁止修改 / [encrypted_no_writeback] 加密文件不做解密后写回）。顶层还回显 write_root（配置的写出根目录；未配置为 null），网页端靠它判断「另存」有没有边界保护。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -49,6 +49,13 @@
           },
           "bytes": {
             "type": "integer"
+          },
+          "write_root": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "插件配置的 write_root（写出根目录）：已配置时是那个路径、未配置时是 null。网页端靠它判断「另存」有没有边界保护（null 时照写、但页面顶部提示另存可写到任意路径）"
           },
           "pages": {
             "type": "array",

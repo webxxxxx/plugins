@@ -375,7 +375,49 @@ fn manifest_inspect_field_options_are_declared_for_choice_fields() {
     );
 }
 
-// ---------- 9. edit 的 errors[] 结构化（票 06） ----------
+// ---------- 9. inspect 顶层回显 write_root（票 11：页面靠它判断「另存」有没有边界） ----------
+
+#[test]
+fn manifest_inspect_declares_the_write_root_echo() {
+    let m = manifest();
+    let inspect = capability(&m, "inspect");
+    let props = &inspect["outputSchema"]["properties"];
+    let write_root = props.get("write_root").unwrap_or_else(|| {
+        panic!(
+            "inspect.outputSchema 顶层应声明 write_root: {:?}",
+            sorted_keys(props)
+        )
+    });
+    let types: Vec<&str> = write_root["type"]
+        .as_array()
+        .expect("write_root.type 应是数组（string 与 null 都收）")
+        .iter()
+        .map(|v| v.as_str().expect("type 项是字符串"))
+        .collect();
+    assert!(
+        types.contains(&"string") && types.contains(&"null"),
+        "write_root 应是 string | null: {types:?}"
+    );
+
+    let desc = write_root["description"]
+        .as_str()
+        .expect("write_root.description");
+    for needle in ["write_root", "null", "另存"] {
+        assert!(
+            desc.contains(needle),
+            "write_root 的描述应写明 {needle}: {desc}"
+        );
+    }
+
+    // 能力级 desc 也得提一句，不然只看 desc 的人不知道顶层有这个回显。
+    let cap_desc = inspect["desc"].as_str().expect("inspect.desc");
+    assert!(
+        cap_desc.contains("write_root"),
+        "inspect.desc 应写明回显 write_root: {cap_desc}"
+    );
+}
+
+// ---------- 10. edit 的 errors[] 结构化（票 06） ----------
 
 #[test]
 fn manifest_edit_declares_structured_errors() {

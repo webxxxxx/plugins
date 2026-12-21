@@ -22,6 +22,7 @@
 </header>
 
 <p class="notice" id="notice" hidden></p>
+<p class="notice warn" id="write-root-warn" hidden></p>
 
 <main class="body">
   <aside class="side">
@@ -82,7 +83,6 @@
         </div>
       </div>
     </section>
-
     <section class="card">
       <div class="card-head">
         <strong>对象清单</strong>
@@ -110,6 +110,18 @@
       </div>
       <div class="draft-list" id="draft-list"></div>
       <p class="empty" id="drafts-empty">还没有草稿：点一段文字试试（字段与图片的草稿由后面的票补）。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><strong>保存与另存</strong></div>
+      <label class="edit-row">另存路径<input type="text" id="save-path" placeholder="留空 = write_root 下的原文件名"></label>
+      <label class="check-row"><input type="checkbox" id="save-overwrite"> 目标已存在时覆盖</label>
+      <div class="editbar-actions">
+        <button type="button" id="btn-save" class="primary small" disabled>保存（下载）</button>
+        <button type="button" id="btn-save-as" class="ghost small" disabled>另存到 write_root</button>
+      </div>
+      <p class="save-result" id="save-result" hidden></p>
+      <ul class="save-warnings" id="save-warnings" hidden></ul>
     </section>
   </aside>
 </main>
