@@ -811,6 +811,36 @@ fn context_maintenance_json(records: &[SessionRecord]) -> Value {
     )
 }
 
+fn context_savings_json(records: &[SessionRecord]) -> Value {
+    let mut events = 0_u64;
+    let mut saved_tokens = 0_u64;
+    let mut saved_chars = 0_u64;
+    for record in records {
+        if let SessionRecord::ContextMaintenance {
+            tokens_before,
+            tokens_after,
+            chars_before,
+            chars_after,
+            ..
+        } = record
+        {
+            events += 1;
+            if let (Some(before), Some(after)) = (tokens_before, tokens_after) {
+                saved_tokens = saved_tokens.saturating_add(before.saturating_sub(*after));
+            }
+            if let (Some(before), Some(after)) = (chars_before, chars_after) {
+                saved_chars =
+                    saved_chars.saturating_add(before.saturating_sub(*after) as u64);
+            }
+        }
+    }
+    json!({
+        "events": events,
+        "saved_tokens": saved_tokens,
+        "saved_chars": saved_chars,
+    })
+}
+
 fn context_policy_json(policy: &ContextPolicy) -> Value {
     json!({
         "context_window": policy.context_window,
@@ -3005,14 +3035,21 @@ impl AgentPlugin {
                 let state = self.state.lock().await;
                 session_running(&state, session_id)
             };
-            let (messages, compactions, context_maintenance) = match loaded.as_ref() {
-                Some(loaded) => (
-                    messages_json(&loaded.messages),
-                    compactions_json(&loaded.records),
-                    context_maintenance_json(&loaded.records),
-                ),
-                None => (json!([]), json!([]), json!([])),
-            };
+            let (messages, compactions, context_maintenance, context_savings) =
+                match loaded.as_ref() {
+                    Some(loaded) => (
+                        messages_json(&loaded.messages),
+                        compactions_json(&loaded.records),
+                        context_maintenance_json(&loaded.records),
+                        context_savings_json(&loaded.records),
+                    ),
+                    None => (
+                        json!([]),
+                        json!([]),
+                        json!([]),
+                        json!({"events": 0, "saved_tokens": 0, "saved_chars": 0}),
+                    ),
+                };
             let policy = session.context_policy();
             let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
             let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
@@ -3092,6 +3129,7 @@ impl AgentPlugin {
                 "user_turns_before": user_turns_before,
                 "compactions": compactions,
                 "context_maintenance": context_maintenance,
+                "context_savings": context_savings,
                 "context_policy": context_policy_json(&policy),
                 "pending_approvals": pending_approvals,
                 "sessions": sessions,
@@ -10039,8 +10077,8 @@ mod tests {
                     turn_id: TurnId::from(1),
                     kind: "tool_result_pruned".to_string(),
                     detail: "工具结果 tool-1 已修剪".to_string(),
-                    tokens_before: None,
-                    tokens_after: None,
+                    tokens_before: Some(1_000),
+                    tokens_after: Some(400),
                     chars_before: Some(20_000),
                     chars_after: Some(5_000),
                     spill_path: Some("/tmp/spill.txt".to_string()),
@@ -10082,6 +10120,9 @@ mod tests {
         assert_eq!(state["context_policy"]["compaction_enabled"], true);
         assert_eq!(state["context_maintenance"][0]["kind"], "tool_result_pruned");
         assert_eq!(state["context_maintenance"][0]["at_ms"], 42);
+        assert_eq!(state["context_savings"]["events"], 1);
+        assert_eq!(state["context_savings"]["saved_tokens"], 600);
+        assert_eq!(state["context_savings"]["saved_chars"], 15_000);
         assert_eq!(status["context_policy"]["compaction_threshold"], 56_000);
         let pending = state["pending_approvals"].as_array().expect("pending");
         assert_eq!(pending.len(), 1);

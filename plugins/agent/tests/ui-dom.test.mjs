@@ -331,6 +331,11 @@ const stateToken = {
       chars_after: 5000,
     },
   ],
+  context_savings: {
+    events: 2,
+    saved_tokens: 500,
+    saved_chars: 3500,
+  },
 };
 
 const markdown = '# 标题\n\n**加粗** 和 `code`\n\n- 列表项\n';
@@ -648,7 +653,8 @@ await runCheck(
         usage?.title?.includes('75%') &&
         usage?.title?.includes('/compact') &&
         usage?.title?.includes('prompt cache 命中 75%') &&
-        usage?.title?.includes('最近上下文维护：工具结果已修剪'),
+        usage?.title?.includes('最近上下文维护：工具结果已修剪') &&
+        usage?.title?.includes('上下文维护累计节省 500 tokens（3500 字符，2 次）'),
     );
     const handler = globalThis.__agentHandlers?.[0];
     handler?.onMessage?.('notifications/message', {

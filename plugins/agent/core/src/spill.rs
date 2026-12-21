@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::io::AsyncWriteExt;
 
+use crate::preview::structured_excerpt;
+
 /// 单个 spill 文件默认上限（16 MiB）。
 pub const DEFAULT_SPILL_MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 /// 每个会话 spill 目录默认总上限（64 MiB）。
@@ -219,21 +221,23 @@ pub fn spill_preview(
     tail_chars: usize,
     truncated: bool,
 ) -> String {
-    let total = content.chars().count();
-    let head_chars = head_chars.min(total);
-    let tail_chars = tail_chars
-        .min(total.saturating_sub(head_chars));
-    let head: String = content.chars().take(head_chars).collect();
-    let tail: String = content.chars().skip(total - tail_chars).collect();
-    let omitted = total.saturating_sub(head_chars + tail_chars);
+    let excerpt = structured_excerpt(content, head_chars, tail_chars);
     let truncation_note = if truncated {
         "\n[... spill file reached its byte limit; full content was truncated ...]"
     } else {
         ""
     };
+    let preserved = if excerpt.middle.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n[... preserved context lines ...]\n{}", excerpt.middle)
+    };
     format!(
-        "{head}\n\n[... tool result spilled: {omitted} chars omitted; full content saved to: {} ...]\n[... {SPILL_READ_HINT} to retrieve omitted content ...]{truncation_note}\n\n{tail}",
-        path.display()
+        "{}\n\n[... tool result spilled: {} chars omitted; full content saved to: {} ...]\n[... {SPILL_READ_HINT} to retrieve omitted content ...]{truncation_note}{preserved}\n\n{}",
+        excerpt.head,
+        excerpt.omitted_chars,
+        path.display(),
+        excerpt.tail
     )
 }
 

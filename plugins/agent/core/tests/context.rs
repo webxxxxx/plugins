@@ -3020,6 +3020,212 @@ async fn disabled_spill_still_redacts_tool_results_in_live_context() {
     session.close();
 }
 
+struct ErrorLogTool;
+
+#[async_trait]
+impl Tool for ErrorLogTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "multi_line_tool",
+            "返回带错误行的长日志用于预览质量测试",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let mut output = String::new();
+        for line in 1..=220 {
+            if line == 109 {
+                output.push_str("context-before upstream timeout\n");
+            } else if line == 110 {
+                output.push_str("ERROR upstream timeout while connecting\n");
+            } else if line == 111 {
+                output.push_str("context-after upstream timeout\n");
+            } else {
+                output.push_str(&format!(
+                    "line-{line:03} {}\n",
+                    "payload ".repeat(10)
+                ));
+            }
+        }
+        Ok(ToolOutput::success(output))
+    }
+}
+
+struct SmallOutputTool;
+
+#[async_trait]
+impl Tool for SmallOutputTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "multi_line_tool",
+            "返回略高于修剪阈值的输出用于 never-worse 测试",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::success("x".repeat(250)))
+    }
+}
+
+#[tokio::test]
+async fn error_output_uses_higher_spill_threshold_and_preserves_error_context_when_pruned() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+
+    // 错误输出约 17.6k 字符：高于普通 16k 阈值，但低于错误翻倍后的 32k 阈值，不应自动 spill。
+    let data_dir = temp.path().join("data-spill");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(100_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(ErrorLogTool))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect error log")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = requests.lock().expect("requests lock");
+    let tool = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(tool.content.chars().count() > 16_384);
+    assert!(!tool.content.contains("[... tool result spilled"));
+    assert!(tool.content.contains("ERROR upstream timeout"));
+    drop(requests);
+    assert_eq!(spill_file_count(&data_dir), 0);
+    session.close();
+
+    // 压力修剪时错误输出按翻倍阈值 16k 触发，预览保留省略区错误行及 ±1 上下文与行号。
+    let data_dir = temp.path().join("data-prune");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_tool_result_prune(8_192, 4_096, 1_024)
+        .with_context_toggles(false, true, false);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(ErrorLogTool))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect error log")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = requests.lock().expect("requests lock");
+    let tool = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(tool.content.contains("[... tool result middle pruned ...]"));
+    assert!(tool.content.contains("L110: ERROR upstream timeout"));
+    assert!(tool.content.contains("L109: context-before"));
+    assert!(tool.content.contains("L111: context-after"));
+    assert!(tool.content.chars().count() < 17_000);
+    session.close();
+}
+
+#[tokio::test]
+async fn never_worse_gate_skips_unbeneficial_prune() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_tool_result_prune(100, 60, 20)
+        .with_context_toggles(false, true, false);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(SmallOutputTool))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect small output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "tool_result_pruned"
+    )));
+    let requests = requests.lock().expect("requests lock");
+    let tool = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(tool.content.contains(&"x".repeat(250)));
+    assert!(!tool.content.contains("[... tool result middle pruned ...]"));
+    session.close();
+}
+
 fn spill_file_count(data_dir: &std::path::Path) -> usize {
     let sessions = data_dir.join("context").join("sessions");
     let Ok(entries) = std::fs::read_dir(sessions) else {
