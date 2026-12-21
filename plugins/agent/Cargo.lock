@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.41.95"
+version = "0.41.96"
 dependencies = [
  "agent-core",
  "async-trait",

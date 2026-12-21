@@ -5117,3 +5117,68 @@ await runCheck(
   5000,
 );
 console.log('ui-dom turn rail active stays at scrolled turn test passed');
+
+const navTurns = 30;
+const stateNavTurns = {
+  ...stateMarkdown,
+  user_prompts: Array.from({ length: navTurns }, (_, index) => `导航问题 ${index + 1}`),
+  user_message_times: Array.from({ length: navTurns }, (_, index) => Date.now() - (navTurns - index) * 60000),
+  messages: Array.from({ length: navTurns }, (_, index) => {
+    const lines = [1, 12, 3, 20, 2][index % 5];
+    const answer = Array.from(
+      { length: lines },
+      (_, line) => `回答 ${index + 1} 第 ${line + 1} 行，用于测试不同消息高度下的导航定位准确性。`,
+    ).join('\n');
+    return [
+      {
+        role: 'user',
+        content: `导航问题 ${index + 1}`,
+        tool_calls: [],
+        tool_call_id: null,
+        image_count: 0,
+      },
+      {
+        role: 'assistant',
+        content: answer,
+        tool_calls: [],
+        tool_call_id: null,
+        image_count: 0,
+      },
+    ];
+  }).flat(),
+};
+const navTurnsRail = {
+  ok: true,
+  turns: Array.from({ length: navTurns }, (_, index) => ({
+    turn: index + 1,
+    prompt: `导航问题 ${index + 1}`,
+    response: `回答 ${index + 1}`,
+  })),
+  has_more: false,
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateNavTurns, historyTurns: navTurnsRail }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 700));
+    const mark = document.querySelector('.agent-turn-mark[data-turn="12"]');
+    mark?.click();
+    await new Promise((r) => setTimeout(r, 1100));
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const user = document.querySelector('[data-agent-turn="12"]');
+    const offset =
+      scroller && user
+        ? Math.round(user.getBoundingClientRect().top - scroller.getBoundingClientRect().top)
+        : -999;
+    const activeMark = document.querySelector('.agent-turn-mark.is-active');
+    body.dataset.turnjump = String(offset);
+    body.dataset.turnjumpclicked = String(Boolean(mark));
+    body.dataset.turnjumpactive = String(activeMark?.dataset.turn ?? '');
+  }, 600);`,
+  { turnjump: '16', turnjumpclicked: 'true', turnjumpactive: '12' },
+  5500,
+  '1400,900',
+);
+console.log('ui-dom turn rail click lands at user message start test passed');

@@ -3778,10 +3778,8 @@ function scrollToTurn(turnNumber) {
   const scroll = byId('messages_scroll');
   const container = messagesEl();
   if (!scroll || !container) return;
-  const reduceMotion =
-    typeof matchMedia === 'function' &&
-    matchMedia('(prefers-reduced-motion: reduce)').matches;
   const vl = view.virtualList;
+  let anchor = null;
   if (vl) {
     const index = vl.blocks.findIndex(
       (block) => block.userTurn === turnNumber || block.turnNumber === turnNumber,
@@ -3790,37 +3788,45 @@ function scrollToTurn(turnNumber) {
     if (!vl.mounted.has(index)) mountVirtualBlock(vl, index);
     const el = vl.mounted.get(index);
     if (!el) return;
-    const anchor =
-      el.querySelector(`[data-agent-turn="${turnNumber}"]`) ?? el;
-    const blockTop = el.getBoundingClientRect().top;
-    const anchorTop = anchor.getBoundingClientRect().top;
-    const top = vl.offsets[index] + (anchorTop - blockTop) - 16;
+    anchor = el.querySelector(`[data-agent-turn="${turnNumber}"]`) ?? el;
     vl.stickToBottom = false;
-    view.followBottom = false;
-    updateScrollBottomButton();
-    const distance = Math.abs(top - scroll.scrollTop);
-    scroll.scrollTo({
-      top: Math.max(0, top),
-      behavior: reduceMotion || distance > 1200 ? 'auto' : 'smooth',
-    });
-    scheduleVirtualUpdate();
-    updateActiveTurn();
-    return;
+  } else {
+    anchor = container.querySelector(
+      `[data-agent-turn="${turnNumber}"]`,
+    );
+    if (!anchor) return;
   }
-  const anchor = container.querySelector(
-    `[data-agent-turn="${turnNumber}"]`,
-  );
-  if (!anchor) return;
-  const top =
-    anchor.getBoundingClientRect().top -
-    scroll.getBoundingClientRect().top +
-    scroll.scrollTop -
-    16;
-  scroll.scrollTo({
-    top: Math.max(0, top),
-    behavior: reduceMotion ? 'auto' : 'smooth',
-  });
+  view.followBottom = false;
+  updateScrollBottomButton();
+  const align = () => {
+    if (!anchor?.isConnected) return false;
+    if (view.virtualList !== vl) return false;
+    const top =
+      anchor.getBoundingClientRect().top -
+      scroll.getBoundingClientRect().top;
+    const delta = top - 16;
+    if (Math.abs(delta) >= 0.5) {
+      scroll.scrollTop = Math.max(0, scroll.scrollTop + delta);
+    }
+    return true;
+  };
+  align();
+  scheduleVirtualUpdate();
   updateActiveTurn();
+  // 虚拟列表在跳转后会异步挂载/测量目标附近的消息块，尺寸变化可能让目标位置漂移；
+  // 连续几帧按真实几何位置重新对齐到用户消息开头（容器顶部 16px 内边距处）。
+  const schedule =
+    typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame
+      : (callback) => setTimeout(callback, 16);
+  let frames = 0;
+  const realign = () => {
+    if (!align()) return;
+    updateActiveTurn();
+    frames += 1;
+    if (frames < 4) schedule(realign);
+  };
+  schedule(realign);
 }
 
 async function ensureHistoryForTurn(turnNumber) {
