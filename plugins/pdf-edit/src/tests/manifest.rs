@@ -507,3 +507,57 @@ fn manifest_edit_declares_structured_errors() {
         "edit.desc 应写明 warnings[] 保持原样: {desc}"
     );
 }
+
+// ---------- 投递方式：tool 形态走一次性 hook（宿主 `<exec> <能力名>` + stdin 参数） ----------
+
+/// `modes: ["tool"]` 是无通道插件：宿主按**一次性 hook** 投递能力（README §4.4 / §8.8）。
+/// 这里钉住那三件缺一不可的事 —— `exec.ready` 不能还是 `notify`、每个能力都得写 `hook`、
+/// `hook.args[0]` 必须就是能力名（进程按 `argv[1]` 分派）。漏一个的表现是宿主那侧
+/// 「能力调得通但结果是空字符串」，测试里看不出来，所以钉在清单上。
+#[test]
+fn manifest_tool_mode_delivers_every_capability_as_a_hook() {
+    let m = manifest();
+    let modes: Vec<&str> = m["modes"]
+        .as_array()
+        .expect("modes 数组")
+        .iter()
+        .map(|v| v.as_str().expect("modes 项是字符串"))
+        .collect();
+    assert_eq!(modes, vec!["tool"], "这一版仍是 tool 形态（无通道）");
+
+    let exec_path = m["exec"]["path"].as_str().expect("exec.path");
+    assert_eq!(
+        m["exec"]["ready"], "exec",
+        "无通道插件要写 ready: exec —— notify 是「等协议循环发 ready」，hook 里永远等不到"
+    );
+
+    for cap in m["capabilities"].as_array().expect("capabilities 数组") {
+        let name = cap["name"].as_str().expect("capability.name");
+        let hook = cap["hook"]
+            .as_object()
+            .unwrap_or_else(|| panic!("能力 {name} 没写 hook（ready: exec 下每个能力都要有）"));
+        assert_eq!(
+            hook.get("path").and_then(Value::as_str),
+            Some(exec_path),
+            "{name} 的 hook.path 应与 exec.path 是同一个二进制"
+        );
+        let args: Vec<&str> = hook["args"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} 的 hook.args 应是数组"))
+            .iter()
+            .map(|v| v.as_str().expect("hook.args 项是字符串"))
+            .collect();
+        assert_eq!(
+            args.first().copied(),
+            Some(name),
+            "{name} 的 hook.args[0] 应是能力名（进程按 argv[1] 分派到 oneshot）"
+        );
+        let timeout = hook["timeout"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{name} 的 hook 缺 timeout"));
+        assert!(
+            (1..=300).contains(&timeout),
+            "{name} 的 hook.timeout 要在 1..=300 秒之间（宿主的上限），实际 {timeout}"
+        );
+    }
+}

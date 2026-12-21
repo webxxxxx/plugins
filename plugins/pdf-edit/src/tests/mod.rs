@@ -15,9 +15,13 @@
 //! - `rotate`：票 08 `inspect` 每页的 `rotate`（/Rotate 的继承与归一化）
 //! - `guard`：票 09 加密 / 权限受限拒绝 + 不可编辑页 reason + 扫描页 ocr_suggested
 //! - `errors`：票 06 `edit` 的 `errors[]` 结构化（`{message, kind, index, id?}`）
-//! - `manifest`：manifest.json 的契约断言（入参 schema 位置 / bbox 口径 / required / desc 措辞）
+//! - `manifest`：manifest.json 的契约断言（入参 schema 位置 / bbox 口径 / required / desc 措辞 /
+//!   投递方式 —— tool 形态走一次性 hook）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
 //! - `acceptance`：票 10 验收断言（只测外部行为 + 文本抽取比对）
+//!
+//! 一次性 hook 的入口（真起一次进程）在 `tests/hook.rs`：那边能用 `CARGO_BIN_EXE_pdf-edit`，
+//! 单元测试这边拿不到编好的二进制。
 
 use super::*;
 use serde_json::json;

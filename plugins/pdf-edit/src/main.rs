@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
+use svcd_plugin::{oneshot, serve, Context, Exit, Plugin, ToolOutcome};
 
 mod forms;
 mod guard;
@@ -44,7 +44,7 @@ static PATH_LOCKS: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 
 impl PdfEdit {
     fn new(context: &Context) -> Self {
-        let cfg = context.config_json().ok().flatten();
+        let cfg = load_config_json(context);
         let mut app = Self::from_config(cfg.as_ref()).unwrap_or_else(|_| Self::empty());
         app.temp_dir = context.temp_dir().map(|p| p.to_path_buf());
         app
@@ -1974,10 +1974,38 @@ impl Plugin for PdfEdit {
     }
 }
 
+/// 活动配置从哪读 —— 两条投递方式给的东西不一样。
+///
+/// - 协议通道（`serve`，宿主给 `SVCD_CONFIG`）与 `configCheck`：就是那个环境变量指的路径；
+/// - **一次性 hook**（`modes: ["tool"]` 的无通道插件，宿主只给 `SVCD_PLUGIN_DIR`、**不给**
+///   `SVCD_CONFIG`）：活动配置在 `<SVCD_PLUGIN_DIR>/config`（一个文件）——这是宿主自己的契约
+///   （README §8.6）。这一条漏了，hook 里的 `read_root` / `write_root` 会静默变成默认值。
+fn load_config_json(context: &Context) -> Option<Value> {
+    let path = context.config_path().map(PathBuf::from).or_else(|| {
+        std::env::var_os("SVCD_PLUGIN_DIR")
+            .filter(|value| !value.is_empty())
+            .map(|dir| PathBuf::from(dir).join("config"))
+    })?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 fn main() -> Exit {
     let context = Context::from_env();
     let app = PdfEdit::new(&context);
-    serve(context, app)
+    // 看宿主怎么起这个进程，两条入口：
+    // - `modes: ["tool"]` 的无通道插件由宿主当**一次性 hook** 起：`<exec> <能力名>`，arguments 是
+    //   stdin 上的一个 JSON 对象，stdout 就是这次调用的文本结果（README §8.8）；
+    // - 没有参数才是协议 1 的读循环（宿主当通道对端用 / 本机手跑）。
+    match std::env::args().nth(1) {
+        Some(capability) => {
+            if let Err(error) = oneshot(app, &capability) {
+                eprintln!("pdf-edit：{error}");
+                std::process::exit(1);
+            }
+        }
+        None => serve(context, app),
+    }
 }
 
 #[cfg(test)]
