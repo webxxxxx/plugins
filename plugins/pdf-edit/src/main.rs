@@ -1,7 +1,7 @@
 //! pdf-edit — 编辑 PDF 的 svcd 插件。
 //!
-//! 能力：`inspect`（逐页可编辑性 + 文字行 + 表单字段清单）、
-//! `edit`（写回：文字内容 / 样式 / 表单字段值；另存 / 覆盖 / 原子替换 / 锁）。
+//! 能力：`inspect`（逐页可编辑性 + 文字行 + 表单字段清单 + 图片清单）、
+//! `edit`（写回：文字内容 / 样式 / 表单字段值 / 图片替换与新增；另存 / 覆盖 / 原子替换 / 锁）。
 
 use serde_json::{json, Value};
 use pdf_oxide::editor::EditableDocument;
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod forms;
+mod images;
 mod metrics;
 
 const CAP_INSPECT: &str = "inspect";
@@ -62,6 +63,12 @@ impl PdfEdit {
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| "缺少参数 path".to_string())?;
+        self.resolve_read_file(raw)
+    }
+
+    /// `resolve_path` 的通用版：任意一个读入文件的相对/绝对路径，规则与 `path` 入参一致
+    /// （相对路径从 read_root 解析；read_root 非空时拒绝越界）。
+    fn resolve_read_file(&self, raw: &str) -> Result<PathBuf, String> {
         let p = PathBuf::from(raw);
         let candidate = match &self.read_root {
             Some(root) if !p.is_absolute() => root.join(&p),
@@ -142,10 +149,12 @@ impl PdfEdit {
         };
 
         let page_count = editor.current_page_count();
-        // 表单字段清单：按每页 /Annots 里 Widget 的出现顺序，id = p{页}-f{序号}。
-        let form_slots = lopdf::Document::load(&path)
-            .map(|d| forms::collect_fields(&d))
-            .unwrap_or_default();
+        // 表单字段清单与图片清单都从 lopdf 侧读：字段按每页 /Annots 里 Widget 的出现顺序
+        // （id = p{页}-f{序号}），图片按内容流里图片 Do 的出现顺序（id = p{页}-i{序号}）。
+        let (form_slots, image_slots) = match lopdf::Document::load(&path) {
+            Ok(d) => (forms::collect_fields(&d), images::collect_images(&d)),
+            Err(_) => (Vec::new(), Vec::new()),
+        };
         let mut pages = Vec::new();
         for page_index in 0..page_count {
             let mut lines = Vec::new();
@@ -180,12 +189,18 @@ impl PdfEdit {
                 .filter(|s| s.page == page_index as u32)
                 .map(|s| s.to_json())
                 .collect();
+            let page_images: Vec<Value> = image_slots
+                .iter()
+                .filter(|s| s.page == page_index as u32)
+                .map(|s| s.to_json())
+                .collect();
             pages.push(json!({
                 "page": page_index,
                 "editable": editable,
                 "reason": reason,
                 "lines": lines,
                 "fields": page_fields,
+                "images": page_images,
             }));
         }
 
@@ -248,7 +263,11 @@ impl PdfEdit {
             Ok(e) => e,
             Err(e) => return ToolOutcome::error(e),
         };
-        if !text_edits.is_empty() || !field_edits.is_empty() {
+        let image_edits = match images::parse_image_edits(arguments.get("images")) {
+            Ok(e) => e,
+            Err(e) => return ToolOutcome::error(e),
+        };
+        if !text_edits.is_empty() || !field_edits.is_empty() || !image_edits.is_empty() {
             let tmp = temp_sibling(&target);
             if let Err(e) = std::fs::create_dir_all(target.parent().unwrap_or(Path::new("."))) {
                 return ToolOutcome::error(format!("创建输出目录失败：{e}"));
@@ -271,6 +290,18 @@ impl PdfEdit {
                 match forms::apply_field_edit(&mut doc, i, op) {
                     Ok(()) => field_hits += 1,
                     Err(e) => errors.push(e),
+                }
+            }
+            let mut image_hits = 0usize;
+            for (i, op) in image_edits.iter().enumerate() {
+                let applied = match self.resolve_read_file(&op.path) {
+                    Ok(src) => images::decode_raster(&src)
+                        .and_then(|raster| images::apply_image_edit(&mut doc, op, &raster)),
+                    Err(e) => Err(e),
+                };
+                match applied {
+                    Ok(()) => image_hits += 1,
+                    Err(e) => errors.push(format!("images[{i}]：{e}")),
                 }
             }
             if !errors.is_empty() {
@@ -296,6 +327,7 @@ impl PdfEdit {
                     "bytes": size,
                     "edits": hits,
                     "fields": field_hits,
+                    "images": image_hits,
                     "warnings": warnings,
                 })
                 .to_string(),
@@ -326,6 +358,7 @@ impl PdfEdit {
                 "bytes": size,
                 "edits": 0,
                 "fields": 0,
+                "images": 0,
                 "warnings": [],
             })
             .to_string(),

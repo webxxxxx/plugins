@@ -11,6 +11,8 @@ pdf_oxide = "0.3.78"
 lopdf = "0.48"
 # 行内重排要按字形宽度量文字：嵌入字体（/FontFile2 | /FontFile3）的 cmap + advance。
 ttf-parser = "0.25"
+# 图片：把 PNG / JPEG 解码成 RGB8 再嵌成 Image XObject（不开默认特性，只要这两个解码器）。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [[bin]]
 name = "pdf-edit"
