@@ -14,5 +14,15 @@
   "system_prompt": "",
   "workspace_instructions": true,
   "max_concurrent_sessions": 4,
-  "context_window": 128000
+  "context_window": 128000,
+  "compaction_threshold": 0,
+  "keep_recent_messages": 0,
+  "keep_recent_tokens": 0,
+  "output_reserve_tokens": 0,
+  "headroom_tokens": 0,
+  "min_reclaim_tokens": 0,
+  "overflow_retries": 1,
+  "tool_result_prune_threshold_chars": 8192,
+  "tool_result_prune_head_chars": 4096,
+  "tool_result_prune_tail_chars": 1024
 }

@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
 use crate::cancel::CancelToken;
-use crate::error::ModelError;
+use crate::error::{context_window_message, ModelError};
 use crate::event::ModelEvent;
 use crate::message::{FinishReason, Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest, ModelStream};
@@ -213,6 +213,11 @@ impl OpenAiProvider {
                         reasoning_fallback_used = true;
                         fill_missing_reasoning_content(&mut body);
                         continue;
+                    }
+                    if matches!(status.as_u16(), 400 | 413)
+                        && context_window_message(&error_body, true)
+                    {
+                        return Err(ModelError::ContextWindowExceeded(detail));
                     }
                     if is_transient_status(status) && retries_used < self.config.max_retries {
                         retries_used += 1;
@@ -803,7 +808,17 @@ fn extract_provider_error(data: &str) -> Option<ModelError> {
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or("模型返回错误事件");
-    Some(ModelError::Provider(message.to_string()))
+    let code = error.get("code").and_then(Value::as_str).unwrap_or_default();
+    let detail = if code.is_empty() {
+        message.to_string()
+    } else {
+        format!("{message}（code: {code}）")
+    };
+    if context_window_message(&detail, true) {
+        Some(ModelError::ContextWindowExceeded(detail))
+    } else {
+        Some(ModelError::Provider(detail))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -862,6 +877,21 @@ struct WireUsage {
     completion_tokens: Option<u64>,
     #[serde(default)]
     total_tokens: Option<u64>,
+    /// DeepSeek 前缀缓存命中字段。
+    #[serde(default)]
+    prompt_cache_hit_tokens: Option<u64>,
+    /// DeepSeek 前缀缓存未命中字段。
+    #[serde(default)]
+    prompt_cache_miss_tokens: Option<u64>,
+    /// OpenAI prompt_tokens_details.cached_tokens。
+    #[serde(default)]
+    prompt_tokens_details: Option<WirePromptTokensDetails>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct WirePromptTokensDetails {
+    #[serde(default)]
+    cached_tokens: Option<u64>,
 }
 
 impl WireUsage {
@@ -871,10 +901,24 @@ impl WireUsage {
         let total_tokens = self
             .total_tokens
             .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+        let details_cached = self
+            .prompt_tokens_details
+            .and_then(|details| details.cached_tokens);
+        let reported_hit = self.prompt_cache_hit_tokens.or(details_cached);
+        let cache_hit_tokens = reported_hit.unwrap_or(0).min(input_tokens);
+        let cache_miss_tokens = match self.prompt_cache_miss_tokens {
+            Some(miss) => miss,
+            // 只有提供方报告了缓存命中字段时才推导 miss；完全未报告则保持 0/0，
+            // 表示该 provider 没有缓存计量，而不是“全部未命中”。
+            None if reported_hit.is_some() => input_tokens.saturating_sub(cache_hit_tokens),
+            None => 0,
+        };
         Usage {
             input_tokens,
             output_tokens,
             total_tokens,
+            cache_hit_tokens,
+            cache_miss_tokens,
         }
     }
 }

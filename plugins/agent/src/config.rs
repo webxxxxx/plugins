@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 16] = [
+const CONFIG_KEYS: [&str; 26] = [
     "base_url",
     "api_key",
     "model",
@@ -25,6 +25,16 @@ const CONFIG_KEYS: [&str; 16] = [
     "host_tool_projects",
     "max_concurrent_sessions",
     "context_window",
+    "compaction_threshold",
+    "keep_recent_messages",
+    "keep_recent_tokens",
+    "output_reserve_tokens",
+    "headroom_tokens",
+    "min_reclaim_tokens",
+    "overflow_retries",
+    "tool_result_prune_threshold_chars",
+    "tool_result_prune_head_chars",
+    "tool_result_prune_tail_chars",
     "system_prompt",
     "workspace_instructions",
 ];
@@ -79,6 +89,24 @@ pub struct Config {
     pub host_tool_projects: Vec<HostToolProjectAssignment>,
     pub max_concurrent_sessions: usize,
     pub context_window: u64,
+    /// 0 表示按窗口自动推导（`min(0.8W, W - output_reserve - headroom)`）。
+    pub compaction_threshold: u64,
+    /// 0 表示自动（默认保留最近 8 条）。
+    pub keep_recent_messages: usize,
+    /// 0 表示自动（16% 的可用窗口）。
+    pub keep_recent_tokens: u64,
+    /// 0 表示自动（最多 8192 且不超过窗口的 1/16）。
+    pub output_reserve_tokens: u64,
+    /// 0 表示自动（最多 65536 且不超过窗口的 1/2）。
+    pub headroom_tokens: u64,
+    /// 0 表示自动（窗口的 1%，至少 512）。
+    pub min_reclaim_tokens: u64,
+    /// 上下文超限后的最大重试次数（0–5）。
+    pub overflow_retries: usize,
+    /// 工具结果修剪阈值字符数；0 表示禁用修剪。
+    pub tool_result_prune_threshold_chars: usize,
+    pub tool_result_prune_head_chars: usize,
+    pub tool_result_prune_tail_chars: usize,
     pub system_prompt: String,
     pub workspace_instructions: bool,
 }
@@ -113,6 +141,16 @@ impl Default for Config {
             host_tool_projects: Vec::new(),
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
             context_window: 128_000,
+            compaction_threshold: 0,
+            keep_recent_messages: 0,
+            keep_recent_tokens: 0,
+            output_reserve_tokens: 0,
+            headroom_tokens: 0,
+            min_reclaim_tokens: 0,
+            overflow_retries: 1,
+            tool_result_prune_threshold_chars: 8_192,
+            tool_result_prune_head_chars: 4_096,
+            tool_result_prune_tail_chars: 1_024,
             system_prompt: String::new(),
             workspace_instructions: true,
         }
@@ -256,6 +294,64 @@ impl Config {
             }
             config.context_window = window;
         }
+        if let Some(value) = object.get("compaction_threshold") {
+            config.compaction_threshold = integer_value(
+                value,
+                "compaction_threshold",
+                0,
+                2_000_000,
+            )?;
+        }
+        if let Some(value) = object.get("keep_recent_messages") {
+            config.keep_recent_messages =
+                integer_value(value, "keep_recent_messages", 0, 1_000)? as usize;
+        }
+        if let Some(value) = object.get("keep_recent_tokens") {
+            config.keep_recent_tokens =
+                integer_value(value, "keep_recent_tokens", 0, 2_000_000)?;
+        }
+        if let Some(value) = object.get("output_reserve_tokens") {
+            config.output_reserve_tokens =
+                integer_value(value, "output_reserve_tokens", 0, 2_000_000)?;
+        }
+        if let Some(value) = object.get("headroom_tokens") {
+            config.headroom_tokens = integer_value(value, "headroom_tokens", 0, 2_000_000)?;
+        }
+        if let Some(value) = object.get("min_reclaim_tokens") {
+            config.min_reclaim_tokens =
+                integer_value(value, "min_reclaim_tokens", 0, 2_000_000)?;
+        }
+        if let Some(value) = object.get("overflow_retries") {
+            config.overflow_retries =
+                integer_value(value, "overflow_retries", 0, 5)? as usize;
+        }
+        if let Some(value) = object.get("tool_result_prune_threshold_chars") {
+            config.tool_result_prune_threshold_chars = integer_value(
+                value,
+                "tool_result_prune_threshold_chars",
+                0,
+                1_000_000,
+            )? as usize;
+        }
+        if let Some(value) = object.get("tool_result_prune_head_chars") {
+            config.tool_result_prune_head_chars =
+                integer_value(value, "tool_result_prune_head_chars", 0, 1_000_000)? as usize;
+        }
+        if let Some(value) = object.get("tool_result_prune_tail_chars") {
+            config.tool_result_prune_tail_chars =
+                integer_value(value, "tool_result_prune_tail_chars", 0, 1_000_000)? as usize;
+        }
+        if config.tool_result_prune_threshold_chars > 0
+            && config
+                .tool_result_prune_head_chars
+                .saturating_add(config.tool_result_prune_tail_chars)
+                >= config.tool_result_prune_threshold_chars
+        {
+            return Err(
+                "tool_result_prune_head_chars + tool_result_prune_tail_chars must be less than tool_result_prune_threshold_chars"
+                    .to_string(),
+            );
+        }
         if let Some(value) = object.get("system_prompt") {
             config.system_prompt = value
                 .as_str()
@@ -388,6 +484,21 @@ fn string_value(value: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{key} must be a string"))
 }
 
+fn integer_value(
+    value: &Value,
+    key: &str,
+    minimum: u64,
+    maximum: u64,
+) -> Result<u64, String> {
+    let number = value
+        .as_u64()
+        .ok_or_else(|| format!("{key} must be an integer"))?;
+    if !(minimum..=maximum).contains(&number) {
+        return Err(format!("{key} must be between {minimum} and {maximum}"));
+    }
+    Ok(number)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,6 +575,51 @@ mod tests {
         assert!(Config::parse_value(&json!({"workspace_instructions": "yes"})).is_err());
         assert!(Config::parse_value(&json!({"base_url": "ftp://example"})).is_err());
         assert!(Config::parse_value(&json!({"approval_timeout_secs": 1})).is_err());
+
+        let context = Config::parse_value(&json!({
+            "context_window": 200000,
+            "compaction_threshold": 120000,
+            "keep_recent_messages": 6,
+            "keep_recent_tokens": 24000,
+            "output_reserve_tokens": 8192,
+            "headroom_tokens": 16384,
+            "min_reclaim_tokens": 2048,
+            "overflow_retries": 3,
+            "tool_result_prune_threshold_chars": 12000,
+            "tool_result_prune_head_chars": 6000,
+            "tool_result_prune_tail_chars": 2000
+        }))
+        .expect("context config");
+        assert_eq!(context.context_window, 200_000);
+        assert_eq!(context.compaction_threshold, 120_000);
+        assert_eq!(context.keep_recent_messages, 6);
+        assert_eq!(context.keep_recent_tokens, 24_000);
+        assert_eq!(context.output_reserve_tokens, 8_192);
+        assert_eq!(context.headroom_tokens, 16_384);
+        assert_eq!(context.min_reclaim_tokens, 2_048);
+        assert_eq!(context.overflow_retries, 3);
+        assert_eq!(context.tool_result_prune_threshold_chars, 12_000);
+        assert_eq!(context.tool_result_prune_head_chars, 6_000);
+        assert_eq!(context.tool_result_prune_tail_chars, 2_000);
+        let defaults = Config::default();
+        assert_eq!(defaults.compaction_threshold, 0);
+        assert_eq!(defaults.overflow_retries, 1);
+        assert_eq!(defaults.tool_result_prune_threshold_chars, 8_192);
+        assert!(Config::parse_value(&json!({"overflow_retries": 6})).is_err());
+        assert!(Config::parse_value(&json!({"keep_recent_messages": 1001})).is_err());
+        assert!(Config::parse_value(&json!({"context_window": 1000})).is_err());
+        assert!(Config::parse_value(&json!({"compaction_threshold": "auto"})).is_err());
+        assert!(Config::parse_value(&json!({
+            "tool_result_prune_threshold_chars": 100,
+            "tool_result_prune_head_chars": 80,
+            "tool_result_prune_tail_chars": 20
+        }))
+        .is_err());
+        let disabled_prune = Config::parse_value(&json!({
+            "tool_result_prune_threshold_chars": 0
+        }))
+        .expect("disabled prune");
+        assert_eq!(disabled_prune.tool_result_prune_threshold_chars, 0);
     }
 
     #[test]

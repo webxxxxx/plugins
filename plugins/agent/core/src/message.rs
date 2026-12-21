@@ -119,6 +119,12 @@ pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub total_tokens: u64,
+    /// 提供方报告的 prompt cache 命中 token 数（DeepSeek / OpenAI 等兼容字段）。
+    #[serde(default)]
+    pub cache_hit_tokens: u64,
+    /// 提供方报告的 prompt cache 未命中 token 数；未提供时按 input - hit 推导。
+    #[serde(default)]
+    pub cache_miss_tokens: u64,
 }
 
 impl Usage {
@@ -128,6 +134,25 @@ impl Usage {
             input_tokens,
             output_tokens,
             total_tokens: input_tokens.saturating_add(output_tokens),
+            cache_hit_tokens: 0,
+            cache_miss_tokens: 0,
+        }
+    }
+
+    /// 附加提供方报告的 prompt cache 命中/未命中 token 数。
+    pub fn with_cache(mut self, cache_hit_tokens: u64, cache_miss_tokens: u64) -> Self {
+        self.cache_hit_tokens = cache_hit_tokens;
+        self.cache_miss_tokens = cache_miss_tokens;
+        self
+    }
+
+    /// prompt cache 命中率（0..=1）；没有缓存计量时返回 None。
+    pub fn cache_hit_ratio(&self) -> Option<f64> {
+        let total = self.cache_hit_tokens.saturating_add(self.cache_miss_tokens);
+        if total == 0 {
+            None
+        } else {
+            Some(self.cache_hit_tokens as f64 / total as f64)
         }
     }
 }
@@ -140,6 +165,12 @@ impl std::ops::Add for Usage {
             input_tokens: self.input_tokens.saturating_add(other.input_tokens),
             output_tokens: self.output_tokens.saturating_add(other.output_tokens),
             total_tokens: self.total_tokens.saturating_add(other.total_tokens),
+            cache_hit_tokens: self
+                .cache_hit_tokens
+                .saturating_add(other.cache_hit_tokens),
+            cache_miss_tokens: self
+                .cache_miss_tokens
+                .saturating_add(other.cache_miss_tokens),
         }
     }
 }

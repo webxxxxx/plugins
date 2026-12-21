@@ -313,7 +313,13 @@ const stateProducedOnly = {
 
 const stateToken = {
   ...stateMarkdown,
-  usage: { input_tokens: 12000, output_tokens: 3000, total_tokens: 15000 },
+  usage: {
+    input_tokens: 12000,
+    output_tokens: 3000,
+    total_tokens: 15000,
+    cache_hit_tokens: 9000,
+    cache_miss_tokens: 3000,
+  },
   context_tokens: 40000,
   context_window: 128000,
   compaction_threshold: 96000,
@@ -632,7 +638,8 @@ await runCheck(
     body.dataset.tokentip = String(
       usage?.title?.includes('累计 tokens 15k') &&
         usage?.title?.includes('75%') &&
-        usage?.title?.includes('/compact'),
+        usage?.title?.includes('/compact') &&
+        usage?.title?.includes('prompt cache 命中 75%'),
     );
     usage?.click();
     await new Promise((r) => setTimeout(r, 200));

@@ -1877,6 +1877,16 @@ function formatTokenCount(value) {
   return String(Math.round(count));
 }
 
+function cacheHitSummary(usage) {
+  if (!usage) return null;
+  const hit = Math.max(0, Number(usage.cache_hit_tokens) || 0);
+  const miss = Math.max(0, Number(usage.cache_miss_tokens) || 0);
+  const input = Math.max(0, Number(usage.input_tokens) || 0);
+  const total = hit + miss || input;
+  if (!total) return null;
+  return { hit, total, percent: Math.round((hit / total) * 100) };
+}
+
 function applyContextUsage(data) {
   if (!data || typeof data !== 'object') return;
   if (data.context_tokens !== undefined) {
@@ -1918,9 +1928,13 @@ function updateSidebarUsage() {
   const percent = Math.round((tokens / windowSize) * 100);
   node.textContent = `上下文 ${percent}% · ${formatTokenCount(tokens)}/${formatTokenCount(windowSize)}`;
   const usage = view.usage;
+  const cache = cacheHitSummary(usage);
   const cumulative = usage
     ? `累计 tokens ${formatTokenCount(usage.total_tokens)}（入 ${formatTokenCount(usage.input_tokens)} / 出 ${formatTokenCount(usage.output_tokens)}）`
     : '累计 tokens 0';
+  const cacheLine = cache
+    ? `prompt cache 命中 ${cache.percent}%（${formatTokenCount(cache.hit)} / ${formatTokenCount(cache.total)}）`
+    : 'prompt cache 暂无命中数据';
   const thresholdPercent = threshold > 0 ? Math.round((threshold / windowSize) * 100) : 0;
   node.title = [
     `上下文占用 ${percent}%（约 ${tokens} / ${windowSize} tokens）`,
@@ -1928,6 +1942,7 @@ function updateSidebarUsage() {
       ? `自动压缩阈值 ${thresholdPercent}%（${formatTokenCount(threshold)} tokens）`
       : '未配置自动压缩阈值',
     cumulative,
+    cacheLine,
     view.running || view.activeTab !== 'main'
       ? '当前不可手动压缩'
       : '点击或输入 /compact 手动压缩',
@@ -2034,9 +2049,10 @@ function updateChrome() {
     : '';
   setText('model_value', modelLine);
   if (view.usage) {
+    const cache = cacheHitSummary(view.usage);
     setText(
       'usage_value',
-      `tokens ${view.usage.total_tokens ?? 0} · 入 ${view.usage.input_tokens ?? 0} / 出 ${view.usage.output_tokens ?? 0}`,
+      `tokens ${view.usage.total_tokens ?? 0} · 入 ${view.usage.input_tokens ?? 0} / 出 ${view.usage.output_tokens ?? 0}${cache ? ` · 缓存命中 ${cache.percent}%` : ''}`,
     );
   } else {
     setText('usage_value', '');

@@ -1762,10 +1762,40 @@ fn build_core(
     ) {
         core_config = core_config.with_tool(Arc::new(tool));
     }
+    let mut context_policy = ContextPolicy::new(config.context_window);
+    if config.compaction_threshold > 0 {
+        context_policy = context_policy.with_compaction_threshold(config.compaction_threshold);
+    }
+    if config.keep_recent_messages > 0 {
+        context_policy = context_policy.with_keep_recent_messages(config.keep_recent_messages);
+    }
+    if config.keep_recent_tokens > 0 {
+        context_policy = context_policy.with_keep_recent_tokens(config.keep_recent_tokens);
+    }
+    if config.output_reserve_tokens > 0 {
+        context_policy =
+            context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
+    }
+    if config.headroom_tokens > 0 {
+        context_policy = context_policy.with_headroom_tokens(config.headroom_tokens);
+    }
+    if config.min_reclaim_tokens > 0 {
+        context_policy = context_policy.with_min_reclaim_tokens(config.min_reclaim_tokens);
+    }
+    context_policy = context_policy.with_overflow_retries(config.overflow_retries);
+    if config.tool_result_prune_threshold_chars == 0 {
+        context_policy = context_policy.with_tool_result_prune(0, 0, 0);
+    } else {
+        context_policy = context_policy.with_tool_result_prune(
+            config.tool_result_prune_threshold_chars,
+            config.tool_result_prune_head_chars,
+            config.tool_result_prune_tail_chars,
+        );
+    }
     core_config = core_config
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
-        .with_context_policy(ContextPolicy::new(config.context_window))
+        .with_context_policy(context_policy)
         .with_system_prompt(system_prompt)
         .with_runtime_context(runtime_context)
         .with_workspace_instructions(config.workspace_instructions);
@@ -9910,11 +9940,11 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         let state = call_json(&mut plugin, "state", &json!({}));
         assert_eq!(state["context_window"], 128_000);
-        assert_eq!(state["compaction_threshold"], 96_000);
+        assert_eq!(state["compaction_threshold"], 56_000);
         assert!(state["context_tokens"].as_u64().expect("context tokens") > 0);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["context_window"], 128_000);
-        assert_eq!(status["compaction_threshold"], 96_000);
+        assert_eq!(status["compaction_threshold"], 56_000);
         assert_eq!(status["context_tokens"], state["context_tokens"]);
         assert_eq!(state["compactions"][0]["content"], "SUMMARY_CONTENT");
         let pending = state["pending_approvals"].as_array().expect("pending");

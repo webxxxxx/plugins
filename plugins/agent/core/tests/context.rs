@@ -417,7 +417,8 @@ async fn compaction_does_not_orphan_tool_results() {
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(20)
         .with_keep_recent_messages(1)
-        .with_keep_recent_tokens(0);
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
     let core = Core::new(
         CoreConfig::new(provider.clone())
             .with_data_dir(temp.path().join("data"))
@@ -459,14 +460,32 @@ fn context_policy_exposes_configuration() {
         .with_context_window(2_000)
         .with_compaction_threshold(1_500)
         .with_keep_recent_messages(3)
-        .with_keep_recent_tokens(400);
+        .with_keep_recent_tokens(400)
+        .with_output_reserve_tokens(100)
+        .with_headroom_tokens(200)
+        .with_min_reclaim_tokens(30)
+        .with_overflow_retries(2)
+        .with_tool_result_prune(100, 60, 20);
     assert_eq!(policy.context_window, 2_000);
     assert_eq!(policy.compaction_threshold, 1_500);
     assert_eq!(policy.keep_recent_messages, 3);
     assert_eq!(policy.keep_recent_tokens, 400);
+    assert_eq!(policy.output_reserve_tokens, 100);
+    assert_eq!(policy.headroom_tokens, 200);
+    assert_eq!(policy.min_reclaim_tokens, 30);
+    assert_eq!(policy.overflow_retries, 2);
+    assert_eq!(policy.tool_result_prune_threshold_chars, 100);
+    assert_eq!(policy.tool_result_prune_head_chars, 60);
+    assert_eq!(policy.tool_result_prune_tail_chars, 20);
     let default = ContextPolicy::default();
     assert!(default.context_window > 0);
     assert!(default.compaction_threshold > 0);
+    assert!(default.output_reserve_tokens > 0);
+    assert!(default.headroom_tokens > 0);
+    // DSH 风格：min(0.8W, W - O - B)；1M 窗口为 800k，保留预算 16%。
+    let million = ContextPolicy::new(1_000_000);
+    assert_eq!(million.compaction_threshold, 800_000);
+    assert_eq!(million.keep_recent_tokens, 158_689);
 }
 
 struct RetrySummaryProvider {
@@ -584,7 +603,7 @@ async fn context_usage_uses_provider_anchor_when_not_lower_than_estimate() {
     assert!(usage.tokens >= 50_000, "anchor tokens: {}", usage.tokens);
     assert!(usage.tokens < 51_000, "delta should stay small: {}", usage.tokens);
     assert_eq!(usage.window, 131_072);
-    assert_eq!(usage.compaction_threshold, 98_304);
+    assert_eq!(usage.compaction_threshold, 57_344);
     session.close();
 }
 
@@ -1074,6 +1093,8 @@ fn model_error_classifies_context_window_exceeded() {
             .to_string(),
     );
     assert!(overflow.is_context_window_exceeded());
+    let normalized = ModelError::ContextWindowExceeded("HTTP 400: context_length_exceeded".to_string());
+    assert!(normalized.is_context_window_exceeded());
     let other = ModelError::Provider("HTTP 400: invalid model".to_string());
     assert!(!other.is_context_window_exceeded());
     assert!(!ModelError::Transport("timeout".to_string()).is_context_window_exceeded());
@@ -1094,7 +1115,8 @@ async fn compaction_uses_anchored_context_pressure() {
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(49_000)
         .with_keep_recent_messages(1)
-        .with_keep_recent_tokens(0);
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(temp.path().join("data"))
@@ -1120,5 +1142,189 @@ async fn compaction_uses_anchored_context_pressure() {
     assert!(second
         .iter()
         .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    session.close();
+}
+
+struct TwoHugeToolsProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+    summary_calls: Arc<Mutex<usize>>,
+}
+
+#[async_trait]
+impl ModelProvider for TwoHugeToolsProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let is_summary = request.messages.iter().any(|message| {
+            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        });
+        self.requests.lock().expect("requests lock").push(request);
+        if is_summary {
+            *self.summary_calls.lock().expect("summary calls") += 1;
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("UNEXPECTED_SUMMARY"),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        let call_index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        if call_index == 0 {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![
+                        ToolCall::new("huge_a", "huge_output", "{}"),
+                        ToolCall::new("huge_b", "huge_output", "{}"),
+                    ]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("done"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn pressure_prunes_newest_tool_results_first_to_preserve_cache_prefix() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let summary_calls = Arc::new(Mutex::new(0));
+    let provider = Arc::new(TwoHugeToolsProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+        summary_calls: Arc::clone(&summary_calls),
+    });
+    let policy = ContextPolicy::new(400_000)
+        .with_compaction_threshold(150_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy)
+            .with_tool(Arc::new(HugeOutputTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let events: Vec<AgentEvent> = session
+        .run("inspect two huge outputs")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    assert_eq!(*summary_calls.lock().expect("summary calls"), 0);
+    {
+        let requests = requests.lock().expect("requests lock");
+        let second = requests.get(1).expect("second request");
+        let first = second
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::Tool && message.tool_call_id.as_deref() == Some("huge_a")
+            })
+            .expect("first tool result");
+        let latest = second
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::Tool && message.tool_call_id.as_deref() == Some("huge_b")
+            })
+            .expect("second tool result");
+        assert_eq!(
+            first.content.chars().count(),
+            400_000,
+            "较旧的工具结果应保持原样，避免无谓改写缓存前缀"
+        );
+        assert!(latest.content.contains("[... tool result middle pruned ...]"));
+    }
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let pruned_ids: Vec<&str> = loaded
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            SessionRecord::ToolResultPruned { tool_call_id, .. } => Some(tool_call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pruned_ids, vec!["huge_b"]);
+    session.close();
+}
+
+#[tokio::test]
+async fn cache_aware_min_reclaim_skips_summary_that_cannot_pay_for_cache_rebuild() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(5_000);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let first: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(400)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    assert!(!first
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let second: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(!second
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2, "不应发起注定达不到最小回收量的摘要请求");
     session.close();
 }

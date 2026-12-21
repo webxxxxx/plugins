@@ -143,7 +143,97 @@
       "min": 4096,
       "max": 2000000,
       "default": 128000,
-      "description": "模型上下文窗口大小（tokens），用于自动压缩阈值（3/4）与近期保留预算（1/4）。OpenAI 兼容协议标准不返回上下文长度，需按供应商/模型手动配置。"
+      "description": "模型上下文窗口大小（tokens）。默认压缩阈值为 min(0.8×窗口, 窗口 − 输出预留 − 安全余量)，近期保留预算为可用窗口的 16%。OpenAI 兼容协议标准不返回上下文长度，需按供应商/模型手动配置。"
+    },
+    {
+      "key": "compaction_threshold",
+      "label": "压缩阈值覆盖（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "0 表示按窗口自动推导阈值；大于 0 时显式指定自动压缩触发 token 数。"
+    },
+    {
+      "key": "keep_recent_messages",
+      "label": "近期保留消息数",
+      "type": "integer",
+      "min": 0,
+      "max": 1000,
+      "default": 0,
+      "description": "压缩后最多保留的最近消息条数；0 表示自动（8 条）。"
+    },
+    {
+      "key": "keep_recent_tokens",
+      "label": "近期保留 token 预算",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "压缩后最近消息的 token 上限；0 表示自动（可用窗口的 16%）。"
+    },
+    {
+      "key": "output_reserve_tokens",
+      "label": "输出预留（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "从上下文预算中为模型输出预留的 token；0 表示自动（最多 8192 且不超过窗口的 1/16）。"
+    },
+    {
+      "key": "headroom_tokens",
+      "label": "额外安全余量（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "在输出预留之外再扣除的安全余量；0 表示自动（最多 65536 且不超过窗口的 1/2）。"
+    },
+    {
+      "key": "min_reclaim_tokens",
+      "label": "摘要最小回收量（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "缓存感知闸门：压力/手动压缩预计回收不足该值时跳过摘要，避免打断 prompt cache；0 表示自动（窗口的 1%，至少 512）。"
+    },
+    {
+      "key": "overflow_retries",
+      "label": "上下文溢出重试次数",
+      "type": "integer",
+      "min": 0,
+      "max": 5,
+      "default": 1,
+      "description": "提供方确认上下文窗口超限后，强制修剪/压缩并重试请求的最大次数（0–5）。"
+    },
+    {
+      "key": "tool_result_prune_threshold_chars",
+      "label": "工具结果修剪阈值（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 8192,
+      "description": "超过该字符数的工具结果在压缩前修剪为头+尾；0 表示禁用修剪。"
+    },
+    {
+      "key": "tool_result_prune_head_chars",
+      "label": "修剪保留头部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 4096,
+      "description": "工具结果修剪后保留的头部字符数；头+尾必须小于阈值。"
+    },
+    {
+      "key": "tool_result_prune_tail_chars",
+      "label": "修剪保留尾部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 1024,
+      "description": "工具结果修剪后保留的尾部字符数；头+尾必须小于阈值。"
     },
     {
       "key": "system_prompt",
