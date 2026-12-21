@@ -17,6 +17,7 @@
 //! - `manifest`：manifest.json 的契约断言（入参 schema 位置 / bbox 口径 / required / desc 措辞）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
 //! - `acceptance`：票 10 验收断言（只测外部行为 + 文本抽取比对）
+//! - `style_guess`：票 09 粗体只给标准 14 字体
 
 use super::*;
 use serde_json::json;
@@ -39,6 +40,7 @@ mod style;
 mod text;
 mod ui;
 mod widths;
+mod style_guess;
 
 #[test]
 fn declared_capabilities_match_manifest() {
