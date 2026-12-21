@@ -18,7 +18,7 @@
   "capabilities": [
     {
       "name": "inspect",
-      "desc": "打开一个 PDF，逐页返回可编辑性、文字行清单（每行带 id、page、text、font、font_size、bbox）、表单字段清单（每个 Widget 字段带 id、name、type、bbox、value；type 由 /FT 映射为 text / checkbox / choice / signature / unknown）与图片清单（每张图带 id、name、bbox、size；id 是 p<页>-i<序号>，序号按该页内容流里图片 Do 的出现顺序；bbox 是按当前 CTM 算出来的显示矩形，左上原点、pt、[x, y, width, height]；size 是 Image 对象的 /Width /Height 像素尺寸；没有图片是空数组）。不可编辑页（无文字层）给出 reason；扫描页（没有文字层但有图片）的 ocr_suggested 为 true，reason 里指引先由 ocr 插件把本页图片转成文字行（本插件不内嵌 OCR、也不调用其它插件），其余页 ocr_suggested 为 false。加密 / 权限受限的 PDF 会被拒绝并给出原因（[need_password] 需要密码 / [permissions_deny_modify] 权限禁止修改 / [encrypted_no_writeback] 加密文件不做解密后写回）。",
+      "desc": "打开一个 PDF，逐页返回可编辑性、页尺寸（每页带 width / height，pt，取自与 bbox 同一个页 box：/CropBox → /MediaBox → 沿 /Parent 继承；两处都没有则为 null）、文字行清单（每行带 id、page、text、font、font_size、bbox）、表单字段清单（每个 Widget 字段带 id、name、type、bbox、value；type 由 /FT 映射为 text / checkbox / choice / signature / unknown）与图片清单（每张图带 id、name、bbox、size；id 是 p<页>-i<序号>，序号按该页内容流里图片 Do 的出现顺序；bbox 是按当前 CTM 算出来的显示矩形，左上原点、pt、[x, y, width, height]；size 是 Image 对象的 /Width /Height 像素尺寸；没有图片是空数组）。不可编辑页（无文字层）给出 reason；扫描页（没有文字层但有图片）的 ocr_suggested 为 true，reason 里指引先由 ocr 插件把本页图片转成文字行（本插件不内嵌 OCR、也不调用其它插件），其余页 ocr_suggested 为 false。加密 / 权限受限的 PDF 会被拒绝并给出原因（[need_password] 需要密码 / [permissions_deny_modify] 权限禁止修改 / [encrypted_no_writeback] 加密文件不做解密后写回）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -53,6 +53,20 @@
               "properties": {
                 "page": {
                   "type": "integer"
+                },
+                "width": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "该页的页宽（pt）：取自与 bbox 同一个页 box（/CropBox → /MediaBox → 沿 /Parent 继承）；页上与 /Parent 链上都没有页 box 时为 null（该页无法把 bbox 换算成图上的位置）。/Rotate 未归一化"
+                },
+                "height": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "该页的页高（pt）：与 width 同口径（同一个页 box）；缺页 box 时为 null。/Rotate 未归一化"
                 },
                 "editable": {
                   "type": "boolean"
@@ -184,6 +198,8 @@
               },
               "required": [
                 "page",
+                "width",
+                "height",
                 "editable",
                 "reason",
                 "ocr_suggested",

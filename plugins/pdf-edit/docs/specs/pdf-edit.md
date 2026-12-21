@@ -16,7 +16,8 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 新增 `pdf-edit` 插件（Rust、只做 tool、protocol 1、headerless）。它提供两个能力
 （后来 pdf-edit-web-ui 又加了第三个 `render`，见 `.scratch/pdf-edit-web-ui/spec.md`）：
 
-- `inspect`：逐页给出「可编辑性」与可编辑对象清单（文字行按行切，带 id/text/font/font_size/bbox）。
+- `inspect`：逐页给出「可编辑性」与可编辑对象清单（文字行按行切，带 id/text/font/font_size/bbox；
+  页尺寸 width / height（pt）与 bbox 同口径）。
 - `edit`：无状态单次调用，把一次文件的所有改动原子提交（表单字段值、文字内容/样式/增删重排、
   图片替换/新增），失败整批不写盘。
 
@@ -78,6 +79,9 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
     `edits` 一起在 `output: "file"`（缺省）下恒返回；`output: "blob"`（pdf-edit-web-ui 票 03）
     只返回 `$blob`，那六个字段带不出来；
   - `inspect` 的每页新增 `fields[]` / `images[]` / `ocr_suggested`；
+  - `inspect` 的每页新增 `width` / `height`（pt，pdf-edit-web-ui 票 04）：取自与 `bbox` 同一个页 box
+    （`/CropBox` → `/MediaBox` → 沿 `/Parent` 继承），页面靠它把 `bbox` 换算成渲染图上的百分比位置；
+    页上与 `/Parent` 链上都没有页 box 时为 `null`（不拿 0 或猜的尺寸糊弄）；`/Rotate` 未归一化，口径不变；
   - `inspect.path` / `edit.path` / `edit.images[].path` 除磁盘路径外还接受宿主解析过的 blob 对象
     `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，
     **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。

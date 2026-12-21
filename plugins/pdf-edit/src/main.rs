@@ -249,6 +249,9 @@ impl PdfEdit {
             let page_area = lopdf_doc
                 .as_ref()
                 .and_then(|d| page_box_of(d, page_index as u32));
+            // 票 04：页尺寸（pt）取自与 `bbox` 同一个页 box —— 页面靠它把 `bbox` 换算成
+            // 渲染图上的百分比位置。缺页 box → None → JSON 里是 null（不拿 0 或猜的尺寸糊弄）。
+            let page_size = page_area.map(|b| (b[2] - b[0], b[3] - b[1]));
             match editor.get_page(page_index) {
                 Ok(page) => {
                     let texts = page.find_text(|_| true);
@@ -292,6 +295,8 @@ impl PdfEdit {
             let ocr_suggested = no_text_layer && !page_images.is_empty();
             pages.push(json!({
                 "page": page_index,
+                "width": page_size.map(|(w, _)| w),
+                "height": page_size.map(|(_, h)| h),
                 "editable": editable,
                 "reason": reason,
                 "ocr_suggested": ocr_suggested,
