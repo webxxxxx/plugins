@@ -200,7 +200,6 @@ pub(super) fn build_core(
         if let Some(note) = &host_tool_note {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(note);
-            runtime_context.push_str(&format!("；{note}"));
         }
     }
     if !context.extension_prompt.is_empty() {

@@ -39,7 +39,7 @@ impl Tool for JobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "jobs",
-            "管理后台任务：start 以 argv 数组在后台启动命令（cwd 可选，默认工作区，full_access 模式允许工作区外目录），返回稳定 job id；list 列出任务；output 读取任务状态与输出；kill 停止任务。后台任务脱离当前回合继续运行并保留有界输出。",
+            "管理后台任务：start 以 argv 在后台启动（cwd 默认工作区，full_access 可用工作区外），list 列出任务，output 读取状态与输出，kill 停止任务；后台任务跨回合运行并保留有界输出。",
             json!({
                 "type": "object",
                 "properties": {

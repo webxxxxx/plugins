@@ -444,17 +444,17 @@ impl Tool for HostToolsSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_search",
-            "搜索宿主工具目录（插件能力、flow 与 svcd 管理工具）。返回精简结果（含 canonical name 与可读 display_name）；找到候选后先用 host_tools_describe 查看 inputSchema，再用 host_tools_call 调用。生命周期操作、agent 自身能力与 mcp.call 不在此目录。",
+            "搜索宿主工具目录（插件能力、flow、svcd 管理工具），返回 canonical/可读名与摘要；找到后用 host_tools_describe 看 inputSchema，再 host_tools_call 调用。生命周期、agent 自身能力与 mcp.call 不在此目录。",
             json!({
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "搜索关键词，匹配工具 canonical 名、插件名、描述与标签"
+                        "description": "关键词（匹配 canonical 名、插件名、描述与标签）"
                     },
                     "plugin": {
                         "type": "string",
-                        "description": "只返回指定插件/服务前缀（canonical 名第一段）的工具"
+                        "description": "按插件/服务前缀过滤"
                     },
                     "read_only": {
                         "type": "boolean",
@@ -660,13 +660,13 @@ impl Tool for HostToolsDescribeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_describe",
-            "查看单个宿主工具的完整描述与 inputSchema。先通过 host_tools_search 找到工具，再用本工具确认参数，最后用 host_tools_call 调用；name 可用 canonical 名或 display_name。",
+            "查看宿主工具的完整描述与 inputSchema；name 可用 canonical 名或 display_name。",
             json!({
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "宿主工具 canonical 名（如 webxui.list_pages）或可读名（如 webxui_list_pages）"
+                        "description": "canonical 名（如 webxui.list_pages）或可读名（如 webxui_list_pages）"
                     }
                 },
                 "required": ["name"],
@@ -728,7 +728,7 @@ impl Tool for HostToolsCallTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_call",
-            "调用宿主工具目录中允许的工具。name 可用 canonical 名或 display_name，arguments 必须是 JSON 对象；调用前建议先用 host_tools_search 搜索并用 host_tools_describe 查看 inputSchema。目标工具的读写权限与审批按目录标注生效。",
+            "调用宿主工具目录中允许的工具；name 可用 canonical 名或 display_name，arguments 必须是 JSON 对象。",
             json!({
                 "type": "object",
                 "properties": {
@@ -738,7 +738,7 @@ impl Tool for HostToolsCallTool {
                     },
                     "arguments": {
                         "type": "object",
-                        "description": "传给目标工具的 JSON 参数对象，默认 {}"
+                        "description": "目标工具 JSON 参数，默认 {}"
                     }
                 },
                 "required": ["name"],

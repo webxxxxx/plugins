@@ -406,6 +406,19 @@ async fn l1_skill_tool_loads_body_on_demand_and_supports_nested_calls() {
     assert!(skill_spec.description.contains("code-review"));
     assert!(skill_spec.description.contains("tdd"));
     assert!(!skill_spec.description.contains("- ask-matt:"));
+    let code_review_line = skill_spec
+        .description
+        .lines()
+        .find(|line| line.starts_with("- code-review:"))
+        .expect("code-review entry");
+    assert!(
+        code_review_line.ends_with('…'),
+        "过长技能描述应截断：{code_review_line}"
+    );
+    assert!(
+        code_review_line.chars().count() <= 120,
+        "技能目录单行应有界：{code_review_line}"
+    );
     assert!(requests[0]
         .messages
         .iter()

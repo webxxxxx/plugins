@@ -105,7 +105,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取 UTF-8 文本文件；path 通常是工作区相对路径；full_access 模式允许工作区之外的路径；技能资源与会话 spill/笔记可使用只读根内的绝对路径。默认按行读取，支持 offset（从 1 开始的行号）与 limit（行数）；单行超长或需要精确回读单行大输出时可用 byte_offset（0 开始字节偏移）+ byte_limit（最多字节数，单次最多 128KB）。行模式输出末尾带 total_lines/returned_lines/range/has_more/next_offset，字节模式带 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
+            "读取 UTF-8 文本文件；path 默认为工作区相对路径，full_access 可用绝对路径，技能资源/会话 spill/笔记可用只读根内绝对路径。默认按行读取，支持 offset（起始行，从 1 开始）/limit（行数）；按字节精确读取用 byte_offset（从 0 开始）+byte_limit（单次最多 128KB）。行模式输出含 total_lines/returned_lines/range/has_more/next_offset，字节模式含 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
             json!({
                 "type": "object",
                 "properties": {
@@ -318,7 +318,7 @@ impl Tool for WriteFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "write_file",
-            "写入 UTF-8 文件；会创建缺失的父目录。path 默认是工作区相对路径；full_access 模式允许工作区外的绝对路径或相对路径。",
+            "写入 UTF-8 文件（自动创建缺失父目录）；path 默认为工作区相对路径，full_access 可用工作区外路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -383,7 +383,7 @@ impl Tool for EditFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "edit_file",
-            "把文件中的一段精确文本替换为另一段文本；默认只替换第一处，replace_all=true 时全部替换。默认 path 为工作区相对路径；full_access 模式允许工作区外路径。",
+            "把文件中的一段精确文本替换为另一段；默认替换第一处，replace_all=true 时全部替换。path 默认为工作区相对路径，full_access 可用工作区外路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -497,7 +497,7 @@ impl Tool for GrepTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "grep",
-            "用正则搜索 UTF-8 文本文件。mode=content（默认）返回 相对路径:行号:内容；mode=files_with_matches 只返回命中文件路径；mode=count 返回 相对路径:命中数。支持 offset（跳过的结果数）与 limit（本页最多条数，默认 200），输出末尾带 has_more/next_offset 分页元数据；path 可选，默认搜索整个工作区；full_access 或会话只读根（技能/spill/笔记）允许绝对路径。",
+            "用正则搜索 UTF-8 文本文件；mode=content（默认，返回 相对路径:行号:内容）/files_with_matches/count。支持 offset/limit 分页（默认 200 条），输出含 has_more/next_offset；path 可选，默认整个工作区，full_access 或只读根内允许绝对路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -718,7 +718,7 @@ impl Tool for GlobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "glob",
-            "按 glob 模式查找文件，返回相对路径；支持 offset（跳过的结果数）与 limit（本页条数，默认 1000，最大 10000），输出末尾带 total/offset/returned/has_more/next_offset 分页元数据；path 可选，默认搜索整个工作区；full_access 或会话只读根（技能/spill/笔记）允许绝对路径。",
+            "按 glob 模式查找文件，返回相对路径；支持 offset/limit 分页（默认 1000 条，最大 10000），输出含 has_more/next_offset；path 可选，默认整个工作区，full_access 或只读根内允许绝对路径。",
             json!({
                 "type": "object",
                 "properties": {

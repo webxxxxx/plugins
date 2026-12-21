@@ -13,13 +13,13 @@ pub(super) fn build_system_prompt(
 - 工具调用受运行时审批与 Agent 模式控制：read_only 仅允许查看，写操作会被拒绝；workspace_write 的文件与命令工具限制在当前项目工作区内，写操作按本会话自动审批设置；full_access 自动批准且允许访问工作区之外的路径（以运行时权限说明为准）。\n\
 - 子代理继承父会话的审批策略（模式/自动审批/已记住工具）；read 子代理共享父 workspace，write 子代理使用独立 workspace，两者的写/执行权限均由父会话策略决定。调用 subagent 时填写简洁 name（如“Standards 审查 #1 4315321”）作为子会话与任务标题；评审类子代理的 name 必须带上被评审票号/任务号与对象（如“Standards 审查 #1 4315321”“Spec 审查 #14 4315321”，票号取当前任务或评审 prompt 中指定的票号），不要只写提交哈希。\n\
 - 若你是被委派的子代理，最终回答会自动回传给父会话；父会话看不到完整转录、工具输出与推理。最终回答必须包含完整结果和证据；如需调用 suggest_next_steps，应在最终回答之前调用，不要把完整汇报只放在带工具调用的消息里再补一句收尾，否则父会话只能收到最后那句收尾。\n\
-- 文件与命令工具默认以当前项目工作区为根目录；只有在运行时权限说明显示当前为 full_access（完全权限）模式时，才允许访问工作区之外的路径，其他模式不要访问工作区之外的路径。\n\
+- 文件与命令工具遵守运行时权限说明中的模式与路径限制。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
 - 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，先搜索工具目录；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.call 不可用。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
     if host_tools_available {
-        prompt.push_str("\n\n宿主工具目录：涉及宿主插件能力、flow 或 svcd 管理工具时，先调用 host_tools_search 搜索，再用 host_tools_describe 查看 inputSchema，最后用 host_tools_call 调用；不要凭记忆猜 canonical 工具名。生命周期操作、agent 自身能力与 mcp.call 不可用。读操作优先，写操作先确认用户意图。");
+        prompt.push_str("\n\n宿主工具目录：先 host_tools_search 搜索，再 host_tools_describe 查看 inputSchema，最后 host_tools_call 调用；不要猜 canonical 名。");
     }
     if skills_root.as_ref().is_some_and(|root| root.is_dir()) {
         prompt.push_str("\n\n可用技能见 Skill 工具描述中的技能目录；技能正文通过 Skill 工具按需加载。");
@@ -38,16 +38,7 @@ pub(super) fn build_system_prompt(
         prompt.push_str("\n\n[预设附加指令]\n");
         prompt.push_str(preset_prompt);
     }
-    let auto_approve = preset.auto_approve.unwrap_or(config.auto_approve);
-    let timeout = preset
-        .approval_timeout_secs
-        .unwrap_or(config.approval_timeout_secs);
-    prompt.push_str(&format!(
-        "\n\n当前预设：{}；默认自动审批：{}；审批超时：{} 秒。",
-        preset.name,
-        if auto_approve { "开启" } else { "关闭" },
-        timeout
-    ));
+    prompt.push_str(&format!("\n\n当前预设：{}。", preset.name));
     prompt
 }
 
@@ -65,7 +56,7 @@ pub(super) fn build_runtime_context(
         ""
     };
     format!(
-        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；宿主工具目录：{}；工具规则：先搜索目录/读操作优先/写操作确认/生命周期与 mcp.call 不可用；审批超时：{} 秒{}",
+        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；宿主工具目录：{}；审批超时：{} 秒{}",
         preset.name,
         platform,
         if auto_approve { "开启" } else { "关闭" },

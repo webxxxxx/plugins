@@ -442,7 +442,7 @@ pub(super) fn compose_host_tool_description(
     };
     bound_description(
         &format!(
-            "[{plugin_display}] {purpose}。{effect}；生命周期操作（start/stop/restart/install/uninstall/upgrade）已禁用；调用前先 host_tools_search / host_tools_describe{schema_note}。"
+            "[{plugin_display}] {purpose}。{effect}；生命周期操作已禁用；调用前先 host_tools_search / host_tools_describe{schema_note}。"
         ),
         400,
     )

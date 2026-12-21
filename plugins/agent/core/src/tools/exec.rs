@@ -78,7 +78,7 @@ impl Tool for ExecTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "exec",
-            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码；默认超时 120 秒，可用 timeout_ms 按调用覆盖（1–600000）。长脚本或含 heredoc、引号、中文的命令先用文件工具写入脚本，再以 argv 启动脚本，避免在工具参数中多层转义；脚本可执行性仍依赖宿主环境。description 必填：用一句简短中文说明这条命令要做什么，思考过程会显示它而不是完整命令。",
+            "以 argv 数组直接启动命令（不经 shell）；cwd 可选，默认工作区，full_access 可用工作区外目录。返回 stdout/stderr 与退出码；默认超时 120 秒，可用 timeout_ms 覆盖（1–600000）。长脚本或含引号/中文的命令先写入脚本再以 argv 启动。description 必填：一句中文说明用途，显示在思考过程而非完整命令。",
             json!({
                 "type": "object",
                 "properties": {

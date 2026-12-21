@@ -2830,10 +2830,11 @@
         assert!(prompt.contains("不要凭记忆猜"));
         assert!(prompt.contains("评审类子代理"));
         assert!(prompt.contains("Standards 审查 #1 4315321"));
+        assert!(!prompt.contains("默认自动审批"), "系统提示不应重复运行时审批规则");
         let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));
         assert!(runtime.contains("宿主工具目录：已启用"));
-        assert!(runtime.contains("工具规则：先搜索目录"));
+        assert!(!runtime.contains("工具规则"));
         assert!(runtime.contains("默认自动审批：关闭"));
         let unavailable_prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), false);
         assert!(!unavailable_prompt.contains("host_tools_search"));

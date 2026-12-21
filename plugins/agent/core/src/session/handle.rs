@@ -68,7 +68,7 @@ impl Session {
         );
         if let Some(notes_path) = &notes_path {
             system_messages.push(Message::system(format!(
-                "[会话笔记]\n存储路径：{}\n使用 session_note 工具（action=read/append/replace）管理长任务进度与决策；也可用 read_file 只读该绝对路径。单篇上限 {} 字符，上下文压缩后会保留该路径。",
+                "[会话笔记]\n存储路径：{}\n用 session_note 管理进度/决策；单篇上限 {} 字符，压缩后保留路径；也可用 read_file 只读。",
                 notes_path.display(),
                 deps.context_policy.session_notes_max_chars
             )));

@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.98",
+      "date": "2026-12-22",
+      "changes": [
+        "继续压缩固定输入前缀：Skill 工具目录中单条技能描述截断到 100 字符；精简 read_file/write_file/edit_file/grep/glob/exec/subagent/jobs/session_note/web_search/web_fetch 与宿主工具说明；系统提示与运行时上下文去重（移除重复审批/工具规则、重复常驻工具提示），缩短会话笔记提示。审计样例固定请求体从 20.8k 字符降到约 11.2k 字符（约 -46%）。"
+      ]
+    },
+    {
       "version": "0.41.97",
       "date": "2026-12-22",
       "changes": [

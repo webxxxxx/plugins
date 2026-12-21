@@ -47,7 +47,7 @@ impl Tool for SubagentTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "subagent",
-            "启动一个拥有独立上下文窗口的子代理。read 子代理默认共享父会话 workspace；write 子代理必须提供独立 worktree/workspace，并取得自己的 workspace 写租约。子代理继承父会话的审批策略（模式/自动审批/已记住工具），写与执行权限由父会话策略决定。调用时请用 name 提供简短清晰的任务名；评审类子代理必须带上被评审票号/任务号与对象（如“Standards 审查 #1 4315321”），用于子会话与后台任务列表显示。返回有界最终输出、session_id、workspace、usage、状态统计与 spill 路径；完整工具事件只保留在子会话中，不重复回传父上下文。",
+            "启动拥有独立上下文窗口的子代理。read 子代理共享父 workspace；write 子代理需提供独立 workspace/worktree 并取得写租约；两者继承父会话审批策略。name 可选，用作子会话/任务标题，评审类子代理必须带上被评审票号/任务号与对象（如“Standards 审查 #1 4315321”）。返回有界最终输出、session_id、workspace、usage、状态统计与 spill 路径；完整事件留在子会话。",
             json!({
                 "type": "object",
                 "properties": {
