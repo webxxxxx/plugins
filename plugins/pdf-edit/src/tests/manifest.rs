@@ -149,29 +149,53 @@ fn manifest_bboxes_share_one_top_left_wording() {
 // ---------- 3. edit.outputSchema.required 补齐恒返回字段 ----------
 
 #[test]
-fn manifest_edit_output_schema_requires_every_always_returned_field() {
+fn manifest_edit_output_schema_covers_both_output_modes() {
     let m = manifest();
     let edit = capability(&m, "edit");
-    let required: Vec<String> = edit["outputSchema"]["required"]
-        .as_array()
-        .expect("outputSchema.required 应是数组")
-        .iter()
-        .map(|v| v.as_str().expect("required 项是字符串").to_string())
-        .collect();
+    let schema = &edit["outputSchema"];
+    let props = schema["properties"]
+        .as_object()
+        .expect("edit.outputSchema.properties");
+    for name in [
+        "out", "bytes", "edits", "fields", "images", "warnings", "$blob",
+    ] {
+        assert!(
+            props.contains_key(name),
+            "edit.outputSchema.properties 应有 {name}: {:?}",
+            props.keys().collect::<Vec<_>>()
+        );
+    }
 
-    // edit 的两个 return 分支（带 edits/fields/images 的原地改写、原样另存）在 file 模式下
-    // 都恒返回这六个字段；blob 模式不返回它们（见 `manifest_edit_declares_output_modes`）。
-    assert_eq!(
-        sorted(required),
-        vec![
-            "bytes".to_string(),
-            "edits".to_string(),
-            "fields".to_string(),
-            "images".to_string(),
-            "out".to_string(),
-            "warnings".to_string(),
-        ],
-        "edit.outputSchema.required 应正好是代码恒返回的六个字段"
+    // 两种 output 的返回结构不同：file 模式恒定六个字段，blob 模式只有 $blob。
+    // 把它们拆成 anyOf 两支，才不会让读 outputSchema 的人以为那六个字段恒返回。
+    let branches = schema["anyOf"]
+        .as_array()
+        .expect("edit.outputSchema.anyOf 应分 file / blob 两支");
+    assert_eq!(branches.len(), 2, "anyOf 应正好两支: {branches:?}");
+    let required_of = |branch: &Value| -> Vec<String> {
+        sorted(
+            branch["required"]
+                .as_array()
+                .expect("分支应有 required")
+                .iter()
+                .map(|v| v.as_str().expect("required 项是字符串").to_string())
+                .collect(),
+        )
+    };
+    let sets: Vec<Vec<String>> = branches.iter().map(required_of).collect();
+    let file_set: Vec<String> = sorted(
+        ["out", "bytes", "edits", "fields", "images", "warnings"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    );
+    assert!(
+        sets.contains(&file_set),
+        "应有 file 分支要求六个字段: {sets:?}"
+    );
+    assert!(
+        sets.contains(&vec!["$blob".to_string()]),
+        "应有 blob 分支只要求 $blob: {sets:?}"
     );
 }
 

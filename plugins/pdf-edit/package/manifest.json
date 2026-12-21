@@ -430,15 +430,30 @@
               "type": "string"
             },
             "description": "降级提示（例如字体没有可用度量、已降级为只改内容不重排）；没有降级时是空数组"
+          },
+          "$blob": {
+            "type": "string",
+            "description": "output: \"blob\" 时改好的 PDF 的 blob id（sha256:…）；宿主把它放进 structuredContent.$blob"
           }
         },
-        "required": [
-          "out",
-          "bytes",
-          "edits",
-          "fields",
-          "images",
-          "warnings"
+        "anyOf": [
+          {
+            "description": "output: file（缺省）的返回",
+            "required": [
+              "out",
+              "bytes",
+              "edits",
+              "fields",
+              "images",
+              "warnings"
+            ]
+          },
+          {
+            "description": "output: blob 的返回（不返回 out/bytes/edits/fields/images/warnings）",
+            "required": [
+              "$blob"
+            ]
+          }
         ]
       }
     },

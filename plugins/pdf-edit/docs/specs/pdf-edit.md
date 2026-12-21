@@ -75,7 +75,8 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   - `edit.edits[]` 新增 `insert`（`{ at?, text }`）/ `delete`（`{ from, len }`）/ `line_width` /
     `reflow`（默认 true）；
   - `edit` 输出新增 `warnings`（降级提示）/ `fields` / `images`（成功条数），与 `out` / `bytes` /
-    `edits` 一起恒返回；
+    `edits` 一起在 `output: "file"`（缺省）下恒返回；`output: "blob"`（pdf-edit-web-ui 票 03）
+    只返回 `$blob`，那六个字段带不出来；
   - `inspect` 的每页新增 `fields[]` / `images[]` / `ocr_suggested`；
   - `inspect.path` / `edit.path` / `edit.images[].path` 除磁盘路径外还接受宿主解析过的 blob 对象
     `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，

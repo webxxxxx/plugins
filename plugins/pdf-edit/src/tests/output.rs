@@ -142,6 +142,50 @@ fn edit_blob_output_rejects_out_and_overwrite() {
         msg.contains("互斥") && msg.contains("overwrite"),
         "错误应说清互斥的是 overwrite: {msg}"
     );
+
+    // 两个一起给时，消息要把两个都点出来（别只提第一个）。
+    let both = app.call(
+        "edit",
+        &json!({ "path": "a.pdf", "output": "blob", "out": "x.pdf", "overwrite": true }),
+    );
+    let msg = error_text(&both);
+    assert!(
+        msg.contains("out") && msg.contains("overwrite"),
+        "两个都给了就该两个都提: {msg}"
+    );
+
+    // `out: null` 等于没给（放行）；`overwrite: false` 也是「给了」（报错）——这条口径钉住。
+    let null_out = app.call(
+        "edit",
+        &json!({ "path": "a.pdf", "output": "blob", "out": null }),
+    );
+    assert!(
+        matches!(null_out, ToolOutcome::Blob { .. }),
+        "out: null 等于没给: {}",
+        show(&null_out)
+    );
+    let false_overwrite = app.call(
+        "edit",
+        &json!({ "path": "a.pdf", "output": "blob", "overwrite": false }),
+    );
+    assert!(
+        is_error(&false_overwrite),
+        "overwrite: false 也算给了 overwrite: {}",
+        show(&false_overwrite)
+    );
+}
+
+#[test]
+fn edit_blob_output_keeps_the_source_file_name() {
+    let (mut app, read_root, _write_root, _temp) = output_app("output-blob-name");
+    write_min_pdf(&read_root.join("report.pdf"));
+    let out = app.call("edit", &json!({ "path": "report.pdf", "output": "blob" }));
+    match out {
+        ToolOutcome::Blob { name, .. } => {
+            assert_eq!(name, "report.pdf", "结果名沿用输入 PDF 的文件名")
+        }
+        other => panic!("expected Blob, got {}", show(&other)),
+    }
 }
 
 #[test]

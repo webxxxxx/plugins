@@ -311,7 +311,7 @@ impl PdfEdit {
         )
     }
 
-    /// `edit`：把输入 PDF 写回到目标（02 阶段不改内容，只是原样另存）。
+    /// `edit`：把输入 PDF 改完写回（文字 / 表单 / 图片；无改动时是原样另存）。
     /// `output: "blob"`（票 03）时产物落到宿主 `incoming` 并返回 `$blob`，不写调用方给的磁盘路径。
     fn edit(&self, arguments: &Value) -> ToolOutcome {
         // 票 09：加密 / 权限受限 → 在拿到锁、检查 overwrite 之前就拒绝（一个字节都不写盘）。
@@ -324,32 +324,48 @@ impl PdfEdit {
             Err(e) => return ToolOutcome::error(e),
         };
         if output == EditOutput::Blob {
-            for key in ["out", "overwrite"] {
-                if arguments.get(key).is_some_and(|v| !v.is_null()) {
-                    return ToolOutcome::error(format!(
-                        "output: \"blob\" 与 {key} 互斥：blob 模式不写磁盘路径（要写盘就用 output: \"file\"）"
-                    ));
-                }
+            let clashes: Vec<&str> = ["out", "overwrite"]
+                .into_iter()
+                .filter(|key| arguments.get(*key).is_some_and(|v| !v.is_null()))
+                .collect();
+            if !clashes.is_empty() {
+                return ToolOutcome::error(format!(
+                    "output: \"blob\" 与 {} 互斥：blob 模式不写磁盘路径（要写盘就用 output: \"file\"）",
+                    clashes.join(" / ")
+                ));
             }
         }
-        let target = match output {
-            EditOutput::File => match self.resolve_out(arguments, &path) {
-                Ok(t) => t,
-                Err(e) => return ToolOutcome::error(e),
-            },
+        let (target, sink) = match output {
+            EditOutput::File => {
+                let target = match self.resolve_out(arguments, &path) {
+                    Ok(t) => t,
+                    Err(e) => return ToolOutcome::error(e),
+                };
+                (target, EditSink::File)
+            }
             // blob 模式不碰调用方的路径：产物先落在 temp 里，交付时读进 blob 并删掉。
-            EditOutput::Blob => match &self.temp_dir {
-                Some(temp) => temp.join(format!(
+            EditOutput::Blob => {
+                let temp = match &self.temp_dir {
+                    Some(t) => t,
+                    None => {
+                        return ToolOutcome::error(
+                            "SVCD_TEMP_DIR 未设置：output:\"blob\" 只在宿主里能用".to_string(),
+                        )
+                    }
+                };
+                let target = temp.join(format!(
                     "pdf-edit-out-{}-{}.pdf",
                     std::process::id(),
                     nanos_now()
-                )),
-                None => {
-                    return ToolOutcome::error(
-                        "SVCD_TEMP_DIR 未设置：output:\"blob\" 只在宿主里能用".to_string(),
-                    )
-                }
-            },
+                ));
+                (
+                    target,
+                    EditSink::Blob {
+                        temp,
+                        name: blob_name_of(&path),
+                    },
+                )
+            }
         };
         let overwrite = arguments
             .get("overwrite")
@@ -358,14 +374,14 @@ impl PdfEdit {
 
         // 先拿锁，再检查目标是否存在 —— 避免两个并发 edit 都通过检查后再都写。
         // blob 模式的产物路径是本次调用独有的，不需要锁，也不存在「已存在」。
-        let _guard = match output {
-            EditOutput::File => match Self::lock_path(&target) {
+        let _guard = match sink {
+            EditSink::File => match Self::lock_path(&target) {
                 Ok(g) => Some(g),
                 Err(e) => return ToolOutcome::error(e),
             },
-            EditOutput::Blob => None,
+            EditSink::Blob { .. } => None,
         };
-        if output == EditOutput::File && target.exists() && !overwrite {
+        if matches!(sink, EditSink::File) && target.exists() && !overwrite {
             return ToolOutcome::error(format!(
                 "目标 {} 已存在（需要 overwrite: true 才覆盖）",
                 target.display()
@@ -440,8 +456,8 @@ impl PdfEdit {
                 let _ = std::fs::remove_file(&tmp);
                 return ToolOutcome::error(format!("替换目标失败：{e}"));
             }
-            return self.deliver(
-                output,
+            return Self::deliver(
+                sink,
                 &target,
                 json!({
                     "out": target.display().to_string(),
@@ -472,8 +488,8 @@ impl PdfEdit {
             return ToolOutcome::error(format!("替换目标失败：{e}"));
         }
 
-        self.deliver(
-            output,
+        Self::deliver(
+            sink,
             &target,
             json!({
                 "out": target.display().to_string(),
@@ -486,21 +502,15 @@ impl PdfEdit {
         )
     }
 
-    /// 交付 `edit` 的产物：`file` 模式原样返回那份 JSON 结果；`blob` 模式把产物读进宿主
-    /// `incoming` 并返回 `$blob`（读完即删临时产物，调用方拿不到也不需要一个磁盘路径）。
-    fn deliver(&self, output: EditOutput, produced: &Path, fields: Value) -> ToolOutcome {
-        match output {
-            EditOutput::File => ToolOutcome::text(fields.to_string()),
-            EditOutput::Blob => {
-                let temp = match &self.temp_dir {
-                    Some(t) => t,
-                    None => {
-                        return ToolOutcome::error(
-                            "SVCD_TEMP_DIR 未设置：output:\"blob\" 只在宿主里能用".to_string(),
-                        )
-                    }
-                };
-                let bytes = match std::fs::read(produced) {
+    /// 交付 `edit` 的产物：`File` 原样返回那份 JSON 结果；`Blob` 把产物读进宿主 `incoming`
+    /// 并返回 `$blob`（中间产物用完即删——读失败也删，不在 temp 里留一份改好的 PDF）。
+    fn deliver(sink: EditSink, produced: &Path, result: Value) -> ToolOutcome {
+        match sink {
+            EditSink::File => ToolOutcome::text(result.to_string()),
+            EditSink::Blob { temp, name } => {
+                let bytes = std::fs::read(produced);
+                let _ = std::fs::remove_file(produced);
+                let bytes = match bytes {
                     Ok(b) => b,
                     Err(e) => {
                         return ToolOutcome::error(format!(
@@ -509,10 +519,9 @@ impl PdfEdit {
                         ))
                     }
                 };
-                let _ = std::fs::remove_file(produced);
                 let mut writer = match svcd_plugin::blob::BlobWriter::create_in(
                     temp,
-                    "edited.pdf",
+                    &name,
                     "application/pdf",
                 ) {
                     Ok(w) => w,
@@ -1787,6 +1796,24 @@ fn parse_edit_output(arguments: &Value) -> Result<EditOutput, String> {
         Some(Value::String(s)) if s == "blob" => Ok(EditOutput::Blob),
         Some(other) => Err(format!("output 只能是 \"file\" 或 \"blob\"，收到 {other}")),
     }
+}
+
+/// `edit` 产物的交付方式。`Blob` 带着它需要的东西（temp 根与结果名），
+/// 省得交付那一步再回头猜一次配置。
+enum EditSink<'a> {
+    /// 写盘：原样返回一份 JSON 结果。
+    File,
+    /// 交回调用方：落宿主 `incoming` 并返回 `$blob`。
+    Blob { temp: &'a Path, name: String },
+}
+
+/// `output: "blob"` 的结果名：沿用输入 PDF 的文件名（下载时能认出是哪份），取不到就 `edited.pdf`。
+fn blob_name_of(input: &Path) -> String {
+    input
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "edited.pdf".to_string())
 }
 
 /// 解析 `render` 的两个参数：`page`（必填，0 起整数）与 `dpi`（缺省 144，1..=300）。

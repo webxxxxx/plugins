@@ -86,6 +86,10 @@ labels: ["ready-for-agent", "enhancement"]
 - **旋转页降级**：检测到 `/Rotate` ≠ 0 的页，页面标警告并**关闭该页的叠框点选**，只留清单编辑。
 - **保存 / 另存语义**：保存 = `edit` 的 `blob` 模式 + 页面 `downloadBlob`；另存 = `edit` 的 `file` 模式 + `out` 填 `write_root` 相对路径并回显。`write_root` 未配置时照写，但页面顶部显式提示「另存可写到任意路径」。
 - 保存成功后在页面显示本次 `edits` / `fields` / `images` 计数与 `warnings`。
+  **实测约束（票 03 落地时发现）**：`output: "blob"` 的结果被宿主替换成 `resource_link` +
+  `structuredContent.$blob`，插件带不出那六个字段（`ToolOutcome::Blob` 只有 path/name/mime）。
+  所以「保存（blob）」这条路径**拿不到计数与 `warnings`**，只有「另存（file）」能拿到 —— 票 11
+  要么把计数显示限定在另存路径，要么先扩 SDK 让 blob 结果带载荷，二者选一。
 
 ### 边界与已知缺口
 - `max_bytes` 超限、加密 / 权限受限、扫描页（`ocr_suggested`）都只做**提示与降级**，不新做 OCR、不做解密。
