@@ -9,7 +9,7 @@ use crate::ids::TurnId;
 use crate::skills::{ExplicitInvocation, SkillCatalog, SkillError};
 use crate::store::SessionRecord;
 
-use super::{Session, ToolLoopControl};
+use super::{CompactionTrigger, Session, ToolLoopControl};
 
 /// 解析后的斜杠命令。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +115,13 @@ impl Session {
         let mut total_usage = None;
         let control = self
             .inner
-            .maybe_compact(TurnId::from(0), &cancel, &tx, &mut total_usage, true)
+            .maybe_compact(
+                TurnId::from(0),
+                &cancel,
+                &tx,
+                &mut total_usage,
+                CompactionTrigger::Manual,
+            )
             .await;
         drop(tx);
         let mut events = Vec::new();

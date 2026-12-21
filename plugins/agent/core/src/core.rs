@@ -319,6 +319,7 @@ impl Core {
             .reserve(lease, SessionKind::TopLevel)?;
         let next_turn = next_turn_from_records(&loaded.records);
         let messages = repair_interrupted_tool_calls(loaded.messages);
+        let messages = apply_tool_result_prunes(messages, &loaded.records);
         let restored = restore_context(&loaded.records, messages.len());
         Ok(Session::resume(
             loaded.meta,
@@ -334,6 +335,26 @@ impl Core {
     pub async fn delete_session(&self, session_id: SessionId) -> Result<bool, CoreError> {
         Ok(self.inner.deps.store.delete_session(session_id).await?)
     }
+}
+
+/// 会话恢复时把已持久化的工具结果修剪应用到模型历史；原始消息记录保持不变。
+fn apply_tool_result_prunes(mut messages: Vec<Message>, records: &[SessionRecord]) -> Vec<Message> {
+    for record in records {
+        let SessionRecord::ToolResultPruned {
+            tool_call_id,
+            content,
+            ..
+        } = record
+        else {
+            continue;
+        };
+        if let Some(message) = messages.iter_mut().find(|message| {
+            message.role == Role::Tool && message.tool_call_id.as_deref() == Some(tool_call_id)
+        }) {
+            message.content = content.clone();
+        }
+    }
+    messages
 }
 
 /// 会话恢复时为中断的 assistant tool_calls 补齐合成 tool 结果，保证模型消息序列合法。

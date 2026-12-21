@@ -39,6 +39,13 @@ use crate::tool::{
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// 同一批并发安全工具调用同时在飞的上限。
 const MAX_PARALLEL_TOOL_CALLS: usize = 10;
+/// 压缩触发前先修剪超过该字符数的工具结果，避免超大输出占据最近上下文窗口。
+const TOOL_RESULT_PRUNE_THRESHOLD_CHARS: usize = 8_192;
+const TOOL_RESULT_PRUNE_HEAD_CHARS: usize = 4_096;
+const TOOL_RESULT_PRUNE_TAIL_CHARS: usize = 1_024;
+const TOOL_RESULT_PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\n\n";
+/// 提供方确认上下文窗口超限后，最多压缩并重试请求的次数。
+const MAX_CONTEXT_OVERFLOW_RETRIES: usize = 1;
 
 pub(crate) mod commands;
 pub(crate) mod hook;
@@ -486,6 +493,16 @@ enum ToolLoopControl {
     Stop,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompactionTrigger {
+    /// 压力达到阈值时的自动压缩，先修剪；仍超阈值才摘要。
+    Pressure,
+    /// `/compact` 手动压缩。
+    Manual,
+    /// 提供方确认上下文窗口超限后的恢复压缩，忽略阈值与近期保留。
+    Overflow,
+}
+
 /// 单个工具调用在并行池中的执行结果。
 struct ToolRunOutcome {
     call: ToolCall,
@@ -737,14 +754,21 @@ impl SessionInner {
             history.push(user_message);
         }
         let mut total_usage = None;
+        let mut overflow_retries = 0_usize;
 
-        loop {
+        'turn: loop {
             if let Err(error) = self.deliver_steering(turn_id, &tx).await {
                 send_store_error(&tx, turn_id, error).await;
                 return;
             }
             if let ToolLoopControl::Stop = self
-                .maybe_compact(turn_id, &cancel, &tx, &mut total_usage, false)
+                .maybe_compact(
+                    turn_id,
+                    &cancel,
+                    &tx,
+                    &mut total_usage,
+                    CompactionTrigger::Pressure,
+                )
                 .await
             {
                 return;
@@ -769,6 +793,22 @@ impl SessionInner {
                 Err(error) => {
                     if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
                         send_cancelled(&tx, turn_id).await;
+                    } else if error.is_context_window_exceeded()
+                        && overflow_retries < MAX_CONTEXT_OVERFLOW_RETRIES
+                    {
+                        overflow_retries += 1;
+                        if let ToolLoopControl::Continue = self
+                            .maybe_compact(
+                                turn_id,
+                                &cancel,
+                                &tx,
+                                &mut total_usage,
+                                CompactionTrigger::Overflow,
+                            )
+                            .await
+                        {
+                            continue 'turn;
+                        }
                     } else {
                         let error = CoreError::Model(error);
                         self.persist_turn_error(turn_id, &error).await;
@@ -792,6 +832,7 @@ impl SessionInner {
                         finish_reason,
                         usage,
                     }) => {
+                        overflow_retries = 0;
                         {
                             let mut anchor = self
                                 .request_anchor
@@ -854,6 +895,24 @@ impl SessionInner {
                         break tool_calls;
                     }
                     Some(ModelEvent::Error(error)) => {
+                        if error.is_context_window_exceeded()
+                            && overflow_retries < MAX_CONTEXT_OVERFLOW_RETRIES
+                        {
+                            overflow_retries += 1;
+                            if let ToolLoopControl::Continue = self
+                                .maybe_compact(
+                                    turn_id,
+                                    &cancel,
+                                    &tx,
+                                    &mut total_usage,
+                                    CompactionTrigger::Overflow,
+                                )
+                                .await
+                            {
+                                continue 'turn;
+                            }
+                            return;
+                        }
                         self.persist_turn_error(turn_id, &CoreError::Model(error.clone()))
                             .await;
                         let _ = tx.send(AgentEvent::Model(ModelEvent::Error(error))).await;
@@ -1018,20 +1077,68 @@ impl SessionInner {
         context
     }
 
+    async fn prune_tool_results(
+        &self,
+        turn_id: TurnId,
+    ) -> Result<usize, SessionStoreError> {
+        let replacements: Vec<(String, String)> = {
+            let history = self.history.lock().await;
+            history
+                .iter()
+                .filter(|message| message.role == Role::Tool)
+                .filter_map(|message| {
+                    let tool_call_id = message.tool_call_id.as_deref()?;
+                    prune_tool_result_content(&message.content)
+                        .map(|content| (tool_call_id.to_string(), content))
+                })
+                .collect()
+        };
+        for (tool_call_id, content) in &replacements {
+            self.deps
+                .store
+                .append(
+                    self.id,
+                    SessionRecord::ToolResultPruned {
+                        turn_id,
+                        tool_call_id: tool_call_id.clone(),
+                        content: content.clone(),
+                    },
+                )
+                .await?;
+        }
+        if !replacements.is_empty() {
+            let mut history = self.history.lock().await;
+            for message in history.iter_mut() {
+                if message.role != Role::Tool {
+                    continue;
+                }
+                let Some(tool_call_id) = message.tool_call_id.as_deref() else {
+                    continue;
+                };
+                if let Some((_, content)) =
+                    replacements.iter().find(|(id, _)| id == tool_call_id)
+                {
+                    message.content = content.clone();
+                }
+            }
+        }
+        Ok(replacements.len())
+    }
+
     async fn maybe_compact(
         &self,
         turn_id: TurnId,
         cancel: &CancelToken,
         tx: &mpsc::Sender<AgentEvent>,
         total_usage: &mut Option<Usage>,
-        force: bool,
+        trigger: CompactionTrigger,
     ) -> ToolLoopControl {
         let policy = self.deps.context_policy;
-        let messages = {
+        let mut messages = {
             let history = self.history.lock().await;
             history.clone()
         };
-        let (summary, retained_from) = {
+        let (mut summary, mut retained_from) = {
             let state = self.context.lock().expect("context lock poisoned");
             (
                 state.summary.clone(),
@@ -1045,21 +1152,62 @@ impl SessionInner {
             retained_from,
         ));
         let tool_specs = self.available_specs();
-        let tokens_before = self
+        let mut tokens_before = self
             .anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
-        if !force && tokens_before < policy.trigger_threshold() {
+        if trigger == CompactionTrigger::Pressure
+            && tokens_before < policy.trigger_threshold()
+        {
             return ToolLoopControl::Continue;
         }
-        let active = &messages[retained_from..];
-        let mut keep_count = policy.keep_count(active);
-        while keep_count < active.len() && active[active.len() - keep_count].role == Role::Tool {
-            keep_count += 1;
-        }
-        if keep_count >= active.len() {
-            if active.iter().any(|message| message.role == Role::Tool) {
-                keep_count = 0;
-            } else {
+        let pruned = match self.prune_tool_results(turn_id).await {
+            Ok(pruned) => pruned,
+            Err(error) => {
+                send_store_error(tx, turn_id, error).await;
+                return ToolLoopControl::Stop;
+            }
+        };
+        if pruned > 0 {
+            messages = {
+                let history = self.history.lock().await;
+                history.clone()
+            };
+            let state = self.context.lock().expect("context lock poisoned");
+            summary = state.summary.clone();
+            retained_from = state.retained_from.min(messages.len());
+            drop(state);
+            before = self.context_messages();
+            before.extend(assemble_context(
+                summary.as_deref(),
+                &messages,
+                retained_from,
+            ));
+            tokens_before =
+                self.anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
+            if trigger == CompactionTrigger::Pressure
+                && tokens_before < policy.trigger_threshold()
+            {
+                // 仅修剪工具结果就已解除压力，跳过摘要模型调用。
                 return ToolLoopControl::Continue;
+            }
+        }
+        let active = &messages[retained_from..];
+        let mut keep_count = if trigger == CompactionTrigger::Overflow {
+            0
+        } else {
+            policy.keep_count(active)
+        };
+        if keep_count > 0 {
+            while keep_count < active.len()
+                && active[active.len() - keep_count].role == Role::Tool
+            {
+                keep_count += 1;
+            }
+            if keep_count >= active.len() {
+                if active.iter().any(|message| message.role == Role::Tool) {
+                    keep_count = 0;
+                } else {
+                    return ToolLoopControl::Continue;
+                }
             }
         }
         if keep_count > 0
@@ -1074,7 +1222,7 @@ impl SessionInner {
         let keep_start = messages.len() - keep_count;
         let old_messages = &messages[retained_from..keep_start];
         if old_messages.is_empty()
-            || (!force
+            || (trigger == CompactionTrigger::Pressure
                 && old_messages
                     .iter()
                     .all(|message| message.role == Role::System))
@@ -1837,6 +1985,22 @@ fn sanitize_summary_text(text: &str) -> String {
 }
 
 /// 摘要模型多次输出工具调用标记时的确定性降级摘要，避免中断用户回合。
+/// 超大工具结果只保留头尾，中间以固定标记替代；原文仍保留在会话日志中。
+fn prune_tool_result_content(content: &str) -> Option<String> {
+    let total = content.chars().count();
+    if total <= TOOL_RESULT_PRUNE_THRESHOLD_CHARS {
+        return None;
+    }
+    let head: String = content.chars().take(TOOL_RESULT_PRUNE_HEAD_CHARS).collect();
+    let tail: String = content
+        .chars()
+        .skip(total - TOOL_RESULT_PRUNE_TAIL_CHARS)
+        .collect();
+    Some(format!(
+        "{head}{TOOL_RESULT_PRUNE_MARKER}{tail}"
+    ))
+}
+
 const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;
 
 fn summary_char_budget(policy: ContextPolicy) -> usize {

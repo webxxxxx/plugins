@@ -782,6 +782,303 @@ async fn compaction_drops_oversized_retained_tool_outputs_and_bounds_summary_req
     session.close();
 }
 
+struct PruneOnlyProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+    summary_calls: Arc<Mutex<usize>>,
+}
+
+#[async_trait]
+impl ModelProvider for PruneOnlyProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let is_summary = request.messages.first().is_some_and(|message| {
+            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        });
+        self.requests.lock().expect("requests lock").push(request);
+        if is_summary {
+            *self.summary_calls.lock().expect("summary calls") += 1;
+            let text = "UNEXPECTED_SUMMARY".to_string();
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant(text),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        let call_index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        let text = if call_index == 0 {
+            let calls = vec![ToolCall::new("huge_1", "huge_output", "{}")];
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(calls),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        } else if call_index == 1 {
+            "pruned done".to_string()
+        } else {
+            "resumed done".to_string()
+        };
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta(text.clone()),
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant(text),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn pressure_prunes_oversized_tool_results_without_summary_and_resume_reapplies() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let summary_calls = Arc::new(Mutex::new(0));
+    let provider = Arc::new(PruneOnlyProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+        summary_calls: Arc::clone(&summary_calls),
+    });
+    let policy = ContextPolicy::new(20_000)
+        .with_compaction_threshold(15_000)
+        .with_keep_recent_tokens(8_000);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy)
+            .with_tool(Arc::new(HugeOutputTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let events: Vec<AgentEvent> = session
+        .run("inspect huge output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    assert_eq!(*summary_calls.lock().expect("summary calls"), 0);
+    {
+        let requests = requests.lock().expect("requests lock");
+        let second = requests.get(1).expect("second request");
+        let tool = second
+            .messages
+            .iter()
+            .find(|message| message.role == Role::Tool)
+            .expect("tool result message");
+        assert!(tool.content.contains("[... tool result middle pruned ...]"));
+        assert!(tool.content.chars().count() < TOOL_RESULT_LIMIT);
+    }
+    session.close();
+
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    assert!(
+        loaded
+            .records
+            .iter()
+            .any(|record| matches!(record, SessionRecord::ToolResultPruned { .. })),
+        "应持久化修剪记录"
+    );
+    assert!(
+        loaded
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Tool && message.content.len() > 100_000),
+        "存储层仍保留原始工具结果供查看"
+    );
+
+    let resumed = core
+        .resume_session(session_id)
+        .await
+        .expect("resume session");
+    let resumed_events: Vec<AgentEvent> = resumed
+        .run("after resume")
+        .await
+        .expect("resume run")
+        .collect()
+        .await;
+    assert!(!resumed_events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = requests.lock().expect("requests lock");
+    let last = requests.last().expect("last request");
+    let tool = last
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("resumed tool result message");
+    assert!(tool.content.contains("[... tool result middle pruned ...]"));
+    assert!(tool.content.len() < 100_000);
+    resumed.close();
+}
+
+const TOOL_RESULT_LIMIT: usize = 8_192;
+
+struct OverflowRecoveryProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+    summary_calls: Arc<Mutex<usize>>,
+}
+
+#[async_trait]
+impl ModelProvider for OverflowRecoveryProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let is_summary = request.messages.first().is_some_and(|message| {
+            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        });
+        self.requests.lock().expect("requests lock").push(request);
+        if is_summary {
+            *self.summary_calls.lock().expect("summary calls") += 1;
+            let text = "OVERFLOW_SUMMARY".to_string();
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant(text),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        let call_index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        if call_index == 0 {
+            let calls = vec![ToolCall::new("huge_1", "huge_output", "{}")];
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(calls),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        if call_index == 1 {
+            return Err(ModelError::Provider(
+                "HTTP 400: {\"error\":{\"message\":\"This model's maximum context length is 1048576 tokens. However, you requested 1301933 tokens.\"}}".to_string(),
+            ));
+        }
+        let text = "recovered done".to_string();
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::TextDelta(text.clone()),
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant(text),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn context_overflow_prunes_compacts_and_retries_once() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let summary_calls = Arc::new(Mutex::new(0));
+    let provider = Arc::new(OverflowRecoveryProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+        summary_calls: Arc::clone(&summary_calls),
+    });
+    let policy = ContextPolicy::new(1_000_000).with_compaction_threshold(750_000);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy)
+            .with_tool(Arc::new(HugeOutputTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect huge output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { .. })),
+        "溢出重试成功后不应报错：{events:?}"
+    );
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { summary, .. } if summary == "OVERFLOW_SUMMARY")));
+    assert_eq!(*summary_calls.lock().expect("summary calls"), 1);
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 4, "工具调用、溢出失败、摘要、重试请求");
+    let final_request = requests.last().expect("final request");
+    assert!(final_request
+        .messages
+        .iter()
+        .any(|message| message.content.contains("OVERFLOW_SUMMARY")));
+    assert!(final_request
+        .messages
+        .iter()
+        .all(|message| message.content.len() < 100_000));
+    drop(requests);
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session.id())
+        .await
+        .expect("load")
+        .expect("session");
+    assert!(loaded
+        .records
+        .iter()
+        .any(|record| matches!(record, SessionRecord::ToolResultPruned { .. })));
+    assert!(!loaded
+        .records
+        .iter()
+        .any(|record| matches!(record, SessionRecord::Error { .. })));
+    session.close();
+}
+
+#[test]
+fn model_error_classifies_context_window_exceeded() {
+    let overflow = ModelError::Provider(
+        "HTTP 400: {\"error\":{\"message\":\"This model's maximum context length is 1048576 tokens.\"}}"
+            .to_string(),
+    );
+    assert!(overflow.is_context_window_exceeded());
+    let other = ModelError::Provider("HTTP 400: invalid model".to_string());
+    assert!(!other.is_context_window_exceeded());
+    assert!(!ModelError::Transport("timeout".to_string()).is_context_window_exceeded());
+}
+
 #[tokio::test]
 async fn compaction_uses_anchored_context_pressure() {
     let temp = tempfile::tempdir().expect("tempdir");
