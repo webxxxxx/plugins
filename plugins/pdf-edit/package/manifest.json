@@ -3,7 +3,7 @@
   "id": "pdf-edit",
   "name": "pdf-edit",
   "version": "0.1.0",
-  "desc": "编辑 PDF：改文字/样式、改 AcroForm 表单字段、替换或新增图片。inspect 逐页给出可编辑性、文字行、表单字段与图片清单；edit 原子写回文字改动、字段值与图片（不新增字段、不拍平）。",
+  "desc": "编辑 PDF：改文字/样式、改 AcroForm 表单字段、替换或新增图片。inspect 逐页给出可编辑性、文字行、表单字段与图片清单；edit 原子写回文字改动、字段值与图片（不新增字段、不拍平）；render 把某一页渲染成 PNG（blob）。",
   "category": "tools",
   "protocol": 1,
   "modes": [
@@ -431,6 +431,56 @@
           "fields",
           "images",
           "warnings"
+        ]
+      }
+    },
+    {
+      "name": "render",
+      "desc": "把 PDF 的某一页渲染成 PNG，作为 blob 交回调用方（网页端用 downloadBlob 取字节）。入参 path（接受网页端的 {\"$blob\": …}，宿主解析成临时副本、不受 read_root 约束）+ page（0 起）+ dpi（缺省 144，允许 1..=300）；像素尺寸 ≈ 页尺寸(pt) × dpi / 72。使用 pdf_oxide 自带的栅格化器（不引 pdfium）。与 inspect / edit 过同一道拒绝闸门（[need_password] / [permissions_deny_modify] / [encrypted_no_writeback]）与同一份 read_root / max_bytes 边界；page 越界、dpi 非法报错。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "object"
+            ],
+            "minLength": 1,
+            "description": "PDF 路径；配置了 read_root 时相对路径从该目录解析。网页端上传后传 {\"$blob\": \"sha256:…\"}，宿主把它解析成 {\"path\": …} 再交给插件（那份临时副本不受 read_root 约束）"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "要渲染的页号（0 起）；越界报错并说明总页数"
+          },
+          "dpi": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300,
+            "description": "渲染分辨率，缺省 144"
+          }
+        },
+        "required": [
+          "path",
+          "page"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "$blob": {
+            "type": "string",
+            "description": "PNG 的 blob id（sha256:…）"
+          },
+          "size": {
+            "type": "integer",
+            "description": "PNG 字节数"
+          }
+        },
+        "required": [
+          "$blob"
         ]
       }
     }

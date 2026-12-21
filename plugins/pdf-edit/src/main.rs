@@ -17,7 +17,12 @@ mod metrics;
 
 const CAP_INSPECT: &str = "inspect";
 const CAP_EDIT: &str = "edit";
+const CAP_RENDER: &str = "render";
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// `render` 的 dpi 缺省值。
+const DEFAULT_RENDER_DPI: u32 = 144;
+/// `render` 允许的最大 dpi（再高就只能撞 pdf_oxide 的像素上限了）。
+const MAX_RENDER_DPI: u64 = 300;
 
 struct PdfEdit {
     /// 读根目录（config.json 的 read_root；空表示不限制）。
@@ -26,6 +31,8 @@ struct PdfEdit {
     write_root: Option<PathBuf>,
     /// 单个 PDF 大小上限（config.json 的 max_bytes；默认 64 MiB）。
     max_bytes: u64,
+    /// 宿主给的 temp 根（`$SVCD_TEMP_DIR`）：blob 结果落在 `<temp>/incoming/`。
+    temp_dir: Option<PathBuf>,
 }
 
 /// 进程内的路径锁表：同一路径的写回串行化。
@@ -34,7 +41,9 @@ static PATH_LOCKS: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 impl PdfEdit {
     fn new(context: &Context) -> Self {
         let cfg = context.config_json().ok().flatten();
-        Self::from_config(cfg.as_ref()).unwrap_or_else(|_| Self::empty())
+        let mut app = Self::from_config(cfg.as_ref()).unwrap_or_else(|_| Self::empty());
+        app.temp_dir = context.temp_dir().map(|p| p.to_path_buf());
+        app
     }
 
     fn empty() -> Self {
@@ -42,6 +51,7 @@ impl PdfEdit {
             read_root: None,
             write_root: None,
             max_bytes: DEFAULT_MAX_BYTES,
+            temp_dir: None,
         }
     }
 
@@ -62,7 +72,14 @@ impl PdfEdit {
             read_root,
             write_root,
             max_bytes,
+            temp_dir: None,
         })
+    }
+
+    /// 指定 blob 落盘的 temp 根（测试用；生产走 `new(context)` 里 `$SVCD_TEMP_DIR`）。
+    fn with_temp_dir(mut self, temp: &Path) -> Self {
+        self.temp_dir = Some(temp.to_path_buf());
+        self
     }
 
     /// 把 arguments.path 解析成真实路径（磁盘路径或宿主解析过的 blob 对象）。
@@ -437,6 +454,89 @@ impl PdfEdit {
             })
             .to_string(),
         )
+    }
+
+    /// `render`：把第 `page`（0 起）页渲染成 PNG，作为 blob 交回调用方。
+    /// 与 `inspect` / `edit` 过同一道拒绝闸门与同一份 `read_root` / `max_bytes` 边界。
+    fn render(&self, arguments: &Value) -> ToolOutcome {
+        let path = match self.resolve_path(arguments) {
+            Ok(p) => p,
+            Err(e) => return ToolOutcome::error(e),
+        };
+        let size = match std::fs::metadata(&path) {
+            Ok(m) => m.len(),
+            Err(e) => return ToolOutcome::error(format!("读取 {} 失败：{e}", path.display())),
+        };
+        if size > self.max_bytes {
+            return ToolOutcome::error(format!(
+                "{} 超过大小上限（{} > {} 字节）",
+                path.display(),
+                size,
+                self.max_bytes
+            ));
+        }
+        if let Some(msg) = guard::rejection(&path) {
+            return ToolOutcome::error(msg);
+        }
+
+        let page = match arguments.get("page") {
+            None | Some(Value::Null) => return ToolOutcome::error("缺少参数 page".to_string()),
+            Some(v) => match v.as_u64() {
+                Some(n) => n as usize,
+                None => return ToolOutcome::error(format!("page 必须是 0 起的整数，收到 {v}")),
+            },
+        };
+        let dpi = match arguments.get("dpi") {
+            None | Some(Value::Null) => DEFAULT_RENDER_DPI,
+            Some(v) => match v.as_u64() {
+                Some(n) if (1..=MAX_RENDER_DPI).contains(&n) => n as u32,
+                _ => {
+                    return ToolOutcome::error(format!(
+                        "dpi 必须是 1..={MAX_RENDER_DPI} 之间的整数，收到 {v}"
+                    ))
+                }
+            },
+        };
+        let temp = match &self.temp_dir {
+            Some(t) => t,
+            None => {
+                return ToolOutcome::error(
+                    "SVCD_TEMP_DIR 未设置：render 只在宿主里能返回 blob".to_string(),
+                )
+            }
+        };
+
+        let doc = match pdf_oxide::PdfDocument::open(&path) {
+            Ok(d) => d,
+            Err(e) => return ToolOutcome::error(format!("打开 PDF 失败：{e}")),
+        };
+        let page_count = match doc.page_count() {
+            Ok(n) => n,
+            Err(e) => return ToolOutcome::error(format!("读页数失败：{e}")),
+        };
+        if page >= page_count {
+            return ToolOutcome::error(format!(
+                "page {page} 越界：这份 PDF 只有 {page_count} 页（0 起）"
+            ));
+        }
+        let options = pdf_oxide::rendering::RenderOptions::with_dpi(dpi);
+        let image = match pdf_oxide::rendering::render_page(&doc, page, &options) {
+            Ok(i) => i,
+            Err(e) => return ToolOutcome::error(format!("渲染第 {page} 页失败：{e}")),
+        };
+
+        let mut writer = match svcd_plugin::blob::BlobWriter::create_in(
+            temp,
+            &format!("page-{page}.png"),
+            "image/png",
+        ) {
+            Ok(w) => w,
+            Err(e) => return ToolOutcome::error(format!("创建 blob 失败：{e}")),
+        };
+        if let Err(e) = writer.write_all(image.as_bytes()) {
+            return ToolOutcome::error(format!("写 PNG 失败：{e}"));
+        }
+        writer.finish()
     }
 
     /// 同一路径的写回锁（进程内）。
@@ -1603,12 +1703,13 @@ impl Drop for PathLockGuard {
 }
 
 impl Plugin for PdfEdit {
-    const CAPABILITIES: &'static [&'static str] = &[CAP_INSPECT, CAP_EDIT];
+    const CAPABILITIES: &'static [&'static str] = &[CAP_INSPECT, CAP_EDIT, CAP_RENDER];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
             CAP_INSPECT => self.inspect(arguments),
             CAP_EDIT => self.edit(arguments),
+            CAP_RENDER => self.render(arguments),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
