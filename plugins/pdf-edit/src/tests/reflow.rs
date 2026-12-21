@@ -324,32 +324,38 @@ fn edit_reflow_false_keeps_single_line() {
 #[test]
 fn edit_reflow_breaks_between_cjk_characters() {
     let (mut app, read_root, write_root) = setup("reflow-cjk");
-    write_min_pdf(&read_root.join("a.pdf"));
+    // 简单字体只有靠自定义 /ToUnicode 才编得出 CJK 码位（corpus 里的码 1→世、2→界）；
+    // 用 Helvetica 插 CJK 现在会因缺字报错（见 tests::glyph）。
+    corpus::write_cjk_mapped_font_pdf(&read_root.join("a.pdf"));
 
-    // Helvetica 的 ASCII 表里没有 CJK，按 500/1000 em（12pt → 6pt）兜底：
-    // "Hello" = 27.336pt，行宽 40pt → 一行只能再放 2 个 CJK 字，剩下的必须在字间断开。
+    // 度量：/Widths 只给了码 1/2 的宽度，CJK 码位查不到 → 按 500/1000 em（12pt → 6pt）兜底：
+    // 行宽 40pt 一行只放得下 6 个，16 个 CJK 字必须在字间断开。
     let out = app.call("edit", &json!({
         "path": "a.pdf",
         "edits": [{
-            "find": "Hello",
-            "insert": { "at": 5, "text": "世界世界世界世界世界世界" },
+            "find": "世界世界世界",
+            "text": "世界世界世界世界世界世界世界世界",
             "line_width": 40
         }],
     }));
     assert!(!is_error(&out), "CJK 插入应能断行: {}", show(&out));
 
-    // 简单字体编不出 CJK 码位（缺字报错是票 06 的事），所以这里看内容流的结构：
     // 断成多行 = 多个 Tj + 换行 T*。
     let ops = operator_names(&write_root.join("a.pdf"));
     let tj = ops.iter().filter(|o| *o == "Tj").count();
-    assert!(tj >= 3, "12 个 CJK 字在 40pt 行宽下应断成多行（当前 {tj} 个 Tj）: {ops:?}");
+    assert!(tj >= 3, "16 个 CJK 字在 40pt 行宽下应断成多行（当前 {tj} 个 Tj）: {ops:?}");
     assert!(ops.iter().any(|o| o == "T*"), "换行应写成 T*: {ops:?}");
+    assert_eq!(
+        squash(&extract_pdf_text(&write_root.join("a.pdf"))),
+        squash("世界世界世界世界世界世界世界世界"),
+        "断行后拼回去应是新文本"
+    );
 }
 
-// ---------- 11. 字体没有可用度量 → 报错（票 06 会改成降级 + warnings） ----------
+// ---------- 11. 字体没有可用度量 → 降级「只改内容不重排」+ warnings ----------
 
 #[test]
-fn edit_reflow_rejects_font_without_metrics() {
+fn edit_reflow_degrades_when_font_has_no_metrics() {
     let (mut app, read_root, write_root) = setup("reflow-nometrics");
     // /BaseFont /Arial：既不是标准 14、也没有 /Widths、也没有嵌入字体程序。
     write_pdf_with_basefont(&read_root.join("a.pdf"), "Arial");
@@ -358,11 +364,26 @@ fn edit_reflow_rejects_font_without_metrics() {
         "path": "a.pdf",
         "edits": [{ "find": "Hello", "insert": { "at": 5, "text": " world" } }],
     }));
-    assert!(is_error(&out), "没有度量应报错: {}", show(&out));
-    let message = error_message(&out);
-    assert!(message.contains("errors"), "应返回 errors[]: {message}");
-    assert!(message.contains("没有可用度量"), "消息应说明没有度量: {message}");
-    assert!(!write_root.join("a.pdf").exists(), "整批不写盘");
+    assert!(!is_error(&out), "没有度量不该报错，应降级: {}", show(&out));
+
+    let v: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("edit JSON");
+    let warnings = v["warnings"].as_array().expect("warnings 应是数组");
+    assert!(!warnings.is_empty(), "降级应给一条警告: {v}");
+    let warning = warnings[0].as_str().unwrap_or_default();
+    assert!(warning.contains("Arial"), "警告应点出字体名: {warning}");
+    assert!(
+        warning.contains("降级") && warning.contains("不重排"),
+        "警告应说明已降级为只改内容不重排: {warning}"
+    );
+
+    // 内容照改：输出文件存在，文字已换成新文本（不重排 → 仍是一行）。
+    let out_pdf = write_root.join("a.pdf");
+    assert!(out_pdf.exists(), "降级路径仍应写出文件");
+    assert_eq!(
+        lines_of(&extract_pdf_text(&out_pdf)),
+        vec!["Hello world"],
+        "内容应已改写，且不重排"
+    );
 }
 
 // ---------- 8. 度量来源：标准 14（无 /Widths）与嵌入字体 ----------

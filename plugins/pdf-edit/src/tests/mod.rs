@@ -4,6 +4,7 @@
 //! - `text`：03 文字内容改写（lopdf 原地改 Tj/TJ）
 //! - `style`：04 文字样式（字号 / 颜色 / 字重）
 //! - `reflow`：05 文字增删 + 行内重排（按行宽断行）
+//! - `glyph`：06 编不出来的字报错（逐字列出缺字，不静默换 `?`）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
 //! - `acceptance`：票 10 验收断言（只测外部行为 + 文本抽取比对）
 
@@ -14,6 +15,7 @@ use std::fs;
 mod acceptance;
 mod boundary;
 mod corpus;
+mod glyph;
 mod reflow;
 mod style;
 mod text;
@@ -117,6 +119,41 @@ pub(crate) fn write_two_line_pdf(path: &std::path::Path) {
     let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", catalog_id);
     doc.save(path).expect("save two-line pdf");
+}
+
+/// `TJ` 数组写一行文字的 PDF：`[(Hel) -20 (lo)]` → 解出来是 "Hello"（字距 -20 不插空格）。
+pub(crate) fn write_tj_pdf(path: &std::path::Path) {
+    use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font_id } });
+    let content = Content {
+        operations: vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+            Operation::new("TJ", vec![Object::Array(vec![
+                Object::string_literal("Hel"),
+                Object::Integer(-20),
+                Object::string_literal("lo"),
+            ])]),
+            Operation::new("ET", vec![]),
+        ],
+    };
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+        "Resources" => resources_id,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    });
+    let pages = dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 };
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).expect("save tj pdf");
 }
 
 /// 带自定义 `/BaseFont` 的 1 页 1 行 PDF（Hello，Tf 12）。

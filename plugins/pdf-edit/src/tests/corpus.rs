@@ -5,6 +5,8 @@
 //!   每个字段既是 Field 又是 Widget 注释、都带 `/Rect`，`/AcroForm /Fields` 登记它们
 //! - `write_image_pdf`：页面上的位图 Image XObject（8x8 原始 RGB，FlateDecode）+ 一行文字
 //! - `write_subset_font_pdf`：嵌入 TrueType 字体（`/FontFile2` + `/Widths` + `/ToUnicode`）
+//! - `write_narrow_subset_font_pdf`：窄子集字体（Differences 只登记 9 个字形、无 `/ToUnicode`）
+//! - `write_cjk_mapped_font_pdf`：靠自定义 `/ToUnicode` 编得出 CJK 码位的字体
 //! - `write_scanned_pdf`：整页一张图、**没有文字层**
 //! - `write_encrypted_pdf`：standard security handler 加密（空用户密码）
 //!
@@ -290,23 +292,7 @@ pub(crate) fn write_subset_font_pdf(path: &Path) -> bool {
 
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
-
-    // 字体流：字体必须原样字节，不能让 lopdf 再压一次（/Length1 是未压缩长度）。
-    let font_file_id = doc.add_object(
-        Stream::new(dictionary! { "Length1" => data.len() as i64 }, data).with_compression(false),
-    );
-    let descriptor_id = doc.add_object(dictionary! {
-        "Type" => "FontDescriptor",
-        "FontName" => "AAAAAA+Arial",
-        "Flags" => 32,
-        "FontBBox" => vec![(-665).into(), (-325).into(), 2000.into(), 1040.into()],
-        "ItalicAngle" => 0,
-        "Ascent" => 905,
-        "Descent" => -212,
-        "CapHeight" => 716,
-        "StemV" => 80,
-        "FontFile2" => font_file_id,
-    });
+    let descriptor_id = embedded_descriptor(&mut doc, &data);
     let to_unicode_id = doc.add_object(Stream::new(
         dictionary! {},
         TO_UNICODE_CMAP.as_bytes().to_vec(),
@@ -334,6 +320,143 @@ pub(crate) fn write_subset_font_pdf(path: &Path) -> bool {
     add_page(&mut doc, pages_id, ops, resources);
     doc.save(path).expect("save subset-font pdf");
     true
+}
+
+/// `/FontFile2` + `/FontDescriptor`：嵌一份真实 TrueType（流不压缩，`/Length1` 是未压缩长度）。
+/// 调用方负责先把字体字节读出来（读不到就早退，别生成半成品 fixture）。
+fn embedded_descriptor(doc: &mut Document, data: &[u8]) -> ObjectId {
+    let font_file_id = doc.add_object(
+        Stream::new(dictionary! { "Length1" => data.len() as i64 }, data.to_vec())
+            .with_compression(false),
+    );
+    doc.add_object(dictionary! {
+        "Type" => "FontDescriptor",
+        "FontName" => "AAAAAA+Arial",
+        "Flags" => 32,
+        "FontBBox" => vec![(-665).into(), (-325).into(), 2000.into(), 1040.into()],
+        "ItalicAngle" => 0,
+        "Ascent" => 905,
+        "Descent" => -212,
+        "CapHeight" => 716,
+        "StemV" => 80,
+        "FontFile2" => font_file_id,
+    })
+}
+
+/// 窄子集字体（票 06 缺字报错用的 fixture）：真子集字体长这样 —— `/Encoding` 是自建的
+/// `/Differences`（只登记用到的 9 个字形，码 1..9），`/Widths` 只覆盖这些码，`/FontFile2`
+/// 嵌真字体。**故意不挂 `/ToUnicode`**，这样 lopdf 解析出的 `Encoding` 落在 `Differences`
+/// 分支（挂了 ToUnicode 会走 `UnicodeMapEncoding`，那一支由 `write_subset_font_pdf` 覆盖）。
+///
+/// 码位表：1=/s 2=/u 3=/b 4=/e 5=/t 6=/space 7=/f 8=/o 9=/n
+/// → 页面上那一行是 `subset font test`（码 `[1,2,3,1,4,5,6,7,8,9,5,6,5,4,1,5]`）。
+///
+/// 读不到系统字体时返回 `false`（测试据此跳过）。
+pub(crate) fn write_narrow_subset_font_pdf(path: &Path) -> bool {
+    let Some(data) = system_font() else {
+        eprintln!("skip narrow-subset fixture: 读不到系统 TrueType（C:\\Windows\\Fonts）");
+        return false;
+    };
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let descriptor_id = embedded_descriptor(&mut doc, &data);
+    // 码 1..9 的字形名（顺序 = 码位顺序）。
+    let glyphs = ["s", "u", "b", "e", "t", "space", "f", "o", "n"];
+    let mut differences: Vec<Object> = vec![1i64.into()];
+    differences.extend(
+        glyphs
+            .iter()
+            .map(|name| Object::Name(name.as_bytes().to_vec())),
+    );
+    let widths: Vec<Object> = vec![Object::Integer(500); glyphs.len()];
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "TrueType",
+        "BaseFont" => "AAAAAA+Arial",
+        "FirstChar" => 1,
+        "LastChar" => glyphs.len() as i64,
+        "Widths" => widths,
+        "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => differences },
+        "FontDescriptor" => descriptor_id,
+    });
+
+    let line: Vec<u8> = vec![1, 2, 3, 1, 4, 5, 6, 7, 8, 9, 5, 6, 5, 4, 1, 5];
+    let resources = dictionary! { "Font" => dictionary! { "F1" => font_id } };
+    let ops = vec![
+        Operation::new("BT", vec![]),
+        Operation::new("Tf", vec!["F1".into(), 12.into()]),
+        Operation::new("Td", vec![72.into(), 720.into()]),
+        Operation::new(
+            "Tj",
+            vec![Object::String(line, lopdf::StringFormat::Hexadecimal)],
+        ),
+        Operation::new("ET", vec![]),
+    ];
+    add_page(&mut doc, pages_id, ops, resources);
+    doc.save(path).expect("save narrow-subset pdf");
+    true
+}
+
+/// 能编 CJK 码位的字体（票 06 的 CJK 断行测试用）：`/BaseFont /AAAAAA+SimSun`、`/Widths`
+/// 只给码 1/2（因此 CJK 码位量宽度时走 500/1000 em 的兜底），`/ToUnicode` 把码 1 映到
+/// `世`、码 2 映到 `界`。没有 `/Encoding`（基编码 StandardEncoding）—— 简单字体只有靠自定义
+/// ToUnicode 才编得出 CJK 码位，这也正是真实 CJK 子集字体的样子。
+///
+/// 页面上那一行是 `世界世界世界`（码 `[1,2,1,2,1,2]`）。不依赖系统字体，永远生成得出来。
+pub(crate) fn write_cjk_mapped_font_pdf(path: &Path) {
+    const CJK_CMAP: &str = "\
+/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<00> <FF>
+endcodespacerange
+2 beginbfchar
+<01> <4E16>
+<02> <754C>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+";
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let to_unicode_id = doc.add_object(Stream::new(
+        dictionary! {},
+        CJK_CMAP.as_bytes().to_vec(),
+    ));
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "TrueType",
+        "BaseFont" => "AAAAAA+SimSun",
+        "FirstChar" => 1,
+        "LastChar" => 2,
+        "Widths" => vec![Object::Integer(500), Object::Integer(500)],
+        "ToUnicode" => to_unicode_id,
+    });
+
+    let resources = dictionary! { "Font" => dictionary! { "F1" => font_id } };
+    let ops = vec![
+        Operation::new("BT", vec![]),
+        Operation::new("Tf", vec!["F1".into(), 12.into()]),
+        Operation::new("Td", vec![72.into(), 720.into()]),
+        Operation::new(
+            "Tj",
+            vec![Object::String(
+                vec![1, 2, 1, 2, 1, 2],
+                lopdf::StringFormat::Hexadecimal,
+            )],
+        ),
+        Operation::new("ET", vec![]),
+    ];
+    add_page(&mut doc, pages_id, ops, resources);
+    doc.save(path).expect("save cjk-mapped pdf");
 }
 
 // ---------- 5. 扫描件 ----------

@@ -4,7 +4,7 @@
 //! 1. 字体字典自带 `/Widths`（配 `/FirstChar`）——简单字体够用；
 //! 2. 嵌入的字体程序（`/FontDescriptor` → `/FontFile2` | `/FontFile3`）——ttf-parser 读 cmap + advance；
 //! 3. `/BaseFont` 是标准 14 —— 内置 AFM 宽度表（ASCII 32..126）；
-//! 4. 都没有 → `None`（调用方报错；票 06 会把它改成「降级只改内容 + warnings」）。
+//! 4. 都没有 → `None`（调用方降级为「只改内容不重排」并在 `warnings` 里提示）。
 
 use lopdf::Object;
 

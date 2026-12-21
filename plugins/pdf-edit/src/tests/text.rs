@@ -179,3 +179,45 @@ fn edit_keeps_content_stream_operator_structure() {
     let after = operators_of(&write_root.join("a.pdf"));
     assert_eq!(before, after, "原地改 Tj 不应改动内容流的操作序列");
 }
+
+#[test]
+fn edit_rewrites_text_inside_a_tj_array() {
+    let root = tmpdir("tj");
+    let read_root = root.join("in");
+    let write_root = root.join("out");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&write_root).unwrap();
+    write_tj_pdf(&read_root.join("a.pdf"));
+    let before_ops = operator_names(&read_root.join("a.pdf"));
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+        "write_root": write_root.to_string_lossy(),
+    })))
+    .expect("config");
+
+    let out = app.call("edit", &json!({
+        "path": "a.pdf",
+        "edits": [{ "find": "Hello", "text": "Salut" }],
+    }));
+    assert!(!is_error(&out), "改 TJ 里的文字应成功: {}", show(&out));
+
+    let out_pdf = write_root.join("a.pdf");
+    assert_eq!(operator_names(&out_pdf), before_ops, "改 TJ 不应改动操作序列");
+    assert_eq!(
+        extract_pdf_text(&out_pdf).trim(),
+        "Salut",
+        "读回来应是新文本"
+    );
+
+    // 整段新文字落进第一个字符串槽，后面的字符串槽清空，字距数字原样留着。
+    let ops = content_ops_of(&out_pdf);
+    let (_, operands) = ops
+        .iter()
+        .find(|(operator, _)| operator == "TJ")
+        .expect("应还是一个 TJ 操作");
+    let items = operands[0].as_array().expect("TJ 的操作数是数组");
+    assert_eq!(items[0], lopdf::Object::string_literal("Salut"), "第一槽放整段新文字");
+    assert_eq!(items[1], lopdf::Object::Integer(-20), "字距调整要留着");
+    assert_eq!(items[2], lopdf::Object::string_literal(""), "其余字符串槽清空");
+}

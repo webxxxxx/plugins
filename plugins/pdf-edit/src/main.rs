@@ -241,9 +241,10 @@ impl PdfEdit {
                 Err(e) => return ToolOutcome::error(format!("打开 PDF 失败：{e}")),
             };
             let mut errors: Vec<String> = Vec::new();
+            let mut warnings: Vec<String> = Vec::new();
             let mut hits = 0usize;
             for (i, op) in text_edits.iter().enumerate() {
-                match apply_text_edit(&mut doc, &path, i, op) {
+                match apply_text_edit(&mut doc, &path, i, op, &mut warnings) {
                     Ok(n) => hits += n,
                     Err(e) => errors.push(e),
                 }
@@ -265,7 +266,7 @@ impl PdfEdit {
                     "out": target.display().to_string(),
                     "bytes": size,
                     "edits": hits,
-                    "warnings": [],
+                    "warnings": warnings,
                 })
                 .to_string(),
             );
@@ -530,11 +531,13 @@ fn parse_color(value: &Value) -> Result<[f32; 3], String> {
 }
 
 /// 应用一条改写（内容 + 样式）；返回命中的页数。找不到目标 → Err（调用方整批不写盘）。
+/// 降级（字体没有可用度量 → 只改内容不重排）写进 `warnings`，不算错误。
 fn apply_text_edit(
     doc: &mut lopdf::Document,
     path: &Path,
     index: usize,
     op: &TextEdit,
+    warnings: &mut Vec<String>,
 ) -> Result<usize, String> {
     let (page0, old_text) = match (&op.id, &op.find) {
         (Some(id), _) => {
@@ -569,23 +572,30 @@ fn apply_text_edit(
         if let Some(new_text) = new_text {
             let before = doc.extract_text(&[page_no]).unwrap_or_default();
             if before.contains(&old_text) {
-                // 超宽时按行宽在本行内重排（改写内容流）；不超宽就走 lopdf 原地改。
+                // 超宽时按行宽在本行内重排（改写内容流）；不超宽就走原地改。
                 let page_id = doc.get_pages().get(&page_no).copied();
                 let reflowed = match page_id {
                     Some(page_id) => rewrite_line_ops(doc, page_no, page_id, &old_text, new_text, op, index)?,
-                    None => false,
+                    None => Reflow::NotNeeded,
                 };
-                if reflowed {
-                    changed = true;
-                    target_text = new_text.to_string();
-                } else {
-                    if let Err(e) = doc.replace_text(page_no, &old_text, new_text, Some("?")) {
-                        return Err(format!("edits[{index}]：第 {page_no} 页改写失败：{e}"));
-                    }
-                    let after = doc.extract_text(&[page_no]).unwrap_or_default();
-                    if after != before {
+                match reflowed {
+                    Reflow::Rewritten => {
                         changed = true;
                         target_text = new_text.to_string();
+                    }
+                    // 没有度量来源 → 只改内容不重排，并给一条提示。
+                    other => {
+                        if let Reflow::NoMetrics(font) = other {
+                            warnings.push(format!(
+                                "edits[{index}]：第 {page_no} 页的字体 {font} 没有可用度量，已降级为只改内容不重排"
+                            ));
+                        }
+                        replace_line_text(doc, page_no, &old_text, new_text, index)?;
+                        let after = doc.extract_text(&[page_no]).unwrap_or_default();
+                        if after != before {
+                            changed = true;
+                            target_text = new_text.to_string();
+                        }
                     }
                 }
             }
@@ -605,6 +615,143 @@ fn apply_text_edit(
         return Err(format!("edits[{index}]：找不到目标文本"));
     }
     Ok(hits)
+}
+
+/// 用目标 `Tj`/`TJ` 当前生效字体的编码把 `new_text` 写回内容流：原地改字符串操作数，
+/// 不动操作序列（`Tj` 仍是一个 `Tj`，`TJ` 的字距数字原样留着）。
+/// 有编不出来的字 → Err（逐字列出缺的字 + 字体名），一个字节都不改。
+fn replace_line_text(
+    doc: &mut lopdf::Document,
+    page_no: u32,
+    old_text: &str,
+    new_text: &str,
+    index: usize,
+) -> Result<(), String> {
+    let Some(page_id) = doc.get_pages().get(&page_no).copied() else {
+        return Err(format!("edits[{index}]：第 {page_no} 页不存在"));
+    };
+    // 第一段（只读 doc）：先把每条命中要写进去的字节算出来 —— 缺字在这里就报错。
+    let planned: Vec<(usize, Vec<u8>)> = {
+        let hits = find_target_ops_meta(doc, page_id, old_text)?;
+        if hits.is_empty() {
+            // 页面上没有整段 == old_text 的 Tj/TJ：不改内容（调用方按 before/after 判定没命中）。
+            return Ok(());
+        }
+        let encodings = page_font_encodings(doc, page_id)?;
+        let mut planned = Vec::with_capacity(hits.len());
+        for hit in &hits {
+            let (encoding, label) = encodings.get(&hit.font_name).ok_or_else(|| {
+                format!(
+                    "edits[{index}]：第 {page_no} 页的字体资源里没有 {}",
+                    String::from_utf8_lossy(&hit.font_name)
+                )
+            })?;
+            check_encodable(encoding, label, new_text, index)?;
+            planned.push((hit.index, encoding.string_to_bytes(new_text)));
+        }
+        planned
+    };
+
+    // 第二段（要改 doc）：把字节写回对应的操作，其余操作原样保留。
+    let data = doc.get_page_content(page_id);
+    let mut content = lopdf::content::Content::decode(&data)
+        .map_err(|e| format!("第 {page_no} 页内容流解码失败：{e}"))?;
+    for (op_index, bytes) in planned {
+        let Some(operation) = content.operations.get_mut(op_index) else {
+            return Err(format!(
+                "edits[{index}]：第 {page_no} 页第 {op_index} 个操作不存在"
+            ));
+        };
+        write_op_text(operation, &bytes);
+    }
+    let encoded = content
+        .encode()
+        .map_err(|e| format!("第 {page_no} 页内容流编码失败：{e}"))?;
+    doc.change_page_content(page_id, encoded)
+        .map_err(|e| format!("第 {page_no} 页写回内容流失败：{e}"))
+}
+
+/// 把一个 `Tj`/`TJ` 的整段文字换成给定字节：整段写进第一个字符串槽，其余字符串槽清空
+/// （`TJ` 里的字距数字不动）—— 与 lopdf `replace_text` 的口径一致。
+fn write_op_text(operation: &mut lopdf::content::Operation, bytes: &[u8]) {
+    let mut placed = false;
+    for operand in operation.operands.iter_mut() {
+        match operand {
+            lopdf::Object::String(b, _) => {
+                *b = if placed { Vec::new() } else { bytes.to_vec() };
+                placed = true;
+            }
+            lopdf::Object::Array(items) => {
+                for item in items.iter_mut() {
+                    if let lopdf::Object::String(b, _) = item {
+                        *b = if placed { Vec::new() } else { bytes.to_vec() };
+                        placed = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 页面上每个字体资源名 → (编码, 展示名)；展示名优先 `/BaseFont`，取不到退回资源名。
+fn page_font_encodings(
+    doc: &lopdf::Document,
+    page_id: lopdf::ObjectId,
+) -> Result<std::collections::BTreeMap<Vec<u8>, (lopdf::Encoding<'_>, String)>, String> {
+    let fonts = doc
+        .get_page_fonts(page_id)
+        .map_err(|e| format!("取页面字体失败：{e}"))?;
+    let mut out = std::collections::BTreeMap::new();
+    for (name, font) in fonts {
+        let encoding = font
+            .get_font_encoding(doc)
+            .map_err(|e| format!("取字体编码失败：{e}"))?;
+        let label = match font.get(b"BaseFont").and_then(lopdf::Object::as_name) {
+            Ok(base) => String::from_utf8_lossy(base).to_string(),
+            Err(_) => String::from_utf8_lossy(&name).to_string(),
+        };
+        out.insert(name, (encoding, label));
+    }
+    Ok(out)
+}
+
+/// `new_text` 里这个字体「编不出来的字」→ Err，消息里逐字列出缺的字与字体名。
+/// 判据是编码往返：`string_to_bytes(单字)` 非空，且这些字节解得回同一个字。
+fn check_encodable(
+    encoding: &lopdf::Encoding,
+    font: &str,
+    text: &str,
+    index: usize,
+) -> Result<(), String> {
+    let missing = missing_glyphs(encoding, text);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<String> = missing.iter().map(|ch| ch.to_string()).collect();
+    Err(format!(
+        "edits[{index}]：字体 {font} 的子集里没有这些字的字形：{}",
+        list.join("、")
+    ))
+}
+
+/// 逐字往返校验：编不出字节、或字节解不回同一个字的 → 记入缺字（按出现顺序去重）。
+fn missing_glyphs(encoding: &lopdf::Encoding, text: &str) -> Vec<char> {
+    let mut missing: Vec<char> = Vec::new();
+    for ch in text.chars() {
+        let mut buf = [0u8; 4];
+        let one: &str = ch.encode_utf8(&mut buf);
+        let bytes = encoding.string_to_bytes(one);
+        let round_trips = !bytes.is_empty()
+            && encoding
+                .bytes_to_string(&bytes)
+                .map(|back| back == one)
+                .unwrap_or(false);
+        if !round_trips && !missing.contains(&ch) {
+            missing.push(ch);
+        }
+    }
+    missing
 }
 
 /// 这一条 edit 要写进去的新文本：`text` / `insert` / `delete` 三选一；都没有 → None。
@@ -668,17 +815,11 @@ fn find_target_ops_meta(
     page_id: lopdf::ObjectId,
     target: &str,
 ) -> Result<Vec<TextOpHit>, String> {
-    let fonts = doc
-        .get_page_fonts(page_id)
-        .map_err(|e| format!("取页面字体失败：{e}"))?;
-    let mut encodings: std::collections::BTreeMap<Vec<u8>, lopdf::Encoding> =
-        std::collections::BTreeMap::new();
-    for (name, font) in fonts {
-        let encoding = font
-            .get_font_encoding(doc)
-            .map_err(|e| format!("取字体编码失败：{e}"))?;
-        encodings.insert(name, encoding);
-    }
+    let encodings: std::collections::BTreeMap<Vec<u8>, lopdf::Encoding> =
+        page_font_encodings(doc, page_id)?
+            .into_iter()
+            .map(|(name, (encoding, _))| (name, encoding))
+            .collect();
     let data = doc.get_page_content(page_id);
     let content = lopdf::content::Content::decode(&data)
         .map_err(|e| format!("内容流解码失败：{e}"))?;
@@ -845,8 +986,17 @@ fn wrap_text(
     Ok(lines)
 }
 
-/// 超宽时把命中的那一个 `Tj`/`TJ` 改写成多行（`TL 行高` + `T*` + `Tj` …），返回 true；
-/// 不超宽（或 `reflow: false`）→ 返回 false，调用方继续用 lopdf 原地改。
+/// 重排的三种结果：改写了内容流 / 不用重排 / 没有度量来源（调用方降级 + 提示）。
+enum Reflow {
+    Rewritten,
+    NotNeeded,
+    /// 退化的字体展示名（`/BaseFont`，取不到就用资源名）。
+    NoMetrics(String),
+}
+
+/// 超宽时把命中的那一个 `Tj`/`TJ` 改写成多行（`TL 行高` + `T*` + `Tj` …）；
+/// 不超宽（或 `reflow: false`）→ `NotNeeded`，调用方继续原地改；
+/// 字体既没有 `/Widths`、也没有嵌入字体程序、也不是标准 14 → `NoMetrics`（降级只改内容）。
 fn rewrite_line_ops(
     doc: &mut lopdf::Document,
     page_no: u32,
@@ -855,13 +1005,13 @@ fn rewrite_line_ops(
     new_text: &str,
     op: &TextEdit,
     index: usize,
-) -> Result<bool, String> {
+) -> Result<Reflow, String> {
     if !op.reflow {
-        return Ok(false);
+        return Ok(Reflow::NotNeeded);
     }
     let hits = find_target_ops_meta(doc, page_id, old_text)?;
     if hits.is_empty() {
-        return Ok(false);
+        return Ok(Reflow::NotNeeded);
     }
     // 内容流先解码成自有数据：后面既要用它算上一处 `TL`，又要按它拼新序列。
     let data = doc.get_page_content(page_id);
@@ -870,17 +1020,7 @@ fn rewrite_line_ops(
     // 第一段（只借 doc）：量宽度、断行，并把替换用的新操作序列准备好。
     let plans = {
         let page_w = page_width(doc, page_id);
-        let fonts = doc
-            .get_page_fonts(page_id)
-            .map_err(|e| format!("取页面字体失败：{e}"))?;
-        let mut encodings: std::collections::BTreeMap<Vec<u8>, lopdf::Encoding> =
-            std::collections::BTreeMap::new();
-        for (name, font) in fonts {
-            let encoding = font
-                .get_font_encoding(doc)
-                .map_err(|e| format!("取字体编码失败：{e}"))?;
-            encodings.insert(name, encoding);
-        }
+        let encodings = page_font_encodings(doc, page_id)?;
         let mut plans: Vec<(usize, Vec<lopdf::content::Operation>)> = Vec::new();
         let mut any_wrap = false;
         for hit in &hits {
@@ -888,9 +1028,11 @@ fn rewrite_line_ops(
                 return Err(format!("edits[{index}]：第 {page_no} 页的这一行没有可用字号"));
             }
             let font_name = String::from_utf8_lossy(&hit.font_name).to_string();
-            let encoding = encodings.get(&hit.font_name).ok_or_else(|| {
+            let (encoding, label) = encodings.get(&hit.font_name).ok_or_else(|| {
                 format!("edits[{index}]：第 {page_no} 页的字体资源里没有 {font_name}")
             })?;
+            // 缺字先报：编不出来的字不许静默变成 `?` 或空（重排也一样）。
+            check_encodable(encoding, label, new_text, index)?;
             // 行宽：给了就用；没给 = 页宽 − 2 × 本行起点 x。
             let line_width = match op.line_width {
                 Some(w) => w,
@@ -910,9 +1052,11 @@ fn rewrite_line_ops(
                     w
                 }
             };
-            let metrics = metrics::metrics_for(doc, page_id, &hit.font_name).ok_or_else(|| {
-                format!("edits[{index}]：该字体（{font_name}）没有可用度量，无法重排")
-            })?;
+            let metrics = match metrics::metrics_for(doc, page_id, &hit.font_name) {
+                Some(m) => m,
+                // 没有度量来源：不报错，交回调用方走「只改内容不重排」并提示。
+                None => return Ok(Reflow::NoMetrics(label.clone())),
+            };
             let lines = if metrics.width(new_text, hit.font_size) <= line_width {
                 vec![new_text.to_string()]
             } else {
@@ -931,8 +1075,8 @@ fn rewrite_line_ops(
             plans.push((hit.index, line_ops(encoding, &lines, hit.font_size, prev_leading)));
         }
         if !any_wrap {
-            // 一条都不超宽 → 交给 lopdf 的 replace_text 原地改（不动操作序列）。
-            return Ok(false);
+            // 一条都不超宽 → 调用方原地改（不动操作序列）。
+            return Ok(Reflow::NotNeeded);
         }
         plans
     };
@@ -953,7 +1097,7 @@ fn rewrite_line_ops(
         .map_err(|e| format!("第 {page_no} 页内容流编码失败：{e}"))?;
     doc.change_page_content(page_id, encoded)
         .map_err(|e| format!("第 {page_no} 页写回内容流失败：{e}"))?;
-    Ok(true)
+    Ok(Reflow::Rewritten)
 }
 
 /// 一条命中的新操作序列：原位置放第一行 `Tj`，后面每行用 `T*` + `Tj`（行距由 `TL` 给出）。
