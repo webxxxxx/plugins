@@ -22,7 +22,13 @@ impl SessionInner {
                 ),
             };
         }
-        let Some(tool) = self.deps.tools.get(&call.name) else {
+        let dynamic_tool = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned")
+            .get(&call.name)
+            .cloned();
+        let Some(tool) = self.deps.tools.get(&call.name).or(dynamic_tool) else {
             let available: Vec<String> = self
                 .available_specs()
                 .into_iter()
@@ -173,6 +179,16 @@ impl SessionInner {
             session_id: Some(self.id),
             full_access,
             read_only,
+            tool_activator: if self.deps.host_tool_dynamic_activation {
+                Some(Arc::new(SessionDynamicActivator {
+                    activated_tools: Arc::clone(&self.activated_tools),
+                    registry: Arc::clone(&self.deps.tools),
+                    workspace: self.workspace.clone(),
+                    read_only,
+                }))
+            } else {
+                None
+            },
             spill: if policy.spill_enabled {
                 self.spill.clone()
             } else {

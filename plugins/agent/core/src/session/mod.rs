@@ -38,8 +38,8 @@ use crate::store::{
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
 use crate::tool::{
-    suggest_tool_names, Tool, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry,
-    ToolSpec,
+    suggest_tool_names, SessionToolActivator, Tool, ToolActivation, ToolCall, ToolContext,
+    ToolError, ToolPermission, ToolRegistry, ToolSpec,
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -87,6 +87,8 @@ pub(crate) struct SessionDeps {
     pub(crate) workspace_instructions: bool,
     pub(crate) shared_workspace: bool,
     pub(crate) tool_groups: Vec<String>,
+    /// 是否允许 host_tools_search 将命中工具动态激活到本会话（默认关闭）。
+    pub(crate) host_tool_dynamic_activation: bool,
     pub(crate) context_storage: Option<PathBuf>,
     pub(crate) job_manager: Arc<JobManager>,
     pub(crate) workspace_roots: Vec<PathBuf>,
@@ -115,6 +117,8 @@ pub(crate) struct SessionInner {
     request_anchor: StdMutex<Option<RequestAnchor>>,
     steering_queue: StdMutex<Vec<Message>>,
     system_messages: Vec<Message>,
+    /// 本会话运行期激活的宿主工具；不持久化、不影响其他会话。
+    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
     /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
     context_dir: Option<PathBuf>,
     /// 当前会话 spill 存储；未配置上下文存储时为 None。
@@ -127,6 +131,7 @@ pub(crate) struct SessionInner {
     recent_tool_outputs: StdMutex<VecDeque<RecentToolOutput>>,
 }
 
+const MAX_ACTIVATED_TOOLS: usize = 8;
 const RECENT_TOOL_OUTPUTS_LIMIT: usize = 64;
 
 #[derive(Clone)]
@@ -137,6 +142,42 @@ struct RecentToolOutput {
     spill_path: PathBuf,
     tool_call_id: String,
     recorded_at: Instant,
+}
+
+struct SessionDynamicActivator {
+    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
+    registry: Arc<ToolRegistry>,
+    workspace: PathBuf,
+    read_only: bool,
+}
+
+impl SessionToolActivator for SessionDynamicActivator {
+    fn activate(&self, tools: Vec<Arc<dyn Tool>>) -> ToolActivation {
+        let mut activation = ToolActivation::default();
+        let mut store = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned");
+        for tool in tools {
+            let spec = tool.spec();
+            if self.read_only && tool.permission().requires_write() {
+                continue;
+            }
+            if !tool.applies_to(&self.workspace) {
+                continue;
+            }
+            if self.registry.get(&spec.name).is_some() || store.contains_key(&spec.name) {
+                continue;
+            }
+            if store.len() >= MAX_ACTIVATED_TOOLS {
+                activation.limit_reached = true;
+                break;
+            }
+            store.insert(spec.name.clone(), tool);
+            activation.activated.push(spec.name);
+        }
+        activation
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -333,6 +374,22 @@ impl SessionInner {
             self.deps
                 .tools
                 .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
+        let activated = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned");
+        for tool in activated.values() {
+            if !tool.applies_to(&self.workspace) {
+                continue;
+            }
+            if read_only && tool.permission().requires_write() {
+                continue;
+            }
+            let spec = tool.spec();
+            if !specs.iter().any(|existing| existing.name == spec.name) {
+                specs.push(spec);
+            }
+        }
         specs.sort_by(|left, right| left.name.cmp(&right.name));
         specs
     }

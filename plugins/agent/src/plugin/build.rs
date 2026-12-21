@@ -222,6 +222,7 @@ pub(super) fn build_core(
         .with_shared_workspace(true)
         .with_context_storage(data_dir.join("context"))
         .with_context_policy(context_policy)
+        .with_host_tool_dynamic_activation(config.host_tool_dynamic_activation)
         .with_system_prompt(system_prompt)
         .with_runtime_context(runtime_context)
         .with_workspace_instructions(config.workspace_instructions);

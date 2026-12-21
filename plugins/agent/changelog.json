@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.95",
+      "date": "2026-12-22",
+      "changes": [
+        "恢复宿主工具动态激活能力并增加配置开关 `host_tool_dynamic_activation`（默认 false）：关闭时 host_tools_search 只搜索，不改变模型工具列表；开启时恢复旧行为（按会话激活、上限 8 个、搜索结果含 activation 与 activated 字段）。摘要请求继续沿用对齐 DSH 的稳定前缀与最后一条 user 指令。"
+      ]
+    },
+    {
       "version": "0.41.94",
       "date": "2026-12-22",
       "changes": [

@@ -55,6 +55,8 @@ pub struct CoreConfig {
     context_storage: Option<PathBuf>,
     /// 额外允许的子代理/文件工作区根目录（canonicalize 后生效）。
     workspace_roots: Vec<PathBuf>,
+    /// 是否允许 host_tools_search 动态激活工具（默认关闭以保持工具目录前缀稳定）。
+    host_tool_dynamic_activation: bool,
 }
 
 impl CoreConfig {
@@ -83,12 +85,19 @@ impl CoreConfig {
             tool_groups: Vec::new(),
             context_storage: None,
             workspace_roots: Vec::new(),
+            host_tool_dynamic_activation: false,
         }
     }
 
     /// 设置启用的工具组；空表示全部（core/web 控制内置与 Web 工具）。
     pub fn with_tool_groups(mut self, tool_groups: Vec<String>) -> Self {
         self.tool_groups = tool_groups;
+        self
+    }
+
+    /// 是否允许 host_tools_search 将命中工具动态激活进当前会话（默认关闭）。
+    pub fn with_host_tool_dynamic_activation(mut self, enabled: bool) -> Self {
+        self.host_tool_dynamic_activation = enabled;
         self
     }
 
@@ -310,6 +319,7 @@ impl Core {
             workspace_instructions: config.workspace_instructions,
             shared_workspace: config.shared_workspace,
             tool_groups: config.tool_groups,
+            host_tool_dynamic_activation: config.host_tool_dynamic_activation,
             context_storage: config.context_storage,
             job_manager,
             workspace_roots: config.workspace_roots,

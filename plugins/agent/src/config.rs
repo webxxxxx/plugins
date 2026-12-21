@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 38] = [
+const CONFIG_KEYS: [&str; 39] = [
     "base_url",
     "api_key",
     "model",
@@ -23,6 +23,7 @@ const CONFIG_KEYS: [&str; 38] = [
     "tool_groups",
     "resident_host_tools",
     "host_tool_projects",
+    "host_tool_dynamic_activation",
     "max_concurrent_sessions",
     "context_window",
     "compaction_threshold",
@@ -99,6 +100,8 @@ pub struct Config {
     pub resident_host_tools: Vec<String>,
     /// 项目级宿主工具组/插件分配；为空表示不限制项目。
     pub host_tool_projects: Vec<HostToolProjectAssignment>,
+    /// host_tools_search 命中时是否动态激活为直接工具；默认关闭以保持 prompt cache 前缀稳定。
+    pub host_tool_dynamic_activation: bool,
     pub max_concurrent_sessions: usize,
     pub context_window: u64,
     /// 0 表示按窗口自动推导（`min(0.8W, W - output_reserve - headroom)`）。
@@ -158,6 +161,7 @@ impl Default for Config {
             tool_groups: Vec::new(),
             resident_host_tools: vec!["svcd.services".to_string()],
             host_tool_projects: Vec::new(),
+            host_tool_dynamic_activation: false,
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
             context_window: 128_000,
             compaction_threshold: 0,
@@ -262,6 +266,11 @@ impl Config {
             if config.resident_host_tools.len() > 16 {
                 return Err("resident_host_tools must contain at most 16 names".to_string());
             }
+        }
+        if let Some(value) = object.get("host_tool_dynamic_activation") {
+            config.host_tool_dynamic_activation = value
+                .as_bool()
+                .ok_or_else(|| "host_tool_dynamic_activation must be a boolean".to_string())?;
         }
         if let Some(value) = object.get("host_tool_projects") {
             let values = value
@@ -502,7 +511,7 @@ impl Config {
 
     pub fn summary(&self) -> String {
         format!(
-            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; host_tools={}; tool_groups={}; resident_host_tools={}; host_tool_projects={}; system_prompt_chars={}; workspace_instructions={}",
+            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; host_tools={}; tool_groups={}; resident_host_tools={}; host_tool_projects={}; host_tool_dynamic_activation={}; system_prompt_chars={}; workspace_instructions={}",
             self.base_url.trim(),
             self.model.trim(),
             if self.workspace.trim().is_empty() {
@@ -523,6 +532,7 @@ impl Config {
             self.tool_groups.join(","),
             self.resident_host_tools.join(","),
             self.host_tool_projects.len(),
+            self.host_tool_dynamic_activation,
             self.system_prompt.chars().count(),
             self.workspace_instructions
         )
@@ -624,6 +634,13 @@ mod tests {
         );
         assert!(Config::parse_value(&json!({"host_tools": "yes"})).is_err());
         assert!(Config::default().host_tools);
+        assert!(!Config::default().host_tool_dynamic_activation);
+        assert!(
+            Config::parse_value(&json!({"host_tool_dynamic_activation": true}))
+                .expect("host_tool_dynamic_activation")
+                .host_tool_dynamic_activation
+        );
+        assert!(Config::parse_value(&json!({"host_tool_dynamic_activation": "true"})).is_err());
         assert!(Config::default().tool_groups.is_empty());
         assert!(Config::default()
             .resident_host_tools
