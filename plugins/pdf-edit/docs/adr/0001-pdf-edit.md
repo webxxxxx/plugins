@@ -1,6 +1,7 @@
 # ADR: pdf-edit —— 编辑 PDF 的 spk 插件
 
-> 状态：**已定稿（第一版范围）**
+> 状态：**已定稿（第一版范围）**；**形态那条已被 [ADR 0002](0002-web-ui.md) 推翻**（现在带插件页，
+> 不是 headerless；也不再「不做网页 UI / 页面渲染预览」）。其余决策仍然有效。
 > 日期：2026-12
 > 来源：`/grill-with-docs` 三轮问答的全部决策
 > 位置：`plugins/pdf-edit`（仓库 `D:\learn\harmess_workspace\plugins`）
@@ -20,6 +21,7 @@ web UI 的形态参考）。
 - **只做 tool**：`modes: ["tool"]`，`protocol: 1`，`exec.ready: "notify"`，headerless（无网页 UI）。
   理由：调用方是 agent（MCP tool），不需要页面；因此**不做页面渲染预览**（没有网页就不需要把
   PDF 页渲染成图——那是做点选式编辑才要的）。
+  ⚠️ 这条已被 [ADR 0002](0002-web-ui.md) 推翻：插件现在带插件页，并有 `render` 能力出单页 PNG。
 - Rust 实现；平台第一版只做 `x86_64-pc-windows-msvc`。
 - id `pdf-edit`，`category: "tools"`，`license: "Apache-2.0"`，`minSvcd` 对照 anydoc。
 - 走 `plugin-tools template` 脚手架（`--lang rust --ui headerless`）。
@@ -107,5 +109,7 @@ web UI 的形态参考）。
 
 - 第一版不含：网页 UI、页面渲染预览、坐标定位、新增表单字段、跨段流式排版、字体补齐、
   解密后写回。
+  （「网页 UI / 页面渲染预览」已由 [ADR 0002](0002-web-ui.md) 起改：那些改由后续规格
+  `pdf-edit-web-ui` 承载；「新增表单字段 / 跨段流式排版 / 字体补齐 / 解密后写回」仍不属范围。）
 - 「改已有文字」是第一版中风险最高的一块（内容流改写 + 重排 + 字体度量），
   需要先调研再拆 tracer-bullet。
