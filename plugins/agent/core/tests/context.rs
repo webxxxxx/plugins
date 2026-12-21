@@ -3109,6 +3109,77 @@ impl Tool for SilentErrorTool {
     }
 }
 
+struct VaryingBigTool;
+
+#[async_trait]
+impl Tool for VaryingBigTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "multi_line_tool",
+            "按 variant 返回大输出用于去重测试",
+            json!({
+                "type": "object",
+                "properties": {"variant": {"type": "string"}},
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        match arguments.get("variant").and_then(Value::as_str).unwrap_or("a") {
+            "b" => Ok(ToolOutput::success("B".repeat(20_000))),
+            "error" => Ok(ToolOutput {
+                content: "A".repeat(40_000),
+                is_error: true,
+            }),
+            _ => Ok(ToolOutput::success("A".repeat(20_000))),
+        }
+    }
+}
+
+struct ToolStepsProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+    steps: Vec<Vec<ToolCall>>,
+}
+
+#[async_trait]
+impl ModelProvider for ToolStepsProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        let index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let current = *calls;
+            *calls += 1;
+            current
+        };
+        let events = if let Some(calls) = self.steps.get(index) {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(calls.clone()),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        } else {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("done"),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
 struct SmallOutputTool;
 
 #[async_trait]
@@ -3424,6 +3495,159 @@ async fn persisted_tool_error_metadata_raises_prune_threshold_without_keywords()
     assert!(tool.content.chars().count() > 8_192);
     assert!(tool.content.chars().count() < 16_384);
     session.close();
+}
+
+fn dedupe_steps(variant_a: &str, variant_b: &str) -> Vec<Vec<ToolCall>> {
+    vec![
+        vec![ToolCall::new(
+            "big_1",
+            "multi_line_tool",
+            json!({"variant": variant_a}).to_string(),
+        )],
+        vec![ToolCall::new(
+            "big_2",
+            "multi_line_tool",
+            json!({"variant": variant_b}).to_string(),
+        )],
+    ]
+}
+
+async fn run_dedupe_case(
+    workspace: &std::path::Path,
+    data_dir: &std::path::Path,
+    steps: Vec<Vec<ToolCall>>,
+    ttl_secs: u64,
+) -> (Vec<AgentEvent>, Vec<ModelRequest>, usize) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolStepsProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+        steps,
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(100_000)
+        .with_dedupe_ttl_secs(ttl_secs);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(data_dir)
+            .with_tool(Arc::new(VaryingBigTool))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect duplicate outputs")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = requests.lock().expect("requests lock").clone();
+    let spill_files = spill_file_count(data_dir);
+    session.close();
+    (events, requests, spill_files)
+}
+
+#[tokio::test]
+async fn duplicate_large_tool_output_is_deduped_with_readable_spill_stub() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let (events, requests, spill_files) = run_dedupe_case(
+        &workspace,
+        &data_dir,
+        dedupe_steps("a", "a"),
+        600,
+    )
+    .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    assert_eq!(spill_files, 1, "重复输出不应再写一份 spill");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance {
+            kind,
+            spill_path: Some(_),
+            tokens_before: Some(_),
+            tokens_after: Some(_),
+            chars_before: Some(_),
+            chars_after: Some(_),
+            ..
+        } if kind == "tool_result_deduped"
+    )));
+    let final_request = requests.last().expect("final request");
+    let first = final_request
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == Role::Tool && message.tool_call_id.as_deref() == Some("big_1")
+        })
+        .expect("first tool result");
+    assert!(first.content.contains("[... tool result spilled:"));
+    let second = final_request
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == Role::Tool && message.tool_call_id.as_deref() == Some("big_2")
+        })
+        .expect("second tool result");
+    assert!(second.content.contains("tool result duplicate"));
+    assert!(second.content.contains("big_1"));
+    let spill_path = second
+        .content
+        .split("完整原文保存在: ")
+        .nth(1)
+        .expect("stub spill path")
+        .split(" ...]")
+        .next()
+        .expect("path");
+    let saved = std::fs::read_to_string(spill_path).expect("spill file");
+    assert_eq!(saved, "A".repeat(20_000));
+}
+
+#[tokio::test]
+async fn dedupe_skips_disabled_different_content_and_error_outputs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let cases = [
+        ("ttl-off", "a", "a", 0, 2),
+        ("different", "a", "b", 600, 2),
+        ("error", "error", "error", 600, 2),
+    ];
+    for (name, left, right, ttl, expected_spills) in cases {
+        let data_dir = temp.path().join(format!("data-{name}"));
+        let (events, requests, spill_files) = run_dedupe_case(
+            &workspace,
+            &data_dir,
+            dedupe_steps(left, right),
+            ttl,
+        )
+        .await;
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ContextMaintenance { kind, .. } if kind == "tool_result_deduped"
+        )));
+        assert_eq!(spill_files, expected_spills, "{name} 应各自写 spill");
+        let final_request = requests.last().expect("final request");
+        for call_id in ["big_1", "big_2"] {
+            let message = final_request
+                .messages
+                .iter()
+                .find(|message| {
+                    message.role == Role::Tool
+                        && message.tool_call_id.as_deref() == Some(call_id)
+                })
+                .expect("tool result");
+            assert!(
+                message.content.contains("[... tool result spilled:"),
+                "{name}/{call_id} 不应被去重"
+            );
+        }
+    }
 }
 
 fn spill_file_count(data_dir: &std::path::Path) -> usize {

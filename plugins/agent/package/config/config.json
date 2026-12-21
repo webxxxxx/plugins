@@ -34,5 +34,6 @@
   "summary_max_retries": 2,
   "context_spill_enabled": true,
   "context_prune_enabled": true,
-  "context_compaction_enabled": true
+  "context_compaction_enabled": true,
+  "context_dedupe_ttl_secs": 600
 }

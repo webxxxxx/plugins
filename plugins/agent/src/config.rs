@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 36] = [
+const CONFIG_KEYS: [&str; 37] = [
     "base_url",
     "api_key",
     "model",
@@ -45,6 +45,7 @@ const CONFIG_KEYS: [&str; 36] = [
     "context_spill_enabled",
     "context_prune_enabled",
     "context_compaction_enabled",
+    "context_dedupe_ttl_secs",
     "system_prompt",
     "workspace_instructions",
 ];
@@ -133,6 +134,8 @@ pub struct Config {
     pub context_spill_enabled: bool,
     pub context_prune_enabled: bool,
     pub context_compaction_enabled: bool,
+    /// 跨轮重复工具结果去重窗口（秒）；0 表示关闭。
+    pub context_dedupe_ttl_secs: u64,
     pub system_prompt: String,
     pub workspace_instructions: bool,
 }
@@ -187,6 +190,7 @@ impl Default for Config {
             context_spill_enabled: true,
             context_prune_enabled: true,
             context_compaction_enabled: true,
+            context_dedupe_ttl_secs: 600,
             system_prompt: String::new(),
             workspace_instructions: true,
         }
@@ -434,6 +438,10 @@ impl Config {
         }
         if let Some(value) = object.get("context_compaction_enabled") {
             config.context_compaction_enabled = bool_value(value, "context_compaction_enabled")?;
+        }
+        if let Some(value) = object.get("context_dedupe_ttl_secs") {
+            config.context_dedupe_ttl_secs =
+                integer_value(value, "context_dedupe_ttl_secs", 0, 86_400)?;
         }
         if let Some(value) = object.get("system_prompt") {
             config.system_prompt = value
@@ -686,7 +694,8 @@ mod tests {
             "summary_max_retries": 4,
             "context_spill_enabled": false,
             "context_prune_enabled": false,
-            "context_compaction_enabled": false
+            "context_compaction_enabled": false,
+            "context_dedupe_ttl_secs": 900
         }))
         .expect("context config");
         assert_eq!(context.context_window, 200_000);
@@ -710,6 +719,7 @@ mod tests {
         assert!(!context.context_spill_enabled);
         assert!(!context.context_prune_enabled);
         assert!(!context.context_compaction_enabled);
+        assert_eq!(context.context_dedupe_ttl_secs, 900);
         let defaults = Config::default();
         assert_eq!(defaults.compaction_threshold, 0);
         assert_eq!(defaults.overflow_retries, 1);
@@ -724,6 +734,7 @@ mod tests {
         assert!(defaults.context_spill_enabled);
         assert!(defaults.context_prune_enabled);
         assert!(defaults.context_compaction_enabled);
+        assert_eq!(defaults.context_dedupe_ttl_secs, 600);
         assert!(Config::parse_value(&json!({"overflow_retries": 6})).is_err());
         assert!(Config::parse_value(&json!({"keep_recent_messages": 1001})).is_err());
         assert!(Config::parse_value(&json!({"context_window": 1000})).is_err());
@@ -756,6 +767,9 @@ mod tests {
         assert!(Config::parse_value(&json!({"context_spill_enabled": "yes"})).is_err());
         assert!(Config::parse_value(&json!({"context_prune_enabled": 1})).is_err());
         assert!(Config::parse_value(&json!({"context_compaction_enabled": null})).is_err());
+        assert!(Config::parse_value(&json!({"context_dedupe_ttl_secs": 86_401})).is_err());
+        assert!(Config::parse_value(&json!({"context_dedupe_ttl_secs": -1})).is_err());
+        assert!(Config::parse_value(&json!({"context_dedupe_ttl_secs": "600"})).is_err());
     }
 
     #[test]

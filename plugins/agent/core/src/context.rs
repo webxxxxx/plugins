@@ -94,6 +94,8 @@ pub struct ContextPolicy {
     pub prune_enabled: bool,
     /// 回滚开关：是否启用摘要压缩（压力自动压缩、溢出恢复压缩与手动 /compact）。
     pub compaction_enabled: bool,
+    /// 跨轮重复工具结果去重窗口（秒）；0 表示关闭。
+    pub dedupe_ttl_secs: u64,
 }
 
 impl Default for ContextPolicy {
@@ -135,6 +137,7 @@ impl ContextPolicy {
             spill_enabled: true,
             prune_enabled: true,
             compaction_enabled: true,
+            dedupe_ttl_secs: 600,
         }
     }
 
@@ -284,6 +287,12 @@ impl ContextPolicy {
     /// 设置摘要请求重试上限。
     pub fn with_summary_max_retries(mut self, summary_max_retries: usize) -> Self {
         self.summary_max_retries = summary_max_retries;
+        self
+    }
+
+    /// 设置跨轮重复工具结果去重窗口（秒）；0 表示关闭。
+    pub fn with_dedupe_ttl_secs(mut self, dedupe_ttl_secs: u64) -> Self {
+        self.dedupe_ttl_secs = dedupe_ttl_secs;
         self
     }
 
