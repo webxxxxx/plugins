@@ -69,7 +69,7 @@ pub(crate) struct SessionDeps {
     pub(crate) shared_workspace: bool,
     pub(crate) tool_groups: Vec<String>,
     pub(crate) context_storage: Option<PathBuf>,
-    pub(crate) job_manager: Option<Arc<JobManager>>,
+    pub(crate) job_manager: Arc<JobManager>,
 }
 
 struct SessionRunState {
@@ -1204,22 +1204,22 @@ impl SessionInner {
             }
         }
 
-        if let Some(jobs) = &self.deps.job_manager {
-            let running: Vec<_> = jobs
-                .list_for(Some(self.id))
-                .into_iter()
-                .filter(|job| job.status == "running" || job.status == "stopping")
-                .collect();
-            if !running.is_empty() {
-                out.push_str("运行中的后台任务：\n");
-                for job in running {
-                    out.push_str(&format!(
-                        "- {} [{}] {}\n",
-                        job.id,
-                        job.status,
-                        job.command.join(" ")
-                    ));
-                }
+        let running: Vec<_> = self
+            .deps
+            .job_manager
+            .list_for(Some(self.id))
+            .into_iter()
+            .filter(|job| job.status == "running" || job.status == "stopping")
+            .collect();
+        if !running.is_empty() {
+            out.push_str("运行中的后台任务：\n");
+            for job in running {
+                out.push_str(&format!(
+                    "- {} [{}] {}\n",
+                    job.id,
+                    job.status,
+                    job.command.join(" ")
+                ));
             }
         }
 
@@ -1556,7 +1556,7 @@ impl SessionInner {
                 budget_divisor,
             ));
             let mut summary_request = ModelRequest::new(summary_messages, cancel.clone());
-            if budget_divisor == 1 && !tool_specs.is_empty() {
+            if !tool_specs.is_empty() {
                 summary_request = summary_request
                     .with_tools(tool_specs.clone())
                     .with_tool_choice(ToolChoice::None);
@@ -1576,12 +1576,12 @@ impl SessionInner {
                         return ToolLoopControl::Stop;
                     }
                     attempts += 1;
-                    if error.is_context_window_exceeded() {
-                        fallback_reason = "摘要请求上下文溢出";
-                        budget_divisor = budget_divisor.saturating_mul(2);
+                    fallback_reason = if error.is_context_window_exceeded() {
+                        "摘要请求上下文溢出"
                     } else {
-                        fallback_reason = "摘要请求失败";
-                    }
+                        "摘要请求失败"
+                    };
+                    budget_divisor = budget_divisor.saturating_mul(2);
                     retry_note = Some(SUMMARY_RETRY_NOTE);
                     continue;
                 }
@@ -1634,21 +1634,21 @@ impl SessionInner {
             if let Some(reason) = stream_failure {
                 attempts += 1;
                 fallback_reason = reason;
-                if reason == "摘要请求上下文溢出" {
-                    budget_divisor = budget_divisor.saturating_mul(2);
-                }
+                budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_RETRY_NOTE);
                 continue;
             }
             let Some(candidate) = summary_text else {
                 attempts += 1;
                 fallback_reason = "摘要为空";
+                budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_RETRY_NOTE);
                 continue;
             };
             if summary_contains_tool_markup(&candidate) {
                 attempts += 1;
                 fallback_reason = "摘要包含工具调用标记";
+                budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_RETRY_NOTE);
                 continue;
             }
@@ -1666,6 +1666,7 @@ impl SessionInner {
             if let Some(reason) = failure {
                 attempts += 1;
                 fallback_reason = reason;
+                budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_SHRINK_RETRY_NOTE);
                 continue;
             }

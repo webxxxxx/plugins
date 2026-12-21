@@ -196,55 +196,25 @@ impl Tool for SubagentTool {
                 .iter()
                 .filter(|event| matches!(event, AgentEvent::ToolCallCompleted { .. }))
                 .count(),
-            "tool_failures": result
-                .events
-                .iter()
-                .filter(|event| matches!(
-                    event,
-                    AgentEvent::ToolCallCompleted { success: false, .. }
-                ))
-                .count(),
             "compactions": result
                 .events
                 .iter()
                 .filter(|event| matches!(event, AgentEvent::Compaction { .. }))
                 .count(),
-            "errors": result
+            "cancelled": result
                 .events
                 .iter()
-                .filter(|event| matches!(
-                    event,
-                    AgentEvent::Error { .. } | AgentEvent::Model(ModelEvent::Error(_))
-                ))
-                .count(),
-            "steered": result
-                .events
-                .iter()
-                .filter(|event| matches!(event, AgentEvent::Steered { .. }))
-                .count(),
-            "subagents_started": result
-                .events
-                .iter()
-                .filter(|event| matches!(event, AgentEvent::SubagentStarted { .. }))
-                .count(),
-            "turn_finished": result
-                .events
-                .iter()
-                .any(|event| matches!(event, AgentEvent::TurnFinished { .. })),
+                .any(|event| matches!(event, AgentEvent::Cancelled { .. })),
         });
         let output_chars = result.output.chars().count();
         let mut output = result.output;
-        let mut output_truncated = false;
-        let mut output_spill_path: Option<String> = None;
         if output_chars > SUBAGENT_OUTPUT_MAX_CHARS {
-            output_truncated = true;
             if let Some(spill) = &context.spill {
                 match spill
                     .write_text(&format!("subagent-{}", result.session_id), &output)
                     .await
                 {
                     Ok(file) => {
-                        output_spill_path = Some(file.path.display().to_string());
                         output = spill_preview(
                             &output,
                             &file.path,
@@ -273,8 +243,6 @@ impl Tool for SubagentTool {
             "access": access,
             "status": "completed",
             "output": output,
-            "output_truncated": output_truncated,
-            "output_spill_path": output_spill_path,
             "usage": {
                 "input_tokens": result.usage.input_tokens,
                 "output_tokens": result.usage.output_tokens,

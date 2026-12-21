@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextPolicy, Core,
-    CoreConfig, FinishReason, JobManager, JsonlSessionStore, Message, ModelError, ModelEvent,
+    CoreConfig, CoreError, FinishReason, JobManager, JsonlSessionStore, Message, ModelError,
+    ModelEvent,
     ModelProvider, ModelRequest, ModelStream, Role, SessionAccess, SessionOptions, SessionRecord,
     SessionStore, Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
 };
@@ -1747,6 +1748,7 @@ struct OverflowSummaryProvider {
     requests: Arc<Mutex<Vec<ModelRequest>>>,
     summary_calls: Mutex<usize>,
     normal_calls: Mutex<usize>,
+    overflow: bool,
 }
 
 #[async_trait]
@@ -1761,9 +1763,12 @@ impl ModelProvider for OverflowSummaryProvider {
             let index = *calls;
             *calls += 1;
             if index == 0 {
-                return Err(ModelError::ContextWindowExceeded(
-                    "摘要请求超限".to_string(),
-                ));
+                if self.overflow {
+                    return Err(ModelError::ContextWindowExceeded(
+                        "摘要请求超限".to_string(),
+                    ));
+                }
+                return Err(ModelError::Provider("摘要请求临时失败".to_string()));
             }
             return Ok(Box::pin(stream::iter(vec![
                 ModelEvent::Started,
@@ -1799,6 +1804,7 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         requests: Arc::clone(&requests),
         summary_calls: Mutex::new(0),
         normal_calls: Mutex::new(0),
+        overflow: true,
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
@@ -1843,7 +1849,11 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         .collect();
     assert_eq!(summary_requests.len(), 2);
     assert!(!summary_requests[0].tools.is_empty());
-    assert!(summary_requests[1].tools.is_empty());
+    assert_eq!(summary_requests[1].tools, summary_requests[0].tools);
+    assert_eq!(
+        summary_requests[1].tool_choice,
+        Some(agent_core::ToolChoice::None)
+    );
     let first_old = summary_requests[0]
         .messages
         .iter()
@@ -1908,6 +1918,78 @@ impl ModelProvider for ShrinkRetryProvider {
             },
         ])))
     }
+}
+
+#[tokio::test]
+async fn summary_non_overflow_failure_also_shrinks_input_budget() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(OverflowSummaryProvider {
+        requests: Arc::clone(&requests),
+        summary_calls: Mutex::new(0),
+        normal_calls: Mutex::new(0),
+        overflow: false,
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(6_000)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction { summary, .. } if summary == "RETRY_SUMMARY"
+    )));
+    assert_eq!(*provider.summary_calls.lock().expect("summary calls"), 2);
+    let requests = requests.lock().expect("requests lock");
+    let summary_requests: Vec<&ModelRequest> = requests
+        .iter()
+        .filter(|request| {
+            request.messages.iter().any(|message| {
+                message.role == Role::System
+                    && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            })
+        })
+        .collect();
+    assert_eq!(summary_requests.len(), 2);
+    assert_eq!(summary_requests[1].tools, summary_requests[0].tools);
+    let first_old = summary_requests[0]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::User)
+        .expect("first old user");
+    let second_old = summary_requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::User)
+        .expect("second old user");
+    assert!(
+        second_old.content.chars().count() < first_old.content.chars().count(),
+        "普通摘要请求失败后也应缩小输入预算"
+    );
+    session.close();
 }
 
 #[tokio::test]
@@ -2346,5 +2428,217 @@ async fn skill_body_budget_and_duplicate_load_notice() {
         .expect("second skill result");
     assert!(second_result.content.contains("已在当前会话加载"));
     assert!(!second_result.content.contains("DEMO_SKILL_BODY"));
+    session.close();
+}
+
+#[tokio::test]
+async fn explicit_skill_injection_respects_budget_and_marks_loaded() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let skills = temp.path().join("skills");
+    write_demo_skill(&skills);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(DuplicateSkillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000).with_skill_limits(80, 0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_skill_root(&skills)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("/skill:demo do work")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = requests.lock().expect("requests lock");
+    let injected = requests[0]
+        .messages
+        .iter()
+        .find(|message| message.content.contains("<skill_content name=\"demo\">"))
+        .expect("explicit skill context");
+    assert!(injected.content.contains("技能正文已截断"));
+    let duplicated = requests[1]
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == Role::Tool && message.tool_call_id.as_deref() == Some("skill_call_0")
+        })
+        .expect("duplicate Skill result");
+    assert!(duplicated.content.contains("已在当前会话加载"));
+    assert!(!duplicated.content.contains("DEMO_SKILL_BODY"));
+    session.close();
+}
+
+struct BadSummaryProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    summary_calls: Mutex<usize>,
+    normal_calls: Mutex<usize>,
+    fail_second_normal: bool,
+}
+
+#[async_trait]
+impl ModelProvider for BadSummaryProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let is_summary = request.messages.iter().any(|message| {
+            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        });
+        self.requests.lock().expect("requests lock").push(request);
+        if is_summary {
+            *self.summary_calls.lock().expect("summary calls") += 1;
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("S".repeat(5_000)),
+                    usage: Some(Usage::new(2, 1)),
+                },
+            ])));
+        }
+        let mut calls = self.normal_calls.lock().expect("normal calls");
+        let index = *calls;
+        *calls += 1;
+        if index == 1 && self.fail_second_normal {
+            return Err(ModelError::ContextWindowExceeded(
+                "模型请求上下文超限".to_string(),
+            ));
+        }
+        let text = if index == 0 { "assistant-one" } else { "assistant-two" };
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant(text),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn summary_retries_exhausted_degrade_to_deterministic_summary() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(BadSummaryProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_calls: Mutex::new(0),
+        normal_calls: Mutex::new(0),
+        fail_second_normal: false,
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_summary_max_retries(1);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let _: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(2_000)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert_eq!(*provider.summary_calls.lock().expect("summary calls"), 2);
+    let summary = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::Compaction { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })
+        .expect("degraded compaction event");
+    assert!(summary.contains("自动摘要降级"));
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    assert!(loaded.records.iter().any(|record| matches!(
+        record,
+        SessionRecord::Summary { content, .. } if content.contains("自动摘要降级")
+    )));
+    session.close();
+}
+
+#[tokio::test]
+async fn overflow_recovery_reports_error_when_fallback_cannot_shrink() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(BadSummaryProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_calls: Mutex::new(0),
+        normal_calls: Mutex::new(0),
+        fail_second_normal: true,
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(1_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_summary_max_retries(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let first: Vec<AgentEvent> = session
+        .run("hi")
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    assert!(!first
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let second: Vec<AgentEvent> = session
+        .run("second")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(second.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::Model(ModelError::Protocol(message)),
+            ..
+        } if message.contains("压缩摘要失败")
+    )));
+    assert!(!second
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
     session.close();
 }

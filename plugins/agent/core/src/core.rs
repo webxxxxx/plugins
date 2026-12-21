@@ -302,7 +302,7 @@ impl Core {
             shared_workspace: config.shared_workspace,
             tool_groups: config.tool_groups,
             context_storage: config.context_storage,
-            job_manager: Some(job_manager),
+            job_manager,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),
