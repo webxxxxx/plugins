@@ -3,12 +3,16 @@
   "id": "pdf-edit",
   "name": "pdf-edit",
   "version": "0.1.0",
-  "desc": "编辑 PDF：改文字/样式、改 AcroForm 表单字段、替换或新增图片。inspect 逐页给出可编辑性、文字行、表单字段与图片清单；edit 原子写回文字改动、字段值与图片（不新增字段、不拍平）；render 把某一页渲染成 PNG（blob）。",
+  "desc": "编辑 PDF：改文字/样式、改 AcroForm 表单字段、替换或新增图片。inspect 逐页给出可编辑性、文字行、表单字段与图片清单；edit 原子写回文字改动、字段值与图片（不新增字段、不拍平）；render 把某一页渲染成 PNG（blob）。带网页版：上传 PDF、按需渲染当前页、逐页看能不能改的原因。",
   "category": "tools",
   "protocol": 1,
   "modes": [
     "tool"
   ],
+  "ui": {
+    "type": "web",
+    "entry": "index.html"
+  },
   "exec": {
     "path": "payload/bin/pdf-edit",
     "ready": "notify"

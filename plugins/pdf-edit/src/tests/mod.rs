@@ -11,6 +11,7 @@
 //! - `render`：票 02 `render` 能力（单页渲染成 PNG 的 `$blob`）
 //! - `output`：票 03 `edit` 的 `output: "file" | "blob"`
 //! - `pagesize`：票 04 `inspect` 每页的 `width` / `height`（pt，与 `bbox` 同口径）
+//! - `ui`：票 07 插件页骨架（manifest 的 `ui`、页面静态文件在包里、页面走宿主 SDK）
 //! - `guard`：票 09 加密 / 权限受限拒绝 + 不可编辑页 reason + 扫描页 ocr_suggested
 //! - `manifest`：manifest.json 的契约断言（入参 schema 位置 / bbox 口径 / required / desc 措辞）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
@@ -34,6 +35,7 @@ mod reflow;
 mod render;
 mod style;
 mod text;
+mod ui;
 mod widths;
 
 #[test]

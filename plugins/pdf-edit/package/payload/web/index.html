@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 编辑 · 本机</title>
+<link rel="stylesheet" href="pdf-edit.css">
+</head>
+<body>
+<header class="head">
+  <div class="brand">
+    <div>
+      <h1>PDF 编辑</h1>
+      <p class="sub">上传一份 PDF，按需渲染当前页，逐页看能不能改；改动会先攒成草稿再一次提交。</p>
+    </div>
+  </div>
+  <div class="head-meta">
+    <span class="chip" id="doc-name">还没有文件</span>
+    <span class="chip" id="doc-pages">页数 –</span>
+    <span class="chip" id="doc-size">大小 –</span>
+  </div>
+</header>
+
+<p class="notice" id="notice" hidden></p>
+
+<main class="body">
+  <aside class="side">
+    <section class="card">
+      <div class="drop" id="drop" role="button" tabindex="0" aria-label="选择 PDF">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <strong>拖入 PDF</strong>
+        <span>或点击选择文件（只收 PDF）</span>
+      </div>
+      <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+    </section>
+
+    <section class="card pages">
+      <div class="card-head">
+        <strong>页导航</strong>
+        <span class="muted" id="page-count"></span>
+      </div>
+      <ol class="page-list" id="page-list"></ol>
+      <p class="empty" id="pages-empty">上传 PDF 后，这里按页列出来。</p>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <div class="toolbar">
+      <button type="button" class="ghost" id="prev" disabled>上一页</button>
+      <span class="muted" id="page-label">第 – / – 页</span>
+      <button type="button" class="ghost" id="next" disabled>下一页</button>
+      <span class="spacer"></span>
+      <span class="muted" id="render-state"></span>
+    </div>
+    <div class="canvas" id="canvas">
+      <img id="page-image" alt="" hidden>
+      <p class="page-hint" id="page-hint">上传一份 PDF，页面会把当前页渲染在这里。</p>
+      <button type="button" class="ghost small" id="retry-low-dpi" hidden>用 72 dpi 重试</button>
+    </div>
+    <p class="status" id="status"></p>
+  </section>
+
+  <aside class="inspector" id="inspector">
+    <section class="card">
+      <div class="card-head"><strong>页状态</strong></div>
+      <dl class="facts" id="page-facts"></dl>
+      <p class="reason" id="page-reason"></p>
+      <p class="ocr" id="page-ocr" hidden></p>
+    </section>
+  </aside>
+</main>
+
+<script type="module" src="pdf-edit.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+//! 票 07：插件页骨架的契约 —— manifest 的 `ui` 声明、页面静态文件真的在包里、页面走宿主 SDK。
+//!
+//! 页面交互本身由票 13 的 headless 浏览器回归覆盖；这里只钉住「打包后页面能打开」与
+//! 「没有写死的绝对路径」这几格，让它们在 `cargo test` 里就能红。
+
+use super::*;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+fn manifest() -> Value {
+    serde_json::from_str(include_str!("../../package/manifest.json")).expect("manifest is JSON")
+}
+
+/// `plugins/pdf-edit/package/payload/web`（宿主反代给页面的那一层）。
+fn web_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("package/payload/web")
+}
+
+fn read_web(name: &str) -> String {
+    let path = web_dir().join(name);
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("读不到 {}：{e}", path.display()))
+}
+
+#[test]
+fn manifest_declares_the_web_page_and_keeps_tool_mode() {
+    let m = manifest();
+    assert_eq!(m["ui"]["type"], "web", "pdf-edit 应带插件页");
+    assert_eq!(m["ui"]["entry"], "index.html", "页面入口是 index.html");
+    // 形态只多了页面：仍然是 tool、协议仍是 1（插件进程不起 HTTP）。
+    assert_eq!(m["protocol"], 1, "协议仍是 1");
+    let modes: Vec<&str> = m["modes"]
+        .as_array()
+        .expect("modes 数组")
+        .iter()
+        .map(|v| v.as_str().expect("modes 项是字符串"))
+        .collect();
+    assert_eq!(modes, vec!["tool"], "modes 仍只有 tool");
+    assert!(
+        web_dir().join("index.html").exists(),
+        "manifest 声明的入口应真的在包里: {}",
+        web_dir().join("index.html").display()
+    );
+
+    let desc = m["desc"].as_str().unwrap_or_default();
+    assert!(desc.contains("网页版"), "插件 desc 应写明带网页版: {desc}");
+}
+
+#[test]
+fn web_page_assets_are_present_and_relative() {
+    // 页面 + 脚本 + 样式 + 宿主 SDK 的 vendored 副本，一个都不能少。
+    for name in [
+        "index.html",
+        "pdf-edit.mjs",
+        "pdf-edit.css",
+        "plugin-ui.mjs",
+    ] {
+        assert!(
+            web_dir().join(name).exists(),
+            "package/payload/web/{name} 应存在"
+        );
+    }
+
+    let html = read_web("index.html");
+    for asset in ["pdf-edit.css", "pdf-edit.mjs"] {
+        assert!(
+            html.contains(asset),
+            "index.html 应引用 {asset}（相对路径）"
+        );
+    }
+
+    // 页面用相对路径：不能写死反代前缀，也不能出现本机绝对路径。
+    for name in ["index.html", "pdf-edit.mjs", "pdf-edit.css"] {
+        let text = read_web(name);
+        assert!(
+            !text.contains("/plugin-ui/"),
+            "{name} 不该写死 /plugin-ui/ 反代前缀（宿主给的 token 每次都不一样）"
+        );
+        assert!(
+            !text.contains("file://"),
+            "{name} 不该出现 file:// 绝对路径"
+        );
+        for bad in ["/tmp/", "/home/", "/Users/", "C:\\\\", "D:/", "D:\\\\"] {
+            assert!(!text.contains(bad), "{name} 不该出现本机绝对路径 {bad:?}");
+        }
+    }
+}
+
+#[test]
+fn web_page_uses_the_host_sdk_for_upload_and_capabilities() {
+    let script = read_web("pdf-edit.mjs");
+    assert!(
+        script.contains("from './plugin-ui.mjs'"),
+        "页面脚本应从同目录的 plugin-ui.mjs 取 SDK（相对路径）"
+    );
+    // 上传走宿主的 blob 接口，不自己拼 HTTP 请求。
+    assert!(script.contains("uploadBlob("), "上传应走 ui.uploadBlob");
+    assert!(
+        script.contains("'inspect'") && script.contains("'render'"),
+        "页面应通过 SDK 调 inspect 与 render"
+    );
+    assert!(
+        script.contains("invokeResult("),
+        "render 的 $blob 要留在 structuredContent 里，必须用 invokeResult 拿"
+    );
+}
+
+#[test]
+fn vendored_plugin_ui_matches_the_sdk() {
+    // 包里那份是 sdk/web 的副本（README：不要手改 vendored 副本，改 sdk/ 后 plugin-tools sync）。
+    // 在仓库外跑测试时没有 sdk/ 可比，就只验「副本在、非空」。
+    let vendored = read_web("plugin-ui.mjs");
+    assert!(!vendored.is_empty(), "vendored plugin-ui.mjs 不能是空文件");
+    let canonical = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/web/plugin-ui.mjs");
+    if let Ok(expected) = fs::read_to_string(&canonical) {
+        assert_eq!(
+            vendored, expected,
+            "package/payload/web/plugin-ui.mjs 与 sdk/web/plugin-ui.mjs 不一致：跑 plugin-tools sync"
+        );
+    }
+}

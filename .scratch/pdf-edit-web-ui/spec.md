@@ -90,9 +90,16 @@ labels: ["ready-for-agent", "enhancement"]
   `structuredContent.$blob`，插件带不出那六个字段（`ToolOutcome::Blob` 只有 path/name/mime）。
   所以「保存（blob）」这条路径**拿不到计数与 `warnings`**，只有「另存（file）」能拿到 —— 票 11
   要么把计数显示限定在另存路径，要么先扩 SDK 让 blob 结果带载荷，二者选一。
+- **实测约束（票 07 落地时发现）**：`render` 的 `$blob` 要显示成图片，页面需要一个能喂给
+  `<img src>` 的地址；而 `plugin-ui.mjs` 只给了 `downloadBlob`（会触发浏览器下载），没暴露 blob 的
+  URL 或字节。票 07 用宿主内容库路径 `/api/v1/blobs/<id>`（与 SDK 内部同一条路径，`webxui` 也是
+  这么取图的），所以页面里有**这一处**绝对路径，其余全是相对路径。要彻底消掉，得给
+  `sdk/web/plugin-ui.mjs` 加一个 `blobUrl()` 再 `plugin-tools sync` 全部插件的 vendored 副本。
 
 ### 边界与已知缺口
 - `max_bytes` 超限、加密 / 权限受限、扫描页（`ocr_suggested`）都只做**提示与降级**，不新做 OCR、不做解密。
+- `render` 超像素预算（默认 16 MP）时插件明确报错并让调用方降 dpi：页面把这条错误摊出来，并给一个
+  「用 72 dpi 重试」的按钮（页面不静默降采样）。
 - 源 blob 过期（2h TTL）时页面提示重新上传。
 - 三项明确留到下一版并单独立票：**新增图片（拖框定位置与尺寸）**、**`/Rotate` 归一化**（`inspect` 的全部 bbox 输出 + `edit` 的 bbox 入参 + 语料测试）、**解除「重排与样式不能同条」限制**。
 

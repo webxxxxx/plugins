@@ -23,8 +23,10 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 
 > 形态那条（「只做 tool、headerless」）已由 pdf-edit ADR 0002
 > （`plugins/pdf-edit/docs/adr/0002-web-ui.md`）决定改为带插件页（`ui: web`），`modes` 与
-> `protocol` 不变。**插件页尚未实现**；`render` 能力已由 pdf-edit-web-ui 的票 02 落地
-> （见 `.scratch/pdf-edit-web-ui/spec.md`），网页编辑器本身不并入本第一版规格。
+> `protocol` 不变。`render` 能力由 pdf-edit-web-ui 的票 02 落地、插件页骨架（`ui` 声明 +
+> `package/payload/web/`：上传、页导航、按需渲染当前页、逐页状态）由票 07 落地
+> （见 `.scratch/pdf-edit-web-ui/spec.md`）；叠框点选 / 草稿 / 保存与另存仍按那张 spec 的票往下走，
+> 网页编辑器本身不并入本第一版规格。
 
 写回默认另存到 `write_root`，`overwrite: true` 才覆盖原文件，先写临时文件再原子替换。
 
@@ -51,8 +53,9 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 
 ## Implementation Decisions
 
-- **形态**：`modes: ["tool"]`、`protocol: 1`、`exec.ready: "notify"`、headerless；Rust；平台第一版 `x86_64-pc-windows-msvc`；id `pdf-edit`；category `tools`；license `Apache-2.0`。
-  （`headerless` 已由 pdf-edit ADR 0002 决定改为带插件页 `ui: web`，尚未实现；
+- **形态**：`modes: ["tool"]`、`protocol: 1`、`exec.ready: "notify"`、带插件页；Rust；平台第一版 `x86_64-pc-windows-msvc`；id `pdf-edit`；category `tools`；license `Apache-2.0`。
+  （`headerless` 已由 pdf-edit ADR 0002 改成带插件页 `ui: web`，页面在
+  `package/payload/web/`，由 pdf-edit-web-ui 票 07 落地；
   见 `plugins/pdf-edit/docs/adr/0002-web-ui.md`。）
 - **crate 清单**：`pdf_oxide` 0.3.78 + `lopdf` 0.48 + `ttf-parser` 0.25 三件套，外加第四个
   `image` 0.25（`default-features = false`，只开 `png` + `jpeg` 两个解码特性）——票 08 的图片嵌入

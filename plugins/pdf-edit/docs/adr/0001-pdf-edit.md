@@ -1,7 +1,7 @@
 # ADR: pdf-edit —— 编辑 PDF 的 spk 插件
 
 > 状态：**已定稿（第一版范围）**；**形态那条已被 [ADR 0002](0002-web-ui.md) 推翻**（要改成带插件页，
-> 不再 headerless；也不再「不做网页 UI / 页面渲染预览」——尚未实现）。其余决策仍然有效。
+> 不再 headerless；也不再「不做网页 UI / 页面渲染预览」——页面骨架已由 pdf-edit-web-ui 票 07 落地）。其余决策仍然有效。
 > 日期：2026-12
 > 来源：`/grill-with-docs` 三轮问答的全部决策
 > 位置：`plugins/pdf-edit`（仓库 `D:\learn\harmess_workspace\plugins`）
@@ -21,8 +21,8 @@ web UI 的形态参考）。
 - **只做 tool**：`modes: ["tool"]`，`protocol: 1`，`exec.ready: "notify"`，headerless（无网页 UI）。
   理由：调用方是 agent（MCP tool），不需要页面；因此**不做页面渲染预览**（没有网页就不需要把
   PDF 页渲染成图——那是做点选式编辑才要的）。
-  ⚠️ 这条已被 [ADR 0002](0002-web-ui.md) 推翻：插件将带插件页（尚未实现），并新增 `render`
-  能力出单页 PNG。
+  ⚠️ 这条已被 [ADR 0002](0002-web-ui.md) 推翻：插件带插件页（页面骨架由 pdf-edit-web-ui 票 07
+  落地），并新增 `render` 能力出单页 PNG。
 - Rust 实现；平台第一版只做 `x86_64-pc-windows-msvc`。
 - id `pdf-edit`，`category: "tools"`，`license: "Apache-2.0"`，`minSvcd` 对照 anydoc。
 - 走 `plugin-tools template` 脚手架（`--lang rust --ui headerless`）。⚠️ `--ui headerless` 也
