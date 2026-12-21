@@ -35,7 +35,7 @@ struct TextProvider {
 impl ModelProvider for TextProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         let (message, usage) = if is_summary {
             (

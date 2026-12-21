@@ -258,9 +258,7 @@ impl SessionInner {
             );
             let mut summary_request = ModelRequest::new(summary_messages, cancel.clone());
             if !tool_specs.is_empty() {
-                summary_request = summary_request
-                    .with_tools(tool_specs.clone())
-                    .with_tool_choice(ToolChoice::None);
+                summary_request = summary_request.with_tools(tool_specs.clone());
             }
             let stream = tokio::select! {
                 _ = cancel.cancelled() => {

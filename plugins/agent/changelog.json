@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.94",
+      "date": "2026-12-22",
+      "changes": [
+        "对齐 DSH 的 prompt cache 行为：`host_tools_search` 不再把命中工具自动激活进模型工具列表，只保留 `host_tools_describe` / `host_tools_call` 稳定目录调用，避免搜索触发整段工具定义前缀缓存失效；上下文摘要指令改为作为最后一条 user 消息追加，工具定义与 `tool_choice` 与主请求保持一致，精确前缀与截断兜底路径都保留可复用前缀，降低摘要请求的未命中输入 token。"
+      ]
+    },
+    {
       "version": "0.41.93",
       "date": "2026-12-22",
       "changes": [

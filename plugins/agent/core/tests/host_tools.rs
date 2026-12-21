@@ -45,7 +45,6 @@ fn tool_context(workspace: &std::path::Path) -> ToolContext {
         session_id: None,
         full_access: false,
         read_only: false,
-        tool_activator: None,
         spill: None,
         spill_preview_head_chars: 4_096,
         spill_preview_tail_chars: 1_024,

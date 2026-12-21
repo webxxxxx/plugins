@@ -45,10 +45,14 @@ impl SessionInner {
         budget_divisor: usize,
         tool_specs: &[ToolSpec],
     ) -> Vec<Message> {
+        let instruction = match retry_note {
+            Some(note) => format!("{SUMMARY_INSTRUCTION}\n\n{note}"),
+            None => SUMMARY_INSTRUCTION.to_string(),
+        };
         if budget_divisor == 1 && trigger != CompactionTrigger::Overflow {
             let mut exact = self.context_messages();
             exact.extend(assemble_context(summary, active_state, old_messages, 0));
-            exact.push(Message::system(SUMMARY_INSTRUCTION));
+            exact.push(Message::user(instruction.clone()));
             let safe_limit = policy
                 .context_window
                 .saturating_sub(policy.output_reserve_tokens);
@@ -56,21 +60,15 @@ impl SessionInner {
                 return exact;
             }
         }
+        let bounded_old = bounded_summary_messages(old_messages, policy, budget_divisor);
         let mut bounded = self.context_messages();
-        bounded.push(Message::system(SUMMARY_INSTRUCTION));
-        if let Some(note) = retry_note {
-            bounded.push(Message::system(note));
-        }
-        if let Some(previous) = summary {
-            let budget = (summary_char_budget(policy) / budget_divisor.max(1)).max(1_000);
-            let previous = truncate_summary_text(previous, (budget / 4).max(1_000));
-            bounded.push(Message::system(format!("已有摘要：\n{previous}")));
-        }
-        bounded.extend(bounded_summary_messages(
-            old_messages,
-            policy,
-            budget_divisor,
+        bounded.extend(assemble_context(
+            summary,
+            active_state,
+            &bounded_old,
+            0,
         ));
+        bounded.push(Message::user(instruction));
         bounded
     }
 

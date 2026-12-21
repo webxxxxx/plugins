@@ -100,7 +100,6 @@ impl Session {
             request_anchor: StdMutex::new(None),
             steering_queue: StdMutex::new(Vec::new()),
             system_messages,
-            activated_tools: Arc::new(StdMutex::new(BTreeMap::new())),
             context_dir,
             spill,
             notes_path,
@@ -119,15 +118,6 @@ impl Session {
     /// 会话绑定的 workspace。
     pub fn workspace(&self) -> &Path {
         &self.inner.workspace
-    }
-
-    /// 清理本会话运行期动态激活的宿主工具。
-    pub fn clear_activated_tools(&self) {
-        self.inner
-            .activated_tools
-            .lock()
-            .expect("activated tools lock poisoned")
-            .clear();
     }
 
     /// 会话的访问模式。

@@ -26,7 +26,7 @@ struct ContextProvider {
 impl ModelProvider for ContextProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         let (message, usage) = if is_summary {
             (
@@ -154,22 +154,18 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
             requests[0].messages,
             vec![Message::user(long_first.clone())]
         );
-        assert_eq!(requests[1].messages[0].role, Role::System);
-        assert!(requests[1].messages[0]
-            .content
-            .starts_with(SUMMARY_REQUEST_PREFIX));
-        assert_eq!(requests[1].tools, requests[0].tools);
         assert_eq!(
-            requests[1].tool_choice,
-            Some(agent_core::ToolChoice::None)
-        );
-        assert_eq!(
-            requests[1].messages[1..],
-            [
+            &requests[1].messages[..2],
+            &[
                 Message::user(long_first.clone()),
                 Message::assistant("assistant-reply"),
             ]
         );
+        let instruction = requests[1].messages.last().expect("summary instruction");
+        assert_eq!(instruction.role, Role::User);
+        assert!(instruction.content.starts_with(SUMMARY_REQUEST_PREFIX));
+        assert_eq!(requests[1].tools, requests[0].tools);
+        assert_eq!(requests[1].tool_choice, requests[0].tool_choice);
         assert_eq!(requests[2].messages.len(), 3);
         assert_eq!(requests[2].messages[0].role, Role::System);
         assert!(requests[2].messages[0].content.contains("SUMMARY_OF_OLD"));
@@ -273,6 +269,70 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
 }
 
 #[tokio::test]
+async fn summary_request_is_prefix_of_last_routed_request_like_dsh() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "PREFIX_SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(2)
+        .with_keep_recent_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone()).with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let long_first = format!("u1 {}", "A".repeat(2_000));
+    let first: Vec<AgentEvent> = session
+        .run(&long_first)
+        .await
+        .expect("first turn")
+        .collect()
+        .await;
+    assert!(!first
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let second: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second turn")
+        .collect()
+        .await;
+    assert!(second.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction {
+            summarized_messages: 1,
+            summary,
+            ..
+        } if summary == "PREFIX_SUMMARY"
+    )));
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 3);
+    let previous = &requests[0];
+    let summary = &requests[1];
+    let instruction = summary.messages.last().expect("summary instruction");
+    assert_eq!(instruction.role, Role::User);
+    assert!(instruction.content.starts_with(SUMMARY_REQUEST_PREFIX));
+    assert_eq!(
+        &summary.messages[..summary.messages.len() - 1],
+        previous.messages.as_slice(),
+        "摘要请求除尾随指令外必须与最近一次正常请求逐字一致，才能复用提供方前缀缓存"
+    );
+    assert_eq!(summary.tools, previous.tools);
+    assert_eq!(summary.tool_choice, previous.tool_choice);
+    session.close();
+}
+
+#[tokio::test]
 async fn compaction_honors_keep_recent_token_budget() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
@@ -326,10 +386,12 @@ async fn compaction_honors_keep_recent_token_budget() {
 
     let requests = provider.requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 3);
-    assert_eq!(
-        requests[1].messages.last(),
-        Some(&Message::user(long_first))
-    );
+    let last = requests[1].messages.last().expect("summary instruction");
+    assert_eq!(last.role, Role::User);
+    assert!(last.content.starts_with(SUMMARY_REQUEST_PREFIX));
+    assert!(requests[1].messages.iter().any(|message| {
+        message.role == Role::User && message.content.starts_with("u1 ")
+    }));
     assert_eq!(requests[2].messages.len(), 6);
     assert!(requests[2].messages[0]
         .content
@@ -381,7 +443,7 @@ struct ToolThenSummaryProvider {
 
 fn is_summary_request(request: &ModelRequest) -> bool {
     request.messages.iter().any(|message| {
-        message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
     })
 }
 
@@ -476,7 +538,13 @@ async fn compaction_does_not_orphan_tool_results() {
     let requests = provider.requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[1].messages.len(), 4);
-    assert_eq!(requests[1].messages[3], Message::user(prompt));
+    assert_eq!(requests[1].messages[0].role, Role::System);
+    assert_eq!(requests[1].messages[1].role, Role::System);
+    assert_eq!(requests[1].messages[2], Message::user(prompt));
+    assert_eq!(requests[1].messages[3].role, Role::User);
+    assert!(requests[1].messages[3]
+        .content
+        .starts_with(SUMMARY_REQUEST_PREFIX));
     assert_eq!(requests[2].messages.len(), 6);
     assert_eq!(requests[2].messages[0].role, Role::System);
     assert!(requests[2].messages[0].content.starts_with("[会话笔记]"));
@@ -746,7 +814,7 @@ struct HugeCompactionProvider {
 impl ModelProvider for HugeCompactionProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -846,7 +914,7 @@ async fn compaction_drops_oversized_retained_tool_outputs_and_bounds_summary_req
         .iter()
         .find(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+                message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
         .expect("summary request");
@@ -884,7 +952,7 @@ struct PruneOnlyProvider {
 impl ModelProvider for PruneOnlyProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -1072,7 +1140,7 @@ struct OverflowRecoveryProvider {
 impl ModelProvider for OverflowRecoveryProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -1276,7 +1344,7 @@ struct TwoHugeToolsProvider {
 impl ModelProvider for TwoHugeToolsProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -1730,7 +1798,7 @@ async fn summary_template_contains_fixed_sections_and_reuses_hot_prefix() {
         .iter()
         .find(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System
+                message.role == Role::User
                     && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
@@ -1739,7 +1807,7 @@ async fn summary_template_contains_fixed_sections_and_reuses_hot_prefix() {
         .messages
         .iter()
         .position(|message| {
-            message.role == Role::System
+            message.role == Role::User
                 && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         })
         .expect("summary instruction");
@@ -1767,10 +1835,7 @@ async fn summary_template_contains_fixed_sections_and_reuses_hot_prefix() {
         .any(|message| message.content == "assistant-reply"));
     assert_eq!(summary_request.messages[0].content, "STATIC_PREFIX");
     assert_eq!(summary_request.tools, main_request.tools);
-    assert_eq!(
-        summary_request.tool_choice,
-        Some(agent_core::ToolChoice::None)
-    );
+    assert_eq!(summary_request.tool_choice, main_request.tool_choice);
     let instruction = &summary_request.messages[instruction_index].content;
     for section in [
         "## 目标与用户约束",
@@ -1835,7 +1900,7 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         .iter()
         .find(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System
+                message.role == Role::User
                     && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
@@ -1844,7 +1909,7 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         .messages
         .iter()
         .position(|message| {
-            message.role == Role::System
+            message.role == Role::User
                 && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         })
         .expect("summary instruction");
@@ -1853,7 +1918,7 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         .iter()
         .take_while(|message| message.role == Role::System)
         .count();
-    assert_eq!(instruction_index, static_prefix_len);
+    assert_eq!(instruction_index, summary_request.messages.len() - 1);
     assert_eq!(
         &summary_request.messages[..static_prefix_len],
         &main_request.messages[..static_prefix_len]
@@ -1903,7 +1968,7 @@ async fn summary_request_reuses_previous_summary_and_active_state_as_exact_prefi
         .iter()
         .filter(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System
+                message.role == Role::User
                     && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
@@ -1924,7 +1989,7 @@ async fn summary_request_reuses_previous_summary_and_active_state_as_exact_prefi
         .messages
         .iter()
         .position(|message| {
-            message.role == Role::System
+            message.role == Role::User
                 && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         })
         .expect("summary instruction");
@@ -1950,10 +2015,7 @@ async fn summary_request_reuses_previous_summary_and_active_state_as_exact_prefi
         .any(|message| message.role == Role::Assistant
             && message.content.starts_with("assistant-reply ")));
     assert_eq!(summary_request.tools, main_request.tools);
-    assert_eq!(
-        summary_request.tool_choice,
-        Some(agent_core::ToolChoice::None)
-    );
+    assert_eq!(summary_request.tool_choice, main_request.tool_choice);
     session.close();
 }
 
@@ -1968,7 +2030,7 @@ struct OverflowSummaryProvider {
 impl ModelProvider for OverflowSummaryProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -2066,22 +2128,17 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         .iter()
         .filter(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System
+                message.role == Role::User
                     && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
         .collect();
     assert_eq!(summary_requests.len(), 2);
-    let static_prefix_len = summary_requests[0]
-        .messages
-        .iter()
-        .take_while(|message| message.role == Role::System)
-        .count();
     let first_instruction = summary_requests[0]
         .messages
         .iter()
         .position(|message| {
-            message.role == Role::System
+            message.role == Role::User
                 && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         })
         .expect("first instruction");
@@ -2094,19 +2151,20 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         .messages
         .iter()
         .position(|message| {
-            message.role == Role::System
+            message.role == Role::User
                 && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         })
         .expect("second instruction");
     assert_eq!(
-        second_instruction, static_prefix_len,
-        "失败重试应回退到截断模式，指令紧跟系统前缀"
+        second_instruction,
+        summary_requests[1].messages.len() - 1,
+        "失败重试应保留截断后的历史前缀，指令仍作为最后一条 user 消息追加"
     );
     assert!(!summary_requests[0].tools.is_empty());
     assert_eq!(summary_requests[1].tools, summary_requests[0].tools);
     assert_eq!(
         summary_requests[1].tool_choice,
-        Some(agent_core::ToolChoice::None)
+        summary_requests[0].tool_choice
     );
     let first_old = summary_requests[0]
         .messages
@@ -2138,7 +2196,7 @@ struct ShrinkRetryProvider {
 impl ModelProvider for ShrinkRetryProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -2233,7 +2291,7 @@ async fn summary_non_overflow_failure_also_shrinks_input_budget() {
         .iter()
         .filter(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System
+                message.role == Role::User
                     && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
@@ -2305,7 +2363,7 @@ async fn summary_shrink_validation_retries_with_shorter_instruction() {
         .iter()
         .filter(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System
+                message.role == Role::User
                     && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
@@ -2326,7 +2384,7 @@ struct SkillCompactionProvider {
 impl ModelProvider for SkillCompactionProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -2758,7 +2816,7 @@ struct BadSummaryProvider {
 impl ModelProvider for BadSummaryProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         let is_summary = request.messages.iter().any(|message| {
-            message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         self.requests.lock().expect("requests lock").push(request);
         if is_summary {
@@ -2915,27 +2973,23 @@ async fn overflow_recovery_reports_error_when_fallback_cannot_shrink() {
         .iter()
         .find(|request| {
             request.messages.iter().any(|message| {
-                message.role == Role::System
+                message.role == Role::User
                     && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
             })
         })
         .expect("overflow summary request");
-    let static_prefix_len = requests[0]
-        .messages
-        .iter()
-        .take_while(|message| message.role == Role::System)
-        .count();
     let instruction_index = summary_request
         .messages
         .iter()
         .position(|message| {
-            message.role == Role::System
+            message.role == Role::User
                 && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         })
         .expect("summary instruction");
     assert_eq!(
-        instruction_index, static_prefix_len,
-        "溢出恢复的摘要请求应直接使用截断兜底模式，不复用精确历史前缀"
+        instruction_index,
+        summary_request.messages.len() - 1,
+        "摘要指令应作为最后一条 user 消息追加"
     );
     session.close();
 }
