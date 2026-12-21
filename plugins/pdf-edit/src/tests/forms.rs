@@ -98,101 +98,87 @@ fn need_appearances(doc: &lopdf::Document) -> bool {
         .expect("bool")
 }
 
-// ---------- 局部语料：/AP /N 状态名 + [显示值, 导出值] 的 /Opt ----------
+// ---------- 局部语料：/AP /N 状态名 + [导出值, 显示值] 的 /Opt ----------
+
+/// 一页 PDF（612×792，无页 box 继承）：页 `/Annots` 与 `/AcroForm /Fields` 都指向
+/// 调用方给的那一个注释对象（字段与 Widget 合一）。
+fn write_single_annot_pdf(path: &Path, annot: lopdf::Dictionary) {
+    use lopdf::{dictionary, Document, Object};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    });
+    let annot_id = doc.add_object(annot);
+    let acro_id = doc.add_object(dictionary! {
+        "Fields" => vec![annot_id.into()],
+        "NeedAppearances" => true,
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
+        }),
+    );
+    if let Some(Object::Dictionary(page)) = doc.objects.get_mut(&page_id) {
+        page.set("Annots", vec![annot_id.into()]);
+    }
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    if let Some(Object::Dictionary(catalog)) = doc.objects.get_mut(&catalog_id) {
+        catalog.set("AcroForm", acro_id);
+    }
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).expect("save single-annot form pdf");
+}
 
 /// 一页 PDF：只有一个勾选框，`/AP /N` 里除 `/Off` 之外的状态名是 `On`。
 fn write_checkbox_with_ap_on_state(path: &Path) {
-    use lopdf::{dictionary, Document, Object};
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
-    });
+    use lopdf::{dictionary, Object};
     let appearance = dictionary! { "Type" => "XObject", "Subtype" => "Form" };
-    let cb_id = doc.add_object(dictionary! {
-        "Type" => "Annot",
-        "Subtype" => "Widget",
-        "FT" => "Btn",
-        "T" => Object::string_literal("agree2"),
-        "V" => "Off",
-        "AS" => "Off",
-        "AP" => dictionary! {
-            "N" => dictionary! { "On" => appearance.clone(), "Off" => appearance },
+    write_single_annot_pdf(
+        path,
+        dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Widget",
+            "FT" => "Btn",
+            "T" => Object::string_literal("agree2"),
+            "V" => "Off",
+            "AS" => "Off",
+            "AP" => dictionary! {
+                "N" => dictionary! { "On" => appearance.clone(), "Off" => appearance },
+            },
+            "Rect" => vec![72.into(), 600.into(), 96.into(), 624.into()],
         },
-        "Rect" => vec![72.into(), 600.into(), 96.into(), 624.into()],
-        "P" => page_id,
-    });
-    let acro_id = doc.add_object(dictionary! {
-        "Fields" => vec![cb_id.into()],
-        "NeedAppearances" => true,
-    });
-    doc.objects.insert(
-        pages_id,
-        lopdf::Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
-        }),
     );
-    if let Some(lopdf::Object::Dictionary(page)) = doc.objects.get_mut(&page_id) {
-        page.set("Annots", vec![cb_id.into()]);
-    }
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    if let Some(lopdf::Object::Dictionary(catalog)) = doc.objects.get_mut(&catalog_id) {
-        catalog.set("AcroForm", acro_id);
-    }
-    doc.trailer.set("Root", catalog_id);
-    doc.save(path).expect("save checkbox pdf");
 }
 
-/// 一页 PDF：只有一个下拉，`/Opt` 是 `[显示值, 导出值]` 数组形式。
-fn write_choice_with_display_export_opt(path: &Path) {
-    use lopdf::{dictionary, Document, Object};
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
-    });
-    let ch_id = doc.add_object(dictionary! {
-        "Type" => "Annot",
-        "Subtype" => "Widget",
-        "FT" => "Ch",
-        "T" => Object::string_literal("plan"),
-        "Opt" => vec![
-            Object::Array(vec![
-                Object::string_literal("Free Label"),
-                Object::string_literal("F"),
-            ]),
-            Object::Array(vec![
-                Object::string_literal("Pro Label"),
-                Object::string_literal("P"),
-            ]),
-        ],
-        "V" => Object::string_literal("F"),
-        "Rect" => vec![72.into(), 560.into(), 200.into(), 584.into()],
-        "P" => page_id,
-    });
-    let acro_id = doc.add_object(dictionary! {
-        "Fields" => vec![ch_id.into()],
-        "NeedAppearances" => true,
-    });
-    doc.objects.insert(
-        pages_id,
-        lopdf::Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
-        }),
+/// 一页 PDF：只有一个下拉，`/Opt` 是 `[导出值, 显示值]` 的两元素数组形式
+/// （ISO 32000-1 12.7.4.4 Table 231），当前选中第一项。
+fn write_choice_with_export_display_opt(path: &Path) {
+    use lopdf::{dictionary, Object};
+    write_single_annot_pdf(
+        path,
+        dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Widget",
+            "FT" => "Ch",
+            "T" => Object::string_literal("plan"),
+            "Opt" => vec![
+                Object::Array(vec![
+                    Object::string_literal("F"),
+                    Object::string_literal("Free Label"),
+                ]),
+                Object::Array(vec![
+                    Object::string_literal("P"),
+                    Object::string_literal("Pro Label"),
+                ]),
+            ],
+            "V" => Object::string_literal("F"),
+            "Rect" => vec![72.into(), 560.into(), 200.into(), 584.into()],
+        },
     );
-    if let Some(lopdf::Object::Dictionary(page)) = doc.objects.get_mut(&page_id) {
-        page.set("Annots", vec![ch_id.into()]);
-    }
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    if let Some(lopdf::Object::Dictionary(catalog)) = doc.objects.get_mut(&catalog_id) {
-        catalog.set("AcroForm", acro_id);
-    }
-    doc.trailer.set("Root", catalog_id);
-    doc.save(path).expect("save choice pdf");
 }
 
 /// 一页 PDF：字段与 Widget 分开——`/FT` `/T` `/V` 都在 Widget 的 `/Parent` 字段字典上。
@@ -347,53 +333,27 @@ fn field_inherits_ft_t_v_from_parent_and_value_lands_on_the_field_dict() {
 
 /// 一页 PDF，只有一个下拉字段，`/Opt` 由调用方给（`None` = 不写 `/Opt`）。
 fn write_choice_pdf(path: &Path, opt: Option<lopdf::Object>) {
-    use lopdf::{dictionary, Document, Object};
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
-    });
+    use lopdf::{dictionary, Object};
     let mut choice = dictionary! {
         "Type" => "Annot",
         "Subtype" => "Widget",
         "FT" => "Ch",
         "T" => Object::string_literal("plan"),
         "Rect" => vec![72.into(), 560.into(), 200.into(), 584.into()],
-        "P" => page_id,
     };
     if let Some(opt) = opt {
         choice.set("Opt", opt);
     }
-    let ch_id = doc.add_object(choice);
-    let acro_id = doc.add_object(dictionary! {
-        "Fields" => vec![ch_id.into()],
-        "NeedAppearances" => true,
-    });
-    doc.objects.insert(
-        pages_id,
-        lopdf::Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
-        }),
-    );
-    if let Some(lopdf::Object::Dictionary(page)) = doc.objects.get_mut(&page_id) {
-        page.set("Annots", vec![ch_id.into()]);
-    }
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    if let Some(lopdf::Object::Dictionary(catalog)) = doc.objects.get_mut(&catalog_id) {
-        catalog.set("AcroForm", acro_id);
-    }
-    doc.trailer.set("Root", catalog_id);
-    doc.save(path).expect("save choice pdf");
+    write_single_annot_pdf(path, choice);
 }
 
 #[test]
 fn inspect_choice_options_pair_export_value_with_display_label() {
-    // /Opt = [["Free Label", "F"], ["Pro Label", "P"]]：value 是导出值，label 是显示值。
+    // /Opt = [["F", "Free Label"], ["P", "Pro Label"]]（[导出值, 显示值]）：
+    // value 是导出值，label 是显示值。
     let root = tmpdir("form-choice-options-pairs");
     let path = root.join("in.pdf");
-    write_choice_with_display_export_opt(&path);
+    write_choice_with_export_display_opt(&path);
 
     let snap = inspect_any(&path);
     let field = &snap["pages"][0]["fields"][0];
@@ -478,8 +438,8 @@ fn inspect_choice_with_missing_or_unusable_opt_gets_empty_options() {
             Object::string_literal("Free"),
             Object::Integer(7),
             Object::Array(vec![
-                Object::string_literal("Pro Label"),
                 Object::string_literal("P"),
+                Object::string_literal("Pro Label"),
             ]),
         ])),
     );
@@ -656,10 +616,10 @@ fn edit_selects_choice_option_and_rejects_values_outside_opt() {
 }
 
 #[test]
-fn edit_choice_reads_display_export_pairs_in_opt() {
+fn edit_choice_reads_export_display_pairs_in_opt() {
     let root = tmpdir("form-choice-pairs");
     let path = root.join("in.pdf");
-    write_choice_with_display_export_opt(&path);
+    write_choice_with_export_display_opt(&path);
 
     let mut app = PdfEdit::from_config(None).expect("config");
 

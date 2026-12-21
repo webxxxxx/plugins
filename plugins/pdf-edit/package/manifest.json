@@ -160,7 +160,7 @@
                       },
                       "options": {
                         "type": "array",
-                        "description": "下拉（choice）的候选项：[{value, label}]——value 是 /Opt 的导出值（edit 的 fields[].value 填它、写进 /V），label 是显示值（edit 也认，写回时仍用导出值）。/Opt 字符串元素两者相同；非 choice 字段恒为空数组；/Opt 缺失或不是数组时也是空数组",
+                        "description": "下拉（choice）的候选项：[{value, label}]——value 是 /Opt 的导出值（edit 的 fields[].value 填它、写进 /V），label 是显示值（edit 也认，写回时仍用导出值）。/Opt 的字符串元素两者相同；两元素数组按 [导出值, 显示值] 读（第 1 项 value、第 2 项 label，ISO 32000-1 12.7.4.4）；解不出文本的 /Opt 项跳过；非 choice 字段恒为空数组；/Opt 缺失或不是数组时也是空数组",
                         "items": {
                           "type": "object",
                           "properties": {

@@ -56,10 +56,19 @@ pub(crate) struct FieldSlot {
     /// `/Rotate` 未归一化（已知缺口）。
     pub bbox: [f64; 4],
     pub value: Value,
-    /// `/Opt` 每项是（导出值, 显示值）：字符串元素两者相同，
-    /// `[显示值, 导出值]` 取导出值做 `/V`、显示值只用于匹配。
+    /// `/Opt` 的候选项（顺序就是 `/Opt` 的顺序）。
     /// 同时供 `inspect` 的 `options[].value / .label` 与 `edit` 校验下拉取值用。
-    pub options: Vec<(String, String)>,
+    pub options: Vec<ChoiceOption>,
+}
+
+/// `/Opt` 的一项：导出值（写进 `/V`）+ 显示值（`/Opt` 里的展示文本）。
+///
+/// ISO 32000-1 12.7.4.4 Table 231：`/Opt` 的两元素数组是 `[导出值, 显示值]`；
+/// 字符串元素两者相同。用具名字段装，不靠位置约定（写反了编译器不报错，对外契约会静默翻转）。
+#[derive(Clone)]
+pub(crate) struct ChoiceOption {
+    pub export: String,
+    pub display: String,
 }
 
 impl FieldSlot {
@@ -73,7 +82,7 @@ impl FieldSlot {
         let options: Vec<Value> = if self.kind == FieldKind::Choice {
             self.options
                 .iter()
-                .map(|(export, display)| json!({ "value": export, "label": display }))
+                .map(|o| json!({ "value": o.export, "label": o.display }))
                 .collect()
         } else {
             Vec::new()
@@ -344,28 +353,34 @@ fn field_value(doc: &Document, chain: &[(Option<ObjectId>, Dictionary)], kind: F
     }
 }
 
-/// `/Opt` 每项解析成（导出值, 显示值）：
-/// 字符串元素两者相同，`[显示值, 导出值]` 取导出值（只有一项时就是它）。
-fn options_of(doc: &Document, chain: &[(Option<ObjectId>, Dictionary)]) -> Vec<(String, String)> {
+/// `/Opt` 每项解析成 `ChoiceOption { export, display }`：
+/// 字符串元素两者相同；两元素数组按 ISO 32000-1 12.7.4.4 Table 231 读作 `[导出值, 显示值]`
+/// （只有一项时就是它）。解不出文本的项跳过，`/Opt` 缺失或不是数组 → 空。
+fn options_of(doc: &Document, chain: &[(Option<ObjectId>, Dictionary)]) -> Vec<ChoiceOption> {
     match chain_get(doc, chain, b"Opt") {
         Some(Object::Array(arr)) => arr
             .iter()
             .filter_map(|o| match deref(doc, o) {
                 Object::Array(pair) => {
-                    let display = pair
-                        .first()
-                        .map(|v| deref(doc, v))
-                        .and_then(|v| decode_text(&v));
-                    let export = pair
-                        .last()
-                        .map(|v| deref(doc, v))
-                        .and_then(|v| decode_text(&v));
-                    match (display, export) {
-                        (Some(d), Some(e)) => Some((e, d)),
+                    let text_at = |i: usize| {
+                        pair.get(i)
+                            .map(|v| deref(doc, v))
+                            .and_then(|v| decode_text(&v))
+                    };
+                    let export = text_at(0);
+                    let display = match pair.len() {
+                        0 | 1 => export.clone(),
+                        _ => text_at(1),
+                    };
+                    match (export, display) {
+                        (Some(export), Some(display)) => Some(ChoiceOption { export, display }),
                         _ => None,
                     }
                 }
-                other => decode_text(&other).map(|s| (s.clone(), s)),
+                other => decode_text(&other).map(|s| ChoiceOption {
+                    export: s.clone(),
+                    display: s,
+                }),
             })
             .collect(),
         _ => Vec::new(),
@@ -476,18 +491,18 @@ pub(crate) fn apply_field_edit(
             let Some(text) = edit.value.as_str() else {
                 return Err(format!("fields[{index}]：下拉字段的 value 必须是字符串"));
             };
-            // 导出值优先匹配；再认显示值（`[显示值, 导出值]` 里第一项）。
+            // 导出值优先匹配；再认显示值（`/Opt` 里的展示文本）。
             let pos = options
                 .iter()
-                .position(|(export, _)| export == text)
-                .or_else(|| options.iter().position(|(_, display)| display == text));
+                .position(|o| o.export == text)
+                .or_else(|| options.iter().position(|o| o.display == text));
             let Some(pos) = pos else {
                 let choices = if options.is_empty() {
                     "（该字段没有 /Opt）".to_string()
                 } else {
                     options
                         .iter()
-                        .map(|(export, _)| export.clone())
+                        .map(|o| o.export.clone())
                         .collect::<Vec<_>>()
                         .join("、")
                 };
@@ -500,7 +515,7 @@ pub(crate) fn apply_field_edit(
                 doc,
                 field_id,
                 "V",
-                encode_pdf_string(&options[pos].0),
+                encode_pdf_string(&options[pos].export),
                 index,
             )?;
             set_in_dict(doc, field_id, "I", Object::Integer(pos as i64), index)?;
