@@ -158,10 +158,24 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if key != "project" {
+            if !matches!(key.as_str(), "project" | "title") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
+        let explicit_title = match object.get("title") {
+            None => None,
+            Some(Value::String(value)) => {
+                let title = value.trim();
+                if title.is_empty()
+                    || title.chars().count() > 160
+                    || title.chars().any(char::is_control)
+                {
+                    return Err("title must be a non-empty string of at most 160 characters".to_string());
+                }
+                Some(title.to_string())
+            }
+            Some(_) => return Err("title must be a string".to_string()),
+        };
         let explicit_project = match object.get("project") {
             None => None,
             Some(value) => Some(
@@ -172,7 +186,8 @@ impl AgentPlugin {
                     .to_string(),
             ),
         };
-        self.runtime.block_on(async {
+        let previous_active = self.active_session_id();
+        let result: Result<String, String> = self.runtime.block_on(async {
             let (project, active_empty) = {
                 let state = self.state.lock().await;
                 let active_project = self.active_project_from_state(&state);
@@ -243,7 +258,32 @@ impl AgentPlugin {
                 "reused": false,
             })
             .to_string())
-        })
+        });
+        let result = result?;
+        if let Ok(value) = serde_json::from_str::<Value>(&result) {
+            if let Some(target) = value
+                .get("session_id")
+                .and_then(Value::as_str)
+                .and_then(|id| parse_session_id(id).ok())
+            {
+                if let Some(title) = explicit_title {
+                    {
+                        let mut overrides = self
+                            .session_overrides
+                            .lock()
+                            .expect("session override lock poisoned");
+                        overrides
+                            .sessions
+                            .entry(target.to_string())
+                            .or_default()
+                            .title = Some(title);
+                    }
+                    self.save_session_overrides()?;
+                }
+                self.inherit_session_policy(previous_active, target)?;
+            }
+        }
+        Ok(result)
     }
 
 
@@ -289,6 +329,7 @@ impl AgentPlugin {
                     id,
                     session,
                     running: false,
+                    turn_started_at_ms: None,
                     generation,
                     _core_guard: state.core.clone(),
                 });

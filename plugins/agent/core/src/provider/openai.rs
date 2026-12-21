@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -119,6 +119,8 @@ pub struct OpenAiProvider {
     config: Arc<OpenAiProviderConfig>,
     endpoint: String,
     headers: HeaderMap,
+    /// 某些严格网关要求所有 system 消息集中到请求开头；首次 400 后记住并后续主动归一化。
+    system_prefix_required: Arc<AtomicBool>,
 }
 
 impl OpenAiProvider {
@@ -154,6 +156,7 @@ impl OpenAiProvider {
             config: Arc::new(config),
             endpoint,
             headers,
+            system_prefix_required: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -163,9 +166,13 @@ impl OpenAiProvider {
         request: ModelRequest,
     ) -> Result<(ModelStream, StreamMetrics), ModelError> {
         let mut body = build_request_body(&self.config.default_model, &request);
+        if self.system_prefix_required.load(Ordering::Relaxed) {
+            normalize_system_messages(&mut body);
+        }
         let cancel = request.cancel;
         let mut retries_used = 0_u32;
         let mut reasoning_fallback_used = false;
+        let mut system_prefix_fallback_used = false;
 
         loop {
             if cancel.is_cancelled() {
@@ -214,6 +221,15 @@ impl OpenAiProvider {
                         fill_missing_reasoning_content(&mut body);
                         continue;
                     }
+                    if status.as_u16() == 400
+                        && system_message_position_error(&error_body)
+                        && !system_prefix_fallback_used
+                    {
+                        system_prefix_fallback_used = true;
+                        self.system_prefix_required.store(true, Ordering::Relaxed);
+                        normalize_system_messages(&mut body);
+                        continue;
+                    }
                     if matches!(status.as_u16(), 400 | 413)
                         && context_window_message(&error_body)
                     {
@@ -226,8 +242,17 @@ impl OpenAiProvider {
                     return Err(ModelError::Provider(detail));
                 }
                 Ok(Err(error)) => {
-                    let transient = error.is_connect() || error.is_timeout();
-                    let message = format!("模型请求失败：{error}");
+                    let mut message = format!("模型请求失败：{error}");
+                    let mut source = std::error::Error::source(&error);
+                    while let Some(cause) = source {
+                        message.push_str(&format!("；原因：{cause}"));
+                        source = cause.source();
+                    }
+                    if retries_used > 0 {
+                        message.push_str(&format!("（已重试 {retries_used} 次）"));
+                    }
+                    let transient = !error.is_builder()
+                        && (error.is_connect() || error.is_timeout() || error.is_request());
                     if transient && retries_used < self.config.max_retries {
                         retries_used += 1;
                         continue;
@@ -239,7 +264,12 @@ impl OpenAiProvider {
                         retries_used += 1;
                         continue;
                     }
-                    return Err(ModelError::Transport("模型请求超时".to_string()));
+                    let suffix = if retries_used > 0 {
+                        format!("（已重试 {retries_used} 次）")
+                    } else {
+                        String::new()
+                    };
+                    return Err(ModelError::Transport(format!("模型请求超时{suffix}")));
                 }
             }
         }
@@ -360,12 +390,20 @@ fn message_to_value(message: &Message) -> Value {
             .tool_calls
             .iter()
             .map(|call| {
+                // 历史里可能留有被本地解析拒绝的非法 tool_call 参数（例如模型生成的 JSON
+                // 少了分隔符）；宽松提供方会忽略，但严格网关会在解析整段历史时直接 400。
+                // 只影响请求序列化：非法参数替换为 `{}`，原始记录仍保留在 transcript。
+                let arguments = if serde_json::from_str::<Value>(&call.arguments).is_ok() {
+                    call.arguments.clone()
+                } else {
+                    "{}".to_string()
+                };
                 serde_json::json!({
                     "id": call.id,
                     "type": "function",
                     "function": {
                         "name": call.name,
-                        "arguments": call.arguments,
+                        "arguments": arguments,
                     }
                 })
             })
@@ -394,6 +432,59 @@ fn message_to_value(message: &Message) -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// 判断上游是否要求 system 消息只能出现在请求开头。
+fn system_message_position_error(error_body: &str) -> bool {
+    let lower = error_body.to_ascii_lowercase();
+    lower.contains("system message")
+        && (lower.contains("beginning") || lower.contains("start"))
+}
+
+/// 把历史里穿插出现的 system 消息合并成一条并移到消息列表最前面。
+/// 一些严格网关（如 Sage 的 OpenAI 兼容层）不接受中途注入的 system 消息；
+/// 合并保留全部文本，只调整请求序列化，不改会话记录。
+fn normalize_system_messages(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut system_parts: Vec<String> = Vec::new();
+    let mut rest = Vec::new();
+    for message in messages.drain(..) {
+        let is_system = message.get("role").and_then(Value::as_str) == Some("system");
+        if !is_system {
+            rest.push(message);
+            continue;
+        }
+        match message.get("content") {
+            Some(Value::String(text)) => {
+                if !text.trim().is_empty() {
+                    system_parts.push(text.clone());
+                }
+            }
+            Some(Value::Array(parts)) => {
+                let mut joined = String::new();
+                for part in parts {
+                    if let Some(text) = part.get("text").and_then(Value::as_str) {
+                        joined.push_str(text);
+                    }
+                }
+                if !joined.trim().is_empty() {
+                    system_parts.push(joined);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if !system_parts.is_empty() {
+        out.push(serde_json::json!({
+            "role": "system",
+            "content": system_parts.join("\n\n"),
+        }));
+    }
+    out.extend(rest);
+    *messages = out;
 }
 
 /// 兼容旧 transcript：thinking 模式要求 assistant 消息带 reasoning_content，
@@ -1166,6 +1257,24 @@ mod tests {
     }
 
     #[test]
+    fn invalid_historical_tool_arguments_are_sanitized_for_strict_gateways() {
+        let mut message = Message::assistant("");
+        message.tool_calls.push(crate::ToolCall::new(
+            "call-bad",
+            "exec",
+            r#"{"argv":["a","description":"x"]}"#,
+        ));
+        message.tool_calls.push(crate::ToolCall::new(
+            "call-good",
+            "exec",
+            r#"{"argv":["a"]}"#,
+        ));
+        let value = message_to_value(&message);
+        assert_eq!(value["tool_calls"][0]["function"]["arguments"], "{}");
+        assert_eq!(value["tool_calls"][1]["function"]["arguments"], r#"{"argv":["a"]}"#);
+    }
+
+    #[test]
     fn assistant_reasoning_content_round_trips_including_empty() {
         let mut message = Message::assistant("answer");
         let value = message_to_value(&message);
@@ -1217,6 +1326,27 @@ mod tests {
             })
             .expect("done message");
         assert_eq!(message.reasoning.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn system_messages_are_merged_to_the_request_prefix() {
+        let mut body = serde_json::json!({
+            "messages": [
+                {"role": "system", "content": "基础系统提示"},
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"},
+                {"role": "system", "content": "<skill_content>技能上下文</skill_content>"},
+                {"role": "user", "content": "next"}
+            ]
+        });
+        normalize_system_messages(&mut body);
+        let messages = body["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[0]["content"], "基础系统提示\n\n<skill_content>技能上下文</skill_content>");
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[2]["role"], "assistant");
+        assert_eq!(messages[3]["role"], "user");
     }
 
     #[test]

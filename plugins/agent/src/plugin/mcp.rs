@@ -5,22 +5,32 @@ impl AgentPlugin {
         let state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let projects = project_names(&self.workspace)?;
         let client = Arc::clone(&self.host_client);
-        let (core_servers, core_error) =
-            match self.runtime.block_on(client.call("mcp.servers", json!({}))) {
-                Ok(value) => {
-                    let value = match value {
-                        Value::String(text) => {
-                            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null)
-                        }
-                        value => value,
-                    };
-                    (
-                        value.get("servers").cloned().unwrap_or_else(|| json!([])),
-                        Value::Null,
-                    )
-                }
-                Err(error) => (json!([]), Value::String(error.to_string())),
-            };
+        let servers_response = self.runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                client.call("mcp.servers", json!({})),
+            )
+            .await
+        });
+        let (core_servers, core_error) = match servers_response {
+            Ok(Ok(value)) => {
+                let value = match value {
+                    Value::String(text) => {
+                        serde_json::from_str::<Value>(&text).unwrap_or(Value::Null)
+                    }
+                    value => value,
+                };
+                (
+                    value.get("servers").cloned().unwrap_or_else(|| json!([])),
+                    Value::Null,
+                )
+            }
+            Ok(Err(error)) => (json!([]), Value::String(error.to_string())),
+            Err(_) => (
+                json!([]),
+                Value::String("读取宿主 MCP server 列表超时（5 秒）".to_string()),
+            ),
+        };
         let core_servers = match core_servers {
             Value::Array(items) => Value::Array(
                 items
@@ -65,10 +75,18 @@ impl AgentPlugin {
             ));
         }
         let client = Arc::clone(&self.host_client);
-        let servers_value = self
-            .runtime
-            .block_on(client.call("mcp.servers", json!({})))
-            .map_err(|error| format!("读取 MCP server 列表失败：{error}"))?;
+        let servers_response = self.runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                client.call("mcp.servers", json!({})),
+            )
+            .await
+        });
+        let servers_value = match servers_response {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Err(format!("读取 MCP server 列表失败：{error}")),
+            Err(_) => return Err("读取 MCP server 列表超时（5 秒）".to_string()),
+        };
         let servers_value = decode_mcp_value(servers_value);
         let assignments = self.mcp.lock().expect("mcp lock poisoned").clone();
         let mut servers = Vec::new();

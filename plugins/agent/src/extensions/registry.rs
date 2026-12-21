@@ -217,6 +217,19 @@ impl ExtensionRegistry {
         render_model_prompt(&self.active_records())
     }
 
+    /// 当前 active 的外部扩展来源插件 id（排序去重），用于自动激活该插件的宿主工具。
+    pub fn active_host_plugin_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .active_records()
+            .into_iter()
+            .filter(|record| record.source.kind == SourceKind::Plugin)
+            .map(|record| record.plugin_id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// 切换 Agent 侧的启用状态并持久化到 `extensions.json`。
     pub fn set_enabled(&mut self, id: &str, enabled: bool, data_dir: &Path) -> Result<(), String> {
         let Some((plugin_id, extension_id)) = id.split_once('/') else {

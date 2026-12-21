@@ -79,6 +79,44 @@ impl AgentPlugin {
     }
 
 
+    pub(super) fn inherit_session_policy(
+        &self,
+        from: Option<SessionId>,
+        to: SessionId,
+    ) -> Result<(), String> {
+        let Some(from) = from else {
+            return Ok(());
+        };
+        if from == to {
+            return Ok(());
+        }
+        let (mode, auto_approve) = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let Some(entry) = overrides.sessions.get(&from.to_string()) else {
+                return Ok(());
+            };
+            (entry.mode.clone(), entry.auto_approve)
+        };
+        if mode.is_none() && auto_approve.is_none() {
+            return Ok(());
+        }
+        {
+            let mut overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let target = overrides.sessions.entry(to.to_string()).or_default();
+            target.mode = mode;
+            target.auto_approve = auto_approve;
+        }
+        self.save_session_overrides()?;
+        self.sync_session_policy(to);
+        Ok(())
+    }
+
     pub(super) fn active_session_id(&self) -> Option<SessionId> {
         self.runtime.block_on(async {
             let state = self.state.lock().await;
@@ -111,6 +149,7 @@ impl AgentPlugin {
             id,
             session: Arc::clone(&session),
             running: false,
+            turn_started_at_ms: None,
             generation,
             _core_guard: state.core.clone(),
         });
@@ -163,6 +202,7 @@ impl AgentPlugin {
                 id,
                 session,
                 running: false,
+                turn_started_at_ms: None,
                 generation,
                 _core_guard: state.core.clone(),
             });
@@ -238,6 +278,37 @@ impl AgentPlugin {
     }
 
 
+    pub(super) async fn next_remaining_session_in_project(
+        &self,
+        project: &str,
+        exclude: SessionId,
+    ) -> Result<Option<SessionId>, String> {
+        let sessions = self.sessions_json().await?;
+        let Some(items) = sessions.as_array() else {
+            return Ok(None);
+        };
+        for item in items {
+            if item.get("project").and_then(Value::as_str) != Some(project) {
+                continue;
+            }
+            if item.get("archived").and_then(Value::as_bool).unwrap_or(false) {
+                continue;
+            }
+            let Some(id) = item
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|text| parse_session_id(text).ok())
+            else {
+                continue;
+            };
+            if id == exclude {
+                continue;
+            }
+            return Ok(Some(id));
+        }
+        Ok(None)
+    }
+
     pub(super) async fn ensure_session(&self) -> Result<Arc<Session>, String> {
         {
             let state = self.state.lock().await;
@@ -267,6 +338,7 @@ impl AgentPlugin {
                         id,
                         session: Arc::clone(&session),
                         running: false,
+                        turn_started_at_ms: None,
                         generation,
                         _core_guard: state.core.clone(),
                     });
@@ -348,6 +420,7 @@ impl AgentPlugin {
                     id: session_id,
                     session: Arc::new(session),
                     running: false,
+                    turn_started_at_ms: None,
                     generation,
                     _core_guard: inner.core.clone(),
                 });
@@ -368,6 +441,7 @@ impl AgentPlugin {
             .clone();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let extension_prompt = self.extension_prompt();
+        let active_extension_plugins = self.active_extension_plugins();
         let core = build_core(
             &self.config,
             &self.data_dir,
@@ -383,6 +457,7 @@ impl AgentPlugin {
                 workspace: &self.workspace,
                 host_client: Arc::clone(&self.host_client),
                 extension_prompt: &extension_prompt,
+                active_extension_plugins: &active_extension_plugins,
             },
         )?;
         // 活动会话空闲时立即挂到新核心上，让启用/停用扩展后的语法提示在下一轮就生效；

@@ -2,22 +2,34 @@ use super::*;
 
 impl AgentPlugin {
     pub(super) fn status_json(&self) -> Result<String, String> {
-        let (running, session_id, context, policy) = self.runtime.block_on(async {
-            let active = {
-                let state = self.state.lock().await;
-                state.active.as_ref().map(|active| {
-                    (active.running, active.id, Arc::clone(&active.session))
-                })
-            };
-            match active {
-                Some((running, id, session)) => {
-                    let context = session.context_usage().await;
-                    let policy = session.context_policy();
-                    (running, Some(id), Some(context), Some(policy))
+        let (running, session_id, context, policy, turn_started_at_ms) =
+            self.runtime.block_on(async {
+                let active = {
+                    let state = self.state.lock().await;
+                    state.active.as_ref().map(|active| {
+                        (
+                            active.running,
+                            active.id,
+                            Arc::clone(&active.session),
+                            active.turn_started_at_ms,
+                        )
+                    })
+                };
+                match active {
+                    Some((running, id, session, turn_started_at_ms)) => {
+                        let context = session.context_usage().await;
+                        let policy = session.context_policy();
+                        (
+                            running,
+                            Some(id),
+                            Some(context),
+                            Some(policy),
+                            turn_started_at_ms,
+                        )
+                    }
+                    None => (false, self.read_active_session(), None, None, None),
                 }
-                None => (false, None, None, None),
-            }
-        });
+            });
         let policy = policy.unwrap_or_else(|| context_policy_from_config(&self.config));
         Ok(json!({
             "ok": true,
@@ -32,6 +44,7 @@ impl AgentPlugin {
             "version": env!("CARGO_PKG_VERSION"),
             "session_id": session_id.map(|value| value.to_string()),
             "running": running,
+            "turn_started_at_ms": turn_started_at_ms,
             "context_tokens": context.map(|usage| usage.tokens).unwrap_or(0),
             "context_window": context.map(|usage| usage.window).unwrap_or(0),
             "compaction_threshold": context.map(|usage| usage.compaction_threshold).unwrap_or(0),
@@ -69,6 +82,9 @@ impl AgentPlugin {
                     if index < entry.user_attachments.len() {
                         entry.user_attachments.remove(index);
                     }
+                    if index < entry.turn_durations.len() {
+                        entry.turn_durations.remove(index);
+                    }
                     changed = true;
                 } else {
                     index += 1;
@@ -81,6 +97,10 @@ impl AgentPlugin {
             }
             if entry.user_attachments.len() != len {
                 entry.user_attachments.resize_with(len, Vec::new);
+                changed = true;
+            }
+            if entry.turn_durations.len() != len {
+                entry.turn_durations.resize(len, 0);
                 changed = true;
             }
         }
@@ -112,9 +132,12 @@ impl AgentPlugin {
                     .count();
                 self.reconcile_user_metadata(session_id, actual_users);
             }
-            let running = {
+            let (running, turn_started_at_ms) = {
                 let state = self.state.lock().await;
-                session_running(&state, session_id)
+                (
+                    session_running(&state, session_id),
+                    session_turn_started_at(&state, session_id),
+                )
             };
             let (messages, compactions, context_maintenance, context_savings) =
                 match loaded.as_ref() {
@@ -132,6 +155,12 @@ impl AgentPlugin {
                     ),
                 };
             let policy = session.context_policy();
+            let question_ordinals = loaded
+                .as_ref()
+                .map(|loaded| {
+                    crate::interactions::question::question_ordinals_json(&loaded.messages)
+                })
+                .unwrap_or_else(|| json!([]));
             let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
             let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
             let pending_approvals = self.bridge.pending_for_session(session_id);
@@ -151,6 +180,7 @@ impl AgentPlugin {
                 agent_mode,
                 user_prompts,
                 user_attachments,
+                turn_durations,
             ) = {
                 let overrides = self
                     .session_overrides
@@ -172,8 +202,12 @@ impl AgentPlugin {
                     entry
                         .map(|entry| entry.user_attachments.clone())
                         .unwrap_or_default(),
+                    entry
+                        .map(|entry| entry.turn_durations.clone())
+                        .unwrap_or_default(),
                 )
             };
+            let turn_stats = turn_stats_json(&self.store, loaded.as_ref(), &turn_durations).await;
             let project_info = self.projects_json().await?;
             let active_project = project_info
                 .get("active_project")
@@ -204,10 +238,12 @@ impl AgentPlugin {
                 "reveal_supported": reveal_supported(),
                 "version": env!("CARGO_PKG_VERSION"),
                 "running": running,
+                "turn_started_at_ms": turn_started_at_ms,
                 "messages": messages,
                 "messages_total": messages_total,
                 "messages_offset": messages_offset,
                 "user_turns_before": user_turns_before,
+                "question_ordinals": question_ordinals,
                 "compactions": compactions,
                 "context_maintenance": context_maintenance,
                 "context_savings": context_savings,
@@ -221,6 +257,7 @@ impl AgentPlugin {
                 "max_concurrent_sessions": self.config.max_concurrent_sessions,
                 "user_prompts": user_prompts,
                 "user_attachments": user_attachments,
+                "turn_stats": turn_stats,
                 "usage": usage_json(&session.usage()),
                 "context_tokens": context.tokens,
                 "context_window": context.window,

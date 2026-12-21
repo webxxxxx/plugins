@@ -84,8 +84,8 @@
         "type": "string"
       },
       "maxItems": 16,
-      "default": ["svcd.services", "deck_context", "deck_issue_list", "deck_issue_get", "deck_issue_create", "deck_issue_patch", "deck_issue_report", "deck_map_snapshot", "deck_map_link", "deck_map_plan_create", "deck_work_route", "deck_probe"],
-      "description": "以可读名直接注册到模型工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认 svcd.services 与 Deck 的 deck_* 工具。上限 16 个，超出部分继续通过 host_tools_search 搜索调用。"
+      "default": ["svcd.services"],
+      "description": "以可读名直接注册到模型工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认仅 svcd.services。来源插件通过 Agent 扩展启用后，其宿主工具（例如 Deck 启用后）会自动加入常驻列表，无需在这里硬编码工具名。上限 16 个，超出部分继续通过 host_tools_search 搜索调用。"
     },
     {
       "key": "host_tool_projects",

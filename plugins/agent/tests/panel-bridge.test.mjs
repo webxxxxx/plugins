@@ -85,6 +85,44 @@ const newSession = validatePanelMessage(
 );
 assert.equal(newSession.ok, true);
 assert.equal(newSession.message.text, '/implement 01');
+const newSessionWithTitle = validatePanelMessage(
+  {
+    source: 'agent-panel',
+    version: 1,
+    type: 'newSession',
+    text: '/implement 01',
+    title: '修复 PDF 编辑权限',
+  },
+  allPermissions,
+);
+assert.equal(newSessionWithTitle.ok, true);
+assert.equal(newSessionWithTitle.message.title, '修复 PDF 编辑权限');
+assert.equal(
+  validatePanelMessage(
+    {
+      source: 'agent-panel',
+      version: 1,
+      type: 'newSession',
+      text: '/implement 01',
+      title: '',
+    },
+    allPermissions,
+  ).ok,
+  false,
+);
+assert.equal(
+  validatePanelMessage(
+    {
+      source: 'agent-panel',
+      version: 1,
+      type: 'newSession',
+      text: '/implement 01',
+      title: '\nbad',
+    },
+    allPermissions,
+  ).ok,
+  false,
+);
 assert.equal(
   validatePanelMessage(
     { source: 'agent-panel', version: 1, type: 'newSession', text: '/implement 01' },

@@ -24,7 +24,11 @@ export function registerContentEnhancer(enhancer) {
   if (!enhancer || typeof enhancer.id !== 'string' || !enhancer.id.trim()) {
     throw new Error('内容增强器必须提供非空 id');
   }
-  if (typeof enhancer.detect !== 'function' || typeof enhancer.render !== 'function') {
+  const isTurn = Array.isArray(enhancer.accepts) && enhancer.accepts.includes('turn');
+  if (
+    typeof enhancer.render !== 'function' ||
+    (!isTurn && typeof enhancer.detect !== 'function')
+  ) {
     throw new Error(`内容增强器 ${enhancer.id} 必须提供 detect 与 render`);
   }
   const normalized = {
@@ -68,7 +72,11 @@ function collectUnits(root, kinds) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (node) => {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
-      if (parent.closest('pre, a, button, .agent-file-chip, .md-code-block, script, style')) {
+      if (
+        parent.closest(
+          'pre, a, button, .agent-file-chip, .md-code-block, .agent-math-inline, .agent-math-block, script, style',
+        )
+      ) {
         return NodeFilter.FILTER_REJECT;
       }
       return node.nodeValue && node.nodeValue.trim()
@@ -87,6 +95,20 @@ function collectUnits(root, kinds) {
         .toLowerCase();
       const code = block.querySelector('pre code')?.textContent ?? '';
       units.push({ kind: 'fence', node: block, lang, code });
+    }
+  }
+  if (kinds.has('math')) {
+    for (const node of root.querySelectorAll('.agent-math-block, .agent-math-inline')) {
+      const display =
+        node.classList.contains('agent-math-block') ||
+        node.classList.contains('agent-math-display') ||
+        node.dataset.mathKind === 'block';
+      units.push({
+        kind: 'math',
+        node,
+        code: node.textContent ?? '',
+        display,
+      });
     }
   }
   return units;
@@ -207,9 +229,69 @@ async function processFenceUnit(unit, active, context) {
   }
 }
 
+async function processMathUnit(unit, active, context) {
+  for (const enhancer of active) {
+    if (!enhancer.accepts.includes('math')) continue;
+    let match;
+    try {
+      match = await enhancer.detect(unit, context);
+    } catch (error) {
+      console.warn(`内容增强器 ${enhancer.id} 识别失败`, error);
+      continue;
+    }
+    if (isCancelled(context)) return;
+    if (!match) continue;
+    let rendered;
+    try {
+      rendered = await enhancer.render(match, context);
+    } catch (error) {
+      console.warn(`内容增强器 ${enhancer.id} 渲染失败`, error);
+      return;
+    }
+    if (isCancelled(context) || !unit.node.isConnected) return;
+    if (rendered instanceof Node) unit.node.replaceWith(rendered);
+    return;
+  }
+}
+
 async function processUnit(unit, active, context) {
   if (unit.kind === 'text') await processTextUnit(unit, active, context);
   else if (unit.kind === 'fence') await processFenceUnit(unit, active, context);
+  else if (unit.kind === 'math') await processMathUnit(unit, active, context);
+}
+
+/**
+ * 渲染每轮结尾的扩展区（如改动文件列表）。扩展通过 accepts: ['turn'] 注册，
+ * 由宿主传入本轮工具调用与打开/定位动作；不扫描正文，也不进入模型上下文。
+ */
+export function enhanceTurn(root, context = {}) {
+  if (!root || root.nodeType !== 1) return Promise.resolve();
+  const runtimeContext = { ...context, root };
+  const active = activeEnhancers(runtimeContext).filter((enhancer) =>
+    enhancer.accepts.includes('turn'),
+  );
+  if (active.length === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(async () => {
+      try {
+        for (const enhancer of active) {
+          if (isCancelled(runtimeContext)) break;
+          let rendered = null;
+          try {
+            rendered = await enhancer.render(runtimeContext);
+          } catch (error) {
+            console.warn(`内容增强器 ${enhancer.id} 渲染失败`, error);
+          }
+          if (isCancelled(runtimeContext)) break;
+          if (rendered instanceof Node) root.append(rendered);
+        }
+      } catch (error) {
+        console.warn('每轮扩展渲染失败', error);
+      } finally {
+        resolve();
+      }
+    }, 0);
+  });
 }
 
 /**

@@ -68,25 +68,27 @@ impl AgentPlugin {
                 self.clear_active_file();
                 let target_project =
                     self.resolve_project_name(None, selected_project.as_deref())?;
-                let (new_id, project) =
-                    match self.find_empty_session_in_project(&target_project).await? {
-                        Some(existing) => {
-                            let project = self
-                                .switch_to_existing_session(existing)
-                                .await?
-                                .unwrap_or(target_project);
-                            self.emit_transcript(existing, Usage::default()).await;
-                            (existing, project)
-                        }
-                        None => {
-                            let (session, project) = self
-                                .open_new_session(Some(&target_project), None)
-                                .await?;
-                            let new_id = session.id();
-                            self.emit_transcript(new_id, Usage::default()).await;
-                            (new_id, project)
-                        }
-                    };
+                let (new_id, project) = match self
+                    .next_remaining_session_in_project(&target_project, id)
+                    .await?
+                {
+                    Some(existing) => {
+                        let project = self
+                            .switch_to_existing_session(existing)
+                            .await?
+                            .unwrap_or(target_project);
+                        self.emit_transcript(existing, Usage::default()).await;
+                        (existing, project)
+                    }
+                    None => {
+                        let (session, project) = self
+                            .open_new_session(Some(&target_project), None)
+                            .await?;
+                        let new_id = session.id();
+                        self.emit_transcript(new_id, Usage::default()).await;
+                        (new_id, project)
+                    }
+                };
                 Ok(json!({
                     "ok": true,
                     "deleted": true,
@@ -186,6 +188,7 @@ impl AgentPlugin {
                 id: fork_id,
                 session,
                 running: false,
+                turn_started_at_ms: None,
                 generation,
                 _core_guard: state.core.clone(),
             });
@@ -352,6 +355,7 @@ impl AgentPlugin {
                     id: session_id,
                     session,
                     running: false,
+                    turn_started_at_ms: None,
                     generation,
                     _core_guard: state.core.clone(),
                 });

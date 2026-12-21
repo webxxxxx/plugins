@@ -12,6 +12,22 @@ pub(super) fn session_running(state: &InnerState, id: SessionId) -> bool {
 }
 
 
+pub(super) fn session_turn_started_at(state: &InnerState, id: SessionId) -> Option<u64> {
+    state
+        .active
+        .as_ref()
+        .filter(|active| active.id == id && active.running)
+        .and_then(|active| active.turn_started_at_ms)
+        .or_else(|| {
+            state
+                .background
+                .get(&id)
+                .filter(|active| active.running)
+                .and_then(|active| active.turn_started_at_ms)
+        })
+}
+
+
 pub(super) fn running_session_count(state: &InnerState) -> usize {
     usize::from(state.active.as_ref().is_some_and(|active| active.running))
         + state
@@ -353,8 +369,10 @@ pub(super) fn dedupe_subagent_children(children: Vec<Value>) -> Vec<Value> {
 
 
 pub(super) fn subagent_references(messages: &[Message]) -> (Vec<SubagentReference>, Vec<SubagentReference>) {
-    let mut pending: HashMap<String, (String, Option<String>)> = HashMap::new();
-    let mut children = Vec::new();
+    // 按父会话里 tool_call 出现的顺序收集，而不是用 HashMap 的迭代顺序；
+    // 否则并行评审子会话会在运行中随机换位，结束后顺序也会跳变。
+    let mut calls: Vec<(String, String, Option<String>, u64)> = Vec::new();
+    let mut results: HashMap<String, Option<String>> = HashMap::new();
     for message in messages {
         if message.role == Role::Assistant {
             for call in &message.tool_calls {
@@ -377,13 +395,11 @@ pub(super) fn subagent_references(messages: &[Message]) -> (Vec<SubagentReferenc
                     .map(str::trim)
                     .filter(|name| !name.is_empty())
                     .map(|name| preview_text(name, 80));
-                pending.insert(call.id.clone(), (prompt, name));
+                let order = calls.len() as u64;
+                calls.push((call.id.clone(), prompt, name, order));
             }
         } else if message.role == Role::Tool {
             let Some(tool_call_id) = message.tool_call_id.as_deref() else {
-                continue;
-            };
-            let Some((prompt, name)) = pending.remove(tool_call_id) else {
                 continue;
             };
             let child_id = serde_json::from_str::<Value>(&message.content)
@@ -394,26 +410,31 @@ pub(super) fn subagent_references(messages: &[Message]) -> (Vec<SubagentReferenc
                         .and_then(Value::as_str)
                         .map(str::to_string)
                 });
-            if let Some(child_id) = child_id {
-                children.push(SubagentReference {
-                    id: Some(child_id),
-                    prompt,
-                    name,
-                });
-            }
+            results.insert(tool_call_id.to_string(), child_id);
         }
     }
-    (
-        children,
-        pending
-            .into_values()
-            .map(|(prompt, name)| SubagentReference {
+    let mut children = Vec::new();
+    let mut pending = Vec::new();
+    for (call_id, prompt, name, order) in calls {
+        if let Some(child_id) = results.get(&call_id) {
+            if let Some(child_id) = child_id {
+                children.push(SubagentReference {
+                    id: Some(child_id.clone()),
+                    prompt,
+                    name,
+                    order,
+                });
+            }
+        } else {
+            pending.push(SubagentReference {
                 id: None,
                 prompt,
                 name,
-            })
-            .collect(),
-    )
+                order,
+            });
+        }
+    }
+    (children, pending)
 }
 
 
@@ -534,6 +555,17 @@ pub(super) async fn pump_run(
     data_dir: PathBuf,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
 ) {
+    let now_ms = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64
+    };
+    let turn_started_at_ms = {
+        let state = state.lock().await;
+        session_turn_started_at(&state, session_id)
+    }
+    .unwrap_or_else(now_ms);
     while let Some(event) = run.next().await {
         if let AgentEvent::ToolCallCompleted {
             tool_name,
@@ -588,15 +620,73 @@ pub(super) async fn pump_run(
             }),
         );
     }
-    let messages = match store.load_session(session_id).await {
-        Ok(Some(loaded)) => messages_json(&loaded.messages),
-        Ok(None) => json!([]),
+    let loaded = match store.load_session(session_id).await {
+        Ok(loaded) => loaded,
         Err(error) => {
             log_warn!("读取会话日志失败：{error}");
-            json!([])
+            None
         }
     };
+    let duration_ms = now_ms().saturating_sub(turn_started_at_ms);
+    let turn_durations = if let Some(loaded) = loaded.as_ref() {
+        let touches_turn = loaded.records.iter().any(|record| {
+            record_turn_id(record) == turn_id
+                && matches!(
+                    record,
+                    SessionRecord::Message { .. }
+                        | SessionRecord::Usage { .. }
+                        | SessionRecord::Error { .. }
+                )
+        });
+        if touches_turn {
+            let user_count = loaded
+                .messages
+                .iter()
+                .filter(|message| message.role == Role::User)
+                .count();
+            if user_count > 0 {
+                let snapshot = {
+                    let mut overrides = session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    let entry = overrides
+                        .sessions
+                        .entry(session_id.to_string())
+                        .or_default();
+                    if entry.turn_durations.len() < user_count {
+                        entry.turn_durations.resize(user_count, 0);
+                    }
+                    let index = user_count - 1;
+                    entry.turn_durations[index] =
+                        entry.turn_durations[index].saturating_add(duration_ms);
+                    overrides.clone()
+                };
+                if let Err(error) = save_session_overrides_file(&data_dir, &snapshot) {
+                    log_warn!("保存回合耗时失败：{error}");
+                }
+            }
+        }
+        let overrides = session_overrides
+            .lock()
+            .expect("session override lock poisoned");
+        overrides
+            .sessions
+            .get(&session_id.to_string())
+            .map(|entry| entry.turn_durations.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let turn_stats = turn_stats_json(&store, loaded.as_ref(), &turn_durations).await;
+    let messages = loaded
+        .as_ref()
+        .map(|loaded| messages_json(&loaded.messages))
+        .unwrap_or_else(|| json!([]));
     let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
+    let question_ordinals = loaded
+        .as_ref()
+        .map(|loaded| crate::interactions::question::question_ordinals_json(&loaded.messages))
+        .unwrap_or_else(|| json!([]));
     let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
     let context = session.context_usage().await;
     emit(
@@ -609,7 +699,9 @@ pub(super) async fn pump_run(
             "messages_total": messages_total,
             "messages_offset": messages_offset,
             "user_turns_before": user_turns_before,
+            "question_ordinals": question_ordinals,
             "usage": usage_json(&session.usage()),
+            "turn_stats": turn_stats,
             "context_tokens": context.tokens,
             "context_window": context.window,
             "compaction_threshold": context.compaction_threshold,
@@ -619,6 +711,7 @@ pub(super) async fn pump_run(
     if let Some(active) = state.active.as_mut() {
         if active.id == session_id && active.generation == generation {
             active.running = false;
+            active.turn_started_at_ms = None;
         }
     }
     let finished_background = if state

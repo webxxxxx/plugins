@@ -15,6 +15,25 @@ use crate::message::Usage;
 use crate::registry::{paths_overlap, SessionKind};
 use crate::session::SessionDeps;
 
+/// 按 DSH 规则选择子代理最终输出：最后一条非空 assistant 消息；
+/// 没有任何非空消息时回退到流式文本累计。
+pub(crate) fn select_assistant_output(events: &[AgentEvent]) -> String {
+    let mut last_non_empty: Option<String> = None;
+    let mut streamed = String::new();
+    for event in events {
+        match event {
+            AgentEvent::Model(ModelEvent::TextDelta(delta)) => streamed.push_str(delta),
+            AgentEvent::Model(ModelEvent::Done { message, .. }) => {
+                if !message.content.trim().is_empty() {
+                    last_non_empty = Some(message.content.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    last_non_empty.unwrap_or(streamed)
+}
+
 /// 子代理启动参数。
 #[derive(Debug, Clone)]
 pub struct SubagentSpec {
@@ -207,16 +226,7 @@ pub(crate) async fn spawn(
         while let Some(event) = run.next().await {
             events.push(event);
         }
-        let output = events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                AgentEvent::Model(ModelEvent::Done { message, .. }) => {
-                    Some(message.content.clone())
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
+        let output = select_assistant_output(&events);
         let result = SubagentResult {
             session_id,
             workspace: child_workspace,
@@ -233,4 +243,31 @@ pub(crate) async fn spawn(
         cancel,
         join: Some(join),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::{FinishReason, Message};
+
+    fn done(content: &str) -> AgentEvent {
+        AgentEvent::Model(ModelEvent::Done {
+            finish_reason: FinishReason::Stop,
+            message: Message::assistant(content),
+            usage: None,
+        })
+    }
+
+    #[test]
+    fn selects_last_non_empty_assistant_message_and_stream_fallback() {
+        let events = vec![
+            done("完整汇报"),
+            AgentEvent::Model(ModelEvent::TextDelta("最终收尾".to_string())),
+            done("   "),
+        ];
+        assert_eq!(select_assistant_output(&events), "完整汇报");
+
+        let stream_only = vec![AgentEvent::Model(ModelEvent::TextDelta("流式文本".to_string()))];
+        assert_eq!(select_assistant_output(&stream_only), "流式文本");
+    }
 }

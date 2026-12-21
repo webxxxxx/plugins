@@ -3,8 +3,8 @@
   "extensions": [
     {
       "id": "produced-files",
-      "title": "产出文件链接",
-      "description": "识别当前回合 write_file/edit_file 产出的文件并提供打开与定位入口",
+      "title": "产出文件列表",
+      "description": "按本轮 write_file/edit_file 的工具入参统计改过或新增的文件，在回复结尾列出（默认 5 个，可展开），支持打开与在资源管理器中定位；不解析正文，也不进入模型上下文",
       "type": "content",
       "entry": "extensions/produced-files/index.js",
       "permissions": []
@@ -22,6 +22,23 @@
             "language": "mermaid",
             "description": "使用 mermaid 围栏绘制图表；首行声明图类型（flowchart、sequenceDiagram、classDiagram、stateDiagram-v2、pie 等）。",
             "example": "```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```"
+          }
+        ]
+      }
+    },
+    {
+      "id": "formula",
+      "title": "公式",
+      "description": "把行内 \\(...\\) / $...$ 与块级 \\[...\\] / $$...$$ 的 LaTeX 公式渲染为排版结果",
+      "type": "content",
+      "entry": "extensions/formula/index.js",
+      "permissions": [],
+      "model": {
+        "syntax": [
+          {
+            "language": "math",
+            "description": "数学公式用 LaTeX：行内写 \\( ... \\) 或 $ ... $，独立成行写 \\[ ... \\] 或 $$ ... $$；不要放进普通文字里当作纯文本显示。",
+            "example": "圆心 \\((a, b)\\)，半径 \\(r\\)：\n\n\\[\n(x - a)^2 + (y - b)^2 = r^2\n\\]"
           }
         ]
       }

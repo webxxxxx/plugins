@@ -216,17 +216,27 @@ pub(super) fn load_host_service_display_names(
     runtime: &Runtime,
     client: &Arc<SvcdPluginClient>,
 ) -> HashMap<String, String> {
-    let value = match runtime.block_on(client.call(
-        "mcp.call",
-        json!({
-            "server": HOST_TOOL_SERVER,
-            "tool": "svcd.services",
-            "arguments": {},
-        }),
-    )) {
-        Ok(value) => decode_mcp_value(value),
-        Err(error) => {
+    let value = match runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            client.call(
+                "mcp.call",
+                json!({
+                    "server": HOST_TOOL_SERVER,
+                    "tool": "svcd.services",
+                    "arguments": {},
+                }),
+            ),
+        )
+        .await
+    }) {
+        Ok(Ok(value)) => decode_mcp_value(value),
+        Ok(Err(error)) => {
             log_warn!("读取宿主服务显示名失败：{error}");
+            return HashMap::new();
+        }
+        Err(_) => {
+            log_warn!("读取宿主服务显示名超时（5 秒）");
             return HashMap::new();
         }
     };
@@ -537,6 +547,31 @@ pub(super) fn load_host_tool_catalog_with_client(
         );
     }
     Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))
+}
+
+/// 计算常驻宿主工具名：显式配置优先，其次是来源插件通过 Agent 扩展启用的宿主工具。
+pub(super) fn resident_host_tool_names(
+    config: &Config,
+    catalog: &HostToolCatalog,
+    active_extension_plugins: &[String],
+) -> Vec<String> {
+    let mut names: Vec<String> = config.resident_host_tools.clone();
+    for entry in catalog.entries() {
+        if !active_extension_plugins
+            .iter()
+            .any(|plugin| plugin.eq_ignore_ascii_case(&entry.plugin))
+        {
+            continue;
+        }
+        if names
+            .iter()
+            .any(|name| name == &entry.name || name == &entry.display_name)
+        {
+            continue;
+        }
+        names.push(entry.display_name.clone());
+    }
+    names.into_iter().take(HOST_RESIDENT_TOOL_LIMIT).collect()
 }
 
 pub(super) fn host_resident_note(config: &Config) -> Option<String> {

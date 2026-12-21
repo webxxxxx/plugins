@@ -156,20 +156,7 @@ impl Default for Config {
             web_tools: true,
             host_tools: true,
             tool_groups: Vec::new(),
-            resident_host_tools: vec![
-                "svcd.services".to_string(),
-                "deck_context".to_string(),
-                "deck_issue_list".to_string(),
-                "deck_issue_get".to_string(),
-                "deck_issue_create".to_string(),
-                "deck_issue_patch".to_string(),
-                "deck_issue_report".to_string(),
-                "deck_map_snapshot".to_string(),
-                "deck_map_link".to_string(),
-                "deck_map_plan_create".to_string(),
-                "deck_work_route".to_string(),
-                "deck_probe".to_string(),
-            ],
+            resident_host_tools: vec!["svcd.services".to_string()],
             host_tool_projects: Vec::new(),
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
             context_window: 128_000,
@@ -641,9 +628,10 @@ mod tests {
         assert!(Config::default()
             .resident_host_tools
             .contains(&"svcd.services".to_string()));
-        assert!(Config::default()
+        assert!(!Config::default()
             .resident_host_tools
-            .contains(&"deck_issue_report".to_string()));
+            .iter()
+            .any(|name| name.starts_with("deck_")));
         let filtered = Config::parse_value(&json!({
             "tool_groups": ["host_read", "svcd", "host_read"],
             "resident_host_tools": [],

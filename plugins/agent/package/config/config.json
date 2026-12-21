@@ -9,7 +9,7 @@
   "web_tools": true,
   "host_tools": true,
   "tool_groups": [],
-  "resident_host_tools": ["svcd.services", "deck_context", "deck_issue_list", "deck_issue_get", "deck_issue_create", "deck_issue_patch", "deck_issue_report", "deck_map_snapshot", "deck_map_link", "deck_map_plan_create", "deck_work_route", "deck_probe"],
+  "resident_host_tools": ["svcd.services"],
   "host_tool_projects": [],
   "system_prompt": "",
   "workspace_instructions": true,

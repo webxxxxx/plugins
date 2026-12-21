@@ -37,20 +37,35 @@ impl AgentPlugin {
             .unwrap_or_default()
     }
 
+    pub(super) fn active_extension_plugins(&self) -> Vec<String> {
+        self.extensions
+            .lock()
+            .expect("extension registry lock poisoned")
+            .active_host_plugin_ids()
+    }
+
 
     /// 从宿主 `svcd.services` 刷新外部扩展声明；返回模型语法提示是否变化。
     pub(super) fn refresh_extensions_from_host(&self) -> Result<bool, String> {
-        let value = self
-            .runtime
-            .block_on(self.host_client.call(
-                "mcp.call",
-                json!({
-                    "server": HOST_TOOL_SERVER,
-                    "tool": "svcd.services",
-                    "arguments": {},
-                }),
-            ))
-            .map_err(|error| format!("读取宿主插件目录失败：{error}"))?;
+        let value = self.runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                self.host_client.call(
+                    "mcp.call",
+                    json!({
+                        "server": HOST_TOOL_SERVER,
+                        "tool": "svcd.services",
+                        "arguments": {},
+                    }),
+                ),
+            )
+            .await
+        });
+        let value = match value {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Err(format!("读取宿主插件目录失败：{error}")),
+            Err(_) => return Err("读取宿主插件目录超时（5 秒）".to_string()),
+        };
         let value = decode_mcp_value(value);
         let plugins = host_plugins_from_services(&value);
         let mut registry = self
@@ -58,14 +73,16 @@ impl AgentPlugin {
             .lock()
             .expect("extension registry lock poisoned");
         let before = registry.model_prompt();
+        let before_plugins = registry.active_host_plugin_ids();
         registry.replace_external(plugins);
         let after = registry.model_prompt();
+        let after_plugins = registry.active_host_plugin_ids();
         drop(registry);
         *self
             .extension_refreshed_at
             .lock()
             .expect("extension refresh timestamp lock poisoned") = Some(Instant::now());
-        Ok(before != after)
+        Ok(before != after || before_plugins != after_plugins)
     }
 
 
@@ -150,17 +167,19 @@ impl AgentPlugin {
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or_else(|| "enabled must be a boolean".to_string())?;
-        let (before, after) = {
+        let (before, after, before_plugins, after_plugins) = {
             let mut registry = self
                 .extensions
                 .lock()
                 .expect("extension registry lock poisoned");
             let before = registry.model_prompt();
+            let before_plugins = registry.active_host_plugin_ids();
             registry.set_enabled(id, enabled, &self.data_dir)?;
             let after = registry.model_prompt();
-            (before, after)
+            let after_plugins = registry.active_host_plugin_ids();
+            (before, after, before_plugins, after_plugins)
         };
-        if before != after {
+        if before != after || before_plugins != after_plugins {
             self.rebuild_core_for_new_sessions()?;
         }
         Ok(self.extensions_list_payload())

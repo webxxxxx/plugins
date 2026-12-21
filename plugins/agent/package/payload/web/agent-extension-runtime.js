@@ -40,12 +40,13 @@ function normalizeRenderer(record, renderer) {
   if (!renderer || typeof renderer !== 'object') {
     throw new Error(`内容扩展 ${record.id} 的 register 需要渲染器对象`);
   }
-  if (typeof renderer.detect !== 'function' || typeof renderer.render !== 'function') {
-    throw new Error(`内容扩展 ${record.id} 的渲染器必须提供 detect 与 render`);
-  }
   const accepts = Array.isArray(renderer.accepts) ? renderer.accepts : [];
   if (accepts.length === 0) {
     throw new Error(`内容扩展 ${record.id} 的渲染器必须声明 accepts`);
+  }
+  const isTurn = accepts.includes('turn');
+  if (typeof renderer.render !== 'function' || (!isTurn && typeof renderer.detect !== 'function')) {
+    throw new Error(`内容扩展 ${record.id} 的渲染器必须提供 detect 与 render`);
   }
   const id = typeof renderer.id === 'string' && renderer.id.trim() ? renderer.id.trim() : 'renderer';
   return {

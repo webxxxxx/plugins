@@ -4,6 +4,7 @@
 export const PANEL_PROTOCOL_VERSION = 1;
 export const PANEL_MAX_MESSAGE_CHARS = 16 * 1024;
 export const PANEL_MAX_PROMPT_CHARS = 8000;
+export const PANEL_MAX_TITLE_CHARS = 160;
 export const PANEL_MAX_PATH_CHARS = 4096;
 export const PANEL_MAX_NOTIFY_CHARS = 1000;
 const PANEL_MAX_TOKEN_CHARS = 512;
@@ -29,7 +30,7 @@ const PANEL_SCHEMAS = {
     permission: 'composer.insert',
   },
   newSession: {
-    fields: ['text'],
+    fields: ['text', 'title'],
     required: ['text'],
     permission: 'composer.insert',
   },
@@ -120,7 +121,23 @@ export function validatePanelMessage(raw, permissions = []) {
     if (!validText(raw.text, PANEL_MAX_PROMPT_CHARS)) {
       return { ok: false, error: 'newSession.text 必须为 1..8000 个非空字符' };
     }
-    return { ok: true, message: { type: raw.type, text: raw.text } };
+    if (raw.title !== undefined) {
+      if (
+        typeof raw.title !== 'string' ||
+        !validText(raw.title, PANEL_MAX_TITLE_CHARS) ||
+        /[\u0000-\u001f\u007f]/.test(raw.title)
+      ) {
+        return { ok: false, error: 'newSession.title 必须为 1..160 个非空字符' };
+      }
+    }
+    return {
+      ok: true,
+      message: {
+        type: raw.type,
+        text: raw.text,
+        ...(raw.title === undefined ? {} : { title: raw.title.trim() }),
+      },
+    };
   }
   if (raw.type === 'openFile' || raw.type === 'revealPath') {
     if (!validPath(raw.path)) {
@@ -212,15 +229,31 @@ export function validatePanelMessage(raw, permissions = []) {
           }
           action = { type: 'filter', filter: rawAction.filter, label: filterLabel };
         } else if (rawAction.type === 'insertPrompt' || rawAction.type === 'newSession') {
+          const allowedActionKeys =
+            rawAction.type === 'newSession'
+              ? ['type', 'text', 'title']
+              : ['type', 'text'];
           for (const key of Object.keys(rawAction)) {
-            if (!['type', 'text'].includes(key)) {
+            if (!allowedActionKeys.includes(key)) {
               return { ok: false, error: `summary action 包含未知字段：${key}` };
             }
           }
           if (!validText(rawAction.text, PANEL_MAX_PROMPT_CHARS)) {
             return { ok: false, error: 'summary action text 必须是 1..8000 个非空字符' };
           }
-          action = { type: rawAction.type, text: rawAction.text };
+          if (
+            rawAction.title !== undefined &&
+            (typeof rawAction.title !== 'string' ||
+              !validText(rawAction.title, PANEL_MAX_TITLE_CHARS) ||
+              /[\u0000-\u001f\u007f]/.test(rawAction.title))
+          ) {
+            return { ok: false, error: 'summary action title 必须是 1..160 个非空字符' };
+          }
+          action = {
+            type: rawAction.type,
+            text: rawAction.text,
+            ...(rawAction.title === undefined ? {} : { title: rawAction.title.trim() }),
+          };
         } else {
           return { ok: false, error: 'summary action type 不合法' };
         }

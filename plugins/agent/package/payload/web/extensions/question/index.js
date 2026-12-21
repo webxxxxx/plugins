@@ -55,11 +55,28 @@ function parseQuestion(code) {
   };
 }
 
-function labelsFor(definition, selected) {
-  const labels = selected.map(
-    (id) => definition.options.find((option) => option.id === id)?.label ?? id,
-  );
-  return labels.join('、') || '未选择';
+function optionLetter(index) {
+  let value = Number(index);
+  let letters = '';
+  while (value >= 0) {
+    letters = String.fromCharCode(65 + (value % 26)) + letters;
+    value = Math.floor(value / 26) - 1;
+  }
+  return letters;
+}
+
+function summarizeAnswers(definition, selected, meta = {}) {
+  const chosen = new Set(Array.isArray(selected) ? selected.map(String) : []);
+  const letters = definition.options
+    .map((option, index) => (chosen.has(option.id) ? optionLetter(index) : ''))
+    .join('');
+  const questionNumber = Number.isInteger(meta.ordinal) && meta.ordinal > 0 ? meta.ordinal : 1;
+  return `Q${questionNumber}:${letters || '未选择'}`;
+}
+
+function questionNumberIn(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return 1;
+  return root.querySelectorAll('.agent-question').length + 1;
 }
 
 export default {
@@ -71,8 +88,8 @@ export default {
         return unit.kind === 'fence' && unit.lang === 'question';
       },
       parse: parseQuestion,
-      summarize(definition, selected) {
-        return labelsFor(definition, selected);
+      summarize(definition, selected, meta) {
+        return summarizeAnswers(definition, selected, meta);
       },
       render(definition, renderContext) {
         const sessionId = renderContext.sessionId ?? '';
@@ -85,6 +102,7 @@ export default {
           interactionId: definition.id,
           sourceMessageIndex,
         };
+        const pendingSelection = sourceMessageIndex < 0 && !renderContext.readOnly;
         const readOnly =
           Boolean(renderContext.readOnly) ||
           sourceMessageIndex < 0 ||
@@ -97,16 +115,25 @@ export default {
         if (sourceMessageIndex >= 0) {
           wrapper.dataset.sourceMessageIndex = String(sourceMessageIndex);
         }
+        wrapper.classList.toggle('is-readonly', readOnly);
 
         const titleRow = document.createElement('div');
         titleRow.className = 'agent-question-title-row';
+        const number = document.createElement('span');
+        number.className = 'agent-question-number';
+        const ordinal =
+          Number.isInteger(renderContext.ordinal) && renderContext.ordinal > 0
+            ? renderContext.ordinal
+            : questionNumberIn(renderContext.root);
+        number.textContent = `Q${ordinal}`;
         const title = document.createElement('div');
         title.className = 'agent-question-title';
         title.textContent = definition.title;
         const mode = document.createElement('span');
         mode.className = 'agent-question-mode';
-        mode.textContent = definition.multiple ? '多选' : '单选';
-        titleRow.append(title, mode);
+        mode.textContent = definition.multiple ? '（多选）' : '（单选）';
+        title.append(mode);
+        titleRow.append(number, title);
         wrapper.append(titleRow);
         if (definition.description) {
           const description = document.createElement('div');
@@ -118,7 +145,7 @@ export default {
         const list = document.createElement('div');
         list.className = 'agent-question-options';
         const controls = new Map();
-        for (const option of definition.options) {
+        for (const [optionIndex, option] of definition.options.entries()) {
           const label = document.createElement('label');
           label.className = 'agent-question-option';
           const input = document.createElement('input');
@@ -126,10 +153,13 @@ export default {
           input.name = `agent-question-${sourceMessageIndex}-${definition.id}`;
           input.value = option.id;
           input.dataset.optionId = option.id;
+          const key = document.createElement('span');
+          key.className = 'agent-question-option-key';
+          key.textContent = optionLetter(optionIndex);
           const text = document.createElement('span');
           text.className = 'agent-question-label';
           text.textContent = option.label;
-          label.append(input, text);
+          label.append(input, key, text);
           list.append(label);
           controls.set(option.id, input);
           input.addEventListener('change', () => {
@@ -142,13 +172,6 @@ export default {
         }
         wrapper.append(list);
 
-        const status = document.createElement('div');
-        status.className = 'agent-question-status';
-        status.setAttribute('role', 'status');
-        const hint = document.createElement('div');
-        hint.className = 'agent-question-hint';
-        wrapper.append(status, hint);
-
         function sync() {
           const answer = store.answerFor(query);
           const selected = answer ? answer.selected : store.selectionFor(query);
@@ -160,20 +183,6 @@ export default {
             input.disabled =
               readOnly || answered || Boolean(renderContext.signal?.aborted);
             input.closest('.agent-question-option')?.classList.toggle('selected', checked);
-          }
-          if (answered) {
-            status.textContent = `已提交：${labelsFor(definition, selected)}`;
-            hint.textContent = '该选择已提交并发送给模型。';
-          } else if (selected.length) {
-            status.textContent = `已选择：${labelsFor(definition, selected)}`;
-            hint.textContent = renderContext.readOnly
-              ? '只读会话中不能提交交互选择。'
-              : '点击发送按钮提交；可同时输入文字。';
-          } else {
-            status.textContent = definition.multiple ? '请选择一个或多个选项' : '请选择一个选项';
-            hint.textContent = renderContext.readOnly
-              ? '只读会话中不能提交交互选择。'
-              : '点击发送按钮提交；可同时输入文字。';
           }
         }
 

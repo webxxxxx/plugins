@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView }) {
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
@@ -43,7 +43,7 @@ function makeStub({ state, filePreview, filePreviewError, subagentChildren, back
         id: 'agent/produced-files',
         pluginId: 'agent',
         extensionId: 'produced-files',
-        title: '产出文件链接',
+        title: '产出文件列表',
         description: '',
         type: 'content',
         typeLabel: '内容渲染',
@@ -64,6 +64,22 @@ function makeStub({ state, filePreview, filePreviewError, subagentChildren, back
         type: 'content',
         typeLabel: '内容渲染',
         entry: 'extensions/mermaid/index.js',
+        permissions: [],
+        source: { kind: 'builtin', pluginId: 'agent' },
+        enabled: true,
+        status: 'active',
+        reason: null,
+        configurable: false,
+      },
+      {
+        id: 'agent/formula',
+        pluginId: 'agent',
+        extensionId: 'formula',
+        title: '公式',
+        description: '',
+        type: 'content',
+        typeLabel: '内容渲染',
+        entry: 'extensions/formula/index.js',
         permissions: [],
         source: { kind: 'builtin', pluginId: 'agent' },
         enabled: true,
@@ -139,7 +155,12 @@ export function pluginUI() {
         }
         return JSON.stringify({ ok: true, session_id: state.session_id, ...(status ?? {}) });
       }
-      if (name === 'history_turns') return JSON.stringify({ ok: true, turns: [], has_more: false });
+      if (name === 'history_turns') {
+        if (${JSON.stringify(historyTurns ?? null)}) {
+          return JSON.stringify(${JSON.stringify(historyTurns ?? null)});
+        }
+        return JSON.stringify({ ok: true, turns: [], has_more: false });
+      }
       if (name === 'subagent_children') return JSON.stringify(subagentChildren);
       if (name === 'background_tasks') {
         if (!backgroundCleared) return JSON.stringify(backgroundTasks);
@@ -639,22 +660,22 @@ await runCheck(
     const body = document.body;
     const footer = document.querySelector('.agent-sidebar-footer');
     const children = [...(footer?.children ?? [])];
-    const usage = footer?.querySelector('.agent-sidebar-usage');
+    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    const usage = composer?.querySelector('.agent-composer-usage');
+    const tokenStats = composer?.querySelector('.agent-session-token-stats');
+    const composerOrder = [...(composer?.children ?? [])];
+    const statsRow = composer?.querySelector('.agent-composer-stats');
+    const statsOrder = [...(statsRow?.children ?? [])];
     body.dataset.tokenpos = String(
       children[0]?.classList.contains('agent-settings-entry') &&
-        children[1]?.classList.contains('agent-sidebar-usage') &&
-        children[2]?.classList.contains('agent-sidebar-version'),
+        children[1]?.classList.contains('agent-sidebar-version') &&
+        !footer?.querySelector('.agent-sidebar-usage') &&
+        Boolean(usage) &&
+        composerOrder.includes(statsRow) &&
+        statsOrder.indexOf(usage) === statsOrder.indexOf(tokenStats) + 1,
     );
     body.dataset.tokentext = String(
-      usage?.textContent?.includes('上下文 31%') && usage?.textContent?.includes('40k/128k'),
-    );
-    body.dataset.tokentip = String(
-      usage?.title?.includes('累计 tokens 15k') &&
-        usage?.title?.includes('75%') &&
-        usage?.title?.includes('/compact') &&
-        usage?.title?.includes('prompt cache 命中 75%') &&
-        usage?.title?.includes('最近上下文维护：工具结果已修剪') &&
-        usage?.title?.includes('上下文维护累计节省 500 tokens（3500 字符，2 次）'),
+      usage?.textContent?.includes('上下文 31%') && usage?.textContent?.includes('40K/128K'),
     );
     const handler = globalThis.__agentHandlers?.[0];
     handler?.onMessage?.('notifications/message', {
@@ -669,18 +690,58 @@ await runCheck(
       },
     });
     await new Promise((r) => setTimeout(r, 150));
+    const maintenanceInline = [...document.querySelectorAll('.agent-compaction')].some(
+      (node) => node.textContent.includes('上下文维护：摘要降级'),
+    );
     body.dataset.maintlive = String(
-      [...document.querySelectorAll('.agent-compaction')].some((node) =>
-        node.textContent.includes('上下文维护：摘要降级'),
-      ),
+      !maintenanceInline && !document.querySelector('.agent-usage-dialog'),
     );
     usage?.click();
-    await new Promise((r) => setTimeout(r, 200));
-    body.dataset.tokenclick = String((globalThis.__pluginCalls ?? []).includes('chat'));
+    await new Promise((r) => setTimeout(r, 150));
+    const modal = document.querySelector('.agent-usage-dialog');
+    const modalText = modal?.textContent ?? '';
+    body.dataset.tokenmodal = String(
+      Boolean(modal) &&
+        modalText.includes('31%') &&
+        modalText.includes('40K / 128K tokens') &&
+        modalText.includes('自动压缩阈值') &&
+        modalText.includes('75%') &&
+        modalText.includes('96K') &&
+        modalText.includes('6K') &&
+        modalText.includes('未命中入 3K · 出 3K') &&
+        modalText.includes('已扣缓存命中 9K') &&
+        modalText.includes('缓存命中') &&
+        modalText.includes('9K / 12K') &&
+        modalText.includes('最近维护：摘要降级') &&
+        modalText.includes('累计节省 500 tokens'),
+    );
+    body.dataset.tokenclick = String(
+      document.querySelector('.agent-usage-overlay')?.hidden === false &&
+        !(globalThis.__pluginCalls ?? []).includes('chat'),
+    );
   }, 1200);`,
-  { tokenpos: 'true', tokentext: 'true', tokentip: 'true', tokenclick: 'true', maintlive: 'true' },
+  { tokenpos: 'true', tokentext: 'true', tokenmodal: 'true', tokenclick: 'true', maintlive: 'true' },
 );
-console.log('ui-dom token meter test passed');
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown }),
+  `setTimeout(() => {
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'session_title',
+      session_id: 'session-1',
+      title: 'AI 生成的会话标题',
+    });
+    setTimeout(() => {
+      const title = document.querySelector('[data-a2ui-id="session_title"]');
+      document.body.dataset.titleevent = String(
+        title?.textContent === 'AI 生成的会话标题',
+      );
+    }, 120);
+  }, 900);`,
+  { titleevent: 'true' },
+);
+console.log('ui-dom session title event test passed');
 
 await runCheck(
   browser,
@@ -694,6 +755,39 @@ await runCheck(
   { tokenwarn: 'true' },
 );
 console.log('ui-dom token meter warn test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateToken,
+      usage: {
+        input_tokens: 46500000,
+        output_tokens: 168000,
+        total_tokens: 46668000,
+        cache_hit_tokens: 46300000,
+        cache_miss_tokens: 200000,
+      },
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-sidebar-usage')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const modalText = document.querySelector('.agent-usage-dialog')?.textContent ?? '';
+    const cacheLine = [...document.querySelectorAll('.agent-usage-row')]
+      .find(
+        (row) =>
+          row.querySelector('.agent-usage-row-label')?.textContent === '缓存命中',
+      )?.textContent ?? '';
+    body.dataset.tokenpartial = String(
+      cacheLine.includes('99.6%') && !modalText.includes('100%'),
+    );
+  }, 1000);`,
+  { tokenpartial: 'true' },
+  4000,
+);
+console.log('ui-dom token meter partial cache hit test passed');
 
 await runCheck(
   browser,
@@ -713,7 +807,7 @@ console.log('ui-dom token meter danger test passed');
 
 await runCheck(
   browser,
-  makeStub({ state: stateBase, status: { running: false } }),
+  makeStub({ state: stateBase, status: { running: false, session_id: null } }),
   `setTimeout(async () => {
     const body = document.body;
     const initial = document.querySelector('[data-a2ui-id="send_button"]')?.dataset.agentAction;
@@ -727,6 +821,28 @@ await runCheck(
   5000,
 );
 console.log('ui-dom running state sync test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: { ...stateBase, turn_started_at_ms: Date.now() - 64000 },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const node = document.querySelector('.agent-running-status');
+    const text = node?.textContent ?? '';
+    body.dataset.runningelapsed = String(
+      Boolean(node) &&
+        node.getAttribute('role') === 'status' &&
+        Boolean(node.querySelector('.agent-running-status-icon svg')) &&
+        getComputedStyle(node).fontSize === '12px' &&
+        /^用时 1 分 \\d+ 秒 …$/.test(text),
+    );
+  }, 700);`,
+  { runningelapsed: 'true' },
+  3000,
+);
+console.log('ui-dom running elapsed status test passed');
 
 await runCheck(
   browser,
@@ -758,6 +874,18 @@ await runCheck(
           access: 'read',
           status: 'interrupted',
         },
+        {
+          id: 'child-3',
+          parent_id: 'session-1',
+          depth: 1,
+          name: 'Standards 审查 4315321',
+          title: 'Standards 审查 4315321',
+          prompt:
+            '你在做一次 **Standards 轴**代码评审。\\n\\n## 规格与票面来源\\n- 票 14（本次实现对象）：docs/adr/0002.md',
+          workspace: 'D:/repo',
+          access: 'read',
+          status: 'done',
+        },
       ],
     },
   }),
@@ -770,6 +898,11 @@ await runCheck(
     const detail = row?.querySelector('.agent-popover-detail')?.textContent ?? '';
     body.dataset.childtitle = String(label === 'Standards 审查 #965-#966');
     body.dataset.childdetail = String(detail.startsWith('read · ') && !label.includes('You are'));
+    const reviewRow = [...document.querySelectorAll('.agent-popover-row')].find(
+      (item) =>
+        item.querySelector('.agent-popover-label')?.textContent === 'Standards 审查 #14 4315321',
+    );
+    body.dataset.childreview = String(Boolean(reviewRow));
     const interrupted = [...document.querySelectorAll('.agent-popover-row')].find(
       (item) => item.querySelector('.agent-popover-label')?.textContent === 'Spec 审查 #965-#966',
     );
@@ -785,9 +918,54 @@ await runCheck(
       Boolean(document.querySelector('.agent-chat-tab.active .agent-chat-tab-label')?.textContent?.includes('Standards 审查')),
     );
   }, 1200);`,
-  { childtitle: 'true', childdetail: 'true', childinterrupted: 'true', childtab: 'true' },
+  { childtitle: 'true', childdetail: 'true', childreview: 'true', childinterrupted: 'true', childtab: 'true' },
 );
 console.log('ui-dom subagent naming test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    subagentChildren: {
+      ok: true,
+      pending: [
+        {
+          session_id: 'review-standards',
+          label: 'Standards 审查 caf9de1',
+          title: 'Standards 审查 caf9de1',
+          prompt: '你在做一次 **Standards 轴**代码评审。',
+          status: 'running',
+          order: 0,
+        },
+        {
+          session_id: 'review-spec',
+          label: 'Spec 审查 caf9de1',
+          title: 'Spec 审查 caf9de1',
+          prompt: '你在做一次 **Spec 轴**评审。\\n\\n## 规格与票面来源\\n- 票 2（本次实现对象）：票 02',
+          status: 'running',
+          order: 1,
+        },
+      ],
+      children: [],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const labels = [...document.querySelectorAll('.agent-popover-label')].map(
+      (node) => node.textContent,
+    );
+    body.dataset.revieworder = String(
+      labels.length === 2 &&
+        labels[0] === 'Standards 审查 #2 caf9de1' &&
+        labels[1] === 'Spec 审查 #2 caf9de1',
+    );
+  }, 1000);`,
+  { revieworder: 'true' },
+  4000,
+);
+console.log('ui-dom review subagent ticket and order test passed');
 
 await runCheck(
   browser,
@@ -1142,6 +1320,46 @@ console.log('ui-dom job popover test passed');
 
 await runCheck(
   browser,
+  makeStub({
+    state: { ...stateBase, running: false },
+    backgroundTasks: {
+      ok: true,
+      session_id: 'session-1',
+      running_count: 0,
+      tasks: [],
+      jobs: [
+        {
+          id: 'job-done',
+          command: ['cargo', 'test'],
+          status: 'settled',
+          exit_code: 0,
+          stdout_truncated: false,
+          stderr_truncated: false,
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 200));
+    const taskButton = document.querySelector('[title="查看后台任务"]');
+    const badge = taskButton?.querySelector('span')?.textContent ?? '';
+    taskButton?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const jobRows = [...document.querySelectorAll('.agent-popover-job')];
+    body.dataset.settledjob = String(
+      badge === '1' &&
+        jobRows.length === 1 &&
+        jobRows[0]?.textContent?.includes('cargo test') &&
+        jobRows[0]?.textContent?.includes('已结束'),
+    );
+  }, 900);`,
+  { settledjob: 'true' },
+);
+console.log('ui-dom completed background job stays visible test passed');
+
+await runCheck(
+  browser,
   makeStub({ state: stateBase }),
   `setTimeout(async () => {
     const body = document.body;
@@ -1151,25 +1369,17 @@ await runCheck(
       session_id: 'session-1',
       job: { id: 'job-9', command: ['cargo', 'build'], exit_code: 1 },
     });
-    await new Promise((r) => setTimeout(r, 120));
-    const toast = document.querySelector('.agent-toast');
-    body.dataset.jobtoast = String(
-      Boolean(toast) &&
-        toast.textContent.includes('后台任务已结束') &&
-        toast.textContent.includes('exit 1'),
-    );
+    await new Promise((r) => setTimeout(r, 200));
+    body.dataset.jobtoast = String(!document.querySelector('.agent-toast'));
     body.dataset.jobnochat = String(
       ![...document.querySelectorAll('.agent-compaction')].some((node) =>
         node.textContent.includes('后台任务已结束'),
       ),
     );
-    await new Promise((r) => setTimeout(r, 4200));
-    body.dataset.jobtoastgone = String(!document.querySelector('.agent-toast'));
-  }, 1000);`,
-  { jobtoast: 'true', jobnochat: 'true', jobtoastgone: 'true' },
-  6000,
+  }, 800);`,
+  { jobtoast: 'true', jobnochat: 'true' },
 );
-console.log('ui-dom job settled toast test passed');
+console.log('ui-dom job settled silent update test passed');
 
 await runCheck(
   browser,
@@ -1422,7 +1632,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const link = document.querySelector('.agent-file-name');
+    const link = document.querySelector('.agent-turn-file-open');
     for (let index = 0; index < 3; index += 1) {
       link?.click();
       await new Promise((r) => setTimeout(r, 100));
@@ -1534,7 +1744,7 @@ await runCheck(
     body.dataset.sendidle = String(idleSend?.disabled === true && idleSend?.dataset.agentAction === 'send');
     body.dataset.sendgray = String(getComputedStyle(idleSend).backgroundColor === 'rgb(229, 231, 235)');
     body.dataset.norole = String(!document.querySelector('.agent-role'));
-    const chip = document.querySelector('.agent-file-name');
+    const chip = document.querySelector('.agent-turn-file-open');
     body.dataset.chip = String(Boolean(chip));
     chip?.click();
     await new Promise((r) => setTimeout(r, 800));
@@ -1576,8 +1786,11 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const chip = document.querySelector('.agent-assistant .agent-file-chip .agent-file-name');
-    body.dataset.trimchip = String(chip?.textContent === 'cat-fishing.svg');
+    const chip = document.querySelector('.agent-turn-files .agent-turn-file-open');
+    body.dataset.trimchip = String(
+      chip?.textContent === 'cat-fishing.svg' &&
+        !document.querySelector('.agent-assistant .agent-content .agent-file-chip'),
+    );
     chip?.click();
     await new Promise((r) => setTimeout(r, 500));
     const previewCall = (globalThis.__pluginArgs ?? []).find((item) => item.name === 'file_preview');
@@ -1596,24 +1809,125 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     await new Promise((r) => setTimeout(r, 200));
-    const names = [...document.querySelectorAll('.agent-assistant .agent-file-name')]
+    const names = [...document.querySelectorAll('.agent-turn-files .agent-turn-file-name')]
+      .map((el) => el.textContent)
+      .sort();
+    const dirs = [...document.querySelectorAll('.agent-turn-files .agent-turn-file-dir')]
       .map((el) => el.textContent)
       .sort();
     const plainCodes = [...document.querySelectorAll('.agent-assistant .agent-content code')]
-      .filter((code) => !code.querySelector('.agent-file-chip'))
       .map((code) => code.textContent);
     body.dataset.producedfiles = String(
-      names.length === 2 && names[0] === 'a/dup.txt' && names[1] === 'out.md',
+      names.length === 3 &&
+        names[0] === 'dup.txt' &&
+        names[1] === 'dup.txt' &&
+        names[2] === 'out.md' &&
+        dirs[0] === 'a/' &&
+        dirs[1] === 'b/' &&
+        dirs[2] === 'notes/' &&
+        !document.querySelector('.agent-assistant .agent-content .agent-file-chip'),
     );
     body.dataset.plainpaths = String(
       plainCodes.includes('debug.log') &&
         plainCodes.includes('dup.txt') &&
-        !plainCodes.includes('out.md'),
+        plainCodes.includes('out.md') &&
+        plainCodes.includes('a/dup.txt'),
     );
   }, 1200);`,
   { producedfiles: 'true', plainpaths: 'true' },
 );
 console.log('ui-dom produced-only file mention test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: { ...stateProducedOnly, running: true } }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 400));
+    const duringRun = document.querySelectorAll('.agent-turn-files').length;
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'turn_done',
+      session_id: 'session-1',
+      turn_id: '1',
+      messages: ${JSON.stringify(stateProducedOnly.messages)},
+      messages_total: ${stateProducedOnly.messages.length},
+      messages_offset: 0,
+      user_turns_before: 0,
+      running: false,
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    body.dataset.turnfilesrunning = String(
+      duringRun === 0 && document.querySelectorAll('.agent-turn-files').length === 1,
+    );
+  }, 800);`,
+  { turnfilesrunning: 'true' },
+);
+console.log('ui-dom running turn hides produced files test passed');
+
+const stateManyFiles = {
+  ...stateMarkdown,
+  user_prompts: ['批量写文件'],
+  messages: [
+    { role: 'user', content: '批量写文件', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: Array.from({ length: 12 }, (_, index) => ({
+        id: `m${index}`,
+        name: 'write_file',
+        arguments: JSON.stringify({ path: `out/file-${index + 1}.md`, content: 'x' }),
+      })),
+      tool_call_id: null,
+      image_count: 0,
+    },
+    ...Array.from({ length: 12 }, (_, index) => ({
+      role: 'tool',
+      content: 'done',
+      tool_calls: [],
+      tool_call_id: `m${index}`,
+      image_count: 0,
+    })),
+    { role: 'assistant', content: '全部写完。', tool_calls: [], tool_call_id: null, image_count: 0 },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateManyFiles }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 200));
+    const rows = () => [...document.querySelectorAll('.agent-turn-files .agent-turn-file')];
+    const more = document.querySelector('.agent-turn-files-more');
+    const title = document.querySelector('.agent-turn-files-title')?.textContent ?? '';
+    body.dataset.filesdefault = String(
+      title === '改动文件 12 个' &&
+        rows().length === 5 &&
+        more?.textContent.includes('还有 7 个') &&
+        rows().every((row) => row.querySelector('.agent-turn-file-reveal')),
+    );
+    more?.click();
+    body.dataset.filesexpanded = String(
+      rows().length === 12 &&
+        more?.textContent === '收起' &&
+        rows()[11]?.querySelector('.agent-turn-file-name')?.textContent === 'file-12.md',
+    );
+    more?.click();
+    body.dataset.filescollapsed = String(rows().length === 5 && more?.textContent.includes('还有 7 个'));
+    rows()[0]?.querySelector('.agent-turn-file-open')?.click();
+    rows()[0]?.querySelector('.agent-turn-file-reveal')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const calls = globalThis.__pluginArgs ?? [];
+    body.dataset.filesactions = String(
+      calls.some((item) => item.name === 'file_preview' && item.args?.path === 'out/file-1.md') &&
+        calls.some((item) => item.name === 'reveal_path' && item.args?.path === 'out/file-1.md'),
+    );
+  }, 1200);`,
+  { filesdefault: 'true', filesexpanded: 'true', filescollapsed: 'true', filesactions: 'true' },
+  4000,
+);
+console.log('ui-dom turn files limit and expand test passed');
 
 await runCheck(
   browser,
@@ -1745,25 +2059,62 @@ await runCheck(
       session_id: 'session-1',
       event: {
         type: 'text_delta',
-        delta: '\\n\`\`\`mermaid\\nflowchart LR\\n  X --> Y\\n\`\`\`',
+        delta: '\\n\`\`\`mermaid\\nflowchart LR\\n  X --> Y',
       },
     });
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 250));
+    const stillCode = document.querySelectorAll('.agent-mermaid-rendered').length === 1;
+    globalThis.__agentHandlers?.[0]?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'text_delta',
+        delta: '\\n\`\`\`',
+      },
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    const renderedAll = [...document.querySelectorAll('.agent-mermaid-rendered')];
     body.dataset.mermaidstream = String(
-      document.querySelectorAll('.agent-mermaid-rendered').length === 1 &&
-        document.querySelectorAll('.agent-assistant .md-code-block').length >= 1,
+      stillCode &&
+        renderedAll.length === 2 &&
+        renderedAll.every((node) => Boolean(node.querySelector('svg'))) &&
+        document.querySelectorAll('.agent-assistant .md-code-block').length === 1,
+    );
+    const fullscreenButtons = [...document.querySelectorAll('.agent-mermaid-fullscreen')];
+    fullscreenButtons[0]?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const overlay = document.querySelector('.agent-mermaid-overlay');
+    const overlayHasSvg = Boolean(overlay?.querySelector('.agent-mermaid-modal-body svg'));
+    overlay?.querySelector('.agent-mermaid-modal-close')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const closedByButton = !document.querySelector('.agent-mermaid-overlay');
+    fullscreenButtons[1]?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const closedByEscape = !document.querySelector('.agent-mermaid-overlay');
+    body.dataset.mermaidfullscreen = String(
+      fullscreenButtons.length === 2 &&
+        renderedAll.every((node) => Boolean(node.querySelector('.agent-mermaid-fullscreen'))) &&
+        overlayHasSvg &&
+        closedByButton &&
+        closedByEscape,
     );
     const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
     document.querySelector('.agent-theme-toggle')?.click();
     await new Promise((r) => setTimeout(r, 1800));
-    const after = document.querySelector('.agent-mermaid-rendered');
+    const afterAll = [...document.querySelectorAll('.agent-mermaid-rendered')];
     body.dataset.mermaidtheme = String(
       beforeTheme === current &&
-        after?.dataset.mermaidTheme === (current === 'dark' ? 'light' : 'dark') &&
-        Boolean(after?.querySelector('svg')),
+        afterAll.length === 2 &&
+        afterAll.every(
+          (node) =>
+            node.dataset.mermaidTheme === (current === 'dark' ? 'light' : 'dark') &&
+            Boolean(node.querySelector('svg')),
+        ),
     );
   }, 1200);`,
-  { mermaid: 'true', mermaidstream: 'true', mermaidtheme: 'true' },
+  { mermaid: 'true', mermaidstream: 'true', mermaidfullscreen: 'true', mermaidtheme: 'true' },
   8000,
 );
 console.log('ui-dom mermaid content extension test passed');
@@ -1797,12 +2148,24 @@ await runCheck(
     const second = widgets[1];
     const firstInputs = first ? [...first.querySelectorAll('input')] : [];
     const secondInputs = second ? [...second.querySelectorAll('input')] : [];
+    const numbers = widgets.map(
+      (item) => item.querySelector('.agent-question-number')?.textContent,
+    );
+    const firstKeys = first
+      ? [...first.querySelectorAll('.agent-question-option-key')].map((node) => node.textContent)
+      : [];
+    const secondKeys = second
+      ? [...second.querySelectorAll('.agent-question-option-key')].map((node) => node.textContent)
+      : [];
     body.dataset.qrender = String(
       widgets.length === 2 &&
         firstInputs.length === 2 &&
         firstInputs.every((input) => input.type === 'radio') &&
         secondInputs.length === 3 &&
-        secondInputs.every((input) => input.type === 'checkbox'),
+        secondInputs.every((input) => input.type === 'checkbox') &&
+        numbers.join(',') === 'Q1,Q2' &&
+        firstKeys.join(',') === 'A,B' &&
+        secondKeys.join(',') === 'A,B,C',
     );
     firstInputs[0]?.click();
     secondInputs[0]?.click();
@@ -1850,6 +2213,7 @@ await runCheck(
     body.dataset.qanswered = String(
       answered.length === 2 &&
         answered.every((item) => item.classList.contains('is-answered')) &&
+        answered.every((item) => !item.classList.contains('is-readonly')) &&
         a1[0]?.checked === true &&
         a1.every((input) => input.disabled) &&
         a2[0]?.checked === true &&
@@ -1860,14 +2224,131 @@ await runCheck(
       .map((node) => node.textContent)
       .join('|');
     body.dataset.qsummary = String(
-      summaries.includes('Docker 部署') &&
-        summaries.includes('日志、告警'),
+      summaries.includes('Q1:A;Q2:AC') && !summaries.includes('已选择'),
     );
   }, 1200);`,
   { qrender: 'true', qsend: 'true', qrestore: 'true', qsubmit: 'true', qanswered: 'true', qsummary: 'true' },
   5000,
 );
 console.log('ui-dom question interaction test passed');
+
+const stateQuestionBatches = {
+  ...stateMarkdown,
+  user_prompts: ['并行结果'],
+  messages: [
+    { role: 'user', content: '并行结果', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content:
+        '```question\n{"id":"batch-a","title":"第一批","multiple":false,"options":[{"id":"a","label":"选项甲"},{"id":"b","label":"选项乙"}]}\n```',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    {
+      role: 'assistant',
+      content:
+        '```question\n{"id":"batch-b","title":"第二批","multiple":false,"options":[{"id":"x","label":"选项丙"},{"id":"y","label":"选项丁"}]}\n```',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+  question_ordinals: [
+    { sourceMessageIndex: 1, interactionId: 'batch-a', ordinal: 2 },
+    { sourceMessageIndex: 2, interactionId: 'batch-b', ordinal: 3 },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateQuestionBatches }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const widgets = [...document.querySelectorAll('.agent-question')];
+    const numbers = widgets.map(
+      (item) => item.querySelector('.agent-question-number')?.textContent,
+    );
+    body.dataset.qbatchnumbers = String(
+      widgets.length === 2 && numbers.join(',') === 'Q2,Q3',
+    );
+    widgets[0]?.querySelector('input')?.click();
+    widgets[1]?.querySelector('input')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const summaries = [...document.querySelectorAll('.agent-user-interaction-summary')]
+      .map((node) => node.textContent)
+      .join('|');
+    body.dataset.qbatchsummary = String(summaries.includes('Q2:A;Q3:A'));
+  }, 1200);`,
+  { qbatchnumbers: 'true', qbatchsummary: 'true' },
+  4000,
+);
+console.log('ui-dom question multiple batches in one turn test passed');
+
+const stateQuestionBatchesWithoutMap = {
+  ...stateQuestionBatches,
+  question_ordinals: undefined,
+};
+await runCheck(
+  browser,
+  makeStub({ state: stateQuestionBatchesWithoutMap }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const widgets = [...document.querySelectorAll('.agent-question')];
+    const numbers = widgets.map(
+      (item) => item.querySelector('.agent-question-number')?.textContent,
+    );
+    body.dataset.qbatchfallback = String(
+      widgets.length === 2 && numbers.join(',') === 'Q1,Q2',
+    );
+  }, 1200);`,
+  { qbatchfallback: 'true' },
+  4000,
+);
+console.log('ui-dom question multiple batches fallback numbering test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateQuestion,
+      running: true,
+      messages: [stateQuestion.messages[0]],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'text_delta', delta: ${JSON.stringify(questionContent)} },
+    });
+    await new Promise((r) => setTimeout(r, 350));
+    const widgets = [...document.querySelectorAll('.agent-question')];
+    const inputs = widgets.flatMap((widget) => [...widget.querySelectorAll('input')]);
+    const numbers = widgets.map(
+      (item) => item.querySelector('.agent-question-number')?.textContent,
+    );
+    body.dataset.qstream = String(
+      widgets.length === 2 &&
+        inputs.length === 5 &&
+        inputs.every((input) => input.disabled) &&
+        widgets.every((item) => item.classList.contains('is-readonly')) &&
+        numbers.join(',') === 'Q1,Q2' &&
+        !document.querySelector('.agent-question-status') &&
+        !document.querySelector('.agent-question-hint') &&
+        document.querySelectorAll('.md-code-block').length === 0,
+    );
+  }, 1000);`,
+  { qstream: 'true' },
+  4000,
+);
+console.log('ui-dom question streaming preview test passed');
 
 await runCheck(
   browser,
@@ -1942,8 +2423,7 @@ await runCheck(
         controls.length === 5 &&
         controls.every((input) => input.disabled) &&
         controls.filter((input) => input.checked).length === 3 &&
-        summaries.includes('Docker 部署') &&
-        summaries.includes('日志、指标'),
+        summaries.includes('Q1:A;Q2:AB'),
     );
   }, 1200);`,
   { qreload: 'true' },
@@ -2059,10 +2539,73 @@ const statePanel = {
 
 await runCheck(
   browser,
+  makeStub({ state: statePanel }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 400));
+    const row = (name) =>
+      [...document.querySelectorAll('.agent-session-row')].find((item) =>
+        item.textContent.includes(name),
+      );
+    globalThis.__agentHandlers?.[0]?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'cancelled' },
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    row('会话二')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const interrupted = row('会话一')?.querySelector('.agent-session-dot.interrupted');
+    const green = row('会话一')?.querySelector('.agent-session-dot.done');
+    row('会话一')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const cleared = row('会话一')?.querySelector('.agent-session-dot.interrupted');
+    body.dataset.interrupteddot = String(Boolean(interrupted) && !green && !cleared);
+  }, 400);`,
+  { interrupteddot: 'true' },
+);
+console.log('ui-dom interrupted session dot test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: statePanel }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 400));
+    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const row = (name) =>
+      [...document.querySelectorAll('.agent-session-row')].find((item) =>
+        item.textContent.includes(name),
+      );
+    input.value = '会话一草稿';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    row('会话二')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const secondInitial = input.value;
+    input.value = '会话二草稿';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    row('会话一')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const firstRestored = input.value;
+    row('会话二')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const secondRestored = input.value;
+    body.dataset.drafts = String(
+      secondInitial === '' &&
+        firstRestored === '会话一草稿' &&
+        secondRestored === '会话二草稿',
+    );
+  }, 400);`,
+  { drafts: 'true' },
+);
+console.log('ui-dom per-session input draft test passed');
+
+await runCheck(
+  browser,
   makeStub({
     state: statePanel,
     extensions: panelExtensions,
-    filePreview: { ok: true, kind: 'text', path: 'README.md', name: 'README.md', text: 'hello' },
+    filePreview: { ok: true, kind: 'text', path: 'README.md', name: 'README.md', text: 'hello', reveal_supported: true },
   }),
   `setTimeout(async () => {
     const body = document.body;
@@ -2255,10 +2798,15 @@ await runCheck(
       version: 1,
       type: 'newSession',
       text: '新会话任务',
+      title: '修复 PDF 编辑权限',
     });
     await new Promise((r) => setTimeout(r, 450));
     body.dataset.panelsession = String(
-      document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value === '新会话任务',
+      document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value === '新会话任务' &&
+        (globalThis.__pluginArgs ?? []).some(
+          (call) =>
+            call.name === 'session_new' && call.args?.title === '修复 PDF 编辑权限',
+        ),
     );
 
     iframe?.contentWindow?.__sendPanelMessage?.({
@@ -2295,12 +2843,29 @@ await runCheck(
       version: 1,
       type: 'openFile',
       path: 'README.md',
+      workspace: 'D:\\\\work\\\\other',
     });
     await new Promise((r) => setTimeout(r, 220));
     body.dataset.panelopenfile = String(
       (globalThis.__pluginArgs ?? []).some(
-        (call) => call.name === 'file_preview' && call.args.path === 'README.md',
+        (call) =>
+          call.name === 'file_preview' &&
+          call.args.path === 'README.md' &&
+          call.args.workspace === 'D:\\\\work\\\\other',
       ),
+    );
+    const fileRevealButton = [...document.querySelectorAll('.agent-file-page-actions button')].find(
+      (node) => node.title === '在资源管理器中定位',
+    );
+    fileRevealButton?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.panelopenfilereveal = String(
+      (globalThis.__pluginArgs ?? []).some(
+        (call) =>
+          call.name === 'reveal_path' &&
+          call.args.path === 'README.md' &&
+          call.args.workspace === 'D:\\\\work\\\\other',
+      ) && Boolean(fileRevealButton),
     );
 
     iframe?.contentWindow?.__sendPanelMessage?.({
@@ -2384,6 +2949,7 @@ await runCheck(
     panelsession: 'true',
     panelsend: 'true',
     panelopenfile: 'true',
+    panelopenfilereveal: 'true',
     panelreveal: 'true',
     panelnotify: 'true',
     panelclose: 'true',
@@ -2586,8 +3152,8 @@ await runCheck(
           id: 'agent/produced-files',
           pluginId: 'agent',
           extensionId: 'produced-files',
-          title: '产出文件链接',
-          description: '识别当前回合写出的文件',
+          title: '产出文件列表',
+          description: '按本轮工具入参列出改动文件',
           type: 'content',
           typeLabel: '内容渲染',
           entry: 'extensions/produced-files/index.js',
@@ -2928,6 +3494,7 @@ await runCheck(
         pills[0].textContent === '先看结论' &&
         pills[1].textContent === '补一条测试',
     );
+    body.dataset.suggestnoprocess = String(!document.querySelector('.agent-process'));
     body.dataset.suggestpop = String(
       rows.length === 4 &&
         rows[0].includes('推荐分') &&
@@ -2987,6 +3554,7 @@ await runCheck(
   }, 1100);`,
   {
     suggestrender: 'true',
+    suggestnoprocess: 'true',
     suggestpop: 'true',
     suggestclose: 'true',
     suggestreopen: 'true',
@@ -3173,13 +3741,19 @@ await runCheck(
     const block = document.querySelector('.agent-virtual-block');
     const children = [...(block?.children ?? [])];
     const firstAssistant = children.findIndex((node) => node.querySelector('.agent-assistant'));
+    const lastAssistant = children.reduce(
+      (last, node, index) => (node.querySelector('.agent-assistant') ? index : last),
+      -1,
+    );
     const processIndexes = children
       .map((node, index) => (node.classList.contains('agent-process') ? index : -1))
       .filter((index) => index >= 0);
-    const processBeforeBody =
-      firstAssistant > 0 &&
+    const processOrder =
+      firstAssistant >= 0 &&
+      lastAssistant > firstAssistant &&
       processIndexes.length === 1 &&
-      processIndexes.every((index) => index < firstAssistant);
+      processIndexes[0] > firstAssistant &&
+      processIndexes[0] < lastAssistant;
     group()?.querySelector('.agent-process-summary')?.click();
     await new Promise((r) => setTimeout(r, 300));
     body.dataset.processtoggle = String(
@@ -3189,7 +3763,7 @@ await runCheck(
         !group()?.open &&
         JSON.stringify(beforeContent) === JSON.stringify(afterContent) &&
         beforeContent.length === 2 &&
-        processBeforeBody &&
+        processOrder &&
         !group()?.querySelector('.agent-process-body .agent-content'),
     );
   }, 1200);`,
@@ -3197,6 +3771,253 @@ await runCheck(
   3500,
 );
 console.log('ui-dom process toggle test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateProcess,
+      messages: [
+        { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+        {
+          role: 'assistant',
+          content: '先检查仓库状态。',
+          tool_calls: [{ id: 'm1', name: 'exec', arguments: '{"argv":["git","status"]}' }],
+          tool_call_id: null,
+          image_count: 0,
+        },
+        { role: 'tool', content: 'clean', tool_calls: [], tool_call_id: 'm1', image_count: 0 },
+        {
+          role: 'assistant',
+          content: '再读取文件。',
+          tool_calls: [{ id: 'm2', name: 'read_file', arguments: '{"path":"notes.txt"}' }],
+          tool_call_id: null,
+          image_count: 0,
+        },
+        { role: 'tool', content: 'hello', tool_calls: [], tool_call_id: 'm2', image_count: 0 },
+        { role: 'assistant', content: '完成。', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const groups = [...document.querySelectorAll('.agent-process')];
+    const contents = [...document.querySelectorAll('.agent-assistant .agent-content')]
+      .map((node) => node.textContent.trim());
+    const block = document.querySelector('.agent-virtual-block');
+    const children = [...(block?.children ?? [])];
+    const firstAssistant = children.findIndex((node) => node.querySelector('.agent-assistant'));
+    const lastAssistant = children.reduce(
+      (last, node, index) => (node.querySelector('.agent-assistant') ? index : last),
+      -1,
+    );
+    const processIndexes = children
+      .map((node, index) => (node.classList.contains('agent-process') ? index : -1))
+      .filter((index) => index >= 0);
+    const sequence = children
+      .map((node) => {
+        if (node.classList.contains('agent-process')) return 'process';
+        if (node.matches?.('.agent-assistant') || node.querySelector('.agent-assistant')) {
+          return 'assistant';
+        }
+        if (node.matches?.('.agent-user-wrap') || node.querySelector('.agent-user-wrap')) {
+          return 'user';
+        }
+        return 'other';
+      })
+      .filter((item) => item !== 'other');
+    body.dataset.processmulti = String(
+      groups.length === 2 &&
+        contents.join(',') === '先检查仓库状态。,再读取文件。,完成。' &&
+        processIndexes.length === 2 &&
+        firstAssistant >= 0 &&
+        lastAssistant > firstAssistant &&
+        processIndexes.every((index) => index > firstAssistant && index < lastAssistant) &&
+        groups.every((group) => group.querySelectorAll('.agent-process-item').length === 1) &&
+        sequence.join(',') === 'user,assistant,process,assistant,process,assistant',
+    );
+  }, 1200);`,
+  { processmulti: 'true' },
+  3500,
+);
+console.log('ui-dom process group DSH split test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateProcess,
+      running: true,
+      messages: [
+        { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'text_delta', delta: '先检查仓库状态。' },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'tool_call_finished',
+        name: 'exec',
+        arguments: JSON.stringify({ argv: ['git', 'status'] }),
+      },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'text_delta', delta: '完成。' },
+    });
+    await new Promise((r) => setTimeout(r, 350));
+    const block = document.querySelector('.agent-virtual-block');
+    const children = [...(block?.children ?? [])];
+    const assistantIndexes = children
+      .map((node, index) =>
+        node.matches?.('.agent-assistant') || node.querySelector('.agent-assistant') ? index : -1,
+      )
+      .filter((index) => index >= 0);
+    const processIndexes = children
+      .map((node, index) => (node.classList.contains('agent-process') ? index : -1))
+      .filter((index) => index >= 0);
+    const contents = [...document.querySelectorAll('.agent-assistant .agent-content')]
+      .map((node) => node.textContent.trim());
+    body.dataset.processlive = String(
+      assistantIndexes.length === 2 &&
+        processIndexes.length === 1 &&
+        assistantIndexes[0] < processIndexes[0] &&
+        processIndexes[0] < assistantIndexes[1] &&
+        contents.join(',') === '先检查仓库状态。,完成。',
+    );
+  }, 900);`,
+  { processlive: 'true' },
+  3500,
+);
+console.log('ui-dom live process order test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateProcess,
+      running: true,
+      messages: [
+        { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'reasoning_delta', delta: '先思考。' },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'text_delta', delta: '阶段回复。' },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'tool_call_finished',
+        name: 'exec',
+        arguments: JSON.stringify({ argv: ['git', 'status'] }),
+      },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'text_delta', delta: '最终回答。' },
+    });
+    await new Promise((r) => setTimeout(r, 350));
+    const block = document.querySelector('.agent-virtual-block');
+    const children = [...(block?.children ?? [])];
+    const sequence = children
+      .map((node) => {
+        if (node.classList.contains('agent-process')) return 'process';
+        if (node.matches?.('.agent-assistant')) return 'assistant';
+        return null;
+      })
+      .filter(Boolean);
+    const groups = [...document.querySelectorAll('.agent-process')];
+    const contents = [...document.querySelectorAll('.agent-assistant .agent-content')]
+      .map((node) => node.textContent.trim());
+    body.dataset.processdshlive = String(
+      sequence.join(',') === 'process,assistant,process,assistant' &&
+        groups.length === 2 &&
+        contents.join(',') === '阶段回复。,最终回答。',
+    );
+  }, 900);`,
+  { processdshlive: 'true' },
+  3500,
+);
+console.log('ui-dom live DSH process split test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateProcess,
+      running: true,
+      messages: [
+        { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+        {
+          role: 'assistant',
+          content: '阶段回复。',
+          reasoning_content: '想1。',
+          tool_calls: [
+            { id: 'p1', name: 'exec', arguments: '{"argv":["git","status"]}' },
+          ],
+          tool_call_id: null,
+          image_count: 0,
+        },
+        { role: 'tool', content: 'ok', tool_calls: [], tool_call_id: 'p1', image_count: 0 },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const handler = globalThis.__agentHandlers?.[0];
+    document.querySelector('[data-a2ui-id="refresh_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 450));
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'reasoning_delta', delta: '想2。' },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'text_delta', delta: '最终。' },
+    });
+    await new Promise((r) => setTimeout(r, 350));
+    const groups = [...document.querySelectorAll('.agent-process')];
+    const contents = [...document.querySelectorAll('.agent-assistant .agent-content')].map(
+      (node) => node.textContent.trim(),
+    );
+    body.dataset.processresume = String(
+      groups.length === 3 &&
+        groups[0].textContent.includes('想1。') &&
+        groups[1].textContent.includes('执行命令') &&
+        groups[2].textContent.includes('想2。') &&
+        groups[2].querySelectorAll('.agent-reasoning').length === 1 &&
+        contents.join(',') === '阶段回复。,最终。',
+    );
+  }, 1000);`,
+  { processresume: 'true' },
+  5000,
+);
+console.log('ui-dom process group refresh continuation test passed');
 
 await runCheck(
   browser,
@@ -3335,7 +4156,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     const scroller = () => document.querySelector('[data-a2ui-id="messages_scroll"]');
-    document.querySelector('.agent-file-name')?.click();
+    document.querySelector('.agent-turn-file-open')?.click();
     await new Promise((r) => setTimeout(r, 700));
     const first = scroller();
     const maxScroll = first ? first.scrollHeight - first.clientHeight : 0;
@@ -3354,7 +4175,7 @@ await runCheck(
       .querySelector('.agent-chat-tabs .agent-chat-tab-holder:last-child .agent-chat-tab-close')
       ?.click();
     await new Promise((r) => setTimeout(r, 220));
-    document.querySelector('.agent-file-name')?.click();
+    document.querySelector('.agent-turn-file-open')?.click();
     await new Promise((r) => setTimeout(r, 700));
     const afterReopen = scroller()?.scrollTop ?? -1;
     body.dataset.filescroll = String(
@@ -3370,6 +4191,95 @@ await runCheck(
   '1024,800',
 );
 console.log('ui-dom file tab scroll memory test passed');
+
+const deepMessages = Array.from({ length: 24 }, (_, turn) => [
+  {
+    role: 'user',
+    content: `第 ${turn + 1} 轮`,
+    tool_calls: [],
+    tool_call_id: null,
+    image_count: 0,
+  },
+  {
+    role: 'assistant',
+    content: Array.from(
+      { length: 4 },
+      (_, paragraph) =>
+        `第 ${turn + 1} 轮第 ${paragraph + 1} 段。`.repeat(12),
+    ).join('\n\n'),
+    tool_calls: [
+      {
+        id: `deep-write-${turn}`,
+        name: 'write_file',
+        arguments: JSON.stringify({ path: `deep/file-${turn + 1}.md`, content: 'x' }),
+      },
+    ],
+    tool_call_id: null,
+    image_count: 0,
+  },
+  {
+    role: 'tool',
+    content: 'done',
+    tool_calls: [],
+    tool_call_id: `deep-write-${turn}`,
+    image_count: 0,
+  },
+  {
+    role: 'assistant',
+    content: `完成第 ${turn + 1} 轮。`,
+    tool_calls: [],
+    tool_call_id: null,
+    image_count: 0,
+  },
+]).flat();
+const stateDeepScroll = {
+  ...stateMarkdown,
+  user_prompts: Array.from({ length: 24 }, (_, turn) => `第 ${turn + 1} 轮`),
+  user_attachments: Array.from({ length: 24 }, () => []),
+  messages: deepMessages,
+  messages_offset: 0,
+  messages_total: deepMessages.length,
+  user_turns_before: 0,
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateDeepScroll,
+    filePreview: {
+      ok: true,
+      kind: 'text',
+      path: 'deep/preview.md',
+      name: 'preview.md',
+      size: 1,
+      mime: 'text/markdown',
+      text: 'hello',
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const scroller = () => document.querySelector('[data-a2ui-id="messages_scroll"]');
+    await new Promise((r) => setTimeout(r, 800));
+    let first = scroller();
+    const maxScroll = first ? first.scrollHeight - first.clientHeight : 0;
+    first.scrollTop = Math.min(1800, Math.max(0, maxScroll - 120));
+    first.dispatchEvent(new Event('scroll'));
+    await new Promise((r) => setTimeout(r, 250));
+    first = scroller();
+    const before = first?.scrollTop ?? -1;
+    document.querySelector('.agent-turn-file-open')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    document.querySelector('.agent-chat-tab-close')?.click();
+    await new Promise((r) => setTimeout(r, 600));
+    const after = scroller()?.scrollTop ?? -1;
+    body.dataset.deepscroll = String(
+      maxScroll > 700 && before > 500 && Math.abs(after - before) <= 1,
+    );
+  }, 1800);`,
+  { deepscroll: 'true' },
+  5000,
+);
+console.log('ui-dom deep file tab scroll exact restore test passed');
 
 await runCheck(
   browser,
@@ -3585,6 +4495,150 @@ await runCheck(
 );
 console.log('ui-dom child details state across refresh test passed');
 
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    subagentChildren: {
+      ok: true,
+      children: [],
+      pending: [{ label: '运行中子代理', prompt: 'running-prompt', session_id: 'child-1' }],
+    },
+    sessionView: {
+      ok: true,
+      session_id: 'child-1',
+      title: '运行中子代理',
+      messages: [
+        { role: 'user', content: '子代理任务', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+      user_message_times: [Date.now()],
+      last_user_at: Date.now(),
+      running: false,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看子会话"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    document.querySelector('.agent-popover-row.agent-popover-clickable')?.click();
+    await new Promise((r) => setTimeout(r, 350));
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'reasoning_delta', delta: '主会话思考' },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'tool_call_finished',
+        name: 'subagent',
+        arguments: JSON.stringify({ name: '票 05 新子会话', prompt: '主会话新开的子代理' }),
+      },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'text_delta', delta: '主会话正文' },
+    });
+    handler?.onMessage?.('notifications/message', {
+      type: 'approval_request',
+      session_id: 'session-1',
+      request: {
+        tool_call_id: 'approval-main',
+        tool_name: 'exec',
+        arguments: { argv: ['echo', 'hi'] },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    const visibleText = document.querySelector('[data-a2ui-id="messages_scroll"]')?.textContent ?? '';
+    body.dataset.childliveclear = String(
+      !document.querySelector('.agent-process') &&
+        !document.querySelector('.agent-tool-card') &&
+        !document.querySelector('[data-approval-id="approval-main"]') &&
+        !visibleText.includes('主会话思考') &&
+        !visibleText.includes('主会话正文') &&
+        !visibleText.includes('票 05 新子会话') &&
+        (document.querySelector('.agent-chat-tab.active .agent-chat-tab-label')?.textContent ?? '').includes(
+          '运行中子代理',
+        ),
+    );
+  }, 1000);`,
+  { childliveclear: 'true' },
+  4000,
+);
+console.log('ui-dom child tab main live event isolation test passed');
+
+const tabChildren = ['子会话一比较长的标题', '子会话二比较长的标题', '子会话三比较长的标题', '子会话四比较长的标题'];
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    subagentChildren: {
+      ok: true,
+      pending: [],
+      children: tabChildren.map((title, index) => ({
+        id: `tab-child-${index}`,
+        parent_id: 'session-1',
+        depth: 1,
+        name: title,
+        title,
+        prompt: `prompt ${index}`,
+        workspace: 'D:/repo',
+        access: 'read',
+        status: 'done',
+      })),
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    for (const title of ${JSON.stringify(tabChildren)}) {
+      document.querySelector('[title="查看子会话"]')?.click();
+      await new Promise((r) => setTimeout(r, 120));
+      const row = [...document.querySelectorAll('.agent-popover-row.agent-popover-clickable')].find(
+        (item) => item.querySelector('.agent-popover-label')?.textContent === title,
+      );
+      row?.click();
+      await new Promise((r) => setTimeout(r, 260));
+    }
+    const tabs = document.querySelector('.agent-chat-tabs');
+    const scrollable = Boolean(tabs) && tabs.scrollWidth > tabs.clientWidth;
+    const scrollbarWidth = tabs ? getComputedStyle(tabs).scrollbarWidth : '';
+    const activeHolder = tabs?.querySelector('.agent-chat-tab-holder.active');
+    const activeTarget = activeHolder ?? tabs?.querySelector('.agent-chat-tab.active');
+    const targetRect = activeTarget?.getBoundingClientRect();
+    const barRect = tabs?.getBoundingClientRect();
+    const closeRect = activeHolder?.querySelector('.agent-chat-tab-close')?.getBoundingClientRect();
+    const activeVisible =
+      Boolean(targetRect && barRect && closeRect) &&
+      targetRect.right <= barRect.right + 1 &&
+      closeRect.right <= barRect.right + 1 &&
+      closeRect.width > 0;
+    const separated =
+      Boolean(activeHolder) &&
+      getComputedStyle(activeHolder).backgroundColor !== 'rgba(0, 0, 0, 0)';
+    if (tabs) {
+      tabs.scrollLeft = 0;
+      tabs.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: 90, bubbles: true, cancelable: true }),
+      );
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.tabhide = String(
+      scrollable &&
+        scrollbarWidth === 'none' &&
+        activeVisible &&
+        separated &&
+        tabs.scrollLeft > 0,
+    );
+  }, 900);`,
+  { tabhide: 'true' },
+  6000,
+  '820,700',
+);
+console.log('ui-dom tab bar hidden scrollbar test passed');
+
 const stateMainRunning = {
   ...stateBase,
   running: true,
@@ -3638,3 +4692,403 @@ await runCheck(
   4500,
 );
 console.log('ui-dom return to running main restores process test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: statePanel, extensions: panelExtensions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const summaryFrame = document.querySelector('.agent-panel-summary-frame');
+    summaryFrame?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'summary',
+      items: [
+        {
+          id: 'entry',
+          label: '#42',
+          tone: 'blue',
+          icon: 'pin',
+          title: '当前任务：#42（未完成）',
+          action: { type: 'open', view: 'task' },
+        },
+        {
+          id: 'maps',
+          label: '需求列表',
+          tone: 'purple',
+          icon: 'map',
+          action: { type: 'open', view: 'maps' },
+        },
+        {
+          id: 'takeable',
+          label: '可接',
+          count: 3,
+          tone: 'green',
+          icon: 'target',
+          action: { type: 'filter', filter: 'takeable', label: '' },
+        },
+        {
+          id: 'fixate',
+          label: '沉淀',
+          tone: 'purple',
+          icon: 'note',
+          action: { type: 'insertPrompt', text: '请沉淀结论' },
+        },
+        {
+          id: 'environment',
+          label: '环境配置',
+          tone: 'gray',
+          icon: 'settings',
+          action: { type: 'open', view: 'environment' },
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    document.querySelector('.agent-mobile-composer-trigger')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const capsule = document.querySelector('.agent-panel-entries-composer');
+    const buttons = [
+      ...document.querySelectorAll(
+        '.agent-panel-entries-composer .agent-panel-entry-composer',
+      ),
+    ];
+    const labels = [
+      ...document.querySelectorAll(
+        '.agent-panel-entries-composer .agent-composer-seg-label, .agent-panel-entries-composer .agent-composer-seg-count',
+      ),
+    ];
+    const entryLabel = capsule?.querySelector('.agent-panel-entry-composer > span');
+    const visibleIcons = buttons.filter(
+      (button) => button.querySelector('svg') && getComputedStyle(button).display !== 'none',
+    ).length;
+    const rect = capsule?.getBoundingClientRect();
+    body.dataset.mobilesummary = String(
+      buttons.length >= 5 &&
+        visibleIcons === buttons.length &&
+        labels.length >= 4 &&
+        labels.every((node) => getComputedStyle(node).display === 'none') &&
+        Boolean(entryLabel) &&
+        getComputedStyle(entryLabel).display === 'none' &&
+        Boolean(rect) &&
+        rect.width > 0 &&
+        rect.width <= window.innerWidth &&
+        buttons.every((button) => {
+          const box = button.getBoundingClientRect();
+          return box.width > 0 && box.height > 0;
+        }),
+    );
+  }, 1000);`,
+  { mobilesummary: 'true' },
+  5000,
+  '390,844',
+);
+console.log('ui-dom mobile deck summary icons test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: statePanel, extensions: panelExtensions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 800));
+    const summaryFrame = document.querySelector('.agent-panel-summary-frame');
+    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    if (input) {
+      input.value = '/implement #7';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    let received = [];
+    try {
+      received = JSON.parse(summaryFrame?.contentDocument?.body?.dataset.received ?? '[]');
+    } catch {
+      received = [];
+    }
+    body.dataset.promptbroadcast = String(
+      received.some(
+        (item) =>
+          item.type === 'userPrompt' &&
+          item.text === '/implement #7' &&
+          item.sessionId === 'session-1' &&
+          item.workspace === 'D:\\\\work\\\\proj-a\\\\default',
+      ),
+    );
+  }, 1000);`,
+  { promptbroadcast: 'true' },
+  5000,
+);
+console.log('ui-dom prompt panel broadcast test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateMarkdown,
+      messages: stateMarkdown.messages.map((message, index) =>
+        index === stateMarkdown.messages.length - 1
+          ? { ...message, reasoning_content: '先检查一下再回复。' }
+          : message,
+      ),
+      usage: {
+        input_tokens: 46500000,
+        output_tokens: 168000,
+        total_tokens: 46668000,
+        cache_hit_tokens: 46000000,
+        cache_miss_tokens: 500000,
+      },
+      turn_stats: [
+        {
+          turn: 1,
+          duration_ms: 61000,
+          usage: {
+            input_tokens: 1000,
+            output_tokens: 500,
+            total_tokens: 1500,
+            cache_hit_tokens: 500,
+            cache_miss_tokens: 500,
+          },
+          subagent_usage: {
+            input_tokens: 200,
+            output_tokens: 50,
+            total_tokens: 250,
+            cache_hit_tokens: 50,
+            cache_miss_tokens: 150,
+          },
+          subagent_count: 1,
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 600));
+    const turnStats = document.querySelector('.agent-turn-stats');
+    const reasoning = document.querySelector('.agent-reasoning-body');
+    const sessionStats = document.querySelector('.agent-session-token-stats');
+    const turnStyle = turnStats ? getComputedStyle(turnStats) : null;
+    const reasoningStyle = reasoning ? getComputedStyle(reasoning) : null;
+    body.dataset.turnstats = String(
+      Boolean(turnStats) &&
+        turnStats.textContent.includes('用时 1 分 1 秒') &&
+        turnStats.textContent.includes('消耗 1K tokens') &&
+        turnStats.textContent.includes('含子会话 200 tokens') &&
+        Boolean(reasoning) &&
+        turnStyle.fontSize === reasoningStyle.fontSize &&
+        turnStyle.color === reasoningStyle.color,
+    );
+    body.dataset.sessiontokens = String(
+      Boolean(sessionStats) &&
+        !sessionStats.hidden &&
+        sessionStats.textContent.includes('本会话 tokens 668K') &&
+        sessionStats.textContent.includes('未命中入 500K') &&
+        sessionStats.textContent.includes('出 168K'),
+    );
+  }, 900);`,
+  { turnstats: 'true', sessiontokens: 'true' },
+  5000,
+);
+console.log('ui-dom turn stats and session tokens test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateMarkdown,
+      running: true,
+      sessions: [{ ...stateMarkdown.sessions[0], running: true, running_subagents: 0 }],
+      messages_offset: 20,
+      messages_total: 25,
+      user_turns_before: 1,
+      user_prompts: ['更早的问题', '当前问题'],
+      user_message_times: [Date.now() - 60000, Date.now()],
+      messages: [
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'short-c1', name: 'read_file', arguments: '{}' }],
+          tool_call_id: null,
+          image_count: 0,
+        },
+        {
+          role: 'tool',
+          content: 'done',
+          tool_calls: [],
+          tool_call_id: 'short-c1',
+          image_count: 0,
+        },
+        {
+          role: 'assistant',
+          content: '当前回复',
+          tool_calls: [],
+          tool_call_id: null,
+          image_count: 0,
+        },
+      ],
+    },
+    historyOlder: {
+      messages: [
+        { role: 'user', content: '更早的问题', tool_calls: [], tool_call_id: null, image_count: 0 },
+        { role: 'assistant', content: '更早的回答', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+      messages_offset: 18,
+      messages_total: 25,
+      user_turns_before: 0,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const fitsViewport = Boolean(scroller) && scroller.scrollHeight <= scroller.clientHeight + 1;
+    scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    await new Promise((r) => setTimeout(r, 500));
+    const loaded = (globalThis.__pluginArgs ?? []).some(
+      (call) => call.name === 'session_view' && Number(call.args?.offset) < 20,
+    );
+    const rendered = [...document.querySelectorAll('.agent-user')].some((node) =>
+      node.textContent.includes('更早的问题'),
+    );
+    body.dataset.shortscroll = String(fitsViewport && loaded && rendered);
+  }, 1100);`,
+  { shortscroll: 'true' },
+  5000,
+);
+console.log('ui-dom short running session loads older history on wheel test passed');
+
+const stateFormula = {
+  ...stateMarkdown,
+  user_prompts: ['圆的方程公式'],
+  messages: [
+    {
+      role: 'user',
+      content: '圆的方程公式',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    {
+      role: 'assistant',
+      content: [
+        '若圆心坐标为 \\((a, b)\\)，半径为 \\(r\\)，则圆上任意一点 \\((x, y)\\) 满足：',
+        '',
+        '\\[',
+        '\\boxed{(x - a)^2 + (y - b)^2 = r^2}',
+        '\\]',
+        '',
+        '- 当圆心在原点 \\((0, 0)\\) 时，简化为：',
+        '  \\[',
+        '  \\boxed{x^2 + y^2 = r^2}',
+        '  \\]',
+      ].join('\n'),
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateFormula }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 2600));
+    const rendered = [...document.querySelectorAll('.agent-math-rendered')];
+    const display = rendered.filter((node) =>
+      node.classList.contains('agent-math-rendered-display'),
+    );
+    const inline = rendered.filter((node) => !node.classList.contains('agent-math-rendered-display'));
+    const displayStyle = display[0] ? getComputedStyle(display[0]) : null;
+    body.dataset.formula = String(
+      rendered.length === 6 &&
+        display.length === 2 &&
+        inline.length === 4 &&
+        rendered.every((node) => Boolean(node.querySelector('.katex'))) &&
+        !document.querySelector('.agent-math-inline') &&
+        !document.querySelector('.agent-math-block') &&
+        displayStyle?.overflowX === 'auto' &&
+        displayStyle?.overflowY === 'hidden',
+    );
+    globalThis.__agentHandlers?.[0]?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'text_delta',
+        delta: ${JSON.stringify('\n流式公式 \\((x+1)^2\\)：\n\\[\n\\boxed{x^2}\n\\]')},
+      },
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    const streamRendered = [...document.querySelectorAll('.agent-math-rendered')].filter((node) =>
+      node.textContent.includes('x'),
+    );
+    body.dataset.formulastream = String(
+      document.querySelectorAll('.agent-math-rendered').length >= 8 &&
+        streamRendered.length >= 2 &&
+        streamRendered.every((node) => Boolean(node.querySelector('.katex'))),
+    );
+  }, 900);`,
+  { formula: 'true', formulastream: 'true' },
+  7000,
+);
+console.log('ui-dom formula katex rendering test passed');
+
+const manyTurns = 30;
+const stateManyTurns = {
+  ...stateMarkdown,
+  user_prompts: Array.from({ length: manyTurns }, (_, index) => `问题 ${index + 1}`),
+  user_message_times: Array.from({ length: manyTurns }, (_, index) => Date.now() - (manyTurns - index) * 60000),
+  messages: Array.from({ length: manyTurns }, (_, index) => [
+    {
+      role: 'user',
+      content: `问题 ${index + 1}`,
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    {
+      role: 'assistant',
+      content: `回答 ${index + 1}`,
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ]).flat(),
+};
+const manyTurnsRail = {
+  ok: true,
+  turns: Array.from({ length: manyTurns }, (_, index) => ({
+    turn: index + 1,
+    prompt: `问题 ${index + 1}`,
+    response: `回答 ${index + 1}`,
+  })),
+  has_more: false,
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateManyTurns, historyTurns: manyTurnsRail }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 600));
+    const activeTurn = () => {
+      const mark = document.querySelector('.agent-turn-mark.is-active');
+      return mark ? mark.dataset.turn : '';
+    };
+    const atBottom = activeTurn();
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event('scroll'));
+    await new Promise((r) => setTimeout(r, 250));
+    const afterFastScroll = activeTurn();
+    body.dataset.turnrailactive = String(
+      atBottom === String(${manyTurns}) &&
+        afterFastScroll !== String(${manyTurns}) &&
+        Number(afterFastScroll) > 0 &&
+        Number(afterFastScroll) <= 3,
+    );
+  }, 900);`,
+  { turnrailactive: 'true' },
+  5000,
+);
+console.log('ui-dom turn rail active stays at scrolled turn test passed');

@@ -8,6 +8,7 @@ impl SessionInner {
         hidden_context: Vec<Message>,
         cancel: CancelToken,
         tx: mpsc::Sender<AgentEvent>,
+        persist_user: bool,
     ) {
         if tx.send(AgentEvent::TurnStarted { turn_id }).await.is_err() {
             return;
@@ -19,20 +20,22 @@ impl SessionInner {
             }
             guard = self.turn_lock.lock() => guard,
         };
-        for hidden in &hidden_context {
-            if let Err(error) = self.persist_message(turn_id, hidden).await {
+        if persist_user {
+            for hidden in &hidden_context {
+                if let Err(error) = self.persist_message(turn_id, hidden).await {
+                    send_store_error(&tx, turn_id, error).await;
+                    return;
+                }
+            }
+            if let Err(error) = self.persist_message(turn_id, &user_message).await {
                 send_store_error(&tx, turn_id, error).await;
                 return;
             }
-        }
-        if let Err(error) = self.persist_message(turn_id, &user_message).await {
-            send_store_error(&tx, turn_id, error).await;
-            return;
-        }
-        {
-            let mut history = self.history.lock().await;
-            history.extend(hidden_context);
-            history.push(user_message);
+            {
+                let mut history = self.history.lock().await;
+                history.extend(hidden_context);
+                history.push(user_message);
+            }
         }
         let mut total_usage = None;
         let mut overflow_retries = 0_usize;

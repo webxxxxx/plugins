@@ -1,7 +1,8 @@
 //! 内置 question 交互 kind：解析受控 question 围栏并校验单选/多选响应。
 
+use agent_core::{Message, Role};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{InteractionKind, InteractionResponse};
 
@@ -156,6 +157,34 @@ pub fn parse_questions(content: &str) -> Result<Vec<QuestionDefinition>, String>
     Ok(definitions)
 }
 
+/// 计算每个问题在所属用户轮内的连续题号（跨同一轮的多个 assistant 消息，
+/// 下一轮用户消息后从 1 重新开始）。只用于 UI 展示，不进入模型上下文。
+pub fn question_ordinals_json(messages: &[Message]) -> Value {
+    let mut ordinal = 0_usize;
+    let mut entries = Vec::new();
+    for (index, message) in messages.iter().enumerate() {
+        if message.role == Role::User {
+            ordinal = 0;
+            continue;
+        }
+        if message.role != Role::Assistant {
+            continue;
+        }
+        let Ok(definitions) = parse_questions(&message.content) else {
+            continue;
+        };
+        for definition in definitions {
+            ordinal += 1;
+            entries.push(json!({
+                "sourceMessageIndex": index,
+                "interactionId": definition.id,
+                "ordinal": ordinal,
+            }));
+        }
+    }
+    Value::Array(entries)
+}
+
 pub(crate) struct QuestionKind;
 
 impl InteractionKind for QuestionKind {
@@ -257,6 +286,27 @@ mod tests {
         let duplicate = format!("{SINGLE}\n\n{SINGLE}");
         let error = parse_questions(&duplicate).expect_err("duplicate");
         assert!(error.contains("重复提问"), "{error}");
+    }
+
+    #[test]
+    fn ordinals_continue_across_assistant_messages_in_a_turn_and_reset_after_user() {
+        let messages = vec![
+            Message::user("第一轮"),
+            Message::assistant(QUESTION),
+            Message::assistant(SINGLE),
+            Message::user("第二轮"),
+            Message::assistant(SINGLE),
+        ];
+        let ordinals = question_ordinals_json(&messages);
+        assert_eq!(
+            ordinals,
+            json!([
+                {"sourceMessageIndex": 1, "interactionId": "q1", "ordinal": 1},
+                {"sourceMessageIndex": 1, "interactionId": "q2", "ordinal": 2},
+                {"sourceMessageIndex": 2, "interactionId": "q1", "ordinal": 3},
+                {"sourceMessageIndex": 4, "interactionId": "q1", "ordinal": 1},
+            ])
+        );
     }
 
     #[test]

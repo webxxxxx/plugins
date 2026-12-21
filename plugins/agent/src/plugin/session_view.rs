@@ -131,7 +131,7 @@ impl AgentPlugin {
             };
             let loaded = self
                 .store
-                .load_session(session_id)
+                .load_session_shared(session_id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?
                 .ok_or_else(|| format!("会话不存在：{session_id}"))?;
@@ -197,7 +197,7 @@ impl AgentPlugin {
             };
             let loaded = self
                 .store
-                .load_session(session_id)
+                .load_session_shared(session_id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?
                 .ok_or_else(|| format!("会话不存在：{session_id}"))?;
@@ -232,6 +232,8 @@ impl AgentPlugin {
                 .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
             let compactions = compactions_json(&loaded.records);
             let context_maintenance = context_maintenance_json(&loaded.records);
+            let question_ordinals =
+                crate::interactions::question::question_ordinals_json(&loaded.messages);
             let message_total = loaded.messages.len();
             let start = offset.min(message_total);
             let end = limit
@@ -252,6 +254,7 @@ impl AgentPlugin {
                 "user_turns_before": user_turns_before,
                 "messages_offset": actual_start,
                 "message_total": message_total,
+                "question_ordinals": question_ordinals,
                 "has_more": end < message_total,
                 "offset": offset,
                 "limit": limit,

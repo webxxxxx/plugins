@@ -3,7 +3,7 @@ use std::fmt;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -228,6 +228,40 @@ pub struct JsonlSessionStore {
     blob_grace: Duration,
     /// 已写入但尚未被 append 引用的 blob（带写入时刻），GC/删除会话时保护。
     inflight_blobs: StdMutex<HashMap<String, Instant>>,
+    /// 最近加载的会话缓存：按会话文件元数据（长度/修改时间）失效，供分页历史查询复用。
+    loaded_cache: StdMutex<LoadedSessionCache>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SessionFileKey {
+    meta_len: u64,
+    meta_modified: u128,
+    transcript_len: u64,
+    transcript_modified: u128,
+}
+
+#[derive(Default)]
+struct LoadedSessionCache {
+    next_tick: u64,
+    entries: HashMap<SessionId, CachedLoadedSession>,
+}
+
+struct CachedLoadedSession {
+    key: SessionFileKey,
+    tick: u64,
+    loaded: Arc<LoadedSession>,
+}
+
+const LOADED_CACHE_MAX_SESSIONS: usize = 4;
+
+fn file_stamp(meta: &std::fs::Metadata) -> (u64, u128) {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    (meta.len(), modified)
 }
 
 impl JsonlSessionStore {
@@ -240,7 +274,123 @@ impl JsonlSessionStore {
             io_lock: AsyncMutex::new(()),
             blob_grace: Duration::from_secs(300),
             inflight_blobs: StdMutex::new(HashMap::new()),
+            loaded_cache: StdMutex::new(LoadedSessionCache::default()),
         }
+    }
+
+    /// 加载会话并返回共享引用；transcript 未变化时复用上次解析结果，
+    /// 供 `session_view` 等重复分页读取避免反复解析整个 JSONL。
+    pub async fn load_session_shared(
+        &self,
+        session_id: SessionId,
+    ) -> Result<Option<Arc<LoadedSession>>, SessionStoreError> {
+        let _guard = self.io_lock.lock().await;
+        let meta_path = self.meta_path(session_id);
+        let meta_meta = match tokio::fs::metadata(&meta_path).await {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(error)),
+        };
+        let transcript_path = self.transcript_path(session_id);
+        let transcript_meta = match tokio::fs::metadata(&transcript_path).await {
+            Ok(meta) => Some(meta),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io_error(error)),
+        };
+        let (meta_len, meta_modified) = file_stamp(&meta_meta);
+        let (transcript_len, transcript_modified) = transcript_meta
+            .as_ref()
+            .map(file_stamp)
+            .unwrap_or((0, 0));
+        let key = SessionFileKey {
+            meta_len,
+            meta_modified,
+            transcript_len,
+            transcript_modified,
+        };
+        {
+            let mut cache = self
+                .loaded_cache
+                .lock()
+                .expect("loaded session cache lock poisoned");
+            cache.next_tick = cache.next_tick.wrapping_add(1);
+            let tick = cache.next_tick;
+            if let Some(entry) = cache.entries.get_mut(&session_id) {
+                if entry.key == key {
+                    entry.tick = tick;
+                    return Ok(Some(Arc::clone(&entry.loaded)));
+                }
+            }
+        }
+
+        let meta_bytes = tokio::fs::read(&meta_path).await.map_err(io_error)?;
+        let meta: SessionMeta = serde_json::from_slice(&meta_bytes)
+            .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
+        let transcript_bytes = match tokio::fs::read(&transcript_path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(io_error(error)),
+        };
+        let (records, valid_len) = parse_transcript(&transcript_bytes);
+        self.valid_tails
+            .lock()
+            .expect("valid tail lock poisoned")
+            .insert(session_id, valid_len as u64);
+
+        let mut messages = Vec::new();
+        for record in &records {
+            let SessionRecord::Message { message, .. } = record else {
+                continue;
+            };
+            let content = match &message.content {
+                StoredContent::Text { text } => text.clone(),
+                StoredContent::Blob { blob_id, .. } => {
+                    let bytes = self.read_blob(blob_id).await?;
+                    String::from_utf8_lossy(&bytes).into_owned()
+                }
+            };
+            messages.push(Message {
+                role: message.role,
+                content,
+                reasoning: message.reasoning_content.clone(),
+                tool_calls: message.tool_calls.clone(),
+                tool_call_id: message.tool_call_id.clone(),
+                images: message.images.clone(),
+                metadata: message.metadata.clone(),
+            });
+        }
+        let loaded = Arc::new(LoadedSession {
+            meta,
+            records,
+            messages,
+        });
+        let mut cache = self
+            .loaded_cache
+            .lock()
+            .expect("loaded session cache lock poisoned");
+        cache.next_tick = cache.next_tick.wrapping_add(1);
+        let tick = cache.next_tick;
+        if cache.entries.len() >= LOADED_CACHE_MAX_SESSIONS
+            && !cache.entries.contains_key(&session_id)
+        {
+            if let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.tick)
+                .map(|(id, _)| *id)
+            {
+                cache.entries.remove(&oldest);
+            }
+        }
+        cache.entries.insert(
+            session_id,
+            CachedLoadedSession {
+                key,
+                tick,
+                loaded: Arc::clone(&loaded),
+            },
+        );
+        Ok(Some(loaded))
     }
 
     /// 设置孤儿 blob 清理的保护宽限期。
@@ -486,58 +636,10 @@ impl SessionStore for JsonlSessionStore {
         &self,
         session_id: SessionId,
     ) -> Result<Option<LoadedSession>, SessionStoreError> {
-        let _guard = self.io_lock.lock().await;
-        let meta_path = self.meta_path(session_id);
-        let meta_bytes = match tokio::fs::read(&meta_path).await {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_error(error)),
-        };
-        let meta: SessionMeta = serde_json::from_slice(&meta_bytes)
-            .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
-
-        let transcript = self.transcript_path(session_id);
-        let transcript_bytes = match tokio::fs::read(&transcript).await {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(io_error(error)),
-        };
-
-        let (records, valid_len) = parse_transcript(&transcript_bytes);
-        self.valid_tails
-            .lock()
-            .expect("valid tail lock poisoned")
-            .insert(session_id, valid_len as u64);
-
-        let mut messages = Vec::new();
-        for record in &records {
-            let SessionRecord::Message { message, .. } = record else {
-                continue;
-            };
-            let content = match &message.content {
-                StoredContent::Text { text } => text.clone(),
-                StoredContent::Blob { blob_id, .. } => {
-                    let bytes = self.read_blob(blob_id).await?;
-                    String::from_utf8_lossy(&bytes).into_owned()
-                }
-            };
-            messages.push(Message {
-                role: message.role,
-                content,
-                reasoning: message.reasoning_content.clone(),
-                tool_calls: message.tool_calls.clone(),
-                tool_call_id: message.tool_call_id.clone(),
-                images: message.images.clone(),
-                metadata: message.metadata.clone(),
-            });
-        }
-
-        let messages = repair_tool_call_history(messages);
-        Ok(Some(LoadedSession {
-            meta,
-            records,
-            messages,
-        }))
+        Ok(self
+            .load_session_shared(session_id)
+            .await?
+            .map(|loaded| (*loaded).clone()))
     }
 
     async fn delete_session(&self, session_id: SessionId) -> Result<bool, SessionStoreError> {
@@ -545,6 +647,11 @@ impl SessionStore for JsonlSessionStore {
         self.valid_tails
             .lock()
             .expect("valid tail lock poisoned")
+            .remove(&session_id);
+        self.loaded_cache
+            .lock()
+            .expect("loaded session cache lock poisoned")
+            .entries
             .remove(&session_id);
         let dir = self.session_dir(session_id);
         let existed = match tokio::fs::remove_dir_all(&dir).await {
@@ -698,37 +805,3 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
     (records, valid_len)
 }
 
-/// 崩溃/重启可能留下带 tool_calls 但没有 tool 结果的 assistant 消息；
-/// 补齐合成结果，避免后续模型请求被协议拒绝，并让回合可重试。
-fn repair_tool_call_history(messages: Vec<Message>) -> Vec<Message> {
-    let mut out = Vec::with_capacity(messages.len());
-    let mut pending: Vec<String> = Vec::new();
-    let flush = |pending: &mut Vec<String>, out: &mut Vec<Message>| {
-        for id in pending.drain(..) {
-            out.push(Message::tool(
-                id,
-                "工具调用因进程中断未完成（恢复时自动补全）",
-            ));
-        }
-    };
-    for message in messages {
-        if !pending.is_empty() && message.role != Role::Tool {
-            flush(&mut pending, &mut out);
-        }
-        if message.role == Role::Assistant {
-            for call in &message.tool_calls {
-                pending.push(call.id.clone());
-            }
-            out.push(message);
-        } else if message.role == Role::Tool {
-            if let Some(id) = &message.tool_call_id {
-                pending.retain(|pending_id| pending_id != id);
-            }
-            out.push(message);
-        } else {
-            out.push(message);
-        }
-    }
-    flush(&mut pending, &mut out);
-    out
-}

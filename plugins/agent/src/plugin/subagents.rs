@@ -58,6 +58,7 @@ impl AgentPlugin {
                         "name": reference.name,
                         "prompt": reference.prompt,
                         "status": "running",
+                        "order": reference.order * 1_000_000,
                     });
                     if let Some(session_id) = live_child_by_prompt.get(&reference.prompt) {
                         let session_id = session_id.to_string();
@@ -78,17 +79,27 @@ impl AgentPlugin {
             .iter()
             .filter_map(|item| item.get("name").and_then(Value::as_str).map(str::to_string))
             .collect();
-        let mut queue: Vec<(String, SessionId, u64, String, Option<String>)> = direct
+        let mut queue: Vec<(String, SessionId, u64, String, Option<String>, u64)> = direct
             .into_iter()
             .filter_map(|reference| {
-                reference
-                    .id
-                    .map(|id| (id, root_id, 1_u64, reference.prompt, reference.name))
+                reference.id.map(|id| {
+                    (
+                        id,
+                        root_id,
+                        1_u64,
+                        reference.prompt,
+                        reference.name,
+                        reference.order * 1_000_000,
+                    )
+                })
             })
             .collect();
         let mut seen = std::collections::HashSet::new();
         let mut children = Vec::new();
-        while let Some((id_text, parent_id, depth, prompt, name)) = queue.pop() {
+        let mut cursor = 0usize;
+        while cursor < queue.len() {
+            let (id_text, parent_id, depth, prompt, name, order) = queue[cursor].clone();
+            cursor += 1;
             if !seen.insert(id_text.clone()) {
                 continue;
             }
@@ -122,14 +133,22 @@ impl AgentPlugin {
                 "workspace": meta.workspace.display().to_string(),
                 "access": access,
                 "status": status,
+                "order": order,
             }));
             let (nested, _nested_pending) = subagent_references(&loaded.messages);
-            for reference in nested {
+            let nested_parent = parse_session_id(&id_text).unwrap_or(child_id);
+            for (index, reference) in nested.into_iter().enumerate() {
                 let Some(nested_id) = reference.id else {
                     continue;
                 };
-                let nested_parent = parse_session_id(&id_text).unwrap_or(child_id);
-                queue.push((nested_id, nested_parent, depth + 1, reference.prompt, reference.name));
+                queue.push((
+                    nested_id,
+                    nested_parent,
+                    depth + 1,
+                    reference.prompt,
+                    reference.name,
+                    order + index as u64 + 1,
+                ));
             }
         }
         for meta in metas.values() {
@@ -180,16 +199,12 @@ impl AgentPlugin {
                 "workspace": meta.workspace.display().to_string(),
                 "access": access,
                 "status": status,
+                "order": 9_000_000_000u64 + children.len() as u64,
             }));
             seen.insert(meta.id.to_string());
         }
         let mut children = dedupe_subagent_children(children);
-        children.sort_by(|left, right| {
-            left["depth"]
-                .as_u64()
-                .cmp(&right["depth"].as_u64())
-                .then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
-        });
+        children.sort_by_key(|item| item["order"].as_u64().unwrap_or(u64::MAX));
         Ok((children, pending))
     }
 

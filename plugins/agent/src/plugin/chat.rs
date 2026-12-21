@@ -36,11 +36,16 @@ impl AgentPlugin {
         if prompt.trim().is_empty() && attachments.is_empty() {
             return Err("没有可重试的用户输入".to_string());
         }
-        self.chat(&json!({"prompt": prompt, "attachments": attachments}))
+        // 原地重试上一个失败的模型步骤：不把上一条用户输入再作为新 user 消息追加进会话。
+        self.chat_inner(&json!({"prompt": "", "attachments": []}), true)
     }
 
 
     pub(super) fn chat(&self, arguments: &Value) -> Result<String, String> {
+        self.chat_inner(arguments, false)
+    }
+
+    fn chat_inner(&self, arguments: &Value, retry: bool) -> Result<String, String> {
         let object = arguments
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
@@ -108,7 +113,11 @@ impl AgentPlugin {
                 .collect::<Result<Vec<_>, String>>()?,
             Some(_) => return Err("attachments must be an array".to_string()),
         };
-        if prompt.trim().is_empty() && attachments.is_empty() && interaction_responses.is_empty() {
+        if !retry
+            && prompt.trim().is_empty()
+            && attachments.is_empty()
+            && interaction_responses.is_empty()
+        {
             return Err("prompt must not be empty".to_string());
         }
         let original_prompt = prompt.clone();
@@ -246,26 +255,70 @@ impl AgentPlugin {
                     return Err("活动会话状态不一致".to_string());
                 }
                 active.running = true;
+                active.turn_started_at_ms = Some(
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64,
+                );
                 active.generation
             };
             drop(state);
-            let run = match session
-                .run_with_images_and_metadata(model_prompt, images, interaction_metadata)
-                .await
-            {
+            let is_context_command = matches!(original_prompt.trim(), "/compact" | "/clear");
+            let title_prompt = if retry || original_prompt.trim().is_empty() || is_context_command {
+                None
+            } else {
+                let has_title = {
+                    let overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    overrides
+                        .sessions
+                        .get(&session_id.to_string())
+                        .and_then(|entry| entry.title.as_deref())
+                        .is_some_and(|title| !title.trim().is_empty())
+                };
+                if has_title {
+                    None
+                } else {
+                    let has_user_message = self
+                        .store
+                        .load_session(session_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|loaded| {
+                            loaded.messages.iter().any(|message| message.role == Role::User)
+                        });
+                    if has_user_message {
+                        None
+                    } else {
+                        Some(original_prompt.clone())
+                    }
+                }
+            };
+            let run = match if retry {
+                session.retry_last_step().await
+            } else {
+                session
+                    .run_with_images_and_metadata(model_prompt, images, interaction_metadata)
+                    .await
+            } {
                 Ok(run) => run,
                 Err(error) => {
                     let mut state = self.state.lock().await;
                     if let Some(active) = state.active.as_mut() {
                         if active.id == session_id && active.generation == generation {
                             active.running = false;
+                            active.turn_started_at_ms = None;
                         }
                     }
                     return Err(format!("启动回合失败：{error}"));
                 }
             };
             let turn_id = run.turn_id();
-            if turn_id.get() > 0 {
+            if turn_id.get() > 0 && !retry {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
@@ -292,6 +345,7 @@ impl AgentPlugin {
                 generation,
                 session_id,
                 turn_id,
+                title_prompt,
             })
         })?;
         match started {
@@ -308,6 +362,7 @@ impl AgentPlugin {
                 generation,
                 session_id,
                 turn_id,
+                title_prompt,
             } => {
                 let state = Arc::clone(&self.state);
                 let store = Arc::clone(&self.store);
@@ -329,6 +384,9 @@ impl AgentPlugin {
                     )
                     .await;
                 });
+                if let Some(prompt) = title_prompt {
+                    self.spawn_title_generation(session_id, prompt);
+                }
                 Ok(json!({
                     "ok": true,
                     "accepted": true,

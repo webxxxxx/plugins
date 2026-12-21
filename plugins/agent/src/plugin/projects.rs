@@ -190,8 +190,15 @@ impl AgentPlugin {
                 .map_err(|error| format!("读取会话列表失败：{error}"))?;
             for meta in metas {
                 if let Ok(relative) = meta.workspace.strip_prefix(&old_path) {
+                    // 项目根下的会话直接指向新项目根，避免 join("") 留下尾分隔符造成
+                    // 面板/偏好键与项目路径不一致。
+                    let workspace = if relative.as_os_str().is_empty() {
+                        new_path.clone()
+                    } else {
+                        new_path.join(relative)
+                    };
                     let updated = SessionMeta {
-                        workspace: new_path.join(relative),
+                        workspace,
                         ..meta.clone()
                     };
                     let meta_path = self

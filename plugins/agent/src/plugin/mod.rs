@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
-    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool,
-    HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput,
-    JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
-    host_tool_allowed, readable_host_tool_name, Redactor,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
+    HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput,
+    JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
+    OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
+    readable_host_tool_name, Redactor,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
@@ -72,6 +73,10 @@ mod dispatch;
 use dispatch::*;
 mod helpers;
 use helpers::*;
+mod turn_stats;
+use turn_stats::*;
+mod title;
+use title::*;
 mod lifecycle;
 use lifecycle::*;
 
@@ -238,6 +243,9 @@ struct SessionOverride {
     user_prompts: Vec<String>,
     #[serde(default)]
     user_attachments: Vec<Vec<AttachmentInfo>>,
+    /// 每个用户回合累计的实际运行耗时（毫秒）；重试继续累加到同一回合。
+    #[serde(default)]
+    turn_durations: Vec<u64>,
     #[serde(default)]
     pinned: bool,
     #[serde(default)]
@@ -374,6 +382,8 @@ struct ActiveSession {
     id: SessionId,
     session: Arc<Session>,
     running: bool,
+    /// 当前运行中回合的开始时间（Unix 毫秒），仅运行中设置，供界面显示已用时间。
+    turn_started_at_ms: Option<u64>,
     generation: u64,
     /// Keep the Core that opened this Session alive while it is active.
     /// Replacing `InnerState::core` (MCP config rebuild) otherwise drops the
@@ -430,6 +440,8 @@ struct CoreBuildContext<'a> {
     host_client: Arc<SvcdPluginClient>,
     /// 只来自 active 扩展的结构化语法贡献；由调用方算好后传入。
     extension_prompt: &'a str,
+    /// active 外部扩展的来源插件 id；其宿主工具自动作为常驻工具注册。
+    active_extension_plugins: &'a [String],
 }
 
 
@@ -445,6 +457,7 @@ enum ChatStart {
         generation: u64,
         session_id: SessionId,
         turn_id: TurnId,
+        title_prompt: Option<String>,
     },
     Steered {
         session_id: SessionId,
@@ -528,6 +541,8 @@ struct SubagentReference {
     id: Option<String>,
     prompt: String,
     name: Option<String>,
+    /// 父会话里 subagent 工具调用的出现顺序，用于子会话列表稳定排序。
+    order: u64,
 }
 
 

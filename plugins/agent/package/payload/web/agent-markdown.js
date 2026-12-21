@@ -29,6 +29,58 @@ function isSafeAttrUrl(url) {
   return url !== '' && !/[\u0000-\u001f\u007f]/.test(url);
 }
 
+function mathInlineHtml(raw, display) {
+  return `<span class="agent-math-inline${display ? ' agent-math-display' : ''}" data-math-kind="${display ? 'block' : 'inline'}">${escapeHtml(raw)}</span>`;
+}
+
+function mathBlockHtml(raw) {
+  return `<div class="agent-math-block" data-math-kind="block">${escapeHtml(raw)}</div>`;
+}
+
+function consumeDisplayMath(lines, start) {
+  const line = lines[start] ?? '';
+  const trimmed = line.trim();
+  let marker = '';
+  let close = '';
+  if (trimmed.startsWith('$$')) {
+    marker = '$$';
+    close = '$$';
+  } else if (trimmed.startsWith('\\[')) {
+    marker = '\\[';
+    close = '\\]';
+  } else {
+    return null;
+  }
+  const openAt = line.indexOf(marker);
+  const body = [];
+  const first = line.slice(openAt + marker.length);
+  let index = start;
+  let found = false;
+  const closeAt = first.indexOf(close);
+  if (closeAt >= 0) {
+    body.push(first.slice(0, closeAt));
+    found = true;
+    index += 1;
+  } else {
+    body.push(first);
+    index += 1;
+    while (index < lines.length) {
+      const position = lines[index].indexOf(close);
+      if (position >= 0) {
+        body.push(lines[index].slice(0, position));
+        found = true;
+        index += 1;
+        break;
+      }
+      body.push(lines[index]);
+      index += 1;
+    }
+  }
+  if (!found) return null;
+  const raw = `${marker}${body.join('\n')}${close}`;
+  return { html: mathBlockHtml(raw), index };
+}
+
 function renderInline(source, depth = 0) {
   if (depth > 4) return escapeHtml(source);
   const placeholders = [];
@@ -38,6 +90,15 @@ function renderInline(source, depth = 0) {
   };
   let working = String(source ?? '');
   working = working.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${escapeHtml(code)}</code>`));
+  // 公式放在代码之后、转义之前保护：\(...\) 行内、\[...\] 与 $$...$$ 块级、
+  // $...$ 行内；原始写法保留为文本，由 formula 内容扩展用 KaTeX 渲染。
+  working = working.replace(/\\\[([\s\S]*?)\\\]/g, (_, body) => stash(mathInlineHtml(`\\[${body}\\]`, true)));
+  working = working.replace(/\\\(([\s\S]*?)\\\)/g, (_, body) => stash(mathInlineHtml(`\\(${body}\\)`, false)));
+  working = working.replace(/\$\$([\s\S]*?)\$\$/g, (_, body) => stash(mathInlineHtml(`$$${body}$$`, true)));
+  working = working.replace(/\$(?!\$)([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\$)/g, (whole, body) => {
+    if (/^\d/.test(body)) return whole;
+    return stash(mathInlineHtml(`$${body}$`, false));
+  });
   working = working.replace(
     /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
     (whole, alt, url) => {
@@ -115,6 +176,12 @@ function parseList(lines, start, depth = 0) {
     index += 1;
     while (index < lines.length && lines[index].trim() !== '' && !listMatch(lines[index])) {
       if (/^(\s*)(#{1,6}\s|```|~~~|>|\|)/.test(lines[index])) break;
+      const math = consumeDisplayMath(lines, index);
+      if (math) {
+        items[items.length - 1].html += math.html;
+        index = math.index;
+        continue;
+      }
       items[items.length - 1].html += `<br>${renderInline(lines[index].trim())}`;
       index += 1;
     }
@@ -174,6 +241,7 @@ function parseTable(lines, start) {
 
 function isBlockStart(lines, index) {
   const line = lines[index];
+  if (/^\s*(\$\$|\\\[)/.test(line)) return true;
   if (/^\s*(```|~~~)/.test(line)) return true;
   if (/^\s*#{1,6}\s+/.test(line)) return true;
   if (/^\s*>/.test(line)) return true;
@@ -222,6 +290,12 @@ function renderBlocks(lines, depth = 0) {
     const line = lines[index];
     if (line.trim() === '') {
       index += 1;
+      continue;
+    }
+    const math = consumeDisplayMath(lines, index);
+    if (math) {
+      html += math.html;
+      index = math.index;
       continue;
     }
     const fence = line.match(/^\s*(```|~~~)\s*([^\s`]*)\s*$/);

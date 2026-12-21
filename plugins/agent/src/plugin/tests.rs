@@ -731,6 +731,309 @@
     }
 
     #[test]
+    fn state_and_status_expose_running_turn_start() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let _ = call_json(&mut plugin, "state", &json!({}));
+        plugin.runtime.block_on(async {
+            let mut state = plugin.state.lock().await;
+            let active = state.active.as_mut().expect("active");
+            active.running = true;
+            active.turn_started_at_ms = Some(1_234_567_890);
+        });
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["running"], true);
+        assert_eq!(state["turn_started_at_ms"], 1_234_567_890_u64);
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["running"], true);
+        assert_eq!(status["turn_started_at_ms"], 1_234_567_890_u64);
+    }
+
+    #[test]
+    fn status_reports_persisted_active_session_before_resume() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let first_id = {
+            let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+            let state = call_json(&mut plugin, "state", &json!({}));
+            state["session_id"].as_str().expect("session id").to_string()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("restored");
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["session_id"], first_id);
+        assert_eq!(status["running"], false);
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], first_id);
+        assert_eq!(state["running"], false);
+    }
+
+    #[test]
+    fn session_new_accepts_explicit_title_and_rejects_invalid_title() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let created = call_json(
+            &mut plugin,
+            "session_new",
+            &json!({"title": "为 pdf-edit 添加 PDF 在线编辑页面"}),
+        );
+        assert_eq!(created["ok"], true);
+        let list = call_json(&mut plugin, "sessions_list", &json!({}));
+        let current = &list["sessions"][0];
+        assert_eq!(current["title"], "为 pdf-edit 添加 PDF 在线编辑页面");
+        let error = match plugin.call("session_new", &json!({"title": "  "})) {
+            ToolOutcome::Error(message) => message,
+            _ => panic!("empty title should be rejected"),
+        };
+        assert!(error.contains("title"), "{error}");
+        let error = match plugin.call("session_new", &json!({"title": "x".repeat(161)})) {
+            ToolOutcome::Error(message) => message,
+            _ => panic!("long title should be rejected"),
+        };
+        assert!(error.contains("title"), "{error}");
+    }
+
+    fn start_title_aware_model() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+        let address = listener.local_addr().expect("mock address");
+        thread::spawn(move || {
+            for stream in listener.incoming().take(4) {
+                let mut stream = stream.expect("accept");
+                let request = read_request(&mut stream);
+                let body = if request.contains("会话标题生成器") {
+                    text_sse("为 pdf-edit 添加 PDF 编辑页面")
+                } else {
+                    text_sse("done")
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        format!("http://{address}/v1")
+    }
+
+    #[test]
+    fn first_prompt_generates_title_after_run_starts() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: start_title_aware_model(),
+            model: "mock-model".to_string(),
+            api_key: "test-key".to_string(),
+            auto_approve: true,
+            host_tools: false,
+            web_tools: false,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let accepted = match plugin.call(
+            "chat",
+            &json!({"prompt": "请帮我讨论一个需求。\n\n需求描述：为 pdf-edit 添加 PDF 编辑页面"}),
+        ) {
+            ToolOutcome::Text(text) => serde_json::from_str::<Value>(&text).expect("json"),
+            ToolOutcome::Error(error) => panic!("chat error: {error}"),
+            _ => panic!("chat returned unexpected outcome"),
+        };
+        assert_eq!(accepted["accepted"], true);
+        wait_idle(&mut plugin);
+        let mut title = String::new();
+        for _ in 0..100 {
+            let list = call_json(&mut plugin, "sessions_list", &json!({}));
+            title = list["sessions"][0]["title"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            if title == "为 pdf-edit 添加 PDF 编辑页面" {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(title, "为 pdf-edit 添加 PDF 编辑页面");
+    }
+
+    fn start_blocking_compact_model() -> (
+        String,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+        let address = listener.local_addr().expect("mock address");
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        thread::spawn(move || {
+            for (index, stream) in listener.incoming().take(2).enumerate() {
+                let mut stream = stream.expect("accept");
+                let _ = read_request(&mut stream);
+                if index == 1 {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(2));
+                }
+                let body = text_sse(if index == 0 { "done" } else { "SUMMARY" });
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
+        });
+        (format!("http://{address}/v1"), entered_rx, release_tx)
+    }
+
+    #[test]
+    fn compact_runs_in_background_and_allows_switching_sessions() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (base_url, summary_entered, release_summary) = start_blocking_compact_model();
+        let config = Config {
+            base_url,
+            model: "mock-model".to_string(),
+            keep_recent_messages: 1,
+            min_reclaim_tokens: 1,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let initial = call_json(&mut plugin, "state", &json!({}));
+        let session_a = initial["session_id"].as_str().expect("session a").to_string();
+        call_json(&mut plugin, "chat", &json!({"prompt": "hello"}));
+        wait_idle(&mut plugin);
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-b"}));
+        let session_b = call_json(
+            &mut plugin,
+            "session_new",
+            &json!({"project": "proj-b"}),
+        )["session_id"]
+            .as_str()
+            .expect("session b")
+            .to_string();
+        call_json(
+            &mut plugin,
+            "session_switch",
+            &json!({"session_id": session_a}),
+        );
+        let started = std::time::Instant::now();
+        let compact_accepted = call_json(&mut plugin, "chat", &json!({"prompt": "/compact"}));
+        assert_eq!(compact_accepted["accepted"], true);
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "compact chat should return without waiting for summary"
+        );
+        summary_entered
+            .recv_timeout(Duration::from_secs(2))
+            .expect("compact summary request should start");
+        let switched = call_json(
+            &mut plugin,
+            "session_switch",
+            &json!({"session_id": session_b}),
+        );
+        assert_eq!(switched["ok"], true);
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], session_b);
+        let _ = release_summary.send(());
+    }
+
+    #[test]
+    fn session_new_inherits_active_session_policy() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let first_id = state["session_id"].as_str().expect("first id").to_string();
+        call_json(
+            &mut plugin,
+            "session_set_options",
+            &json!({"session_id": first_id, "mode": "full_access", "auto_approve": false}),
+        );
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-b"}));
+        let created = call_json(&mut plugin, "session_new", &json!({"project": "proj-b"}));
+        assert_eq!(created["reused"], false);
+        assert_ne!(created["session_id"], first_id);
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], created["session_id"]);
+        assert_eq!(state["agent_mode"], "full_access");
+        assert_eq!(state["session_auto_approve"], false);
+    }
+
+    #[test]
+    fn session_delete_active_switches_to_next_session() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let first_id = state["session_id"].as_str().expect("first id").to_string();
+        let first = parse_session_id(&first_id).expect("first session id");
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .append(
+                    first,
+                    SessionRecord::Message {
+                        turn_id: TurnId::from(1),
+                        message: StoredMessage {
+                            role: Role::User,
+                            content: StoredContent::Text {
+                                text: "第一条会话".to_string(),
+                            },
+                            reasoning_content: None,
+                            tool_calls: Vec::new(),
+                            tool_call_id: None,
+                            images: Vec::new(),
+                            metadata: None,
+                        },
+                    },
+                )
+                .await
+                .expect("append first session message");
+        });
+        let created = call_json(&mut plugin, "session_new", &json!({}));
+        let active_id = created["session_id"].as_str().expect("new session id").to_string();
+        assert_ne!(active_id, first_id);
+        assert!(call_json(&mut plugin, "state", &json!({}))["messages"]
+            .as_array()
+            .expect("new session messages")
+            .is_empty());
+        let deleted = call_json(
+            &mut plugin,
+            "session_delete",
+            &json!({"session_id": active_id}),
+        );
+        assert_eq!(deleted["deleted"], true);
+        assert_eq!(deleted["session_id"], first_id);
+        assert_eq!(deleted["previous_session_id"], active_id);
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["session_id"], first_id);
+        let list = call_json(&mut plugin, "sessions_list", &json!({}));
+        let sessions = list["sessions"].as_array().expect("sessions");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0]["id"], first_id);
+    }
+
+    #[test]
     fn plugin_manages_sessions_and_restores_active_after_restart() {
         let temp = tempfile::tempdir().expect("tempdir");
         let config = Config {
@@ -1022,6 +1325,7 @@
                 id: Some("42".to_string()),
                 prompt: "inspect project".to_string(),
                 name: Some("Inspect project".to_string()),
+                order: 0,
             }]
         );
         assert_eq!(
@@ -1030,6 +1334,7 @@
                 id: None,
                 prompt: "review code".to_string(),
                 name: None,
+                order: 1,
             }]
         );
         assert_eq!(subagent_title(Some("Inspect project"), "ignored"), "Inspect project");
@@ -1046,6 +1351,30 @@
                 "You are a research agent. Investigate a question against PRIMARY sources."
             )
             .starts_with("Investigate a question")
+        );
+    }
+
+    #[test]
+    fn subagent_references_preserve_spawn_order() {
+        let mut assistant = Message::assistant("calling two review agents");
+        assistant.tool_calls.push(agent_core::ToolCall::new(
+            "call-a",
+            "subagent",
+            r#"{"prompt":"first review","access":"read"}"#,
+        ));
+        assistant.tool_calls.push(agent_core::ToolCall::new(
+            "call-b",
+            "subagent",
+            r#"{"prompt":"second review","access":"read"}"#,
+        ));
+        let (children, pending_refs) = subagent_references(&[assistant]);
+        assert!(children.is_empty());
+        assert_eq!(
+            pending_refs
+                .iter()
+                .map(|item| (item.prompt.as_str(), item.order))
+                .collect::<Vec<_>>(),
+            vec![("first review", 0), ("second review", 1)]
         );
     }
 
@@ -1315,6 +1644,120 @@
         assert_eq!(parent["subagent_count"], 0);
         let children = call_json(&mut plugin, "subagent_children", &json!({}));
         assert!(children["children"].as_array().expect("children").is_empty());
+    }
+
+    #[test]
+    fn subagent_children_reports_running_child_as_pending() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent_id = parse_session_id(state["session_id"].as_str().expect("session id"))
+            .expect("parse parent");
+        let workspace = plugin.workspace.clone();
+        let child_id = parse_session_id("1797849999999999999").expect("parse child");
+        let prompt = "running child prompt";
+        let tool_call = agent_core::ToolCall::new(
+            "call-live",
+            "subagent",
+            json!({"prompt": prompt, "access": "read", "name": "运行中的子代理"}).to_string(),
+        );
+        plugin
+            .runtime
+            .block_on(async {
+                plugin
+                    .store
+                    .append(
+                        parent_id,
+                        SessionRecord::Message {
+                            turn_id: TurnId::from(1),
+                            message: StoredMessage {
+                                role: Role::Assistant,
+                                content: StoredContent::Text {
+                                    text: String::new(),
+                                },
+                                reasoning_content: None,
+                                tool_calls: vec![tool_call],
+                                tool_call_id: None,
+                                images: Vec::new(),
+                                metadata: None,
+                            },
+                        },
+                    )
+                    .await
+                    .expect("append parent tool call");
+                plugin
+                    .store
+                    .create_session(SessionMeta {
+                        id: child_id,
+                        workspace: workspace.clone(),
+                        access: SessionAccess::ReadOnly,
+                        root_session_id: Some(parent_id),
+                    })
+                    .await
+                    .expect("create child");
+                plugin
+                    .store
+                    .append(
+                        child_id,
+                        SessionRecord::Message {
+                            turn_id: TurnId::from(1),
+                            message: StoredMessage {
+                                role: Role::User,
+                                content: StoredContent::Text {
+                                    text: prompt.to_string(),
+                                },
+                                reasoning_content: None,
+                                tool_calls: Vec::new(),
+                                tool_call_id: None,
+                                images: Vec::new(),
+                                metadata: None,
+                            },
+                        },
+                    )
+                    .await
+                    .expect("append child user");
+                plugin
+                    .store
+                    .append(
+                        child_id,
+                        SessionRecord::Message {
+                            turn_id: TurnId::from(1),
+                            message: StoredMessage {
+                                role: Role::Assistant,
+                                content: StoredContent::Text {
+                                    text: String::new(),
+                                },
+                                reasoning_content: None,
+                                tool_calls: vec![agent_core::ToolCall::new(
+                                    "call-child",
+                                    "read_file",
+                                    r#"{"path":"a.txt"}"#,
+                                )],
+                                tool_call_id: None,
+                                images: Vec::new(),
+                                metadata: None,
+                            },
+                        },
+                    )
+                    .await
+                    .expect("append child running tool call");
+                let mut guard = plugin.state.lock().await;
+                guard.active.as_mut().expect("active").running = true;
+            });
+        let subagents = call_json(&mut plugin, "subagent_children", &json!({}));
+        let pending = subagents["pending"].as_array().expect("pending");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["status"], "running");
+        assert_eq!(pending[0]["id"], child_id.to_string());
+        assert!(subagents["children"]
+            .as_array()
+            .expect("children")
+            .is_empty());
     }
 
     #[test]
@@ -2386,6 +2829,8 @@
         assert!(prompt.contains("生命周期操作"));
         assert!(prompt.contains("写操作先确认用户意图"));
         assert!(prompt.contains("不要凭记忆猜"));
+        assert!(prompt.contains("评审类子代理"));
+        assert!(prompt.contains("Standards 审查 #1 4315321"));
         let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));
         assert!(runtime.contains("宿主工具目录：已启用"));
@@ -3242,7 +3687,7 @@
     fn host_resident_tool_limit_adds_actionable_note() {
         let config = Config::default();
         assert!(config.resident_host_tools.iter().any(|name| name == "svcd.services"));
-        assert!(config.resident_host_tools.iter().any(|name| name == "deck_issue_report"));
+        assert!(!config.resident_host_tools.iter().any(|name| name.starts_with("deck_")));
         assert!(config.resident_host_tools.len() <= HOST_RESIDENT_TOOL_LIMIT);
         assert!(host_resident_note(&config).is_none());
         let many = Config {
@@ -3255,6 +3700,38 @@
         assert!(note.contains(&HOST_RESIDENT_TOOL_LIMIT.to_string()));
         assert!(note.contains("host_tools_search"));
         assert!(note.contains("工具组"));
+    }
+
+    #[test]
+    fn active_extension_plugins_auto_resident_their_host_tools() {
+        let catalog = HostToolCatalog::new(
+            vec![
+                HostToolEntry::new(
+                    "deck.context",
+                    "deck",
+                    "Deck 上下文",
+                    json!({"type": "object"}),
+                    ToolPermission::ReadOnly,
+                    vec![],
+                ),
+                HostToolEntry::new(
+                    "other.run",
+                    "other",
+                    "其它插件工具",
+                    json!({"type": "object"}),
+                    ToolPermission::ReadOnly,
+                    vec![],
+                ),
+            ],
+            ".",
+        );
+        let config = Config::default();
+        let names = resident_host_tool_names(&config, &catalog, &["deck".to_string()]);
+        assert!(names.contains(&"svcd.services".to_string()));
+        assert!(names.iter().any(|name| name == "deck_context"));
+        assert!(!names.iter().any(|name| name.starts_with("other")));
+        let none = resident_host_tool_names(&config, &catalog, &[]);
+        assert!(!none.iter().any(|name| name.starts_with("deck_")));
     }
 
     #[test]

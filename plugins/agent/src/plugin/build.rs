@@ -159,12 +159,11 @@ pub(super) fn build_core(
             host_tool_groups.clone(),
         ));
         host_tool_note = host_resident_note(config);
-        let resident_names: Vec<String> = config
-            .resident_host_tools
-            .iter()
-            .take(HOST_RESIDENT_TOOL_LIMIT)
-            .cloned()
-            .collect();
+        let resident_names = resident_host_tool_names(
+            config,
+            &catalog,
+            context.active_extension_plugins,
+        );
         for tool in catalog
             .clone()
             .resident_tools(Arc::clone(&host_client), &resident_names)

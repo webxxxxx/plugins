@@ -187,6 +187,9 @@ impl Session {
     ) -> Result<Run, CoreError> {
         let prompt = prompt.into();
         let trimmed = prompt.trim_start().to_string();
+        if prompt.trim() == "/compact" {
+            return self.spawn_compact_run();
+        }
         if trimmed.starts_with('/') {
             match self.execute_command(&trimmed).await? {
                 Some(commands::CommandOutcome::ContextCleared) => {
@@ -213,14 +216,34 @@ impl Session {
                         }
                     }
                     return self
-                        .run_with_context(prompt, hidden, CancelToken::new(), images, None)
+                        .run_with_context(
+                            prompt,
+                            hidden,
+                            CancelToken::new(),
+                            images,
+                            None,
+                            true,
+                        )
                         .await;
                 }
                 None => {}
             }
         }
-        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, None)
+        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, None, true)
             .await
+    }
+
+    /// 重试上一回合失败/中断的模型步骤：不追加新的 user 消息，直接沿用当前历史继续调用模型。
+    pub async fn retry_last_step(&self) -> Result<Run, CoreError> {
+        self.run_with_context(
+            String::new(),
+            Vec::new(),
+            CancelToken::new(),
+            Vec::new(),
+            None,
+            false,
+        )
+        .await
     }
 
     /// 运行一个可携带受控用户消息元数据的回合（交互响应等）。
@@ -236,8 +259,45 @@ impl Session {
         if metadata.is_none() {
             return self.run_with_images(prompt, images).await;
         }
-        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, metadata)
+        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, metadata, true)
             .await
+    }
+
+    /// 异步手动压缩：立即返回事件流，摘要请求在后台执行，避免阻塞插件 RPC 调度。
+    fn spawn_compact_run(&self) -> Result<Run, CoreError> {
+        let cancel = CancelToken::new();
+        let operation = self.inner.register_operation(cancel.clone())?;
+        let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
+        let inner = Arc::clone(&self.inner);
+        let task_cancel = cancel.clone();
+        let turn_id = TurnId::from(0);
+        tokio::spawn(async move {
+            let result = inner
+                .compact_context_with_cancel(task_cancel)
+                .await;
+            match result {
+                Ok(events) => {
+                    for event in events {
+                        if tx.send(event).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(CoreError::Cancelled) => {
+                    let _ = tx.send(AgentEvent::Cancelled { turn_id }).await;
+                }
+                Err(error) => {
+                    let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
+                }
+            }
+            inner.unregister_operation(operation);
+        });
+        Ok(Run {
+            rx,
+            cancel,
+            session_id: self.inner.id,
+            turn_id,
+        })
     }
 
     fn completed_run(&self, events: Vec<AgentEvent>) -> Run {
@@ -259,7 +319,7 @@ impl Session {
         prompt: impl Into<String>,
         cancel: CancelToken,
     ) -> Result<Run, CoreError> {
-        self.run_with_context(prompt, Vec::new(), cancel, Vec::new(), None)
+        self.run_with_context(prompt, Vec::new(), cancel, Vec::new(), None, true)
             .await
     }
 
@@ -270,6 +330,7 @@ impl Session {
         cancel: CancelToken,
         images: Vec<ImageInput>,
         metadata: Option<Value>,
+        persist_user: bool,
     ) -> Result<Run, CoreError> {
         let (turn_id, tx, rx) = {
             let mut state = self
@@ -293,7 +354,14 @@ impl Session {
         tokio::spawn(async move {
             inner
                 .clone()
-                .run_turn(turn_id, user_message, hidden_context, task_cancel, tx)
+                .run_turn(
+                    turn_id,
+                    user_message,
+                    hidden_context,
+                    task_cancel,
+                    tx,
+                    persist_user,
+                )
                 .await;
             inner
                 .steering_queue

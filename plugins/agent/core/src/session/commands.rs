@@ -9,7 +9,7 @@ use crate::ids::TurnId;
 use crate::skills::{ExplicitInvocation, SkillCatalog, SkillError};
 use crate::store::SessionRecord;
 
-use super::{CompactionTrigger, Session, ToolLoopControl};
+use super::{CompactionTrigger, Session, SessionInner, ToolLoopControl};
 
 /// 解析后的斜杠命令。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,8 +118,25 @@ impl Session {
 
     /// `/compact`：无视阈值主动压缩一次当前上下文，返回产生的上下文事件。
     pub async fn compact_context(&self) -> Result<Vec<AgentEvent>, CoreError> {
-        let _turn = self.inner.turn_lock.lock().await;
-        if self.is_closed() {
+        self.inner
+            .compact_context_with_cancel(CancelToken::new())
+            .await
+    }
+}
+
+impl SessionInner {
+    /// 带取消令牌的手动压缩；供异步命令流在取消或关闭会话时中断摘要请求。
+    pub(crate) async fn compact_context_with_cancel(
+        &self,
+        cancel: CancelToken,
+    ) -> Result<Vec<AgentEvent>, CoreError> {
+        let _turn = self.turn_lock.lock().await;
+        if self
+            .run_state
+            .lock()
+            .expect("run state lock poisoned")
+            .closed
+        {
             return Err(CoreError::SessionClosed);
         }
         let (tx, mut rx) = mpsc::channel(256);
@@ -130,10 +147,8 @@ impl Session {
             }
             events
         });
-        let cancel = CancelToken::new();
         let mut total_usage = None;
         let control = self
-            .inner
             .maybe_compact(
                 TurnId::from(0),
                 &cancel,

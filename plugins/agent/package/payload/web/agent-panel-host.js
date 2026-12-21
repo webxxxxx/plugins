@@ -346,7 +346,7 @@ export function createPanelHost({
       return;
     }
     if (message.type === 'newSession') {
-      Promise.resolve(actions.newSession?.(message.text)).catch((error) =>
+      Promise.resolve(actions.newSession?.(message.text, message.title)).catch((error) =>
         console.warn('面板新建会话失败', error),
       );
       return;
@@ -696,7 +696,7 @@ export function createPanelHost({
       return;
     }
     if (action.type === 'newSession') {
-      Promise.resolve(actions.newSession?.(action.text)).catch((error) =>
+      Promise.resolve(actions.newSession?.(action.text, action.title)).catch((error) =>
         console.warn('面板摘要新建会话失败', error),
       );
     }
@@ -709,6 +709,39 @@ export function createPanelHost({
       type: 'refresh',
       reason: 'tool-write',
       tool: String(tool ?? ''),
+    };
+    if (active) post(active, message);
+    for (const state of composerStates.values()) post(state, message);
+  }
+
+  // 项目重命名后把旧/新工作区路径广播给面板扩展（如 deck 迁移按工作区保存的偏好键）。
+  function notifyWorkspaceRenamed(oldWorkspace, newWorkspace) {
+    const oldPath = String(oldWorkspace ?? '').trim();
+    const newPath = String(newWorkspace ?? '').trim();
+    if (!oldPath || !newPath || oldPath === newPath) return;
+    const message = {
+      source: 'agent-host',
+      version: PANEL_PROTOCOL_VERSION,
+      type: 'workspaceRenamed',
+      oldWorkspace: oldPath,
+      newWorkspace: newPath,
+    };
+    if (active) post(active, message);
+    for (const state of composerStates.values()) post(state, message);
+  }
+
+  // 把用户实际发送的输入通知给面板扩展（如 deck 从 `/implement #3` 同步当前任务）。
+  function notifyPrompt(text = '') {
+    const value = String(text ?? '').slice(0, 8000);
+    if (!value.trim()) return;
+    const snapshot = extensionHost.snapshot();
+    const message = {
+      source: 'agent-host',
+      version: PANEL_PROTOCOL_VERSION,
+      type: 'userPrompt',
+      text: value,
+      sessionId: snapshot.sessionId ?? null,
+      workspace: snapshot.workspace ?? '',
     };
     if (active) post(active, message);
     for (const state of composerStates.values()) post(state, message);
@@ -913,6 +946,8 @@ export function createPanelHost({
     close,
     dispose,
     notifyWrite,
+    notifyWorkspaceRenamed,
+    notifyPrompt,
     get activeId() {
       return active?.extension?.id ?? null;
     },

@@ -39,6 +39,7 @@ pub(crate) fn context_window_message(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("maximum context length")
         || lower.contains("context length")
+        || lower.contains("context limit")
         || lower.contains("context_length_exceeded")
         || lower.contains("context window")
         || lower.contains("too many tokens")
