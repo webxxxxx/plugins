@@ -76,6 +76,10 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   - `edit` 输出新增 `warnings`（降级提示）/ `fields` / `images`（成功条数），与 `out` / `bytes` /
     `edits` 一起恒返回；
   - `inspect` 的每页新增 `fields[]` / `images[]` / `ocr_suggested`；
+  - `inspect.path` / `edit.path` / `edit.images[].path` 除磁盘路径外还接受宿主解析过的 blob 对象
+    `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，
+    **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。
+    磁盘路径的老行为不变（`read_root` 越界照旧拒绝）；
   - 触发重排时这一行的 `TJ` 会被改写成多行 `Tj`（`TL` 行高 + `T*` 换行），原字距数字不保留。
 - **加密 / 权限受限的拒绝原因**：`inspect` 与 `edit` 都先过同一道拒绝闸门，一个字节都不写盘，
   消息以稳定短语开头：`[need_password]`（没有可用的空用户密码）/ `[permissions_deny_modify]`

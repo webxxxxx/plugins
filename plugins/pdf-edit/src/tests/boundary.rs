@@ -70,6 +70,60 @@ fn blob_path_still_obeys_max_bytes() {
 }
 
 #[test]
+fn blob_object_without_blob_key_is_rejected() {
+    let base = tmpdir("blob-nokey");
+    let outside = base.join("outside.pdf");
+    write_min_pdf(&outside);
+    let mut app = PdfEdit::from_config(Some(&json!({}))).expect("config");
+
+    // 只有对象、没有 $blob：这不是宿主解析过的 blob，不许拿它绕过规则直取 path。
+    let out = app.call(
+        "inspect",
+        &json!({ "path": { "path": outside.to_string_lossy() } }),
+    );
+    assert!(
+        is_error(&out),
+        "没有 $blob 的对象不应被当成 blob 副本: {}",
+        show(&out)
+    );
+    assert!(
+        show(&out).contains("$blob"),
+        "错误应说清缺的是 $blob: {}",
+        show(&out)
+    );
+}
+
+#[test]
+fn edit_accepts_blob_path() {
+    let base = tmpdir("blob-edit");
+    let read_root = base.join("in");
+    let write_root = base.join("out");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&write_root).unwrap();
+    let blob = base.join("uploaded.pdf");
+    write_min_pdf(&blob);
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+        "write_root": write_root.to_string_lossy(),
+    })))
+    .expect("config");
+
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": { "$blob": "sha256:aa", "path": blob.to_string_lossy() },
+            "out": "saved.pdf",
+        }),
+    );
+    assert!(!is_error(&out), "edit 应接受 blob 路径: {}", show(&out));
+    assert!(
+        write_root.join("saved.pdf").exists(),
+        "应写到 write_root/saved.pdf"
+    );
+}
+
+#[test]
 fn read_root_escape_is_rejected() {
     let base = tmpdir("escape");
     let root = base.join("sub");

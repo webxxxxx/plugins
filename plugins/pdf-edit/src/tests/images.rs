@@ -342,6 +342,23 @@ fn edit_accepts_image_blob_path_and_bypasses_read_root() {
     assert!(write_root.join("blob-image.pdf").exists(), "应生成输出文件");
 }
 
+#[test]
+fn edit_reports_image_blob_object_without_path() {
+    let (mut app, read_root, write_root) = image_app("images-blob-nopath");
+    write_png(&read_root.join("logo.png"), 4, 4);
+    let err = run_edit_err(
+        &mut app,
+        serde_json::json!({
+            "path": "image.pdf",
+            "out": "nope.pdf",
+            "images": [{ "path": { "$blob": "sha256:cc" }, "bbox": [10.0, 10.0, 20.0, 20.0] }],
+        }),
+    );
+    assert!(err.contains("images[0]"), "错误应指到 images[0]: {err}");
+    assert!(err.contains("path"), "错误应说清缺 path: {err}");
+    assert!(!write_root.join("nope.pdf").exists(), "失败时不该写盘");
+}
+
 // ---------- 6. edits + images 的原子性 ----------
 
 #[test]
