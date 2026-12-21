@@ -406,3 +406,35 @@ pub(crate) fn first_font_basefont(path: &std::path::Path) -> String {
         .expect("name");
     String::from_utf8_lossy(base).to_string()
 }
+
+/// hook 入口的失败信封：`ToolOutcome::Error` 的文本包成 `{"ok":false,…}`（退出 0、写 stdout）。
+/// 逐项失败的 `errors[]` 原样保留 —— 网页端靠它按 `kind` + 下标标红；其余收成一条 `message`。
+#[test]
+fn failure_envelope_keeps_structured_errors_and_wraps_plain_text() {
+    let structured = json!({
+        "errors": [{ "message": "找不到目标文本", "kind": "edits", "index": 0 }]
+    })
+    .to_string();
+    let envelope: Value =
+        serde_json::from_str(&failure_envelope(&structured)).expect("信封是 JSON");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["errors"][0]["kind"], "edits", "{envelope}");
+    assert_eq!(envelope["errors"][0]["index"], 0, "{envelope}");
+    assert_eq!(envelope["errors"][0]["message"], "找不到目标文本");
+
+    // 整批级的纯文本（参数校验 / 目标已存在 / 打不开文件）：收成一条 message。
+    let envelope: Value =
+        serde_json::from_str(&failure_envelope("缺少参数 path")).expect("信封是 JSON");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["message"], "缺少参数 path");
+    assert!(
+        envelope.get("errors").is_none(),
+        "没有逐项失败就不该有 errors 键: {envelope}"
+    );
+
+    // 长得像信封但不是：`errors` 不是数组时不算逐项失败，整段原文进 message（别把原因丢掉）。
+    let envelope: Value =
+        serde_json::from_str(&failure_envelope("{\"errors\":1}")).expect("信封是 JSON");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["message"], "{\"errors\":1}");
+}

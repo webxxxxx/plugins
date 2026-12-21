@@ -145,7 +145,7 @@ fn manifest_edit_output_schema_covers_both_output_modes() {
         .as_object()
         .expect("edit.outputSchema.properties");
     for name in [
-        "out", "bytes", "edits", "fields", "images", "warnings", "$blob",
+        "out", "bytes", "edits", "fields", "images", "warnings", "$blob", "ok", "message",
     ] {
         assert!(
             props.contains_key(name),
@@ -154,13 +154,13 @@ fn manifest_edit_output_schema_covers_both_output_modes() {
         );
     }
 
-    // 三种返回结构各不相同：file 模式恒定六个字段、blob 模式只有 $blob、
-    // 失败时只有 errors。把它们拆成 anyOf 三支，才不会让读 outputSchema 的人
-    // 以为那六个字段恒返回。
+    // 四种返回结构各不相同：file 模式恒定六个字段、blob 模式只有 $blob、逐项失败是
+    // ok + errors[]、整批级失败是 ok + message（失败是一次结果，hook 退出 0）。
+    // 把它们拆成 anyOf 四支，才不会让读 outputSchema 的人以为那六个字段恒返回。
     let branches = schema["anyOf"]
         .as_array()
-        .expect("edit.outputSchema.anyOf 应分 file / blob / errors 三支");
-    assert_eq!(branches.len(), 3, "anyOf 应正好三支: {branches:?}");
+        .expect("edit.outputSchema.anyOf 应分 file / blob / errors / message 四支");
+    assert_eq!(branches.len(), 4, "anyOf 应正好四支: {branches:?}");
     let required_of = |branch: &Value| -> Vec<String> {
         sorted(
             branch["required"]
@@ -185,6 +185,14 @@ fn manifest_edit_output_schema_covers_both_output_modes() {
     assert!(
         sets.contains(&vec!["$blob".to_string()]),
         "应有 blob 分支只要求 $blob: {sets:?}"
+    );
+    assert!(
+        sets.contains(&sorted(vec!["ok".to_string(), "errors".to_string()])),
+        "应有逐项失败分支要求 ok + errors: {sets:?}"
+    );
+    assert!(
+        sets.contains(&sorted(vec!["ok".to_string(), "message".to_string()])),
+        "应有整批级失败分支要求 ok + message: {sets:?}"
     );
 }
 
@@ -273,23 +281,29 @@ fn manifest_render_contract_is_declared() {
     assert_eq!(dpi["maximum"], 300, "dpi 上界");
     assert_eq!(render["effect"], "read", "render 是只读能力");
 
-    // 只声明真会返回的字段：Blob 结果由宿主替换成 resource_link +
-    // structuredContent.$blob，插件不产出别的字段。
-    let out_required = render["outputSchema"]["required"]
+    // 只声明真会返回的字段：成功只有 $blob（宿主替换成 resource_link +
+    // structuredContent.$blob）；失败是一次结果里的 `{"ok":false,"message":"…"}`。
+    let branches = render["outputSchema"]["anyOf"]
         .as_array()
-        .expect("render.outputSchema.required");
-    assert_eq!(
-        out_required.len(),
-        1,
-        "render.outputSchema 只该 required 一个 $blob: {out_required:?}"
+        .expect("render.outputSchema.anyOf 应分成功 / 失败两支");
+    assert!(
+        branches
+            .iter()
+            .any(|b| b["required"] == serde_json::json!(["$blob"])),
+        "成功那支只该 required 一个 $blob: {branches:?}"
     );
-    assert_eq!(out_required[0], "$blob");
+    assert!(
+        branches
+            .iter()
+            .any(|b| b["required"] == serde_json::json!(["ok", "message"])),
+        "失败那支应 required ok + message: {branches:?}"
+    );
     let out_props = render["outputSchema"]["properties"]
         .as_object()
         .expect("render.outputSchema.properties");
     assert_eq!(
         sorted(out_props.keys().cloned().collect()),
-        vec!["$blob".to_string()],
+        vec!["$blob".to_string(), "message".to_string(), "ok".to_string()],
         "render.outputSchema 不该声明没人产出的字段"
     );
 
@@ -409,13 +423,37 @@ fn manifest_inspect_declares_the_write_root_echo() {
         );
     }
 
-    // 恒返回 → 进 required（与页项的 width / height / rotate 同一条纪律）。
-    let required = inspect["outputSchema"]["required"]
+    // 恒返回 → 进 required（与页项的 width / height / rotate 同一条纪律）。成功那支是快照，
+    // 失败那支是一次结果里的 `{"ok":false,"message":"…"}` —— 两支的 required 分开写。
+    let branches = inspect["outputSchema"]["anyOf"]
         .as_array()
-        .expect("inspect.outputSchema.required");
+        .expect("inspect.outputSchema.anyOf 应分成功 / 失败两支");
+    let snapshot = branches
+        .iter()
+        .find(|b| {
+            b["required"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|v| v == "write_root"))
+        })
+        .unwrap_or_else(|| panic!("成功那支应 required write_root: {branches:?}"));
     assert!(
-        required.iter().any(|v| v == "write_root"),
-        "write_root 恒返回（配没配都有），应进 inspect 的 required: {required:?}"
+        snapshot["required"]
+            .as_array()
+            .expect("成功那支的 required")
+            .iter()
+            .any(|v| v == "page_count"),
+        "成功那支还应 required page_count: {snapshot:?}"
+    );
+    assert!(
+        branches
+            .iter()
+            .any(|b| b["required"] == serde_json::json!(["ok", "message"])),
+        "失败那支应 required ok + message: {branches:?}"
+    );
+    assert!(
+        props.get("ok").is_some() && props.get("message").is_some(),
+        "inspect.outputSchema 应声明失败结果的 ok 与 message: {:?}",
+        sorted_keys(props)
     );
 
     // 能力级 desc 也得提一句，不然只看 desc 的人不知道顶层有这个回显。
@@ -481,19 +519,25 @@ fn manifest_edit_declares_structured_errors() {
         "id 是可选的（按 find / name 定位、只给 bbox 新增都没有 id）"
     );
 
-    // anyOf 里第三支是失败载荷（整批不写盘）：成功时没有 errors 键，失败时只有 errors，
-    // 所以三支各自只声明自己那几个 required（schema 层面不额外写 not/else）。
+    // anyOf 里后两支是失败载荷（整批不写盘）：成功时没有 ok 键，失败时是 ok + errors[] 或
+    // ok + message，所以各支只声明自己那几个 required（schema 层面不额外写 not/else）。
     let branches = schema["anyOf"].as_array().expect("edit.outputSchema.anyOf");
     assert_eq!(
         branches.len(),
-        3,
-        "anyOf 应是 file / blob / errors 三支: {branches:?}"
+        4,
+        "anyOf 应是 file / blob / errors / message 四支: {branches:?}"
     );
     assert!(
         branches
             .iter()
-            .any(|b| b["required"] == serde_json::json!(["errors"])),
-        "应有一支 required 只有 errors: {branches:?}"
+            .any(|b| b["required"] == serde_json::json!(["ok", "errors"])),
+        "逐项失败那支应 required ok + errors: {branches:?}"
+    );
+    assert!(
+        branches
+            .iter()
+            .any(|b| b["required"] == serde_json::json!(["ok", "message"])),
+        "整批级失败那支应 required ok + message: {branches:?}"
     );
 
     // 能力级 desc 也得说清结构，否则只看 desc 的人会把每条当成字符串。

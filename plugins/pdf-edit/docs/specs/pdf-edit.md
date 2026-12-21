@@ -102,6 +102,12 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
     `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，
     **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。
     磁盘路径的老行为不变（`read_root` 越界照旧拒绝）；
+  - **失败是一次结果**（2026-12-22）：一次 hook 调用里，插件自己的失败（逐项报错 / 参数校验 /
+    目标已存在 / 打不开文件 / 加密拒绝）不再靠非零退出，而是**退出 0 + stdout 给 `{"ok":false,…}`** ——
+    逐项失败带 `errors[]`，整批级失败带 `message`；`inspect` / `render` 的失败也是
+    `{"ok":false,"message":"…"}`。宿主只在「这次调用没跑成」时非零退出，那时的失败文本只有退出码
+    （原因只进 `<id>-hooks.log`），所以失败原因必须走结果通道；网页端与 MCP 客户端都从结果里认
+    `ok: false`（网页端 `failureOf` / `parseCommitErrors`，`inspect` / `render` 的失败也照样认）；
   - `edit` 的 `errors[]` 从字符串数组改成结构化对象（pdf-edit-web-ui 票 06）：每条是
     `{message, kind, index, id?}` —— `message` 保留原有中文原因说明（缺字 / 越界 / 互斥等，
     措辞不变，仍带 `edits[i]：` / `fields[i]：` / `images[i]：` 前缀）；`kind` 是入参数组名

@@ -2,10 +2,12 @@
 //
 //   上传 PDF → inspect → render → 叠框（bbox/页尺寸 → 百分比位置）→ 点框选中 / 点空白取消 →
 //   改文字行攒草稿 → 预检标红并拦下提交 → 原地改掉红字 → 单独移除草稿 →
-//   提交被插件打回（结构化 errors[] 标红到草稿项）→ 保存（output: "blob" + 下载）→
-//   表单字段 / 下拉 / 图片替换草稿 → 另存（output: "file" + out + overwrite）→
-//   旋转页（/Rotate = 90）降级 → write_root 未配置的提示 + 另存路径留空被拦下（不发 edit）、
-//   填了路径才另存。改文字行那两步分别走「回车记入草稿」与「不点记入草稿直接点保存」。
+//   提交被插件打回（失败是一次结果 `{"ok":false,"errors":[…]}`，结构化 errors[] 标红到草稿项）→
+//   保存（output: "blob" + 下载）→ 表单字段 / 下拉 / 图片替换草稿 →
+//   另存（output: "file" + out + overwrite）→ 旋转页（/Rotate = 90）降级 →
+//   write_root 未配置的提示 + 另存路径留空被拦下（不发 edit）、填了路径才另存 →
+//   整批级失败（`{"ok":false,"message":"…"}` 进结论那行小字，不标红草稿）。
+//   改文字行那两步分别走「回车记入草稿」与「不点记入草稿直接点保存」。
 //
 // 范式照 plugins/deck/tests/ui-dom.test.mjs：node 起本地 http 服务真实页面、把 `plugin-ui.mjs`
 // 换成桩（固定的 inspect / render / edit / upload / download）、headless Edge/Chrome 打开真实
@@ -57,6 +59,9 @@ const OUT_PATH2 = 'D:\\work\\proj\\second.pdf';
 
 /** 插件给的一条结构化错误（`errors[]` 里的 `message`；页面按原样摊给用户）。 */
 const EDIT_ERROR = 'edits[0]：字体 Helvetica 编不出这些字形：Ω';
+
+/** 整批级失败（`{"ok":false,"message":"…"}`）的一句话原因。 */
+const BATCH_ERROR = '目标 second-out.pdf 已存在（需要 overwrite: true 才覆盖）';
 
 /** 插件给的一条降级提示（`warnings[]`）。 */
 const EDIT_WARNING = 'edits[0]：第 1 页的字体 SomeFont 没有可用度量，已降级为只改内容不重排';
@@ -122,8 +127,14 @@ const stubData = {
   uploadIds: [PDF1, IMG, PDF2],
   // 每次 `edit` 的结果（按调用顺序消费；多一次调用就报错，免得页面偷偷多提交一次还看不出来）。
   editResults: [
-    // 1) 打回：结构化的 errors[] 按 kind + 下标指回 edits[0]（p0-l0）
-    { isError: true, text: JSON.stringify({ errors: [{ message: EDIT_ERROR, kind: 'edits', index: 0, id: 'p0-l0' }] }) },
+    // 1) 打回：失败是一次**结果**（`{"ok":false,…}`、`isError` 为 false —— 插件退出 0）；
+    //    结构化的 errors[] 按 kind + 下标指回 edits[0]（p0-l0）
+    {
+      text: JSON.stringify({
+        ok: false,
+        errors: [{ message: EDIT_ERROR, kind: 'edits', index: 0, id: 'p0-l0' }],
+      }),
+    },
     // 2) 保存（blob 模式）：产物是宿主内容库里的一个 blob
     { text: '已保存', structuredContent: { $blob: SAVE_BLOB } },
     // 3) 另存（file 模式）：回显落盘路径、计数与 warnings
@@ -141,6 +152,8 @@ const stubData = {
     {
       text: JSON.stringify({ out: OUT_PATH2, bytes: 512, edits: 1, fields: 0, images: 0, warnings: [] }),
     },
+    // 5) 整批级失败（`{"ok":false,"message":"…"}`）：一句话原因，不标红任何草稿项
+    { text: JSON.stringify({ ok: false, message: BATCH_ERROR }) },
   ],
 };
 
@@ -184,7 +197,7 @@ const pluginUiStub = `export function pluginUI() {
         const preset = data.editResults.shift();
         if (!preset) {
           return {
-            text: '回归桩：页面多提交了一次 edit（桩里只准备了 4 个结果）',
+            text: '回归桩：页面多提交了一次 edit（桩里只准备了 5 个结果）',
             isError: true,
             content: [],
             structuredContent: null,
@@ -480,6 +493,20 @@ function browserCheck() {
         () => byId('save-result').className.includes('ok') && draftRows() === 0 && idle(),
       );
       put('saveaswithpath', callsOf('edit')[3].args);
+
+      // 12) 整批级失败也是一次**结果**（`{"ok":false,"message":"…"}`、`isError` 为 false）：
+      //     原因进结论那行小字，不把任何草稿标红、不往顶部兜底里挂
+      listRow('line', 'p0-l0').click();
+      byId('editbar-text').value = 'Hello there';
+      byId('btn-save').click();
+      await until('整批级失败显示出来', () => byId('save-result').className.includes('bad') && idle());
+      put('batchfailure', {
+        tone: byId('save-result').className,
+        mentions: byId('save-result').textContent.includes(BATCH_ERROR),
+        marked: document.querySelectorAll('#draft-list .draft-row.bad').length,
+        rows: draftRows(),
+        bannerHidden: byId('commit-errors').hidden,
+      });
     } catch (error) {
       put('error', String(error && error.message ? error.message : error));
     }
@@ -720,6 +747,9 @@ await runCheck(browser, {
     output: 'file',
     out: 'second-out.pdf',
   },
+
+  // 12) 整批级失败（`{"ok":false,"message":"…"}`）：原因进结论那行小字，草稿留着但不标红
+  batchfailure: { tone: 'save-result bad', mentions: true, marked: 0, rows: 1, bannerHidden: true },
 });
 
-console.log('pdf-edit 插件页 DOM 回归通过：上传 / 叠框 / 选中 / 草稿 / 预检 / 标红 / 保存 / 另存 / 旋转页 / write_root');
+console.log('pdf-edit 插件页 DOM 回归通过：上传 / 叠框 / 选中 / 草稿 / 预检 / 标红 / 保存 / 另存 / 旋转页 / write_root / 整批级失败');

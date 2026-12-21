@@ -5,6 +5,8 @@
 // 点「保存」把全部草稿一次 `edit`（output: "blob"）提交并下载改好的 PDF，点「另存」写到
 // write_root 下的相对路径（票 11）—— 提交成功后源换成刚产出的文件，草稿清空，重新 inspect + 渲染。
 // 提交失败时把结构化的 `errors[]` 按 `kind` + 下标指回草稿项标红，映射不上的列在页面顶部（票 12）。
+// 插件自己的失败是一次**结果**（`{"ok":false,…}`，退出 0）：宿主的失败文本只有退出码、原因只在
+// `-hooks.log`，所以失败信封由结果里认（`failureOf` / `parseCommitErrors`），不解析宿主的错误文本。
 //
 // 文件怎么进来：浏览器先把文件上传成宿主内容库里的一个 blob（plugin-ui.mjs 的 uploadBlob），
 // 拿到 `sha256:…`；调用 inspect / render / edit 时把 `ui.blobArg(id)` 塞进 path，宿主把它解析成
@@ -240,6 +242,8 @@ async function loadSnapshot() {
     { path: sourceArg() },
     { timeoutMs: CALL_TIMEOUT_MS },
   );
+  const failure = failureOf(text);
+  if (failure) throw new Error(failure.message || text);
   state.doc = JSON.parse(text);
   // 新快照 → 旧的渲染缓存整份作废（按新源重新渲染当前页）。
   state.renders = new Map();
@@ -299,6 +303,8 @@ async function renderPage(page, dpi) {
   if (dpi !== DEFAULT_DPI) args.dpi = dpi;
   const result = await ui.invokeResult('render', args, { timeoutMs: CALL_TIMEOUT_MS });
   if (result.isError) throw new Error(result.text || 'render 失败');
+  const failure = failureOf(result.text);
+  if (failure) throw new Error(failure.message || 'render 失败');
   const id = result.structuredContent && result.structuredContent.$blob;
   if (!id) throw new Error('render 没有返回 $blob：' + result.text);
   return ui.blobUrl(id);
@@ -876,42 +882,67 @@ async function focusDraft(draft) {
 /* ---- 提交失败按项标红（票 12） ---------------------------------------- */
 
 /**
+ * 这次调用的结果文本是不是插件说「它失败了」的信封（`{"ok":false,…}`）。
+ * 插件的失败是一次**结果**（hook 契约里 stdout 原文就是结果，非零退出只回退出码、原因只进
+ * `-hooks.log`），所以失败原因在这里认，不靠宿主拼的错误文本。
+ */
+function failureOf(text) {
+  try {
+    const parsed = JSON.parse(String(text ?? ''));
+    if (parsed && parsed.ok === false) return parsed;
+  } catch (error) {
+    // 不是 JSON：那就是别的结果（inspect 的快照、$blobPath 对象、纯文本）。
+  }
+  return null;
+}
+
+/**
  * `edit` 失败的文本 → `{ structured, errors }`：插件把**逐项**失败包成
- * `{"errors":[{message, kind, index, id?}]}`，其中 `kind` 是入参数组名（`edits` / `fields` /
- * `images`）、`index` 是那一组里的下标（0 起）。
- * 参数校验 / 目标已存在 / 源过期这类**整批级**失败是纯文本，没有这个信封（`structured: false`）：
- * 它本来就不属于任何一条草稿，只由结论那行小字说原因，不进顶部那排「对不上草稿项」。
+ * `{"ok":false,"errors":[{message, kind, index, id?}]}`，其中 `kind` 是入参数组名（`edits` / `fields` /
+ * `images`）、`index` 是那一组里的下标（0 起）。`{"ok":false,"message":"…"}` 与纯文本是**整批级**失败
+ * （参数校验 / 目标已存在 / 源过期）：它本来就不属于任何一条草稿，只由结论那行小字说原因，
+ * 不进顶部那排「对不上草稿项」。
  */
 function parseCommitErrors(message) {
   const text = String(message ?? '').trim();
-  // 信封外面可能还包着宿主的话（hook 形态的失败是 `the hook exited exit code: 1: pdf-edit：{…}`），
-  // 所以先按整段解析，不行再把 `{…}` 那一段切出来试 —— 别让标红因为一层前缀就失效。
+  // 信封外面可能还包着宿主的话（宿主把这次调用算失败时是 `the hook exited exit code: 1: {…}`，
+  // 通道形态的 `isError` 也会把错误文本原样带回来），所以先按整段解析，不行再把 `{…}` 切出来试。
   const candidates = [text];
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1));
   for (const candidate of candidates) {
+    let parsed = null;
     try {
-      const parsed = JSON.parse(candidate);
-      if (parsed && Array.isArray(parsed.errors) && parsed.errors.length) {
-        return {
-          structured: true,
-          errors: parsed.errors.map((raw) => ({
-            kind: typeof raw?.kind === 'string' ? raw.kind : null,
-            index: Number.isInteger(raw?.index) ? raw.index : null,
-            id: typeof raw?.id === 'string' ? raw.id : null,
-            // 用户看到的每一处原因都过同一条 `explain`（机器短语 → 人话），免得顶部是原文、结论是译文。
-            message: explain(String(raw?.message ?? '（插件没给原因）')),
-          })),
-        };
-      }
+      parsed = JSON.parse(candidate);
     } catch (error) {
-      // 这一段不是 `{"errors":[…]}` 的信封：接着试下一段，都不成就是整批级失败（走下面的分支）。
+      // 这一段不是 JSON：接着试下一段，都不成就是整批级失败（走下面的分支）。
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    if (Array.isArray(parsed.errors) && parsed.errors.length) {
+      return {
+        structured: true,
+        errors: parsed.errors.map((raw) => ({
+          kind: typeof raw?.kind === 'string' ? raw.kind : null,
+          index: Number.isInteger(raw?.index) ? raw.index : null,
+          id: typeof raw?.id === 'string' ? raw.id : null,
+          // 用户看到的每一处原因都过同一条 `explain`（机器短语 → 人话），免得顶部是原文、结论是译文。
+          message: explain(String(raw?.message ?? '（插件没给原因）')),
+        })),
+      };
+    }
+    if (typeof parsed.message === 'string' && parsed.message) {
+      return batchFailure(parsed.message);
     }
   }
+  return batchFailure(text);
+}
+
+/** 整批级失败：一句话，不属于任何一条草稿。 */
+function batchFailure(message) {
   return {
     structured: false,
-    errors: [{ kind: null, index: null, id: null, message: explain(text || '未知错误') }],
+    errors: [{ kind: null, index: null, id: null, message: explain(message || '未知错误') }],
   };
 }
 
@@ -1131,8 +1162,8 @@ function markSourceExpired() {
   paintSaveControls();
 }
 
-/** `edit` 失败（`isError`）：插件整批不写盘 —— 源不变、草稿不动，只把原因说出来。
- *  结构化的 `errors[]` 按 `kind` + 下标指回草稿项标红；对不上的列在页面顶部，不静默丢。 */
+/** `edit` 失败（`isError`，或结果里的 `{"ok":false,…}`）：插件整批不写盘 —— 源不变、草稿不动，
+ *  只把原因说出来。结构化的 `errors[]` 按 `kind` + 下标指回草稿项标红；对不上的列在页面顶部，不静默丢。 */
 function failCommit(message, submitted) {
   if (isExpiredError(message)) markSourceExpired();
   placeCommitErrors(parseCommitErrors(message), submitted);
@@ -1187,7 +1218,7 @@ function commitBlocker(mode) {
 /**
  * 提交一次 `edit`：`save` = 保存（`output: "blob"` + 下载），`save-as` = 另存
  * （`output: "file"` + `out` 填 write_root 相对路径）。成功才切源、清草稿、重新 inspect +
- * 渲染；`isError` 时源与草稿原样保留。
+ * 渲染；`isError` 或结果里的 `{"ok":false,…}` 时源与草稿原样保留。
  */
 async function commit(mode) {
   if (state.busy || !state.doc || !sourceUsable()) return;
@@ -1219,6 +1250,12 @@ async function commit(mode) {
     const result = await ui.invokeResult('edit', args, { timeoutMs: CALL_TIMEOUT_MS });
     if (result.isError) {
       failCommit(result.text || 'edit 失败', submittedDrafts);
+      return;
+    }
+    // 插件自己的失败也是一次**结果**（`{"ok":false,…}`，退出 0）：宿主的失败文本只有退出码，
+    // 原因在结果里 —— 先认这个信封，再走成功收尾。
+    if (failureOf(result.text)) {
+      failCommit(result.text, submittedDrafts);
       return;
     }
     const outcome =

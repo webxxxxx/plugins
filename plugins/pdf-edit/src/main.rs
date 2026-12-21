@@ -1996,18 +1996,34 @@ fn load_config_json(context: &Context) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
+/// 一次 hook 调用的**失败**也走结果通道：`{"ok":false,…}` 打到 stdout、退出 0。
+///
+/// 宿主的 hook 契约里 stdout 原文就是这次调用的结果，非零退出只回一句 `the hook exited …`
+/// （原因只进 `<id>-hooks.log`）—— 所以插件自己的失败（逐项报错、参数不合法、打不开文件）得
+/// 作为**结果**交回去，网页端 / MCP 客户端才认得出是什么错。逐项失败的 `{"errors":[…]}` 原样
+/// 保留（网页端按 `kind` + 下标标红），其余收成一条 `{"ok":false,"message":"…"}`。
+fn failure_envelope(error: &str) -> String {
+    let errors = serde_json::from_str::<Value>(error)
+        .ok()
+        .and_then(|parsed| parsed.get("errors").filter(|list| list.is_array()).cloned());
+    match errors {
+        Some(errors) => json!({ "ok": false, "errors": errors }).to_string(),
+        None => json!({ "ok": false, "message": error }).to_string(),
+    }
+}
+
 fn main() -> Exit {
     let context = Context::from_env();
     let app = PdfEdit::new(&context);
     // 看宿主怎么起这个进程，两条入口：
     // - `modes: ["tool"]` 的无通道插件由宿主当**一次性 hook** 起：`<exec> <能力名>`，arguments 是
-    //   stdin 上的一个 JSON 对象，stdout 就是这次调用的文本结果（README §8.8）；
+    //   stdin 上的一个 JSON 对象，stdout 就是这次调用的文本结果（README §8.8）；失败也是一次
+    //   结果（`failure_envelope`），非零退出留给「这次调用没跑成」；
     // - 没有参数才是协议 1 的读循环（宿主当通道对端用 / 本机手跑）。
     match std::env::args().nth(1) {
         Some(capability) => {
             if let Err(error) = oneshot(app, &capability) {
-                eprintln!("pdf-edit：{error}");
-                std::process::exit(1);
+                println!("{}", failure_envelope(&error));
             }
         }
         None => serve(context, app),

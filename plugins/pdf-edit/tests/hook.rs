@@ -1,6 +1,9 @@
 //! 一次性 hook 的入口：宿主按 `<exec> <能力名>` 起进程，arguments 是 stdin 上的一个 JSON 对象，
 //! stdout 原文就是这次调用的文本结果（`ToolOutcome::Blob` 打成 `$blobPath` 对象）—— README §8.8。
 //!
+//! 失败也是**结果**：`ToolOutcome::Error` 打成 `{"ok":false,…}` 到 stdout、退出 0。宿主的失败文本
+//! 只有退出码（`the hook exited …`，原因只进 `<id>-hooks.log`），业务失败走结果通道调用方才看得到原因。
+//!
 //! 这一格是 `modes: ["tool"]` 插件**唯一**被宿主调到的方式，而它只在宿主里露过馅：
 //! `main` 以前只会进协议 1 的读循环，宿主那次 hook 调用拿到的是空 stdout（`isError: false` +
 //! 空文本）—— `cargo test` 全绿看不出来。所以这里真起一次编好的进程（`CARGO_BIN_EXE_pdf-edit`），
@@ -118,25 +121,81 @@ fn hook_entry_answers_inspect_from_argv_and_stdin_arguments() {
 }
 
 #[test]
-fn hook_entry_reports_a_failure_as_a_non_zero_exit_with_the_reason_on_stderr() {
-    // 缺必填参数：插件报错 → 退出码非 0（宿主按这次调用失败算），原因写 stderr。
+fn hook_entry_answers_a_failure_as_an_ok_false_result_with_exit_zero() {
+    // 缺必填参数：插件自己的失败 → 仍是**这次调用的结果**（退出 0 + stdout 一封 `{"ok":false,…}`）。
+    // 非零退出在宿主的契约里只回一句 `the hook exited …`，原因只进 `<id>-hooks.log` ——
+    // 所以失败原因必须走结果通道，调用方（网页端 / MCP 客户端）才认得出是什么错。
     let (ok, stdout, stderr) = run_hook("inspect", &json!({}), None);
     assert!(
-        !ok,
-        "缺 path 的 inspect 应让 hook 退出非 0；stdout={stdout:?}"
+        ok,
+        "一次失败的调用也要退出 0（失败是结果，不是「调用没跑成」）；stderr={stderr}"
+    );
+    let envelope: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+        panic!("stdout 应是 {{\"ok\":false,…}} 的 JSON：{e}；stdout={stdout:?}")
+    });
+    assert_eq!(
+        envelope["ok"], false,
+        "失败的封套要写 ok: false: {envelope}"
     );
     assert!(
-        stderr.contains("path"),
-        "失败原因应写在 stderr（宿主把它当这次调用的原因）：{stderr}"
+        envelope["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("path"),
+        "整批级失败的原因在 message 里：{envelope}"
     );
 
-    // argv 分派要校验能力名：未知能力名直接失败，而不是去等 stdin 上的协议帧。
-    let (ok, stdout, stderr) = run_hook("nope", &json!({}), None);
-    assert!(!ok, "未知能力名应失败；stdout={stdout:?}");
+    // argv 分派要校验能力名：未知能力名直接答上，而不是去等 stdin 上的协议帧。
+    let (ok, stdout, _stderr) = run_hook("nope", &json!({}), None);
     assert!(
-        stderr.contains("nope"),
-        "stderr 应说明是哪个能力名不认识：{stderr}"
+        ok,
+        "未知能力名也要立刻答上（不能回去等 stdin 上的协议帧）；stdout={stdout:?}"
     );
+    let envelope: Value = serde_json::from_str(stdout.trim()).expect("未知能力名也应回信封");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert!(
+        envelope["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("nope"),
+        "message 应说明是哪个能力名不认识：{envelope}"
+    );
+}
+
+/// 逐项失败的信封要保留 `errors[]`：网页端按 `kind` + 下标把失败标红到草稿项上。
+#[test]
+fn hook_entry_keeps_structured_errors_in_the_envelope() {
+    let dir = tmpdir("errors");
+    let pdf = dir.join("a.pdf");
+    write_min_pdf(&pdf);
+
+    let out = dir.join("out.pdf");
+    let (ok, stdout, stderr) = run_hook(
+        "edit",
+        &json!({
+            "path": pdf.to_string_lossy(),
+            "edits": [{ "id": "p0-t9", "text": "x" }],
+            "out": out.to_string_lossy(),
+        }),
+        None,
+    );
+    assert!(ok, "整批不写盘的失败也是结果（退出 0）；stderr={stderr}");
+    let envelope: Value =
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{e}；stdout={stdout:?}"));
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    let errors = envelope["errors"]
+        .as_array()
+        .unwrap_or_else(|| panic!("逐项失败要保留 errors[]：{envelope}"));
+    assert_eq!(errors.len(), 1, "{envelope}");
+    assert_eq!(errors[0]["kind"], "edits", "{envelope}");
+    assert_eq!(errors[0]["index"], 0, "{envelope}");
+    assert_eq!(errors[0]["id"], "p0-t9", "{envelope}");
+    let message = errors[0]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("edits[0]") && message.contains("p0-t9"),
+        "逐项失败的原因是带下标的整句（edits[0]（id=p0-t9）：…）：{envelope}"
+    );
+    assert!(!out.exists(), "整批不写盘：一个字节都不该落");
 }
 
 /// hook 进程拿不到 `SVCD_CONFIG`，活动配置在 `<SVCD_PLUGIN_DIR>/config`（一个文件）——
