@@ -158,6 +158,28 @@ pub fn agent_event_json(event: &AgentEvent) -> Value {
             "summarized_messages": summarized_messages,
             "summary": summary,
         }),
+        AgentEvent::ContextMaintenance {
+            turn_id,
+            kind,
+            detail,
+            tokens_before,
+            tokens_after,
+            chars_before,
+            chars_after,
+            spill_path,
+            at_ms,
+        } => json!({
+            "type": "context_maintenance",
+            "turn_id": turn_id.to_string(),
+            "kind": kind,
+            "detail": detail,
+            "tokens_before": tokens_before,
+            "tokens_after": tokens_after,
+            "chars_before": chars_before,
+            "chars_after": chars_after,
+            "spill_path": spill_path,
+            "at_ms": at_ms,
+        }),
         AgentEvent::SubagentStarted {
             session_id,
             prompt,
@@ -251,6 +273,28 @@ mod tests {
             session_usage: usage,
         });
         assert_eq!(event["session_usage"]["cache_hit_tokens"], 64);
+    }
+
+    #[test]
+    fn context_maintenance_event_serializes_audit_fields() {
+        let event = agent_event_json(&AgentEvent::ContextMaintenance {
+            turn_id: agent_core::TurnId::from(3),
+            kind: "summary_degraded".to_string(),
+            detail: "摘要重试耗尽".to_string(),
+            tokens_before: Some(1200),
+            tokens_after: Some(400),
+            chars_before: Some(3600),
+            chars_after: Some(1200),
+            spill_path: Some("/tmp/spill.txt".to_string()),
+            at_ms: 12345,
+        });
+        assert_eq!(event["type"], "context_maintenance");
+        assert_eq!(event["turn_id"], "turn-3");
+        assert_eq!(event["kind"], "summary_degraded");
+        assert_eq!(event["tokens_before"], 1200);
+        assert_eq!(event["tokens_after"], 400);
+        assert_eq!(event["spill_path"], "/tmp/spill.txt");
+        assert_eq!(event["at_ms"], 12345);
     }
 
     #[test]

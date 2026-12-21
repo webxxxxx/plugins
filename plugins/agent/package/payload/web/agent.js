@@ -148,6 +148,7 @@ const view = {
   atMenuTimer: null,
   atMenuRequest: 0,
   compactions: [],
+  contextMaintenance: [],
   slashData: null,
   slashMenu: null,
   slashItems: [],
@@ -1887,6 +1888,33 @@ function cacheHitSummary(usage) {
   return { hit, total, percent: Math.round((hit / total) * 100) };
 }
 
+const CONTEXT_MAINTENANCE_LABELS = {
+  tool_result_pruned: '工具结果已修剪',
+  tool_result_spilled: '工具结果已写入 spill',
+  summary_retry: '摘要重试',
+  summary_degraded: '摘要降级',
+  overflow_recovery: '溢出恢复',
+  active_state_reattached: '活跃状态已重挂',
+};
+
+function contextMaintenanceLabel(kind) {
+  return CONTEXT_MAINTENANCE_LABELS[kind] || kind || '上下文维护';
+}
+
+function contextMaintenanceLine(event) {
+  const label = contextMaintenanceLabel(event?.kind);
+  const detail = event?.detail ? `：${event.detail}` : '';
+  const metrics = [];
+  if (event?.tokens_before != null && event?.tokens_after != null) {
+    metrics.push(`tokens ${event.tokens_before} → ${event.tokens_after}`);
+  }
+  if (event?.chars_before != null && event?.chars_after != null) {
+    metrics.push(`${event.chars_before} → ${event.chars_after} 字符`);
+  }
+  if (event?.spill_path) metrics.push(`spill ${event.spill_path}`);
+  return `上下文维护：${label}${detail}${metrics.length ? `（${metrics.join('；')}）` : ''}`;
+}
+
 function applyContextUsage(data) {
   if (!data || typeof data !== 'object') return;
   if (data.context_tokens !== undefined) {
@@ -1935,6 +1963,12 @@ function updateSidebarUsage() {
   const cacheLine = cache
     ? `prompt cache 命中 ${cache.percent}%（${formatTokenCount(cache.hit)} / ${formatTokenCount(cache.total)}）`
     : 'prompt cache 暂无命中数据';
+  const lastMaintenance = view.contextMaintenance?.length
+    ? view.contextMaintenance[view.contextMaintenance.length - 1]
+    : null;
+  const maintenanceLine = lastMaintenance
+    ? `最近上下文维护：${contextMaintenanceLine(lastMaintenance).replace(/^上下文维护：/, '')}`
+    : '最近上下文维护：暂无';
   const thresholdPercent = threshold > 0 ? Math.round((threshold / windowSize) * 100) : 0;
   node.title = [
     `上下文占用 ${percent}%（约 ${tokens} / ${windowSize} tokens）`,
@@ -1943,6 +1977,7 @@ function updateSidebarUsage() {
       : '未配置自动压缩阈值',
     cumulative,
     cacheLine,
+    maintenanceLine,
     view.running || view.activeTab !== 'main'
       ? '当前不可手动压缩'
       : '点击或输入 /compact 手动压缩',
@@ -7209,6 +7244,7 @@ function applyState(data) {
     view.pendingAttachments = [];
     view.pendingApprovals = [];
     view.compactions = [];
+    view.contextMaintenance = [];
     view.imagePreviews.clear();
   }
   view.running = Boolean(data.running);
@@ -7251,6 +7287,9 @@ function applyState(data) {
     ? data.pending_approvals
     : [];
   view.compactions = Array.isArray(data.compactions) ? data.compactions : [];
+  view.contextMaintenance = Array.isArray(data.context_maintenance)
+    ? data.context_maintenance
+    : [];
   if (Array.isArray(data.sessions)) {
     view.sessions = data.sessions;
     observeSessionStates(view.sessions);
@@ -8095,6 +8134,13 @@ function handleAgentEvent(params) {
       );
       refreshContextUsage();
       break;
+    case 'context_maintenance': {
+      view.contextMaintenance = [...(view.contextMaintenance ?? []), event].slice(-50);
+      appendStreamingContent(contextMaintenanceLine(event), 'agent-compaction');
+      updateSidebarUsage();
+      refreshContextUsage();
+      break;
+    }
     case 'steered':
       // 本地已乐观显示插话气泡；权威消息在 turn_done/state 中到达。
       break;

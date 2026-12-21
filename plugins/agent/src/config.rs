@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 33] = [
+const CONFIG_KEYS: [&str; 36] = [
     "base_url",
     "api_key",
     "model",
@@ -42,6 +42,9 @@ const CONFIG_KEYS: [&str; 33] = [
     "skill_reload_budget_chars",
     "session_notes_max_chars",
     "summary_max_retries",
+    "context_spill_enabled",
+    "context_prune_enabled",
+    "context_compaction_enabled",
     "system_prompt",
     "workspace_instructions",
 ];
@@ -126,6 +129,10 @@ pub struct Config {
     pub session_notes_max_chars: usize,
     /// 摘要请求失败/溢出后的最大重试次数。
     pub summary_max_retries: usize,
+    /// 回滚开关：spill、修剪、摘要压缩。
+    pub context_spill_enabled: bool,
+    pub context_prune_enabled: bool,
+    pub context_compaction_enabled: bool,
     pub system_prompt: String,
     pub workspace_instructions: bool,
 }
@@ -177,6 +184,9 @@ impl Default for Config {
             skill_reload_budget_chars: 12_000,
             session_notes_max_chars: 32_768,
             summary_max_retries: 2,
+            context_spill_enabled: true,
+            context_prune_enabled: true,
+            context_compaction_enabled: true,
             system_prompt: String::new(),
             workspace_instructions: true,
         }
@@ -416,6 +426,15 @@ impl Config {
             config.summary_max_retries =
                 integer_value(value, "summary_max_retries", 0, 10)? as usize;
         }
+        if let Some(value) = object.get("context_spill_enabled") {
+            config.context_spill_enabled = bool_value(value, "context_spill_enabled")?;
+        }
+        if let Some(value) = object.get("context_prune_enabled") {
+            config.context_prune_enabled = bool_value(value, "context_prune_enabled")?;
+        }
+        if let Some(value) = object.get("context_compaction_enabled") {
+            config.context_compaction_enabled = bool_value(value, "context_compaction_enabled")?;
+        }
         if let Some(value) = object.get("system_prompt") {
             config.system_prompt = value
                 .as_str()
@@ -548,6 +567,12 @@ fn string_value(value: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{key} must be a string"))
 }
 
+fn bool_value(value: &Value, key: &str) -> Result<bool, String> {
+    value
+        .as_bool()
+        .ok_or_else(|| format!("{key} must be a boolean"))
+}
+
 fn integer_value(
     value: &Value,
     key: &str,
@@ -658,7 +683,10 @@ mod tests {
             "skill_max_chars": 10000,
             "skill_reload_budget_chars": 4000,
             "session_notes_max_chars": 16000,
-            "summary_max_retries": 4
+            "summary_max_retries": 4,
+            "context_spill_enabled": false,
+            "context_prune_enabled": false,
+            "context_compaction_enabled": false
         }))
         .expect("context config");
         assert_eq!(context.context_window, 200_000);
@@ -679,6 +707,9 @@ mod tests {
         assert_eq!(context.skill_reload_budget_chars, 4_000);
         assert_eq!(context.session_notes_max_chars, 16_000);
         assert_eq!(context.summary_max_retries, 4);
+        assert!(!context.context_spill_enabled);
+        assert!(!context.context_prune_enabled);
+        assert!(!context.context_compaction_enabled);
         let defaults = Config::default();
         assert_eq!(defaults.compaction_threshold, 0);
         assert_eq!(defaults.overflow_retries, 1);
@@ -690,6 +721,9 @@ mod tests {
         assert_eq!(defaults.skill_reload_budget_chars, 12_000);
         assert_eq!(defaults.session_notes_max_chars, 32_768);
         assert_eq!(defaults.summary_max_retries, 2);
+        assert!(defaults.context_spill_enabled);
+        assert!(defaults.context_prune_enabled);
+        assert!(defaults.context_compaction_enabled);
         assert!(Config::parse_value(&json!({"overflow_retries": 6})).is_err());
         assert!(Config::parse_value(&json!({"keep_recent_messages": 1001})).is_err());
         assert!(Config::parse_value(&json!({"context_window": 1000})).is_err());
@@ -719,6 +753,9 @@ mod tests {
         assert!(Config::parse_value(&json!({"skill_max_chars": 0})).is_err());
         assert!(Config::parse_value(&json!({"summary_max_retries": 11})).is_err());
         assert!(Config::parse_value(&json!({"session_notes_max_chars": 0})).is_err());
+        assert!(Config::parse_value(&json!({"context_spill_enabled": "yes"})).is_err());
+        assert!(Config::parse_value(&json!({"context_prune_enabled": 1})).is_err());
+        assert!(Config::parse_value(&json!({"context_compaction_enabled": null})).is_err());
     }
 
     #[test]

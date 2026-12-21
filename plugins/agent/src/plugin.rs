@@ -779,6 +779,60 @@ fn compactions_json(records: &[SessionRecord]) -> Value {
     )
 }
 
+fn context_maintenance_json(records: &[SessionRecord]) -> Value {
+    Value::Array(
+        records
+            .iter()
+            .filter_map(|record| match record {
+                SessionRecord::ContextMaintenance {
+                    turn_id,
+                    kind,
+                    detail,
+                    tokens_before,
+                    tokens_after,
+                    chars_before,
+                    chars_after,
+                    spill_path,
+                    at_ms,
+                } => Some(json!({
+                    "turn_id": turn_id.to_string(),
+                    "kind": kind,
+                    "detail": detail,
+                    "tokens_before": tokens_before,
+                    "tokens_after": tokens_after,
+                    "chars_before": chars_before,
+                    "chars_after": chars_after,
+                    "spill_path": spill_path,
+                    "at_ms": at_ms,
+                })),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+fn context_policy_json(policy: &ContextPolicy) -> Value {
+    json!({
+        "context_window": policy.context_window,
+        "compaction_threshold": policy.compaction_threshold,
+        "keep_recent_messages": policy.keep_recent_messages,
+        "keep_recent_tokens": policy.keep_recent_tokens,
+        "output_reserve_tokens": policy.output_reserve_tokens,
+        "headroom_tokens": policy.headroom_tokens,
+        "min_reclaim_tokens": policy.min_reclaim_tokens,
+        "overflow_retries": policy.overflow_retries,
+        "tool_result_prune_threshold_chars": policy.tool_result_prune_threshold_chars,
+        "spill_threshold_chars": policy.spill_threshold_chars,
+        "spill_enabled": policy.spill_enabled,
+        "prune_enabled": policy.prune_enabled,
+        "compaction_enabled": policy.compaction_enabled,
+        "skill_max_chars": policy.skill_max_chars,
+        "skill_reload_budget_chars": policy.skill_reload_budget_chars,
+        "session_notes_max_chars": policy.session_notes_max_chars,
+        "summary_max_retries": policy.summary_max_retries,
+    })
+}
+
 /// 把当前聚焦会话移出 active：运行中则保留到 background，空闲则关闭并返回其 ID。
 fn retire_active(state: &mut InnerState) -> Option<SessionId> {
     let old = state.active.take()?;
@@ -1645,6 +1699,57 @@ fn configured_host_catalog(
         .with_project_rules(project_rules)
 }
 
+fn context_policy_from_config(config: &Config) -> ContextPolicy {
+    let mut context_policy = ContextPolicy::new(config.context_window)
+        .with_overflow_retries(config.overflow_retries)
+        .with_skill_limits(config.skill_max_chars, config.skill_reload_budget_chars)
+        .with_session_notes_max_chars(config.session_notes_max_chars)
+        .with_summary_max_retries(config.summary_max_retries)
+        .with_context_toggles(
+            config.context_spill_enabled,
+            config.context_prune_enabled,
+            config.context_compaction_enabled,
+        );
+    if config.output_reserve_tokens > 0 {
+        context_policy =
+            context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
+    }
+    if config.headroom_tokens > 0 {
+        context_policy = context_policy.with_headroom_tokens(config.headroom_tokens);
+    }
+    if config.compaction_threshold > 0 {
+        context_policy = context_policy.with_compaction_threshold(config.compaction_threshold);
+    }
+    if config.keep_recent_messages > 0 {
+        context_policy = context_policy.with_keep_recent_messages(config.keep_recent_messages);
+    }
+    if config.keep_recent_tokens > 0 {
+        context_policy = context_policy.with_keep_recent_tokens(config.keep_recent_tokens);
+    }
+    if config.min_reclaim_tokens > 0 {
+        context_policy = context_policy.with_min_reclaim_tokens(config.min_reclaim_tokens);
+    }
+    if config.tool_result_prune_threshold_chars == 0 {
+        context_policy = context_policy.with_tool_result_prune(0, 0, 0);
+    } else {
+        context_policy = context_policy.with_tool_result_prune(
+            config.tool_result_prune_threshold_chars,
+            config.tool_result_prune_head_chars,
+            config.tool_result_prune_tail_chars,
+        );
+    }
+    if config.spill_threshold_chars == 0 {
+        context_policy = context_policy.with_spill_policy(0, 0, 0);
+    } else {
+        context_policy = context_policy.with_spill_policy(
+            config.spill_threshold_chars,
+            config.spill_preview_head_chars,
+            config.spill_preview_tail_chars,
+        );
+    }
+    context_policy
+}
+
 fn build_core(
     config: &Config,
     data_dir: &Path,
@@ -1764,52 +1869,7 @@ fn build_core(
     ) {
         core_config = core_config.with_tool(Arc::new(tool));
     }
-    let mut context_policy = ContextPolicy::new(config.context_window);
-    if config.output_reserve_tokens > 0 {
-        context_policy =
-            context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
-    }
-    if config.headroom_tokens > 0 {
-        context_policy = context_policy.with_headroom_tokens(config.headroom_tokens);
-    }
-    if config.compaction_threshold > 0 {
-        context_policy = context_policy.with_compaction_threshold(config.compaction_threshold);
-    }
-    if config.keep_recent_messages > 0 {
-        context_policy = context_policy.with_keep_recent_messages(config.keep_recent_messages);
-    }
-    if config.keep_recent_tokens > 0 {
-        context_policy = context_policy.with_keep_recent_tokens(config.keep_recent_tokens);
-    }
-    if config.min_reclaim_tokens > 0 {
-        context_policy = context_policy.with_min_reclaim_tokens(config.min_reclaim_tokens);
-    }
-    context_policy = context_policy.with_overflow_retries(config.overflow_retries);
-    if config.tool_result_prune_threshold_chars == 0 {
-        context_policy = context_policy.with_tool_result_prune(0, 0, 0);
-    } else {
-        context_policy = context_policy.with_tool_result_prune(
-            config.tool_result_prune_threshold_chars,
-            config.tool_result_prune_head_chars,
-            config.tool_result_prune_tail_chars,
-        );
-    }
-    if config.spill_threshold_chars == 0 {
-        context_policy = context_policy.with_spill_policy(0, 0, 0);
-    } else {
-        context_policy = context_policy.with_spill_policy(
-            config.spill_threshold_chars,
-            config.spill_preview_head_chars,
-            config.spill_preview_tail_chars,
-        );
-    }
-    context_policy = context_policy
-        .with_skill_limits(
-            config.skill_max_chars,
-            config.skill_reload_budget_chars,
-        )
-        .with_session_notes_max_chars(config.session_notes_max_chars)
-        .with_summary_max_retries(config.summary_max_retries);
+    let context_policy = context_policy_from_config(config);
     core_config = core_config
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
@@ -2833,7 +2893,7 @@ impl AgentPlugin {
     }
 
     fn status_json(&self) -> Result<String, String> {
-        let (running, session_id, context) = self.runtime.block_on(async {
+        let (running, session_id, context, policy) = self.runtime.block_on(async {
             let active = {
                 let state = self.state.lock().await;
                 state.active.as_ref().map(|active| {
@@ -2843,11 +2903,13 @@ impl AgentPlugin {
             match active {
                 Some((running, id, session)) => {
                     let context = session.context_usage().await;
-                    (running, Some(id), Some(context))
+                    let policy = session.context_policy();
+                    (running, Some(id), Some(context), Some(policy))
                 }
-                None => (false, None, None),
+                None => (false, None, None, None),
             }
         });
+        let policy = policy.unwrap_or_else(|| context_policy_from_config(&self.config));
         Ok(json!({
             "ok": true,
             "workspace": self.workspace.to_string_lossy(),
@@ -2864,6 +2926,7 @@ impl AgentPlugin {
             "context_tokens": context.map(|usage| usage.tokens).unwrap_or(0),
             "context_window": context.map(|usage| usage.window).unwrap_or(0),
             "compaction_threshold": context.map(|usage| usage.compaction_threshold).unwrap_or(0),
+            "context_policy": context_policy_json(&policy),
             "max_concurrent_sessions": self.config.max_concurrent_sessions,
             "tool_metrics": self
                 .tool_metrics
@@ -2942,13 +3005,15 @@ impl AgentPlugin {
                 let state = self.state.lock().await;
                 session_running(&state, session_id)
             };
-            let (messages, compactions) = match loaded.as_ref() {
+            let (messages, compactions, context_maintenance) = match loaded.as_ref() {
                 Some(loaded) => (
                     messages_json(&loaded.messages),
                     compactions_json(&loaded.records),
+                    context_maintenance_json(&loaded.records),
                 ),
-                None => (json!([]), json!([])),
+                None => (json!([]), json!([]), json!([])),
             };
+            let policy = session.context_policy();
             let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
             let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
             let pending_approvals = self.bridge.pending_for_session(session_id);
@@ -3026,6 +3091,8 @@ impl AgentPlugin {
                 "messages_offset": messages_offset,
                 "user_turns_before": user_turns_before,
                 "compactions": compactions,
+                "context_maintenance": context_maintenance,
+                "context_policy": context_policy_json(&policy),
                 "pending_approvals": pending_approvals,
                 "sessions": sessions,
                 "last_user_at": last_user_at,
@@ -3634,6 +3701,7 @@ impl AgentPlugin {
                 .0
                 .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
             let compactions = compactions_json(&loaded.records);
+            let context_maintenance = context_maintenance_json(&loaded.records);
             let message_total = loaded.messages.len();
             let start = offset.min(message_total);
             let end = limit
@@ -3658,6 +3726,7 @@ impl AgentPlugin {
                 "offset": offset,
                 "limit": limit,
                 "compactions": compactions,
+                "context_maintenance": context_maintenance,
                 "workspace": loaded.meta.workspace.display().to_string(),
                 "project": project_for_workspace(&self.workspace, &loaded.meta.workspace),
                 "running": requested_running,
@@ -7343,7 +7412,8 @@ fn child_session_status(records: &[SessionRecord]) -> &'static str {
             SessionRecord::Usage { .. }
             | SessionRecord::ToolAudit { .. }
             | SessionRecord::Approval { .. }
-            | SessionRecord::ToolResultPruned { .. } => continue,
+            | SessionRecord::ToolResultPruned { .. }
+            | SessionRecord::ContextMaintenance { .. } => continue,
             SessionRecord::Error { .. } => return "failed",
             SessionRecord::Summary { .. } => return "interrupted",
             SessionRecord::Message { message, .. } => {
@@ -9961,6 +10031,23 @@ mod tests {
                 },
             ))
             .expect("append summary");
+        plugin
+            .runtime
+            .block_on(plugin.store.append(
+                session_id,
+                SessionRecord::ContextMaintenance {
+                    turn_id: TurnId::from(1),
+                    kind: "tool_result_pruned".to_string(),
+                    detail: "工具结果 tool-1 已修剪".to_string(),
+                    tokens_before: None,
+                    tokens_after: None,
+                    chars_before: Some(20_000),
+                    chars_after: Some(5_000),
+                    spill_path: Some("/tmp/spill.txt".to_string()),
+                    at_ms: 42,
+                },
+            ))
+            .expect("append maintenance");
         let bridge = Arc::clone(&plugin.bridge);
         plugin.runtime.spawn(async move {
             let _ = bridge
@@ -9986,6 +10073,16 @@ mod tests {
         assert_eq!(status["compaction_threshold"], 56_000);
         assert_eq!(status["context_tokens"], state["context_tokens"]);
         assert_eq!(state["compactions"][0]["content"], "SUMMARY_CONTENT");
+        assert_eq!(
+            state["context_policy"]["context_window"],
+            state["context_window"]
+        );
+        assert_eq!(state["context_policy"]["spill_enabled"], true);
+        assert_eq!(state["context_policy"]["prune_enabled"], true);
+        assert_eq!(state["context_policy"]["compaction_enabled"], true);
+        assert_eq!(state["context_maintenance"][0]["kind"], "tool_result_pruned");
+        assert_eq!(state["context_maintenance"][0]["at_ms"], 42);
+        assert_eq!(status["context_policy"]["compaction_threshold"], 56_000);
         let pending = state["pending_approvals"].as_array().expect("pending");
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0]["tool_call_id"], "pending-call");
