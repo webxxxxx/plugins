@@ -7293,7 +7293,8 @@ fn child_session_status(records: &[SessionRecord]) -> &'static str {
         match record {
             SessionRecord::Usage { .. }
             | SessionRecord::ToolAudit { .. }
-            | SessionRecord::Approval { .. } => continue,
+            | SessionRecord::Approval { .. }
+            | SessionRecord::ToolResultPruned { .. } => continue,
             SessionRecord::Error { .. } => return "failed",
             SessionRecord::Summary { .. } => return "interrupted",
             SessionRecord::Message { message, .. } => {

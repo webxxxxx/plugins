@@ -21,6 +21,27 @@ pub enum ModelError {
     Cancelled,
 }
 
+impl ModelError {
+    /// 是否为提供方明确的上下文窗口超限错误，可在压缩后重试一次。
+    pub fn is_context_window_exceeded(&self) -> bool {
+        let Self::Provider(message) = self else {
+            return false;
+        };
+        let lower = message.to_ascii_lowercase();
+        let mentions_limit = lower.contains("maximum context length")
+            || lower.contains("context length")
+            || lower.contains("context_length_exceeded")
+            || lower.contains("context window")
+            || lower.contains("too many tokens")
+            || lower.contains("prompt is too long")
+            || lower.contains("input length");
+        let rejected = lower.contains("http 400")
+            || lower.contains("http 413")
+            || lower.contains("context_length_exceeded");
+        mentions_limit && rejected
+    }
+}
+
 /// `agent-core` 公共 API 返回的错误。
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CoreError {

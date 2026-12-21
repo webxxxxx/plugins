@@ -116,6 +116,12 @@ pub enum SessionRecord {
     Usage { turn_id: TurnId, usage: Usage },
     /// 回合因核心错误终止时记录的错误概要。
     Error { turn_id: TurnId, message: String },
+    /// 工具结果在压缩前被头尾修剪后的模型可见内容；原始消息记录仍保留。
+    ToolResultPruned {
+        turn_id: TurnId,
+        tool_call_id: String,
+        content: String,
+    },
 }
 
 impl SessionRecord {
@@ -126,7 +132,8 @@ impl SessionRecord {
             | SessionRecord::ToolAudit { turn_id, .. }
             | SessionRecord::Summary { turn_id, .. }
             | SessionRecord::Usage { turn_id, .. }
-            | SessionRecord::Error { turn_id, .. } => *turn_id,
+            | SessionRecord::Error { turn_id, .. }
+            | SessionRecord::ToolResultPruned { turn_id, .. } => *turn_id,
         }
     }
 
@@ -574,12 +581,11 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
             break;
         };
         let record = match kind {
-            "message" | "approval" | "tool_audit" | "summary" | "usage" => {
-                match serde_json::from_value::<SessionRecord>(value) {
-                    Ok(record) => Some(record),
-                    Err(_) => break,
-                }
-            }
+            "message" | "approval" | "tool_audit" | "summary" | "usage" | "error"
+            | "tool_result_pruned" => match serde_json::from_value::<SessionRecord>(value) {
+                Ok(record) => Some(record),
+                Err(_) => break,
+            },
             _ => None,
         };
         if let Some(record) = record {
