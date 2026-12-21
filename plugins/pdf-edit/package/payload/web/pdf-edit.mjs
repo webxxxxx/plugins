@@ -884,22 +884,30 @@ async function focusDraft(draft) {
  */
 function parseCommitErrors(message) {
   const text = String(message ?? '').trim();
-  try {
-    const parsed = JSON.parse(text);
-    if (parsed && Array.isArray(parsed.errors) && parsed.errors.length) {
-      return {
-        structured: true,
-        errors: parsed.errors.map((raw) => ({
-          kind: typeof raw?.kind === 'string' ? raw.kind : null,
-          index: Number.isInteger(raw?.index) ? raw.index : null,
-          id: typeof raw?.id === 'string' ? raw.id : null,
-          // 用户看到的每一处原因都过同一条 `explain`（机器短语 → 人话），免得顶部是原文、结论是译文。
-          message: explain(String(raw?.message ?? '（插件没给原因）')),
-        })),
-      };
+  // 信封外面可能还包着宿主的话（hook 形态的失败是 `the hook exited exit code: 1: pdf-edit：{…}`），
+  // 所以先按整段解析，不行再把 `{…}` 那一段切出来试 —— 别让标红因为一层前缀就失效。
+  const candidates = [text];
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1));
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && Array.isArray(parsed.errors) && parsed.errors.length) {
+        return {
+          structured: true,
+          errors: parsed.errors.map((raw) => ({
+            kind: typeof raw?.kind === 'string' ? raw.kind : null,
+            index: Number.isInteger(raw?.index) ? raw.index : null,
+            id: typeof raw?.id === 'string' ? raw.id : null,
+            // 用户看到的每一处原因都过同一条 `explain`（机器短语 → 人话），免得顶部是原文、结论是译文。
+            message: explain(String(raw?.message ?? '（插件没给原因）')),
+          })),
+        };
+      }
+    } catch (error) {
+      // 这一段不是 `{"errors":[…]}` 的信封：接着试下一段，都不成就是整批级失败（走下面的分支）。
     }
-  } catch (error) {
-    // 不是 `{"errors":[…]}` 的信封：走下面的整批级失败分支。
   }
   return {
     structured: false,
@@ -1024,12 +1032,16 @@ function writeRootOf() {
   return (state.doc && state.doc.write_root) || null;
 }
 
-/** `write_root` 未配置时顶部显式提示「另存可写到任意路径」；配了就不提，别制造噪音。 */
+/** `write_root` 未配置时顶部显式提示「另存可写到任意路径」；配了就不提，别制造噪音。
+ *  顺手改「另存路径」的占位文案：没有 write_root 就没有默认落点，留空是不行的。 */
 function paintWriteRootWarn() {
   const box = $('write-root-warn');
   const warn = Boolean(state.doc) && !writeRootOf();
   box.hidden = !warn;
   box.textContent = warn ? '插件的 write_root 未配置：另存可写到任意路径（没有边界保护）。' : '';
+  $('save-path').placeholder = warn
+    ? '必须填一个路径（write_root 未配置，没有默认落点）'
+    : '留空 = write_root 下的原文件名';
 }
 
 /** 两个提交按钮能不能点：要有文档、不在忙、源没过期。 */
@@ -1157,9 +1169,17 @@ function commitBlocker(mode) {
   if (!state.drafts.length) {
     return '还没有改动可提交：草稿清单是空的 —— 先在右侧改一处文字或字段（没改、改回原值都不攒草稿）。';
   }
-  if (mode === 'save-as' && !$('save-path').value.trim() && state.path) {
-    // 源已经是 write_root 下那份文件：out 留空会指回它自己（要么覆盖自己，要么报「目标已存在」）。
-    return '源已经是 write_root 下那份文件：另存请填一个新的相对路径。';
+  if (mode === 'save-as') {
+    const rel = $('save-path').value.trim();
+    // 没有 write_root 就没有「默认落点」：留空时插件只能把产物指回源文件自己（那份已存在 → 报错），
+    // 所以在页面上先拦下来说清楚，别把一个看不懂的失败丢回给用户。
+    if (!rel && !writeRootOf()) {
+      return '插件的 write_root 未配置：另存要填一个路径（没有 write_root 就没有默认落点）。';
+    }
+    if (!rel && state.path) {
+      // 源已经是 write_root 下那份文件：out 留空会指回它自己（要么覆盖自己，要么报「目标已存在」）。
+      return '源已经是 write_root 下那份文件：另存请填一个新的相对路径。';
+    }
   }
   return '';
 }
@@ -1187,6 +1207,9 @@ async function commit(mode) {
   if (mode === 'save-as') {
     const rel = $('save-path').value.trim();
     if (rel) args.out = rel;
+    // 源是刚上传的 blob 时，插件拿到的只是宿主落出来的一份临时副本（名字是内容哈希）——
+    // 认不出原文件名，所以「留空 = 原文件名」这一步在页面上补成显式的 out。
+    else if (state.blobId && state.file) args.out = state.file.name;
     if ($('save-overwrite').checked) args.overwrite = true;
   }
   const draftCount = state.drafts.length;

@@ -209,6 +209,31 @@ fn edit_default_saves_under_write_root() {
 }
 
 #[test]
+fn edit_without_out_and_without_write_root_refuses() {
+    let root = tmpdir("no-write-root-no-out");
+    let read_root = root.join("in");
+    fs::create_dir_all(&read_root).unwrap();
+    write_min_pdf(&read_root.join("a.pdf"));
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+    })))
+    .expect("config");
+
+    let out = app.call("edit", &json!({ "path": "a.pdf" }));
+    let text = show(&out);
+    assert!(
+        is_error(&out),
+        "没有 write_root 又没给 out 应当报错: {text}"
+    );
+    assert!(
+        text.contains("write_root 未配置"),
+        "错因要说清楚是缺 write_root，而不是「目标已存在」: {text}"
+    );
+    assert!(read_root.join("a.pdf").exists(), "源文件原样留着");
+}
+
+#[test]
 fn edit_refuses_overwrite_by_default() {
     let root = tmpdir("overwrite");
     let read_root = root.join("in");

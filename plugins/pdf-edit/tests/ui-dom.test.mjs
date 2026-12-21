@@ -4,7 +4,8 @@
 //   改文字行攒草稿 → 预检标红并拦下提交 → 原地改掉红字 → 单独移除草稿 →
 //   提交被插件打回（结构化 errors[] 标红到草稿项）→ 保存（output: "blob" + 下载）→
 //   表单字段 / 下拉 / 图片替换草稿 → 另存（output: "file" + out + overwrite）→
-//   旋转页（/Rotate = 90）降级 → write_root 未配置的提示 + 另存路径留空不发 out。
+//   旋转页（/Rotate = 90）降级 → write_root 未配置的提示 + 另存路径留空被拦下（不发 edit）、
+//   填了路径才另存。改文字行那两步分别走「回车记入草稿」与「不点记入草稿直接点保存」。
 //
 // 范式照 plugins/deck/tests/ui-dom.test.mjs：node 起本地 http 服务真实页面、把 `plugin-ui.mjs`
 // 换成桩（固定的 inspect / render / edit / upload / download）、headless Edge/Chrome 打开真实
@@ -449,7 +450,8 @@ function browserCheck() {
         text: byId('editbar-text').value,
       });
 
-      // 11) write_root 未配置：顶部明说另存没有边界保护；另存路径留空就不发 out
+      // 11) write_root 未配置：顶部明说另存没有边界保护；另存路径留空被页面上拦下（不发 edit），
+      //     填了路径才另存（out 就是填的那个）
       globalThis.__pdfStubData.noWriteRoot = true;
       handFiles('file', 'second.pdf', 'application/pdf', [37, 80, 68, 70]);
       await until('第二份文档读进来', () => byId('doc-name').textContent === 'second.pdf');
@@ -465,11 +467,19 @@ function browserCheck() {
       byId('save-path').value = '';
       byId('save-overwrite').checked = false;
       byId('btn-save-as').click();
+      put('saveasemptyoutblocked', {
+        edits: callsOf('edit').length,
+        tone: byId('save-result').className,
+        mentions: byId('save-result').textContent.includes('write_root 未配置'),
+        placeholder: byId('save-path').placeholder.includes('必须填'),
+      });
+      byId('save-path').value = 'second-out.pdf';
+      byId('btn-save-as').click();
       await until(
-        '留空路径的另存成功',
+        '填了路径的另存成功',
         () => byId('save-result').className.includes('ok') && draftRows() === 0 && idle(),
       );
-      put('saveasemptyout', callsOf('edit')[3].args);
+      put('saveaswithpath', callsOf('edit')[3].args);
     } catch (error) {
       put('error', String(error && error.message ? error.message : error));
     }
@@ -700,9 +710,16 @@ await runCheck(browser, {
   rotatepage: { warn: true, mentions90: true, boxes: 0, label: '第 2 / 2 页' },
   rotateselect: { editbar: true, target: '文字行 p1-l0', text: 'Rotated' },
 
-  // 11) write_root 未配置 → 顶部提示；另存路径留空就不发 out
+  // 11) write_root 未配置 → 顶部提示 + 占位文案说明要填路径；留空另存被页面拦下（不发 edit），
+  //     填了路径才另存，out 就是填的那个
   writerootwarn: { visible: true, mentionsWriteRoot: true },
-  saveasemptyout: { path: { $blob: PDF2 }, edits: [{ id: 'p0-l0', text: 'Hello there' }], output: 'file' },
+  saveasemptyoutblocked: { edits: 3, tone: 'save-result bad', mentions: true, placeholder: true },
+  saveaswithpath: {
+    path: { $blob: PDF2 },
+    edits: [{ id: 'p0-l0', text: 'Hello there' }],
+    output: 'file',
+    out: 'second-out.pdf',
+  },
 });
 
 console.log('pdf-edit 插件页 DOM 回归通过：上传 / 叠框 / 选中 / 草稿 / 预检 / 标红 / 保存 / 另存 / 旋转页 / write_root');

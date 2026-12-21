@@ -152,24 +152,30 @@ impl PdfEdit {
             .get("out")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
-        let target = match explicit {
-            Some(out) => {
-                let p = PathBuf::from(out);
-                match &self.write_root {
-                    Some(wr) if !p.is_absolute() => wr.join(p),
-                    _ => p,
+        let target =
+            match explicit {
+                Some(out) => {
+                    let p = PathBuf::from(out);
+                    match &self.write_root {
+                        Some(wr) if !p.is_absolute() => wr.join(p),
+                        _ => p,
+                    }
                 }
-            }
-            None => {
-                let name = input
-                    .file_name()
-                    .ok_or_else(|| "无法确定输出文件名".to_string())?;
-                match &self.write_root {
-                    Some(wr) => wr.join(name),
-                    None => input.with_file_name(name),
+                None => {
+                    let name = input
+                        .file_name()
+                        .ok_or_else(|| "无法确定输出文件名".to_string())?;
+                    match &self.write_root {
+                        Some(wr) => wr.join(name),
+                        // 没有 write_root 就没有「默认落点」：再往下猜只能猜回源文件自己（那份已存在，
+                        // 要么报「目标已存在」要么把源盖了），所以直接说清楚要 out。
+                        None => return Err(
+                            "另存要给 out：write_root 未配置，没有默认落点（也不会写回源文件自己）"
+                                .to_string(),
+                        ),
+                    }
                 }
-            }
-        };
+            };
         if let Some(wr) = &self.write_root {
             let wr_canon =
                 std::fs::canonicalize(wr).map_err(|e| format!("write_root 不可用：{e}"))?;
