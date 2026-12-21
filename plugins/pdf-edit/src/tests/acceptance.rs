@@ -351,19 +351,28 @@ fn corpus_encrypted_pdf_is_a_real_encrypted_file() {
     let doc = lopdf::Document::load(&path).expect("lopdf 应能打开（空用户密码）");
     assert!(doc.was_encrypted(), "lopdf 应识别出文件原本是加密的");
 
-    // 如实记录现状：当前 inspect 用 pdf_oxide 打开，空用户密码下能直接解密，
-    // 于是它像普通 PDF 一样返回文字，既不报错、也没有「这是加密文件」的标记。
-    // 票 09 会把它换成明确的拒绝原因（那时这条断言要跟着改成「报错/拒绝」）。
-    let snap = inspect_any(&path);
-    assert_eq!(snap["page_count"], 1, "现状：加密文件仍被当成普通 PDF 打开");
-    assert_eq!(snap["pages"][0]["editable"], true);
-    let texts: Vec<&str> = snap["pages"][0]["lines"]
-        .as_array()
-        .expect("lines")
-        .iter()
-        .map(|l| l["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(texts, vec!["Encrypted page"], "现状：加密文件的文字照样被抽出来");
+    // 票 09：加密 PDF 一律拒绝（User Story 14：被拒绝 + 明确原因，不去绕安全）。
+    // 这份语料的 /P 只有 PRINTABLE | COPYABLE，不含「modify contents」位 → 权限禁止修改。
+    let mut app = crate::PdfEdit::from_config(None).expect("config");
+    let out = app.call("inspect", &json!({ "path": path.to_string_lossy() }));
+    assert!(is_error(&out), "加密 PDF 的 inspect 应拒绝: {}", show(&out));
+    let msg = match out {
+        ToolOutcome::Error(e) => e,
+        other => panic!("expected Error, got {}", show(&other)),
+    };
+    assert!(
+        msg.contains("[permissions_deny_modify]"),
+        "应报「权限禁止修改」的稳定短语，实际：{msg}"
+    );
+
+    // edit 同样拒绝，且不生成输出文件。
+    let target = root.join("encrypted-out.pdf");
+    let out = app.call(
+        "edit",
+        &json!({ "path": path.to_string_lossy(), "out": target.to_string_lossy() }),
+    );
+    assert!(is_error(&out), "加密 PDF 的 edit 应拒绝: {}", show(&out));
+    assert!(!target.exists(), "被拒绝的 edit 不应生成输出文件");
 }
 
 // ---------- 7. 坐标口径（规格：对外一律左上原点、单位 pt） ----------

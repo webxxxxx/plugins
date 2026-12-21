@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod forms;
+mod guard;
 mod images;
 mod metrics;
 
@@ -143,6 +144,11 @@ impl PdfEdit {
             ));
         }
 
+        // 票 09：加密 / 权限受限 → 拒绝并给出原因（User Story 14：不去绕安全）。
+        if let Some(msg) = guard::rejection(&path) {
+            return ToolOutcome::error(msg);
+        }
+
         let mut editor = match pdf_oxide::editor::DocumentEditor::open(&path) {
             Ok(e) => e,
             Err(e) => return ToolOutcome::error(format!("打开 PDF 失败：{e}")),
@@ -162,15 +168,36 @@ impl PdfEdit {
         };
         let mut pages = Vec::new();
         for page_index in 0..page_count {
+            // 字段/图片清单只依赖 lopdf 侧，先算好：无文字层的页要靠图片判「扫描页」。
+            let page_fields: Vec<Value> = form_slots
+                .iter()
+                .filter(|s| s.page == page_index as u32)
+                .map(|s| s.to_json())
+                .collect();
+            let page_images: Vec<Value> = image_slots
+                .iter()
+                .filter(|s| s.page == page_index as u32)
+                .map(|s| s.to_json())
+                .collect();
             let mut lines = Vec::new();
             let mut editable = false;
+            let mut no_text_layer = false;
             let mut reason = String::new();
             let page_area = lopdf_doc.as_ref().and_then(|d| page_box_of(d, page_index as u32));
             match editor.get_page(page_index) {
                 Ok(page) => {
                     let texts = page.find_text(|_| true);
                     if texts.is_empty() {
-                        reason = "no text layer (scanned page?)".to_string();
+                        no_text_layer = true;
+                        // 没有文字层：有图 = 扫描页，指引调用方先跑 ocr 插件（票 09 只预留口子，
+                        // 插件自己不调别的插件、也不内嵌 OCR）；没图 = 保留原来的文案。
+                        reason = if page_images.is_empty() {
+                            "no text layer (scanned page?)".to_string()
+                        } else {
+                            "无文字层（扫描页）：需要 OCR，请先用 ocr 插件把本页图片转成文字行，\
+                             再把文字行交给 edit"
+                                .to_string()
+                        };
                     } else {
                         editable = true;
                         for (i, t) in texts.iter().enumerate() {
@@ -191,23 +218,18 @@ impl PdfEdit {
                     }
                 }
                 Err(e) => {
-                    return ToolOutcome::error(format!("页 {page_index} 解析失败：{e}"));
+                    // 票 09：页级解析失败不再让整个 inspect 失败 —— 该页标不可编辑 + 原因，
+                    // 其余页照常返回。拿不到该页的文字层，所以不按扫描页建议 OCR。
+                    reason = format!("页解析失败：{e}");
                 }
             }
-            let page_fields: Vec<Value> = form_slots
-                .iter()
-                .filter(|s| s.page == page_index as u32)
-                .map(|s| s.to_json())
-                .collect();
-            let page_images: Vec<Value> = image_slots
-                .iter()
-                .filter(|s| s.page == page_index as u32)
-                .map(|s| s.to_json())
-                .collect();
+            // 扫描页 = 没有文字层但有图片（建议调用方先跑 ocr 插件）。
+            let ocr_suggested = no_text_layer && !page_images.is_empty();
             pages.push(json!({
                 "page": page_index,
                 "editable": editable,
                 "reason": reason,
+                "ocr_suggested": ocr_suggested,
                 "lines": lines,
                 "fields": page_fields,
                 "images": page_images,
@@ -241,6 +263,10 @@ impl PdfEdit {
                 size,
                 self.max_bytes
             ));
+        }
+        // 票 09：加密 / 权限受限 → 在拿到锁、检查 overwrite 之前就拒绝（一个字节都不写盘）。
+        if let Some(msg) = guard::rejection(&path) {
+            return ToolOutcome::error(msg);
         }
         let target = match self.resolve_out(arguments, &path) {
             Ok(t) => t,

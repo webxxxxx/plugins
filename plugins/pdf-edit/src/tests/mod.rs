@@ -7,6 +7,7 @@
 //! - `glyph`：06 编不出来的字报错（逐字列出缺字，不静默换 `?`）
 //! - `forms`：07 表单字段清单 + `edit` 改已有字段值（不拍平、不新增字段）
 //! - `images`：08 图片清单 + `edit` 替换 / 新增 Image XObject
+//! - `guard`：票 09 加密 / 权限受限拒绝 + 不可编辑页 reason + 扫描页 ocr_suggested
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
 //! - `acceptance`：票 10 验收断言（只测外部行为 + 文本抽取比对）
 
@@ -19,6 +20,7 @@ mod boundary;
 mod corpus;
 mod forms;
 mod glyph;
+mod guard;
 mod images;
 mod reflow;
 mod style;

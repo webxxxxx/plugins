@@ -8,7 +8,9 @@
 //! - `write_narrow_subset_font_pdf`：窄子集字体（Differences 只登记 9 个字形、无 `/ToUnicode`）
 //! - `write_cjk_mapped_font_pdf`：靠自定义 `/ToUnicode` 编得出 CJK 码位的字体
 //! - `write_scanned_pdf`：整页一张图、**没有文字层**
-//! - `write_encrypted_pdf`：standard security handler 加密（空用户密码）
+//! - `write_encrypted_pdf`：standard security handler 加密（空用户密码，/P 不含「可修改」位）
+//! - `write_encrypted_modifiable_pdf`：同上但 /P 含「可修改」位（仍是加密文件）
+//! - `write_encrypted_password_pdf`：同上但用户密码非空（空密码打不开 → 需要密码）
 //!
 //! 全部 `pub(crate)`，供 `acceptance.rs` 与后续票的测试复用。
 
@@ -483,8 +485,31 @@ pub(crate) fn write_scanned_pdf(path: &Path) {
 // ---------- 6. 加密 ----------
 
 /// standard security handler 加密的 1 页 PDF（RC4-128，空用户密码，owner 密码 "owner"）。
+/// `/P` 只有 `PRINTABLE | COPYABLE`：不含「modify contents」位（P & 8 = 0）→ 权限禁止修改。
 pub(crate) fn write_encrypted_pdf(path: &Path) {
-    use lopdf::encryption::{EncryptionState, EncryptionVersion, Permissions};
+    use lopdf::encryption::Permissions;
+    write_encrypted_pdf_with(path, "", Permissions::PRINTABLE | Permissions::COPYABLE);
+}
+
+/// `/P` 允许修改（含 modify contents 位），但空用户密码、owner 密码 "owner"。
+/// 空密码就能解开 → 文件仍是加密的（本插件不做解密后写回）。
+pub(crate) fn write_encrypted_modifiable_pdf(path: &Path) {
+    use lopdf::encryption::Permissions;
+    write_encrypted_pdf_with(path, "", Permissions::all());
+}
+
+/// 用户密码非空（"secret"，owner 密码 "owner"）、/P 全开：空密码打不开 → 需要密码。
+pub(crate) fn write_encrypted_password_pdf(path: &Path) {
+    use lopdf::encryption::Permissions;
+    write_encrypted_pdf_with(path, "secret", Permissions::all());
+}
+
+fn write_encrypted_pdf_with(
+    path: &Path,
+    user_password: &str,
+    permissions: lopdf::encryption::Permissions,
+) {
+    use lopdf::encryption::{EncryptionState, EncryptionVersion};
 
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
@@ -506,9 +531,9 @@ pub(crate) fn write_encrypted_pdf(path: &Path) {
     let state = EncryptionState::try_from(EncryptionVersion::V2 {
         document: &doc,
         owner_password: "owner",
-        user_password: "",
+        user_password,
         key_length: 128,
-        permissions: Permissions::PRINTABLE | Permissions::COPYABLE,
+        permissions,
     })
     .expect("build encryption state");
     doc.encrypt(&state).expect("encrypt document");

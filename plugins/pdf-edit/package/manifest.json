@@ -18,7 +18,7 @@
   "capabilities": [
     {
       "name": "inspect",
-      "desc": "打开一个 PDF，逐页返回可编辑性、文字行清单（每行带 id、page、text、font、font_size、bbox）、表单字段清单（每个 Widget 字段带 id、name、type、bbox、value；type 由 /FT 映射为 text / checkbox / choice / signature / unknown）与图片清单（每张图带 id、name、bbox、size；id 是 p<页>-i<序号>，序号按该页内容流里图片 Do 的出现顺序；bbox 是按当前 CTM 算出来的显示矩形，左上原点、pt、[x, y, width, height]；size 是 Image 对象的 /Width /Height 像素尺寸；没有图片是空数组）。不可编辑页（无文字层）给出 reason。",
+      "desc": "打开一个 PDF，逐页返回可编辑性、文字行清单（每行带 id、page、text、font、font_size、bbox）、表单字段清单（每个 Widget 字段带 id、name、type、bbox、value；type 由 /FT 映射为 text / checkbox / choice / signature / unknown）与图片清单（每张图带 id、name、bbox、size；id 是 p<页>-i<序号>，序号按该页内容流里图片 Do 的出现顺序；bbox 是按当前 CTM 算出来的显示矩形，左上原点、pt、[x, y, width, height]；size 是 Image 对象的 /Width /Height 像素尺寸；没有图片是空数组）。不可编辑页（无文字层）给出 reason；扫描页（没有文字层但有图片）的 ocr_suggested 为 true，reason 里指引先由 ocr 插件把本页图片转成文字行（本插件不内嵌 OCR、也不调用其它插件），其余页 ocr_suggested 为 false。加密 / 权限受限的 PDF 会被拒绝并给出原因（[need_password] 需要密码 / [permissions_deny_modify] 权限禁止修改 / [encrypted_no_writeback] 加密文件不做解密后写回）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -55,6 +55,10 @@
                 },
                 "reason": {
                   "type": "string"
+                },
+                "ocr_suggested": {
+                  "type": "boolean",
+                  "description": "该页是否建议先做 OCR：没有文字层但有图片（扫描页）为 true，其余（含页解析失败）为 false"
                 },
                 "lines": {
                   "type": "array",
@@ -176,6 +180,8 @@
               "required": [
                 "page",
                 "editable",
+                "reason",
+                "ocr_suggested",
                 "lines",
                 "fields",
                 "images"
@@ -191,7 +197,7 @@
     },
     {
       "name": "edit",
-      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。带 edits 时原地改写内容流（不改操作序列）：text 改 Tj/TJ 字符串，insert / delete 在该行文本里增删字符，font_size / color / weight 改样式（按 inspect 的 id 或按文本 find 定位）；新文本按当前字体与字号量出来超过该行可用行宽（line_width，缺省 = 页宽 − 2 × 行起点 x）时，只在这一行内按行宽贪心重算断行（段落内重排，不流向相邻段落，不做整页流式排版），断行是 TL 行高 + T* 换行；字体既无嵌入度量、也不是标准 14 时降级为只改内容不重排，并在 warnings 里给一条中文提示（不报错）。新文本里有该字体编不出来的字（子集缺字）时整批不写盘，并在 errors[] 里逐字列出缺的字与字体名，不会静默替换成 ? 或丢掉；超宽到断不开（不可断的长词）、找不到目标或样式做不了也整批不写盘。另有 fields 时改已有 AcroForm 字段的值：文本字段写 /V（value 须字符串）；勾选框写 /V 与 /AS（value 须 true/false，开状态名取 /AP /N 里除 /Off 之外的那个，取不到用 /Yes）；下拉的 value 须在 /Opt 里（导出值或显示值都认），写 /V 与 /I。只改字段字典、不新增字段、不拍平（/Annots 与 Widget 注释原样保留），并在 /AcroForm 上置 /NeedAppearances true。另有 images 时替换 / 新增图片：给 id（inspect 的图片 id，如 p0-i0）是替换已有图片（默认保持原位置与原显示尺寸，同时给 bbox 则改成该位置与尺寸）；只给 bbox 是在 page（缺省 0）上新增。每次替换 / 新增都新建一个 FlateDecode + DeviceRGB 的 Image XObject 与一个不冲突的新资源名（沿用 Im<k> 递增），旧图片对象原样保留（不做原位资源槽复用）；源图用 image crate 解码 PNG / JPEG 成 RGB8，带 alpha 的 PNG 直接丢弃 alpha（不合成到白底）；新增在内容流末尾追加 q / cm / Do / Q，替换只改命中 Do 的操作数（给了 bbox 时再多插一个抵消原 CTM 的 cm），外面用 q…Q 包住、不污染页面其余 CTM。图片找不到 id、页越界、源图片越出 read_root、解码失败同样整批不写盘并返回 errors[]。edits / fields / images 可同时给，同样先全部算完再一次性落盘。",
+      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。带 edits 时原地改写内容流（不改操作序列）：text 改 Tj/TJ 字符串，insert / delete 在该行文本里增删字符，font_size / color / weight 改样式（按 inspect 的 id 或按文本 find 定位）；新文本按当前字体与字号量出来超过该行可用行宽（line_width，缺省 = 页宽 − 2 × 行起点 x）时，只在这一行内按行宽贪心重算断行（段落内重排，不流向相邻段落，不做整页流式排版），断行是 TL 行高 + T* 换行；字体既无嵌入度量、也不是标准 14 时降级为只改内容不重排，并在 warnings 里给一条中文提示（不报错）。新文本里有该字体编不出来的字（子集缺字）时整批不写盘，并在 errors[] 里逐字列出缺的字与字体名，不会静默替换成 ? 或丢掉；超宽到断不开（不可断的长词）、找不到目标或样式做不了也整批不写盘。另有 fields 时改已有 AcroForm 字段的值：文本字段写 /V（value 须字符串）；勾选框写 /V 与 /AS（value 须 true/false，开状态名取 /AP /N 里除 /Off 之外的那个，取不到用 /Yes）；下拉的 value 须在 /Opt 里（导出值或显示值都认），写 /V 与 /I。只改字段字典、不新增字段、不拍平（/Annots 与 Widget 注释原样保留），并在 /AcroForm 上置 /NeedAppearances true。另有 images 时替换 / 新增图片：给 id（inspect 的图片 id，如 p0-i0）是替换已有图片（默认保持原位置与原显示尺寸，同时给 bbox 则改成该位置与尺寸）；只给 bbox 是在 page（缺省 0）上新增。每次替换 / 新增都新建一个 FlateDecode + DeviceRGB 的 Image XObject 与一个不冲突的新资源名（沿用 Im<k> 递增），旧图片对象原样保留（不做原位资源槽复用）；源图用 image crate 解码 PNG / JPEG 成 RGB8，带 alpha 的 PNG 直接丢弃 alpha（不合成到白底）；新增在内容流末尾追加 q / cm / Do / Q，替换只改命中 Do 的操作数（给了 bbox 时再多插一个抵消原 CTM 的 cm），外面用 q…Q 包住、不污染页面其余 CTM。图片找不到 id、页越界、源图片越出 read_root、解码失败同样整批不写盘并返回 errors[]。edits / fields / images 可同时给，同样先全部算完再一次性落盘。加密 / 权限受限的 PDF 一律拒绝并给出原因，一个字节都不写盘：没有可用的空用户密码报「需要密码」（[need_password]）、/P 的 modify contents 位为 0 报「权限禁止修改」（[permissions_deny_modify]）、空密码可开且权限允许修改但文件仍是加密的报「不做解密后写回」（[encrypted_no_writeback]）。",
       "inputSchema": {
         "type": "object",
         "properties": {
