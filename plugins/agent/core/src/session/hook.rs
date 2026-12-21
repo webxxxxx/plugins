@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -158,8 +159,10 @@ impl SessionInner {
         let Some(handler) = &self.deps.approval_handler else {
             return Err(CoreError::ApprovalHandlerMissing);
         };
+        static HOOK_APPROVAL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let tool_name = format!("{kind}:{}", spec.name);
-        let tool_call_id = format!("{kind}:{}-{operation}", spec.name);
+        let sequence = HOOK_APPROVAL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let tool_call_id = format!("{kind}:{}-{operation}-{sequence}", spec.name);
         let arguments = json!({
             "kind": kind,
             "name": spec.name.clone(),
