@@ -33,7 +33,8 @@
 - 模型流超时：SSE 流只有在真正收到有效模型事件（文本/推理/工具调用/usage/结束）时才重置空闲计时；服务端只发 keepalive/注释时，超过 provider timeout 会报错并结束回合，前端不会一直停留在「运行中」。
 - 下一步建议：内置 `suggest_next_steps` 只读工具接收 2~4 条 `{intro, prompt, reason, gain, cost, priority}`，按 DSH 规则校验/截断/按推荐分排序并返回回执；Agent 从会话消息里的 `suggest_next_steps` 工具调用渲染输入框上方的建议气泡（悬停显示推荐分/理由/优点/缺点，点击把完整 prompt 填入输入框，关闭后当前调用不再显示，新调用/新会话恢复显示），不需要新增 SSE 或面板通道。设置 → 通用里的“下一步建议胶囊”开关只保存到插件 `data/preferences.json` 并控制界面显示，关闭后工具仍正常注册与调用。建议胶囊固定显示在 Deck 入口胶囊上方；Deck 右侧抽屉始终在最上层（z-index 230），不被胶囊遮挡。
 - 下一步建议只取最新一轮用户消息之后的 `suggest_next_steps` 调用；新一轮用户消息发出时立即清除旧建议，新回合没有新调用则不显示，避免旧建议跨轮残留。
-- 上下文 token 计量：采用保守的字符启发式估算（约 3 ASCII 字符/token，非 ASCII 1 字符/token，加消息/角色/工具结构开销）与提供方 prompt tokens 锚点（仅当提供方用量不低于请求表面估算，且只计入锚点后的表面增量）；侧栏底部设置与版本之间显示“上下文 占比% · 已用/窗口”，悬停显示自动压缩阈值与累计 tokens，接近阈值变琥珀色、达到阈值变红，空闲时可点击触发 /compact。自动压缩判定同样使用锚定后的上下文压力，用量缺失或异常时退回启发式估算。压缩触发时先把超过 8192 字符的工具结果修剪为头 4096 + 中间标记 + 尾 1024（JSONL 原文保持不变，模型历史通过 `tool_result_pruned` 记录恢复）；修剪后低于阈值则跳过摘要。提供方返回上下文超限错误时自动执行一次强制修剪/压缩并重试请求；`/compact` 也会先修剪。`read_file` 支持 `offset`/`limit` 分段且单次最多 128KB，`grep` 单行 300 字符、总输出 64KB。
+- 上下文 token 计量：采用保守的字符启发式估算（约 3 ASCII 字符/token，非 ASCII 1 字符/token，加消息/角色/工具结构开销）与提供方 prompt tokens 锚点（仅当提供方用量不低于请求表面估算，且只计入锚点后的表面增量）；侧栏底部设置与版本之间显示“上下文 占比% · 已用/窗口”，悬停显示自动压缩阈值、累计 tokens 与 prompt cache 命中率，接近阈值变琥珀色、达到阈值变红，空闲时可点击触发 /compact。默认压缩阈值为 `min(0.8×窗口, 窗口 − 输出预留 − 安全余量)`，近期保留预算为可用窗口的 16%。自动压缩判定同样使用锚定后的上下文压力，用量缺失或异常时退回启发式估算。压缩触发时先把超过配置阈值（默认 8192 字符）的工具结果从最近消息向前修剪为头 4096 + 中间标记 + 尾 1024（JSONL 原文保持不变，模型历史通过 `tool_result_pruned` 记录恢复）；修剪后低于阈值则跳过摘要，摘要预计回收不足 `min_reclaim_tokens` 时也不改写稳定前缀（溢出恢复除外）。提供方返回上下文超限错误时由 provider 归一化为稳定错误类型，自动执行强制修剪/压缩并重试（次数由 `overflow_retries` 配置）；`/compact` 也会先修剪。`Usage` 解析并累计 DeepSeek `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens` 与 OpenAI `prompt_tokens_details.cached_tokens`，在事件、状态与界面中展示命中率。`read_file` 支持 `offset`/`limit` 分段且单次最多 128KB，`grep` 单行 300 字符、总输出 64KB。
+- prompt cache 计量与稳定前缀：系统提示、运行时上下文与工具定义按稳定顺序发送，压缩摘要插在稳定系统头之后；DeepSeek 自动前缀缓存命中时返回 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，OpenAI 兼容字段 `prompt_tokens_details.cached_tokens` 同样解析，界面侧栏悬停与页脚显示会话累计命中率。已用 DeepSeek `deepseek-chat` 实测相同 506-token 前缀：首次命中 0，第二次起命中 256 tokens（流式与非流式一致）。
 - 审批与压缩恢复：`state` 返回 `pending_approvals` 与 `compactions`；刷新/重连后待审批卡片自动恢复并按 tool_call_id 去重，审批超时/处理后清理；JSONL 中的压缩摘要恢复为可折叠“上下文已压缩”卡片。
 - 审批中断恢复：会话恢复时若发现 assistant tool_calls 缺少对应 tool 结果，agent-core 会为缺失调用补齐中断说明的合成 tool 结果（不修改 JSONL、多次恢复幂等），避免后续模型请求因消息序列非法而报错；模型/回合错误在重渲染后保持可见，直到发送下一条任务或切换/新建会话。
 - 输入框斜杠自动补全：输入 `/` 或前缀时在输入框上方显示系统命令（`/clear`、`/compact`）与技能候选，显示图标/类型/描述/参数提示；ArrowUp/ArrowDown 选择、Enter/Tab 接受、Esc 关闭，鼠标可点击/悬停；只替换当前 token 并追加空格，不自动发送；只读标签页禁用，加载失败静默降级。
@@ -111,7 +112,17 @@
 | `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
 | `max_concurrent_sessions` | `4` | 允许同时运行的会话数量上限（1–16）；切换会话时后台会话继续运行 |
-| `context_window` | `128000` | 模型上下文窗口 tokens；压缩阈值默认取 3/4，近期保留预算取 1/4 |
+| `context_window` | `128000` | 模型上下文窗口 tokens；默认压缩阈值 `min(0.8×窗口, 窗口 − 输出预留 − 安全余量)`，近期保留预算为可用窗口的 16% |
+| `compaction_threshold` | `0` | 压缩阈值覆盖（tokens）；`0` 按上下文窗口自动推导 |
+| `keep_recent_messages` | `0` | 压缩后最多保留的最近消息条数；`0` 自动（8 条） |
+| `keep_recent_tokens` | `0` | 压缩后最近消息的 token 预算；`0` 自动（可用窗口的 16%） |
+| `output_reserve_tokens` | `0` | 为模型输出预留的 token；`0` 自动（最多 8192 且不超过窗口的 1/16） |
+| `headroom_tokens` | `0` | 额外安全余量；`0` 自动（最多 65536 且不超过窗口的 1/2） |
+| `min_reclaim_tokens` | `0` | 缓存感知闸门：摘要回收量低于该值时跳过（溢出恢复除外）；`0` 自动（窗口的 1%，至少 512） |
+| `overflow_retries` | `1` | 上下文窗口超限后强制压缩并重试的最大次数（0–5） |
+| `tool_result_prune_threshold_chars` | `8192` | 超过该字符数的工具结果在压缩前修剪为头+尾；`0` 禁用修剪 |
+| `tool_result_prune_head_chars` | `4096` | 修剪保留的头部字符数；头+尾必须小于阈值 |
+| `tool_result_prune_tail_chars` | `1024` | 修剪保留的尾部字符数；头+尾必须小于阈值 |
 | `shared_workspace`（Core 固定开启） | `true` | agent 插件允许多个会话共享同一项目工作区并行运行 |
 | `approval_timeout_secs` | `300` | 等待 UI 审批的超时；超时按拒绝处理 |
 

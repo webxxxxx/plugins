@@ -10,6 +10,9 @@ pub enum ModelError {
     /// provider 返回了错误。
     #[error("模型提供方错误：{0}")]
     Provider(String),
+    /// provider 明确返回上下文窗口超限（已由适配层归一化）。
+    #[error("模型上下文窗口超限：{0}")]
+    ContextWindowExceeded(String),
     /// provider 的响应或事件流不符合协议。
     #[error("模型提供方协议错误：{0}")]
     Protocol(String),
@@ -22,24 +25,34 @@ pub enum ModelError {
 }
 
 impl ModelError {
-    /// 是否为提供方明确的上下文窗口超限错误，可在压缩后重试一次。
+    /// 是否为提供方明确的上下文窗口超限错误，可在压缩后重试。
+    ///
+    /// 生产 provider 会在适配层把 HTTP/SSE 错误归一化为
+    /// [`ModelError::ContextWindowExceeded`]；这里保留对 `Provider` 文本的兜底，
+    /// 以兼容自定义 provider 与旧测试桩。
     pub fn is_context_window_exceeded(&self) -> bool {
-        let Self::Provider(message) = self else {
-            return false;
-        };
-        let lower = message.to_ascii_lowercase();
-        let mentions_limit = lower.contains("maximum context length")
-            || lower.contains("context length")
-            || lower.contains("context_length_exceeded")
-            || lower.contains("context window")
-            || lower.contains("too many tokens")
-            || lower.contains("prompt is too long")
-            || lower.contains("input length");
-        let rejected = lower.contains("http 400")
-            || lower.contains("http 413")
-            || lower.contains("context_length_exceeded");
-        mentions_limit && rejected
+        match self {
+            Self::ContextWindowExceeded(_) => true,
+            Self::Provider(message) => context_window_message(message, true),
+            _ => false,
+        }
     }
+}
+
+/// 判断错误文本是否描述上下文窗口超限；`rejected` 表示已确认是 4xx/错误事件。
+pub(crate) fn context_window_message(message: &str, rejected: bool) -> bool {
+    if !rejected {
+        return false;
+    }
+    let lower = message.to_ascii_lowercase();
+    let mentions_limit = lower.contains("maximum context length")
+        || lower.contains("context length")
+        || lower.contains("context_length_exceeded")
+        || lower.contains("context window")
+        || lower.contains("too many tokens")
+        || lower.contains("prompt is too long")
+        || lower.contains("input length");
+    mentions_limit
 }
 
 /// `agent-core` 公共 API 返回的错误。

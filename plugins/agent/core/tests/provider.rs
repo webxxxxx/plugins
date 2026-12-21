@@ -718,6 +718,103 @@ async fn does_not_retry_client_error_status() {
 }
 
 #[tokio::test]
+async fn parses_deepseek_prompt_cache_usage_fields() {
+    let chunks = vec![
+        FakeChunk::now(sse_json(json!({
+            "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]
+        }))),
+        FakeChunk::now(sse_json(json!({
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 5,
+                "total_tokens": 105,
+                "prompt_cache_hit_tokens": 64,
+                "prompt_cache_miss_tokens": 36
+            }
+        }))),
+        FakeChunk::now(sse_data("[DONE]")),
+    ];
+    let server = FakeServer::start(vec![FakeResponse::sse(chunks)]);
+    let provider = OpenAiProvider::new(base_config(server.base_url())).expect("provider");
+    let events = collect_events(&provider, vec![Message::user("hi")], Vec::new()).await;
+    let expected = Usage::new(100, 5).with_cache(64, 36);
+    assert!(events.contains(&ModelEvent::Usage(expected)));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ModelEvent::Done { usage: Some(usage), .. } if *usage == expected
+    )));
+}
+
+#[tokio::test]
+async fn parses_openai_prompt_cache_details_usage_fields() {
+    let chunks = vec![
+        FakeChunk::now(sse_json(json!({
+            "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]
+        }))),
+        FakeChunk::now(sse_json(json!({
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 5,
+                "total_tokens": 105,
+                "prompt_tokens_details": {"cached_tokens": 80}
+            }
+        }))),
+        FakeChunk::now(sse_data("[DONE]")),
+    ];
+    let server = FakeServer::start(vec![FakeResponse::sse(chunks)]);
+    let provider = OpenAiProvider::new(base_config(server.base_url())).expect("provider");
+    let events = collect_events(&provider, vec![Message::user("hi")], Vec::new()).await;
+    let expected = Usage::new(100, 5).with_cache(80, 20);
+    assert!(events.contains(&ModelEvent::Usage(expected)));
+    assert_eq!(expected.cache_hit_ratio(), Some(0.8));
+}
+
+#[tokio::test]
+async fn normalizes_http_context_window_error() {
+    let server = FakeServer::start(vec![FakeResponse::json(
+        400,
+        r#"{"error":{"message":"This model's maximum context length is 1048576 tokens. However, you requested 1301933 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}"#,
+    )]);
+    let provider = OpenAiProvider::new(base_config(server.base_url())).expect("provider");
+    let result = provider
+        .stream(ModelRequest::new(
+            vec![Message::user("hi")],
+            CancelToken::new(),
+        ))
+        .await;
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => panic!("HTTP context overflow should be normalized"),
+    };
+    assert!(matches!(
+        error,
+        ModelError::ContextWindowExceeded(ref message) if message.contains("maximum context length")
+    ));
+    assert!(error.is_context_window_exceeded());
+}
+
+#[tokio::test]
+async fn normalizes_sse_context_window_error_event() {
+    let chunks = vec![FakeChunk::now(sse_json(json!({
+        "error": {
+            "message": "prompt is too long: 1301933 tokens > 1048576 maximum",
+            "type": "invalid_request_error",
+            "code": "context_length_exceeded"
+        }
+    })))];
+    let server = FakeServer::start(vec![FakeResponse::sse(chunks)]);
+    let provider = OpenAiProvider::new(base_config(server.base_url())).expect("provider");
+    let events = collect_events(&provider, vec![Message::user("hi")], Vec::new()).await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ModelEvent::Error(ModelError::ContextWindowExceeded(message))
+            if message.contains("prompt is too long")
+    )));
+}
+
+#[tokio::test]
 async fn emits_reasoning_refusal_and_stream_error_events() {
     let reasoning_chunks = vec![
         FakeChunk::now(sse_json(json!({

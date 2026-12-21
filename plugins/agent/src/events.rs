@@ -7,6 +7,8 @@ pub fn usage_json(usage: &Usage) -> Value {
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,
         "total_tokens": usage.total_tokens,
+        "cache_hit_tokens": usage.cache_hit_tokens,
+        "cache_miss_tokens": usage.cache_miss_tokens,
     })
 }
 
@@ -234,6 +236,21 @@ mod tests {
         assert_eq!(steered["type"], "steered");
         assert_eq!(steered["turn_id"], "turn-7");
         assert_eq!(steered["message"]["content"], "插话内容");
+    }
+
+    #[test]
+    fn usage_json_includes_prompt_cache_counters() {
+        let usage = Usage::new(100, 5).with_cache(64, 36);
+        let value = usage_json(&usage);
+        assert_eq!(value["input_tokens"], 100);
+        assert_eq!(value["cache_hit_tokens"], 64);
+        assert_eq!(value["cache_miss_tokens"], 36);
+        let event = agent_event_json(&AgentEvent::Usage {
+            turn_id: agent_core::TurnId::from(1),
+            usage,
+            session_usage: usage,
+        });
+        assert_eq!(event["session_usage"]["cache_hit_tokens"], 64);
     }
 
     #[test]

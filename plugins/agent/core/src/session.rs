@@ -39,13 +39,8 @@ use crate::tool::{
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// 同一批并发安全工具调用同时在飞的上限。
 const MAX_PARALLEL_TOOL_CALLS: usize = 10;
-/// 压缩触发前先修剪超过该字符数的工具结果，避免超大输出占据最近上下文窗口。
-const TOOL_RESULT_PRUNE_THRESHOLD_CHARS: usize = 8_192;
-const TOOL_RESULT_PRUNE_HEAD_CHARS: usize = 4_096;
-const TOOL_RESULT_PRUNE_TAIL_CHARS: usize = 1_024;
+/// 压缩触发前先修剪超大工具结果时插入的中间标记。
 const TOOL_RESULT_PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\n\n";
-/// 提供方确认上下文窗口超限后，最多压缩并重试请求的次数。
-const MAX_CONTEXT_OVERFLOW_RETRIES: usize = 1;
 
 pub(crate) mod commands;
 pub(crate) mod hook;
@@ -755,6 +750,7 @@ impl SessionInner {
         }
         let mut total_usage = None;
         let mut overflow_retries = 0_usize;
+        let overflow_retry_limit = self.deps.context_policy.overflow_retries;
 
         'turn: loop {
             if let Err(error) = self.deliver_steering(turn_id, &tx).await {
@@ -794,7 +790,7 @@ impl SessionInner {
                     if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
                         send_cancelled(&tx, turn_id).await;
                     } else if error.is_context_window_exceeded()
-                        && overflow_retries < MAX_CONTEXT_OVERFLOW_RETRIES
+                        && overflow_retries < overflow_retry_limit
                     {
                         overflow_retries += 1;
                         if let ToolLoopControl::Continue = self
@@ -896,7 +892,7 @@ impl SessionInner {
                     }
                     Some(ModelEvent::Error(error)) => {
                         if error.is_context_window_exceeded()
-                            && overflow_retries < MAX_CONTEXT_OVERFLOW_RETRIES
+                            && overflow_retries < overflow_retry_limit
                         {
                             overflow_retries += 1;
                             if let ToolLoopControl::Continue = self
@@ -1077,21 +1073,43 @@ impl SessionInner {
         context
     }
 
+    /// 从尾部最近消息向前修剪超大工具结果；`stop_below` 为 Some 时一旦预计压力
+    /// 已降到该阈值以内就停止，尽量不动更早的缓存前缀。返回实际替换条数。
     async fn prune_tool_results(
         &self,
         turn_id: TurnId,
+        policy: ContextPolicy,
+        active_from: usize,
+        stop_below: Option<u64>,
+        tokens_before: u64,
     ) -> Result<usize, SessionStoreError> {
         let replacements: Vec<(String, String)> = {
             let history = self.history.lock().await;
-            history
-                .iter()
-                .filter(|message| message.role == Role::Tool)
-                .filter_map(|message| {
-                    let tool_call_id = message.tool_call_id.as_deref()?;
-                    prune_tool_result_content(&message.content)
-                        .map(|content| (tool_call_id.to_string(), content))
-                })
-                .collect()
+            let mut total_reduction = 0_u64;
+            let mut selected = Vec::new();
+            for message in history.iter().skip(active_from).rev() {
+                if message.role != Role::Tool {
+                    continue;
+                }
+                let Some(tool_call_id) = message.tool_call_id.as_deref() else {
+                    continue;
+                };
+                let Some(content) = prune_tool_result_content(&message.content, &policy) else {
+                    continue;
+                };
+                let before_tokens = estimate_context_tokens(std::slice::from_ref(message));
+                let after_tokens =
+                    estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
+                total_reduction = total_reduction
+                    .saturating_add(before_tokens.saturating_sub(after_tokens));
+                selected.push((tool_call_id.to_string(), content));
+                if let Some(stop_below) = stop_below {
+                    if tokens_before.saturating_sub(total_reduction) < stop_below {
+                        break;
+                    }
+                }
+            }
+            selected
         };
         for (tool_call_id, content) in &replacements {
             self.deps
@@ -1159,7 +1177,18 @@ impl SessionInner {
         {
             return ToolLoopControl::Continue;
         }
-        let pruned = match self.prune_tool_results(turn_id).await {
+        let stop_below = (trigger == CompactionTrigger::Pressure)
+            .then(|| policy.trigger_threshold());
+        let pruned = match self
+            .prune_tool_results(
+                turn_id,
+                policy,
+                retained_from,
+                stop_below,
+                tokens_before,
+            )
+            .await
+        {
             Ok(pruned) => pruned,
             Err(error) => {
                 send_store_error(tx, turn_id, error).await;
@@ -1227,6 +1256,13 @@ impl SessionInner {
                     .iter()
                     .all(|message| message.role == Role::System))
         {
+            return ToolLoopControl::Continue;
+        }
+        if trigger == CompactionTrigger::Pressure
+            && policy.min_reclaim_tokens > 0
+            && estimate_context_tokens(old_messages) <= policy.min_reclaim_tokens
+        {
+            // 即使把旧消息全部压成空摘要也达不到最小回收量，直接保留稳定前缀。
             return ToolLoopControl::Continue;
         }
 
@@ -1339,6 +1375,29 @@ impl SessionInner {
             return ToolLoopControl::Stop;
         }
         let summary_text = self.deps.redactor.redact_text(&summary_text);
+        let mut after_context = self.context_messages();
+        after_context.extend(assemble_context(Some(&summary_text), &messages, keep_start));
+        let tokens_after = self
+            .anchored_context_tokens(estimate_request_tokens(&after_context, &tool_specs));
+        let reclaimed = tokens_before.saturating_sub(tokens_after);
+        if trigger == CompactionTrigger::Pressure && reclaimed < policy.min_reclaim_tokens {
+            // 回收量不足以抵消缓存前缀重建成本：保留当前前缀，不写入摘要。
+            return ToolLoopControl::Continue;
+        }
+        if trigger != CompactionTrigger::Pressure && tokens_after >= tokens_before {
+            if trigger == CompactionTrigger::Overflow {
+                let _ = tx
+                    .send(AgentEvent::Error {
+                        turn_id,
+                        error: CoreError::Model(ModelError::Protocol(
+                            "压缩摘要未能缩小上下文".to_string(),
+                        )),
+                    })
+                    .await;
+                return ToolLoopControl::Stop;
+            }
+            return ToolLoopControl::Continue;
+        }
         if let Err(error) = self
             .deps
             .store
@@ -1360,8 +1419,6 @@ impl SessionInner {
             state.summary = Some(summary_text.clone());
             state.retained_from = keep_start;
         }
-        let after = assemble_context(Some(&summary_text), &messages, keep_start);
-        let tokens_after = estimate_context_tokens(&after);
         if tx
             .send(AgentEvent::Compaction {
                 turn_id,
@@ -1986,15 +2043,26 @@ fn sanitize_summary_text(text: &str) -> String {
 
 /// 摘要模型多次输出工具调用标记时的确定性降级摘要，避免中断用户回合。
 /// 超大工具结果只保留头尾，中间以固定标记替代；原文仍保留在会话日志中。
-fn prune_tool_result_content(content: &str) -> Option<String> {
-    let total = content.chars().count();
-    if total <= TOOL_RESULT_PRUNE_THRESHOLD_CHARS {
+fn prune_tool_result_content(content: &str, policy: &ContextPolicy) -> Option<String> {
+    let threshold = policy.tool_result_prune_threshold_chars;
+    if threshold == 0 {
         return None;
     }
-    let head: String = content.chars().take(TOOL_RESULT_PRUNE_HEAD_CHARS).collect();
+    let total = content.chars().count();
+    if total <= threshold {
+        return None;
+    }
+    let head_chars = policy.tool_result_prune_head_chars.min(total);
+    let tail_chars = policy
+        .tool_result_prune_tail_chars
+        .min(total.saturating_sub(head_chars));
+    if head_chars + tail_chars >= total {
+        return None;
+    }
+    let head: String = content.chars().take(head_chars).collect();
     let tail: String = content
         .chars()
-        .skip(total - TOOL_RESULT_PRUNE_TAIL_CHARS)
+        .skip(total - tail_chars)
         .collect();
     Some(format!(
         "{head}{TOOL_RESULT_PRUNE_MARKER}{tail}"
