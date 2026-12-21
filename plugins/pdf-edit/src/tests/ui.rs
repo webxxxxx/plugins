@@ -180,12 +180,14 @@ fn page_save_and_save_as_match_the_edit_contract() {
 
 /// 票 12：`edit` 失败时页面要按 `errors[]` 的 `kind` + `index` 把失败指回草稿项。
 /// 错误里的 `kind` 就是入参数组名，而它又正是插件 `ErrorKind::label()` 的那三个名字 ——
-/// 两边错一个，页面就会把失败标到错误的草稿上（或者整批映射不上）。这里钉页面这一端的三件事：
-/// 1) 每种对象声明的入参数组名（`OBJECT_KINDS` 的 `editArray`）与插件的 `ErrorKind` 标签一致；
-/// 2) 页面按 `kind` + `index` 把错误指回**提交时**那条草稿（`error.kind` / `error.index`）；
-/// 3) 映射不上的错误有顶部兜底区（`#commit-errors`），不静默丢。
+/// 两边错一个，页面就会把失败标到错误的草稿上（或者整批映射不上）。
 ///
-/// 页面交互本身（标红、保留草稿、原地改再提交）归票 13 的 headless 回归。
+/// 这里只钉**跨边界的常量与页面这一端的两条实现锚点**（Rust 侧断言不了 DOM 行为）：
+/// 1) 每种对象声明的入参数组名（`OBJECT_KINDS` 的 `editArray`）与插件的 `ErrorKind` 标签一致；
+/// 2) 错误按 `kind` + `index` 去查**提交时**的草稿快照（不是拿现在的草稿顺序）；
+/// 3) 查得到就挂到 `draft.errors` 上标红，查不到就进 `unmappedErrors`（顶部 `#commit-errors` 兜底）。
+///
+/// 「标红到那一行、保留草稿、原地改再提交」这些**行为**归票 13 的 headless 浏览器 DOM 回归。
 #[test]
 fn page_maps_structured_edit_errors_back_to_drafts() {
     let script = read_web("pdf-edit.mjs");
@@ -212,8 +214,12 @@ fn page_maps_structured_edit_errors_back_to_drafts() {
     );
 
     assert!(
-        script.contains("error.kind") && script.contains("error.index"),
-        "页面应按 kind + index 把错误指回提交时的那条草稿"
+        script.contains("submitted[error.kind]") && script.contains("error.index"),
+        "页面应按 kind 取提交时的草稿快照、再按 index 定位（不是拿现在的草稿顺序）"
+    );
+    assert!(
+        script.contains("draft.errors") && script.contains("unmappedErrors"),
+        "映射得到 → 挂到草稿上标红；映射不到 → 进顶部兜底（unmappedErrors）"
     );
     assert!(
         script.contains("commit-errors"),

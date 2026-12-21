@@ -110,8 +110,13 @@ const state = {
   // 草稿（只在内存）：[{ kind, id, page, item, text?, font_size?, color?, weight? }]
   // 只有改过的字段才存在（undefined = 没改）；上一轮提交失败时多一个 `errors: [原因…]`（标红用）。
   drafts: [],
-  // 上一轮提交失败里对不上任何草稿项的那些原因（页面顶部兜底列出，不静默丢）。
+  // 上一轮提交失败的三处落点：草稿级的挂在各条 `draft.errors` 上（草稿清单 / 叠框 / 对象清单标红），
+  // 结构化的但对不上草稿的进 `unmappedErrors`（页面顶部兜底列出），整批级的纯文本原因
+  // （参数校验 / 目标已存在 / 源过期…）进 `fatalError`（只由结论那行小字说，不进顶部列表）。
   unmappedErrors: [],
+  fatalError: null,
+  // 结论那行小字是不是「按失败落点算出来的」：是的话，用户改 / 移除草稿时要跟着重算。
+  noteIsFailure: false,
 };
 
 /* ---- 显示小工具 ------------------------------------------------------- */
@@ -205,6 +210,7 @@ function resetDoc() {
   clearDraftErrors();
   clearCommitResult();
   forgetDoc();
+  paintErrorMarks();
 }
 
 /** 换源：上传 / 保存产物是 blob，另存产物是磁盘路径 —— 两者只有一个非空。 */
@@ -560,10 +566,7 @@ function paintOverlay(page, policy) {
     }
     const box = document.createElement('button');
     box.type = 'button';
-    box.className =
-      `box ${kind}` +
-      (isSelected(kind, item.id) ? ' on' : '') +
-      (hasDraftError(kind, item.id) ? ' bad' : '');
+    box.className = `box ${kind}` + markSuffix(kind, item.id);
     box.dataset.kind = kind;
     box.dataset.id = item.id;
     box.style.left = `${(bbox[0] / width) * 100}%`;
@@ -603,10 +606,7 @@ function paintLists() {
       for (const item of items) {
         const row = document.createElement('button');
         row.type = 'button';
-        row.className =
-          'row' +
-          (isSelected(group.kind, item.id) ? ' on' : '') +
-          (hasDraftError(group.kind, item.id) ? ' bad' : '');
+        row.className = 'row' + markSuffix(group.kind, item.id);
         row.dataset.kind = group.kind;
         row.dataset.id = item.id;
         row.textContent = group.summary(item);
@@ -749,8 +749,8 @@ function findOnPage(kind, id) {
 
 function removeDraft(draft) {
   state.drafts = state.drafts.filter((d) => d !== draft);
-  paintDrafts();
   paintErrorMarks();
+  refreshFailureNote();
   setStatus(`已移除草稿：${draft.id}`);
 }
 
@@ -837,27 +837,35 @@ async function focusDraft(draft) {
 /* ---- 提交失败按项标红（票 12） ---------------------------------------- */
 
 /**
- * `edit` 失败的文本 → 一组错误。插件把逐项失败包成 `{"errors":[{message, kind, index, id?}]}`，
- * 其中 `kind` 是入参数组名（`edits` / `fields` / `images`）、`index` 是那一组里的下标（0 起）。
- * 参数校验阶段的失败（`edits[0] 需要 id 或 find 之一` 这类）是**纯文本**，没有这个信封 ——
- * 整段当成一条对不上草稿项的错误，照样摊出来，不丢。
+ * `edit` 失败的文本 → `{ structured, errors }`：插件把**逐项**失败包成
+ * `{"errors":[{message, kind, index, id?}]}`，其中 `kind` 是入参数组名（`edits` / `fields` /
+ * `images`）、`index` 是那一组里的下标（0 起）。
+ * 参数校验 / 目标已存在 / 源过期这类**整批级**失败是纯文本，没有这个信封（`structured: false`）：
+ * 它本来就不属于任何一条草稿，只由结论那行小字说原因，不进顶部那排「对不上草稿项」。
  */
 function parseCommitErrors(message) {
   const text = String(message ?? '').trim();
   try {
     const parsed = JSON.parse(text);
     if (parsed && Array.isArray(parsed.errors) && parsed.errors.length) {
-      return parsed.errors.map((raw) => ({
-        kind: typeof raw?.kind === 'string' ? raw.kind : null,
-        index: Number.isInteger(raw?.index) ? raw.index : null,
-        id: typeof raw?.id === 'string' ? raw.id : null,
-        message: String(raw?.message ?? '（插件没给原因）'),
-      }));
+      return {
+        structured: true,
+        errors: parsed.errors.map((raw) => ({
+          kind: typeof raw?.kind === 'string' ? raw.kind : null,
+          index: Number.isInteger(raw?.index) ? raw.index : null,
+          id: typeof raw?.id === 'string' ? raw.id : null,
+          // 用户看到的每一处原因都过同一条 `explain`（机器短语 → 人话），免得顶部是原文、结论是译文。
+          message: explain(String(raw?.message ?? '（插件没给原因）')),
+        })),
+      };
     }
   } catch (error) {
-    // 不是 `{"errors":[…]}` 的信封：走下面的纯文本兜底。
+    // 不是 `{"errors":[…]}` 的信封：走下面的整批级失败分支。
   }
-  return [{ kind: null, index: null, id: null, message: text || '未知错误' }];
+  return {
+    structured: false,
+    errors: [{ kind: null, index: null, id: null, message: explain(text || '未知错误') }],
+  };
 }
 
 /**
@@ -881,22 +889,27 @@ function hasDraftError(kind, id) {
   return Boolean(draft && draft.errors && draft.errors.length);
 }
 
-/** 把上一轮的标红整份清掉（草稿内容不动）：草稿级 + 顶部兜底逐条重画。 */
+/** 叠框与对象清单共用的 class 后缀：选中 `on`、上一轮失败 `bad`（两处都只在这里拼）。 */
+function markSuffix(kind, id) {
+  return (isSelected(kind, id) ? ' on' : '') + (hasDraftError(kind, id) ? ' bad' : '');
+}
+
+/** 清掉上一轮的失败落点（草稿内容不动）：草稿级 + 顶部兜底 + 整批级那句。只改状态，不画。 */
 function clearDraftErrors() {
   for (const draft of state.drafts) delete draft.errors;
   state.unmappedErrors = [];
-  paintDrafts();
-  paintErrorMarks();
+  state.fatalError = null;
 }
 
-/** 重画标红的落点：顶部兜底列表、叠框、对象清单（草稿清单由 `paintDrafts` 自己画）。 */
+/** 重画一遍失败标红：草稿清单、顶部兜底、叠框与对象清单。 */
 function paintErrorMarks() {
+  paintDrafts();
   paintUnmappedErrors();
   paintStage();
   paintLists();
 }
 
-/** 顶部兜底错误区：对不上任何草稿项的那些（含参数校验的纯文本错误），一条都不丢。 */
+/** 顶部兜底错误区：结构化但对不上任何草稿项的那些，照原样列出来，一条都不丢。 */
 function paintUnmappedErrors() {
   const box = $('commit-errors');
   if (!box) return;
@@ -905,7 +918,7 @@ function paintUnmappedErrors() {
   box.hidden = !list.length;
   if (!list.length) return;
   const head = document.createElement('strong');
-  head.textContent = `这 ${list.length} 条错误对不上任何草稿项（草稿都还在，改完可再提交）：`;
+  head.textContent = `这 ${list.length} 条错误对不上任何草稿项（照原样列在这里）：`;
   box.append(head);
   const items = document.createElement('ul');
   for (const text of list) {
@@ -918,35 +931,51 @@ function paintUnmappedErrors() {
 
 /**
  * 把一轮失败落到草稿上：能指回草稿项的挂成 `draft.errors`（标红到那一行），
- * 映射不上的进 `state.unmappedErrors`（页面顶部兜底列出）。
- * 返回 `{ total, mapped, unmapped }` 计数，给结论下面那行小字用。
+ * 对不上的进 `state.unmappedErrors`（页面顶部兜底），整批级的进 `state.fatalError`（结论那行小字）。
  */
-function placeCommitErrors(errors, submitted) {
+function placeCommitErrors(parsed, submitted) {
   clearDraftErrors();
+  if (!parsed.structured) {
+    state.fatalError = parsed.errors[0].message;
+    paintErrorMarks();
+    return;
+  }
   const unmapped = [];
-  let mapped = 0;
-  for (const error of errors) {
+  for (const error of parsed.errors) {
     const draft = draftForError(error, submitted);
-    if (!draft) {
+    // 提交时那条草稿还在吗？飞行中点「移除」会把它删掉 —— 那就退回兜底，别静默丢。
+    if (draft && state.drafts.includes(draft)) {
+      if (!draft.errors) draft.errors = [];
+      draft.errors.push(error.message);
+    } else {
       unmapped.push(error.message);
-      continue;
     }
-    mapped += 1;
-    if (!draft.errors) draft.errors = [];
-    draft.errors.push(error.message);
   }
   state.unmappedErrors = unmapped;
-  paintDrafts();
   paintErrorMarks();
-  return { total: errors.length, mapped, unmapped: unmapped.length };
 }
 
-/** 失败结论下面那行小字：对不上草稿项的直接摊原因，对得上的说清标红在哪。 */
-function commitNoteOf(counts, errors) {
-  if (counts.total === 1 && counts.unmapped === 1) return explain(errors[0].message);
-  if (!counts.unmapped) return `${counts.total} 条失败都标红在草稿清单里了。`;
-  if (!counts.mapped) return `${counts.total} 条失败都对不上草稿项：见页面顶部。`;
-  return `${counts.total} 条失败：${counts.mapped} 条标红在草稿清单里，${counts.unmapped} 条见页面顶部。`;
+/** 失败结论那行小字：按**现在**还挂着的落点算 —— 用户改掉 / 移除一条草稿，计数就少一条。 */
+function failureNoteOf() {
+  if (state.fatalError) return state.fatalError;
+  const marked = state.drafts.reduce(
+    (n, draft) => n + ((draft.errors && draft.errors.length) || 0),
+    0,
+  );
+  const unmapped = state.unmappedErrors.length;
+  if (!marked && !unmapped) {
+    return '上一轮的失败标红已经清掉了（改过 / 移除过那几条草稿）：再提交会重新判。';
+  }
+  if (!unmapped) return `${marked} 条失败都标红在草稿清单里了。`;
+  if (!marked) return `${unmapped} 条失败都对不上草稿项：见页面顶部。`;
+  return `${marked + unmapped} 条失败：${marked} 条标红在草稿清单里，${unmapped} 条见页面顶部。`;
+}
+
+/** 用户改 / 移除了上一轮带红的草稿：结论那行小字跟着还挂着的标红重算，别停在一句过时的话上。 */
+function refreshFailureNote() {
+  if (!state.noteIsFailure) return;
+  const note = $('save-result').querySelector('.save-note');
+  if (note) note.textContent = failureNoteOf();
 }
 
 /* ---- 保存与另存（一次 edit 提交全部草稿） ------------------------------ */
@@ -986,6 +1015,7 @@ function clearCommitResult() {
   const warnings = $('save-warnings');
   warnings.hidden = true;
   warnings.textContent = '';
+  state.noteIsFailure = false;
 }
 
 /** 提交结果区：一句结论 + 可选的小字说明（计数 / 约束）+ 降级提示 `warnings`。 */
@@ -1054,13 +1084,13 @@ function markSourceExpired() {
  *  结构化的 `errors[]` 按 `kind` + 下标指回草稿项标红；对不上的列在页面顶部，不静默丢。 */
 function failCommit(message, submitted) {
   if (isExpiredError(message)) markSourceExpired();
-  const errors = parseCommitErrors(message);
-  const counts = placeCommitErrors(errors, submitted);
+  placeCommitErrors(parseCommitErrors(message), submitted);
   showCommitResult(
     'bad',
     '提交失败：没有写入任何文件，源与草稿都没动。',
-    commitNoteOf(counts, errors),
+    failureNoteOf(),
   );
+  state.noteIsFailure = true; // 这行小字是按失败落点算的：用户改 / 移除草稿时要跟着重算
   setStatus('提交失败：没有写入任何文件（草稿还在）。', 'bad');
 }
 
@@ -1070,6 +1100,7 @@ function failCommit(message, submitted) {
  */
 function commitUnfinished(message) {
   clearDraftErrors();
+  paintErrorMarks();
   showCommitResult(
     'bad',
     '提交已经返回成功，但页面没能把结果接上：草稿还在，源仍是提交前那份。',
@@ -1114,7 +1145,7 @@ async function commit(mode) {
     if (rel) args.out = rel;
     if ($('save-overwrite').checked) args.overwrite = true;
   }
-  const submitted = state.drafts.length;
+  const draftCount = state.drafts.length;
   setBusy(true);
   setStatus(mode === 'save' ? '提交草稿并生成下载…' : '提交草稿并另存…');
   try {
@@ -1124,7 +1155,7 @@ async function commit(mode) {
       return;
     }
     const outcome =
-      mode === 'save' ? await finishSave(result, submitted) : await finishSaveAs(result);
+      mode === 'save' ? await finishSave(result, draftCount) : await finishSaveAs(result);
     await afterCommit();
     showCommitResult('ok', outcome.line, outcome.note, outcome.warnings);
   } catch (error) {
@@ -1135,14 +1166,14 @@ async function commit(mode) {
 }
 
 /** 保存的收尾：下载产物，并把源换成那个 blob（下一次保存不会把旧草稿重放一遍）。 */
-async function finishSave(result, submitted) {
+async function finishSave(result, draftCount) {
   const id = result.structuredContent && result.structuredContent.$blob;
   if (!id) throw new Error('edit 的返回里没有 $blob：' + result.text);
   const name = baseName(state.file && state.file.name);
   await ui.downloadBlob(id, { filename: name });
   setSource({ blob: id });
   return {
-    line: `已提交 ${submitted} 条草稿并下载 ${name}，源已换成刚产出的文件。`,
+    line: `已提交 ${draftCount} 条草稿并下载 ${name}，源已换成刚产出的文件。`,
     note: '保存走 output:"blob"：插件的返回里带不出 edits / fields / images 计数与 warnings，要看计数请用「另存」。',
     warnings: [],
   };
@@ -1166,7 +1197,7 @@ async function afterCommit() {
   state.drafts = [];
   state.selected = null;
   closeEditBar();
-  paintDrafts();
+  paintErrorMarks();
   await reloadDoc();
   setStatus('提交成功：草稿已清空，视图按新快照刷新。', 'ok');
 }
@@ -1262,8 +1293,8 @@ function applyEditBar() {
   } else {
     state.drafts.push({ kind: 'line', id: item.id, page: state.page, item, ...changes });
   }
-  paintDrafts();
   paintErrorMarks();
+  refreshFailureNote();
   setStatus(`已记进草稿：${item.id}`);
 }
 
