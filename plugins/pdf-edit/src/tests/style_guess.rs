@@ -16,9 +16,18 @@ fn inspect_path(path: &Path) -> Value {
 fn standard_14(font: &str) -> bool {
     matches!(
         font,
-        "Helvetica" | "Helvetica-Bold" | "Helvetica-Oblique" | "Helvetica-BoldOblique"
-            | "Times-Roman" | "Times-Bold" | "Times-Italic" | "Times-BoldItalic"
-            | "Courier" | "Courier-Bold" | "Courier-Oblique" | "Courier-BoldOblique"
+        "Helvetica"
+            | "Helvetica-Bold"
+            | "Helvetica-Oblique"
+            | "Helvetica-BoldOblique"
+            | "Times-Roman"
+            | "Times-Bold"
+            | "Times-Italic"
+            | "Times-BoldItalic"
+            | "Courier"
+            | "Courier-Bold"
+            | "Courier-Oblique"
+            | "Courier-BoldOblique"
     )
 }
 
@@ -45,9 +54,17 @@ fn bold_allowed_only_for_standard_14() {
         write_pdf_with_basefont(&path, basefont);
         let doc = inspect_path(&path);
         let line = &doc["pages"][0]["lines"][0];
-        assert_eq!(line["font"].as_str().unwrap(), basefont, "font 是 {basefont}");
+        assert_eq!(
+            line["font"].as_str().unwrap(),
+            basefont,
+            "font 是 {basefont}"
+        );
         let expected = standard_14(basefont);
-        assert_eq!(bold_allowed(line), expected, "{basefont}: 粗体预判 = {expected}");
+        assert_eq!(
+            bold_allowed(line),
+            expected,
+            "{basefont}: 粗体预判 = {expected}"
+        );
     }
 }
 

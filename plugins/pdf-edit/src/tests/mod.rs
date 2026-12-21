@@ -37,10 +37,10 @@ mod reflow;
 mod render;
 mod rotate;
 mod style;
+mod style_guess;
 mod text;
 mod ui;
 mod widths;
-mod style_guess;
 
 #[test]
 fn declared_capabilities_match_manifest() {
