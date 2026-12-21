@@ -31,5 +31,8 @@
   "skill_max_chars": 32000,
   "skill_reload_budget_chars": 12000,
   "session_notes_max_chars": 32768,
-  "summary_max_retries": 2
+  "summary_max_retries": 2,
+  "context_spill_enabled": true,
+  "context_prune_enabled": true,
+  "context_compaction_enabled": true
 }

@@ -88,6 +88,12 @@ pub struct ContextPolicy {
     pub session_notes_max_chars: usize,
     /// 摘要请求失败/溢出后的最大重试次数。
     pub summary_max_retries: usize,
+    /// 回滚开关：是否启用会话 spill（自动 spill、exec/子代理输出落盘与修剪原文落盘）。
+    pub spill_enabled: bool,
+    /// 回滚开关：是否在压力/溢出前修剪超大工具结果。
+    pub prune_enabled: bool,
+    /// 回滚开关：是否启用摘要压缩（压力自动压缩、溢出恢复压缩与手动 /compact）。
+    pub compaction_enabled: bool,
 }
 
 impl Default for ContextPolicy {
@@ -126,6 +132,9 @@ impl ContextPolicy {
             skill_reload_budget_chars: DEFAULT_SKILL_RELOAD_BUDGET_CHARS,
             session_notes_max_chars: DEFAULT_SESSION_NOTES_MAX_CHARS,
             summary_max_retries: DEFAULT_SUMMARY_MAX_RETRIES,
+            spill_enabled: true,
+            prune_enabled: true,
+            compaction_enabled: true,
         }
     }
 
@@ -275,6 +284,19 @@ impl ContextPolicy {
     /// 设置摘要请求重试上限。
     pub fn with_summary_max_retries(mut self, summary_max_retries: usize) -> Self {
         self.summary_max_retries = summary_max_retries;
+        self
+    }
+
+    /// 设置上下文维护回滚开关（spill、修剪、摘要压缩）。
+    pub fn with_context_toggles(
+        mut self,
+        spill_enabled: bool,
+        prune_enabled: bool,
+        compaction_enabled: bool,
+    ) -> Self {
+        self.spill_enabled = spill_enabled;
+        self.prune_enabled = prune_enabled;
+        self.compaction_enabled = compaction_enabled;
         self
     }
 

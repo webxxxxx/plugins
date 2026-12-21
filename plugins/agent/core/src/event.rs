@@ -70,6 +70,18 @@ pub enum AgentEvent {
         summarized_messages: usize,
         summary: String,
     },
+    /// 上下文维护审计事件（修剪、spill、溢出恢复、摘要重试/降级、活跃状态重挂）。
+    ContextMaintenance {
+        turn_id: TurnId,
+        kind: String,
+        detail: String,
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+        chars_before: Option<usize>,
+        chars_after: Option<usize>,
+        spill_path: Option<String>,
+        at_ms: u64,
+    },
     /// 子代理已创建并开始运行（父回合事件流）。
     SubagentStarted {
         session_id: crate::ids::SessionId,

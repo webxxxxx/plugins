@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::{FutureExt, Stream, StreamExt};
 use serde_json::Value;
@@ -287,6 +288,11 @@ impl Session {
             .expect("session usage lock poisoned")
     }
 
+    /// 当前会话生效的上下文策略（供状态接口展示阈值、预算与回滚开关）。
+    pub fn context_policy(&self) -> ContextPolicy {
+        self.inner.deps.context_policy
+    }
+
     /// 当前上下文占用（提供方 prompt tokens 锚定 + 表面启发式增量），用于占用显示与压缩判断。
     pub async fn context_usage(&self) -> ContextUsage {
         let messages = self.inner.model_context().await;
@@ -550,6 +556,17 @@ enum CompactionTrigger {
     Manual,
     /// 提供方确认上下文窗口超限后的恢复压缩，忽略阈值与近期保留。
     Overflow,
+}
+
+/// 一次上下文维护动作的审计信息（由存储层补时间戳并持久化/推送）。
+struct MaintenanceAction {
+    kind: &'static str,
+    detail: String,
+    tokens_before: Option<u64>,
+    tokens_after: Option<u64>,
+    chars_before: Option<usize>,
+    chars_after: Option<usize>,
+    spill_path: Option<String>,
 }
 
 /// 单个工具调用在并行池中的执行结果。
@@ -845,6 +862,7 @@ impl SessionInner {
                         send_cancelled(&tx, turn_id).await;
                     } else if error.is_context_window_exceeded()
                         && overflow_retries < overflow_retry_limit
+                        && self.deps.context_policy.compaction_enabled
                     {
                         overflow_retries += 1;
                         if let ToolLoopControl::Continue = self
@@ -947,6 +965,7 @@ impl SessionInner {
                     Some(ModelEvent::Error(error)) => {
                         if error.is_context_window_exceeded()
                             && overflow_retries < overflow_retry_limit
+                            && self.deps.context_policy.compaction_enabled
                         {
                             overflow_retries += 1;
                             if let ToolLoopControl::Continue = self
@@ -1249,13 +1268,18 @@ impl SessionInner {
         active_from: usize,
         stop_below: Option<u64>,
         tokens_before: u64,
-    ) -> Result<usize, SessionStoreError> {
+    ) -> Result<(usize, Vec<MaintenanceAction>), SessionStoreError> {
+        if !policy.prune_enabled {
+            return Ok((0, Vec::new()));
+        }
         let history_snapshot = {
             let history = self.history.lock().await;
             history.clone()
         };
         let mut total_reduction = 0_u64;
         let mut replacements: Vec<(String, String)> = Vec::new();
+        let mut actions = Vec::new();
+        let spill_store = self.spill.as_ref().filter(|_| policy.spill_enabled);
         for message in history_snapshot.iter().skip(active_from).rev() {
             if message.role != Role::Tool {
                 continue;
@@ -1274,15 +1298,19 @@ impl SessionInner {
             else {
                 continue;
             };
-            let locator = if let Some(spill) = &self.spill {
+            let mut spill_path = None;
+            let locator = if let Some(spill) = spill_store {
                 match spill
                     .write_text(&format!("prune-{tool_call_id}"), &redacted)
                     .await
                 {
-                    Ok(file) => format!(
-                        "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
-                        file.path.display()
-                    ),
+                    Ok(file) => {
+                        spill_path = Some(file.path.display().to_string());
+                        format!(
+                            "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
+                            file.path.display()
+                        )
+                    }
                     // 写不进 spill 时保留原文，避免模型失去回读入口。
                     Err(_) => continue,
                 }
@@ -1297,6 +1325,15 @@ impl SessionInner {
                 estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
             total_reduction = total_reduction
                 .saturating_add(before_tokens.saturating_sub(after_tokens));
+            actions.push(MaintenanceAction {
+                kind: "tool_result_pruned",
+                detail: format!("工具结果 {tool_call_id} 已修剪为头尾预览（省略 {omitted} 字符）"),
+                tokens_before: None,
+                tokens_after: None,
+                chars_before: Some(redacted.chars().count()),
+                chars_after: Some(content.chars().count()),
+                spill_path,
+            });
             replacements.push((tool_call_id.to_string(), content));
             if let Some(stop_below) = stop_below {
                 if tokens_before.saturating_sub(total_reduction) < stop_below {
@@ -1333,7 +1370,7 @@ impl SessionInner {
                 }
             }
         }
-        Ok(replacements.len())
+        Ok((replacements.len(), actions))
     }
 
     /// 计算候选摘要与活跃状态加入后的完整请求压力，并校验收缩不变量与最小回收量。
@@ -1378,6 +1415,26 @@ impl SessionInner {
         trigger: CompactionTrigger,
     ) -> ToolLoopControl {
         let policy = self.deps.context_policy;
+        if trigger == CompactionTrigger::Manual && !policy.compaction_enabled {
+            let _ = tx
+                .send(AgentEvent::Error {
+                    turn_id,
+                    error: CoreError::Model(ModelError::Protocol(
+                        "上下文压缩已关闭（context_compaction_enabled=false）".to_string(),
+                    )),
+                })
+                .await;
+            return ToolLoopControl::Stop;
+        }
+        if trigger == CompactionTrigger::Overflow && !policy.compaction_enabled {
+            return ToolLoopControl::Continue;
+        }
+        if trigger == CompactionTrigger::Pressure
+            && !policy.prune_enabled
+            && !policy.compaction_enabled
+        {
+            return ToolLoopControl::Continue;
+        }
         let mut messages = {
             let history = self.history.lock().await;
             history.clone()
@@ -1405,9 +1462,27 @@ impl SessionInner {
         {
             return ToolLoopControl::Continue;
         }
+        if trigger == CompactionTrigger::Overflow {
+            let action = MaintenanceAction {
+                kind: "overflow_recovery",
+                detail: "模型报告上下文超限，开始强制修剪/压缩恢复".to_string(),
+                tokens_before: Some(tokens_before),
+                tokens_after: None,
+                chars_before: None,
+                chars_after: None,
+                spill_path: None,
+            };
+            if let Err(error) = self
+                .emit_context_maintenance(turn_id, Some(tx), action)
+                .await
+            {
+                send_store_error(tx, turn_id, error).await;
+                return ToolLoopControl::Stop;
+            }
+        }
         let stop_below = (trigger == CompactionTrigger::Pressure)
             .then(|| policy.trigger_threshold());
-        let pruned = match self
+        let (pruned, prune_actions) = match self
             .prune_tool_results(
                 turn_id,
                 policy,
@@ -1423,6 +1498,15 @@ impl SessionInner {
                 return ToolLoopControl::Stop;
             }
         };
+        for action in prune_actions {
+            if let Err(error) = self
+                .emit_context_maintenance(turn_id, Some(tx), action)
+                .await
+            {
+                send_store_error(tx, turn_id, error).await;
+                return ToolLoopControl::Stop;
+            }
+        }
         if pruned > 0 {
             messages = {
                 let history = self.history.lock().await;
@@ -1448,6 +1532,10 @@ impl SessionInner {
                 // 仅修剪工具结果就已解除压力，跳过摘要模型调用。
                 return ToolLoopControl::Continue;
             }
+        }
+        if !policy.compaction_enabled {
+            // 压力触发的修剪允许独立生效；摘要压缩关闭时不进入摘要模型调用。
+            return ToolLoopControl::Continue;
         }
         let active = &messages[retained_from..];
         let mut keep_count = if trigger == CompactionTrigger::Overflow {
@@ -1503,6 +1591,7 @@ impl SessionInner {
         let mut budget_divisor = 1usize;
         let mut retry_note: Option<&'static str> = None;
         let mut fallback_reason: &'static str = "摘要请求多次失败或不满足收缩要求";
+        let mut degraded_reason: Option<&'static str> = None;
         let mut attempts = 0usize;
         while summary_result.is_none() {
             if attempts >= max_attempts {
@@ -1535,6 +1624,7 @@ impl SessionInner {
                     }
                     return ToolLoopControl::Continue;
                 }
+                degraded_reason = Some(fallback_reason);
                 summary_result =
                     Some((fallback, tokens_after, accumulated_summary_usage));
                 break;
@@ -1581,6 +1671,19 @@ impl SessionInner {
                     } else {
                         "摘要请求失败"
                     };
+                    if let Err(error) = self
+                        .note_summary_retry(
+                            turn_id,
+                            tx,
+                            attempts,
+                            fallback_reason,
+                            tokens_before,
+                        )
+                        .await
+                    {
+                        send_store_error(tx, turn_id, error).await;
+                        return ToolLoopControl::Stop;
+                    }
                     budget_divisor = budget_divisor.saturating_mul(2);
                     retry_note = Some(SUMMARY_RETRY_NOTE);
                     continue;
@@ -1634,6 +1737,19 @@ impl SessionInner {
             if let Some(reason) = stream_failure {
                 attempts += 1;
                 fallback_reason = reason;
+                if let Err(error) = self
+                    .note_summary_retry(
+                        turn_id,
+                        tx,
+                        attempts,
+                        fallback_reason,
+                        tokens_before,
+                    )
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
                 budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_RETRY_NOTE);
                 continue;
@@ -1641,6 +1757,19 @@ impl SessionInner {
             let Some(candidate) = summary_text else {
                 attempts += 1;
                 fallback_reason = "摘要为空";
+                if let Err(error) = self
+                    .note_summary_retry(
+                        turn_id,
+                        tx,
+                        attempts,
+                        fallback_reason,
+                        tokens_before,
+                    )
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
                 budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_RETRY_NOTE);
                 continue;
@@ -1648,6 +1777,19 @@ impl SessionInner {
             if summary_contains_tool_markup(&candidate) {
                 attempts += 1;
                 fallback_reason = "摘要包含工具调用标记";
+                if let Err(error) = self
+                    .note_summary_retry(
+                        turn_id,
+                        tx,
+                        attempts,
+                        fallback_reason,
+                        tokens_before,
+                    )
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
                 budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_RETRY_NOTE);
                 continue;
@@ -1666,6 +1808,19 @@ impl SessionInner {
             if let Some(reason) = failure {
                 attempts += 1;
                 fallback_reason = reason;
+                if let Err(error) = self
+                    .note_summary_retry(
+                        turn_id,
+                        tx,
+                        attempts,
+                        fallback_reason,
+                        tokens_before,
+                    )
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
                 budget_divisor = budget_divisor.saturating_mul(2);
                 retry_note = Some(SUMMARY_SHRINK_RETRY_NOTE);
                 continue;
@@ -1676,6 +1831,25 @@ impl SessionInner {
         let Some((summary_text, tokens_after, summary_usage)) = summary_result else {
             return ToolLoopControl::Stop;
         };
+        let active_state_chars = active_state_text.chars().count();
+        if let Some(reason) = degraded_reason {
+            let action = MaintenanceAction {
+                kind: "summary_degraded",
+                detail: format!("摘要重试耗尽，已降级为确定性摘要：{reason}"),
+                tokens_before: Some(tokens_before),
+                tokens_after: Some(tokens_after),
+                chars_before: None,
+                chars_after: Some(summary_text.chars().count()),
+                spill_path: None,
+            };
+            if let Err(error) = self
+                .emit_context_maintenance(turn_id, Some(tx), action)
+                .await
+            {
+                send_store_error(tx, turn_id, error).await;
+                return ToolLoopControl::Stop;
+            }
+        }
         if self
             .record_usage(turn_id, summary_usage, total_usage, tx)
             .await
@@ -1705,6 +1879,22 @@ impl SessionInner {
             state.summary = Some(summary_text.clone());
             state.active_state = Some(active_state_text);
             state.retained_from = keep_start;
+        }
+        let active_action = MaintenanceAction {
+            kind: "active_state_reattached",
+            detail: format!("已重挂最近文件/活跃技能/后台任务/会话笔记等活跃状态（{active_state_chars} 字符）"),
+            tokens_before: Some(tokens_before),
+            tokens_after: Some(tokens_after),
+            chars_before: None,
+            chars_after: Some(active_state_chars),
+            spill_path: None,
+        };
+        if let Err(error) = self
+            .emit_context_maintenance(turn_id, Some(tx), active_action)
+            .await
+        {
+            send_store_error(tx, turn_id, error).await;
+            return ToolLoopControl::Stop;
         }
         if tx
             .send(AgentEvent::Compaction {
@@ -1907,7 +2097,11 @@ impl SessionInner {
                 workspace: self.workspace.clone(),
                 access: self.access,
             })),
-            spill: self.spill.clone(),
+            spill: if policy.spill_enabled {
+                self.spill.clone()
+            } else {
+                None
+            },
             spill_preview_head_chars: policy.spill_preview_head_chars,
             spill_preview_tail_chars: policy.spill_preview_tail_chars,
             notes_path: self.notes_path.clone(),
@@ -1956,6 +2150,7 @@ impl SessionInner {
                 Some(&outcome.call.name),
                 &outcome.call.id,
                 content,
+                Some(tx),
             )
             .await
         {
@@ -2200,6 +2395,76 @@ impl SessionInner {
             .await
     }
 
+    /// 持久化并推送一次上下文维护审计事件。
+    async fn emit_context_maintenance(
+        &self,
+        turn_id: TurnId,
+        tx: Option<&mpsc::Sender<AgentEvent>>,
+        action: MaintenanceAction,
+    ) -> Result<(), SessionStoreError> {
+        let at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.deps
+            .store
+            .append(
+                self.id,
+                SessionRecord::ContextMaintenance {
+                    turn_id,
+                    kind: action.kind.to_string(),
+                    detail: action.detail.clone(),
+                    tokens_before: action.tokens_before,
+                    tokens_after: action.tokens_after,
+                    chars_before: action.chars_before,
+                    chars_after: action.chars_after,
+                    spill_path: action.spill_path.clone(),
+                    at_ms,
+                },
+            )
+            .await?;
+        if let Some(tx) = tx {
+            let _ = tx
+                .send(AgentEvent::ContextMaintenance {
+                    turn_id,
+                    kind: action.kind.to_string(),
+                    detail: action.detail,
+                    tokens_before: action.tokens_before,
+                    tokens_after: action.tokens_after,
+                    chars_before: action.chars_before,
+                    chars_after: action.chars_after,
+                    spill_path: action.spill_path,
+                    at_ms,
+                })
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn note_summary_retry(
+        &self,
+        turn_id: TurnId,
+        tx: &mpsc::Sender<AgentEvent>,
+        attempts: usize,
+        reason: &str,
+        tokens_before: u64,
+    ) -> Result<(), SessionStoreError> {
+        self.emit_context_maintenance(
+            turn_id,
+            Some(tx),
+            MaintenanceAction {
+                kind: "summary_retry",
+                detail: format!("第 {attempts} 次摘要重试：{reason}"),
+                tokens_before: Some(tokens_before),
+                tokens_after: None,
+                chars_before: None,
+                chars_after: None,
+                spill_path: None,
+            },
+        )
+        .await
+    }
+
     async fn persist_turn_error(&self, turn_id: TurnId, error: &CoreError) {
         let _ = self
             .deps
@@ -2321,35 +2586,52 @@ impl SessionInner {
         tool_name: Option<&str>,
         tool_call_id: &str,
         content: String,
-    ) -> String {
+    ) -> (String, Option<MaintenanceAction>) {
         let Some(tool_name) = tool_name else {
-            return content;
+            return (content, None);
         };
         if matches!(tool_name, "read_file" | "Skill") {
-            return content;
+            return (content, None);
         }
         let policy = self.deps.context_policy;
+        if !policy.spill_enabled {
+            return (content, None);
+        }
         let content = self.deps.redactor.redact_text(&content);
-        if policy.spill_threshold_chars == 0
-            || content.chars().count() <= policy.spill_threshold_chars
-        {
-            return content;
+        let before_chars = content.chars().count();
+        if policy.spill_threshold_chars == 0 || before_chars <= policy.spill_threshold_chars {
+            return (content, None);
         }
         let Some(spill) = &self.spill else {
-            return content;
+            return (content, None);
         };
         match spill
             .write_text(&format!("{tool_name}-{tool_call_id}"), &content)
             .await
         {
-            Ok(file) => spill_preview(
-                &content,
-                &file.path,
-                policy.spill_preview_head_chars,
-                policy.spill_preview_tail_chars,
-                file.truncated,
-            ),
-            Err(_) => content,
+            Ok(file) => {
+                let preview = spill_preview(
+                    &content,
+                    &file.path,
+                    policy.spill_preview_head_chars,
+                    policy.spill_preview_tail_chars,
+                    file.truncated,
+                );
+                let after_chars = preview.chars().count();
+                let action = MaintenanceAction {
+                    kind: "tool_result_spilled",
+                    detail: format!(
+                        "{tool_name}（{tool_call_id}）输出超过 spill 阈值，已保留头尾预览与路径"
+                    ),
+                    tokens_before: None,
+                    tokens_after: None,
+                    chars_before: Some(before_chars),
+                    chars_after: Some(after_chars),
+                    spill_path: Some(file.path.display().to_string()),
+                };
+                (preview, Some(action))
+            }
+            Err(_) => (content, None),
         }
     }
 
@@ -2359,10 +2641,14 @@ impl SessionInner {
         tool_name: Option<&str>,
         tool_call_id: &str,
         content: String,
+        tx: Option<&mpsc::Sender<AgentEvent>>,
     ) -> Result<(), SessionStoreError> {
-        let content = self
+        let (content, action) = self
             .spill_tool_result(tool_name, tool_call_id, content)
             .await;
+        if let Some(action) = action {
+            self.emit_context_maintenance(turn_id, tx, action).await?;
+        }
         let message = Message::tool(tool_call_id, content);
         self.persist_message(turn_id, &message).await?;
         self.history.lock().await.push(message);
@@ -2390,6 +2676,7 @@ impl SessionInner {
                     None,
                     &call_id,
                     "工具调用已中断，未返回结果（自动补齐）。".to_string(),
+                    None,
                 )
                 .await;
         }

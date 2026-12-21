@@ -969,6 +969,15 @@ async fn pressure_prunes_oversized_tool_results_without_summary_and_resume_reapp
         .iter()
         .any(|event| matches!(event, AgentEvent::Compaction { .. })));
     assert_eq!(*summary_calls.lock().expect("summary calls"), 0);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance {
+            kind,
+            spill_path: Some(_),
+            at_ms,
+            ..
+        } if kind == "tool_result_pruned" && *at_ms > 0
+    )));
     {
         let requests = requests.lock().expect("requests lock");
         let second = requests.get(1).expect("second request");
@@ -1004,6 +1013,18 @@ async fn pressure_prunes_oversized_tool_results_without_summary_and_resume_reapp
             .iter()
             .any(|record| matches!(record, SessionRecord::ToolResultPruned { .. })),
         "应持久化修剪记录"
+    );
+    assert!(
+        loaded.records.iter().any(|record| matches!(
+            record,
+            SessionRecord::ContextMaintenance {
+                kind,
+                spill_path: Some(_),
+                at_ms,
+                ..
+            } if kind == "tool_result_pruned" && *at_ms > 0
+        )),
+        "应持久化上下文维护审计记录"
     );
     assert!(
         loaded
@@ -1138,6 +1159,14 @@ async fn context_overflow_prunes_compacts_and_retries_once() {
             .any(|event| matches!(event, AgentEvent::Error { .. })),
         "溢出重试成功后不应报错：{events:?}"
     );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "overflow_recovery"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "active_state_reattached"
+    )));
     assert!(events
         .iter()
         .any(|event| matches!(event, AgentEvent::Compaction { summary, .. } if summary == "OVERFLOW_SUMMARY")));
@@ -2576,6 +2605,10 @@ async fn summary_retries_exhausted_degrade_to_deterministic_summary() {
         })
         .expect("degraded compaction event");
     assert!(summary.contains("自动摘要降级"));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "summary_degraded"
+    )));
     let store = JsonlSessionStore::new(&data_dir);
     let loaded = store
         .load_session(session_id)
@@ -2640,5 +2673,192 @@ async fn overflow_recovery_reports_error_when_fallback_cannot_shrink() {
     assert!(!second
         .iter()
         .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    session.close();
+}
+
+fn spill_file_count(data_dir: &std::path::Path) -> usize {
+    let sessions = data_dir.join("context").join("sessions");
+    let Ok(entries) = std::fs::read_dir(sessions) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| {
+            std::fs::read_dir(entry.path().join("spill"))
+                .map(|spill| spill.flatten().count())
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
+#[tokio::test]
+async fn rollback_switches_disable_spill_and_prune_independently() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+
+    for (prune_enabled, expect_pruned) in [(true, true), (false, false)] {
+        let data_dir = temp.path().join(if prune_enabled {
+            "data-prune-on"
+        } else {
+            "data-prune-off"
+        });
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(AutoSpillProvider {
+            requests: Arc::clone(&requests),
+            normal_calls: Mutex::new(0),
+        });
+        let policy = ContextPolicy::new(100_000)
+            .with_compaction_threshold(50)
+            .with_keep_recent_messages(1)
+            .with_keep_recent_tokens(0)
+            .with_min_reclaim_tokens(0)
+            .with_context_toggles(false, prune_enabled, false);
+        let core = Core::new(
+            CoreConfig::new(provider)
+                .with_data_dir(&data_dir)
+                .with_context_policy(policy)
+                .with_tool(Arc::new(MultiLineTool)),
+        );
+        let session = core
+            .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+            .await
+            .expect("open session");
+        let events: Vec<AgentEvent> = session
+            .run("inspect big output")
+            .await
+            .expect("run")
+            .collect()
+            .await;
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+        if expect_pruned {
+            assert!(events.iter().all(|event| match event {
+                AgentEvent::ContextMaintenance { kind, .. } => kind == "tool_result_pruned",
+                _ => true,
+            }));
+        } else {
+            assert!(!events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::ContextMaintenance { .. })));
+        }
+        let requests = requests.lock().expect("requests lock");
+        let tool = requests[1]
+            .messages
+            .iter()
+            .find(|message| message.role == Role::Tool)
+            .expect("tool result");
+        if expect_pruned {
+            assert!(tool.content.contains("[... tool result middle pruned ...]"));
+            assert!(tool.content.chars().count() < 16_384);
+            assert!(events.iter().any(|event| matches!(
+                event,
+                AgentEvent::ContextMaintenance {
+                    kind,
+                    spill_path: None,
+                    ..
+                } if kind == "tool_result_pruned"
+            )));
+        } else {
+            assert!(tool.content.starts_with("row-0000-"));
+            assert!(tool.content.chars().count() > 60_000);
+        }
+        assert_eq!(spill_file_count(&data_dir), 0, "关闭 spill 后不应写 spill 文件");
+        session.close();
+    }
+}
+
+struct OverflowSecondProvider {
+    normal_calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ModelProvider for OverflowSecondProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let _ = request;
+        let mut calls = self.normal_calls.lock().expect("normal calls");
+        let index = *calls;
+        *calls += 1;
+        if index == 1 {
+            return Err(ModelError::ContextWindowExceeded(
+                "模型请求上下文超限".to_string(),
+            ));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("assistant-reply"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn context_compaction_disabled_blocks_manual_compact_and_overflow_recovery() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(OverflowSecondProvider {
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(1_000)
+        .with_min_reclaim_tokens(0)
+        .with_context_toggles(false, false, false);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let _: Vec<AgentEvent> = session
+        .run("hi")
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let manual = session
+        .execute_command("/compact")
+        .await
+        .expect_err("manual compact should be disabled");
+    assert!(
+        manual.to_string().contains("上下文压缩已关闭"),
+        "unexpected manual error: {manual}"
+    );
+    let events: Vec<AgentEvent> = session
+        .run("second")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::Model(ModelError::ContextWindowExceeded(_)),
+            ..
+        }
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction { .. } | AgentEvent::ContextMaintenance { .. }
+    )));
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    assert!(loaded
+        .records
+        .iter()
+        .any(|record| matches!(record, SessionRecord::Error { .. })));
     session.close();
 }

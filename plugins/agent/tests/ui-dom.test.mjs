@@ -323,6 +323,14 @@ const stateToken = {
   context_tokens: 40000,
   context_window: 128000,
   compaction_threshold: 96000,
+  context_maintenance: [
+    {
+      kind: 'tool_result_pruned',
+      detail: '工具结果 tool-1 已修剪为头尾预览',
+      chars_before: 20000,
+      chars_after: 5000,
+    },
+  ],
 };
 
 const markdown = '# 标题\n\n**加粗** 和 `code`\n\n- 列表项\n';
@@ -639,13 +647,32 @@ await runCheck(
       usage?.title?.includes('累计 tokens 15k') &&
         usage?.title?.includes('75%') &&
         usage?.title?.includes('/compact') &&
-        usage?.title?.includes('prompt cache 命中 75%'),
+        usage?.title?.includes('prompt cache 命中 75%') &&
+        usage?.title?.includes('最近上下文维护：工具结果已修剪'),
+    );
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'context_maintenance',
+        kind: 'summary_degraded',
+        detail: '摘要重试耗尽',
+        tokens_before: 100,
+        tokens_after: 50,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    body.dataset.maintlive = String(
+      [...document.querySelectorAll('.agent-compaction')].some((node) =>
+        node.textContent.includes('上下文维护：摘要降级'),
+      ),
     );
     usage?.click();
     await new Promise((r) => setTimeout(r, 200));
     body.dataset.tokenclick = String((globalThis.__pluginCalls ?? []).includes('chat'));
   }, 1200);`,
-  { tokenpos: 'true', tokentext: 'true', tokentip: 'true', tokenclick: 'true' },
+  { tokenpos: 'true', tokentext: 'true', tokentip: 'true', tokenclick: 'true', maintlive: 'true' },
 );
 console.log('ui-dom token meter test passed');
 
