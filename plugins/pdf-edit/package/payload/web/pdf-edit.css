@@ -210,13 +210,6 @@ button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accen
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
-/* ---- 底栏 ---------------------------------------------------------- */
-.footer { padding: 10px 0; border-top: 1px solid var(--line); }
-.footer-inner { display: flex; align-items: center; gap: 10px; }
-#save-status { flex: 1 1 auto; }
-#save-status.ok { color: var(--ok); }
-#save-status.bad { color: var(--bad); }
-
 /* ---- 行内编辑栏 ---------------------------------------------------- */
 .editbar {
   position: fixed; bottom: 14px; left: 14px; display: flex; align-items: center; gap: 6px;
@@ -224,9 +217,12 @@ button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accen
   border: 1px solid var(--line); box-shadow: var(--shadow); z-index: 100;
 }
 .editbar button, .editbar input { font-size: 12px; }
-/* 改字号的输入框只接受数字，颜色选择器出 #rrggbb。 */
+/* 整行文本 + 改字号的输入框 + 颜色选择器出 #rrggbb。 */
+#editbar-text { width: 260px; }
 #edit-font-size { width: 56px; }
 #edit-color { width: 28px; height: 28px; padding: 2px; border-radius: 6px; }
+.edit-note { color: var(--warn); font-size: 12px; }
+button.on { background: var(--soft); color: var(--accent); border-color: var(--accent); }
 
 /* ---- 草稿编辑浮层 -------------------------------------------------- */
 .draftedit {
@@ -242,18 +238,21 @@ button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accen
 /* ---- 草稿清单 ------------------------------------------------------ */
 .draft-list { display: flex; flex-direction: column; gap: 4px; max-height: 34vh; overflow: auto; }
 .draft-row {
-  display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 7px;
-  border-color: transparent; background: transparent; font-size: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px;
+  border-radius: 7px; font-size: 12px;
 }
-.draft-row:hover:not(:disabled) { background: var(--soft); }
-.draft-row .draft-kind {
-  font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--soft);
-  color: var(--muted); text-transform: uppercase;
+.draft-row:hover { background: var(--soft); }
+.draft-open {
+  flex: 1 1 auto; min-width: 0; text-align: left; border-color: transparent;
+  background: transparent; padding: 4px 6px; font-size: 12px;
 }
-.draft-row .draft-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.draft-row .draft-why {
-  flex: 1 1 100%; font-size: 11px; color: var(--bad); margin-top: 2px;
+.draft-open .draft-label { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.draft-open .draft-summary {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.draft-remove { flex: 0 0 auto; border-color: transparent; background: transparent; padding: 2px 7px; font-size: 11px; color: var(--muted); }
+.draft-remove:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); }
+.draft-why { flex: 1 1 100%; font-size: 11px; color: var(--bad); padding: 0 6px 4px; }
 
 /* ---- 记忆提示 ------------------------------------------------------ */
 .memory-note { border-left: 3px solid var(--warn); }
