@@ -130,15 +130,10 @@ pub enum SessionRecord {
         turn_id: TurnId,
         kind: String,
         detail: String,
-        #[serde(default)]
         tokens_before: Option<u64>,
-        #[serde(default)]
         tokens_after: Option<u64>,
-        #[serde(default)]
         chars_before: Option<usize>,
-        #[serde(default)]
         chars_after: Option<usize>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         spill_path: Option<String>,
         at_ms: u64,
     },

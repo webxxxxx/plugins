@@ -15,8 +15,8 @@ use tokio::task::JoinSet;
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
-    assemble_context, estimate_context_tokens, estimate_request_tokens, summary_system_message,
-    ContextPolicy, ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
+    assemble_context, estimate_context_tokens, estimate_request_tokens, ContextPolicy,
+    ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
     ACTIVE_STATE_PREFIX, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };
 use crate::core::SessionAccess;
@@ -1328,8 +1328,8 @@ impl SessionInner {
             actions.push(MaintenanceAction {
                 kind: "tool_result_pruned",
                 detail: format!("工具结果 {tool_call_id} 已修剪为头尾预览（省略 {omitted} 字符）"),
-                tokens_before: None,
-                tokens_after: None,
+                tokens_before: Some(before_tokens),
+                tokens_after: Some(after_tokens),
                 chars_before: Some(redacted.chars().count()),
                 chars_after: Some(content.chars().count()),
                 spill_path,
@@ -1419,23 +1419,15 @@ impl SessionInner {
         active_state: Option<&str>,
         old_messages: &[Message],
         retry_note: Option<&'static str>,
+        trigger: CompactionTrigger,
         policy: ContextPolicy,
         budget_divisor: usize,
         tool_specs: &[ToolSpec],
     ) -> Vec<Message> {
-        if budget_divisor == 1 {
+        if budget_divisor == 1 && trigger != CompactionTrigger::Overflow {
             let mut exact = self.context_messages();
-            if let Some(previous) = summary.filter(|summary| !summary.is_empty()) {
-                exact.push(summary_system_message(previous));
-            }
-            if let Some(active) = active_state.filter(|active| !active.is_empty()) {
-                exact.push(Message::system(active));
-            }
-            exact.extend(old_messages.iter().cloned());
+            exact.extend(assemble_context(summary, active_state, old_messages, 0));
             exact.push(Message::system(SUMMARY_INSTRUCTION));
-            if let Some(note) = retry_note {
-                exact.push(Message::system(note));
-            }
             let safe_limit = policy
                 .context_window
                 .saturating_sub(policy.output_reserve_tokens);
@@ -1518,12 +1510,17 @@ impl SessionInner {
             return ToolLoopControl::Continue;
         }
         if trigger == CompactionTrigger::Overflow {
+            let context_chars: usize = messages
+                .iter()
+                .skip(retained_from)
+                .map(|message| message.content.chars().count())
+                .sum();
             let action = MaintenanceAction {
                 kind: "overflow_recovery",
                 detail: "模型报告上下文超限，开始强制修剪/压缩恢复".to_string(),
                 tokens_before: Some(tokens_before),
                 tokens_after: None,
-                chars_before: None,
+                chars_before: Some(context_chars),
                 chars_after: None,
                 spill_path: None,
             };
@@ -1639,6 +1636,10 @@ impl SessionInner {
             return ToolLoopControl::Continue;
         }
 
+        let old_messages_chars: usize = old_messages
+            .iter()
+            .map(|message| message.content.chars().count())
+            .sum();
         let active_state_text = self.build_active_state(&messages);
         let max_attempts = policy.summary_max_retries.saturating_add(1);
         let mut summary_result: Option<(String, u64, Option<Usage>)> = None;
@@ -1689,6 +1690,7 @@ impl SessionInner {
                 active_state.as_deref(),
                 old_messages,
                 retry_note,
+                trigger,
                 policy,
                 budget_divisor,
                 &tool_specs,
@@ -1726,6 +1728,7 @@ impl SessionInner {
                             attempts,
                             fallback_reason,
                             tokens_before,
+                            old_messages_chars,
                         )
                         .await
                     {
@@ -1792,6 +1795,7 @@ impl SessionInner {
                         attempts,
                         fallback_reason,
                         tokens_before,
+                        old_messages_chars,
                     )
                     .await
                 {
@@ -1812,6 +1816,7 @@ impl SessionInner {
                         attempts,
                         fallback_reason,
                         tokens_before,
+                        old_messages_chars,
                     )
                     .await
                 {
@@ -1832,6 +1837,7 @@ impl SessionInner {
                         attempts,
                         fallback_reason,
                         tokens_before,
+                        old_messages_chars,
                     )
                     .await
                 {
@@ -1863,6 +1869,7 @@ impl SessionInner {
                         attempts,
                         fallback_reason,
                         tokens_before,
+                        old_messages_chars,
                     )
                     .await
                 {
@@ -1886,7 +1893,24 @@ impl SessionInner {
                 detail: format!("摘要重试耗尽，已降级为确定性摘要：{reason}"),
                 tokens_before: Some(tokens_before),
                 tokens_after: Some(tokens_after),
-                chars_before: None,
+                chars_before: Some(old_messages_chars),
+                chars_after: Some(summary_text.chars().count()),
+                spill_path: None,
+            };
+            if let Err(error) = self
+                .emit_context_maintenance(turn_id, Some(tx), action)
+                .await
+            {
+                send_store_error(tx, turn_id, error).await;
+                return ToolLoopControl::Stop;
+            }
+        } else if attempts > 0 {
+            let action = MaintenanceAction {
+                kind: "summary_recovered",
+                detail: format!("摘要重试 {attempts} 次后恢复成功"),
+                tokens_before: Some(tokens_before),
+                tokens_after: Some(tokens_after),
+                chars_before: Some(old_messages_chars),
                 chars_after: Some(summary_text.chars().count()),
                 spill_path: None,
             };
@@ -1933,7 +1957,7 @@ impl SessionInner {
             detail: format!("已重挂最近文件/活跃技能/后台任务/会话笔记等活跃状态（{active_state_chars} 字符）"),
             tokens_before: Some(tokens_before),
             tokens_after: Some(tokens_after),
-            chars_before: None,
+            chars_before: Some(old_messages_chars),
             chars_after: Some(active_state_chars),
             spill_path: None,
         };
@@ -2496,6 +2520,7 @@ impl SessionInner {
         attempts: usize,
         reason: &str,
         tokens_before: u64,
+        chars_before: usize,
     ) -> Result<(), SessionStoreError> {
         self.emit_context_maintenance(
             turn_id,
@@ -2505,7 +2530,7 @@ impl SessionInner {
                 detail: format!("第 {attempts} 次摘要重试：{reason}"),
                 tokens_before: Some(tokens_before),
                 tokens_after: None,
-                chars_before: None,
+                chars_before: Some(chars_before),
                 chars_after: None,
                 spill_path: None,
             },
@@ -2642,12 +2667,12 @@ impl SessionInner {
             return (content, None);
         }
         let policy = self.deps.context_policy;
-        if !policy.spill_enabled {
-            return (content, None);
-        }
         let content = self.deps.redactor.redact_text(&content);
         let before_chars = content.chars().count();
-        if policy.spill_threshold_chars == 0 || before_chars <= policy.spill_threshold_chars {
+        if !policy.spill_enabled
+            || policy.spill_threshold_chars == 0
+            || before_chars <= policy.spill_threshold_chars
+        {
             return (content, None);
         }
         let Some(spill) = &self.spill else {
@@ -2666,13 +2691,17 @@ impl SessionInner {
                     file.truncated,
                 );
                 let after_chars = preview.chars().count();
+                let before_tokens =
+                    estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
+                let after_tokens =
+                    estimate_context_tokens(&[Message::tool(tool_call_id, &preview)]);
                 let action = MaintenanceAction {
                     kind: "tool_result_spilled",
                     detail: format!(
                         "{tool_name}（{tool_call_id}）输出超过 spill 阈值，已保留头尾预览与路径"
                     ),
-                    tokens_before: None,
-                    tokens_after: None,
+                    tokens_before: Some(before_tokens),
+                    tokens_after: Some(after_tokens),
                     chars_before: Some(before_chars),
                     chars_after: Some(after_chars),
                     spill_path: Some(file.path.display().to_string()),

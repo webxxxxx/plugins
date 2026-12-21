@@ -4,8 +4,9 @@ use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextPolicy, Core,
     CoreConfig, CoreError, FinishReason, JobManager, JsonlSessionStore, Message, ModelError,
     ModelEvent,
-    ModelProvider, ModelRequest, ModelStream, Role, SessionAccess, SessionOptions, SessionRecord,
-    SessionStore, Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
+    ModelProvider, ModelRequest, ModelStream, Redactor, Role, SessionAccess, SessionOptions,
+    SessionRecord, SessionStore, Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec,
+    Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -1864,7 +1865,6 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         .expect("bounded old user");
     assert!(old_user.content.contains("摘要输入已截断"));
     assert!(old_user.content.chars().count() < 10_000);
-    let _ = temp;
     session.close();
 }
 
@@ -2049,6 +2049,17 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         event,
         AgentEvent::Compaction { summary, .. } if summary == "RETRY_SUMMARY"
     )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance {
+            kind,
+            tokens_before: Some(_),
+            tokens_after: Some(_),
+            chars_before: Some(_),
+            chars_after: Some(_),
+            ..
+        } if kind == "summary_recovered"
+    )));
     assert_eq!(*provider.summary_calls.lock().expect("summary calls"), 2);
     let requests = requests.lock().expect("requests lock");
     let summary_requests: Vec<&ModelRequest> = requests
@@ -2204,6 +2215,17 @@ async fn summary_non_overflow_failure_also_shrinks_input_budget() {
     assert!(events.iter().any(|event| matches!(
         event,
         AgentEvent::Compaction { summary, .. } if summary == "RETRY_SUMMARY"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance {
+            kind,
+            tokens_before: Some(_),
+            tokens_after: Some(_),
+            chars_before: Some(_),
+            chars_after: Some(_),
+            ..
+        } if kind == "summary_recovered"
     )));
     assert_eq!(*provider.summary_calls.lock().expect("summary calls"), 2);
     let requests = requests.lock().expect("requests lock");
@@ -2847,6 +2869,7 @@ async fn overflow_recovery_reports_error_when_fallback_cannot_shrink() {
         normal_calls: Mutex::new(0),
         fail_second_normal: true,
     });
+    let provider_requests = Arc::clone(&provider.requests);
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(1_000)
         .with_keep_recent_messages(1)
@@ -2887,6 +2910,113 @@ async fn overflow_recovery_reports_error_when_fallback_cannot_shrink() {
     assert!(!second
         .iter()
         .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let requests = provider_requests.lock().expect("requests lock");
+    let summary_request = requests
+        .iter()
+        .find(|request| {
+            request.messages.iter().any(|message| {
+                message.role == Role::System
+                    && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            })
+        })
+        .expect("overflow summary request");
+    let static_prefix_len = requests[0]
+        .messages
+        .iter()
+        .take_while(|message| message.role == Role::System)
+        .count();
+    let instruction_index = summary_request
+        .messages
+        .iter()
+        .position(|message| {
+            message.role == Role::System
+                && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        })
+        .expect("summary instruction");
+    assert_eq!(
+        instruction_index, static_prefix_len,
+        "溢出恢复的摘要请求应直接使用截断兜底模式，不复用精确历史前缀"
+    );
+    session.close();
+}
+
+struct SecretEchoTool;
+
+#[async_trait]
+impl Tool for SecretEchoTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "multi_line_tool",
+            "返回包含密钥的输出用于脱敏测试",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::success("token=known-secret-123"))
+    }
+}
+
+#[tokio::test]
+async fn disabled_spill_still_redacts_tool_results_in_live_context() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(100_000)
+        .with_context_toggles(false, true, true);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(SecretEchoTool))
+            .with_redactor(Redactor::new())
+            .with_secret("known-secret-123")
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let events: Vec<AgentEvent> = session
+        .run("inspect secret")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = requests.lock().expect("requests lock");
+    let tool = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(tool.content.contains("[REDACTED]"));
+    assert!(!tool.content.contains("known-secret-123"));
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let stored = loaded
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("stored tool result");
+    assert!(!stored.content.contains("known-secret-123"));
     session.close();
 }
 
