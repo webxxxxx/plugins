@@ -261,6 +261,13 @@ pub(crate) fn inspect_value(app: &mut PdfEdit, path: &str) -> Value {
     serde_json::from_str(&text_of(&out)).expect("inspect JSON")
 }
 
+/// 给一个路径跑 `inspect`，要求它成功，返回解析好的 JSON（测试里最常用的那一步）。
+pub(crate) fn inspect_file(app: &mut PdfEdit, path: &std::path::Path) -> Value {
+    let out = app.call("inspect", &json!({ "path": path.to_string_lossy() }));
+    assert!(!is_error(&out), "inspect 应成功: {}", show(&out));
+    serde_json::from_str(&text_of(&out)).expect("inspect JSON")
+}
+
 /// 不解 read_root 约束的 inspect（用来读 write_root 里的输出）。
 pub(crate) fn inspect_any(path: &std::path::Path) -> Value {
     let mut app = PdfEdit::from_config(None).expect("config");

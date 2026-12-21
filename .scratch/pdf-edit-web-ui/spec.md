@@ -22,7 +22,7 @@ labels: ["ready-for-agent", "enhancement"]
 - 提交成功后**源切到刚产出的文件**，页面重新 `inspect` + 重新渲染，接着改；
 - 任一处失败**整批不写盘**，页面把 `errors[]` 按项标红到对应草稿上。
 
-页面能用起来，后台要补齐四件事：新增 `render` 能力（单页 PNG blob）、`inspect` 加页尺寸与下拉选项、`edit` 加 `output: "blob"` 并让路径参数接 `{"$blob": id}`、`errors[]` 结构化。
+页面能用起来，后台要补齐四件事：新增 `render` 能力（单页 PNG blob）、`inspect` 加页尺寸、旋转角与下拉选项、`edit` 加 `output: "blob"` 并让路径参数接 `{"$blob": id}`、`errors[]` 结构化。
 
 ## User Stories
 
@@ -68,7 +68,7 @@ labels: ["ready-for-agent", "enhancement"]
 - 插件进程**不起 HTTP / WebSocket 服务**；页面只有 `plugin-ui` 客户端那几样手段（`invoke` / `invokeResult` / `uploadBlob` / `downloadBlob`）。
 - 只做插件页，不加 Agent 侧栏 panel 入口。
 
-### 能力契约变更（六条）
+### 能力契约变更（七条）
 1. **新增能力 `render`**：入参 `path`（接受 `{"$blob": id}`）+ `page` + `dpi`（默认 144），返回单页 PNG 的 `$blob`。渲染用 `pdf_oxide` 自带的 `rendering::render_page`（`RenderOptions{dpi, format}` 直出 PNG，不引 pdfium）——**实测更正**：`rendering` 是 pdf_oxide 的特性开关（默认关），打开它带进 18 个传递依赖（`tiny-skia` / `fast_image_resize` / `fontdb` / `harfrust` / `hayro-jbig2` / `hayro-jpeg2000` 等），不加新的**直接**依赖、仍不引 pdfium。`render` 与 `inspect` / `edit` 过**同一道拒绝闸门**（`[need_password]` / `[permissions_deny_modify]` / `[encrypted_no_writeback]`）与同一份 `read_root` / `max_bytes` 边界。
 2. **`inspect` 每页加 `width` / `height`**（pt，与 `bbox` 同口径，复用现有 CropBox → MediaBox → 沿 `/Parent` 继承的页 box 逻辑）。叠框要把 pt 换算成图上百分比，必须有它。
 3. **`inspect` 的 `fields[]` 对 `choice` 加 `options: [{value, label}]`**（`/Opt` 的导出值与显示值；表单解析里已存在，之前没进 JSON）。

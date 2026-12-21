@@ -254,10 +254,9 @@ impl PdfEdit {
             // 渲染图上的百分比位置。缺页 box → None → JSON 里是 null（不拿 0 或猜的尺寸糊弄）。
             let page_size = page_area.map(PageSize::of_box);
             // 票 08：`/Rotate` ≠ 0 的页，页面标警告并关掉叠框点选（bbox 未归一化，见规格已知缺口）。
-            let page_rotate = lopdf_doc
+            let rotate = lopdf_doc
                 .as_ref()
-                .map(|d| page_rotate_of(d, page_index as u32))
-                .unwrap_or(0);
+                .and_then(|d| page_rotate_of(d, page_index as u32));
             match editor.get_page(page_index) {
                 Ok(page) => {
                     let texts = page.find_text(|_| true);
@@ -303,7 +302,7 @@ impl PdfEdit {
                 "page": page_index,
                 "width": page_size.map(|s| s.width),
                 "height": page_size.map(|s| s.height),
-                "rotate": page_rotate,
+                "rotate": rotate,
                 "editable": editable,
                 "reason": reason,
                 "ocr_suggested": ocr_suggested,
@@ -1239,12 +1238,11 @@ fn page_box_of(doc: &lopdf::Document, page_index: u32) -> Option<[f64; 4]> {
     images::page_box(doc, page_id)
 }
 
-/// 第 `page_index`（0 起）页的 `/Rotate`（0 / 90 / 180 / 270；缺省 0）。找不到这一页也算 0。
-fn page_rotate_of(doc: &lopdf::Document, page_index: u32) -> i64 {
-    match doc.get_pages().get(&(page_index + 1)) {
-        Some(page_id) => images::page_rotate(doc, *page_id),
-        None => 0,
-    }
+/// 第 `page_index`（0 起）页的 `/Rotate`（0 / 90 / 180 / 270）；读不到页结构 → `None`
+/// （与 `width` / `height` 同一条纪律：不知道就报 `null`，不拿 `0` 冒充）。
+fn page_rotate_of(doc: &lopdf::Document, page_index: u32) -> Option<i64> {
+    let page_id = *doc.get_pages().get(&(page_index + 1))?;
+    images::page_rotate(doc, page_id)
 }
 
 /// PDF 下原点的 `(y, height)` → 左上原点的 y（页顶为 0、向下增大）：`page[3] − (y + height)`。

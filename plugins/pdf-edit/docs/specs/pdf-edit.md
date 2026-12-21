@@ -24,9 +24,9 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 > 形态那条（「只做 tool、headerless」）已由 pdf-edit ADR 0002
 > （`plugins/pdf-edit/docs/adr/0002-web-ui.md`）决定改为带插件页（`ui: web`），`modes` 与
 > `protocol` 不变。`render` 能力由 pdf-edit-web-ui 的票 02 落地、插件页骨架（`ui` 声明 +
-> `package/payload/web/`：上传、页导航、按需渲染当前页、逐页状态）由票 07 落地
-> （见 `.scratch/pdf-edit-web-ui/spec.md`）；叠框点选 / 草稿 / 保存与另存仍按那张 spec 的票往下走，
-> 网页编辑器本身不并入本第一版规格。
+> `package/payload/web/`：上传、页导航、按需渲染当前页、逐页状态）由票 07 落地、叠框点选与
+> 旋转页降级由票 08 落地（见 `.scratch/pdf-edit-web-ui/spec.md`）；草稿 / 保存与另存仍按那张
+> spec 的票往下走，网页编辑器本身不并入本第一版规格。
 
 写回默认另存到 `write_root`，`overwrite: true` 才覆盖原文件，先写临时文件再原子替换。
 

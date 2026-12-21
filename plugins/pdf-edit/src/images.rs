@@ -145,55 +145,79 @@ fn scan_page(doc: &Document, page_id: ObjectId) -> PageScan {
     scan
 }
 
+/// 从 `start` 起沿 `/Parent` 往上走的页面字典链（最多 16 层，环状引用到此为止）。
+///
+/// `/Resources`、`/CropBox`、`/MediaBox`、`/Rotate` 都是**可继承**属性，三处查询都从这条链上
+/// 找 —— 层数上限就写在这一个地方，别在三处各留一个 16。
+fn ancestor_chain(doc: &Document, start: ObjectId) -> Vec<ObjectId> {
+    let mut chain = Vec::new();
+    let mut id = start;
+    for _ in 0..16 {
+        if doc.get_dictionary(id).is_err() {
+            break;
+        }
+        chain.push(id);
+        match doc
+            .get_dictionary(id)
+            .ok()
+            .and_then(|d| d.get(b"Parent").ok())
+        {
+            Some(Object::Reference(parent)) => id = *parent,
+            _ => break,
+        }
+    }
+    chain
+}
+
 /// 页面的 `/Resources`（沿 `/Parent` 继承链找），解析成字典拷贝。
 fn resources_of(doc: &Document, page_id: ObjectId) -> Option<Dictionary> {
-    let mut id = page_id;
-    for _ in 0..16 {
+    for id in ancestor_chain(doc, page_id) {
         let dict = doc.get_dictionary(id).ok()?;
         if let Ok(obj) = dict.get(b"Resources") {
             return resolve_dict(doc, obj);
         }
-        id = match dict.get(b"Parent") {
-            Ok(Object::Reference(parent)) => *parent,
-            _ => return None,
-        };
     }
     None
 }
 
-/// 页面旋转角（度：0 / 90 / 180 / 270）。
+/// 页面旋转角（度：0 / 90 / 180 / 270）；`None` = **读不到**（页字典打不开），不是「没转」。
 ///
 /// `/Rotate` 和页 box 一样是**可继承**属性（PDF 规范：页上的盖过 `/Pages` 上的），所以沿
-/// `/Parent` 链往上找，最多 16 层（与 `page_box` 同一个上限）。没写 → 0。
-/// 超出 0..360 或写负数的归一化到 0 / 90 / 180 / 270；不是 90 的倍数（非法值）当 0，不瞎猜。
+/// `/Parent` 链往上找（`ancestor_chain`：最多 16 层）。整条链都没写 `/Rotate` → `Some(0)`（就是没转）。
+/// 超出 0..360 或写负数的归一化到 0 / 90 / 180 / 270；不是 90 的倍数（非法值）当 `Some(0)`。
+///
+/// 与 `width` / `height` 同一条纪律：不知道就说不知道（`None` → JSON `null`），
+/// 不拿 `0` 冒充 —— 在 `rotate` 这个字段里 `0` 是有含义的合法值（「可以画叠框」）。
 ///
 /// `pub(crate)`：`inspect` 的 `pages[].rotate` 用它，网页据此把旋转页的叠框点选关掉。
-pub(crate) fn page_rotate(doc: &Document, page_id: ObjectId) -> i64 {
-    let mut id = page_id;
-    for _ in 0..16 {
-        let Ok(dict) = doc.get_dictionary(id) else {
-            break;
-        };
-        if let Ok(obj) = dict.get(b"Rotate") {
-            let raw = match obj {
-                Object::Integer(v) => Some(*v),
-                Object::Real(v) => Some(*v as i64),
-                Object::Reference(inner) => {
-                    doc.get_object(*inner).ok().and_then(|o| o.as_i64().ok())
-                }
-                _ => None,
-            };
-            if let Some(raw) = raw {
-                let norm = raw.rem_euclid(360);
-                return if norm % 90 == 0 { norm } else { 0 };
-            }
-        }
-        id = match dict.get(b"Parent") {
-            Ok(Object::Reference(parent)) => *parent,
-            _ => break,
-        };
+pub(crate) fn page_rotate(doc: &Document, page_id: ObjectId) -> Option<i64> {
+    let chain = ancestor_chain(doc, page_id);
+    if chain.is_empty() {
+        return None; // 连这一页的字典都打不开 → 不知道它转没转
     }
-    0
+    for id in chain {
+        let dict = doc.get_dictionary(id).ok()?;
+        if let Ok(obj) = dict.get(b"Rotate") {
+            let raw = angle_of(doc, obj)?;
+            let norm = raw.rem_euclid(360);
+            return Some(if norm % 90 == 0 { norm } else { 0 });
+        }
+    }
+    Some(0)
+}
+
+/// `/Rotate` 的值 → 度：整数、实数（`90.0`）或指向它俩的间接引用都读得出来。
+/// 读不出来（比如写成了名字 / 字典）就当「没写这个键」——返回 `None`，让调用方继续往继承链上找。
+fn angle_of(doc: &Document, obj: &Object) -> Option<i64> {
+    let resolved = match obj {
+        Object::Reference(inner) => doc.get_object(*inner).ok()?,
+        other => other,
+    };
+    match resolved {
+        Object::Integer(v) => Some(*v),
+        Object::Real(v) => Some(*v as i64),
+        _ => None,
+    }
 }
 
 /// 页面的 `/Resources /XObject` 字典。
@@ -211,8 +235,7 @@ fn xobjects_of(doc: &Document, page_id: ObjectId) -> Result<Dictionary, String> 
 /// （`y' = page[3] − (y_pdf + h)`，与下面 `display_bbox` 同式），不要再造一套。
 /// `/Rotate` 未归一化（已知缺口）：旋转页的坐标仍按未旋转的页 box 换算。
 pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f64; 4]> {
-    let mut id = page_id;
-    for _ in 0..16 {
+    for id in ancestor_chain(doc, page_id) {
         let dict = doc.get_dictionary(id).ok()?;
         for key in [b"CropBox".as_slice(), b"MediaBox".as_slice()] {
             let Ok(obj) = dict.get(key) else { continue };
@@ -245,10 +268,6 @@ pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f64; 4]> {
                 ]);
             }
         }
-        id = match dict.get(b"Parent") {
-            Ok(Object::Reference(parent)) => *parent,
-            _ => return None,
-        };
     }
     None
 }

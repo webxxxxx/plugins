@@ -503,8 +503,46 @@ pub(crate) fn write_scanned_pdf(path: &Path) {
     doc.save(path).expect("save scanned pdf");
 }
 
-// ---------- 6. 加密 ----------
+// ---------- 5b. 旋转页 ----------
 
+/// 带 `/Rotate` 的 1 页 1 行 PDF（MediaBox 612×792）。`page_rotate` 写在页上、`parent_rotate`
+/// 写在 `/Pages` 上 —— `/Rotate` 是可继承属性，两种写法都该被认出来。
+pub(crate) fn write_rotate_pdf(path: &Path, page_rotate: Option<i64>, parent_rotate: Option<i64>) {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = helvetica(&mut doc);
+    let resources = dictionary! { "Font" => dictionary! { "F1" => font_id } };
+    let ops = vec![
+        Operation::new("BT", vec![]),
+        Operation::new("Tf", vec!["F1".into(), 12.into()]),
+        Operation::new("Td", vec![72.into(), 720.into()]),
+        show_text("Rot"),
+        Operation::new("ET", vec![]),
+    ];
+    let content_id = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops }.encode().unwrap(),
+    ));
+    let mut page = dictionary! {
+        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+        "Resources" => resources,
+        "MediaBox" => vec![0.into(), 0.into(), PAGE_W.into(), PAGE_H.into()],
+    };
+    if let Some(rotate) = page_rotate {
+        page.set("Rotate", rotate);
+    }
+    let page_id = doc.add_object(page);
+    let mut pages = dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 };
+    if let Some(rotate) = parent_rotate {
+        pages.set("Rotate", rotate);
+    }
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).expect("save rotate pdf");
+}
+
+// ---------- 6. 加密 ----------
 /// standard security handler 加密的 1 页 PDF（RC4-128，空用户密码，owner 密码 "owner"）。
 /// `/P` 只有 `PRINTABLE | COPYABLE`：不含「modify contents」位（P & 8 = 0）→ 权限禁止修改。
 pub(crate) fn write_encrypted_pdf(path: &Path) {

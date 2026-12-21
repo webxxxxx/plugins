@@ -6,54 +6,7 @@ use super::*;
 use crate::PdfEdit;
 use serde_json::json;
 
-fn inspect_file(app: &mut PdfEdit, path: &std::path::Path) -> Value {
-    let out = app.call("inspect", &json!({ "path": path.to_string_lossy() }));
-    assert!(!is_error(&out), "inspect 应成功: {}", show(&out));
-    serde_json::from_str(&text_of(&out)).expect("inspect JSON")
-}
-
-/// 一页 1 行文字的 PDF（MediaBox 612×792），`/Rotate` 可选、可写在 `/Pages` 上（可继承属性）。
-fn write_rotate_pdf(path: &std::path::Path, page_rotate: Option<i64>, parent_rotate: Option<i64>) {
-    use lopdf::{
-        content::{Content, Operation},
-        dictionary, Document, Object, Stream,
-    };
-
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let font_id = doc.add_object(dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
-    });
-    let resources_id = doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font_id } });
-    let content = Content {
-        operations: vec![
-            Operation::new("BT", vec![]),
-            Operation::new("Tf", vec!["F1".into(), 12.into()]),
-            Operation::new("Td", vec![72.into(), 720.into()]),
-            Operation::new("Tj", vec![Object::string_literal("Rot")]),
-            Operation::new("ET", vec![]),
-        ],
-    };
-    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
-    let mut page = dictionary! {
-        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
-        "Resources" => resources_id,
-        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
-    };
-    if let Some(rotate) = page_rotate {
-        page.set("Rotate", rotate);
-    }
-    let page_id = doc.add_object(page);
-    let mut pages = dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 };
-    if let Some(rotate) = parent_rotate {
-        pages.set("Rotate", rotate);
-    }
-    doc.objects.insert(pages_id, Object::Dictionary(pages));
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    doc.trailer.set("Root", catalog_id);
-    doc.save(path).expect("save rotate pdf");
-}
-
+/// 该页的 `rotate`；`null` 表示读不到（此时 width/height 也应是 null）。
 fn rotate_of(page: &Value) -> i64 {
     page["rotate"]
         .as_i64()
@@ -73,7 +26,7 @@ fn inspect_reports_rotate_and_defaults_to_zero() {
 
     for angle in [90_i64, 180, 270] {
         let path = root.join(format!("r{angle}.pdf"));
-        write_rotate_pdf(&path, Some(angle), None);
+        corpus::write_rotate_pdf(&path, Some(angle), None);
         let snap = inspect_file(&mut app, &path);
         assert_eq!(
             rotate_of(&snap["pages"][0]),
@@ -90,7 +43,7 @@ fn inspect_inherits_rotate_from_parent_and_normalises_bad_values() {
 
     // /Rotate 是可继承属性：只在 /Pages 上写 → 页也拿得到。
     let inherited = root.join("inherited.pdf");
-    write_rotate_pdf(&inherited, None, Some(90));
+    corpus::write_rotate_pdf(&inherited, None, Some(90));
     let snap = inspect_file(&mut app, &inherited);
     assert_eq!(
         rotate_of(&snap["pages"][0]),
@@ -101,7 +54,7 @@ fn inspect_inherits_rotate_from_parent_and_normalises_bad_values() {
 
     // 页上的 /Rotate 盖过 /Parent 的。
     let overridden = root.join("overridden.pdf");
-    write_rotate_pdf(&overridden, Some(270), Some(90));
+    corpus::write_rotate_pdf(&overridden, Some(270), Some(90));
     let snap = inspect_file(&mut app, &overridden);
     assert_eq!(
         rotate_of(&snap["pages"][0]),
@@ -113,7 +66,7 @@ fn inspect_inherits_rotate_from_parent_and_normalises_bad_values() {
     // 合法但超出 0..360 或写负数的：归一化到 0 / 90 / 180 / 270。
     for (raw, want) in [(-90_i64, 270_i64), (450, 90), (-360, 0), (720, 0)] {
         let path = root.join(format!("raw{raw}.pdf"));
-        write_rotate_pdf(&path, Some(raw), None);
+        corpus::write_rotate_pdf(&path, Some(raw), None);
         let snap = inspect_file(&mut app, &path);
         assert_eq!(
             rotate_of(&snap["pages"][0]),
@@ -125,7 +78,7 @@ fn inspect_inherits_rotate_from_parent_and_normalises_bad_values() {
 
     // 不是 90 的倍数（非法值）→ 当 0，不瞎猜。
     let bogus = root.join("bogus.pdf");
-    write_rotate_pdf(&bogus, Some(45), None);
+    corpus::write_rotate_pdf(&bogus, Some(45), None);
     let snap = inspect_file(&mut app, &bogus);
     assert_eq!(
         rotate_of(&snap["pages"][0]),
@@ -148,7 +101,18 @@ fn manifest_inspect_output_schema_declares_rotate() {
     let items = &inspect["outputSchema"]["properties"]["pages"]["items"];
 
     let rotate = &items["properties"]["rotate"];
-    assert_eq!(rotate["type"], "integer", "pages[].rotate 应是整数");
+    let types: Vec<&str> = rotate["type"]
+        .as_array()
+        .unwrap_or_else(|| {
+            panic!("pages[].rotate 的 type 应是数组（integer 与 null 都收）: {rotate}")
+        })
+        .iter()
+        .map(|v| v.as_str().expect("type 项是字符串"))
+        .collect();
+    assert!(
+        types.contains(&"integer") && types.contains(&"null"),
+        "pages[].rotate 应声明 integer（读不到页结构时 null，与 width/height 同一条纪律）: {rotate}"
+    );
     let desc = rotate["description"]
         .as_str()
         .unwrap_or_else(|| panic!("pages[].rotate 应有 description: {rotate}"));

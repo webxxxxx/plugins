@@ -73,8 +73,11 @@
                   "description": "该页的页高（pt）：与 width 同口径（同一个页 box）；缺页 box 时为 null。/Rotate 未归一化"
                 },
                 "rotate": {
-                  "type": "integer",
-                  "description": "该页的 /Rotate（度：0 / 90 / 180 / 270）：/Rotate 可继承，沿 /Parent 链往上找，没写是 0；负数与超 360 的归一化到这四个值，不是 90 的倍数的非法值当 0。它只报旋转角、不归一化 bbox —— 网页对 rotate ≠ 0 的页标警告并关掉叠框点选"
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "该页的 /Rotate（度：0 / 90 / 180 / 270）：/Rotate 可继承，沿 /Parent 链往上找，没写是 0；负数与超 360 的归一化到这四个值，不是 90 的倍数的非法值当 0。读不到页结构时为 null（与 width / height 同一条纪律，不拿 0 冒充）。它只报旋转角、不归一化 bbox"
                 },
                 "editable": {
                   "type": "boolean"
