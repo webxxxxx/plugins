@@ -954,6 +954,7 @@ impl SessionInner {
                             .await
                             .is_err()
                         {
+                            self.record_usage(turn_id, usage, &mut total_usage, &tx).await.ok();
                             self.record_missing_tool_results(turn_id, &tool_calls).await;
                             return;
                         }
@@ -965,21 +966,16 @@ impl SessionInner {
                             self.record_missing_tool_results(turn_id, &tool_calls).await;
                             return;
                         }
-                        if tool_calls.is_empty() {
-                            let finish_error = match &finish_reason {
-                                FinishReason::Length => Some("模型输出因长度上限被截断（finish_reason=length）"),
-                                FinishReason::ContentFilter => Some("模型输出被内容策略拦截（finish_reason=content_filter）"),
-                                FinishReason::Other(reason) if reason == "refusal" => {
-                                    Some("模型拒绝继续回答（finish_reason=refusal）")
-                                }
-                                _ => None,
-                            };
-                            if let Some(detail) = finish_error {
-                                let error = CoreError::Model(ModelError::Protocol(detail.to_string()));
-                                self.persist_turn_error(turn_id, &error).await;
-                                let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
-                                return;
+                        if let Some(detail) = finish_reason_failure(&finish_reason) {
+                            if !tool_calls.is_empty() {
+                                self.record_missing_tool_results(turn_id, &tool_calls).await;
                             }
+                            let error = CoreError::Model(ModelError::Protocol(detail.to_string()));
+                            self.persist_turn_error(turn_id, &error).await;
+                            let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
+                            return;
+                        }
+                        if tool_calls.is_empty() {
                             match self.deliver_steering(turn_id, &tx).await {
                                 Ok(true) => break Vec::new(),
                                 Ok(false) => {
@@ -1738,6 +1734,7 @@ impl SessionInner {
                     old_messages,
                     summary.as_deref(),
                     fallback_reason,
+                    summary_char_budget(policy),
                 ));
                 let (tokens_after, failure) = self.validate_summary_candidate(
                     &fallback,
@@ -1841,13 +1838,7 @@ impl SessionInner {
                         finish_reason,
                         usage,
                     }) => {
-                        if matches!(
-                            finish_reason,
-                            FinishReason::Length | FinishReason::ContentFilter
-                        ) || matches!(
-                            &finish_reason,
-                            FinishReason::Other(reason) if reason == "refusal"
-                        ) {
+                        if finish_reason_failure(&finish_reason).is_some() {
                             stream_failure = Some("摘要输出被截断或被拦截");
                         }
                         if let Some(usage) = usage {
@@ -1980,6 +1971,11 @@ impl SessionInner {
             break;
         }
         let Some((summary_text, tokens_after, summary_usage)) = summary_result else {
+            if let Some(usage) = accumulated_summary_usage {
+                let _ = self
+                    .record_usage(turn_id, Some(usage), total_usage, tx)
+                    .await;
+            }
             return ToolLoopControl::Stop;
         };
         let active_state_chars = active_state_text.chars().count();
@@ -3128,7 +3124,12 @@ fn bounded_summary_messages(
         .collect()
 }
 
-fn fallback_summary(old_messages: &[Message], previous: Option<&str>, reason: &str) -> String {
+fn fallback_summary(
+    old_messages: &[Message],
+    previous: Option<&str>,
+    reason: &str,
+    char_budget: usize,
+) -> String {
     let mut out = String::new();
     if let Some(prev) = previous {
         let prev = truncate_summary_text(&sanitize_summary_text(prev.trim()), 3_000);
@@ -3150,14 +3151,30 @@ fn fallback_summary(old_messages: &[Message], previous: Option<&str>, reason: &s
             let snippet: String = text.chars().take(160).collect();
             out.push_str(&format!("- 助手：{}\n", snippet.replace('\n', " ")));
         }
-        if out.chars().count() > 6000 {
+        if out.chars().count() >= char_budget {
             break;
         }
+    }
+    if out.chars().count() > char_budget {
+        out = out.chars().take(char_budget).collect();
     }
     if out.trim().is_empty() {
         "（自动摘要失败，已跳过旧上下文细节）".to_string()
     } else {
         out
+    }
+}
+
+fn finish_reason_failure(reason: &FinishReason) -> Option<&'static str> {
+    match reason {
+        FinishReason::Length => Some("模型输出因长度上限被截断（finish_reason=length）"),
+        FinishReason::ContentFilter => {
+            Some("模型输出被内容策略拦截（finish_reason=content_filter）")
+        }
+        FinishReason::Other(reason) if reason == "refusal" => {
+            Some("模型拒绝继续回答（finish_reason=refusal）")
+        }
+        _ => None,
     }
 }
 

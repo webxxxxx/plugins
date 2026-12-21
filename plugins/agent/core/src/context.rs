@@ -439,6 +439,12 @@ fn estimate_message_tokens(message: &Message) -> u64 {
     if let Some(tool_call_id) = &message.tool_call_id {
         tokens = tokens.saturating_add(estimate_text_tokens(tool_call_id));
     }
+    for image in &message.images {
+        // 图片按 data URL 文本规模保守计入，避免多模态消息在压缩触发前静默超窗。
+        tokens = tokens.saturating_add(4);
+        tokens = tokens.saturating_add(estimate_text_tokens(&image.mime));
+        tokens = tokens.saturating_add(estimate_text_tokens(&image.data_url));
+    }
     if message.role == Role::System {
         tokens = tokens.saturating_add(2);
     }

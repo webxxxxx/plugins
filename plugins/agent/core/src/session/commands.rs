@@ -140,7 +140,9 @@ impl Session {
             )
             .await;
         drop(tx);
-        let events = collector.await.unwrap_or_default();
+        let events = collector.await.map_err(|error| {
+            CoreError::Model(ModelError::Protocol(format!("压缩事件收集任务失败：{error}")))
+        })?;
         match control {
             ToolLoopControl::Continue => Ok(events),
             ToolLoopControl::Stop => {
