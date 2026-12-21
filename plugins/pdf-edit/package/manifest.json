@@ -33,6 +33,7 @@
         ],
         "additionalProperties": false
       },
+      "effect": "read",
       "outputSchema": {
         "type": "object",
         "properties": {
@@ -383,6 +384,7 @@
         ],
         "additionalProperties": false
       },
+      "effect": "write",
       "outputSchema": {
         "type": "object",
         "properties": {
