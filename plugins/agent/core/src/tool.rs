@@ -111,6 +111,12 @@ pub struct ToolContext {
     pub read_only: bool,
     /// 当前会话的动态工具激活器；宿主工具搜索命中后用于注册到本会话。
     pub tool_activator: Option<Arc<dyn SessionToolActivator>>,
+    /// 当前会话的 spill 存储；未配置时工具回落为内联头尾截断。
+    pub spill: Option<Arc<crate::spill::SpillStore>>,
+    /// spill 预览保留的头部字符数。
+    pub spill_preview_head_chars: usize,
+    /// spill 预览保留的尾部字符数。
+    pub spill_preview_tail_chars: usize,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -129,6 +135,9 @@ impl std::fmt::Debug for ToolContext {
             .field("full_access", &self.full_access)
             .field("read_only", &self.read_only)
             .field("tool_activator", &self.tool_activator.is_some())
+            .field("spill", &self.spill.as_ref().map(|spill| spill.root()))
+            .field("spill_preview_head_chars", &self.spill_preview_head_chars)
+            .field("spill_preview_tail_chars", &self.spill_preview_tail_chars)
             .finish()
     }
 }

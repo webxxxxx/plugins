@@ -19,6 +19,7 @@ mod redact;
 mod registry;
 mod session;
 mod skills;
+mod spill;
 mod store;
 mod subagent;
 mod tool;
@@ -44,6 +45,7 @@ pub use skills::{
     DirectorySkillSource, ExplicitInvocation, Skill, SkillCatalog, SkillError, SkillSource,
     SkillSummary,
 };
+pub use spill::{SpillFile, SpillStore};
 pub use store::{
     BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionRecord, SessionStore,
     SessionStoreError, StoredContent, StoredMessage,

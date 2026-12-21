@@ -51,6 +51,8 @@ pub struct CoreConfig {
     job_manager: Option<Arc<JobManager>>,
     /// 启用的工具组（空=全部；core/web 控制内置与 Web 工具，其余宿主工具自身按组过滤）。
     tool_groups: Vec<String>,
+    /// 会话级上下文存储根目录（spill/笔记等）；未配置时禁用 spill。
+    context_storage: Option<PathBuf>,
 }
 
 impl CoreConfig {
@@ -77,6 +79,7 @@ impl CoreConfig {
             shared_workspace: false,
             job_manager: None,
             tool_groups: Vec::new(),
+            context_storage: None,
         }
     }
 
@@ -110,9 +113,17 @@ impl CoreConfig {
         self
     }
 
-    /// 使用默认 JSONL 存储，根目录设为给定路径。
+    /// 使用默认 JSONL 存储，根目录设为给定路径；同时把会话上下文存储放在其下的 `context/`。
     pub fn with_data_dir(mut self, root: impl Into<PathBuf>) -> Self {
-        self.session_store = Arc::new(JsonlSessionStore::new(root));
+        let root = root.into();
+        self.session_store = Arc::new(JsonlSessionStore::new(&root));
+        self.context_storage = Some(root.join("context"));
+        self
+    }
+
+    /// 设置会话级上下文存储根目录（spill 文件与会话笔记）。
+    pub fn with_context_storage(mut self, root: impl Into<PathBuf>) -> Self {
+        self.context_storage = Some(root.into());
         self
     }
 
@@ -285,6 +296,7 @@ impl Core {
             workspace_instructions: config.workspace_instructions,
             shared_workspace: config.shared_workspace,
             tool_groups: config.tool_groups,
+            context_storage: config.context_storage,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),
@@ -331,9 +343,22 @@ impl Core {
         ))
     }
 
-    /// 删除一个会话及其不再被引用的 blob。
+    /// 删除一个会话、不再被引用的 blob 以及该会话的 spill/笔记目录。
     pub async fn delete_session(&self, session_id: SessionId) -> Result<bool, CoreError> {
-        Ok(self.inner.deps.store.delete_session(session_id).await?)
+        let deleted = self.inner.deps.store.delete_session(session_id).await?;
+        if let Some(root) = &self.inner.deps.context_storage {
+            let context_dir = root.join("sessions").join(session_id.to_string());
+            match tokio::fs::remove_dir_all(&context_dir).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(CoreError::SessionStore(
+                        crate::store::SessionStoreError::Io(error.to_string()),
+                    ));
+                }
+            }
+        }
+        Ok(deleted)
     }
 }
 

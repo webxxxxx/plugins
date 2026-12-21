@@ -236,6 +236,33 @@
       "description": "工具结果修剪后保留的尾部字符数；头+尾必须小于阈值。"
     },
     {
+      "key": "spill_threshold_chars",
+      "label": "自动 spill 阈值（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 10000000,
+      "default": 16384,
+      "description": "工具结果超过该字符数时写入会话隔离的 spill 文件并返回头尾预览与读取路径；0 表示关闭自动 spill（修剪仍会在可用时落盘原文）。"
+    },
+    {
+      "key": "spill_preview_head_chars",
+      "label": "spill 预览头部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 4096,
+      "description": "spill 预览保留的头部字符数；头+尾必须小于自动 spill 阈值。"
+    },
+    {
+      "key": "spill_preview_tail_chars",
+      "label": "spill 预览尾部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 1024,
+      "description": "spill 预览保留的尾部字符数；头+尾必须小于自动 spill 阈值。"
+    },
+    {
       "key": "system_prompt",
       "label": "附加系统提示",
       "type": "string",
