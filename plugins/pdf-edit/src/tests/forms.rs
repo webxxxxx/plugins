@@ -610,8 +610,17 @@ fn edit_selects_choice_option_and_rejects_values_outside_opt() {
             "fields": [{ "id": "p0-f2", "value": "Enterprise" }],
         }),
     );
-    assert!(err.contains("errors"), "错误应是 errors[] 形状: {err}");
-    assert!(err.contains("Enterprise"), "错误里应点名非法值: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(errors.len(), 1, "只有这一个字段失败: {errors:?}");
+    assert_eq!(
+        errors[0]["kind"], "fields",
+        "属于 fields 这一组: {errors:?}"
+    );
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    assert_eq!(errors[0]["id"], "p0-f2", "入参点了 id 就带上: {errors:?}");
+    let message = errors[0]["message"].as_str().expect("message 是字符串");
+    assert!(message.contains("Enterprise"), "应点名非法值: {message}");
+    assert!(message.contains("/Opt"), "应说明值不在 /Opt 里: {message}");
     assert!(!bad_path.exists(), "失败时输出文件不生成");
 }
 
@@ -678,8 +687,17 @@ fn edit_reports_unknown_field_and_writes_nothing() {
             "fields": [{ "id": "p0-f9", "value": "x" }],
         }),
     );
-    assert!(err.contains("errors"), "错误应是 errors[] 形状: {err}");
-    assert!(err.contains("p0-f9"), "错误里应点名找不到的 id: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(errors.len(), 1, "只有这一个字段失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "fields");
+    assert_eq!(errors[0]["id"], "p0-f9", "入参点了 id 就带上: {errors:?}");
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .expect("message")
+            .contains("p0-f9"),
+        "message 里应点名找不到的 id: {errors:?}"
+    );
     assert!(!out_path.exists(), "失败时输出文件不生成");
 
     // name 不存在。
@@ -690,8 +708,17 @@ fn edit_reports_unknown_field_and_writes_nothing() {
             "fields": [{ "name": "no-such-field", "value": "x" }],
         }),
     );
-    assert!(err.contains("errors"), "错误应是 errors[] 形状: {err}");
-    assert!(err.contains("no-such-field"));
+    let errors = errors_of(&err);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["kind"], "fields");
+    assert!(
+        errors[0].get("id").is_none(),
+        "按 name 定位没有 id，就不该有 id 字段: {errors:?}"
+    );
+    assert!(errors[0]["message"]
+        .as_str()
+        .expect("message")
+        .contains("no-such-field"));
     assert!(!out_path.exists(), "失败时输出文件不生成");
 
     // id 与 name 都给 / 都不给 → 参数校验报错。
@@ -730,7 +757,12 @@ fn edit_applies_text_edits_and_fields_in_one_atomic_batch() {
             "fields": [{ "name": "agree", "value": true }],
         }),
     );
-    assert!(err.contains("errors"), "错误应是 errors[] 形状: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(errors[0]["kind"], "edits", "错在 edits 这一组: {errors:?}");
+    assert!(
+        errors[0].get("id").is_none(),
+        "按 find 定位没有 id: {errors:?}"
+    );
     assert!(!out_path.exists(), "edits 失败时字段也不落盘");
 
     // 反过来：字段值非法 → 正文改动也不落盘。
@@ -742,7 +774,12 @@ fn edit_applies_text_edits_and_fields_in_one_atomic_batch() {
             "fields": [{ "id": "p0-f2", "value": "Enterprise" }],
         }),
     );
-    assert!(err.contains("errors"), "错误应是 errors[] 形状: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(
+        errors[0]["kind"], "fields",
+        "错在 fields 这一组: {errors:?}"
+    );
+    assert_eq!(errors[0]["id"], "p0-f2");
     assert!(!out_path.exists(), "字段失败时正文也不落盘");
 
     // 都合法 → 正文与字段一起落盘。

@@ -422,20 +422,20 @@ impl PdfEdit {
                 Ok(d) => d,
                 Err(e) => return ToolOutcome::error(format!("打开 PDF 失败：{e}")),
             };
-            let mut errors: Vec<String> = Vec::new();
+            let mut errors: Vec<Value> = Vec::new();
             let mut warnings: Vec<String> = Vec::new();
             let mut hits = 0usize;
             for (i, op) in text_edits.iter().enumerate() {
                 match apply_text_edit(&mut doc, &path, i, op, &mut warnings) {
                     Ok(n) => hits += n,
-                    Err(e) => errors.push(e),
+                    Err(e) => errors.push(edit_error(ErrorKind::Edits, i, op.id.as_deref(), e)),
                 }
             }
             let mut field_hits = 0usize;
             for (i, op) in field_edits.iter().enumerate() {
                 match forms::apply_field_edit(&mut doc, i, op) {
                     Ok(()) => field_hits += 1,
-                    Err(e) => errors.push(e),
+                    Err(e) => errors.push(edit_error(ErrorKind::Fields, i, op.id.as_deref(), e)),
                 }
             }
             let mut image_hits = 0usize;
@@ -447,7 +447,12 @@ impl PdfEdit {
                 };
                 match applied {
                     Ok(()) => image_hits += 1,
-                    Err(e) => errors.push(format!("images[{i}]：{e}")),
+                    Err(e) => errors.push(edit_error(
+                        ErrorKind::Images,
+                        i,
+                        op.id.as_deref(),
+                        format!("images[{i}]：{e}"),
+                    )),
                 }
             }
             if !errors.is_empty() {
@@ -640,6 +645,43 @@ impl PdfEdit {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
+}
+
+/// `edit` 的一条失败属于哪一组入参 —— 页面按 `kind` + `index` 把失败标红到对应草稿项上。
+#[derive(Clone, Copy)]
+enum ErrorKind {
+    /// `edits[i]` 里的那一条文字改写。
+    Edits,
+    /// `fields[i]` 里的那一条字段改写。
+    Fields,
+    /// `images[i]` 里的那一条图片替换 / 新增。
+    Images,
+}
+
+impl ErrorKind {
+    /// 入参数组的名字（`edits` / `fields` / `images`），与入参里的键同名。
+    fn label(self) -> &'static str {
+        match self {
+            ErrorKind::Edits => "edits",
+            ErrorKind::Fields => "fields",
+            ErrorKind::Images => "images",
+        }
+    }
+}
+
+/// 一条结构化错误：`{message, kind, index, id?}`。
+/// `message` 是原有中文原因说明（缺字 / 越界 / 互斥等，措辞不变）；
+/// `id` 只在入参点名了目标 id 时给（按 `find` / `name` 定位、或只给 `bbox` 新增的那种没有 id）。
+fn edit_error(kind: ErrorKind, index: usize, id: Option<&str>, message: String) -> Value {
+    let mut err = json!({
+        "message": message,
+        "kind": kind.label(),
+        "index": index,
+    });
+    if let Some(id) = id {
+        err["id"] = json!(id);
+    }
+    err
 }
 
 /// 一条改写：用 inspect 的片段 `id`（`p{页}-t{序号}`）或按文本 `find` 定位，

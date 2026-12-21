@@ -14,6 +14,7 @@
 //! - `ui`：票 07 插件页骨架（manifest 的 `ui`、页面静态文件在包里、页面走宿主 SDK）
 //! - `rotate`：票 08 `inspect` 每页的 `rotate`（/Rotate 的继承与归一化）
 //! - `guard`：票 09 加密 / 权限受限拒绝 + 不可编辑页 reason + 扫描页 ocr_suggested
+//! - `errors`：票 06 `edit` 的 `errors[]` 结构化（`{message, kind, index, id?}`）
 //! - `manifest`：manifest.json 的契约断言（入参 schema 位置 / bbox 口径 / required / desc 措辞）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
 //! - `acceptance`：票 10 验收断言（只测外部行为 + 文本抽取比对）
@@ -25,6 +26,7 @@ use std::fs;
 mod acceptance;
 mod boundary;
 mod corpus;
+mod errors;
 mod forms;
 mod glyph;
 mod guard;
@@ -74,6 +76,16 @@ pub(crate) fn tmpdir(tag: &str) -> PathBuf {
     ));
     fs::create_dir_all(&base).expect("create tmpdir");
     base
+}
+
+/// 运行期编一张 PNG（`w`×`h`，每格一个可分辨的纯色）写到 `path`。
+/// 图片改写与结构化错误两处都要用，所以放在这里。
+pub(crate) fn write_png(path: &std::path::Path, w: u32, h: u32) {
+    let mut buf = image::RgbImage::new(w, h);
+    for (x, y, px) in buf.enumerate_pixels_mut() {
+        *px = image::Rgb([(x * 40) as u8, (y * 30) as u8, 200]);
+    }
+    buf.save(path).expect("写出 PNG");
 }
 
 /// 最小 PDF（1 页 1 行文字）。
@@ -223,6 +235,18 @@ pub(crate) fn write_pdf_with_basefont(path: &std::path::Path, basefont: &str) {
     let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", catalog_id);
     doc.save(path).expect("save basefont pdf");
+}
+
+/// 从 `edit` 的错误文本里解析 `errors[]`：票 06 之后每条是
+/// `{message, kind, index, id?}` 的结构化对象。不是这个形状（例如参数校验的纯文本报错）
+/// 就 panic —— 那种错误本来就不该走 `errors[]`。
+pub(crate) fn errors_of(err: &str) -> Vec<Value> {
+    let v: Value =
+        serde_json::from_str(err).unwrap_or_else(|_| panic!("错误应是 errors[] 的 JSON: {err}"));
+    v.get("errors")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("错误里应有 errors 数组: {err}"))
+        .clone()
 }
 
 pub(crate) fn show(out: &ToolOutcome) -> String {

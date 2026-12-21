@@ -50,10 +50,14 @@ fn edit_rejects_text_the_standard14_font_cannot_encode() {
     );
     assert!(is_error(&out), "编不出来的字应报错: {}", show(&out));
     let message = error_message(&out);
-    assert!(message.contains("errors"), "应返回 errors[]: {message}");
+    let errors = errors_of(&message);
+    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    let message = errors[0]["message"].as_str().expect("message").to_string();
     assert!(
         message.contains("edits[0]"),
-        "应点名是哪一条 edit: {message}"
+        "message 里保留原有措辞（点名是哪一条）: {message}"
     );
     assert!(message.contains("Helvetica"), "消息应点出字体名: {message}");
     assert!(message.contains('α'), "消息应逐字列出缺的字: {message}");
@@ -101,10 +105,14 @@ fn edit_rejects_glyphs_missing_from_the_subset_font() {
     );
     assert!(is_error(&out), "子集缺字应报错: {}", show(&out));
     let message = error_message(&out);
-    assert!(message.contains("errors"), "应返回 errors[]: {message}");
+    let errors = errors_of(&message);
+    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    let message = errors[0]["message"].as_str().expect("message").to_string();
     assert!(
         message.contains("edits[0]"),
-        "应点名是哪一条 edit: {message}"
+        "message 里保留原有措辞（点名是哪一条）: {message}"
     );
     assert!(
         message.contains("AAAAAA+Arial"),

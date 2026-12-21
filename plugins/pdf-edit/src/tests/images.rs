@@ -23,15 +23,6 @@ fn image_app(tag: &str) -> (PdfEdit, PathBuf, PathBuf) {
     (app, read_root, write_root)
 }
 
-/// 运行期编一张 PNG（`w`×`h`，每格一个可分辨的纯色）写到 `path`。
-fn write_png(path: &Path, w: u32, h: u32) {
-    let mut buf = image::RgbImage::new(w, h);
-    for (x, y, px) in buf.enumerate_pixels_mut() {
-        *px = image::Rgb([(x * 40) as u8, (y * 30) as u8, 200]);
-    }
-    buf.save(path).expect("写出 PNG");
-}
-
 fn run_edit(app: &mut PdfEdit, args: Value) -> Value {
     let out = app.call("edit", &args);
     assert!(!is_error(&out), "edit 应成功: {}", show(&out));
@@ -291,7 +282,21 @@ fn edit_reports_unknown_image_id_and_writes_nothing() {
             "images": [{ "id": "p0-i9", "path": "logo.png" }],
         }),
     );
-    assert!(err.contains("p0-i9"), "错误里应点名找不到的 id: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(errors.len(), 1, "只有这一张图失败: {errors:?}");
+    assert_eq!(
+        errors[0]["kind"], "images",
+        "属于 images 这一组: {errors:?}"
+    );
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    assert_eq!(errors[0]["id"], "p0-i9", "入参点了 id 就带上: {errors:?}");
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .expect("message")
+            .contains("p0-i9"),
+        "message 里应点名找不到的 id: {errors:?}"
+    );
     assert!(
         !write_root.join("missing.pdf").exists(),
         "找不到 id 时不该生成输出文件"
@@ -314,7 +319,24 @@ fn edit_rejects_image_path_escaping_read_root() {
             "images": [{ "path": "../outside.png", "bbox": [10.0, 10.0, 20.0, 20.0] }],
         }),
     );
-    assert!(err.contains("read_root"), "错误应说明越出 read_root: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(errors.len(), 1, "只有这一张图失败: {errors:?}");
+    assert_eq!(
+        errors[0]["kind"], "images",
+        "属于 images 这一组: {errors:?}"
+    );
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    assert!(
+        errors[0].get("id").is_none(),
+        "只给 bbox 新增没有 id，就不该有 id 字段: {errors:?}"
+    );
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .expect("message")
+            .contains("read_root"),
+        "message 应说明越出 read_root: {errors:?}"
+    );
     assert!(
         !write_root.join("escape.pdf").exists(),
         "越界时不该生成输出文件"
@@ -354,8 +376,16 @@ fn edit_reports_image_blob_object_without_path() {
             "images": [{ "path": { "$blob": "sha256:cc" }, "bbox": [10.0, 10.0, 20.0, 20.0] }],
         }),
     );
-    assert!(err.contains("images[0]"), "错误应指到 images[0]: {err}");
-    assert!(err.contains("path"), "错误应说清缺 path: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(errors.len(), 1, "只有这一张图失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "images");
+    assert_eq!(errors[0]["index"], 0);
+    let message = errors[0]["message"].as_str().expect("message");
+    assert!(
+        message.contains("images[0]"),
+        "message 保留原有措辞（指到 images[0]）: {message}"
+    );
+    assert!(message.contains("path"), "message 应说清缺 path: {message}");
     assert!(!write_root.join("nope.pdf").exists(), "失败时不该写盘");
 }
 
@@ -375,7 +405,10 @@ fn edit_with_failing_text_edits_writes_no_image_either() {
             "images": [{ "id": "p0-i0", "path": "logo.png" }],
         }),
     );
-    assert!(err.contains("errors"), "应返回 errors[]: {err}");
+    let errors = errors_of(&err);
+    assert_eq!(errors.len(), 1, "只有这一条 edits 失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "edits", "错在 edits 这一组: {errors:?}");
+    assert_eq!(errors[0]["index"], 0);
     assert!(
         !write_root.join("atomic.pdf").exists(),
         "edits 失败时图片也不该落盘"

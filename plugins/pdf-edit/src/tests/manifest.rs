@@ -166,12 +166,13 @@ fn manifest_edit_output_schema_covers_both_output_modes() {
         );
     }
 
-    // 两种 output 的返回结构不同：file 模式恒定六个字段，blob 模式只有 $blob。
-    // 把它们拆成 anyOf 两支，才不会让读 outputSchema 的人以为那六个字段恒返回。
+    // 三种返回结构各不相同：file 模式恒定六个字段、blob 模式只有 $blob、
+    // 失败时只有 errors。把它们拆成 anyOf 三支，才不会让读 outputSchema 的人
+    // 以为那六个字段恒返回。
     let branches = schema["anyOf"]
         .as_array()
-        .expect("edit.outputSchema.anyOf 应分 file / blob 两支");
-    assert_eq!(branches.len(), 2, "anyOf 应正好两支: {branches:?}");
+        .expect("edit.outputSchema.anyOf 应分 file / blob / errors 三支");
+    assert_eq!(branches.len(), 3, "anyOf 应正好三支: {branches:?}");
     let required_of = |branch: &Value| -> Vec<String> {
         sorted(
             branch["required"]
@@ -383,5 +384,86 @@ fn manifest_inspect_field_options_are_declared_for_choice_fields() {
     assert!(
         !cap_desc.contains("每个 Widget 字段带 id、name、type、bbox、value；"),
         "inspect.desc 里旧的字段枚举（没有 options）应已更新: {cap_desc}"
+    );
+}
+
+// ---------- 9. edit 的 errors[] 结构化（票 06） ----------
+
+#[test]
+fn manifest_edit_declares_structured_errors() {
+    let m = manifest();
+    let edit = capability(&m, "edit");
+    let schema = &edit["outputSchema"];
+    let props = schema["properties"].as_object().expect("properties");
+
+    // 只看 desc 的人会以为 errors[] 还是字符串数组 —— 结构得进 outputSchema。
+    let errors = props.get("errors").unwrap_or_else(|| {
+        panic!(
+            "edit.outputSchema.properties 应声明 errors: {:?}",
+            props.keys().collect::<Vec<_>>()
+        )
+    });
+    assert_eq!(errors["type"], "array", "errors 是数组");
+    let item = &errors["items"];
+    let item_props = &item["properties"];
+    for name in ["message", "kind", "index", "id"] {
+        assert!(
+            item_props.get(name).is_some(),
+            "errors[] 应声明 {name}: {:?}",
+            property_names(item_props)
+        );
+    }
+    let kinds: Vec<&str> = item_props["kind"]["enum"]
+        .as_array()
+        .expect("kind.enum")
+        .iter()
+        .map(|v| v.as_str().expect("enum 项是字符串"))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["edits", "fields", "images"],
+        "kind 就是三个入参数组名"
+    );
+    assert_eq!(item_props["index"]["minimum"], 0, "index 0 起");
+    assert_eq!(
+        sorted(
+            item["required"]
+                .as_array()
+                .expect("errors.items.required")
+                .iter()
+                .map(|v| v.as_str().expect("required 项是字符串").to_string())
+                .collect()
+        ),
+        vec![
+            "index".to_string(),
+            "kind".to_string(),
+            "message".to_string()
+        ],
+        "id 是可选的（按 find / name 定位、只给 bbox 新增都没有 id）"
+    );
+
+    // anyOf 里第三支是失败载荷（整批不写盘），与 file / blob 两支互斥。
+    let branches = schema["anyOf"].as_array().expect("edit.outputSchema.anyOf");
+    assert_eq!(
+        branches.len(),
+        3,
+        "anyOf 应是 file / blob / errors 三支: {branches:?}"
+    );
+    assert!(
+        branches
+            .iter()
+            .any(|b| b["required"] == serde_json::json!(["errors"])),
+        "应有一支 required 只有 errors: {branches:?}"
+    );
+
+    // 能力级 desc 也得说清结构，否则只看 desc 的人会把每条当成字符串。
+    let desc = edit["desc"].as_str().expect("edit.desc");
+    assert!(
+        desc.contains("`{message, kind, index, id?}`"),
+        "edit.desc 应写明 errors[] 的结构: {desc}"
+    );
+    assert!(
+        desc.contains("`warnings[]` 仍是字符串数组"),
+        "edit.desc 应写明 warnings[] 保持原样: {desc}"
     );
 }

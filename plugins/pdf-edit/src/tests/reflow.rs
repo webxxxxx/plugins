@@ -159,7 +159,11 @@ fn edit_reflow_rejects_unbreakable_overwide_word() {
     );
     assert!(is_error(&out), "断行后仍超宽应报错: {}", show(&out));
     let message = error_message(&out);
-    assert!(message.contains("errors"), "应返回 errors[]: {message}");
+    let errors = errors_of(&message);
+    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    let message = errors[0]["message"].as_str().expect("message").to_string();
     assert!(message.contains("超宽"), "消息应说明超宽: {message}");
     assert!(message.contains("20"), "消息应写清行宽上限: {message}");
     assert!(
@@ -320,10 +324,15 @@ fn edit_rejects_conflicting_and_out_of_range_insert_delete() {
         }),
     );
     assert!(is_error(&out), "insert.at 越界应报错: {}", show(&out));
+    let errors = errors_of(&error_message(&out));
+    assert_eq!(errors[0]["kind"], "edits", "越界也进 errors[]: {errors:?}");
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
     assert!(
-        error_message(&out).contains("errors"),
-        "越界应进 errors[]: {}",
-        show(&out)
+        errors[0]["message"]
+            .as_str()
+            .expect("message")
+            .contains("insert.at=99 越界"),
+        "message 应说明越界（越界说明是原有语义）: {errors:?}"
     );
 
     // delete.from 越界
@@ -584,7 +593,11 @@ fn edit_rejects_style_on_a_reflowed_line() {
     );
     assert!(is_error(&out), "重排 + 样式同条应报错: {}", show(&out));
     let message = error_message(&out);
-    assert!(message.contains("errors"), "应返回 errors[]: {message}");
+    let errors = errors_of(&message);
+    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
+    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    let message = errors[0]["message"].as_str().expect("message").to_string();
     assert!(
         message.contains("重排"),
         "消息应说明这一行被重排: {message}"
@@ -622,7 +635,9 @@ fn edit_reflow_rejects_whitespace_only_text_instead_of_panicking() {
         show(&out)
     );
     let message = error_message(&out);
-    assert!(message.contains("errors"), "应返回 errors[]: {message}");
+    let errors = errors_of(&message);
+    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
+    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
     assert!(
         !write_root.join("a.pdf").exists(),
         "整批不写盘：输出文件不应存在"

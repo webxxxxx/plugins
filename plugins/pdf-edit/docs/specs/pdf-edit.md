@@ -99,6 +99,13 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
     `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，
     **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。
     磁盘路径的老行为不变（`read_root` 越界照旧拒绝）；
+  - `edit` 的 `errors[]` 从字符串数组改成结构化对象（pdf-edit-web-ui 票 06）：每条是
+    `{message, kind, index, id?}` —— `message` 保留原有中文原因说明（缺字 / 越界 / 互斥等，
+    措辞不变，仍带 `edits[i]：` / `fields[i]：` / `images[i]：` 前缀）；`kind` 是入参数组名
+    （`edits` / `fields` / `images`）、`index` 是该条在这个数组里的下标（0 起）、`id` 只在入参
+    点名了目标 id 时给（按 `find` / `name` 定位、只给 `bbox` 新增的那种没有 id，就没有这个键）。
+    `warnings[]` 仍是字符串数组，「整批不写盘」的语义不变；网页端靠 `kind` + `index` 把失败
+    标红到对应草稿项上（票 12）；
   - 触发重排时这一行的 `TJ` 会被改写成多行 `Tj`（`TL` 行高 + `T*` 换行），原字距数字不保留。
 - **加密 / 权限受限的拒绝原因**：`inspect` 与 `edit`（以及后来的 `render`）都先过同一道拒绝闸门，一个字节都不写盘，
   消息以稳定短语开头：`[need_password]`（没有可用的空用户密码）/ `[permissions_deny_modify]`
