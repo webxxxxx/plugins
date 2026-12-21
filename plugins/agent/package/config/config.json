@@ -27,5 +27,9 @@
   "tool_result_prune_tail_chars": 1024,
   "spill_threshold_chars": 16384,
   "spill_preview_head_chars": 4096,
-  "spill_preview_tail_chars": 1024
+  "spill_preview_tail_chars": 1024,
+  "skill_max_chars": 32000,
+  "skill_reload_budget_chars": 12000,
+  "session_notes_max_chars": 32768,
+  "summary_max_retries": 2
 }

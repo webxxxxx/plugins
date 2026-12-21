@@ -62,5 +62,6 @@ pub use tools::host::{
     HostToolCatalog, HostToolEntry, HostToolProjectRule,
 };
 pub use tools::mcp::HostMcpTool;
+pub use tools::note::SessionNoteTool;
 pub use tools::plugin::{HostCaller, PluginError, PluginTool, SvcdPluginClient};
 pub use tools::subagent::SubagentTool;

@@ -6,8 +6,8 @@ use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
     CoreError, EditFileTool, ExecTool, FinishReason, GlobTool, GrepTool, Message, ModelError,
     ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Role, SessionAccess,
-    SessionOptions, SpillStore, SubagentTool, Tool, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry, ToolSpec, Usage,
-    WriteFileTool,
+    SessionNoteTool, SessionOptions, SpillStore, SubagentTool, Tool, ToolCall, ToolContext,
+    ToolError, ToolPermission, ToolRegistry, ToolSpec, Usage, WriteFileTool,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -27,6 +27,8 @@ fn test_context(workspace: &Path) -> ToolContext {
         spill: None,
         spill_preview_head_chars: 4_096,
         spill_preview_tail_chars: 1_024,
+        notes_path: None,
+        notes_max_chars: 32_768,
     }
 }
 
@@ -221,6 +223,7 @@ fn builtin_registry_exposes_expected_tools() {
             "glob".to_string(),
             "grep".to_string(),
             "read_file".to_string(),
+            "session_note".to_string(),
             "suggest_next_steps".to_string(),
             "write_file".to_string(),
         ]
@@ -352,6 +355,8 @@ async fn exec_cancel_aborts_running_command() {
         spill: None,
         spill_preview_head_chars: 4_096,
         spill_preview_tail_chars: 1_024,
+        notes_path: None,
+        notes_max_chars: 32_768,
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();
@@ -830,6 +835,66 @@ async fn read_file_reports_pagination_and_clips_long_lines() {
     assert_eq!(first.chars().count(), 4_001);
     assert!(long.content.contains("clipped_lines=true"));
     assert!(long.content.contains("total_lines=2"));
+}
+
+#[tokio::test]
+async fn session_note_reads_appends_replaces_and_enforces_limits() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let notes_path = temp.path().join("context").join("notes.md");
+    let mut context = test_context(temp.path());
+    context.notes_path = Some(notes_path.clone());
+    context.notes_max_chars = 20;
+    let tool = SessionNoteTool;
+    let empty = tool
+        .execute(&context, json!({"action": "read"}))
+        .await
+        .expect("read empty");
+    assert_eq!(empty.content, "（会话笔记为空）");
+    tool.execute(&context, json!({"action": "append", "content": "hello"}))
+        .await
+        .expect("append first");
+    tool.execute(&context, json!({"action": "append", "content": "world"}))
+        .await
+        .expect("append second");
+    let read = tool
+        .execute(&context, json!({"action": "read"}))
+        .await
+        .expect("read notes");
+    assert_eq!(read.content, "hello\nworld");
+    let replaced = tool
+        .execute(&context, json!({"action": "replace", "content": "short"}))
+        .await
+        .expect("replace");
+    assert!(replaced.content.contains("已替换"));
+    let too_long = tool
+        .execute(
+            &context,
+            json!({"action": "replace", "content": "x".repeat(21)}),
+        )
+        .await
+        .expect_err("over limit");
+    assert!(matches!(too_long, ToolError::Failed(_)));
+    assert_eq!(
+        std::fs::read_to_string(&notes_path).expect("notes file"),
+        "short"
+    );
+    let mut read_only = context.clone();
+    read_only.read_only = true;
+    let denied = tool
+        .execute(
+            &read_only,
+            json!({"action": "append", "content": "no"}),
+        )
+        .await
+        .expect_err("read-only append");
+    assert!(matches!(denied, ToolError::Failed(_)));
+    let mut missing = test_context(temp.path());
+    missing.notes_path = None;
+    let unavailable = tool
+        .execute(&missing, json!({"action": "read"}))
+        .await
+        .expect_err("no notes storage");
+    assert!(matches!(unavailable, ToolError::Failed(_)));
 }
 
 #[tokio::test]

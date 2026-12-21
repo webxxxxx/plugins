@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use agent_core::{
     AgentEvent, Core, CoreConfig, CoreError, FinishReason, Message, ModelError, ModelEvent,
-    ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions, SubagentSpec, Usage,
+    ModelProvider, ModelRequest, ModelStream, Role, SessionAccess, SessionOptions, SubagentSpec,
+    Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -169,8 +170,22 @@ async fn subagent_has_independent_context_and_returns_events() {
 
     let requests = requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].messages, vec![Message::user("parent-prompt")]);
-    assert_eq!(requests[1].messages, vec![Message::user("child-prompt")]);
+    assert_eq!(
+        requests[0].messages.last(),
+        Some(&Message::user("parent-prompt"))
+    );
+    assert_eq!(
+        requests[1].messages.last(),
+        Some(&Message::user("child-prompt"))
+    );
+    assert!(requests[0]
+        .messages
+        .iter()
+        .any(|message| message.role == Role::System));
+    assert!(requests[1]
+        .messages
+        .iter()
+        .any(|message| message.role == Role::System));
     parent.close();
 }
 

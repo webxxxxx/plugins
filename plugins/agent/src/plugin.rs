@@ -765,10 +765,12 @@ fn compactions_json(records: &[SessionRecord]) -> Value {
                 SessionRecord::Summary {
                     turn_id,
                     content,
+                    active_state,
                     retained_from,
                 } => Some(json!({
                     "turn_id": turn_id.to_string(),
                     "content": content,
+                    "active_state": active_state,
                     "retained_from": retained_from,
                 })),
                 _ => None,
@@ -1801,6 +1803,13 @@ fn build_core(
             config.spill_preview_tail_chars,
         );
     }
+    context_policy = context_policy
+        .with_skill_limits(
+            config.skill_max_chars,
+            config.skill_reload_budget_chars,
+        )
+        .with_session_notes_max_chars(config.session_notes_max_chars)
+        .with_summary_max_retries(config.summary_max_retries);
     core_config = core_config
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
@@ -8667,6 +8676,7 @@ mod tests {
         let summary = SessionRecord::Summary {
             turn_id: TurnId::from(1),
             content: "summary".to_string(),
+            active_state: None,
             retained_from: 0,
         };
         let usage = SessionRecord::Usage {
@@ -9946,6 +9956,7 @@ mod tests {
                 SessionRecord::Summary {
                     turn_id: TurnId::from(1),
                     content: "SUMMARY_CONTENT".to_string(),
+                    active_state: None,
                     retained_from: 2,
                 },
             ))

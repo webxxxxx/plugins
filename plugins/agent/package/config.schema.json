@@ -263,6 +263,42 @@
       "description": "spill 预览保留的尾部字符数；头+尾必须小于自动 spill 阈值。"
     },
     {
+      "key": "skill_max_chars",
+      "label": "技能正文上限（字符）",
+      "type": "integer",
+      "min": 1,
+      "max": 1000000,
+      "default": 32000,
+      "description": "Skill 工具与 /skill: 注入单次返回的技能正文最大字符数；超出时截断并提示技能目录资源路径。"
+    },
+    {
+      "key": "skill_reload_budget_chars",
+      "label": "活跃技能重挂预算（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 12000,
+      "description": "上下文压缩后把已加载技能正文按此总字符预算重挂到活跃状态；0 表示不重挂正文（保留已加载提示）。"
+    },
+    {
+      "key": "session_notes_max_chars",
+      "label": "会话笔记上限（字符）",
+      "type": "integer",
+      "min": 1,
+      "max": 1000000,
+      "default": 32768,
+      "description": "session_note 工具可写入的会话笔记最大字符数；笔记保存在插件 data/context 下并按会话隔离。"
+    },
+    {
+      "key": "summary_max_retries",
+      "label": "摘要重试次数",
+      "type": "integer",
+      "min": 0,
+      "max": 10,
+      "default": 2,
+      "description": "摘要请求失败、上下文溢出或摘要未满足收缩校验时的最大重试次数；耗尽后降级为确定性摘要，仍不满足则不写入摘要（溢出恢复返回错误）。"
+    },
+    {
       "key": "system_prompt",
       "label": "附加系统提示",
       "type": "string",

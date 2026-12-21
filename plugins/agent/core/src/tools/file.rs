@@ -50,7 +50,7 @@ fn workspace_root(context: &ToolContext) -> Result<std::path::PathBuf, ToolError
 }
 
 /// 解析工具路径：工作区相对路径；非 full_access 时绝对路径只允许落在只读资源根内
-/// （技能目录、会话 spill 目录）。
+/// （技能目录、会话 spill/笔记目录）。
 fn resolve_tool_path(
     context: &ToolContext,
     input: &str,
@@ -105,7 +105,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取 UTF-8 文本文件；path 通常是工作区相对路径；full_access 模式允许工作区之外的路径；技能资源与会话 spill 可使用只读根内的绝对路径。默认按行读取，支持 offset（从 1 开始的行号）与 limit（行数）；单行超长或需要精确回读单行大输出时可用 byte_offset（0 开始字节偏移）+ byte_limit（最多字节数，单次最多 128KB）。行模式输出末尾带 total_lines/returned_lines/range/has_more/next_offset，字节模式带 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
+            "读取 UTF-8 文本文件；path 通常是工作区相对路径；full_access 模式允许工作区之外的路径；技能资源与会话 spill/笔记可使用只读根内的绝对路径。默认按行读取，支持 offset（从 1 开始的行号）与 limit（行数）；单行超长或需要精确回读单行大输出时可用 byte_offset（0 开始字节偏移）+ byte_limit（最多字节数，单次最多 128KB）。行模式输出末尾带 total_lines/returned_lines/range/has_more/next_offset，字节模式带 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
             json!({
                 "type": "object",
                 "properties": {
@@ -491,7 +491,7 @@ impl Tool for GrepTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "grep",
-            "用正则搜索 UTF-8 文本文件。mode=content（默认）返回 相对路径:行号:内容；mode=files_with_matches 只返回命中文件路径；mode=count 返回 相对路径:命中数。支持 offset（跳过的结果数）与 limit（本页最多条数，默认 200），输出末尾带 has_more/next_offset 分页元数据；path 可选，默认搜索整个工作区；full_access 或会话只读根（技能/spill）允许绝对路径。",
+            "用正则搜索 UTF-8 文本文件。mode=content（默认）返回 相对路径:行号:内容；mode=files_with_matches 只返回命中文件路径；mode=count 返回 相对路径:命中数。支持 offset（跳过的结果数）与 limit（本页最多条数，默认 200），输出末尾带 has_more/next_offset 分页元数据；path 可选，默认搜索整个工作区；full_access 或会话只读根（技能/spill/笔记）允许绝对路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -712,7 +712,7 @@ impl Tool for GlobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "glob",
-            "按 glob 模式查找文件，返回相对路径；支持 offset（跳过的结果数）与 limit（本页条数，默认 1000，最大 10000），输出末尾带 total/offset/returned/has_more/next_offset 分页元数据；path 可选，默认搜索整个工作区；full_access 或会话只读根（技能/spill）允许绝对路径。",
+            "按 glob 模式查找文件，返回相对路径；支持 offset（跳过的结果数）与 limit（本页条数，默认 1000，最大 10000），输出末尾带 total/offset/returned/has_more/next_offset 分页元数据；path 可选，默认搜索整个工作区；full_access 或会话只读根（技能/spill/笔记）允许绝对路径。",
             json!({
                 "type": "object",
                 "properties": {

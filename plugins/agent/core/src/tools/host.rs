@@ -1280,6 +1280,8 @@ mod tests {
             spill: None,
             spill_preview_head_chars: 4_096,
             spill_preview_tail_chars: 1_024,
+            notes_path: None,
+            notes_max_chars: 32_768,
         };
         let mut arguments = json!({"key": "12"});
         inject_tool_context(&entry, &mut arguments, &context);
