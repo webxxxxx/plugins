@@ -19,8 +19,9 @@
 - `inspect` / `edit` 以 id 寻址、单次调用**整批原子写盘**；但 id 是**位置型**、每次 `inspect`
   重新编号。
 - `/Rotate` 未归一化：旋转页的 `bbox` 与视觉位置对不上。
-- `pdf_oxide 0.3.78` 自带 `rendering::render_page`（PNG / JPEG 直出），`image` crate 已在依赖里，
-  **不需要 pdfium**。
+- `pdf_oxide 0.3.78` 自带 `rendering::render_page`（PNG / JPEG 直出），**不需要 pdfium**；但它
+  挂在 `rendering` 特性后面（默认关），打开后带进 `tiny-skia` / `fast_image_resize` / `fontdb` /
+  `harfrust` / `hayro-jbig2` 等 18 个传递依赖（`image` crate 本来就已在依赖里）。
 
 ## 决策
 
