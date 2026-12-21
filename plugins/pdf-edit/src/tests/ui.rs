@@ -156,34 +156,18 @@ fn page_standard_14_list_matches_the_plugin_bold_table() {
 #[test]
 fn page_save_and_save_as_match_the_edit_contract() {
     // 票 11：保存走 `edit` 的 blob 模式 + `ui.downloadBlob`，另存走 file 模式；
-    // 「另存有没有边界」靠 `inspect` 回显的 `write_root`。三处都是跨「页面 ↔ 插件契约」的约定，
-    // 这一条只钉它们还在（页面交互本身由票 13 的 headless 浏览器回归覆盖）。
+    // 「另存有没有边界」靠 `inspect` 回显的 `write_root`。这里只钉**页面这一端**用到的取值
+    // （manifest 的 enum 由 tests::manifest 的 output 用例钉；页面交互归票 13 的 headless 回归）。
     let script = read_web("pdf-edit.mjs");
-    let m = manifest();
-    let edit = m["capabilities"]
-        .as_array()
-        .expect("capabilities")
-        .iter()
-        .find(|c| c["name"] == "edit")
-        .expect("edit 能力");
-    let modes: Vec<&str> = edit["inputSchema"]["properties"]["output"]["enum"]
-        .as_array()
-        .expect("edit.output.enum")
-        .iter()
-        .map(|v| v.as_str().expect("enum 项是字符串"))
-        .collect();
-
     assert!(script.contains("'edit'"), "页面应通过 SDK 调 edit 提交草稿");
-    for mode in ["blob", "file"] {
-        assert!(
-            modes.contains(&mode),
-            "manifest 的 edit.output 应认 {mode}: {modes:?}"
-        );
-        assert!(
-            script.contains(&format!("'{mode}'")),
-            "页面应会传 output: {mode}（保存 / 另存各一种）"
-        );
-    }
+    let output_line = script
+        .lines()
+        .find(|line| line.contains("args.output ="))
+        .expect("页面应设 edit 的 output 入参");
+    assert!(
+        output_line.contains("'blob'") && output_line.contains("'file'"),
+        "保存 / 另存要分别传 output: blob 与 file: {output_line}"
+    );
     assert!(
         script.contains("downloadBlob("),
         "保存要把改好的 PDF 下载回本机，应走 ui.downloadBlob"

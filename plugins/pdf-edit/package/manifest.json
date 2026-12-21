@@ -252,6 +252,7 @@
         },
         "required": [
           "page_count",
+          "write_root",
           "pages"
         ]
       }

@@ -409,6 +409,15 @@ fn manifest_inspect_declares_the_write_root_echo() {
         );
     }
 
+    // 恒返回 → 进 required（与页项的 width / height / rotate 同一条纪律）。
+    let required = inspect["outputSchema"]["required"]
+        .as_array()
+        .expect("inspect.outputSchema.required");
+    assert!(
+        required.iter().any(|v| v == "write_root"),
+        "write_root 恒返回（配没配都有），应进 inspect 的 required: {required:?}"
+    );
+
     // 能力级 desc 也得提一句，不然只看 desc 的人不知道顶层有这个回显。
     let cap_desc = inspect["desc"].as_str().expect("inspect.desc");
     assert!(

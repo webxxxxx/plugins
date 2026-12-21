@@ -136,6 +136,13 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
     用户拆成两次提交（pdf-edit ADR 0002），解除限制待立票；
   - 网页编辑器只做图片**替换**（上传新图、保持原位置与原显示尺寸），**新增图片（拖框定位）
     留到下一版**（pdf-edit ADR 0002）；
+  - 「保存（`output: "blob"`）」拿不到计数与 `warnings`（blob 结果被宿主换成 `resource_link`，
+    插件带不出那六个字段），只有「另存（`output: "file"`）」能拿到：页面因此把
+    `edits` / `fields` / `images` 计数与 `warnings` 只在另存路径显示，保存的结果里直说这件事
+    （pdf-edit ADR 0002；要两边都有得先扩 SDK 让 blob 结果带载荷）；
+  - 另存之后源换成 `write_root` 下那份文件（磁盘路径），下一次 `inspect` / `render` 能不能读到它
+    取决于 `read_root` 是否覆盖 `write_root`；读不回来时页面明说这件事，源仍停在那条路径
+    （pdf-edit ADR 0002）；
   - 内联图（`BI` / `ID` / `EI`）不纳入 `images[]`；
   - `lines[]` 的行起点 x 只取最近一次 `Td` / `Tm` / `TD` 的绝对值，不做多次 `Td` 累加。
 
