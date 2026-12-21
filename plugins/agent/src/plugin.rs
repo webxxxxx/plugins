@@ -817,6 +817,7 @@ fn context_savings_json(records: &[SessionRecord]) -> Value {
     let mut saved_chars = 0_u64;
     for record in records {
         if let SessionRecord::ContextMaintenance {
+            kind,
             tokens_before,
             tokens_after,
             chars_before,
@@ -824,6 +825,15 @@ fn context_savings_json(records: &[SessionRecord]) -> Value {
             ..
         } = record
         {
+            if !matches!(
+                kind.as_str(),
+                "tool_result_pruned"
+                    | "tool_result_spilled"
+                    | "tool_result_deduped"
+                    | "active_state_reattached"
+            ) {
+                continue;
+            }
             events += 1;
             if let (Some(before), Some(after)) = (tokens_before, tokens_after) {
                 saved_tokens = saved_tokens.saturating_add(before.saturating_sub(*after));
@@ -10086,6 +10096,23 @@ mod tests {
                 },
             ))
             .expect("append maintenance");
+        plugin
+            .runtime
+            .block_on(plugin.store.append(
+                session_id,
+                SessionRecord::ContextMaintenance {
+                    turn_id: TurnId::from(1),
+                    kind: "summary_degraded".to_string(),
+                    detail: "摘要重试耗尽".to_string(),
+                    tokens_before: Some(1_000),
+                    tokens_after: Some(400),
+                    chars_before: Some(20_000),
+                    chars_after: Some(5_000),
+                    spill_path: None,
+                    at_ms: 43,
+                },
+            ))
+            .expect("append summary degraded");
         let bridge = Arc::clone(&plugin.bridge);
         plugin.runtime.spawn(async move {
             let _ = bridge

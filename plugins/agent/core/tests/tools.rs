@@ -278,7 +278,7 @@ fn noisy_argv() -> Vec<String> {
     vec![
         "cmd.exe".to_string(),
         "/C".to_string(),
-        "for /L %i in (1,1,100) do @echo line%i".to_string(),
+        "for /L %i in (1,1,300) do @echo line%i".to_string(),
     ]
 }
 
@@ -297,6 +297,16 @@ fn script_argv(path: &Path) -> Vec<String> {
 }
 
 #[cfg(windows)]
+fn error_log_script() -> &'static str {
+    "@echo off\r\nfor /L %%i in (0,1,299) do (\r\n  if %%i==150 (echo ERROR middle failure) else (echo line%%i)\r\n)\r\n"
+}
+
+#[cfg(unix)]
+fn error_log_script() -> &'static str {
+    "#!/bin/sh\ni=0\nwhile [ $i -lt 300 ]; do\n  if [ $i -eq 150 ]; then echo 'ERROR middle failure'; else echo line$i; fi\n  i=$((i+1))\ndone\n"
+}
+
+#[cfg(windows)]
 fn env_script() -> &'static str {
     "@echo off\r\necho %NO_COLOR% %TERM% %PAGER% %GIT_PAGER% %LC_MESSAGES% script-ok\r\n"
 }
@@ -311,7 +321,7 @@ fn noisy_argv() -> Vec<String> {
     vec![
         "sh".to_string(),
         "-c".to_string(),
-        "i=0; while [ $i -lt 100 ]; do echo line$i; i=$((i+1)); done".to_string(),
+        "i=0; while [ $i -lt 300 ]; do echo line$i; i=$((i+1)); done".to_string(),
     ]
 }
 
@@ -1131,6 +1141,32 @@ async fn exec_spills_full_output_and_keeps_tail_in_preview() {
         "预览应保留尾部最后一行：{}",
         output.content
     );
+    assert!(!output.is_error);
+}
+
+#[tokio::test]
+async fn exec_spill_preview_preserves_error_context_with_line_numbers() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let script = temp.path().join(if cfg!(windows) {
+        "error-log.bat"
+    } else {
+        "error-log.sh"
+    });
+    std::fs::write(&script, error_log_script()).expect("write error script");
+    let mut context = test_context(temp.path());
+    context.spill = Some(Arc::new(SpillStore::new(temp.path().join("spill"))));
+    let tool = ExecTool::new().with_output_limit(128);
+    let output = tool
+        .execute(
+            &context,
+            json!({"argv": script_argv(&script), "description": "测试错误行保留"}),
+        )
+        .await
+        .expect("exec error log");
+    assert!(output.content.contains("exec output spilled"));
+    assert!(output.content.contains("[... preserved context lines ...]"));
+    assert!(output.content.contains("ERROR middle failure"));
+    assert!(output.content.contains("L151:"));
     assert!(!output.is_error);
 }
 

@@ -574,6 +574,7 @@ struct MaintenanceAction {
 struct ToolRunOutcome {
     call: ToolCall,
     success: bool,
+    is_error: bool,
     kind: &'static str,
     content: String,
     duration_ms: u64,
@@ -585,6 +586,7 @@ impl ToolRunOutcome {
         Self {
             call,
             success,
+            is_error: !success,
             kind,
             content,
             duration_ms: 0,
@@ -596,6 +598,7 @@ impl ToolRunOutcome {
         Self {
             call,
             success: false,
+            is_error: true,
             kind: "cancelled",
             content: String::new(),
             duration_ms,
@@ -700,6 +703,7 @@ async fn run_tool_call_future(
         Some(Ok(Ok(output))) => ToolRunOutcome {
             call,
             success: true,
+            is_error: output.is_error,
             kind: "ok",
             content: output.content,
             duration_ms,
@@ -709,6 +713,7 @@ async fn run_tool_call_future(
         Some(Ok(Err(error))) => ToolRunOutcome {
             call,
             success: false,
+            is_error: true,
             kind: "failed",
             content: error.to_string(),
             duration_ms,
@@ -1294,8 +1299,14 @@ impl SessionInner {
                 continue;
             }
             let redacted = self.deps.redactor.redact_text(&message.content);
+            let is_error = message
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("tool_error"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let Some((head, middle, tail, omitted)) =
-                prune_tool_result_parts(&redacted, &policy)
+                prune_tool_result_parts(&redacted, &policy, is_error)
             else {
                 continue;
             };
@@ -1308,7 +1319,16 @@ impl SessionInner {
                     )
                 }
             };
-            if !should_replace(&redacted, &format_pruned("locator")) {
+            let placeholder_locator = if let Some(spill) = spill_store {
+                let path = spill.preview_path_for(&format!("prune-{tool_call_id}"));
+                format!(
+                    "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
+                    path.display()
+                )
+            } else {
+                format!("{omitted} chars omitted; full content remains in the session JSONL log")
+            };
+            if !should_replace(&redacted, &format_pruned(&placeholder_locator)) {
                 continue;
             }
             let mut spill_path = None;
@@ -1331,12 +1351,6 @@ impl SessionInner {
                 format!("{omitted} chars omitted; full content remains in the session JSONL log")
             };
             let content = format_pruned(&locator);
-            if !should_replace(&redacted, &content) {
-                if let Some(path) = &spill_path {
-                    let _ = tokio::fs::remove_file(path).await;
-                }
-                continue;
-            }
             let before_tokens = estimate_context_tokens(std::slice::from_ref(message));
             let after_tokens =
                 estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
@@ -1975,7 +1989,7 @@ impl SessionInner {
             tokens_before: Some(tokens_before),
             tokens_after: Some(tokens_after),
             chars_before: Some(old_messages_chars),
-            chars_after: Some(active_state_chars),
+            chars_after: Some(summary_text.chars().count() + active_state_chars),
             spill_path: None,
         };
         if let Err(error) = self
@@ -2239,7 +2253,7 @@ impl SessionInner {
                 Some(&outcome.call.name),
                 &outcome.call.id,
                 content,
-                !outcome.success,
+                !outcome.success || outcome.is_error,
                 Some(tx),
             )
             .await
@@ -2695,9 +2709,11 @@ impl SessionInner {
         let Some(spill) = &self.spill else {
             return (content, None);
         };
+        let label = format!("{tool_name}-{tool_call_id}");
+        let preview_path = spill.preview_path_for(&label);
         let placeholder = spill_preview(
             &content,
-            Path::new("spill-placeholder"),
+            &preview_path,
             policy.spill_preview_head_chars,
             policy.spill_preview_tail_chars,
             false,
@@ -2705,10 +2721,7 @@ impl SessionInner {
         if !should_replace(&content, &placeholder) {
             return (content, None);
         }
-        match spill
-            .write_text(&format!("{tool_name}-{tool_call_id}"), &content)
-            .await
-        {
+        match spill.write_text(&label, &content).await {
             Ok(file) => {
                 let preview = spill_preview(
                     &content,
@@ -2717,10 +2730,6 @@ impl SessionInner {
                     policy.spill_preview_tail_chars,
                     file.truncated,
                 );
-                if !should_replace(&content, &preview) {
-                    let _ = tokio::fs::remove_file(&file.path).await;
-                    return (content, None);
-                }
                 let after_chars = preview.chars().count();
                 let before_tokens =
                     estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
@@ -2758,7 +2767,10 @@ impl SessionInner {
         if let Some(action) = action {
             self.emit_context_maintenance(turn_id, tx, action).await?;
         }
-        let message = Message::tool(tool_call_id, content);
+        let mut message = Message::tool(tool_call_id, content);
+        if is_error {
+            message.metadata = Some(serde_json::json!({"tool_error": true}));
+        }
         self.persist_message(turn_id, &message).await?;
         self.history.lock().await.push(message);
         Ok(())
@@ -2910,8 +2922,10 @@ fn collect_recent_user_messages(messages: &[Message], limit: usize) -> Vec<Strin
 fn prune_tool_result_parts(
     content: &str,
     policy: &ContextPolicy,
+    is_error: bool,
 ) -> Option<(String, String, String, usize)> {
-    let threshold = effective_threshold(policy.tool_result_prune_threshold_chars, content, false);
+    let threshold =
+        effective_threshold(policy.tool_result_prune_threshold_chars, content, is_error);
     if threshold == 0 {
         return None;
     }
