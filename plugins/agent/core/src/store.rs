@@ -4,7 +4,7 @@ use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex as StdMutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -224,6 +224,8 @@ pub struct JsonlSessionStore {
     next_blob: AtomicU64,
     valid_tails: StdMutex<HashMap<SessionId, u64>>,
     io_lock: AsyncMutex<()>,
+    /// 新写入 blob 的保护宽限期，避免写后尚未 append 引用时被 GC 删除。
+    blob_grace: Duration,
 }
 
 impl JsonlSessionStore {
@@ -234,7 +236,14 @@ impl JsonlSessionStore {
             next_blob: AtomicU64::new(0),
             valid_tails: StdMutex::new(HashMap::new()),
             io_lock: AsyncMutex::new(()),
+            blob_grace: Duration::from_secs(300),
         }
+    }
+
+    /// 设置孤儿 blob 清理的保护宽限期。
+    pub fn with_blob_grace(mut self, grace: Duration) -> Self {
+        self.blob_grace = grace;
+        self
     }
 
     /// 存储根目录。
@@ -286,7 +295,7 @@ impl JsonlSessionStore {
         self.root.join("blobs")
     }
 
-    async fn delete_orphaned_blobs(&self) -> Result<(), SessionStoreError> {
+    async fn delete_orphaned_blobs(&self, respect_grace: bool) -> Result<(), SessionStoreError> {
         let sessions_dir = self.root.join("sessions");
         let mut referenced = HashSet::new();
         match tokio::fs::read_dir(&sessions_dir).await {
@@ -329,6 +338,17 @@ impl JsonlSessionStore {
             if !valid_blob_id(&blob_id) || referenced.contains(&blob_id) {
                 continue;
             }
+            if respect_grace && !self.blob_grace.is_zero() {
+                if let Ok(modified) = entry.metadata().await.and_then(|meta| meta.modified()) {
+                    if SystemTime::now()
+                        .duration_since(modified)
+                        .map(|age| age < self.blob_grace)
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                }
+            }
             match tokio::fs::remove_file(entry.path()).await {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -343,7 +363,7 @@ impl JsonlSessionStore {
     /// 清理没有被任何会话 transcript 引用的孤儿 blob（含历史遗留）。
     pub async fn cleanup_orphaned_blobs(&self) -> Result<(), SessionStoreError> {
         let _guard = self.io_lock.lock().await;
-        self.delete_orphaned_blobs().await
+        self.delete_orphaned_blobs(true).await
     }
 }
 
@@ -503,7 +523,7 @@ impl SessionStore for JsonlSessionStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(io_error(error)),
         };
-        self.delete_orphaned_blobs().await?;
+        self.delete_orphaned_blobs(false).await?;
         Ok(existed)
     }
 
@@ -573,20 +593,39 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
         } else {
             bytes.len()
         };
+        let is_last_line = next_position >= bytes.len();
         let line_bytes = &bytes[position..line_end];
-        let line = match std::str::from_utf8(line_bytes) {
-            Ok(line) => line.trim(),
-            Err(_) => break,
+        let Ok(line) = std::str::from_utf8(line_bytes) else {
+            if is_last_line {
+                break;
+            }
+            position = next_position;
+            continue;
         };
+        let line = line.trim();
         if line.is_empty() {
-            break;
+            if is_last_line {
+                valid_len = next_position;
+            }
+            position = next_position;
+            continue;
         }
         let value: Value = match serde_json::from_str(line) {
             Ok(value) => value,
-            Err(_) => break,
+            Err(_) => {
+                if is_last_line {
+                    break;
+                }
+                position = next_position;
+                continue;
+            }
         };
         let Some(version) = value.get("version").and_then(Value::as_u64) else {
-            break;
+            if is_last_line {
+                break;
+            }
+            position = next_position;
+            continue;
         };
         if version != RECORD_VERSION {
             valid_len = next_position;
@@ -594,14 +633,24 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
             continue;
         }
         let Some(kind) = value.get("type").and_then(Value::as_str) else {
-            break;
+            if is_last_line {
+                break;
+            }
+            position = next_position;
+            continue;
         };
         let record = match kind {
             "message" | "approval" | "tool_audit" | "summary" | "usage" | "error"
             | "tool_result_pruned" | "context_maintenance" => {
                 match serde_json::from_value::<SessionRecord>(value) {
                     Ok(record) => Some(record),
-                    Err(_) => break,
+                    Err(_) => {
+                        if is_last_line {
+                            break;
+                        }
+                        position = next_position;
+                        continue;
+                    }
                 }
             }
             _ => None,

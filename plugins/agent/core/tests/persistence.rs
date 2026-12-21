@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agent_core::{
     ImageInput,
@@ -333,7 +334,7 @@ async fn jsonl_store_blob_refs_and_delete_clean_unreferenced_blobs() {
 #[tokio::test]
 async fn jsonl_store_cleanup_removes_historical_orphan_blobs() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let store = JsonlSessionStore::new(temp.path());
+    let store = JsonlSessionStore::new(temp.path()).with_blob_grace(Duration::ZERO);
     let session = SessionId::from(11);
     store
         .create_session(meta(session, temp.path()))
@@ -357,6 +358,76 @@ async fn jsonl_store_cleanup_removes_historical_orphan_blobs() {
         store.read_blob(&orphan).await,
         Err(SessionStoreError::MissingBlob(_))
     ));
+}
+
+#[tokio::test]
+async fn corrupt_middle_transcript_line_does_not_truncate_later_valid_records() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path());
+    let session = SessionId::from(12);
+    store
+        .create_session(meta(session, temp.path()))
+        .await
+        .expect("create session");
+    store
+        .append(session, text_record(1, Role::User, "first"))
+        .await
+        .expect("append first");
+    let transcript = transcript_path(&store, session);
+    append_raw(&transcript, b"not-json-middle-line\n");
+    let mut second = serde_json::to_value(text_record(2, Role::Assistant, "second"))
+        .expect("serialize record");
+    second["version"] = json!(1);
+    append_raw(&transcript, format!("{}\n", second).as_bytes());
+
+    let loaded = store
+        .load_session(session)
+        .await
+        .expect("load")
+        .expect("session");
+    assert_eq!(
+        loaded.messages,
+        vec![Message::user("first"), Message::assistant("second")],
+        "中间坏行应被跳过而不是丢弃后续记录"
+    );
+    let before = std::fs::read(&transcript).expect("read transcript");
+    let fresh_store = JsonlSessionStore::new(temp.path());
+    fresh_store
+        .append(session, text_record(3, Role::User, "third"))
+        .await
+        .expect("append third");
+    let after = std::fs::read(&transcript).expect("read after append");
+    assert!(
+        after.starts_with(&before),
+        "append 不应截断中间坏行之后的有效记录"
+    );
+    let reloaded = fresh_store
+        .load_session(session)
+        .await
+        .expect("reload")
+        .expect("session");
+    assert_eq!(reloaded.messages.len(), 3);
+    assert_eq!(reloaded.messages[2], Message::user("third"));
+}
+
+#[tokio::test]
+async fn blob_cleanup_protects_fresh_unreferenced_blobs_during_grace_period() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path());
+    let session = SessionId::from(13);
+    store
+        .create_session(meta(session, temp.path()))
+        .await
+        .expect("create session");
+    let fresh = store.write_blob(b"just written").await.expect("write blob");
+    store
+        .cleanup_orphaned_blobs()
+        .await
+        .expect("cleanup with grace");
+    assert_eq!(
+        store.read_blob(&fresh).await.expect("fresh blob protected"),
+        b"just written"
+    );
 }
 
 #[tokio::test]
