@@ -1,11 +1,13 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::io::AsyncWriteExt;
 
 use crate::preview::structured_excerpt;
+use crate::redact::Redactor;
 
 /// 单个 spill 文件默认上限（16 MiB）。
 pub const DEFAULT_SPILL_MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
@@ -56,6 +58,10 @@ pub struct SpillStore {
     max_file_bytes: usize,
     max_total_bytes: u64,
     max_files: usize,
+    cleanup_grace: Duration,
+    redactor: Option<Redactor>,
+    active_writers: Arc<StdMutex<HashSet<PathBuf>>>,
+    referenced: Arc<StdMutex<HashSet<PathBuf>>>,
 }
 
 impl SpillStore {
@@ -66,6 +72,58 @@ impl SpillStore {
             max_file_bytes: DEFAULT_SPILL_MAX_FILE_BYTES,
             max_total_bytes: DEFAULT_SPILL_MAX_TOTAL_BYTES,
             max_files: DEFAULT_SPILL_MAX_FILES,
+            cleanup_grace: Duration::from_secs(300),
+            redactor: None,
+            active_writers: Arc::new(StdMutex::new(HashSet::new())),
+            referenced: Arc::new(StdMutex::new(HashSet::new())),
+        }
+    }
+
+    /// 设置写入前的脱敏器。
+    pub fn with_redactor(mut self, redactor: Redactor) -> Self {
+        self.redactor = Some(redactor);
+        self
+    }
+
+    /// 设置清理保护宽限期（测试可设为 0）。
+    pub fn with_cleanup_grace(mut self, grace: Duration) -> Self {
+        self.cleanup_grace = grace;
+        self
+    }
+
+    /// 标记一个仍被当前上下文引用的 spill 路径，清理时跳过。
+    pub fn protect_path(&self, path: &Path) {
+        self.referenced
+            .lock()
+            .expect("spill reference lock poisoned")
+            .insert(path.to_path_buf());
+    }
+
+    /// 清理引用集合后重新按当前上下文登记。
+    pub fn clear_references(&self) {
+        self.referenced
+            .lock()
+            .expect("spill reference lock poisoned")
+            .clear();
+    }
+
+    /// 扫描文本中出现的本存储 spill 路径并登记引用保护。
+    pub fn protect_references_in(&self, text: &str) {
+        let root = self.root.to_string_lossy().to_string();
+        let mut rest = text;
+        while let Some(offset) = rest.find(&root) {
+            let tail = &rest[offset..];
+            let end = tail
+                .find(|character: char| {
+                    character.is_whitespace()
+                        || matches!(character, '"' | '\'' | ')' | '）' | '，' | '。' | ']' | '}')
+                })
+                .unwrap_or(tail.len());
+            let candidate = tail[..end].trim_end_matches(['.', ',', ':', ';']);
+            if candidate.len() > root.len() {
+                self.protect_path(Path::new(candidate));
+            }
+            rest = &tail[end..];
         }
     }
 
@@ -116,12 +174,18 @@ impl SpillStore {
         self.cleanup_old().await;
         let path = self.new_file_path(label);
         let file = tokio::fs::File::create(&path).await?;
+        self.active_writers
+            .lock()
+            .expect("spill writer lock poisoned")
+            .insert(path.clone());
         Ok(SpillFileWriter {
             path,
             file: Some(file),
             bytes: 0,
             truncated: false,
             max_bytes: self.max_file_bytes,
+            redactor: self.redactor.clone(),
+            active_writers: Arc::clone(&self.active_writers),
         })
     }
 
@@ -155,7 +219,35 @@ impl SpillStore {
             let Ok(metadata) = entry.metadata().await else {
                 continue;
             };
-            files.push((entry.path(), metadata.len()));
+            let path = entry.path();
+            let active = self
+                .active_writers
+                .lock()
+                .expect("spill writer lock poisoned")
+                .contains(&path);
+            let referenced = self
+                .referenced
+                .lock()
+                .expect("spill reference lock poisoned")
+                .contains(&path);
+            if active || referenced {
+                continue;
+            }
+            if !self.cleanup_grace.is_zero() {
+                match metadata.modified() {
+                    Ok(modified) => {
+                        if SystemTime::now()
+                            .duration_since(modified)
+                            .map(|age| age < self.cleanup_grace)
+                            .unwrap_or(false)
+                        {
+                            continue;
+                        }
+                    }
+                    Err(_) => continue,
+                }
+            }
+            files.push((path, metadata.len()));
         }
         // 文件名包含时间戳与单调序号，按名称即可近似按创建顺序排序。
         files.sort_by(|left, right| left.0.cmp(&right.0));
@@ -180,6 +272,17 @@ pub struct SpillFileWriter {
     bytes: usize,
     truncated: bool,
     max_bytes: usize,
+    redactor: Option<Redactor>,
+    active_writers: Arc<StdMutex<HashSet<PathBuf>>>,
+}
+
+impl Drop for SpillFileWriter {
+    fn drop(&mut self) {
+        self.active_writers
+            .lock()
+            .expect("spill writer lock poisoned")
+            .remove(&self.path);
+    }
 }
 
 impl SpillFileWriter {
@@ -194,13 +297,22 @@ impl SpillFileWriter {
             }
             return Ok(());
         }
+        let redacted;
+        let bytes = if let Some(redactor) = &self.redactor {
+            redacted = redactor
+                .redact_text(&String::from_utf8_lossy(chunk))
+                .into_bytes();
+            redacted.as_slice()
+        } else {
+            chunk
+        };
         let remaining = self.max_bytes - self.bytes;
-        let take = remaining.min(chunk.len());
-        if take < chunk.len() {
+        let take = remaining.min(bytes.len());
+        if take < bytes.len() {
             self.truncated = true;
         }
         if take > 0 {
-            file.write_all(&chunk[..take]).await?;
+            file.write_all(&bytes[..take]).await?;
             self.bytes += take;
         }
         Ok(())
@@ -221,6 +333,10 @@ impl SpillFileWriter {
                 .await;
         }
         file.flush().await?;
+        self.active_writers
+            .lock()
+            .expect("spill writer lock poisoned")
+            .remove(&self.path);
         Ok(SpillFile {
             path: self.path.clone(),
             bytes: self.bytes,
@@ -296,7 +412,9 @@ mod tests {
     #[tokio::test]
     async fn spill_store_cleans_oldest_files_over_count_limit() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let store = SpillStore::new(temp.path().join("spill")).with_limits(1024, 1024 * 1024, 2);
+        let store = SpillStore::new(temp.path().join("spill"))
+            .with_limits(1024, 1024 * 1024, 2)
+            .with_cleanup_grace(Duration::ZERO);
         let first = store.write_text("a", "a").await.expect("first");
         let _second = store.write_text("b", "b").await.expect("second");
         let _third = store.write_text("c", "c").await.expect("third");
@@ -306,5 +424,36 @@ mod tests {
             .collect();
         assert_eq!(entries.len(), 2, "应保留最近 2 个 spill 文件");
         assert!(!first.path.exists(), "最旧文件应被清理");
+    }
+
+    #[tokio::test]
+    async fn spill_cleanup_protects_referenced_and_fresh_files() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = SpillStore::new(temp.path().join("spill")).with_limits(1024, 1024 * 1024, 1);
+        let referenced = store.write_text("ref", "referenced").await.expect("ref");
+        store.protect_path(&referenced.path);
+        let fresh = store.write_text("fresh", "fresh").await.expect("fresh");
+        let entries: Vec<PathBuf> = std::fs::read_dir(store.root())
+            .expect("read spill dir")
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .collect();
+        assert_eq!(entries.len(), 2, "宽限期和引用保护下不应清理");
+        assert!(referenced.path.exists());
+        assert!(fresh.path.exists());
+    }
+
+    #[tokio::test]
+    async fn spill_store_redacts_secrets_before_writing() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let secret = "sk-1234567890abcdefghijklmnop";
+        let store = SpillStore::new(temp.path().join("spill"))
+            .with_redactor(Redactor::new().with_secret(secret));
+        let file = store
+            .write_text("secret", &format!("token={secret}"))
+            .await
+            .expect("write spill");
+        let saved = std::fs::read_to_string(&file.path).expect("spill content");
+        assert!(!saved.contains(secret));
+        assert!(saved.contains("[REDACTED]"));
     }
 }
