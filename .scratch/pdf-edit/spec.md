@@ -1,5 +1,6 @@
-﻿# Spec: pdf-edit —— 编辑 PDF 的 svcd 插件（第一版）
+# Spec: pdf-edit —— 编辑 PDF 的 svcd 插件（第一版）
 
+Status: closed
 > 本地 tracker：`.scratch/pdf-edit/issues/`（GitHub `gh` 未登录，暂不发布）。
 > 来源：`/grill-with-docs` 三轮问答 + `docs/adr/0001-pdf-edit.md` + `docs/research/pdf-editing-crates.md`。
 > 状态：**已拍板（路线 C 混合）**；标签：`ready-for-agent`（待发布后加）。

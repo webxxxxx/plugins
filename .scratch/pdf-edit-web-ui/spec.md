@@ -1,6 +1,6 @@
 ---
 title: "Spec: pdf-edit 网页编辑器 —— 上传 PDF、叠框在线编辑、保存与另存"
-status: open
+status: closed
 labels: ["ready-for-agent", "enhancement"]
 ---
 
