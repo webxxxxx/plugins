@@ -745,28 +745,54 @@ function openEditBarAndPreview(kind, id) {
   bar.dataset.id = id;
 }
 
+/** 清理行内编辑栏（取消时也回显）。 */
 function closeEditBar() {
   $('editbar').hidden = true;
 }
 
-async function saveBlob() {
-  if (!state.drafts.length) return;
+/**
+ * 「保存 = 下载」：一次 `edit`（blob 模式），不进磁盘，改好的 PDF 回传 `structuredContent.$blob`。
+ * 「另存 = 写盘」：`output: "file"` + `out` 填 write_root 相对路径，回显落盘路径。
+ * 两条路径都不暴露（不对调用方说行重排），只是用同一条草稿表。
+ */
+async function doSave(mode) {
+  const draftsWithDiffs = state.drafts.filter((draft) => draftTextChanges(draft));
+  if (!draftsWithDiffs.length) return null;
   const edits = [];
-  for (const draft of state.drafts) {
+  for (const draft of draftsWithDiffs) {
     if (draft.kind !== 'line') continue;
     edits.push(editEntry(draft));
   }
   const args = {
     path: ui.blobArg(state.blobId),
-    output: 'blob',
     edits,
   };
-  // 清空草稿前集
-  const persisted = [{ blob: await ui.downloadBlob }, ...state.drafts];
-  state.drafts = [];
-  paintDrafts();
-  paintFooter();
-  return persisted;
+  if (mode === 'file') {
+    args.output = 'file';
+    args.out = 'out/' + state.file.name;
+  } else {
+    args.output = 'blob';
+  }
+  const result = await ui.invokeResult('edit', args, { timeoutMs: CALL_TIMEOUT_MS });
+  if (result.isError) {
+    throw new Error(result.text || 'edit 失败');
+  }
+  if (mode === 'blob') {
+    const id = result.structuredContent && result.structuredContent.$blob;
+    if (!id) throw new Error('edit 没有返回 $blob');
+    return ui.downloadBlob(id, { filename: state.file.name });
+  }
+  // 文件模式：读文本结果回显。
+  return JSON.parse(result.text);
+}
+
+function draftTextChanges(draft) {
+  if (draft.kind !== 'line') return true;
+  if (draft.text !== undefined && draft.text !== draft.item.text) return true;
+  if (draft.font_size !== undefined && draft.font_size !== draft.item.font_size) return true;
+  if (draft.color !== undefined) return true;
+  if (draft.weight !== undefined) return true;
+  return false;
 }
 
 function editEntry(draft) {
@@ -842,6 +868,39 @@ function bind() {
   $('retry-low-dpi').addEventListener('click', () => {
     state.renders.delete(state.page);
     renderIntoCache(state.page, 72);
+  });
+
+  // 保存 / 另存：草稿清空，页面重新 inspect + 重新渲染。
+  $('btn-save').addEventListener('click', async () => {
+    if (!state.drafts.length) return;
+    setBusy(true);
+    try {
+      setStatus('保存中…', 'ok');
+      await doSave('blob');
+      state.drafts = [];
+      paintDrafts();
+      paintFooter();
+      setStatus('保存完成：已下载');
+    } catch (error) {
+      setStatus(`保存失败：${errorText(error)}`, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  });
+  $('btn-save-as').addEventListener('click', async () => {
+    if (!state.drafts.length) return;
+    setBusy(true);
+    try {
+      const out = await doSave('file');
+      state.drafts = [];
+      paintDrafts();
+      paintFooter();
+      setStatus(`另存完成：${out.out}`, 'ok');
+    } catch (error) {
+      setStatus(`另存失败：${errorText(error)}`, 'bad');
+    } finally {
+      setBusy(false);
+    }
   });
 }
 
