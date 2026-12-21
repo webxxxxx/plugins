@@ -178,6 +178,54 @@ fn page_save_and_save_as_match_the_edit_contract() {
     );
 }
 
+/// 票 12：`edit` 失败时页面要按 `errors[]` 的 `kind` + `index` 把失败指回草稿项。
+/// 错误里的 `kind` 就是入参数组名，而它又正是插件 `ErrorKind::label()` 的那三个名字 ——
+/// 两边错一个，页面就会把失败标到错误的草稿上（或者整批映射不上）。这里钉页面这一端的三件事：
+/// 1) 每种对象声明的入参数组名（`OBJECT_KINDS` 的 `editArray`）与插件的 `ErrorKind` 标签一致；
+/// 2) 页面按 `kind` + `index` 把错误指回**提交时**那条草稿（`error.kind` / `error.index`）；
+/// 3) 映射不上的错误有顶部兜底区（`#commit-errors`），不静默丢。
+///
+/// 页面交互本身（标红、保留草稿、原地改再提交）归票 13 的 headless 回归。
+#[test]
+fn page_maps_structured_edit_errors_back_to_drafts() {
+    let script = read_web("pdf-edit.mjs");
+    let mut page: Vec<String> = script
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("editArray: '"))
+        .filter_map(|rest| rest.split('\'').next())
+        .map(str::to_string)
+        .collect();
+    assert_eq!(page.len(), 3, "三类对象各声明一次入参数组名: {page:?}");
+    page.sort();
+    let mut plugin: Vec<String> = [
+        crate::ErrorKind::Edits,
+        crate::ErrorKind::Fields,
+        crate::ErrorKind::Images,
+    ]
+    .iter()
+    .map(|kind| kind.label().to_string())
+    .collect();
+    plugin.sort();
+    assert_eq!(
+        page, plugin,
+        "页面的草稿 → 入参数组名应与插件的 ErrorKind 标签一致：错误里的 kind 就是这几个名字"
+    );
+
+    assert!(
+        script.contains("error.kind") && script.contains("error.index"),
+        "页面应按 kind + index 把错误指回提交时的那条草稿"
+    );
+    assert!(
+        script.contains("commit-errors"),
+        "映射不上的错误要列进顶部兜底区（#commit-errors），不能静默丢"
+    );
+    let html = read_web("index.html");
+    assert!(
+        html.contains("id=\"commit-errors\""),
+        "index.html 应有顶部兜底错误区 #commit-errors（页面顶部，不在草稿清单里）"
+    );
+}
+
 #[test]
 fn vendored_plugin_ui_matches_the_sdk() {
     // 包里那份是 sdk/web 的副本（README：不要手改 vendored 副本，改 sdk/ 后 plugin-tools sync）。

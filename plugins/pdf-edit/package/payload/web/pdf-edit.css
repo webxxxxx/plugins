@@ -256,3 +256,14 @@ button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accen
 /* ---- 记忆提示 ------------------------------------------------------ */
 .memory-note { border-left: 3px solid var(--warn); }
 .memory-note p { margin: 0; line-height: 1.6; color: var(--muted); font-size: 12px; }
+
+/* ---- 提交失败按项标红（票 12） ------------------------------------- */
+/* 兜底列表在页面顶部（.notice 已经给了红底红字），草稿项 / 叠框 / 对象清单三处标红。 */
+.commit-errors strong { font-weight: 600; }
+.commit-errors ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.commit-errors li { overflow-wrap: anywhere; }
+.draft-row.bad { background: var(--bad-bg); }
+.draft-error { flex: 1 1 100%; font-size: 11px; color: var(--bad); padding: 0 6px 4px; overflow-wrap: anywhere; }
+.box.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }
+.box.bad:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 30%, transparent); }
+.row.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }

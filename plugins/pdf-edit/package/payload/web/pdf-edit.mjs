@@ -2,6 +2,7 @@
 // 选中的文字行可以整行改文本、改字号 / 颜色 / 粗体，改动攒进内存里的草稿清单（票 09）；
 // 点「保存」把全部草稿一次 `edit`（output: "blob"）提交并下载改好的 PDF，点「另存」写到
 // write_root 下的相对路径（票 11）—— 提交成功后源换成刚产出的文件，草稿清空，重新 inspect + 渲染。
+// 提交失败时把结构化的 `errors[]` 按 `kind` + 下标指回草稿项标红，映射不上的列在页面顶部（票 12）。
 // 表单字段与图片的草稿由后面的票补上。
 //
 // 文件怎么进来：浏览器先把文件上传成宿主内容库里的一个 blob（plugin-ui.mjs 的 uploadBlob），
@@ -107,8 +108,10 @@ const state = {
   boldOn: false,
   colorTouched: false,
   // 草稿（只在内存）：[{ kind, id, page, item, text?, font_size?, color?, weight? }]
-  // 只有改过的字段才存在（undefined = 没改）。
+  // 只有改过的字段才存在（undefined = 没改）；上一轮提交失败时多一个 `errors: [原因…]`（标红用）。
   drafts: [],
+  // 上一轮提交失败里对不上任何草稿项的那些原因（页面顶部兜底列出，不静默丢）。
+  unmappedErrors: [],
 };
 
 /* ---- 显示小工具 ------------------------------------------------------- */
@@ -199,6 +202,7 @@ function resetDoc() {
   state.expired = false;
   state.page = 0;
   state.drafts = [];
+  clearDraftErrors();
   clearCommitResult();
   forgetDoc();
 }
@@ -556,7 +560,10 @@ function paintOverlay(page, policy) {
     }
     const box = document.createElement('button');
     box.type = 'button';
-    box.className = `box ${kind}` + (isSelected(kind, item.id) ? ' on' : '');
+    box.className =
+      `box ${kind}` +
+      (isSelected(kind, item.id) ? ' on' : '') +
+      (hasDraftError(kind, item.id) ? ' bad' : '');
     box.dataset.kind = kind;
     box.dataset.id = item.id;
     box.style.left = `${(bbox[0] / width) * 100}%`;
@@ -596,7 +603,10 @@ function paintLists() {
       for (const item of items) {
         const row = document.createElement('button');
         row.type = 'button';
-        row.className = 'row' + (isSelected(group.kind, item.id) ? ' on' : '');
+        row.className =
+          'row' +
+          (isSelected(group.kind, item.id) ? ' on' : '') +
+          (hasDraftError(group.kind, item.id) ? ' bad' : '');
         row.dataset.kind = group.kind;
         row.dataset.id = item.id;
         row.textContent = group.summary(item);
@@ -740,6 +750,7 @@ function findOnPage(kind, id) {
 function removeDraft(draft) {
   state.drafts = state.drafts.filter((d) => d !== draft);
   paintDrafts();
+  paintErrorMarks();
   setStatus(`已移除草稿：${draft.id}`);
 }
 
@@ -770,10 +781,12 @@ function paintDrafts() {
   }
 }
 
-/** 一条草稿：点它跳到那一页并选中那个对象（原地改），右边是单独移除；预检不过时下面多一行标红。 */
+/** 一条草稿：点它跳到那一页并选中那个对象（原地改），右边是单独移除；
+ *  预检不过时下面多一行标红，上一轮提交失败的落点也逐条贴在下面（红字）。 */
 function draftRow(draft) {
   const row = document.createElement('div');
-  row.className = 'draft-row';
+  const errors = draft.errors || [];
+  row.className = 'draft-row' + (errors.length ? ' bad' : '');
   row.dataset.kind = draft.kind;
   row.dataset.id = draft.id;
 
@@ -805,6 +818,13 @@ function draftRow(draft) {
     whyEl.textContent = why;
     row.append(whyEl);
   }
+  // 上一轮提交失败时插件给的原因：逐条贴在那一行下面，草稿内容原样留着，改完能再提交。
+  for (const message of errors) {
+    const err = document.createElement('span');
+    err.className = 'draft-error';
+    err.textContent = message;
+    row.append(err);
+  }
   return row;
 }
 
@@ -812,6 +832,121 @@ function draftRow(draft) {
 async function focusDraft(draft) {
   if (draft.page !== state.page) await showPage(draft.page);
   select(draft.kind, draft.id);
+}
+
+/* ---- 提交失败按项标红（票 12） ---------------------------------------- */
+
+/**
+ * `edit` 失败的文本 → 一组错误。插件把逐项失败包成 `{"errors":[{message, kind, index, id?}]}`，
+ * 其中 `kind` 是入参数组名（`edits` / `fields` / `images`）、`index` 是那一组里的下标（0 起）。
+ * 参数校验阶段的失败（`edits[0] 需要 id 或 find 之一` 这类）是**纯文本**，没有这个信封 ——
+ * 整段当成一条对不上草稿项的错误，照样摊出来，不丢。
+ */
+function parseCommitErrors(message) {
+  const text = String(message ?? '').trim();
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && Array.isArray(parsed.errors) && parsed.errors.length) {
+      return parsed.errors.map((raw) => ({
+        kind: typeof raw?.kind === 'string' ? raw.kind : null,
+        index: Number.isInteger(raw?.index) ? raw.index : null,
+        id: typeof raw?.id === 'string' ? raw.id : null,
+        message: String(raw?.message ?? '（插件没给原因）'),
+      }));
+    }
+  } catch (error) {
+    // 不是 `{"errors":[…]}` 的信封：走下面的纯文本兜底。
+  }
+  return [{ kind: null, index: null, id: null, message: text || '未知错误' }];
+}
+
+/**
+ * 一条结构化错误指的是哪条草稿。`kind` 是入参数组名，`index` 是**提交时**那一组的顺序 ——
+ * 所以必须拿提交那一刻的快照（`submitted`）来对，不能拿现在的草稿顺序（用户可能已经改过草稿）。
+ * `id` 只用来交叉核对：下标那条对得上就用它，对不上（或没有下标）就按 id 在这一组里找。
+ */
+function draftForError(error, submitted) {
+  if (!error.kind || !submitted) return null;
+  const group = OBJECT_KINDS.find((entry) => entry.editArray === error.kind);
+  const drafts = submitted[error.kind];
+  if (!group || !Array.isArray(drafts)) return null;
+  const byIndex = Number.isInteger(error.index) ? drafts[error.index] : null;
+  if (byIndex && (!error.id || byIndex.id === error.id)) return byIndex;
+  return error.id ? drafts.find((draft) => draft.id === error.id) || null : null;
+}
+
+/** 这条草稿是不是上一轮失败的落点：草稿清单、叠框与对象清单三处都要标红。 */
+function hasDraftError(kind, id) {
+  const draft = draftOf(kind, id);
+  return Boolean(draft && draft.errors && draft.errors.length);
+}
+
+/** 把上一轮的标红整份清掉（草稿内容不动）：草稿级 + 顶部兜底逐条重画。 */
+function clearDraftErrors() {
+  for (const draft of state.drafts) delete draft.errors;
+  state.unmappedErrors = [];
+  paintDrafts();
+  paintErrorMarks();
+}
+
+/** 重画标红的落点：顶部兜底列表、叠框、对象清单（草稿清单由 `paintDrafts` 自己画）。 */
+function paintErrorMarks() {
+  paintUnmappedErrors();
+  paintStage();
+  paintLists();
+}
+
+/** 顶部兜底错误区：对不上任何草稿项的那些（含参数校验的纯文本错误），一条都不丢。 */
+function paintUnmappedErrors() {
+  const box = $('commit-errors');
+  if (!box) return;
+  const list = state.unmappedErrors;
+  box.textContent = '';
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const head = document.createElement('strong');
+  head.textContent = `这 ${list.length} 条错误对不上任何草稿项（草稿都还在，改完可再提交）：`;
+  box.append(head);
+  const items = document.createElement('ul');
+  for (const text of list) {
+    const item = document.createElement('li');
+    item.textContent = text;
+    items.append(item);
+  }
+  box.append(items);
+}
+
+/**
+ * 把一轮失败落到草稿上：能指回草稿项的挂成 `draft.errors`（标红到那一行），
+ * 映射不上的进 `state.unmappedErrors`（页面顶部兜底列出）。
+ * 返回 `{ total, mapped, unmapped }` 计数，给结论下面那行小字用。
+ */
+function placeCommitErrors(errors, submitted) {
+  clearDraftErrors();
+  const unmapped = [];
+  let mapped = 0;
+  for (const error of errors) {
+    const draft = draftForError(error, submitted);
+    if (!draft) {
+      unmapped.push(error.message);
+      continue;
+    }
+    mapped += 1;
+    if (!draft.errors) draft.errors = [];
+    draft.errors.push(error.message);
+  }
+  state.unmappedErrors = unmapped;
+  paintDrafts();
+  paintErrorMarks();
+  return { total: errors.length, mapped, unmapped: unmapped.length };
+}
+
+/** 失败结论下面那行小字：对不上草稿项的直接摊原因，对得上的说清标红在哪。 */
+function commitNoteOf(counts, errors) {
+  if (counts.total === 1 && counts.unmapped === 1) return explain(errors[0].message);
+  if (!counts.unmapped) return `${counts.total} 条失败都标红在草稿清单里了。`;
+  if (!counts.mapped) return `${counts.total} 条失败都对不上草稿项：见页面顶部。`;
+  return `${counts.total} 条失败：${counts.mapped} 条标红在草稿清单里，${counts.unmapped} 条见页面顶部。`;
 }
 
 /* ---- 保存与另存（一次 edit 提交全部草稿） ------------------------------ */
@@ -877,16 +1012,23 @@ function showCommitResult(tone, line, note, warnings) {
   }
 }
 
-/** 草稿 → `edit` 的入参：每种对象进哪个数组、这一条怎么拼，都写在 `OBJECT_KINDS` 上。 */
-function draftArgs() {
+/**
+ * 草稿 → `edit` 的入参：每种对象进哪个数组、这一条怎么拼，都写在 `OBJECT_KINDS` 上。
+ * 同时返回**提交快照**（`submitted[kind] = [草稿…]`，顺序就是入参数组里的顺序）——
+ * 失败回来时按 `kind` + `index` 指回草稿项，靠的就是这份快照。
+ */
+function draftArgs(drafts) {
   const args = {};
-  for (const draft of state.drafts) {
+  const submitted = {};
+  for (const draft of drafts) {
     const group = OBJECT_KINDS.find((entry) => entry.kind === draft.kind);
     if (!group) continue;
     if (!args[group.editArray]) args[group.editArray] = [];
     args[group.editArray].push(group.editItem(draft));
+    if (!submitted[group.editArray]) submitted[group.editArray] = [];
+    submitted[group.editArray].push(draft);
   }
-  return args;
+  return { args, submitted };
 }
 
 /** 一个路径的最后一段（下载文件名 / 另存之后的文件名）。 */
@@ -908,10 +1050,17 @@ function markSourceExpired() {
   paintSaveControls();
 }
 
-/** `edit` 失败（`isError`）：插件整批不写盘 —— 源不变、草稿不动，只把原因说出来。 */
-function failCommit(message) {
+/** `edit` 失败（`isError`）：插件整批不写盘 —— 源不变、草稿不动，只把原因说出来。
+ *  结构化的 `errors[]` 按 `kind` + 下标指回草稿项标红；对不上的列在页面顶部，不静默丢。 */
+function failCommit(message, submitted) {
   if (isExpiredError(message)) markSourceExpired();
-  showCommitResult('bad', '提交失败：没有写入任何文件，源与草稿都没动。', explain(message));
+  const errors = parseCommitErrors(message);
+  const counts = placeCommitErrors(errors, submitted);
+  showCommitResult(
+    'bad',
+    '提交失败：没有写入任何文件，源与草稿都没动。',
+    commitNoteOf(counts, errors),
+  );
   setStatus('提交失败：没有写入任何文件（草稿还在）。', 'bad');
 }
 
@@ -920,6 +1069,7 @@ function failCommit(message) {
  * 这时**不能**说「没有写入任何文件」—— 插件那边可能已经写盘 / 产出了 blob。
  */
 function commitUnfinished(message) {
+  clearDraftErrors();
   showCommitResult(
     'bad',
     '提交已经返回成功，但页面没能把结果接上：草稿还在，源仍是提交前那份。',
@@ -955,7 +1105,8 @@ async function commit(mode) {
     setStatus(blocked, 'bad');
     return;
   }
-  const args = { path: sourceArg(), ...draftArgs() };
+  const { args: draftLists, submitted: submittedDrafts } = draftArgs(state.drafts);
+  const args = { path: sourceArg(), ...draftLists };
   // 保存走 blob 模式（产物作为 $blob 交回，页面 downloadBlob）；另存走 file 模式（写 write_root）。
   args.output = mode === 'save' ? 'blob' : 'file';
   if (mode === 'save-as') {
@@ -969,7 +1120,7 @@ async function commit(mode) {
   try {
     const result = await ui.invokeResult('edit', args, { timeoutMs: CALL_TIMEOUT_MS });
     if (result.isError) {
-      failCommit(result.text || 'edit 失败');
+      failCommit(result.text || 'edit 失败', submittedDrafts);
       return;
     }
     const outcome =
@@ -1011,6 +1162,7 @@ async function finishSaveAs(result) {
 
 /** 提交成功之后：清草稿、收掉选中与编辑器，按新源重新 inspect + 渲染。 */
 async function afterCommit() {
+  clearDraftErrors(); // 提交成功：上一轮的标红作废
   state.drafts = [];
   state.selected = null;
   closeEditBar();
@@ -1104,9 +1256,14 @@ function applyEditBar() {
     else setStatus('这一行没有改动，还没进草稿。');
     return;
   }
-  if (existing) Object.assign(existing, changes);
-  else state.drafts.push({ kind: 'line', id: item.id, page: state.page, item, ...changes });
+  if (existing) {
+    Object.assign(existing, changes);
+    delete existing.errors; // 改过了：上一轮的标红作废（再提交会重新判）
+  } else {
+    state.drafts.push({ kind: 'line', id: item.id, page: state.page, item, ...changes });
+  }
   paintDrafts();
+  paintErrorMarks();
   setStatus(`已记进草稿：${item.id}`);
 }
 

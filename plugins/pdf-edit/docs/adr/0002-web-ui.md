@@ -4,7 +4,8 @@
 
 > 状态：**已定稿**（`render` 能力已落地，见票 02；插件页骨架——`ui` 声明、上传、页导航、按需渲染、
 > 逐页状态——由票 07 落地；叠框点选与旋转页降级由票 08 落地；文字行草稿编辑由票 09 落地；
-> 保存（blob 下载）与另存（`write_root` 落盘）、提交后切源与刷新由票 11 落地）
+> 保存（blob 下载）与另存（`write_root` 落盘）、提交后切源与刷新由票 11 落地；
+> 提交失败按结构化的 `errors[]` 标红到草稿项由票 12 落地）
 > 来源：`/grill-with-docs` 三轮 20 问 + 规格 `pdf-edit-web-ui`（`.scratch/pdf-edit-web-ui/spec.md`）
 > 日期：2026-12
 
@@ -55,7 +56,8 @@
 6. **为页面补齐八条契约**：① 新增 `render`；② `inspect` 每页加 `width` / `height`；
    ③ `inspect` 的 `choice` 字段加 `options: [{value, label}]`；④ `edit` 加
    `output: "file" | "blob"`；⑤ `path` 与 `images[].path` 接受 `{"$blob": id}`；
-   ⑥ `errors[]` 结构化（`message` + `kind` + 项下标 + 目标 id），页面按项标红；
+   ⑥ `errors[]` 结构化（`message` + `kind` + 项下标 + 目标 id），页面按项标红（票 12 落地：
+   按**提交时**的入参顺序把错误指回草稿项，映射不上的列在页面顶部，不静默丢）；
    ⑦ `inspect` 每页加 `rotate`（0 / 90 / 180 / 270，沿 `/Parent` 继承；读不到页结构时为 `null`，
    与 `width` / `height` 同一条纪律）—— 旋转页降级靠它判断，**票 08 落地时补的第七条**；
    ⑧ `inspect` 顶层回显 `write_root`（配了是路径、未配置是 `null`）—— 页面靠它判断「另存」有没有
