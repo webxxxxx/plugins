@@ -9,6 +9,7 @@
 //! - `forms`：07 表单字段清单 + `edit` 改已有字段值（不拍平、不新增字段）
 //! - `images`：08 图片清单 + `edit` 替换 / 新增 Image XObject
 //! - `render`：票 02 `render` 能力（单页渲染成 PNG 的 `$blob`）
+//! - `output`：票 03 `edit` 的 `output: "file" | "blob"`
 //! - `guard`：票 09 加密 / 权限受限拒绝 + 不可编辑页 reason + 扫描页 ocr_suggested
 //! - `manifest`：manifest.json 的契约断言（入参 schema 位置 / bbox 口径 / required / desc 措辞）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
@@ -26,6 +27,7 @@ mod glyph;
 mod guard;
 mod images;
 mod manifest;
+mod output;
 mod reflow;
 mod render;
 mod style;

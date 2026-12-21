@@ -45,7 +45,15 @@ fn manifest_edit_input_schema_declares_fields_and_images_at_top_level() {
     let edit = capability(&m, "edit");
     let props = &edit["inputSchema"]["properties"];
 
-    for name in ["path", "out", "overwrite", "edits", "fields", "images"] {
+    for name in [
+        "path",
+        "out",
+        "overwrite",
+        "output",
+        "edits",
+        "fields",
+        "images",
+    ] {
         assert!(
             has_property(props, name),
             "edit.inputSchema.properties 顶层应有 {name}: {:?}",
@@ -151,7 +159,8 @@ fn manifest_edit_output_schema_requires_every_always_returned_field() {
         .map(|v| v.as_str().expect("required 项是字符串").to_string())
         .collect();
 
-    // edit 的两个 return 分支（带 edits/fields/images 的原地改写、原样另存）都恒返回这六个字段。
+    // edit 的两个 return 分支（带 edits/fields/images 的原地改写、原样另存）在 file 模式下
+    // 都恒返回这六个字段；blob 模式不返回它们（见 `manifest_edit_declares_output_modes`）。
     assert_eq!(
         sorted(required),
         vec![
@@ -275,5 +284,37 @@ fn manifest_render_contract_is_declared() {
     assert!(
         desc.contains("不静默降采样"),
         "desc 应写明超像素预算就报错、不静默降采样: {desc}"
+    );
+}
+
+// ---------- 7. edit.output：file（缺省）| blob ----------
+
+#[test]
+fn manifest_edit_declares_output_modes() {
+    let m = manifest();
+    let edit = capability(&m, "edit");
+    let output = &edit["inputSchema"]["properties"]["output"];
+    let values: Vec<&str> = output["enum"]
+        .as_array()
+        .expect("edit.output.enum")
+        .iter()
+        .map(|v| v.as_str().expect("enum 项是字符串"))
+        .collect();
+    assert_eq!(values, vec!["file", "blob"], "output 只认 file 与 blob");
+
+    let out_desc = output["description"]
+        .as_str()
+        .expect("edit.output.description");
+    assert!(
+        out_desc.contains("$blob") && out_desc.contains("互斥"),
+        "output 的描述应写明 blob 模式返回 $blob、且与 out/overwrite 互斥: {out_desc}"
+    );
+
+    // blob 模式下 out/bytes/edits/fields/images/warnings 都不返回 —— 能力级 desc 得说清，
+    // 否则只看 outputSchema.required 的人会以为那六个字段恒返回。
+    let cap_desc = edit["desc"].as_str().expect("edit.desc");
+    assert!(
+        cap_desc.contains("output: \"blob\""),
+        "edit.desc 应写明 output: \"blob\" 的行为与不返回哪些字段"
     );
 }

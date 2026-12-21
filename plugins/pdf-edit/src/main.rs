@@ -312,15 +312,44 @@ impl PdfEdit {
     }
 
     /// `edit`：把输入 PDF 写回到目标（02 阶段不改内容，只是原样另存）。
+    /// `output: "blob"`（票 03）时产物落到宿主 `incoming` 并返回 `$blob`，不写调用方给的磁盘路径。
     fn edit(&self, arguments: &Value) -> ToolOutcome {
         // 票 09：加密 / 权限受限 → 在拿到锁、检查 overwrite 之前就拒绝（一个字节都不写盘）。
         let (path, size) = match self.checked_target(arguments) {
             Ok(v) => v,
             Err(e) => return ToolOutcome::error(e),
         };
-        let target = match self.resolve_out(arguments, &path) {
-            Ok(t) => t,
+        let output = match parse_edit_output(arguments) {
+            Ok(o) => o,
             Err(e) => return ToolOutcome::error(e),
+        };
+        if output == EditOutput::Blob {
+            for key in ["out", "overwrite"] {
+                if arguments.get(key).is_some_and(|v| !v.is_null()) {
+                    return ToolOutcome::error(format!(
+                        "output: \"blob\" 与 {key} 互斥：blob 模式不写磁盘路径（要写盘就用 output: \"file\"）"
+                    ));
+                }
+            }
+        }
+        let target = match output {
+            EditOutput::File => match self.resolve_out(arguments, &path) {
+                Ok(t) => t,
+                Err(e) => return ToolOutcome::error(e),
+            },
+            // blob 模式不碰调用方的路径：产物先落在 temp 里，交付时读进 blob 并删掉。
+            EditOutput::Blob => match &self.temp_dir {
+                Some(temp) => temp.join(format!(
+                    "pdf-edit-out-{}-{}.pdf",
+                    std::process::id(),
+                    nanos_now()
+                )),
+                None => {
+                    return ToolOutcome::error(
+                        "SVCD_TEMP_DIR 未设置：output:\"blob\" 只在宿主里能用".to_string(),
+                    )
+                }
+            },
         };
         let overwrite = arguments
             .get("overwrite")
@@ -328,11 +357,15 @@ impl PdfEdit {
             .unwrap_or(false);
 
         // 先拿锁，再检查目标是否存在 —— 避免两个并发 edit 都通过检查后再都写。
-        let _guard = match Self::lock_path(&target) {
-            Ok(g) => g,
-            Err(e) => return ToolOutcome::error(e),
+        // blob 模式的产物路径是本次调用独有的，不需要锁，也不存在「已存在」。
+        let _guard = match output {
+            EditOutput::File => match Self::lock_path(&target) {
+                Ok(g) => Some(g),
+                Err(e) => return ToolOutcome::error(e),
+            },
+            EditOutput::Blob => None,
         };
-        if target.exists() && !overwrite {
+        if output == EditOutput::File && target.exists() && !overwrite {
             return ToolOutcome::error(format!(
                 "目标 {} 已存在（需要 overwrite: true 才覆盖）",
                 target.display()
@@ -407,7 +440,9 @@ impl PdfEdit {
                 let _ = std::fs::remove_file(&tmp);
                 return ToolOutcome::error(format!("替换目标失败：{e}"));
             }
-            return ToolOutcome::text(
+            return self.deliver(
+                output,
+                &target,
                 json!({
                     "out": target.display().to_string(),
                     "bytes": size,
@@ -415,8 +450,7 @@ impl PdfEdit {
                     "fields": field_hits,
                     "images": image_hits,
                     "warnings": warnings,
-                })
-                .to_string(),
+                }),
             );
         }
 
@@ -438,7 +472,9 @@ impl PdfEdit {
             return ToolOutcome::error(format!("替换目标失败：{e}"));
         }
 
-        ToolOutcome::text(
+        self.deliver(
+            output,
+            &target,
             json!({
                 "out": target.display().to_string(),
                 "bytes": size,
@@ -446,9 +482,48 @@ impl PdfEdit {
                 "fields": 0,
                 "images": 0,
                 "warnings": [],
-            })
-            .to_string(),
+            }),
         )
+    }
+
+    /// 交付 `edit` 的产物：`file` 模式原样返回那份 JSON 结果；`blob` 模式把产物读进宿主
+    /// `incoming` 并返回 `$blob`（读完即删临时产物，调用方拿不到也不需要一个磁盘路径）。
+    fn deliver(&self, output: EditOutput, produced: &Path, fields: Value) -> ToolOutcome {
+        match output {
+            EditOutput::File => ToolOutcome::text(fields.to_string()),
+            EditOutput::Blob => {
+                let temp = match &self.temp_dir {
+                    Some(t) => t,
+                    None => {
+                        return ToolOutcome::error(
+                            "SVCD_TEMP_DIR 未设置：output:\"blob\" 只在宿主里能用".to_string(),
+                        )
+                    }
+                };
+                let bytes = match std::fs::read(produced) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        return ToolOutcome::error(format!(
+                            "读产物 {} 失败：{e}",
+                            produced.display()
+                        ))
+                    }
+                };
+                let _ = std::fs::remove_file(produced);
+                let mut writer = match svcd_plugin::blob::BlobWriter::create_in(
+                    temp,
+                    "edited.pdf",
+                    "application/pdf",
+                ) {
+                    Ok(w) => w,
+                    Err(e) => return ToolOutcome::error(format!("创建 blob 失败：{e}")),
+                };
+                if let Err(e) = writer.write_all(&bytes) {
+                    return ToolOutcome::error(format!("写 blob 失败：{e}"));
+                }
+                writer.finish()
+            }
+        }
     }
 
     /// `render`：把第 `page`（0 起）页渲染成 PNG，作为 blob 交回调用方。
@@ -1672,11 +1747,15 @@ fn temp_sibling(target: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "out".to_string());
-    let nanos = std::time::SystemTime::now()
+    target.with_file_name(format!("{name}.tmp.{}.{}", std::process::id(), nanos_now()))
+}
+
+/// 当前时间的纳秒数（临时文件名去重用）。
+fn nanos_now() -> u128 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    target.with_file_name(format!("{name}.tmp.{}.{nanos}", std::process::id()))
+        .unwrap_or(0)
 }
 
 struct PathLockGuard {
@@ -1690,6 +1769,23 @@ impl Drop for PathLockGuard {
                 set.remove(&self.key);
             }
         }
+    }
+}
+
+/// `edit` 的输出落点：`file`（缺省，写盘）或 `blob`（写宿主 `incoming`、返回 `$blob`）。
+#[derive(Clone, Copy, PartialEq)]
+enum EditOutput {
+    File,
+    Blob,
+}
+
+/// 解析 `edit.output`：缺省 `file`；只认 `"file"` 与 `"blob"`。
+fn parse_edit_output(arguments: &Value) -> Result<EditOutput, String> {
+    match arguments.get("output") {
+        None | Some(Value::Null) => Ok(EditOutput::File),
+        Some(Value::String(s)) if s == "file" => Ok(EditOutput::File),
+        Some(Value::String(s)) if s == "blob" => Ok(EditOutput::Blob),
+        Some(other) => Err(format!("output 只能是 \"file\" 或 \"blob\"，收到 {other}")),
     }
 }
 
