@@ -2817,9 +2817,8 @@
         preset.system_prompt = Some("PRESET_RULES".to_string());
         let prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), true);
         assert!(prompt.contains("read_only"));
-        assert!(prompt.contains("可用技能目录"));
-        assert!(prompt.contains("custom: 自定义技能"));
-        assert!(prompt.contains("参数提示：task"));
+        assert!(prompt.contains("可用技能见 Skill 工具描述"));
+        assert!(!prompt.contains("custom: 自定义技能"));
         assert!(prompt.contains("CUSTOM_RULES"));
         assert!(prompt.contains("PRESET_RULES"));
         assert!(prompt.contains("当前预设：Standard"));

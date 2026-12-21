@@ -1,37 +1,5 @@
 use super::*;
 
-pub(super) fn skill_catalog_lines(skills_root: &Option<PathBuf>) -> Vec<String> {
-    let Some(root) = skills_root else {
-        return Vec::new();
-    };
-    if !root.is_dir() {
-        return Vec::new();
-    }
-    match SkillCatalog::load_from_dir(root) {
-        Ok(catalog) => catalog
-            .list()
-            .into_iter()
-            .map(|summary| {
-                let mut line = format!("- {}: {}", summary.name, summary.description);
-                if let Some(hint) = summary
-                    .argument_hint
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                {
-                    line.push_str(&format!("（参数提示：{hint}）"));
-                }
-                if summary.disable_model_invocation {
-                    line.push_str("（仅允许用户手动调用）");
-                }
-                line
-            })
-            .collect(),
-        Err(_) => Vec::new(),
-    }
-}
-
-
 pub(super) fn build_system_prompt(
     config: &Config,
     preset: &Preset,
@@ -53,12 +21,8 @@ pub(super) fn build_system_prompt(
     if host_tools_available {
         prompt.push_str("\n\n宿主工具目录：涉及宿主插件能力、flow 或 svcd 管理工具时，先调用 host_tools_search 搜索，再用 host_tools_describe 查看 inputSchema，最后用 host_tools_call 调用；不要凭记忆猜 canonical 工具名。生命周期操作、agent 自身能力与 mcp.call 不可用。读操作优先，写操作先确认用户意图。");
     }
-    let catalog = skill_catalog_lines(skills_root);
-    if !catalog.is_empty() {
-        prompt.push_str("\n\n可用技能目录（通过 Skill 工具加载正文）：\n");
-        prompt.push_str(&catalog.join("\n"));
-    } else {
-        prompt.push_str("\n\n当前没有可用技能目录。");
+    if skills_root.as_ref().is_some_and(|root| root.is_dir()) {
+        prompt.push_str("\n\n可用技能见 Skill 工具描述中的技能目录；技能正文通过 Skill 工具按需加载。");
     }
     let custom = config.system_prompt.trim();
     if !custom.is_empty() {
