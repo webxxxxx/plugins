@@ -1892,6 +1892,7 @@ const CONTEXT_MAINTENANCE_LABELS = {
   tool_result_pruned: '工具结果已修剪',
   tool_result_spilled: '工具结果已写入 spill',
   summary_retry: '摘要重试',
+  summary_recovered: '摘要恢复成功',
   summary_degraded: '摘要降级',
   overflow_recovery: '溢出恢复',
   active_state_reattached: '活跃状态已重挂',

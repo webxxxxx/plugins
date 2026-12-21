@@ -190,6 +190,7 @@ struct EvalMetrics {
     final_tokens: u64,
     compactions: usize,
     identifiers_retained: usize,
+    retention_rate: f64,
     spill_files: usize,
     prefix_stable: bool,
 }
@@ -340,12 +341,14 @@ async fn run_mode(mode: EvalMode) -> EvalMetrics {
         false
     };
     let spill_files = count_spill_files(&data_dir);
+    let retention_rate = identifiers_retained as f64 * 100.0 / REQUIRED_IDS.len() as f64;
     session.close();
     EvalMetrics {
         peak_tokens,
         final_tokens,
         compactions,
         identifiers_retained,
+        retention_rate,
         spill_files,
         prefix_stable,
     }
@@ -379,6 +382,10 @@ async fn context_eval_replay_is_a_regression_gate_for_maintenance_modes() {
         REQUIRED_IDS.len(),
         "压缩/修剪/spill 后必须保留关键标识：{full:?}"
     );
+    assert_eq!(baseline.retention_rate, 100.0);
+    assert_eq!(full.retention_rate, baseline.retention_rate);
+    assert!(prune_only.retention_rate >= 100.0);
+    assert!(spill_prune.retention_rate >= 100.0);
     assert_eq!(baseline.spill_files, 0);
     assert_eq!(prune_only.spill_files, 0);
     assert!(spill_prune.spill_files > 0, "spill 模式应生成 spill 文件");
