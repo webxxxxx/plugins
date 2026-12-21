@@ -343,6 +343,157 @@ fn field_inherits_ft_t_v_from_parent_and_value_lands_on_the_field_dict() {
     );
 }
 
+// ---------- 1b. inspect 的 choice 字段带 options: [{value, label}] ----------
+
+/// 一页 PDF，只有一个下拉字段，`/Opt` 由调用方给（`None` = 不写 `/Opt`）。
+fn write_choice_pdf(path: &Path, opt: Option<lopdf::Object>) {
+    use lopdf::{dictionary, Document, Object};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    });
+    let mut choice = dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Widget",
+        "FT" => "Ch",
+        "T" => Object::string_literal("plan"),
+        "Rect" => vec![72.into(), 560.into(), 200.into(), 584.into()],
+        "P" => page_id,
+    };
+    if let Some(opt) = opt {
+        choice.set("Opt", opt);
+    }
+    let ch_id = doc.add_object(choice);
+    let acro_id = doc.add_object(dictionary! {
+        "Fields" => vec![ch_id.into()],
+        "NeedAppearances" => true,
+    });
+    doc.objects.insert(
+        pages_id,
+        lopdf::Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
+        }),
+    );
+    if let Some(lopdf::Object::Dictionary(page)) = doc.objects.get_mut(&page_id) {
+        page.set("Annots", vec![ch_id.into()]);
+    }
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    if let Some(lopdf::Object::Dictionary(catalog)) = doc.objects.get_mut(&catalog_id) {
+        catalog.set("AcroForm", acro_id);
+    }
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).expect("save choice pdf");
+}
+
+#[test]
+fn inspect_choice_options_pair_export_value_with_display_label() {
+    // /Opt = [["Free Label", "F"], ["Pro Label", "P"]]：value 是导出值，label 是显示值。
+    let root = tmpdir("form-choice-options-pairs");
+    let path = root.join("in.pdf");
+    write_choice_with_display_export_opt(&path);
+
+    let snap = inspect_any(&path);
+    let field = &snap["pages"][0]["fields"][0];
+    assert_eq!(field["type"], "choice");
+    assert_eq!(field["value"], "F", "当前值取导出值");
+    assert_eq!(
+        field["options"],
+        serde_json::json!([
+            { "value": "F", "label": "Free Label" },
+            { "value": "P", "label": "Pro Label" },
+        ])
+    );
+}
+
+#[test]
+fn inspect_choice_options_string_items_use_the_string_for_both() {
+    // 语料 /Opt = ["Free", "Pro"]：字符串元素 value == label。
+    let root = tmpdir("form-choice-options-strings");
+    let path = root.join("form.pdf");
+    corpus::write_form_pdf(&path);
+
+    let snap = inspect_any(&path);
+    let field = &snap["pages"][0]["fields"][2];
+    assert_eq!(field["type"], "choice");
+    assert_eq!(
+        field["options"],
+        serde_json::json!([
+            { "value": "Free", "label": "Free" },
+            { "value": "Pro", "label": "Pro" },
+        ])
+    );
+}
+
+#[test]
+fn inspect_non_choice_fields_carry_an_empty_options_array() {
+    // 文本 / 勾选框：options 恒为 []（空数组，不是缺省 null），页面按 type 判断就够了。
+    let root = tmpdir("form-options-non-choice");
+    let path = root.join("form.pdf");
+    corpus::write_form_pdf(&path);
+
+    let snap = inspect_any(&path);
+    let fields = snap["pages"][0]["fields"].as_array().expect("fields");
+    assert_eq!(fields[0]["type"], "text");
+    assert_eq!(fields[0]["options"], serde_json::json!([]));
+    assert_eq!(fields[1]["type"], "checkbox");
+    assert_eq!(fields[1]["options"], serde_json::json!([]));
+}
+
+#[test]
+fn inspect_choice_with_missing_or_unusable_opt_gets_empty_options() {
+    use lopdf::Object;
+
+    // /Opt 缺失 → options: []，value 仍是 null（没有 /V）。
+    let root = tmpdir("form-options-missing-opt");
+    let missing = root.join("missing.pdf");
+    write_choice_pdf(&missing, None);
+    let snap = inspect_any(&missing);
+    let field = &snap["pages"][0]["fields"][0];
+    assert_eq!(field["type"], "choice");
+    assert_eq!(
+        field["options"],
+        serde_json::json!([]),
+        "/Opt 缺失 → 空数组"
+    );
+    assert_eq!(field["value"], serde_json::Value::Null);
+
+    // /Opt 不是数组（写成了字符串）→ 同样是 []，不报错、不崩。
+    let broken = root.join("broken.pdf");
+    write_choice_pdf(&broken, Some(Object::string_literal("not-an-array")));
+    let snap = inspect_any(&broken);
+    assert_eq!(
+        snap["pages"][0]["fields"][0]["options"],
+        serde_json::json!([]),
+        "/Opt 非法 → 空数组"
+    );
+
+    // /Opt 数组里混进解不出文本的元素 → 只跳那一项，其余照出。
+    let mixed = root.join("mixed.pdf");
+    write_choice_pdf(
+        &mixed,
+        Some(Object::Array(vec![
+            Object::string_literal("Free"),
+            Object::Integer(7),
+            Object::Array(vec![
+                Object::string_literal("Pro Label"),
+                Object::string_literal("P"),
+            ]),
+        ])),
+    );
+    let snap = inspect_any(&mixed);
+    assert_eq!(
+        snap["pages"][0]["fields"][0]["options"],
+        serde_json::json!([
+            { "value": "Free", "label": "Free" },
+            { "value": "P", "label": "Pro Label" },
+        ]),
+        "解不出文本的 /Opt 项跳过，其余照出"
+    );
+}
+
 // ---------- 2. edit 改文本字段 ----------
 
 #[test]

@@ -342,3 +342,46 @@ fn manifest_edit_declares_output_modes() {
         "edit.desc 应写明 output: \"blob\" 的行为与不返回哪些字段"
     );
 }
+
+// ---------- 8. inspect 的 fields[].options（票 05） ----------
+
+#[test]
+fn manifest_inspect_field_options_are_declared_for_choice_fields() {
+    let m = manifest();
+    let inspect = capability(&m, "inspect");
+    let page = &inspect["outputSchema"]["properties"]["pages"]["items"]["properties"];
+    let field_props = &page["fields"]["items"]["properties"];
+
+    let options = field_props
+        .get("options")
+        .unwrap_or_else(|| panic!("fields[] 应声明 options: {:?}", property_names(field_props)));
+    assert_eq!(options["type"], "array", "options 是数组");
+
+    let item_props = &options["items"]["properties"];
+    assert!(
+        item_props.get("value").is_some() && item_props.get("label").is_some(),
+        "options[] 应声明 value 与 label: {:?}",
+        property_names(item_props)
+    );
+
+    let desc = options["description"]
+        .as_str()
+        .expect("options.description");
+    for needle in ["/Opt", "空数组", "非 choice"] {
+        assert!(
+            desc.contains(needle),
+            "options 的描述应写明 {needle}（非 choice 与 /Opt 缺失都是空数组）: {desc}"
+        );
+    }
+
+    // 能力级 desc 也得提一句，否则只看 desc 的人以为字段只有 id/name/type/bbox/value。
+    let cap_desc = inspect["desc"].as_str().expect("inspect.desc");
+    assert!(
+        cap_desc.contains("options") && cap_desc.contains("空数组"),
+        "inspect.desc 应写明字段带 options 且非 choice 是空数组: {cap_desc}"
+    );
+    assert!(
+        !cap_desc.contains("每个 Widget 字段带 id、name、type、bbox、value；"),
+        "inspect.desc 里旧的字段枚举（没有 options）应已更新: {cap_desc}"
+    );
+}

@@ -58,6 +58,7 @@ pub(crate) struct FieldSlot {
     pub value: Value,
     /// `/Opt` 每项是（导出值, 显示值）：字符串元素两者相同，
     /// `[显示值, 导出值]` 取导出值做 `/V`、显示值只用于匹配。
+    /// 同时供 `inspect` 的 `options[].value / .label` 与 `edit` 校验下拉取值用。
     pub options: Vec<(String, String)>,
 }
 
@@ -67,12 +68,23 @@ impl FieldSlot {
     }
 
     pub(crate) fn to_json(&self) -> Value {
+        // 票 05：`options` 只有 choice 字段有内容（`/Opt` 的导出值 → 显示值）；
+        // 其它类型恒为空数组 —— 页面只按 `type` 判断，不必管缺省。
+        let options: Vec<Value> = if self.kind == FieldKind::Choice {
+            self.options
+                .iter()
+                .map(|(export, display)| json!({ "value": export, "label": display }))
+                .collect()
+        } else {
+            Vec::new()
+        };
         json!({
             "id": self.id(),
             "name": self.name,
             "type": self.kind.label(),
             "bbox": [self.bbox[0], self.bbox[1], self.bbox[2], self.bbox[3]],
             "value": self.value,
+            "options": options,
         })
     }
 }

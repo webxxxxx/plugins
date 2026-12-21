@@ -88,6 +88,11 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   - `inspect` 的每页新增 `rotate`（pdf-edit-web-ui 票 08）：`/Rotate` 的角度（0 / 90 / 180 / 270），
     沿 `/Parent` 继承，负数与超 360 的归一化，不是 90 的倍数的非法值当 0；网页据此对旋转页
     标警告并关掉叠框点选（`bbox` 本身不归一化）；
+  - `inspect` 的 `fields[]` 每个字段新增 `options`（pdf-edit-web-ui 票 05）：下拉（`choice`）字段是
+    `[{value, label}]` —— `value` 是 `/Opt` 的导出值（`edit` 的 `fields[].value` 填它、写进 `/V`），
+    `label` 是显示值（`edit` 也认，写回时仍用导出值）；`/Opt` 是字符串元素时两者相同；非 `choice`
+    字段恒为空数组；`/Opt` 缺失或不是数组时也是空数组（`/Opt` 数组里解不出文本的那一项跳过）。
+    页面靠它出下拉，避免值不在 `/Opt` 里被整批打回；
   - `inspect.path` / `edit.path` / `edit.images[].path` 除磁盘路径外还接受宿主解析过的 blob 对象
     `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，
     **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。
