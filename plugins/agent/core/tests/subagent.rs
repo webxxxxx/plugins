@@ -167,6 +167,32 @@ async fn read_subagent_workspace_outside_allowed_roots_is_rejected() {
 }
 
 #[tokio::test]
+async fn write_subagent_workspace_outside_allowed_roots_is_rejected() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let outside_temp = tempfile::tempdir().expect("outside tempdir");
+    let outside = outside_temp.path().join("worktree");
+    create_dir(&outside);
+    let provider = Arc::new(RecordingProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let core = Core::new(config(provider, &temp.path().join("data")));
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open parent");
+    let result = parent
+        .spawn_subagent(SubagentSpec::write("write outside", &outside))
+        .await;
+    assert!(
+        matches!(result, Err(CoreError::WorkspaceUnavailable(_))),
+        "write 子代理不应接受允许根之外的 workspace"
+    );
+    parent.close();
+}
+
+#[tokio::test]
 async fn subagent_has_independent_context_and_returns_events() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");

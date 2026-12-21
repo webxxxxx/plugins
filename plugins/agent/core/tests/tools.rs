@@ -326,6 +326,47 @@ fn noisy_argv() -> Vec<String> {
 }
 
 #[tokio::test]
+async fn execute_layer_guards_reject_writes_in_read_only_context() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut context = test_context(temp.path());
+    context.read_only = true;
+    let write = WriteFileTool
+        .execute(
+            &context,
+            json!({"path": "a.txt", "content": "x"}),
+        )
+        .await;
+    assert!(matches!(write, Err(ToolError::Failed(_))));
+    assert!(!temp.path().join("a.txt").exists());
+    let edit = EditFileTool
+        .execute(
+            &context,
+            json!({"path": "a.txt", "old": "a", "new": "b"}),
+        )
+        .await;
+    assert!(matches!(edit, Err(ToolError::Failed(_))));
+    let exec = ExecTool::new()
+        .execute(
+            &context,
+            json!({"argv": echo_argv("never"), "description": "只读拒绝"}),
+        )
+        .await;
+    assert!(matches!(exec, Err(ToolError::Failed(_))));
+    let mcp = agent_core::HostMcpTool::new(
+        Arc::new(agent_core::SvcdPluginClient::new()),
+        "demo",
+        "read_echo",
+        "mcp__demo__read_echo",
+        "MCP [demo] read_echo",
+        json!({"type": "object", "properties": {}}),
+        vec![temp.path().to_path_buf()],
+        ToolPermission::Write,
+    );
+    let result = mcp.execute(&context, json!({})).await;
+    assert!(matches!(result, Err(ToolError::Failed(_))));
+}
+
+#[tokio::test]
 async fn exec_runs_argv_directly_and_reports_output() {
     let temp = tempfile::tempdir().expect("tempdir");
     let context = test_context(temp.path());

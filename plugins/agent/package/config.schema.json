@@ -329,6 +329,13 @@
       "description": "同一会话内，已成功写入 spill 的非错误工具结果在窗口内再次出现字节级相同输出时，替换为带原调用与 spill 路径的 stub；0 关闭去重，条目仅内存保存、重启失效。"
     },
     {
+      "key": "mcp_trust_read_only_hints",
+      "label": "信任外部 MCP 只读声明",
+      "type": "bool",
+      "default": false,
+      "description": "默认不信任外部 MCP 工具的 readOnlyHint，所有 MCP 工具按写权限审批；仅在本地确认 MCP 服务可信时才可开启自动只读放行。"
+    },
+    {
       "key": "system_prompt",
       "label": "附加系统提示",
       "type": "string",

@@ -38,6 +38,109 @@ impl ModelProvider for ScriptedProvider {
     }
 }
 
+struct WriteCallingProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ModelProvider for WriteCallingProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .push(request);
+        let mut calls = self.calls.lock().expect("calls lock");
+        let index = *calls;
+        *calls += 1;
+        let events = if index == 0 {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "write-call",
+                        "write_file",
+                        r#"{"path":"a.txt","content":"x"}"#,
+                    )]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        } else {
+            vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("done"),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ]
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+struct PolicyReadOnlyHandler;
+
+#[async_trait]
+impl ApprovalHandler for PolicyReadOnlyHandler {
+    async fn decide(&self, _request: ApprovalRequest) -> ApprovalDecision {
+        ApprovalDecision::Approve
+    }
+
+    fn is_read_only(
+        &self,
+        _session_id: SessionId,
+        _root_session_id: Option<SessionId>,
+    ) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn policy_read_only_hides_and_denies_write_tools() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(WriteCallingProvider {
+        requests: Arc::clone(&requests),
+        calls: Mutex::new(0),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(PolicyReadOnlyHandler)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("try write")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    assert!(!workspace.join("a.txt").exists());
+    let requests = requests.lock().expect("requests lock");
+    assert!(
+        requests[0].tools.iter().all(|tool| tool.name != "write_file"),
+        "策略只读时不应向模型暴露写工具"
+    );
+    let denied = requests[1]
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == Role::Tool && message.tool_call_id.as_deref() == Some("write-call")
+        })
+        .expect("denied tool result");
+    assert!(denied.content.contains("只读会话不允许执行写工具"));
+}
+
 #[tokio::test]
 async fn text_turn_streams_normalized_events_and_keeps_history() {
     let requests = Arc::new(Mutex::new(Vec::new()));

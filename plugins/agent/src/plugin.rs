@@ -1331,9 +1331,13 @@ fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> 
 }
 
 /// MCP 工具的动作级权限分类：外部服务不可信，默认全部按写权限处理，需用户审批或记住授权；
-/// 不直接信任远端 `readOnlyHint`，避免恶意/错误标注绕过只读与审批边界。
-fn mcp_tool_permission(_item: &Value) -> ToolPermission {
-    ToolPermission::Write
+/// 只有用户显式开启 `mcp_trust_read_only_hints` 时才信任远端 `readOnlyHint`。
+fn mcp_tool_permission(item: &Value, trust_read_only_hints: bool) -> ToolPermission {
+    if trust_read_only_hints && host_tool_is_read_only(item) {
+        ToolPermission::ReadOnly
+    } else {
+        ToolPermission::Write
+    }
 }
 
 /// 宿主本地工具的只读声明仅用于本机宿主工具目录展示/筛选；
@@ -1374,6 +1378,7 @@ fn mcp_tools_from_items(
     items: &[Value],
     allowed: Vec<PathBuf>,
     used: &mut HashSet<String>,
+    trust_read_only_hints: bool,
     allow: impl Fn(&str) -> bool,
 ) -> Vec<HostMcpTool> {
     let mut tools = Vec::new();
@@ -1393,7 +1398,7 @@ fn mcp_tools_from_items(
             .get("inputSchema")
             .cloned()
             .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
-        let permission = mcp_tool_permission(item);
+        let permission = mcp_tool_permission(item, trust_read_only_hints);
         let tool_name = unique_mcp_tool_name(server, remote_name, used);
         tools.push(HostMcpTool::new(
             Arc::clone(&client),
@@ -1414,6 +1419,7 @@ fn load_mcp_tools_with_client(
     mcp: &McpState,
     workspace: &Path,
     client: Arc<SvcdPluginClient>,
+    trust_read_only_hints: bool,
 ) -> Vec<HostMcpTool> {
     let mut used = HashSet::new();
     let mut tools = Vec::new();
@@ -1448,6 +1454,7 @@ fn load_mcp_tools_with_client(
             items,
             allowed,
             &mut used,
+            trust_read_only_hints,
             |name| mcp_tool_allowed(server, name),
         ));
     }
@@ -1985,6 +1992,7 @@ fn build_core(
         mcp,
         workspace,
         Arc::clone(&host_client),
+        config.mcp_trust_read_only_hints,
     ) {
         core_config = core_config.with_tool(Arc::new(tool));
     }
@@ -3355,9 +3363,15 @@ impl AgentPlugin {
                 }
                 let canonical = std::fs::canonicalize(&path)
                     .map_err(|error| format!("面板工作区不存在 {}：{error}", path.display()))?;
-                if !allow_outside && canonical != session_workspace_canon {
+                let registered = project_names(&self.workspace)
+                    .map(|names| canonical_workspaces(&self.workspace, names))
+                    .unwrap_or_default();
+                if !allow_outside
+                    && canonical != session_workspace_canon
+                    && !registered.contains(&canonical)
+                {
                     return Err(format!(
-                        "面板工作区与当前会话工作区不一致：{}",
+                        "面板工作区不是当前会话或已登记项目根：{}",
                         canonical.display()
                     ));
                 }
@@ -4811,7 +4825,12 @@ impl AgentPlugin {
                             if host_bridge && !host_tool_allowed(tool_name) {
                                 continue;
                             }
-                            let read_only = false;
+                            let read_only = if host_bridge {
+                                host_tool_is_read_only(&tool)
+                            } else {
+                                self.config.mcp_trust_read_only_hints
+                                    && host_tool_is_read_only(&tool)
+                            };
                             let allowed = match assignment {
                                 Some(server) => mcp_tool_allowed(server, tool_name),
                                 None if host_bridge => true,
@@ -10235,6 +10254,23 @@ mod tests {
                 },
             ))
             .expect("append summary degraded");
+        plugin
+            .runtime
+            .block_on(plugin.store.append(
+                session_id,
+                SessionRecord::ContextMaintenance {
+                    turn_id: TurnId::from(2),
+                    kind: "tool_result_deduped".to_string(),
+                    detail: "重复工具结果已省略".to_string(),
+                    tokens_before: Some(500),
+                    tokens_after: Some(100),
+                    chars_before: Some(10_000),
+                    chars_after: Some(1_000),
+                    spill_path: Some("/tmp/spill.txt".to_string()),
+                    at_ms: 44,
+                },
+            ))
+            .expect("append deduped");
         let bridge = Arc::clone(&plugin.bridge);
         plugin.runtime.spawn(async move {
             let _ = bridge
@@ -10270,9 +10306,9 @@ mod tests {
         assert_eq!(state["context_policy"]["dedupe_ttl_secs"], 600);
         assert_eq!(state["context_maintenance"][0]["kind"], "tool_result_pruned");
         assert_eq!(state["context_maintenance"][0]["at_ms"], 42);
-        assert_eq!(state["context_savings"]["events"], 1);
-        assert_eq!(state["context_savings"]["saved_tokens"], 600);
-        assert_eq!(state["context_savings"]["saved_chars"], 15_000);
+        assert_eq!(state["context_savings"]["events"], 2);
+        assert_eq!(state["context_savings"]["saved_tokens"], 1_000);
+        assert_eq!(state["context_savings"]["saved_chars"], 24_000);
         assert_eq!(status["context_policy"]["compaction_threshold"], 56_000);
         let pending = state["pending_approvals"].as_array().expect("pending");
         assert_eq!(pending.len(), 1);
@@ -10728,7 +10764,8 @@ mod tests {
         let client = Arc::new(
             SvcdPluginClient::new().with_base_url(format!("http://{address}")),
         );
-        let tools = load_mcp_tools_with_client(&runtime, &mcp, temp.path(), client);
+        let tools =
+            load_mcp_tools_with_client(&runtime, &mcp, temp.path(), client, false);
         server.join().expect("mock host");
         let permission = |name: &str| {
             tools
@@ -11404,28 +11441,33 @@ mod tests {
     }
 
     #[test]
-    fn mcp_tool_permission_never_trusts_remote_read_only_hint() {
+    fn mcp_tool_permission_defaults_write_and_trusts_hint_only_when_enabled() {
+        let read_hint = json!({"annotations": {"readOnlyHint": true}});
         assert_eq!(
-            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": true}})),
+            mcp_tool_permission(&read_hint, false),
             ToolPermission::Write
         );
         assert_eq!(
-            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": false}})),
+            mcp_tool_permission(&read_hint, true),
+            ToolPermission::ReadOnly
+        );
+        assert_eq!(
+            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": false}}), true),
             ToolPermission::Write
         );
         assert_eq!(
-            mcp_tool_permission(&json!({"annotations": {}})),
+            mcp_tool_permission(&json!({"annotations": {}}), true),
             ToolPermission::Write
         );
         assert_eq!(
-            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": "true"}})),
+            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": "true"}}), true),
             ToolPermission::Write
         );
         assert_eq!(
-            mcp_tool_permission(&json!({"annotations": null})),
+            mcp_tool_permission(&json!({"annotations": null}), true),
             ToolPermission::Write
         );
-        assert_eq!(mcp_tool_permission(&json!({})), ToolPermission::Write);
+        assert_eq!(mcp_tool_permission(&json!({}), true), ToolPermission::Write);
     }
 
     #[test]
@@ -11604,6 +11646,14 @@ mod tests {
             ),
             ("file_preview", json!({"path": "missing.txt"})),
             ("file_preview", json!({"path": "."})),
+            (
+                "file_download",
+                json!({"path": "outside.txt", "workspace": external_root}),
+            ),
+            (
+                "reveal_path",
+                json!({"path": "outside.txt", "workspace": external_root}),
+            ),
             ("reveal_path", json!({"path": "../outside.txt"})),
         ] {
             let ToolOutcome::Error(_) = plugin.call(name, &args) else {
