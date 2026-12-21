@@ -1,0 +1,12 @@
+{
+  "$comment": "plugins/agent 存量超预算文件白名单；值只能降不能升。新文件生产 ≤700 行、总行数 ≤1200；外置 tests.rs 生产按 0 计。",
+  "files": {
+    "package/payload/web/agent.js": { "production": 8552, "total": 8552 },
+    "package/payload/web/agent-panel-host.js": { "production": 923, "total": 923 },
+    "core/src/tools/host.rs": { "production": 1248, "total": 1302 },
+    "core/src/provider/openai.rs": { "production": 1136, "total": 1236 },
+    "core/src/tools/file.rs": { "production": 830, "total": 830 },
+    "core/src/store.rs": { "production": 734, "total": 734 },
+    "src/plugin/tests.rs": { "production": 0, "total": 3936 }
+  }
+}

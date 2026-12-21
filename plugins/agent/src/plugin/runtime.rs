@@ -1,0 +1,412 @@
+use super::*;
+
+impl AgentPlugin {
+    pub(super) fn current_preset(&self) -> Preset {
+        let state = self.presets.lock().expect("preset lock poisoned");
+        active_preset_from(&state)
+    }
+
+
+    pub(super) fn effective_model(&self) -> String {
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned");
+        model_config_effective_model(&self.config, &model_config)
+    }
+
+
+    pub(super) fn effective_base_url(&self) -> String {
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned");
+        model_config_effective_base_url(&self.config, &model_config)
+    }
+
+
+    pub(super) fn effective_skills_root(&self) -> Option<PathBuf> {
+        let preset = self.current_preset();
+        preset_effective_skills_root(&self.skills_root, &self.data_dir, &preset)
+    }
+
+
+    pub(super) fn effective_auto_approve(&self) -> bool {
+        self.current_preset()
+            .auto_approve
+            .unwrap_or(self.config.auto_approve)
+    }
+
+
+    pub(super) fn sync_session_policy(&self, session_id: SessionId) {
+        let (policy, approved_tools) = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let entry = overrides.sessions.get(&session_id.to_string());
+            (
+                SessionPolicy {
+                    auto_approve: entry.and_then(|entry| entry.auto_approve),
+                    mode: entry.and_then(|entry| entry.mode.clone()),
+                },
+                entry
+                    .map(|entry| entry.approved_tools.clone())
+                    .unwrap_or_default(),
+            )
+        };
+        self.bridge.set_session_policy(session_id, policy);
+        self.bridge.set_remembered(session_id, &approved_tools);
+    }
+
+
+    pub(super) fn session_allows_outside_workspace(
+        &self,
+        session_id: SessionId,
+        root_session_id: Option<SessionId>,
+    ) -> bool {
+        let overrides = self
+            .session_overrides
+            .lock()
+            .expect("session override lock poisoned");
+        let mode = match overrides.sessions.get(&session_id.to_string()) {
+            Some(entry) => entry.mode.clone(),
+            None => root_session_id
+                .and_then(|root| overrides.sessions.get(&root.to_string()))
+                .and_then(|entry| entry.mode.clone()),
+        };
+        mode.as_deref() == Some("full_access")
+    }
+
+
+    pub(super) fn active_session_id(&self) -> Option<SessionId> {
+        self.runtime.block_on(async {
+            let state = self.state.lock().await;
+            state.active.as_ref().map(|active| active.id)
+        })
+    }
+
+
+    pub(super) async fn open_new_session(
+        &self,
+        explicit_project: Option<&str>,
+        active_project: Option<&str>,
+    ) -> Result<(Arc<Session>, String), String> {
+        let project = self.resolve_project_name(explicit_project, active_project)?;
+        let path = self.workspace.join(&project);
+        std::fs::create_dir_all(&path)
+            .map_err(|error| format!("创建项目目录失败 {}：{error}", path.display()))?;
+        let mut state = self.state.lock().await;
+        let session = state
+            .core
+            .open_session(SessionOptions::new(&path, SessionAccess::ReadWrite))
+            .await
+            .map_err(|error| format!("打开会话失败：{error}"))?;
+        let id = session.id();
+        let session = Arc::new(session);
+        let generation = state.next_generation;
+        state.next_generation = state.next_generation.wrapping_add(1);
+        let closed = retire_active(&mut state);
+        state.active = Some(ActiveSession {
+            id,
+            session: Arc::clone(&session),
+            running: false,
+            generation,
+            _core_guard: state.core.clone(),
+        });
+        drop(state);
+        if let Some(closed_id) = closed {
+            self.bridge.clear_pending_for_session(closed_id);
+        }
+        self.persist_active(id);
+        self.persist_project(&project);
+        self.sync_session_policy(id);
+        Ok((session, project))
+    }
+
+
+    pub(super) async fn switch_to_existing_session(&self, id: SessionId) -> Result<Option<String>, String> {
+        let mut state = self.state.lock().await;
+        if let Some(active) = &state.active {
+            if active.id == id {
+                let project = project_for_workspace(&self.workspace, active.session.workspace());
+                drop(state);
+                self.persist_active(id);
+                if let Some(project) = &project {
+                    self.persist_project(project);
+                }
+                self.sync_session_policy(id);
+                return Ok(project);
+            }
+        }
+        let project;
+        if let Some(target) = state.background.remove(&id) {
+            project = project_for_workspace(&self.workspace, target.session.workspace());
+            let closed = retire_active(&mut state);
+            state.active = Some(target);
+            drop(state);
+            if let Some(closed_id) = closed {
+                self.bridge.clear_pending_for_session(closed_id);
+            }
+        } else {
+            let closed = retire_active(&mut state);
+            let session = state
+                .core
+                .resume_session(id)
+                .await
+                .map_err(|error| format!("切换会话失败：{error}"))?;
+            project = project_for_workspace(&self.workspace, session.workspace());
+            let session = Arc::new(session);
+            let generation = state.next_generation;
+            state.next_generation = state.next_generation.wrapping_add(1);
+            state.active = Some(ActiveSession {
+                id,
+                session,
+                running: false,
+                generation,
+                _core_guard: state.core.clone(),
+            });
+            drop(state);
+            if let Some(closed_id) = closed {
+                self.bridge.clear_pending_for_session(closed_id);
+            }
+        }
+        self.persist_active(id);
+        if let Some(project) = &project {
+            self.persist_project(project);
+        }
+        self.sync_session_policy(id);
+        Ok(project)
+    }
+
+
+    pub(super) async fn find_empty_session_in_project(
+        &self,
+        project: &str,
+    ) -> Result<Option<SessionId>, String> {
+        let metas = self
+            .store
+            .list_sessions()
+            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let archived_ids: HashSet<String> = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            overrides
+                .sessions
+                .iter()
+                .filter(|(_, entry)| entry.archived)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let running_ids: HashSet<SessionId> = {
+            let state = self.state.lock().await;
+            let mut ids = HashSet::new();
+            if let Some(active) = &state.active {
+                if active.running {
+                    ids.insert(active.id);
+                }
+            }
+            for (id, active) in &state.background {
+                if active.running {
+                    ids.insert(*id);
+                }
+            }
+            ids
+        };
+        for meta in metas {
+            if meta.root_session_id.is_some() {
+                continue;
+            }
+            if project_for_workspace(&self.workspace, &meta.workspace).as_deref() != Some(project) {
+                continue;
+            }
+            if archived_ids.contains(&meta.id.to_string()) || running_ids.contains(&meta.id) {
+                continue;
+            }
+            let loaded = self
+                .store
+                .load_session(meta.id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?;
+            if loaded.is_some_and(|loaded| loaded.messages.is_empty()) {
+                return Ok(Some(meta.id));
+            }
+        }
+        Ok(None)
+    }
+
+
+    pub(super) async fn ensure_session(&self) -> Result<Arc<Session>, String> {
+        {
+            let state = self.state.lock().await;
+            if let Some(active) = &state.active {
+                let session = Arc::clone(&active.session);
+                let id = active.id;
+                drop(state);
+                self.sync_session_policy(id);
+                return Ok(session);
+            }
+        }
+        let mut state = self.state.lock().await;
+        if let Some(active) = &state.active {
+            let session = Arc::clone(&active.session);
+            let id = active.id;
+            drop(state);
+            self.sync_session_policy(id);
+            return Ok(session);
+        }
+        if let Some(id) = self.read_active_session() {
+            match state.core.resume_session(id).await {
+                Ok(session) => {
+                    let session = Arc::new(session);
+                    let generation = state.next_generation;
+                    state.next_generation = state.next_generation.wrapping_add(1);
+                    state.active = Some(ActiveSession {
+                        id,
+                        session: Arc::clone(&session),
+                        running: false,
+                        generation,
+                        _core_guard: state.core.clone(),
+                    });
+                    drop(state);
+                    self.sync_session_policy(id);
+                    return Ok(session);
+                }
+                Err(error) => log_warn!("恢复活动会话失败，改开新会话：{error}"),
+            }
+        }
+        drop(state);
+        let (session, _project) = self.open_new_session(None, None).await?;
+        Ok(session)
+    }
+
+
+    pub(super) async fn load_transcript(&self, session_id: SessionId) -> Value {
+        match self.store.load_session(session_id).await {
+            Ok(Some(loaded)) => messages_json(&loaded.messages),
+            Ok(None) => json!([]),
+            Err(error) => {
+                log_warn!("读取会话日志失败：{error}");
+                json!([])
+            }
+        }
+    }
+
+
+    pub(super) async fn emit_transcript(&self, session_id: SessionId, usage: Usage) {
+        let messages = self.load_transcript(session_id).await;
+        let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
+        let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
+        emit(
+            "notifications/message",
+            json!({
+                "type": "transcript",
+                "session_id": session_id.to_string(),
+                "messages": messages,
+                "messages_total": messages_total,
+                "messages_offset": messages_offset,
+                "user_turns_before": user_turns_before,
+                "usage": usage_json(&usage),
+                "running": false,
+            }),
+        );
+    }
+
+
+    pub(super) fn replace_core_and_resume_active(
+        &self,
+        core: Core,
+        error_prefix: &str,
+    ) -> Result<Option<SessionId>, String> {
+        self.runtime.block_on(async {
+            let mut inner = self.state.lock().await;
+            if inner
+                .active
+                .as_ref()
+                .map(|active| active.running)
+                .unwrap_or(false)
+            {
+                return Err("当前会话正在运行，请先停止或等待完成".to_string());
+            }
+            let active_id = inner.active.as_ref().map(|active| active.id);
+            if let Some(session_id) = active_id {
+                // 先在旧会话仍然存活时恢复新核心中的会话，失败时保持原核心与原会话不变。
+                let session = core
+                    .resume_session(session_id)
+                    .await
+                    .map_err(|error| format!("{error_prefix}{error}"))?;
+                if let Some(active) = inner.active.take() {
+                    active.session.close();
+                    drop(active);
+                }
+                inner.core = core;
+                inner.next_generation = inner.next_generation.wrapping_add(1);
+                let generation = inner.next_generation;
+                inner.active = Some(ActiveSession {
+                    id: session_id,
+                    session: Arc::new(session),
+                    running: false,
+                    generation,
+                    _core_guard: inner.core.clone(),
+                });
+            } else {
+                inner.core = core;
+            }
+            Ok(active_id)
+        })
+    }
+
+
+    pub(super) fn rebuild_core_for_new_sessions(&self) -> Result<(), String> {
+        let preset = self.current_preset();
+        let model_config = self
+            .model_config
+            .lock()
+            .expect("model config lock poisoned")
+            .clone();
+        let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
+        let extension_prompt = self.extension_prompt();
+        let core = build_core(
+            &self.config,
+            &self.data_dir,
+            &self.skills_root,
+            &preset,
+            &model_config,
+            &CoreBuildContext {
+                store: Arc::clone(&self.store),
+                bridge: Arc::clone(&self.bridge),
+                jobs: Arc::clone(&self.jobs),
+                runtime: &self.runtime,
+                mcp: &mcp_state,
+                workspace: &self.workspace,
+                host_client: Arc::clone(&self.host_client),
+                extension_prompt: &extension_prompt,
+            },
+        )?;
+        // 活动会话空闲时立即挂到新核心上，让启用/停用扩展后的语法提示在下一轮就生效；
+        // 运行中的会话不打断，只替换新会话使用的核心。
+        let active_running = self.runtime.block_on(async {
+            self.state
+                .lock()
+                .await
+                .active
+                .as_ref()
+                .is_some_and(|active| active.running)
+        });
+        if active_running {
+            self.core_rebuild_pending.store(true, Ordering::Relaxed);
+            self.runtime.block_on(async {
+                let mut state = self.state.lock().await;
+                state.core = core;
+            });
+            Ok(())
+        } else {
+            self.replace_core_and_resume_active(core, "应用扩展设置后恢复当前会话失败：")?;
+            self.core_rebuild_pending.store(false, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+}

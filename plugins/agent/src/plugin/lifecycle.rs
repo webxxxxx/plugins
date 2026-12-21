@@ -1,0 +1,159 @@
+use super::*;
+
+impl AgentPlugin {
+    pub(super) fn redact_plugin_value(&self, value: &mut Value) {
+        let mut redactor = Redactor::new();
+        if !self.config.api_key.is_empty() {
+            redactor = redactor.with_secret(self.config.api_key.clone());
+        }
+        redactor.redact_value(value);
+    }
+
+
+    pub fn new(
+        config: Config,
+        data_dir: &Path,
+        skills_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        Self::new_with_host_client(
+            config,
+            data_dir,
+            skills_root,
+            Arc::new(SvcdPluginClient::new()),
+            false,
+        )
+    }
+
+
+    pub fn new_with_peer(
+        config: Config,
+        data_dir: &Path,
+        skills_root: Option<PathBuf>,
+        peer: svcd_plugin::Peer,
+    ) -> Result<Self, String> {
+        let host_client = Arc::new(SvcdPluginClient::new().with_host_caller(
+            move |service, capability, arguments| {
+                peer.call(service, capability, arguments)
+                    .map_err(|error| PluginError::Failed(error.to_string()))
+            },
+        ));
+        Self::new_with_host_client(config, data_dir, skills_root, host_client, true)
+    }
+
+
+    pub(super) fn new_with_host_client(
+        config: Config,
+        data_dir: &Path,
+        skills_root: Option<PathBuf>,
+        host_client: Arc<SvcdPluginClient>,
+        defer_host_tools: bool,
+    ) -> Result<Self, String> {
+        std::fs::create_dir_all(data_dir)
+            .map_err(|error| format!("创建插件 data 目录失败 {}: {error}", data_dir.display()))?;
+        if let Some(root) = &skills_root {
+            if !root.is_dir() {
+                return Err(format!("skills_root 不存在或不是目录：{}", root.display()));
+            }
+        }
+        let workspace = config.workspace_path(data_dir);
+        let store = Arc::new(JsonlSessionStore::new(data_dir.join("sessions")));
+        let preset_state = load_presets(data_dir);
+        let model_config = load_model_config(data_dir);
+        let active = active_preset_from(&preset_state);
+        let auto_approve = active.auto_approve.unwrap_or(config.auto_approve);
+        let timeout_secs = active
+            .approval_timeout_secs
+            .unwrap_or(config.approval_timeout_secs);
+        let bridge = Arc::new(ApprovalBridge::new(
+            auto_approve,
+            Duration::from_secs(timeout_secs),
+        ));
+        let jobs = Arc::new(JobManager::with_persistence(data_dir.join("jobs")));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
+        let session_overrides = load_session_overrides(data_dir);
+        let session_index = StdMutex::new(load_session_index(data_dir));
+        let cleanup_store = Arc::clone(&store);
+        runtime.spawn(async move {
+            if let Err(error) = cleanup_store.cleanup_orphaned_blobs().await {
+                log_warn!("清理孤儿 blob 失败：{error}");
+            }
+        });
+        let mut job_rx = jobs.subscribe();
+        runtime.spawn(async move {
+            while let Ok(job) = job_rx.recv().await {
+                emit(
+                    "notifications/message",
+                    json!({
+                        "type": "job_settled",
+                        "session_id": job.session_id,
+                        "job": job,
+                    }),
+                );
+            }
+        });
+        let mcp = load_mcp(data_dir);
+        let host_tools_pending = defer_host_tools && config.host_tools;
+        let extensions = ExtensionRegistry::load(data_dir)?;
+        let extension_prompt = extensions.model_prompt().unwrap_or_default();
+        let extension_host_pending = defer_host_tools;
+        let initial_config = if host_tools_pending {
+            let mut initial = config.clone();
+            initial.host_tools = false;
+            Some(initial)
+        } else {
+            None
+        };
+        let core = build_core(
+            initial_config.as_ref().unwrap_or(&config),
+            data_dir,
+            &skills_root,
+            &active,
+            &model_config,
+            &CoreBuildContext {
+                store: Arc::clone(&store),
+                bridge: Arc::clone(&bridge),
+                jobs: Arc::clone(&jobs),
+                runtime: &runtime,
+                mcp: &mcp,
+                workspace: &workspace,
+                host_client: Arc::clone(&host_client),
+                extension_prompt: &extension_prompt,
+            },
+        )?;
+        Ok(Self {
+            config,
+            data_dir: data_dir.to_path_buf(),
+            workspace,
+            skills_root,
+            store,
+            bridge,
+            state: Arc::new(Mutex::new(InnerState {
+                core,
+                active: None,
+                background: HashMap::new(),
+                next_generation: 1,
+            })),
+            session_overrides: Arc::new(StdMutex::new(session_overrides)),
+            presets: StdMutex::new(preset_state),
+            model_config: StdMutex::new(model_config),
+            mcp: StdMutex::new(mcp),
+            session_index,
+            jobs,
+            runtime,
+            host_client,
+            host_tools_pending,
+            extensions: StdMutex::new(extensions),
+            extension_host_pending,
+            core_rebuild_pending: AtomicBool::new(false),
+            extension_host_available: defer_host_tools,
+            extension_refreshed_at: StdMutex::new(None),
+            interactions: InteractionKindRegistry::builtin(),
+            tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
+        })
+    }
+
+}

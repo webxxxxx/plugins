@@ -97,6 +97,11 @@ jobs:
         working-directory: plugins/hysteria/certgen
         run: go test ./...
 
+      - name: Source size budget (size-lint)
+        run: |
+          node tools/size-lint.mjs --selftest
+          node tools/size-lint.mjs
+
       # Cheap repo-wide guardrails: payload scripts parse and are LF, vendor/
       # only commits source (prebuilt kernel modules live under variants/<unit>/, with a SHA256SUMS),
       # and the release matrix builder has its own tests instead of running

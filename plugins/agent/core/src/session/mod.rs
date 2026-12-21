@@ -1,0 +1,522 @@
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use futures::{FutureExt, Stream, StreamExt};
+use serde_json::Value;
+use tokio::sync::{mpsc, Mutex};
+use tokio::task::JoinSet;
+
+use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
+use crate::cancel::CancelToken;
+use crate::context::{
+    assemble_context, estimate_context_tokens, estimate_request_tokens, ContextPolicy,
+    ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
+    ACTIVE_STATE_PREFIX, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
+};
+use crate::preview::{effective_threshold, should_replace, structured_excerpt};
+use crate::core::SessionAccess;
+use crate::error::{CoreError, ModelError};
+use crate::event::{AgentEvent, ModelEvent};
+use crate::ids::{SessionId, TurnId};
+use crate::jobs::JobManager;
+use crate::message::{FinishReason, ImageInput, Message, Role, Usage};
+use crate::provider::{ModelProvider, ModelRequest};
+use crate::redact::Redactor;
+use crate::registry::CoreRegistry;
+use crate::skills::{truncate_skill_body, SkillCatalogSource};
+use crate::spill::{spill_preview, SpillStore, SPILL_READ_HINT};
+use crate::store::{
+    SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
+};
+use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
+use crate::tool::{
+    suggest_tool_names, SessionToolActivator, Tool, ToolActivation, ToolCall, ToolChoice,
+    ToolContext, ToolError, ToolPermission, ToolRegistry, ToolSpec,
+};
+
+const EVENT_CHANNEL_CAPACITY: usize = 256;
+/// 同一批并发安全工具调用同时在飞的上限。
+const MAX_PARALLEL_TOOL_CALLS: usize = 10;
+/// 压缩触发前先修剪超大工具结果时插入的中间标记。
+const TOOL_RESULT_PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\n\n";
+
+mod context;
+mod handle;
+mod maintenance;
+mod persist;
+mod run;
+mod summary;
+mod tools;
+use context::*;
+use handle::*;
+use maintenance::*;
+use persist::*;
+use run::*;
+use summary::*;
+use tools::*;
+
+pub(crate) mod commands;
+pub(crate) mod hook;
+
+/// 会话句柄。
+pub struct Session {
+    inner: Arc<SessionInner>,
+}
+
+pub(crate) struct SessionDeps {
+    pub(crate) provider: Arc<dyn ModelProvider>,
+    pub(crate) tools: Arc<ToolRegistry>,
+    pub(crate) approval_handler: Option<Arc<dyn ApprovalHandler>>,
+    pub(crate) store: Arc<dyn SessionStore>,
+    pub(crate) redactor: Redactor,
+    pub(crate) blob_threshold_bytes: usize,
+    pub(crate) registry: Arc<CoreRegistry>,
+    pub(crate) context_policy: ContextPolicy,
+    pub(crate) skills: Option<Arc<SkillCatalogSource>>,
+    pub(crate) read_roots: Vec<PathBuf>,
+    pub(crate) system_prompt: Option<String>,
+    pub(crate) runtime_context: Option<String>,
+    pub(crate) workspace_instructions: bool,
+    pub(crate) shared_workspace: bool,
+    pub(crate) tool_groups: Vec<String>,
+    pub(crate) context_storage: Option<PathBuf>,
+    pub(crate) job_manager: Arc<JobManager>,
+    pub(crate) workspace_roots: Vec<PathBuf>,
+}
+
+struct SessionRunState {
+    closed: bool,
+    active_runs: HashMap<TurnId, CancelToken>,
+    next_operation: u64,
+    active_operations: HashMap<u64, CancelToken>,
+}
+
+pub(crate) struct SessionInner {
+    id: SessionId,
+    root_session_id: Option<SessionId>,
+    registration: u64,
+    workspace: PathBuf,
+    access: SessionAccess,
+    deps: Arc<SessionDeps>,
+    history: Mutex<Vec<Message>>,
+    next_turn: AtomicU64,
+    run_state: StdMutex<SessionRunState>,
+    turn_lock: Mutex<()>,
+    context: StdMutex<ContextState>,
+    session_usage: StdMutex<Usage>,
+    request_anchor: StdMutex<Option<RequestAnchor>>,
+    steering_queue: StdMutex<Vec<Message>>,
+    system_messages: Vec<Message>,
+    /// 本会话运行期激活的宿主工具；不持久化、不影响其他会话。
+    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
+    /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
+    context_dir: Option<PathBuf>,
+    /// 当前会话 spill 存储；未配置上下文存储时为 None。
+    spill: Option<Arc<SpillStore>>,
+    /// 当前会话笔记文件路径；未配置上下文存储时为 None。
+    notes_path: Option<PathBuf>,
+    /// 当前会话已加载的技能名（按加载顺序）；用于重复加载提示与压缩后重挂。
+    loaded_skills: StdMutex<Vec<String>>,
+    /// 近期已写入 spill 的工具结果指纹，仅会话内内存保存，用于跨轮去重。
+    recent_tool_outputs: StdMutex<VecDeque<RecentToolOutput>>,
+}
+
+const MAX_ACTIVATED_TOOLS: usize = 8;
+const RECENT_TOOL_OUTPUTS_LIMIT: usize = 64;
+
+#[derive(Clone)]
+struct RecentToolOutput {
+    tool_name: String,
+    chars: usize,
+    hash: u64,
+    spill_path: PathBuf,
+    tool_call_id: String,
+    recorded_at: Instant,
+}
+
+struct SessionDynamicActivator {
+    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
+    registry: Arc<ToolRegistry>,
+    workspace: PathBuf,
+    read_only: bool,
+}
+
+impl SessionToolActivator for SessionDynamicActivator {
+    fn activate(&self, tools: Vec<Arc<dyn Tool>>) -> ToolActivation {
+        let mut activation = ToolActivation::default();
+        let mut store = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned");
+        for tool in tools {
+            let spec = tool.spec();
+            if self.read_only && tool.permission().requires_write() {
+                continue;
+            }
+            if !tool.applies_to(&self.workspace) {
+                continue;
+            }
+            if self.registry.get(&spec.name).is_some() || store.contains_key(&spec.name) {
+                continue;
+            }
+            if store.len() >= MAX_ACTIVATED_TOOLS {
+                activation.limit_reached = true;
+                break;
+            }
+            store.insert(spec.name.clone(), tool);
+            activation.activated.push(spec.name);
+        }
+        activation
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RequestAnchor {
+    estimated: u64,
+    input_tokens: u64,
+}
+
+
+
+enum ToolLoopControl {
+    Continue,
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompactionTrigger {
+    /// 压力达到阈值时的自动压缩，先修剪；仍超阈值才摘要。
+    Pressure,
+    /// `/compact` 手动压缩。
+    Manual,
+    /// 提供方确认上下文窗口超限后的恢复压缩，忽略阈值与近期保留。
+    Overflow,
+}
+
+/// 一次上下文维护动作的审计信息（由存储层补时间戳并持久化/推送）。
+struct MaintenanceAction {
+    kind: &'static str,
+    detail: String,
+    tokens_before: Option<u64>,
+    tokens_after: Option<u64>,
+    chars_before: Option<usize>,
+    chars_after: Option<usize>,
+    spill_path: Option<String>,
+}
+
+/// 单个工具调用在并行池中的执行结果。
+struct ToolRunOutcome {
+    call: ToolCall,
+    success: bool,
+    is_error: bool,
+    kind: &'static str,
+    content: String,
+    duration_ms: u64,
+    cancelled: bool,
+}
+
+impl ToolRunOutcome {
+    fn immediate(call: ToolCall, success: bool, kind: &'static str, content: String) -> Self {
+        Self {
+            call,
+            success,
+            is_error: !success,
+            kind,
+            content,
+            duration_ms: 0,
+            cancelled: false,
+        }
+    }
+
+    fn cancelled(call: ToolCall, duration_ms: u64) -> Self {
+        Self {
+            call,
+            success: false,
+            is_error: true,
+            kind: "cancelled",
+            content: String::new(),
+            duration_ms,
+            cancelled: true,
+        }
+    }
+}
+
+enum ResolvedToolCall {
+    Ready {
+        tool: Arc<dyn Tool>,
+        arguments: Value,
+        permission: ToolPermission,
+        concurrency_safe: bool,
+    },
+    Outcome {
+        success: bool,
+        kind: &'static str,
+        content: String,
+    },
+}
+
+enum PolicyOutcome {
+    Allowed,
+    Early { kind: &'static str, content: String },
+    ApprovalDenied,
+    ApprovalHandlerMissing,
+    StoreError(SessionStoreError),
+    Cancelled,
+}
+
+/// 一批工具调用里已经启动、等待按模型顺序提交结果的并行任务。
+struct ToolBatch {
+    next_commit: usize,
+    in_flight: JoinSet<(usize, ToolRunOutcome)>,
+    ready: BTreeMap<usize, ToolRunOutcome>,
+    task_index: HashMap<tokio::task::Id, usize>,
+}
+
+impl ToolBatch {
+    fn new() -> Self {
+        Self {
+            next_commit: 0,
+            in_flight: JoinSet::new(),
+            ready: BTreeMap::new(),
+            task_index: HashMap::new(),
+        }
+    }
+
+    /// 等待任意一个并行任务结束并放入待提交区；返回是否取到了结果。
+    async fn collect_next(&mut self, tool_calls: &[ToolCall]) -> bool {
+        match self.in_flight.join_next().await {
+            Some(Ok((index, outcome))) => {
+                self.ready.insert(index, outcome);
+                true
+            }
+            Some(Err(error)) => {
+                let Some(index) = self.task_index.remove(&error.id()) else {
+                    return false;
+                };
+                let Some(call) = tool_calls.get(index).cloned() else {
+                    return false;
+                };
+                self.ready.insert(
+                    index,
+                    ToolRunOutcome::immediate(
+                        call,
+                        false,
+                        "failed",
+                        format!("工具任务异常终止：{error}"),
+                    ),
+                );
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+async fn run_tool_call_future(
+    index: usize,
+    call: ToolCall,
+    tool: Arc<dyn Tool>,
+    arguments: Value,
+    context: ToolContext,
+    cancel: CancelToken,
+) -> (usize, ToolRunOutcome) {
+    let started = std::time::Instant::now();
+    let result = tokio::select! {
+        _ = cancel.cancelled() => None,
+        result = AssertUnwindSafe(async move { tool.execute(&context, arguments).await }).catch_unwind() => Some(result),
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let outcome = match result {
+        None => ToolRunOutcome::cancelled(call, duration_ms),
+        Some(Err(_panic)) => ToolRunOutcome::immediate(
+            call,
+            false,
+            "failed",
+            "工具执行异常终止".to_string(),
+        ),
+        Some(Ok(Ok(output))) => ToolRunOutcome {
+            call,
+            success: true,
+            is_error: output.is_error,
+            kind: "ok",
+            content: output.content,
+            duration_ms,
+            cancelled: false,
+        },
+        Some(Ok(Err(ToolError::Cancelled))) => ToolRunOutcome::cancelled(call, duration_ms),
+        Some(Ok(Err(error))) => ToolRunOutcome {
+            call,
+            success: false,
+            is_error: true,
+            kind: "failed",
+            content: error.to_string(),
+            duration_ms,
+            cancelled: false,
+        },
+    };
+    (index, outcome)
+}
+
+impl SessionInner {
+    fn available_specs(&self) -> Vec<ToolSpec> {
+        let read_only = self.effective_read_only();
+        let mut specs =
+            self.deps
+                .tools
+                .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
+        let activated = self
+            .activated_tools
+            .lock()
+            .expect("activated tools lock poisoned");
+        for tool in activated.values() {
+            if !tool.applies_to(&self.workspace) {
+                continue;
+            }
+            if read_only && tool.permission().requires_write() {
+                continue;
+            }
+            let spec = tool.spec();
+            if !specs.iter().any(|existing| existing.name == spec.name) {
+                specs.push(spec);
+            }
+        }
+        specs.sort_by(|left, right| left.name.cmp(&right.name));
+        specs
+    }
+
+    fn close(&self) {
+        self.shutdown();
+        self.deps.registry.release(self.registration);
+    }
+
+    pub(crate) fn shutdown(&self) {
+        self.steering_queue
+            .lock()
+            .expect("steering queue lock poisoned")
+            .clear();
+        let tokens: Vec<CancelToken> = {
+            let mut state = self.run_state.lock().expect("run state lock poisoned");
+            state.closed = true;
+            let mut tokens: Vec<CancelToken> =
+                state.active_runs.drain().map(|(_, token)| token).collect();
+            tokens.extend(state.active_operations.drain().map(|(_, token)| token));
+            tokens
+        };
+        for token in tokens {
+            token.cancel();
+        }
+    }
+
+    pub(super) fn register_operation(&self, token: CancelToken) -> Result<u64, CoreError> {
+        let mut state = self.run_state.lock().expect("run state lock poisoned");
+        if state.closed {
+            return Err(CoreError::SessionClosed);
+        }
+        let id = state.next_operation;
+        state.next_operation = state.next_operation.wrapping_add(1);
+        state.active_operations.insert(id, token);
+        Ok(id)
+    }
+
+    pub(super) fn unregister_operation(&self, operation: u64) {
+        self.run_state
+            .lock()
+            .expect("run state lock poisoned")
+            .active_operations
+            .remove(&operation);
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// 一次回合的事件流。
+pub struct Run {
+    rx: mpsc::Receiver<AgentEvent>,
+    cancel: CancelToken,
+    session_id: SessionId,
+    turn_id: TurnId,
+}
+
+impl Run {
+    /// 回合所属会话。
+    pub fn session_id(&self) -> SessionId {
+        self.session_id
+    }
+
+    /// 回合标识。
+    pub fn turn_id(&self) -> TurnId {
+        self.turn_id
+    }
+
+    /// 取消回合；不会关闭会话或释放 writer lease。
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+}
+
+impl Stream for Run {
+    type Item = AgentEvent;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        this.rx.poll_recv(cx)
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}

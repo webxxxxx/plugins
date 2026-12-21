@@ -1,0 +1,353 @@
+use super::*;
+
+impl AgentPlugin {
+    pub(super) fn status_json(&self) -> Result<String, String> {
+        let (running, session_id, context, policy) = self.runtime.block_on(async {
+            let active = {
+                let state = self.state.lock().await;
+                state.active.as_ref().map(|active| {
+                    (active.running, active.id, Arc::clone(&active.session))
+                })
+            };
+            match active {
+                Some((running, id, session)) => {
+                    let context = session.context_usage().await;
+                    let policy = session.context_policy();
+                    (running, Some(id), Some(context), Some(policy))
+                }
+                None => (false, None, None, None),
+            }
+        });
+        let policy = policy.unwrap_or_else(|| context_policy_from_config(&self.config));
+        Ok(json!({
+            "ok": true,
+            "workspace": self.workspace.to_string_lossy(),
+            "model": self.effective_model(),
+            "base_url": self.effective_base_url(),
+            "api_key": self.config.api_key_source(),
+            "auto_approve": self.effective_auto_approve(),
+            "active_preset": self.current_preset().id,
+            "skills_root": self.effective_skills_root().map(|path| path.to_string_lossy().to_string()),
+            "reveal_supported": reveal_supported(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "session_id": session_id.map(|value| value.to_string()),
+            "running": running,
+            "context_tokens": context.map(|usage| usage.tokens).unwrap_or(0),
+            "context_window": context.map(|usage| usage.window).unwrap_or(0),
+            "compaction_threshold": context.map(|usage| usage.compaction_threshold).unwrap_or(0),
+            "context_policy": context_policy_json(&policy),
+            "max_concurrent_sessions": self.config.max_concurrent_sessions,
+            "tool_metrics": self
+                .tool_metrics
+                .lock()
+                .expect("tool metrics lock poisoned")
+                .clone(),
+        })
+        .to_string())
+    }
+
+
+    /// 修复历史命令（/compact、/clear）写入 user_prompts 元数据造成的数组错位。
+    pub(super) fn reconcile_user_metadata(&self, session_id: SessionId, actual_users: usize) {
+        let mut changed = false;
+        {
+            let mut overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let Some(entry) = overrides.sessions.get_mut(&session_id.to_string()) else {
+                return;
+            };
+            let mut index = 0;
+            while entry.user_prompts.len() > actual_users && index < entry.user_prompts.len() {
+                let prompt = entry.user_prompts[index].trim();
+                if prompt == "/compact" || prompt == "/clear" {
+                    entry.user_prompts.remove(index);
+                    if index < entry.user_message_times.len() {
+                        entry.user_message_times.remove(index);
+                    }
+                    if index < entry.user_attachments.len() {
+                        entry.user_attachments.remove(index);
+                    }
+                    changed = true;
+                } else {
+                    index += 1;
+                }
+            }
+            let len = entry.user_prompts.len();
+            if entry.user_message_times.len() != len {
+                entry.user_message_times.resize(len, 0);
+                changed = true;
+            }
+            if entry.user_attachments.len() != len {
+                entry.user_attachments.resize_with(len, Vec::new);
+                changed = true;
+            }
+        }
+        if changed {
+            if let Err(error) = self.save_session_overrides() {
+                log_warn!("修复会话用户元数据失败：{error}");
+            }
+        }
+    }
+
+
+    pub(super) fn state_json(&self) -> Result<String, String> {
+        self.runtime.block_on(async {
+            let session = self.ensure_session().await?;
+            let session_id = session.id();
+            let transcript_fingerprint = self.transcript_fingerprint(session_id);
+            let loaded = match self.store.load_session(session_id).await {
+                Ok(loaded) => loaded,
+                Err(error) => {
+                    log_warn!("读取会话日志失败：{error}");
+                    None
+                }
+            };
+            if let Some(loaded) = loaded.as_ref() {
+                let actual_users = loaded
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == Role::User)
+                    .count();
+                self.reconcile_user_metadata(session_id, actual_users);
+            }
+            let running = {
+                let state = self.state.lock().await;
+                session_running(&state, session_id)
+            };
+            let (messages, compactions, context_maintenance, context_savings) =
+                match loaded.as_ref() {
+                    Some(loaded) => (
+                        messages_json(&loaded.messages),
+                        compactions_json(&loaded.records),
+                        context_maintenance_json(&loaded.records),
+                        context_savings_json(&loaded.records),
+                    ),
+                    None => (
+                        json!([]),
+                        json!([]),
+                        json!([]),
+                        json!({"events": 0, "saved_tokens": 0, "saved_chars": 0}),
+                    ),
+                };
+            let policy = session.context_policy();
+            let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
+            let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
+            let pending_approvals = self.bridge.pending_for_session(session_id);
+            let sessions = self
+                .sessions_json_with_preloaded(loaded.as_ref().map(|loaded| {
+                    (
+                        session_id,
+                        transcript_fingerprint.as_str(),
+                        loaded.messages.as_slice(),
+                    )
+                }))
+                .await?;
+            let (
+                last_user_at,
+                user_message_times,
+                session_auto_approve,
+                agent_mode,
+                user_prompts,
+                user_attachments,
+            ) = {
+                let overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides.sessions.get(&session_id.to_string());
+                (
+                    entry.and_then(|entry| entry.last_user_at),
+                    entry
+                        .map(|entry| entry.user_message_times.clone())
+                        .unwrap_or_default(),
+                    entry.and_then(|entry| entry.auto_approve),
+                    entry
+                        .and_then(|entry| entry.mode.clone())
+                        .unwrap_or_else(|| "workspace_write".to_string()),
+                    entry
+                        .map(|entry| entry.user_prompts.clone())
+                        .unwrap_or_default(),
+                    entry
+                        .map(|entry| entry.user_attachments.clone())
+                        .unwrap_or_default(),
+                )
+            };
+            let project_info = self.projects_json().await?;
+            let active_project = project_info
+                .get("active_project")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let selected_project = project_info
+                .get("selected_project")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let projects = project_info
+                .get("projects")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let context = session.context_usage().await;
+            Ok(json!({
+                "ok": true,
+                "session_id": session_id.to_string(),
+                "workspace": self.workspace.to_string_lossy(),
+                "project": active_project,
+                "selected_project": selected_project,
+                "projects": projects,
+                "model": self.effective_model(),
+                "base_url": self.effective_base_url(),
+                "api_key": self.config.api_key_source(),
+                "auto_approve": self.effective_auto_approve(),
+                "active_preset": self.current_preset().id,
+                "skills_root": self.effective_skills_root().map(|path| path.to_string_lossy().to_string()),
+                "reveal_supported": reveal_supported(),
+                "version": env!("CARGO_PKG_VERSION"),
+                "running": running,
+                "messages": messages,
+                "messages_total": messages_total,
+                "messages_offset": messages_offset,
+                "user_turns_before": user_turns_before,
+                "compactions": compactions,
+                "context_maintenance": context_maintenance,
+                "context_savings": context_savings,
+                "context_policy": context_policy_json(&policy),
+                "pending_approvals": pending_approvals,
+                "sessions": sessions,
+                "last_user_at": last_user_at,
+                "user_message_times": user_message_times,
+                "session_auto_approve": session_auto_approve,
+                "agent_mode": agent_mode,
+                "max_concurrent_sessions": self.config.max_concurrent_sessions,
+                "user_prompts": user_prompts,
+                "user_attachments": user_attachments,
+                "usage": usage_json(&session.usage()),
+                "context_tokens": context.tokens,
+                "context_window": context.window,
+                "compaction_threshold": context.compaction_threshold,
+            })
+            .to_string())
+        })
+    }
+
+}
+
+pub(super) fn compactions_json(records: &[SessionRecord]) -> Value {
+    Value::Array(
+        records
+            .iter()
+            .filter_map(|record| match record {
+                SessionRecord::Summary {
+                    turn_id,
+                    content,
+                    active_state,
+                    retained_from,
+                } => Some(json!({
+                    "turn_id": turn_id.to_string(),
+                    "content": content,
+                    "active_state": active_state,
+                    "retained_from": retained_from,
+                })),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+
+pub(super) fn context_maintenance_json(records: &[SessionRecord]) -> Value {
+    Value::Array(
+        records
+            .iter()
+            .filter_map(|record| match record {
+                SessionRecord::ContextMaintenance {
+                    turn_id,
+                    kind,
+                    detail,
+                    tokens_before,
+                    tokens_after,
+                    chars_before,
+                    chars_after,
+                    spill_path,
+                    at_ms,
+                } => Some(json!({
+                    "turn_id": turn_id.to_string(),
+                    "kind": kind,
+                    "detail": detail,
+                    "tokens_before": tokens_before,
+                    "tokens_after": tokens_after,
+                    "chars_before": chars_before,
+                    "chars_after": chars_after,
+                    "spill_path": spill_path,
+                    "at_ms": at_ms,
+                })),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+
+pub(super) fn context_savings_json(records: &[SessionRecord]) -> Value {
+    let mut events = 0_u64;
+    let mut saved_tokens = 0_u64;
+    let mut saved_chars = 0_u64;
+    for record in records {
+        if let SessionRecord::ContextMaintenance {
+            kind,
+            tokens_before,
+            tokens_after,
+            chars_before,
+            chars_after,
+            ..
+        } = record
+        {
+            if !matches!(
+                kind.as_str(),
+                "tool_result_pruned"
+                    | "tool_result_spilled"
+                    | "tool_result_deduped"
+                    | "active_state_reattached"
+            ) {
+                continue;
+            }
+            events += 1;
+            if let (Some(before), Some(after)) = (tokens_before, tokens_after) {
+                saved_tokens = saved_tokens.saturating_add(before.saturating_sub(*after));
+            }
+            if let (Some(before), Some(after)) = (chars_before, chars_after) {
+                saved_chars =
+                    saved_chars.saturating_add(before.saturating_sub(*after) as u64);
+            }
+        }
+    }
+    json!({
+        "events": events,
+        "saved_tokens": saved_tokens,
+        "saved_chars": saved_chars,
+    })
+}
+
+
+pub(super) fn context_policy_json(policy: &ContextPolicy) -> Value {
+    json!({
+        "context_window": policy.context_window,
+        "compaction_threshold": policy.compaction_threshold,
+        "keep_recent_messages": policy.keep_recent_messages,
+        "keep_recent_tokens": policy.keep_recent_tokens,
+        "output_reserve_tokens": policy.output_reserve_tokens,
+        "headroom_tokens": policy.headroom_tokens,
+        "min_reclaim_tokens": policy.min_reclaim_tokens,
+        "overflow_retries": policy.overflow_retries,
+        "tool_result_prune_threshold_chars": policy.tool_result_prune_threshold_chars,
+        "spill_threshold_chars": policy.spill_threshold_chars,
+        "spill_enabled": policy.spill_enabled,
+        "prune_enabled": policy.prune_enabled,
+        "compaction_enabled": policy.compaction_enabled,
+        "dedupe_ttl_secs": policy.dedupe_ttl_secs,
+        "skill_max_chars": policy.skill_max_chars,
+        "skill_reload_budget_chars": policy.skill_reload_budget_chars,
+        "session_notes_max_chars": policy.session_notes_max_chars,
+        "summary_max_retries": policy.summary_max_retries,
+    })
+}

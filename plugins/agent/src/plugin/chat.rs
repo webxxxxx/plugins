@@ -1,0 +1,441 @@
+use super::*;
+
+impl AgentPlugin {
+    pub(super) fn retry_turn(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
+        let active = self
+            .active_session_id()
+            .ok_or_else(|| "没有活动会话".to_string())?;
+        let session_id = requested.unwrap_or(active);
+        if session_id != active {
+            return Err("请先切换到该会话再重试".to_string());
+        }
+        let (prompt, attachments) = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let entry = overrides.sessions.get(&session_id.to_string());
+            (
+                entry
+                    .and_then(|entry| entry.user_prompts.last().cloned())
+                    .unwrap_or_default(),
+                entry
+                    .and_then(|entry| entry.user_attachments.last().cloned())
+                    .unwrap_or_default(),
+            )
+        };
+        if prompt.trim().is_empty() && attachments.is_empty() {
+            return Err("没有可重试的用户输入".to_string());
+        }
+        self.chat(&json!({"prompt": prompt, "attachments": attachments}))
+    }
+
+
+    pub(super) fn chat(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(
+                key.as_str(),
+                "prompt" | "attachments" | "steer" | "interaction_responses"
+            ) {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let steer = match object.get("steer") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("steer must be a boolean".to_string()),
+        };
+        let interaction_responses =
+            InteractionKindRegistry::parse_responses(object.get("interaction_responses"))?;
+        if steer && !interaction_responses.is_empty() {
+            return Err("运行中插话不接受交互选择".to_string());
+        }
+        let prompt = match object.get("prompt") {
+            None => String::new(),
+            Some(Value::String(value)) => value.clone(),
+            Some(_) => return Err("prompt must be a string".to_string()),
+        };
+        let mut attachments: Vec<AttachmentInfo> = match object.get("attachments") {
+            None => Vec::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    let map = item
+                        .as_object()
+                        .ok_or_else(|| "attachments must contain objects".to_string())?;
+                    let path = map
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty())
+                        .ok_or_else(|| "attachment.path must be non-empty".to_string())?
+                        .to_string();
+                    let name = map
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("attachment")
+                        .to_string();
+                    let mime = map
+                        .get("mime")
+                        .and_then(Value::as_str)
+                        .unwrap_or("application/octet-stream")
+                        .to_string();
+                    let kind = map
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("other")
+                        .to_string();
+                    let size = map.get("size").and_then(Value::as_u64).unwrap_or(0);
+                    Ok(AttachmentInfo {
+                        name,
+                        path,
+                        mime,
+                        kind,
+                        size,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            Some(_) => return Err("attachments must be an array".to_string()),
+        };
+        if prompt.trim().is_empty() && attachments.is_empty() && interaction_responses.is_empty() {
+            return Err("prompt must not be empty".to_string());
+        }
+        let original_prompt = prompt.clone();
+        let started = self.runtime.block_on(async {
+            let session = self.ensure_session().await?;
+            let session_id = session.id();
+            let workspace_canon = std::fs::canonicalize(session.workspace())
+                .map_err(|error| format!("当前项目工作区不可用：{error}"))?;
+            for attachment in &mut attachments {
+                let requested = Path::new(&attachment.path);
+                let candidate = if requested.is_absolute() {
+                    requested.to_path_buf()
+                } else {
+                    workspace_canon.join(requested)
+                };
+                let canonical = std::fs::canonicalize(&candidate)
+                    .map_err(|_| format!("附件不存在：{}", attachment.path))?;
+                if !canonical.starts_with(&workspace_canon) {
+                    return Err("附件路径超出当前项目工作区".to_string());
+                }
+                let metadata = std::fs::metadata(&canonical)
+                    .map_err(|error| format!("读取附件元数据失败：{error}"))?;
+                if !metadata.is_file() {
+                    return Err("附件必须是文件".to_string());
+                }
+                attachment.path = canonical
+                    .strip_prefix(&workspace_canon)
+                    .unwrap_or(&canonical)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                attachment.size = metadata.len();
+            }
+            let mut images: Vec<ImageInput> = Vec::new();
+            let mut text_attachments: Vec<&AttachmentInfo> = Vec::new();
+            for attachment in &attachments {
+                if attachment.kind == "image" || attachment.mime.starts_with("image/") {
+                    if attachment.size > 8 * 1024 * 1024 {
+                        return Err(format!("图片附件过大：{}（最大 8MB）", attachment.name));
+                    }
+                    let file = workspace_canon.join(&attachment.path);
+                    let bytes = std::fs::read(&file)
+                        .map_err(|error| format!("读取图片附件失败：{error}"))?;
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    images.push(ImageInput::new(
+                        attachment.mime.clone(),
+                        format!("data:{};base64,{}", attachment.mime, encoded),
+                    ));
+                } else {
+                    text_attachments.push(attachment);
+                }
+            }
+            let interaction_prompt = if interaction_responses.is_empty() {
+                None
+            } else {
+                let loaded = self
+                    .store
+                    .load_session(session_id)
+                    .await
+                    .map_err(|error| format!("读取会话失败：{error}"))?
+                    .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+                self.interactions
+                    .validate_against_messages(&loaded.messages, &interaction_responses)?;
+                Some(self.interactions.model_prompt(&interaction_responses)?)
+            };
+            let interaction_metadata = if interaction_responses.is_empty() {
+                None
+            } else {
+                Some(InteractionKindRegistry::metadata_value(&interaction_responses))
+            };
+            let mut model_prompt = prompt;
+            if !images.is_empty() && model_prompt.trim().is_empty() {
+                model_prompt.push_str("请查看用户上传的图片。");
+            }
+            if !text_attachments.is_empty() {
+                if !model_prompt.trim().is_empty() {
+                    model_prompt.push_str("\n\n");
+                } else {
+                    model_prompt.push_str("请查看用户上传的附件。\n\n");
+                }
+                model_prompt.push_str("[用户上传的附件]\n");
+                for attachment in &text_attachments {
+                    model_prompt.push_str(&format!(
+                        "- {} ({}, {}, {} bytes): {}\n",
+                        attachment.name,
+                        attachment.kind,
+                        attachment.mime,
+                        attachment.size,
+                        attachment.path
+                    ));
+                }
+                model_prompt.push_str("请按需使用文件工具读取附件。\n");
+            }
+            if let Some(interaction_prompt) = interaction_prompt {
+                if !model_prompt.trim().is_empty() {
+                    model_prompt.push_str("\n\n");
+                }
+                model_prompt.push_str(&interaction_prompt);
+            }
+            self.sync_session_policy(session_id);
+            let mut state = self.state.lock().await;
+            let running = {
+                let Some(active) = state.active.as_ref() else {
+                    return Err("没有活动会话".to_string());
+                };
+                if active.id != session_id {
+                    return Err("活动会话状态不一致".to_string());
+                }
+                active.running
+            };
+            if running {
+                if !steer {
+                    return Err("agent 正在运行，等待当前回合结束或先停止".to_string());
+                }
+                if !attachments.is_empty() {
+                    return Err(
+                        "运行中插话暂不支持附件，请等待当前回合结束或先停止".to_string()
+                    );
+                }
+                session
+                    .steer(model_prompt, Vec::new())
+                    .map_err(|error| format!("发送插话失败：{error}"))?;
+                return Ok::<ChatStart, String>(ChatStart::Steered { session_id });
+            }
+            let max_concurrent = self.config.max_concurrent_sessions.max(1);
+            if running_session_count(&state) >= max_concurrent {
+                return Err(format!(
+                    "已达最大并发会话数（{max_concurrent}），请等待其他会话结束或调大 max_concurrent_sessions"
+                ));
+            }
+            let generation = {
+                let Some(active) = state.active.as_mut() else {
+                    return Err("没有活动会话".to_string());
+                };
+                if active.id != session_id {
+                    return Err("活动会话状态不一致".to_string());
+                }
+                active.running = true;
+                active.generation
+            };
+            drop(state);
+            let run = match session
+                .run_with_images_and_metadata(model_prompt, images, interaction_metadata)
+                .await
+            {
+                Ok(run) => run,
+                Err(error) => {
+                    let mut state = self.state.lock().await;
+                    if let Some(active) = state.active.as_mut() {
+                        if active.id == session_id && active.generation == generation {
+                            active.running = false;
+                        }
+                    }
+                    return Err(format!("启动回合失败：{error}"));
+                }
+            };
+            let turn_id = run.turn_id();
+            if turn_id.get() > 0 {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                {
+                    let mut overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    let entry = overrides
+                        .sessions
+                        .entry(session_id.to_string())
+                        .or_default();
+                    entry.last_user_at = Some(now);
+                    entry.user_message_times.push(now);
+                    entry.user_prompts.push(original_prompt);
+                    entry.user_attachments.push(attachments);
+                }
+                self.save_session_overrides()?;
+            }
+            Ok(ChatStart::Started {
+                session,
+                run,
+                generation,
+                session_id,
+                turn_id,
+            })
+        })?;
+        match started {
+            ChatStart::Steered { session_id } => Ok(json!({
+                "ok": true,
+                "accepted": true,
+                "steered": true,
+                "session_id": session_id.to_string(),
+            })
+            .to_string()),
+            ChatStart::Started {
+                session,
+                run,
+                generation,
+                session_id,
+                turn_id,
+            } => {
+                let state = Arc::clone(&self.state);
+                let store = Arc::clone(&self.store);
+                let session_overrides = Arc::clone(&self.session_overrides);
+                let data_dir = self.data_dir.clone();
+                let tool_metrics = Arc::clone(&self.tool_metrics);
+                self.runtime.spawn(async move {
+                    pump_run(
+                        state,
+                        store,
+                        session,
+                        run,
+                        session_id,
+                        turn_id,
+                        generation,
+                        session_overrides,
+                        data_dir,
+                        tool_metrics,
+                    )
+                    .await;
+                });
+                Ok(json!({
+                    "ok": true,
+                    "accepted": true,
+                    "session_id": session_id.to_string(),
+                    "turn_id": turn_id.to_string(),
+                })
+                .to_string())
+            }
+        }
+    }
+
+
+    pub(super) fn cancel(&self) -> Result<String, String> {
+        self.runtime.block_on(async {
+            let state = self.state.lock().await;
+            if let Some(active) = &state.active {
+                active.session.cancel_runs();
+            }
+            Ok(json!({"ok": true, "cancelling": true}).to_string())
+        })
+    }
+
+
+    pub(super) fn approve(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(
+                key.as_str(),
+                "tool_call_id" | "session_id" | "decision" | "remember"
+            ) {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested_session = match object.get("session_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if !raw.trim().is_empty() => {
+                Some(parse_session_id(raw)?)
+            }
+            Some(_) => return Err("session_id must be a session id string".to_string()),
+        };
+        let tool_call_id = object
+            .get("tool_call_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "tool_call_id must be a non-empty string".to_string())?;
+        let decision = match object.get("decision").and_then(Value::as_str) {
+            Some("approve") => ApprovalDecision::Approve,
+            Some("deny") => ApprovalDecision::Deny,
+            _ => return Err("decision must be approve or deny".to_string()),
+        };
+        let remember = object
+            .get("remember")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if remember && decision != ApprovalDecision::Approve {
+            return Err("只有批准时才能记住本会话授权".to_string());
+        }
+        let key = self.bridge.find_pending_key(requested_session, tool_call_id)?;
+        let remember_target = if remember {
+            let Some(target) = self.bridge.pending_remember_target(&key) else {
+                return Err(format!("没有待处理的审批：{tool_call_id}"));
+            };
+            Some(target)
+        } else {
+            None
+        };
+        let entry = self
+            .bridge
+            .take_pending(&key)
+            .ok_or_else(|| format!("没有待处理的审批：{tool_call_id}"))?;
+        if entry.sender.send(decision).is_err() {
+            return Err(format!("审批已超时或等待方已结束：{tool_call_id}"));
+        }
+        if let Some(((session_id, _), tool_name)) = remember_target {
+            let added = {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides
+                    .sessions
+                    .entry(session_id.to_string())
+                    .or_default();
+                if entry.approved_tools.iter().any(|item| item == &tool_name) {
+                    false
+                } else {
+                    entry.approved_tools.push(tool_name.clone());
+                    true
+                }
+            };
+            if let Err(error) = self.save_session_overrides() {
+                if added {
+                    let mut overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    if let Some(entry) = overrides.sessions.get_mut(&session_id.to_string()) {
+                        entry.approved_tools.retain(|item| item != &tool_name);
+                    }
+                }
+                return Err(error);
+            }
+            self.bridge.remember_tool(session_id, &tool_name);
+        }
+        Ok(json!({"ok": true}).to_string())
+    }
+
+}
