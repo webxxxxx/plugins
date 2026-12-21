@@ -120,6 +120,13 @@ impl Session {
             return Err(CoreError::SessionClosed);
         }
         let (tx, mut rx) = mpsc::channel(256);
+        let collector = tokio::spawn(async move {
+            let mut events = Vec::new();
+            while let Some(event) = rx.recv().await {
+                events.push(event);
+            }
+            events
+        });
         let cancel = CancelToken::new();
         let mut total_usage = None;
         let control = self
@@ -133,10 +140,7 @@ impl Session {
             )
             .await;
         drop(tx);
-        let mut events = Vec::new();
-        while let Ok(event) = rx.try_recv() {
-            events.push(event);
-        }
+        let events = collector.await.unwrap_or_default();
         match control {
             ToolLoopControl::Continue => Ok(events),
             ToolLoopControl::Stop => {

@@ -27,7 +27,7 @@ use crate::error::{CoreError, ModelError};
 use crate::event::{AgentEvent, ModelEvent};
 use crate::ids::{SessionId, TurnId};
 use crate::jobs::JobManager;
-use crate::message::{ImageInput, Message, Role, Usage};
+use crate::message::{FinishReason, ImageInput, Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
@@ -948,7 +948,7 @@ impl SessionInner {
                         if tx
                             .send(AgentEvent::Model(ModelEvent::Done {
                                 message,
-                                finish_reason,
+                                finish_reason: finish_reason.clone(),
                                 usage,
                             }))
                             .await
@@ -966,6 +966,20 @@ impl SessionInner {
                             return;
                         }
                         if tool_calls.is_empty() {
+                            let finish_error = match &finish_reason {
+                                FinishReason::Length => Some("模型输出因长度上限被截断（finish_reason=length）"),
+                                FinishReason::ContentFilter => Some("模型输出被内容策略拦截（finish_reason=content_filter）"),
+                                FinishReason::Other(reason) if reason == "refusal" => {
+                                    Some("模型拒绝继续回答（finish_reason=refusal）")
+                                }
+                                _ => None,
+                            };
+                            if let Some(detail) = finish_error {
+                                let error = CoreError::Model(ModelError::Protocol(detail.to_string()));
+                                self.persist_turn_error(turn_id, &error).await;
+                                let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
+                                return;
+                            }
                             match self.deliver_steering(turn_id, &tx).await {
                                 Ok(true) => break Vec::new(),
                                 Ok(false) => {
@@ -1660,7 +1674,16 @@ impl SessionInner {
             }
             if keep_count >= active.len() {
                 if active.iter().any(|message| message.role == Role::Tool) {
-                    keep_count = 0;
+                    let mut group_start = active.len();
+                    while group_start > 0
+                        && matches!(
+                            active[group_start - 1].role,
+                            Role::Tool | Role::Assistant
+                        )
+                    {
+                        group_start -= 1;
+                    }
+                    keep_count = active.len().saturating_sub(group_start);
                 } else {
                     return ToolLoopControl::Continue;
                 }
@@ -1697,7 +1720,10 @@ impl SessionInner {
             .iter()
             .map(|message| message.content.chars().count())
             .sum();
-        let active_state_text = self.build_active_state(&messages);
+        let active_state_text = self
+            .deps
+            .redactor
+            .redact_text(&self.build_active_state(&messages));
         let max_attempts = policy.summary_max_retries.saturating_add(1);
         let mut summary_result: Option<(String, u64, Option<Usage>)> = None;
         let mut accumulated_summary_usage: Option<Usage> = None;
@@ -1810,7 +1836,20 @@ impl SessionInner {
                 };
                 match event {
                     Some(ModelEvent::TextDelta(delta)) => deltas.push_str(&delta),
-                    Some(ModelEvent::Done { message, usage, .. }) => {
+                    Some(ModelEvent::Done {
+                        message,
+                        finish_reason,
+                        usage,
+                    }) => {
+                        if matches!(
+                            finish_reason,
+                            FinishReason::Length | FinishReason::ContentFilter
+                        ) || matches!(
+                            &finish_reason,
+                            FinishReason::Other(reason) if reason == "refusal"
+                        ) {
+                            stream_failure = Some("摘要输出被截断或被拦截");
+                        }
                         if let Some(usage) = usage {
                             accumulated_summary_usage = Some(match accumulated_summary_usage {
                                 Some(total) => total + usage,
