@@ -199,8 +199,9 @@ fn manifest_path_params_accept_blob_objects() {
     let m = manifest();
     let inspect = capability(&m, "inspect");
     let edit = capability(&m, "edit");
+    let render = capability(&m, "render");
     let edit_props = &edit["inputSchema"]["properties"];
-    let paths: [(&str, &Value); 3] = [
+    let paths: [(&str, &Value); 4] = [
         (
             "inspect.path",
             &inspect["inputSchema"]["properties"]["path"],
@@ -210,6 +211,7 @@ fn manifest_path_params_accept_blob_objects() {
             "edit.images[].path",
             &edit_props["images"]["items"]["properties"]["path"],
         ),
+        ("render.path", &render["inputSchema"]["properties"]["path"]),
     ];
     for (which, schema) in paths {
         let types = schema["type"].as_array().unwrap_or_else(|| {
@@ -227,4 +229,51 @@ fn manifest_path_params_accept_blob_objects() {
             "{which} 的描述应写明网页端传 {{\"$blob\": …}}: {desc}"
         );
     }
+}
+
+// ---------- 6. render 的契约（必填项、dpi 上下界、只声明真会返回的 $blob） ----------
+
+#[test]
+fn manifest_render_contract_is_declared() {
+    let m = manifest();
+    let render = capability(&m, "render");
+    let schema = &render["inputSchema"];
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .expect("render.inputSchema.required")
+        .iter()
+        .map(|v| v.as_str().expect("required 元素是字符串"))
+        .collect();
+    assert_eq!(required, vec!["path", "page"], "render 必填 path 与 page");
+
+    let dpi = &schema["properties"]["dpi"];
+    assert_eq!(dpi["minimum"], 1, "dpi 下界");
+    assert_eq!(dpi["maximum"], 300, "dpi 上界");
+    assert_eq!(render["effect"], "read", "render 是只读能力");
+
+    // 只声明真会返回的字段：Blob 结果由宿主替换成 resource_link +
+    // structuredContent.$blob，插件不产出别的字段。
+    let out_required = render["outputSchema"]["required"]
+        .as_array()
+        .expect("render.outputSchema.required");
+    assert_eq!(
+        out_required.len(),
+        1,
+        "render.outputSchema 只该 required 一个 $blob: {out_required:?}"
+    );
+    assert_eq!(out_required[0], "$blob");
+    let out_props = render["outputSchema"]["properties"]
+        .as_object()
+        .expect("render.outputSchema.properties");
+    assert_eq!(
+        sorted(out_props.keys().cloned().collect()),
+        vec!["$blob".to_string()],
+        "render.outputSchema 不该声明没人产出的字段"
+    );
+
+    let desc = render["desc"].as_str().expect("render.desc");
+    assert!(
+        desc.contains("不静默降采样"),
+        "desc 应写明超像素预算就报错、不静默降采样: {desc}"
+    );
 }

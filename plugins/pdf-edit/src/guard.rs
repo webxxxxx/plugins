@@ -1,7 +1,8 @@
 //! 票 09：加密 / 权限受限的 PDF → 拒绝，并区分原因。
 //!
 //! 规格 User Story 14：被拒绝 + 明确原因，不去绕安全；「不做解密后写回」是 Out of Scope。
-//! `inspect` 与 `edit` 都先过 [`rejection`]，返回 `Some(消息)` 就原样报错、一个字节都不写盘。
+//! `inspect` / `edit` / `render` 都先过 [`rejection`]（经 `PdfEdit::checked_target`），
+//! 返回 `Some(消息)` 就原样报错、一个字节都不写盘。
 //!
 //! ## 判定顺序与实测依据
 //!

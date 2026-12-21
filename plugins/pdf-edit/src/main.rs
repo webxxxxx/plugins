@@ -1,7 +1,8 @@
 //! pdf-edit — 编辑 PDF 的 svcd 插件。
 //!
 //! 能力：`inspect`（逐页可编辑性 + 文字行 + 表单字段清单 + 图片清单）、
-//! `edit`（写回：文字内容 / 样式 / 表单字段值 / 图片替换与新增；另存 / 覆盖 / 原子替换 / 锁）。
+//! `edit`（写回：文字内容 / 样式 / 表单字段值 / 图片替换与新增；另存 / 覆盖 / 原子替换 / 锁）、
+//! `render`（单页渲染成 PNG，作为 blob 交回调用方）。
 
 use pdf_oxide::editor::EditableDocument;
 use serde_json::{json, Value};
@@ -21,8 +22,11 @@ const CAP_RENDER: &str = "render";
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// `render` 的 dpi 缺省值。
 const DEFAULT_RENDER_DPI: u32 = 144;
-/// `render` 允许的最大 dpi（再高就只能撞 pdf_oxide 的像素上限了）。
+/// `render` 允许的最大 dpi（1..=300）。
 const MAX_RENDER_DPI: u64 = 300;
+/// `render` 单页允许的最大像素数（宽 × 高）。超过就明确报错让调用方降 dpi ——
+/// pdf_oxide 自己会把 scale 压进预算、只打一条 warn 然后照样返回成功，那就是静默降采样。
+const MAX_RENDER_PIXELS: u64 = 16_000_000;
 
 struct PdfEdit {
     /// 读根目录（config.json 的 read_root；空表示不限制）。
@@ -77,6 +81,7 @@ impl PdfEdit {
     }
 
     /// 指定 blob 落盘的 temp 根（测试用；生产走 `new(context)` 里 `$SVCD_TEMP_DIR`）。
+    #[cfg(test)]
     fn with_temp_dir(mut self, temp: &Path) -> Self {
         self.temp_dir = Some(temp.to_path_buf());
         self
@@ -179,28 +184,33 @@ impl PdfEdit {
         Ok(target)
     }
 
-    fn inspect(&self, arguments: &Value) -> ToolOutcome {
-        let path = match self.resolve_path(arguments) {
-            Ok(p) => p,
-            Err(e) => return ToolOutcome::error(e),
-        };
-        let size = match std::fs::metadata(&path) {
-            Ok(m) => m.len(),
-            Err(e) => return ToolOutcome::error(format!("读取 {} 失败：{e}", path.display())),
-        };
+    /// 三个读能力（`inspect` / `edit` / `render`）共用的读前闸门：解析路径 + 大小上限 +
+    /// 加密 / 权限拒绝。放在一处，好让「过同一道闸门」由代码保证而不是靠人记得改三遍。
+    fn checked_target(&self, arguments: &Value) -> Result<(PathBuf, u64), String> {
+        let path = self.resolve_path(arguments)?;
+        let size = std::fs::metadata(&path)
+            .map(|m| m.len())
+            .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
         if size > self.max_bytes {
-            return ToolOutcome::error(format!(
+            return Err(format!(
                 "{} 超过大小上限（{} > {} 字节）",
                 path.display(),
                 size,
                 self.max_bytes
             ));
         }
-
         // 票 09：加密 / 权限受限 → 拒绝并给出原因（User Story 14：不去绕安全）。
         if let Some(msg) = guard::rejection(&path) {
-            return ToolOutcome::error(msg);
+            return Err(msg);
         }
+        Ok((path, size))
+    }
+
+    fn inspect(&self, arguments: &Value) -> ToolOutcome {
+        let (path, size) = match self.checked_target(arguments) {
+            Ok(v) => v,
+            Err(e) => return ToolOutcome::error(e),
+        };
 
         let mut editor = match pdf_oxide::editor::DocumentEditor::open(&path) {
             Ok(e) => e,
@@ -303,26 +313,11 @@ impl PdfEdit {
 
     /// `edit`：把输入 PDF 写回到目标（02 阶段不改内容，只是原样另存）。
     fn edit(&self, arguments: &Value) -> ToolOutcome {
-        let path = match self.resolve_path(arguments) {
-            Ok(p) => p,
+        // 票 09：加密 / 权限受限 → 在拿到锁、检查 overwrite 之前就拒绝（一个字节都不写盘）。
+        let (path, size) = match self.checked_target(arguments) {
+            Ok(v) => v,
             Err(e) => return ToolOutcome::error(e),
         };
-        let size = match std::fs::metadata(&path) {
-            Ok(m) => m.len(),
-            Err(e) => return ToolOutcome::error(format!("读取 {} 失败：{e}", path.display())),
-        };
-        if size > self.max_bytes {
-            return ToolOutcome::error(format!(
-                "{} 超过大小上限（{} > {} 字节）",
-                path.display(),
-                size,
-                self.max_bytes
-            ));
-        }
-        // 票 09：加密 / 权限受限 → 在拿到锁、检查 overwrite 之前就拒绝（一个字节都不写盘）。
-        if let Some(msg) = guard::rejection(&path) {
-            return ToolOutcome::error(msg);
-        }
         let target = match self.resolve_out(arguments, &path) {
             Ok(t) => t,
             Err(e) => return ToolOutcome::error(e),
@@ -457,45 +452,17 @@ impl PdfEdit {
     }
 
     /// `render`：把第 `page`（0 起）页渲染成 PNG，作为 blob 交回调用方。
-    /// 与 `inspect` / `edit` 过同一道拒绝闸门与同一份 `read_root` / `max_bytes` 边界。
+    /// 与 `inspect` / `edit` 过同一道拒绝闸门（`checked_target`）与同一份 `read_root` /
+    /// `max_bytes` 边界。
     fn render(&self, arguments: &Value) -> ToolOutcome {
-        let path = match self.resolve_path(arguments) {
-            Ok(p) => p,
+        let (path, _size) = match self.checked_target(arguments) {
+            Ok(v) => v,
             Err(e) => return ToolOutcome::error(e),
         };
-        let size = match std::fs::metadata(&path) {
-            Ok(m) => m.len(),
-            Err(e) => return ToolOutcome::error(format!("读取 {} 失败：{e}", path.display())),
-        };
-        if size > self.max_bytes {
-            return ToolOutcome::error(format!(
-                "{} 超过大小上限（{} > {} 字节）",
-                path.display(),
-                size,
-                self.max_bytes
-            ));
-        }
-        if let Some(msg) = guard::rejection(&path) {
-            return ToolOutcome::error(msg);
-        }
 
-        let page = match arguments.get("page") {
-            None | Some(Value::Null) => return ToolOutcome::error("缺少参数 page".to_string()),
-            Some(v) => match v.as_u64() {
-                Some(n) => n as usize,
-                None => return ToolOutcome::error(format!("page 必须是 0 起的整数，收到 {v}")),
-            },
-        };
-        let dpi = match arguments.get("dpi") {
-            None | Some(Value::Null) => DEFAULT_RENDER_DPI,
-            Some(v) => match v.as_u64() {
-                Some(n) if (1..=MAX_RENDER_DPI).contains(&n) => n as u32,
-                _ => {
-                    return ToolOutcome::error(format!(
-                        "dpi 必须是 1..={MAX_RENDER_DPI} 之间的整数，收到 {v}"
-                    ))
-                }
-            },
+        let (page, dpi) = match parse_render_args(arguments) {
+            Ok(v) => v,
+            Err(e) => return ToolOutcome::error(e),
         };
         let temp = match &self.temp_dir {
             Some(t) => t,
@@ -519,11 +486,35 @@ impl PdfEdit {
                 "page {page} 越界：这份 PDF 只有 {page_count} 页（0 起）"
             ));
         }
-        let options = pdf_oxide::rendering::RenderOptions::with_dpi(dpi);
+        let page_info = match doc.get_page_info(page) {
+            Ok(i) => i,
+            Err(e) => return ToolOutcome::error(format!("读第 {page} 页失败：{e}")),
+        };
+        // 先算这一页在 `dpi` 下要出多少像素：超上限就明确报错让调用方降 dpi，
+        // 而不是让 pdf_oxide 悄悄把 scale 压到预算内（它只打一条 warn、照样返回成功）。
+        let (want_w, want_h) = render_pixels(&page_info, dpi);
+        if u64::from(want_w) * u64::from(want_h) > MAX_RENDER_PIXELS {
+            return ToolOutcome::error(format!(
+                "第 {page} 页在 {dpi} dpi 下要 {want_w}×{want_h} 像素，超过渲染上限 \
+                 {MAX_RENDER_PIXELS} 像素：请降低 dpi"
+            ));
+        }
+
+        let mut options = pdf_oxide::rendering::RenderOptions::with_dpi(dpi);
+        // 显式写死格式与像素预算，不靠第三方默认值（默认恰好也是 PNG / 16 MP）。
+        options.format = pdf_oxide::rendering::ImageFormat::Png;
+        options.max_output_pixels = MAX_RENDER_PIXELS;
         let image = match pdf_oxide::rendering::render_page(&doc, page, &options) {
             Ok(i) => i,
             Err(e) => return ToolOutcome::error(format!("渲染第 {page} 页失败：{e}")),
         };
+        if (image.width, image.height) != (want_w, want_h) {
+            return ToolOutcome::error(format!(
+                "第 {page} 页渲染出 {}×{} 像素，与预期 {want_w}×{want_h} 不符\
+                 （pdf_oxide 的页 box 或缩放口径变了，或偷偷降了采样）",
+                image.width, image.height
+            ));
+        }
 
         let mut writer = match svcd_plugin::blob::BlobWriter::create_in(
             temp,
@@ -1700,6 +1691,61 @@ impl Drop for PathLockGuard {
             }
         }
     }
+}
+
+/// 解析 `render` 的两个参数：`page`（必填，0 起整数）与 `dpi`（缺省 144，1..=300）。
+fn parse_render_args(arguments: &Value) -> Result<(usize, u32), String> {
+    let page = match arguments.get("page") {
+        None | Some(Value::Null) => return Err("缺少参数 page".to_string()),
+        Some(v) => {
+            v.as_u64()
+                .ok_or_else(|| format!("page 必须是 0 起的整数，收到 {v}"))? as usize
+        }
+    };
+    let dpi = match arguments.get("dpi") {
+        None | Some(Value::Null) => DEFAULT_RENDER_DPI,
+        Some(v) => match v.as_u64() {
+            Some(n) if (1..=MAX_RENDER_DPI).contains(&n) => n as u32,
+            _ => {
+                return Err(format!(
+                    "dpi 必须是 1..={MAX_RENDER_DPI} 之间的整数，收到 {v}"
+                ))
+            }
+        },
+    };
+    Ok((page, dpi))
+}
+
+/// 这一页在 `dpi` 下应渲染出的像素尺寸：与 pdf_oxide 的算法同口径 ——
+/// 先把 `/CropBox` 与 `/MediaBox` 求交（不重叠就退回 MediaBox），`/Rotate` 是 90/270 就交换轴，
+/// 再 `ceil(边 × dpi / 72)`。
+fn render_pixels(page_info: &pdf_oxide::document::PageInfo, dpi: u32) -> (u32, u32) {
+    let media = &page_info.media_box;
+    let (box_w, box_h) = match &page_info.crop_box {
+        None => (media.width, media.height),
+        Some(crop) => {
+            let x0 = crop.x.max(media.x);
+            let y0 = crop.y.max(media.y);
+            let x1 = (crop.x + crop.width).min(media.x + media.width);
+            let y1 = (crop.y + crop.height).min(media.y + media.height);
+            if x1 <= x0 || y1 <= y0 {
+                (media.width, media.height)
+            } else {
+                (x1 - x0, y1 - y0)
+            }
+        }
+    };
+    let quarter_turn = matches!(page_info.rotation.rem_euclid(360), 90 | 270);
+    let (w, h) = if quarter_turn {
+        (box_h, box_w)
+    } else {
+        (box_w, box_h)
+    };
+    let scale = dpi as f32 / 72.0;
+    (
+        ((w * scale).ceil() as u32).max(1),
+        ((h * scale).ceil() as u32).max(1),
+    )
 }
 
 impl Plugin for PdfEdit {

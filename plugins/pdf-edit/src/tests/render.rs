@@ -36,6 +36,29 @@ fn error_text(out: &ToolOutcome) -> String {
     }
 }
 
+/// 一页空白 PDF，`MediaBox` 指定为 `w × h` pt（用来测大页的像素预算）。
+fn write_page_pdf(path: &Path, w: f32, h: f32) {
+    use lopdf::{content::Content, dictionary, Document, Object, Stream};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content = Content { operations: vec![] };
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+        "MediaBox" => vec![
+            0.into(),
+            0.into(),
+            Object::Real(f64::from(w)),
+            Object::Real(f64::from(h)),
+        ],
+    });
+    let pages = dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 };
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).expect("save page pdf");
+}
+
 #[test]
 fn render_returns_a_png_blob_for_the_page() {
     let (mut app, _read_root, temp) = render_app("render-png");
@@ -126,25 +149,73 @@ fn render_rejects_missing_and_bad_page_and_dpi() {
 }
 
 #[test]
-fn render_refuses_encrypted_pdf_with_the_same_gate() {
+fn render_refuses_every_encrypted_kind_with_the_same_gate() {
     let root = tmpdir("render-encrypted");
     let temp = root.join("temp");
     fs::create_dir_all(&temp).unwrap();
-    let path = root.join("encrypted.pdf");
-    corpus::write_encrypted_pdf(&path);
+    let deny = root.join("deny.pdf");
+    corpus::write_encrypted_pdf(&deny);
+    let password = root.join("password.pdf");
+    corpus::write_encrypted_password_pdf(&password);
+    let modifiable = root.join("modifiable.pdf");
+    corpus::write_encrypted_modifiable_pdf(&modifiable);
     let mut app = PdfEdit::from_config(Some(&json!({})))
         .expect("config")
         .with_temp_dir(&temp);
 
-    let out = app.call(
-        "render",
-        &json!({ "path": path.to_string_lossy(), "page": 0 }),
-    );
-    assert!(is_error(&out), "加密 PDF 的 render 应拒绝: {}", show(&out));
+    // 三种加密形态各一条稳定短语，与 inspect / edit 用的是同一道闸门。
+    for (src, code) in [
+        (&deny, "[permissions_deny_modify]"),
+        (&password, "[need_password]"),
+        (&modifiable, "[encrypted_no_writeback]"),
+    ] {
+        let out = app.call(
+            "render",
+            &json!({ "path": src.to_string_lossy(), "page": 0 }),
+        );
+        assert!(is_error(&out), "加密 PDF 的 render 应拒绝: {}", show(&out));
+        assert!(
+            error_text(&out).starts_with(code),
+            "消息应以 {code} 开头: {}",
+            error_text(&out)
+        );
+    }
+}
+
+#[test]
+fn render_refuses_a_page_that_would_exceed_the_pixel_budget() {
+    let root = tmpdir("render-budget");
+    let read_root = root.join("in");
+    let temp = root.join("temp");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&temp).unwrap();
+    // A0（2384×3371 pt）在缺省 144dpi 下要 4768×6742 ≈ 32 MP > 16 MP 上限。
+    write_page_pdf(&read_root.join("a0.pdf"), 2384.0, 3371.0);
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+    })))
+    .expect("config")
+    .with_temp_dir(&temp);
+
+    let out = app.call("render", &json!({ "path": "a0.pdf", "page": 0 }));
     assert!(
-        error_text(&out).starts_with("[permissions_deny_modify]"),
-        "消息应以稳定短语开头: {}",
-        error_text(&out)
+        is_error(&out),
+        "超过像素预算应报错而不是静默降采样: {}",
+        show(&out)
+    );
+    let msg = error_text(&out);
+    assert!(
+        msg.contains("4768×6742") && msg.contains("请降低 dpi"),
+        "错误应给出要多少像素并让调用方降 dpi: {msg}"
+    );
+
+    // 降 dpi 到 72（2384×3371 ≈ 8 MP）就能出图，且尺寸正好是页尺寸像素。
+    let ok = blob_path(&app.call("render", &json!({ "path": "a0.pdf", "page": 0, "dpi": 72 })));
+    let decoded = image::load_from_memory(&fs::read(&ok).expect("读 PNG")).expect("解 PNG");
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (2384, 3371),
+        "72dpi 下应正好是页尺寸像素"
     );
 }
 

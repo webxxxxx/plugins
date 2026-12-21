@@ -436,7 +436,7 @@
     },
     {
       "name": "render",
-      "desc": "把 PDF 的某一页渲染成 PNG，作为 blob 交回调用方（网页端用 downloadBlob 取字节）。入参 path（接受网页端的 {\"$blob\": …}，宿主解析成临时副本、不受 read_root 约束）+ page（0 起）+ dpi（缺省 144，允许 1..=300）；像素尺寸 ≈ 页尺寸(pt) × dpi / 72。使用 pdf_oxide 自带的栅格化器（不引 pdfium）。与 inspect / edit 过同一道拒绝闸门（[need_password] / [permissions_deny_modify] / [encrypted_no_writeback]）与同一份 read_root / max_bytes 边界；page 越界、dpi 非法报错。",
+      "desc": "把 PDF 的某一页渲染成 PNG，作为 blob 交回调用方（网页端用 downloadBlob 取字节）。入参 path（接受网页端的 {\"$blob\": …}，宿主解析成临时副本、不受 read_root 约束）+ page（0 起）+ dpi（缺省 144，允许 1..=300）；像素尺寸 = ceil(页尺寸(pt) × dpi / 72)。使用 pdf_oxide 自带的栅格化器（不引 pdfium）。与 inspect / edit 过同一道拒绝闸门（[need_password] / [permissions_deny_modify] / [encrypted_no_writeback]）与同一份 read_root / max_bytes 边界；page 越界、dpi 非法报错；单页超过 16000000 像素也报错（要求降 dpi），不静默降采样。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -472,11 +472,7 @@
         "properties": {
           "$blob": {
             "type": "string",
-            "description": "PNG 的 blob id（sha256:…）"
-          },
-          "size": {
-            "type": "integer",
-            "description": "PNG 字节数"
+            "description": "PNG 的 blob id（sha256:…）；网页端用 downloadBlob 取字节"
           }
         },
         "required": [

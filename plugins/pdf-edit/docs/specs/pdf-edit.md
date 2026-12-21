@@ -13,7 +13,8 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 
 ## Solution
 
-新增 `pdf-edit` 插件（Rust、只做 tool、protocol 1、headerless）。它提供两个能力：
+新增 `pdf-edit` 插件（Rust、只做 tool、protocol 1、headerless）。它提供两个能力
+（后来 pdf-edit-web-ui 又加了第三个 `render`，见 `.scratch/pdf-edit-web-ui/spec.md`）：
 
 - `inspect`：逐页给出「可编辑性」与可编辑对象清单（文字行按行切，带 id/text/font/font_size/bbox）。
 - `edit`：无状态单次调用，把一次文件的所有改动原子提交（表单字段值、文字内容/样式/增删重排、
@@ -21,8 +22,8 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 
 > 形态那条（「只做 tool、headerless」）已由 pdf-edit ADR 0002
 > （`plugins/pdf-edit/docs/adr/0002-web-ui.md`）决定改为带插件页（`ui: web`），`modes` 与
-> `protocol` 不变。插件页与 `render` 能力**尚未实现**，由后续规格 `pdf-edit-web-ui`
-> （`.scratch/pdf-edit-web-ui/spec.md`）承载，不并入本第一版规格。
+> `protocol` 不变。**插件页尚未实现**；`render` 能力已由 pdf-edit-web-ui 的票 02 落地
+> （见 `.scratch/pdf-edit-web-ui/spec.md`），网页编辑器本身不并入本第一版规格。
 
 写回默认另存到 `write_root`，`overwrite: true` 才覆盖原文件，先写临时文件再原子替换。
 
@@ -81,7 +82,7 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
     **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。
     磁盘路径的老行为不变（`read_root` 越界照旧拒绝）；
   - 触发重排时这一行的 `TJ` 会被改写成多行 `Tj`（`TL` 行高 + `T*` 换行），原字距数字不保留。
-- **加密 / 权限受限的拒绝原因**：`inspect` 与 `edit` 都先过同一道拒绝闸门，一个字节都不写盘，
+- **加密 / 权限受限的拒绝原因**：`inspect` 与 `edit`（以及后来的 `render`）都先过同一道拒绝闸门，一个字节都不写盘，
   消息以稳定短语开头：`[need_password]`（没有可用的空用户密码）/ `[permissions_deny_modify]`
   （`/P` 的 modify contents 位为 0）/ `[encrypted_no_writeback]`（空密码可开、权限也允许修改，
   但文件仍是加密的，本插件不做解密后写回）。判据落在 `lopdf` 侧（`was_encrypted()` /
