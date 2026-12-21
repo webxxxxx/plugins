@@ -282,6 +282,30 @@ fn noisy_argv() -> Vec<String> {
     ]
 }
 
+#[cfg(windows)]
+fn script_argv(path: &Path) -> Vec<String> {
+    vec![
+        "cmd.exe".to_string(),
+        "/C".to_string(),
+        path.display().to_string(),
+    ]
+}
+
+#[cfg(unix)]
+fn script_argv(path: &Path) -> Vec<String> {
+    vec!["sh".to_string(), path.display().to_string()]
+}
+
+#[cfg(windows)]
+fn env_script() -> &'static str {
+    "@echo off\r\necho %NO_COLOR% %TERM% %PAGER% %GIT_PAGER% %LC_MESSAGES% script-ok\r\n"
+}
+
+#[cfg(unix)]
+fn env_script() -> &'static str {
+    "#!/bin/sh\nprintf '%s %s %s %s %s script-ok\\n' \"$NO_COLOR\" \"$TERM\" \"$PAGER\" \"$GIT_PAGER\" \"$LC_MESSAGES\"\n"
+}
+
 #[cfg(unix)]
 fn noisy_argv() -> Vec<String> {
     vec![
@@ -336,6 +360,56 @@ async fn exec_reports_timeout() {
     let result = tool.execute(&context, json!({"argv": sleep_argv(), "description": "测试超时"})).await;
     assert!(matches!(result, Err(ToolError::TimedOut)));
     assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn exec_injects_stable_env_and_runs_script_file() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let script = temp.path().join(if cfg!(windows) { "env.bat" } else { "env.sh" });
+    std::fs::write(&script, env_script()).expect("write script");
+    let context = test_context(temp.path());
+    let tool = ExecTool::new();
+    let output = tool
+        .execute(
+            &context,
+            json!({"argv": script_argv(&script), "description": "测试环境净化与脚本执行"}),
+        )
+        .await
+        .expect("exec script");
+    assert!(output.content.contains("1 dumb cat cat C script-ok"));
+    assert!(!output.is_error);
+}
+
+#[tokio::test]
+async fn exec_timeout_ms_overrides_default_and_validates_range() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+    let tool = ExecTool::new();
+    let start = Instant::now();
+    let result = tool
+        .execute(
+            &context,
+            json!({"argv": sleep_argv(), "description": "测试按调用超时", "timeout_ms": 150}),
+        )
+        .await;
+    assert!(matches!(result, Err(ToolError::TimedOut)));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    for timeout_ms in [0, 600_001] {
+        let result = tool
+            .execute(
+                &context,
+                json!({
+                    "argv": echo_argv("never"),
+                    "description": "测试非法超时",
+                    "timeout_ms": timeout_ms
+                }),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ToolError::InvalidArguments(message)) if message.contains("timeout_ms")),
+            "timeout_ms={timeout_ms} 应被拒绝"
+        );
+    }
 }
 
 #[tokio::test]

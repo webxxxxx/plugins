@@ -12,8 +12,9 @@ use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, Tool
 
 use super::path::resolve_workspace_path;
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+const MAX_CALL_TIMEOUT_MS: u64 = 600_000;
 
 pub(crate) struct ExecOutput {
     pub output: ToolOutput,
@@ -58,6 +59,8 @@ impl Default for ExecTool {
 struct ExecArgs {
     argv: Vec<String>,
     cwd: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
     #[serde(default, rename = "description")]
     _description: Option<String>,
 }
@@ -67,7 +70,7 @@ impl Tool for ExecTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "exec",
-            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码。description 必填：用一句简短中文说明这条命令要做什么，思考过程会显示它而不是完整命令。",
+            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码；默认超时 120 秒，可用 timeout_ms 按调用覆盖（1–600000）。长脚本或含 heredoc、引号、中文的命令先用文件工具写入脚本，再以 argv 启动脚本，避免在工具参数中多层转义。description 必填：用一句简短中文说明这条命令要做什么，思考过程会显示它而不是完整命令。",
             json!({
                 "type": "object",
                 "properties": {
@@ -77,6 +80,12 @@ impl Tool for ExecTool {
                         "minItems": 1
                     },
                     "cwd": {"type": "string"},
+                    "timeout_ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 600000,
+                        "description": "本次命令超时毫秒数，缺省 120000；超时会终止整个进程树。"
+                    },
                     "description": {
                         "type": "string",
                         "description": "一句话说明这条命令要做什么（例如“查看插件目录结构”），会显示在思考过程中；不要重复完整命令。"
@@ -99,8 +108,19 @@ impl Tool for ExecTool {
     ) -> Result<ToolOutput, ToolError> {
         let args: ExecArgs = serde_json::from_value(arguments)
             .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
+        let timeout = match args.timeout_ms {
+            Some(ms) if (1..=MAX_CALL_TIMEOUT_MS).contains(&ms) => {
+                Duration::from_millis(ms)
+            }
+            Some(ms) => {
+                return Err(ToolError::InvalidArguments(format!(
+                    "timeout_ms 必须在 1 到 {MAX_CALL_TIMEOUT_MS} 之间，收到 {ms}"
+                )));
+            }
+            None => self.timeout,
+        };
         Ok(self
-            .run_argv(context, args.argv, args.cwd.as_deref(), None)
+            .run_argv_with_timeout(context, args.argv, args.cwd.as_deref(), None, timeout)
             .await?
             .output)
     }
@@ -113,6 +133,18 @@ impl ExecTool {
         argv: Vec<String>,
         cwd: Option<&str>,
         stdin: Option<String>,
+    ) -> Result<ExecOutput, ToolError> {
+        self.run_argv_with_timeout(context, argv, cwd, stdin, self.timeout)
+            .await
+    }
+
+    async fn run_argv_with_timeout(
+        &self,
+        context: &ToolContext,
+        argv: Vec<String>,
+        cwd: Option<&str>,
+        stdin: Option<String>,
+        timeout: Duration,
     ) -> Result<ExecOutput, ToolError> {
         if argv.is_empty() || argv[0].trim().is_empty() {
             return Err(ToolError::InvalidArguments("argv 不能为空".to_string()));
@@ -146,6 +178,7 @@ impl ExecTool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        apply_stable_env(&mut command);
         #[cfg(unix)]
         command.process_group(0);
 
@@ -194,7 +227,7 @@ impl ExecTool {
                 }
                 return Err(ToolError::Cancelled);
             }
-            result = tokio::time::timeout(self.timeout, execution) => result,
+            result = tokio::time::timeout(timeout, execution) => result,
         };
 
         let (stdout, stderr, status) = match result {
@@ -221,6 +254,26 @@ impl ExecTool {
             output: format_exec_output(stdout, stderr, exit_code),
             exit_code,
         })
+    }
+}
+
+/// 给子进程注入稳定环境，避免颜色、分页器与本地化消息污染输出；
+/// 保留 UTF-8/LC_CTYPE 语义：若外层设了 LC_ALL，则解除它并在未显式设置
+/// LC_CTYPE 时继承原值。
+fn apply_stable_env(command: &mut Command) {
+    command
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb")
+        .env("PAGER", "cat")
+        .env("GIT_PAGER", "cat")
+        .env("LC_MESSAGES", "C");
+    if let Some(lc_all) = std::env::var_os("LC_ALL") {
+        if !lc_all.is_empty() {
+            command.env_remove("LC_ALL");
+            if std::env::var_os("LC_CTYPE").is_none() {
+                command.env("LC_CTYPE", lc_all);
+            }
+        }
     }
 }
 
