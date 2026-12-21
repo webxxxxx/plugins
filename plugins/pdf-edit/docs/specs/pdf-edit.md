@@ -19,9 +19,10 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 - `edit`：无状态单次调用，把一次文件的所有改动原子提交（表单字段值、文字内容/样式/增删重排、
   图片替换/新增），失败整批不写盘。
 
-> 上面这条形态（「只做 tool、headerless」）已由 `docs/adr/0002-web-ui.md` 改过：插件现在**带插件页**
-> （`ui: web`），`modes` 与 `protocol` 不变；网页编辑器本身由后续规格 `pdf-edit-web-ui` 承载，
-> 不在本第一版规格里。
+> 形态那条（「只做 tool、headerless」）已由 pdf-edit ADR 0002
+> （`plugins/pdf-edit/docs/adr/0002-web-ui.md`）决定改为带插件页（`ui: web`），`modes` 与
+> `protocol` 不变。插件页与 `render` 能力**尚未实现**，由后续规格 `pdf-edit-web-ui`
+> （`.scratch/pdf-edit-web-ui/spec.md`）承载，不并入本第一版规格。
 
 写回默认另存到 `write_root`，`overwrite: true` 才覆盖原文件，先写临时文件再原子替换。
 
@@ -49,7 +50,8 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 ## Implementation Decisions
 
 - **形态**：`modes: ["tool"]`、`protocol: 1`、`exec.ready: "notify"`、headerless；Rust；平台第一版 `x86_64-pc-windows-msvc`；id `pdf-edit`；category `tools`；license `Apache-2.0`。
-  （`headerless` 已由 ADR 0002 改为带插件页 `ui: web`，见 `docs/adr/0002-web-ui.md`。）
+  （`headerless` 已由 pdf-edit ADR 0002 决定改为带插件页 `ui: web`，尚未实现；
+  见 `plugins/pdf-edit/docs/adr/0002-web-ui.md`。）
 - **crate 清单**：`pdf_oxide` 0.3.78 + `lopdf` 0.48 + `ttf-parser` 0.25 三件套，外加第四个
   `image` 0.25（`default-features = false`，只开 `png` + `jpeg` 两个解码特性）——票 08 的图片嵌入
   靠它把源图解码成 RGB8，再自己写成 FlateDecode 的 Image XObject。
@@ -82,15 +84,17 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   `is_encrypted()` / `encryption_state.permissions()`），不放在 `pdf_oxide` 上。
 - **已知缺口**（如实记录，尚未落票）：
   - `/Rotate` 未归一化：`lines[]` / `fields[]` / `images[]` 的 bbox 与 `edit` 的 `bbox` 入参
-    都只按 CropBox/MediaBox 的原点与页高换算，旋转页的坐标对不上视觉位置；网页编辑器对这类页
-    **标警告并关闭叠框点选**、只留清单编辑（ADR 0002），归一化仍未落票；
+    都只按 CropBox/MediaBox 的原点与页高换算，旋转页的坐标对不上视觉位置；网页编辑器（待实现）
+    对这类页**标警告并关闭叠框点选**、只留清单编辑（pdf-edit ADR 0002），归一化仍未落票；
   - `edit` 不返回新快照 id：`p<页>-t<序号>` 是位置型 id，每次 `inspect` 重新编号，
     规格里「编辑后返回新快照 id」这条未落票（网页编辑器提交成功后重新 `inspect` 取新快照，
-    见 ADR 0002）；
+    见 pdf-edit ADR 0002）；
   - 触发重排时该行的 `TJ` 被改写成多行 `Tj`，原字距数字不保留；
   - 重排与样式不能在同一个 `edit` 条目里同时给（重排成多行后样式定位不到，整批不写盘并
     返回 `errors[]`，要分成两次调用）；本轮**不改**这条限制，网页编辑器在页面上**预检**并要求
-    用户拆成两次提交（ADR 0002），解除限制单独立票；
+    用户拆成两次提交（pdf-edit ADR 0002），解除限制待立票；
+  - 网页编辑器只做图片**替换**（上传新图、保持原位置与原显示尺寸），**新增图片（拖框定位）
+    留到下一版**（pdf-edit ADR 0002）；
   - 内联图（`BI` / `ID` / `EI`）不纳入 `images[]`；
   - `lines[]` 的行起点 x 只取最近一次 `Td` / `Tm` / `TD` 的绝对值，不做多次 `Td` 累加。
 
@@ -103,14 +107,13 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 
 ## Out of Scope
 
-- 新增表单字段、跨段流式排版、字体补齐、解密后写回。
-- **网页 UI、页面渲染预览、页面上点选 / 拖框定位** —— 由后续规格 `pdf-edit-web-ui`
-  （`.scratch/pdf-edit-web-ui/spec.md`，决策见 `docs/adr/0002-web-ui.md`）承载，不并入本第一版规格。
-  那份规格自己把三项留到下一版：**新增图片（拖框定位）**、**`/Rotate` 归一化**、
-  **解除「重排与样式不能同条 `edit`」的限制**。
+- 坐标定位（在页面上拖框定位置与尺寸）、新增表单字段、跨段流式排版、字体补齐、解密后写回。
+- **网页 UI 与页面渲染预览** —— 由后续规格 `pdf-edit-web-ui`（`.scratch/pdf-edit-web-ui/spec.md`，
+  决策见 `plugins/pdf-edit/docs/adr/0002-web-ui.md`）承载，不并入本第一版规格；那份规格自己把三项
+  留到下一版、**尚未立票**：新增图片（拖框定位）、`/Rotate` 归一化、解除「重排与样式不能同条
+  `edit`」的限制。
 
 ## Further Notes
 
 - 已实现 `inspect`（`docs/specs/pdf-edit.md` §6 记录）；它是在 map 之前写的，待收编为第一张 ticket 的成果。
-- 网页编辑器是后续规格 `pdf-edit-web-ui`（见 `docs/adr/0002-web-ui.md`），不并入本第一版规格。
 - 发布到 GitHub issue 待 `gh` 登录；本文件是本地 spec。

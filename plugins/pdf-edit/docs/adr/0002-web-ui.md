@@ -2,8 +2,9 @@
 
 第一版把 `pdf-edit` 定成「只做 tool、headerless」，理由是调用方是 agent、不需要页面，因此**不做页面渲染预览**（ADR 0001）。现在要在浏览器里上传 PDF、看得见页面、点框编辑并保存与另存，这条前提被推翻：插件加一个插件页，新增 `render` 能力出单页 PNG，改动在页面攒成草稿、一次 `edit` 提交。
 
-> 状态：**已定稿**；来源：`/grill-with-docs` 三轮 20 问 + 规格 `pdf-edit-web-ui`
-> （`.scratch/pdf-edit-web-ui/spec.md`）；日期：2026-12
+> 状态：**已定稿**（文档先行：插件页与 `render` 能力由后续票实现，尚未落地）
+> 来源：`/grill-with-docs` 三轮 20 问 + 规格 `pdf-edit-web-ui`（`.scratch/pdf-edit-web-ui/spec.md`）
+> 日期：2026-12
 
 ## 背景
 
@@ -11,8 +12,9 @@
 
 动手前查证到的约束（决定了后面的取舍）：
 
-- 宿主把插件页反代到 `/plugin-ui/<id>/<token>/`，**插件进程不起 HTTP**；页面只有 `invoke` /
-  `uploadBlob` / `downloadBlob` 这几样手段。
+- 宿主把插件页反代到 `/plugin-ui/<id>/<token>/`，**插件进程不起 HTTP**；页面只有 `plugin-ui`
+  客户端那几样手段（`invoke` / `invokeResult` / `uploadBlob` / `downloadBlob` 等，见 README §6.6）
+  —— 拿 `structuredContent.$blob` 必须用 `invokeResult`，`invoke` 只返文本（README §6.7）。
 - 上传来的文件在服务端**只是临时 blob（2 小时 TTL）**，没有「原文件」可覆盖。
 - `inspect` / `edit` 以 id 寻址、单次调用**整批原子写盘**；但 id 是**位置型**、每次 `inspect`
   重新编号。
@@ -25,30 +27,37 @@
 1. **形态**：只做**插件页**（源清单加 `ui: {type: "web", entry: "index.html"}`），仍
    `modes: ["tool"]`、`protocol: 1`；不挂 Agent 侧栏 panel。页面**按需渲染当前页**（新增
    `render` 能力：入参 `path`/`{"$blob": id}` + `page` + `dpi`，默认 144，返回单页 PNG 的
-   `$blob`），把 `inspect` 的 `bbox` 叠成可点选的框，点框在侧栏改。
+   `$blob`；它与 `inspect` / `edit` 过**同一道拒绝闸门**——`[need_password]` /
+   `[permissions_deny_modify]` / `[encrypted_no_writeback]`——与同一份 `read_root` /
+   `max_bytes` 边界），把 `inspect` 的 `bbox` 叠成可点选的框，点框在侧栏改。
 2. **渲染与坐标**：叠框靠 `inspect` 新增的 `pages[].width` / `height`（pt，与 `bbox` 同口径）
-   换算成图上百分比。`/Rotate` ≠ 0 的页**降级**：标警告、关闭该页叠框点选、只留清单编辑；
-   归一化**单独立票**，本轮不做。
+   换算成图上百分比。`/Rotate` ≠ 0 的页**降级**：标警告、关闭该页叠框点选、只留清单编辑
+   （代价：这类页上用户只能从清单里选，不能点框）；归一化要动 `inspect` 的全部 bbox 输出 +
+   `edit` 的 bbox 入参 + 语料测试，**本轮不做，待立票**。
 3. **草稿一次提交**：页面只在**内存**攒草稿，点「保存」或「另存」时把全部草稿拼成**一次**
    `edit` 调用（契合 `edit` 的「任一处失败整批不写盘」）。提交成功后**源切到刚产出的文件**
-   （下载场景换成返回的 `$blob`；另存场景换成 `write_root` 路径），草稿清空，重新 `inspect` +
-   重新渲染。**不做** `localStorage` 持久化（源 blob 会过期），**不做**撤销栈——每条草稿可单独
-   移除或原地改，那就是撤销。
+   （下载场景换成返回的 `$blob`；另存场景换成 `write_root` 路径——**它能不能被下一次 `inspect`
+   读到，取决于 `read_root` 是否覆盖 `write_root`**），草稿清空，重新 `inspect` + 重新渲染。
+   **不做** `localStorage` 持久化（源 blob 会过期），**不做**撤销栈——每条草稿可单独移除或原地
+   改，那就是撤销。
 4. **保存与另存语义**：**保存** = `edit` 的 `output: "blob"` + 页面 `downloadBlob`（是否覆盖
    本机原文件交给浏览器）；**另存** = `output: "file"` + `out` 填 `write_root` 相对路径并回显
    落盘路径。`write_root` 未配置时照写，但页面顶部显式提示「另存可写到任意路径」。
 5. **只上传、不打开服务器路径**；图片只做「上传新图替换已有图（保持原位置与原显示尺寸）」，
    **新增图片（拖框定位置尺寸）留到下一版**。
-6. **为页面补齐四条契约**：新增 `render`；`inspect` 加页尺寸与 `choice` 的
-   `options: [{value, label}]`；`edit` 加 `output: "file" | "blob"` 并让 `path` 与
-   `images[].path` 接受 `{"$blob": id}`；`errors[]` 结构化（`message` + `kind` + 项下标 +
-   目标 id），页面按项标红。
+6. **为页面补齐六条契约**：① 新增 `render`；② `inspect` 每页加 `width` / `height`；
+   ③ `inspect` 的 `choice` 字段加 `options: [{value, label}]`；④ `edit` 加
+   `output: "file" | "blob"`；⑤ `path` 与 `images[].path` 接受 `{"$blob": id}`；
+   ⑥ `errors[]` 结构化（`message` + `kind` + 项下标 + 目标 id），页面按项标红。
 
 ## 考虑过的备选
 
 - **不做渲染、纯结构化清单编辑**：否——编辑文字时看不到页面，点选靠猜 `bbox` 数字。
 - **不新增能力，把 pdf.js 之类渲染器 vendor 进页面**：否——仓库的浏览器 toolkit 是「无构建
   步骤」，vendor 第三方渲染器多一份要跟着宿主反代路径维护的库；而 `pdf_oxide` 自己就能渲染。
+- **旋转页本轮一并归一化 / 或不处理接受错位**：否——归一化要改 `inspect` 的全部 bbox 输出、
+  `edit` 的 bbox 入参与语料测试，会挡住页面主干；完全不处理则会让用户点到错位置。折中是
+  **降级**：标警告、关掉叠框点选（代价可接受，旋转页仍能走清单编辑）。
 - **逐改逐存**（每改一处立刻 `edit` 写盘再重新 `inspect`）：否——id 是位置型、每次重新编号，
   选中项会漂，而且每改一处都要等一次写盘。
 - **每次保存都从最初上传的文件重放全部草稿**：否——草稿会一直累积、越改越慢，且源 blob 2 小时
@@ -59,10 +68,12 @@
 
 ## 后果
 
-- **ADR 0001 的「只做 tool、headerless」与「第一版不含网页 UI、页面渲染预览」不再成立**；
-  其余决策（能力分工、crate 选型、写回边界、加密拒绝）仍然有效。
-- 三项明确留到下一版并单独立票：**新增图片（拖框定位）**、**`/Rotate` 归一化**、**解除「重排与
-  样式不能同条 `edit`」的限制**（本轮页面用预检要求用户拆成两次提交）。
-- 根 `GLOSSARY.md` **不动**：「草稿」「源」是 pdf-edit 内部词，不是本仓库的领域词。
-- 自动化回归只开一条新的 seam：页面走 headless 浏览器的 DOM 回归（照
-  `plugins/deck/tests/ui-dom.test.mjs` 的范式，桩 `plugin-ui.mjs`）；Rust 侧新增契约走现有协议 seam。
+- **ADR 0001 的「只做 tool、headerless」与「第一版不含网页 UI、页面渲染预览」不再成立**
+  （`--ui headerless` 的脚手架选择同理）；其余决策（能力分工、crate 选型、写回边界、加密拒绝）
+  仍然有效。
+- 三项明确留到下一版、**尚未立票**：新增图片（拖框定位）、`/Rotate` 归一化、解除「重排与样式
+  不能同条 `edit`」的限制（本轮页面用预检要求用户拆成两次提交）。
+- 根 `GLOSSARY.md` **不动**：「草稿」「源」是 pdf-edit 内部词；仓库 glossary 收的是仓库级术语
+  （如「源清单」），不因插件内部词扩张。
+- 自动化回归只加一条新的测试接缝：页面走 headless 浏览器的 DOM 回归（照
+  `plugins/deck/tests/ui-dom.test.mjs` 的范式，桩 `plugin-ui.mjs`）；Rust 侧新增契约走现有协议接缝。
