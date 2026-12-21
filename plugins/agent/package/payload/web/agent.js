@@ -7443,7 +7443,9 @@ async function handleLocalSlash(text) {
       return true;
     }
     if (command === 'rewind') {
-      const turns = (view.mainMessages ?? []).filter((message) => message.role === 'user').length;
+      const turns =
+        Number(view.mainUserTurnsBefore ?? 0) +
+        (view.mainMessages ?? []).filter((message) => message.role === 'user').length;
       if (!turns) {
         showError('没有可回退的用户回合');
         return true;
@@ -7948,6 +7950,10 @@ async function switchSession(id, options = {}) {
     closeMobileSidebar();
     clearUnreadDone(id);
     view.stream = null;
+    view.queuedPrompts = [];
+    view.pendingApprovals = [];
+    view.liveSubagents = new Map();
+    renderQueuedPrompts();
     await refresh({ skipStatic: true });
     if (options.turn || options.query) {
       await locateSearchMatch(options.turn, options.query);
