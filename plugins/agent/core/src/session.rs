@@ -27,7 +27,7 @@ use crate::provider::{ModelProvider, ModelRequest};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
 use crate::skills::SkillCatalogSource;
-use crate::spill::{spill_preview, SpillStore};
+use crate::spill::{spill_preview, SpillStore, SPILL_READ_HINT};
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
@@ -95,7 +95,7 @@ pub(crate) struct SessionInner {
     system_messages: Vec<Message>,
     /// 本会话运行期激活的宿主工具；不持久化、不影响其他会话。
     activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
-    /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
+    /// 当前会话上下文存储目录（spill），供只读工具访问。
     context_dir: Option<PathBuf>,
     /// 当前会话 spill 存储；未配置上下文存储时为 None。
     spill: Option<Arc<SpillStore>>,
@@ -1128,7 +1128,7 @@ impl SessionInner {
                     .await
                 {
                     Ok(file) => format!(
-                        "{omitted} chars omitted; full content saved to: {}; use read_file (offset/limit or byte_offset/byte_limit for long single lines) or grep on this file to inspect it",
+                        "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
                         file.path.display()
                     ),
                     // 写不进 spill 时保留原文，避免模型失去回读入口。
@@ -1299,7 +1299,7 @@ impl SessionInner {
         {
             return ToolLoopControl::Continue;
         }
-        if trigger == CompactionTrigger::Pressure
+        if trigger != CompactionTrigger::Overflow
             && policy.min_reclaim_tokens > 0
             && estimate_context_tokens(old_messages) <= policy.min_reclaim_tokens
         {
@@ -1421,23 +1421,20 @@ impl SessionInner {
         let tokens_after = self
             .anchored_context_tokens(estimate_request_tokens(&after_context, &tool_specs));
         let reclaimed = tokens_before.saturating_sub(tokens_after);
-        if trigger == CompactionTrigger::Pressure && reclaimed < policy.min_reclaim_tokens {
+        if trigger != CompactionTrigger::Overflow && reclaimed < policy.min_reclaim_tokens {
             // 回收量不足以抵消缓存前缀重建成本：保留当前前缀，不写入摘要。
             return ToolLoopControl::Continue;
         }
-        if trigger != CompactionTrigger::Pressure && tokens_after >= tokens_before {
-            if trigger == CompactionTrigger::Overflow {
-                let _ = tx
-                    .send(AgentEvent::Error {
-                        turn_id,
-                        error: CoreError::Model(ModelError::Protocol(
-                            "压缩摘要未能缩小上下文".to_string(),
-                        )),
-                    })
-                    .await;
-                return ToolLoopControl::Stop;
-            }
-            return ToolLoopControl::Continue;
+        if trigger == CompactionTrigger::Overflow && tokens_after >= tokens_before {
+            let _ = tx
+                .send(AgentEvent::Error {
+                    turn_id,
+                    error: CoreError::Model(ModelError::Protocol(
+                        "压缩摘要未能缩小上下文".to_string(),
+                    )),
+                })
+                .await;
+            return ToolLoopControl::Stop;
         }
         if let Err(error) = self
             .deps

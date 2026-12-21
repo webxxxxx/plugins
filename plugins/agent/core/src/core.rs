@@ -51,7 +51,7 @@ pub struct CoreConfig {
     job_manager: Option<Arc<JobManager>>,
     /// 启用的工具组（空=全部；core/web 控制内置与 Web 工具，其余宿主工具自身按组过滤）。
     tool_groups: Vec<String>,
-    /// 会话级上下文存储根目录（spill/笔记等）；未配置时禁用 spill。
+    /// 会话级上下文存储根目录（spill 等）；未配置时禁用 spill。
     context_storage: Option<PathBuf>,
 }
 
@@ -121,7 +121,7 @@ impl CoreConfig {
         self
     }
 
-    /// 设置会话级上下文存储根目录（spill 文件与会话笔记）。
+    /// 设置会话级上下文存储根目录（spill 文件）。
     pub fn with_context_storage(mut self, root: impl Into<PathBuf>) -> Self {
         self.context_storage = Some(root.into());
         self
@@ -343,7 +343,7 @@ impl Core {
         ))
     }
 
-    /// 删除一个会话、不再被引用的 blob 以及该会话的 spill/笔记目录。
+    /// 删除一个会话、不再被引用的 blob 以及该会话的 spill 目录。
     pub async fn delete_session(&self, session_id: SessionId) -> Result<bool, CoreError> {
         let deleted = self.inner.deps.store.delete_session(session_id).await?;
         if let Some(root) = &self.inner.deps.context_storage {

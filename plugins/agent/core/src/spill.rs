@@ -11,6 +11,9 @@ pub const DEFAULT_SPILL_MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_SPILL_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// 每个会话 spill 目录默认最多保留文件数。
 pub const DEFAULT_SPILL_MAX_FILES: usize = 64;
+/// 模型回读 spill 文件的统一提示。
+pub const SPILL_READ_HINT: &str =
+    "use read_file with offset/limit (or byte_offset/byte_limit for long single lines) or grep on this file";
 
 static SPILL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -61,11 +64,6 @@ impl SpillStore {
     /// spill 根目录。
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    /// 单文件写入上限。
-    pub fn max_file_bytes(&self) -> usize {
-        self.max_file_bytes
     }
 
     fn new_file_path(&self, label: &str) -> PathBuf {
@@ -234,7 +232,7 @@ pub fn spill_preview(
         ""
     };
     format!(
-        "{head}\n\n[... tool result spilled: {omitted} chars omitted; full content saved to: {} ...]\n[... use read_file with offset/limit (or byte_offset/byte_limit for long single lines) or grep on this file to retrieve omitted content ...]{truncation_note}\n\n{tail}",
+        "{head}\n\n[... tool result spilled: {omitted} chars omitted; full content saved to: {} ...]\n[... {SPILL_READ_HINT} to retrieve omitted content ...]{truncation_note}\n\n{tail}",
         path.display()
     )
 }

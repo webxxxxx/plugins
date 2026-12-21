@@ -649,7 +649,8 @@ async fn l1_compact_context_compacts_on_demand() {
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(90_000)
         .with_keep_recent_messages(1)
-        .with_keep_recent_tokens(0);
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(temp.path().join("data"))
@@ -764,7 +765,8 @@ async fn l1_run_dispatches_compact_command_and_returns_events() {
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(90_000)
         .with_keep_recent_messages(1)
-        .with_keep_recent_tokens(0);
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(temp.path().join("data"))
