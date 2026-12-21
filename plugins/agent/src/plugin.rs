@@ -1435,11 +1435,20 @@ fn load_mcp_tools_with_client(
         if allowed.is_empty() {
             continue;
         }
-        let value = match runtime.block_on(client.call("mcp.tools", json!({"server": server.name})))
-        {
-            Ok(value) => value,
-            Err(error) => {
+        let value = match runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                client.call("mcp.tools", json!({"server": server.name})),
+            )
+            .await
+        }) {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => {
                 log_warn!("读取 MCP server {} 工具失败：{error}", server.name);
+                continue;
+            }
+            Err(_) => {
+                log_warn!("读取 MCP server {} 工具超时", server.name);
                 continue;
             }
         };
@@ -1697,12 +1706,20 @@ fn load_host_tool_catalog_with_client(
     if !enabled {
         return None;
     }
-    let value = match runtime.block_on(
-        client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
-    ) {
-        Ok(value) => value,
-        Err(error) => {
+    let value = match runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
+        )
+        .await
+    }) {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => {
             log_warn!("读取宿主工具失败：{error}");
+            return None;
+        }
+        Err(_) => {
+            log_warn!("读取宿主工具超时");
             return None;
         }
     };
@@ -2086,6 +2103,8 @@ pub struct AgentPlugin {
     extensions: StdMutex<ExtensionRegistry>,
     /// 首次能力调用时从宿主插件目录刷新外部扩展声明。
     extension_host_pending: bool,
+    /// 运行中的会话结束后需要把当前会话迁移到新核心（扩展/宿主工具重建延迟生效）。
+    core_rebuild_pending: AtomicBool,
     /// 是否处于可用宿主 Peer 的模式；单元测试/独立运行时不自动访问宿主。
     extension_host_available: bool,
     /// 上次成功读取宿主插件目录的时刻，用于扩展目录缓存过期。
@@ -2232,6 +2251,7 @@ impl AgentPlugin {
             host_tools_pending,
             extensions: StdMutex::new(extensions),
             extension_host_pending,
+            core_rebuild_pending: AtomicBool::new(false),
             extension_host_available: defer_host_tools,
             extension_refreshed_at: StdMutex::new(None),
             interactions: InteractionKindRegistry::builtin(),
@@ -2251,12 +2271,17 @@ impl AgentPlugin {
             self.extension_host_pending = false;
             if let Err(error) = self.refresh_extensions_from_host() {
                 log_warn!("刷新 Agent 扩展目录失败：{error}");
+                self.extension_host_pending = true;
             }
         }
         let needs_rebuild = host_tools || before_prompt != self.extension_prompt();
         if needs_rebuild {
             if let Err(error) = self.rebuild_core_for_new_sessions() {
                 log_warn!("加载宿主工具或扩展语法失败：{error}");
+                self.host_tools_pending = host_tools;
+                if extensions {
+                    self.extension_host_pending = true;
+                }
             }
         }
     }
@@ -4799,6 +4824,7 @@ impl AgentPlugin {
                 .is_some_and(|active| active.running)
         });
         if active_running {
+            self.core_rebuild_pending.store(true, Ordering::Relaxed);
             self.runtime.block_on(async {
                 let mut state = self.state.lock().await;
                 state.core = core;
@@ -4806,6 +4832,7 @@ impl AgentPlugin {
             Ok(())
         } else {
             self.replace_core_and_resume_active(core, "应用扩展设置后恢复当前会话失败：")?;
+            self.core_rebuild_pending.store(false, Ordering::Relaxed);
             Ok(())
         }
     }
@@ -4848,11 +4875,14 @@ impl AgentPlugin {
             if reserved && !self.config.host_tools {
                 error = Some("宿主工具已在配置中关闭（host_tools=false）".to_string());
             } else {
-                match self
-                    .runtime
-                    .block_on(client.call("mcp.tools", json!({"server": name})))
-                {
-                    Ok(value) => {
+                match self.runtime.block_on(async {
+                    tokio::time::timeout(
+                        Duration::from_secs(5),
+                        client.call("mcp.tools", json!({"server": name})),
+                    )
+                    .await
+                }) {
+                    Ok(Ok(value)) => {
                         let value = decode_mcp_value(value);
                         for tool in value
                             .get("tools")
@@ -4885,7 +4915,8 @@ impl AgentPlugin {
                             }));
                         }
                     }
-                    Err(call_error) => error = Some(call_error.to_string()),
+                    Ok(Err(call_error)) => error = Some(call_error.to_string()),
+                    Err(_) => error = Some("读取 MCP 工具超时".to_string()),
                 }
             }
             servers.push(json!({
@@ -6884,6 +6915,21 @@ impl Plugin for AgentPlugin {
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         self.ensure_deferred_host_tools();
+        if self.core_rebuild_pending.load(Ordering::Relaxed) {
+            let active_running = self.runtime.block_on(async {
+                self.state
+                    .lock()
+                    .await
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.running)
+            });
+            if !active_running {
+                if let Err(error) = self.rebuild_core_for_new_sessions() {
+                    log_warn!("会话结束后切换新核心失败：{error}");
+                }
+            }
+        }
         let result = match name {
             "status" => self.status_json(),
             "state" => self.state_json(),
