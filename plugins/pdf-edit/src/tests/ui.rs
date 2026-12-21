@@ -120,6 +120,39 @@ fn web_page_uses_the_host_sdk_for_upload_and_capabilities() {
     );
 }
 
+/// 页面预判「粗体开关能不能点」用的表必须与插件真正认的那张一致（`BOLD_VARIANTS`）：
+/// 两边是同一张标准 14 表的两份写法，谁多一个少一个都会让页面的预判骗人。
+#[test]
+fn page_standard_14_list_matches_the_plugin_bold_table() {
+    let script = read_web("pdf-edit.mjs");
+    let start = script
+        .find("const STANDARD_14 = [")
+        .expect("页面应有 STANDARD_14 表（粗体开关的预判）");
+    let rest = &script[start..];
+    let end = rest.find("];").expect("STANDARD_14 数组应闭合");
+    let mut page: Vec<String> = rest[..end]
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect();
+    let mut plugin: Vec<String> = crate::BOLD_VARIANTS
+        .iter()
+        .map(|(name, _)| name.to_string())
+        .collect();
+    page.sort();
+    plugin.sort();
+    assert_eq!(
+        page, plugin,
+        "页面的 STANDARD_14 与插件的 BOLD_VARIANTS 字体表不一致：改一张就要改另一张"
+    );
+    assert_eq!(
+        page.len(),
+        12,
+        "标准 14 的粗体表是 12 个字体名（含粗体变体）"
+    );
+}
+
 #[test]
 fn vendored_plugin_ui_matches_the_sdk() {
     // 包里那份是 sdk/web 的副本（README：不要手改 vendored 副本，改 sdk/ 后 plugin-tools sync）。

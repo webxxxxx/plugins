@@ -81,7 +81,11 @@ const state = {
   renders: new Map(), // page → { status: 'loading' | 'ready' | 'error', src?, error?, dpi }
   selected: null, // { kind, id } —— 只记当前页上的对象
   busy: false,
-  // 草稿（只在内存）：[{ kind, id, page, item, text, font_size, color, weight }]
+  // 编辑栏上的临时状态（不进草稿）：粗体开关是否点亮、颜色选择器是否动过。
+  boldOn: false,
+  colorTouched: false,
+  // 草稿（只在内存）：[{ kind, id, page, item, text?, font_size?, color?, weight? }]
+  // 只有改过的字段才存在（undefined = 没改）。
   drafts: [],
 };
 
@@ -166,6 +170,7 @@ function resetDoc() {
   state.selected = null;
   state.renders = new Map();
   state.drafts = [];
+  closeEditBar();
   paintDoc();
   paintPage();
   paintDrafts();
@@ -223,12 +228,15 @@ async function renderPage(page, dpi) {
   return ui.blobUrl(id);
 }
 
-/** 翻到第 page 页：渲染过的页直接用缓存，没渲染过才发一次 render；换页清掉选中态。 */
+/** 翻到第 page 页：渲染过的页直接用缓存，没渲染过才发一次 render；换页清掉选中态与编辑器。 */
 async function showPage(page) {
   const pages = state.doc ? state.doc.pages : [];
   if (!pages.length) return;
   const next = Math.min(Math.max(0, page), pages.length - 1);
-  if (next !== state.page) state.selected = null;
+  if (next !== state.page) {
+    state.selected = null;
+    closeEditBar();
+  }
   state.page = next;
   paintPage();
   if (state.renders.has(state.page)) {
@@ -281,12 +289,8 @@ function isSelected(kind, id) {
 
 /** 选中的对象（在当前页里按 kind + id 找回来）；找不到就是 null。 */
 function selectedObject() {
-  const page = pageOf(state.page);
-  if (!page || !state.selected) return null;
-  const group = OBJECT_KINDS.find((entry) => entry.kind === state.selected.kind);
-  if (!group) return null;
-  const item = objectsOf(page, group.field).find((it) => it.id === state.selected.id);
-  return item ? { group, item } : null;
+  if (!state.selected) return null;
+  return findOnPage(state.selected.kind, state.selected.id);
 }
 
 function select(kind, id) {
@@ -294,7 +298,10 @@ function select(kind, id) {
   paintStage();
   paintLists();
   paintSelection();
-  if (kind === 'line') openEditBarAndPreview(kind, id);
+  // 只有文字行能改；选中字段 / 图片就把编辑器收掉，别让上一次的行留在那儿能被「记入」。
+  const found = selectedObject();
+  if (found && found.group.kind === 'line') openEditBar(found);
+  else closeEditBar();
 }
 
 function clearSelection() {
@@ -579,14 +586,13 @@ function paintInspector() {
 
 /* ---- 草稿 ------------------------------------------------------------- */
 
-/** 粗体开关的预判：只有标准 14 字体的行才能点亮粗体。 */
-function boldAllowed(item) {
-  return item && item.kind === 'line' && typeof item.font === 'string' &&
-    STANDARD_14.includes(item.font);
-}
-
-/** CJK 字：宽度大约 1em（与插件侧 `is_cjk` 同一套区段）。 */
+/** CJK 字符：宽度大约 1em（与插件侧 `is_cjk` 同一套区段）。 */
 const CJK_CHAR = /[\u1100-\u11ff\u2e80-\u302f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]/;
+
+/** 标准 14 字体（粗体变体也算）：插件 `bold_variant` 的同一张表，只有这些字体能加粗。 */
+function isStandard14(font) {
+  return typeof font === 'string' && STANDARD_14.includes(font);
+}
 
 /**
  * 一段文字在给定字号下的宽度估算（pt）。页面没有字体度量，只能 CJK 按 1em、
@@ -606,25 +612,21 @@ function lineWidthOf(draft) {
   return page.width - 2 * x;
 }
 
-/** 这条草稿有没有样式改动（字号 / 颜色 / 粗体）。 */
-function styleChanged(draft) {
-  if (draft.font_size !== undefined && draft.font_size !== draft.item.font_size) return true;
-  if (typeof draft.color === 'string' && draft.color !== DEFAULT_COLOR) return true;
-  return draft.weight === 'bold';
+/** 这条草稿有没有样式改动（字号 / 颜色 / 粗体）。草稿里每个字段都只在改过时才存在。 */
+function hasStyleChange(draft) {
+  return draft.font_size !== undefined || draft.color !== undefined || draft.weight !== undefined;
 }
 
 /**
- * 这条草稿会不会把内容改到需要重排：文字变了、且按字号估算的宽度超出行宽。
- * 拿不到行宽时判「不会」（不拿猜的去拦人）。
+ * 这条草稿会不会把内容改到需要重排：文字变了、且按**原字号**估算的宽度超出行宽
+ * （插件测重排用的也是原字号）。拿不到行宽时判「不会」——不拿猜的去拦人。
  */
 function mayNeedReflow(draft) {
-  if (draft.kind !== 'line') return false;
-  const text = draft.text ?? draft.item.text ?? '';
-  if (text === draft.item.text) return false;
+  if (draft.kind !== 'line' || draft.text === undefined) return false;
   const width = lineWidthOf(draft);
   if (width === null) return false;
-  const size = draft.font_size ?? draft.item.font_size ?? 12;
-  return estimateWidth(text, size) > width;
+  const size = draft.item.font_size ?? 12;
+  return estimateWidth(draft.text, size) > width;
 }
 
 /**
@@ -632,54 +634,43 @@ function mayNeedReflow(draft) {
  * 插件侧确实会把这种条目整批打回（重排成多行后样式定位不到），所以要在这里拦下。
  */
 function preflight(draft) {
-  if (!styleChanged(draft)) return '';
-  if (!mayNeedReflow(draft)) return '';
+  if (!hasStyleChange(draft) || !mayNeedReflow(draft)) return '';
   return '这一行既有样式改动、又有要重排的内容改动：请拆成两次提交（先改样式，再改文字）。';
 }
 
 /** 草稿改成什么了（草稿清单那一行的一句摘要）。 */
 function draftSummary(draft) {
-  if (draft.kind !== 'line') return draft.text ?? '';
+  if (draft.kind !== 'line') return '';
   const parts = [];
-  const before = draft.item.text ?? '';
-  const after = draft.text ?? before;
-  if (after !== before) parts.push(`「${clip(before, 14)}」→「${clip(after, 14)}」`);
-  if (draft.font_size !== undefined && draft.font_size !== draft.item.font_size) {
+  if (draft.text !== undefined) {
+    parts.push(`「${clip(draft.item.text ?? '', 14)}」→「${clip(draft.text, 14)}」`);
+  }
+  if (draft.font_size !== undefined) {
     parts.push(`字号 ${draft.item.font_size ?? '?'} → ${draft.font_size}`);
   }
-  if (typeof draft.color === 'string' && draft.color !== DEFAULT_COLOR) parts.push(`颜色 ${draft.color}`);
-  if (draft.weight === 'bold') parts.push('加粗');
-  return parts.length ? parts.join(' · ') : '（还没改）';
+  if (draft.color !== undefined) parts.push(`颜色 ${draft.color}`);
+  if (draft.weight !== undefined) parts.push('加粗');
+  return parts.join(' · ');
 }
 
-function addDraft(kind, id) {
+function draftOf(kind, id) {
+  return state.drafts.find((d) => d.kind === kind && d.id === id) || null;
+}
+
+/** 按 kind + id 在当前页上找对象：`{ group, item }`，找不到是 null。 */
+function findOnPage(kind, id) {
   const page = pageOf(state.page);
   if (!page) return null;
-  const group = OBJECT_KINDS.find((g) => g.kind === kind);
+  const group = OBJECT_KINDS.find((entry) => entry.kind === kind);
+  if (!group) return null;
   const item = objectsOf(page, group.field).find((it) => it.id === id);
-  if (!item) return null;
-  // 同一条草稿只保留一次；后面改就覆盖它。
-  let draft = state.drafts.find((d) => d.kind === kind && d.id === id);
-  if (!draft) {
-    draft = {
-      kind,
-      id,
-      page: state.page,
-      item,
-      text: item.text,
-      font_size: item.font_size,
-      color: undefined,
-      weight: undefined,
-    };
-    state.drafts.push(draft);
-  }
-  paintDrafts();
-  return draft;
+  return item ? { group, item } : null;
 }
 
 function removeDraft(draft) {
   state.drafts = state.drafts.filter((d) => d !== draft);
   paintDrafts();
+  setStatus(`已移除草稿：${draft.id}`);
 }
 
 function paintDrafts() {
@@ -688,7 +679,6 @@ function paintDrafts() {
   if (!host) return;
   host.textContent = '';
   const drafts = state.drafts;
-  $('draft-count').textContent = `草稿 ${drafts.length} 条`;
   $('drafts-count').textContent = drafts.length ? `${drafts.length} 条` : '';
   if (!drafts.length) {
     empty.hidden = false;
@@ -698,39 +688,37 @@ function paintDrafts() {
   // 按页分组显示（一页一个分组头）以便核对。
   const groups = new Map();
   for (const draft of drafts) {
-    const p = draft.page ?? draft.item.page;
-    if (!groups.has(p)) groups.set(p, []);
-    groups.get(p).push(draft);
+    if (!groups.has(draft.page)) groups.set(draft.page, []);
+    groups.get(draft.page).push(draft);
   }
   for (const [p, items] of groups) {
     const head = document.createElement('p');
     head.className = 'group-head';
     head.textContent = `第 ${p + 1} 页 · ${items.length} 条`;
     host.append(head);
-    for (const draft of items) {
-      host.append(draftRow(draft));
-    }
+    for (const draft of items) host.append(draftRow(draft));
   }
 }
 
-/** 一条草稿：左边点开原地改，右边单独移除；预检不过时下面多一行标红。 */
+/** 一条草稿：点它跳到那一页并选中那个对象（原地改），右边是单独移除；预检不过时下面多一行标红。 */
 function draftRow(draft) {
   const row = document.createElement('div');
   row.className = 'draft-row';
   row.dataset.kind = draft.kind;
   row.dataset.id = draft.id;
 
+  const group = OBJECT_KINDS.find((entry) => entry.kind === draft.kind);
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'draft-open';
   const label = document.createElement('span');
   label.className = 'draft-label';
-  label.textContent = `${draft.kind === 'line' ? '文字行' : draft.kind === 'field' ? '字段' : '图片'} ${draft.id}`;
+  label.textContent = `${group ? group.label : draft.kind} ${draft.id}`;
   const summary = document.createElement('span');
   summary.className = 'draft-summary';
   summary.textContent = draftSummary(draft);
   open.append(label, summary);
-  open.addEventListener('click', () => editDraft(draft));
+  open.addEventListener('click', () => focusDraft(draft));
   row.append(open);
 
   const remove = document.createElement('button');
@@ -750,19 +738,10 @@ function draftRow(draft) {
   return row;
 }
 
-function editDraft(draft) {
-  const textarea = $('draftedit-text');
-  textarea.value = draft.text ?? '';
-  $('draftedit').hidden = false;
-  // 点「确认」时把 textarea 的值回写进草稿（原地改就是撤销 + 重来，不做撤销栈）。
-  $('draftedit-apply').onclick = () => {
-    draft.text = textarea.value;
-    $('draftedit').hidden = true;
-    paintDrafts();
-  };
-  $('draftedit-cancel').onclick = () => {
-    $('draftedit').hidden = true;
-  };
+/** 原地改一条草稿：跳到它那一页、选中那个对象；编辑栏会回填草稿里的值。 */
+async function focusDraft(draft) {
+  if (draft.page !== state.page) await showPage(draft.page);
+  select(draft.kind, draft.id);
 }
 
 /* ---- 启动 ------------------------------------------------------------- */
@@ -772,62 +751,70 @@ function setBusy(busy) {
   $('drop').classList.toggle('busy', busy);
 }
 
-/* ---- 文字行编辑栏 ------------------------------------------------------ */
-
-/** 粗体开关当前是不是开着（换一条行时重置）。 */
-let boldOn = false;
+/* ---- 文字行编辑器（在「选中对象」卡里） -------------------------------- */
 
 /** 把粗体开关画成当前状态：不是标准 14 的字体就禁用，并在旁边写明原因。 */
 function paintBoldControl(item) {
-  const canBold = boldAllowed({ kind: 'line', font: item.font });
+  const canBold = isStandard14(item.font);
   const button = $('edit-bold');
   const note = $('edit-bold-note');
   button.disabled = !canBold;
-  button.classList.toggle('on', canBold && boldOn);
-  button.textContent = boldOn ? '已粗体' : '粗体';
+  button.classList.toggle('on', canBold && state.boldOn);
+  button.textContent = state.boldOn ? '已粗体' : '粗体';
   note.hidden = canBold;
   note.textContent = canBold
     ? ''
     : `字体 ${item.font || '（未知）'} 不是标准 14：不能加粗（插件只认标准 14 的粗体变体）`;
 }
 
-/** 打开行内编辑栏（只给文字行）：文本框预填当前文本 + 字号 + 颜色 + 粗体。 */
-function openEditBarAndPreview(kind, id) {
-  const found = selectedObject();
-  if (!found) return;
-  const { item } = found;
-  boldOn = false;
-  const bar = $('editbar');
-  bar.hidden = false;
-  bar.dataset.kind = kind;
-  bar.dataset.id = id;
-  $('editbar-text').value = typeof item.text === 'string' ? item.text : '';
-  $('edit-font-size').value = typeof item.font_size === 'number' ? item.font_size : '';
-  $('edit-color').value = DEFAULT_COLOR;
+/** 打开文字行编辑器：预填当前值；这条已经有草稿就回填草稿里的值（改主意就是原地改）。 */
+function openEditBar(found) {
+  const { group, item } = found;
+  const draft = draftOf(group.kind, item.id);
+  $('editbar').hidden = false;
+  $('editbar-target').textContent = `${group.label} ${item.id}`;
+  $('editbar-text').value = draft?.text ?? item.text ?? '';
+  const size = draft?.font_size ?? item.font_size;
+  $('edit-font-size').value = typeof size === 'number' ? size : '';
+  $('edit-color').value = draft?.color ?? DEFAULT_COLOR;
+  state.colorTouched = draft?.color !== undefined;
+  state.boldOn = draft?.weight === 'bold';
   paintBoldControl(item);
 }
 
-/** 「确认」：把编辑栏里的东西写进那条草稿（整行 text，不暴露 insert / delete）。 */
-function applyEditBar() {
-  const bar = $('editbar');
-  const { kind, id } = bar.dataset;
-  if (!kind || !id) return;
-  const draft = addDraft(kind, id);
-  if (!draft) return;
-  const { item } = draft;
-  draft.text = $('editbar-text').value;
-  // 改动和原来一样就不写进去：草稿只说真改了的东西（未改的字号回到 undefined）。
-  const size = Number($('edit-font-size').value);
-  draft.font_size = Number.isFinite(size) && size > 0 && size !== item.font_size ? size : undefined;
-  const color = $('edit-color').value;
-  draft.color = color !== DEFAULT_COLOR ? color : undefined;
-  draft.weight = boldOn && boldAllowed({ kind, font: item.font }) ? 'bold' : undefined;
-  paintDrafts();
-}
-
-/** 关掉行内编辑栏。 */
+/** 关掉编辑器，顺手把编辑栏上的临时状态清掉。 */
 function closeEditBar() {
   $('editbar').hidden = true;
+  state.colorTouched = false;
+  state.boldOn = false;
+}
+
+/**
+ * 「记入草稿」：只把真改过的字段写进草稿（整行 text，不暴露 insert / delete）。
+ * 全都改回原值 → 这条草稿删掉（等于撤销）；本来没草稿就什么都不建，不攒空条目。
+ */
+function applyEditBar() {
+  const found = selectedObject();
+  if (!found || found.group.kind !== 'line') return;
+  const { item } = found;
+  const sizeRaw = Number($('edit-font-size').value);
+  const changes = {
+    text: $('editbar-text').value !== (item.text ?? '') ? $('editbar-text').value : undefined,
+    font_size:
+      Number.isFinite(sizeRaw) && sizeRaw > 0 && sizeRaw !== item.font_size ? sizeRaw : undefined,
+    color: state.colorTouched ? $('edit-color').value : undefined,
+    weight: state.boldOn && isStandard14(item.font) ? 'bold' : undefined,
+  };
+  const existing = draftOf('line', item.id);
+  if (Object.values(changes).every((v) => v === undefined)) {
+    if (existing) removeDraft(existing);
+    else setStatus('这一行没有改动，还没进草稿。');
+    return;
+  }
+  if (existing) Object.assign(existing, changes);
+  else state.drafts.push({ kind: 'line', id: item.id, page: state.page, item, ...changes });
+  paintDrafts();
+  setStatus(`已记进草稿：${item.id}`);
 }
 
 function bind() {
@@ -896,11 +883,15 @@ function bind() {
     renderIntoCache(state.page, 72);
   });
 
-  // 文字行编辑栏：粗体开关 / 确认 / 取消。
+  // 文字行编辑器：粗体开关（只有标准 14 的行能点）/ 颜色动过没 / 记入草稿 / 取消。
   $('edit-bold').addEventListener('click', () => {
-    boldOn = !boldOn;
     const found = selectedObject();
-    if (found) paintBoldControl(found.item);
+    if (!found || found.group.kind !== 'line') return;
+    state.boldOn = !state.boldOn;
+    paintBoldControl(found.item);
+  });
+  $('edit-color').addEventListener('input', () => {
+    state.colorTouched = true;
   });
   $('edit-apply').addEventListener('click', applyEditBar);
   $('edit-cancel').addEventListener('click', closeEditBar);

@@ -1741,23 +1741,29 @@ fn make_font_bold(
     Ok(())
 }
 
+/// 标准 14 字体 → 粗体变体的整张表。网页端「粗体开关能不能点」靠同一张表预判
+/// （`package/payload/web/pdf-edit.mjs` 的 `STANDARD_14`），`tests::ui` 有 drift 断言 —— 加字体只改这里。
+const BOLD_VARIANTS: &[(&str, &str)] = &[
+    ("Helvetica", "Helvetica-Bold"),
+    ("Helvetica-Oblique", "Helvetica-BoldOblique"),
+    ("Helvetica-Bold", "Helvetica-Bold"),
+    ("Helvetica-BoldOblique", "Helvetica-BoldOblique"),
+    ("Times-Roman", "Times-Bold"),
+    ("Times-Italic", "Times-BoldItalic"),
+    ("Times-Bold", "Times-Bold"),
+    ("Times-BoldItalic", "Times-BoldItalic"),
+    ("Courier", "Courier-Bold"),
+    ("Courier-Oblique", "Courier-BoldOblique"),
+    ("Courier-Bold", "Courier-Bold"),
+    ("Courier-BoldOblique", "Courier-BoldOblique"),
+];
+
 /// 标准 14 字体 → 粗体变体；不是标准 14 → None。
 fn bold_variant(base: &str) -> Option<&'static str> {
-    match base {
-        "Helvetica" => Some("Helvetica-Bold"),
-        "Helvetica-Oblique" => Some("Helvetica-BoldOblique"),
-        "Helvetica-Bold" => Some("Helvetica-Bold"),
-        "Helvetica-BoldOblique" => Some("Helvetica-BoldOblique"),
-        "Times-Roman" => Some("Times-Bold"),
-        "Times-Italic" => Some("Times-BoldItalic"),
-        "Times-Bold" => Some("Times-Bold"),
-        "Times-BoldItalic" => Some("Times-BoldItalic"),
-        "Courier" => Some("Courier-Bold"),
-        "Courier-Oblique" => Some("Courier-BoldOblique"),
-        "Courier-Bold" => Some("Courier-Bold"),
-        "Courier-BoldOblique" => Some("Courier-BoldOblique"),
-        _ => None,
-    }
+    BOLD_VARIANTS
+        .iter()
+        .find(|(name, _)| *name == base)
+        .map(|(_, bold)| *bold)
 }
 
 /// 把 inspect 的片段 id（`p{页}-t{序号}`）解析成「页（0 起）+ 该片段文本」。

@@ -18,7 +18,6 @@
     <span class="chip" id="doc-name">还没有文件</span>
     <span class="chip" id="doc-pages">页数 –</span>
     <span class="chip" id="doc-size">大小 –</span>
-    <span class="chip" id="draft-count">草稿 0 条</span>
   </div>
 </header>
 
@@ -70,6 +69,18 @@
       <div class="card-head"><strong>选中对象</strong></div>
       <dl class="facts" id="sel-facts"></dl>
       <p class="empty" id="sel-empty">在渲染图上点一个框，或从下面的清单里选一项；点空白处取消选中。</p>
+      <div class="editbar" id="editbar" hidden>
+        <p class="editbar-head" id="editbar-target"></p>
+        <label class="edit-row">文本<input type="text" id="editbar-text" placeholder="整行文本"></label>
+        <label class="edit-row">字号<input type="number" id="edit-font-size" min="1" step="0.5"></label>
+        <label class="edit-row">颜色<input type="color" id="edit-color"></label>
+        <label class="edit-row">粗体<button type="button" id="edit-bold" disabled>粗体</button></label>
+        <p class="edit-note" id="edit-bold-note" hidden></p>
+        <div class="editbar-actions">
+          <button type="button" id="edit-apply" class="primary small">记入草稿</button>
+          <button type="button" id="edit-cancel" class="ghost small">取消</button>
+        </div>
+      </div>
     </section>
 
     <section class="card">
@@ -89,37 +100,19 @@
     </section>
 
     <section class="card memory-note">
-      <p class="empty">草稿只在内存：刷新页面会丢。<br><span id="memory-warning">若源 blob 过期，重新上传这份 PDF。</span></p>
+      <p class="empty">草稿只在内存：刷新页面会丢。若源 blob 过期，重新上传这份 PDF。</p>
     </section>
 
-    <section class="card drafts">
+    <section class="card">
       <div class="card-head">
         <strong>草稿清单</strong>
         <span class="muted" id="drafts-count"></span>
       </div>
       <div class="draft-list" id="draft-list"></div>
-      <p class="empty" id="drafts-empty">还没有草稿：点一段文字、一个字段或一张图试试。</p>
+      <p class="empty" id="drafts-empty">还没有草稿：点一段文字试试（字段与图片的草稿由后面的票补）。</p>
     </section>
   </aside>
 </main>
-
-<!-- 文字行的行内编辑：文本框（预填当前文本）+ 字号 + 颜色 + 粗体开关 -->
-<div class="editbar" id="editbar" hidden>
-  <input type="text" id="editbar-text" class="small" placeholder="整行文本">
-  <input type="number" id="edit-font-size" class="small" min="1" step="0.5" title="新字号">
-  <input type="color" id="edit-color" title="新颜色">
-  <button type="button" id="edit-bold" class="ghost small" disabled>粗体</button>
-  <span class="edit-note" id="edit-bold-note" hidden></span>
-  <button type="button" id="edit-apply" class="primary small">确认</button>
-  <button type="button" id="edit-cancel" class="ghost small">取消</button>
-</div>
-
-<!-- 草稿的编辑行：点「改」时弹出一个文本框 -->
-<div class="draftedit" id="draftedit" hidden>
-  <textarea id="draftedit-text" rows="3"></textarea>
-  <button type="button" id="draftedit-apply" class="primary small">确认</button>
-  <button type="button" id="draftedit-cancel" class="ghost small">取消</button>
-</div>
 
 <script type="module" src="pdf-edit.mjs"></script>
 </body>
