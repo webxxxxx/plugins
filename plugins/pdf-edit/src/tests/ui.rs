@@ -233,6 +233,83 @@ fn page_maps_structured_edit_errors_back_to_drafts() {
 }
 
 #[test]
+fn page_form_field_and_image_drafts_match_the_edit_contract() {
+    // 票 10：表单字段按 `type` 出控件（`choice` 只能从 inspect 的 `options` 里选，
+    // `signature` / `unknown` 只读并写明原因）；图片只做「上传新图替换」，草稿写成
+    // `images[]` 的 `{id, path: {$blob}}`、不带 `bbox`。钉的是「页面 ↔ 插件契约」这几格，
+    // 页面交互本身由票 13 的 headless 浏览器回归覆盖。
+    let script = read_web("pdf-edit.mjs");
+    let html = read_web("index.html");
+
+    // 三类可编辑字段各出对应控件，下拉的候选值来自 `fields[].options`（不手填值）。
+    for needle in ["'checkbox'", "'choice'"] {
+        assert!(
+            script.contains(needle),
+            "页面应按字段 type 出控件（缺 {needle}）"
+        );
+    }
+    assert!(
+        html.contains("<select"),
+        "choice 字段应出下拉（<select>），而不是让人手填值"
+    );
+    assert!(
+        script.contains(".options"),
+        "choice 的候选项应取自 inspect 回来的 fields[].options"
+    );
+    // signature / unknown 只显示、不可编辑，并且把原因说出来（不静默留个空控件）。
+    for kind in ["signature", "unknown"] {
+        assert!(
+            script.contains(kind),
+            "页面应显式处理 {kind} 字段（不可编辑 + 说明）"
+        );
+    }
+    assert!(
+        script.contains("不支持改写"),
+        "不可编辑的字段类型要给出原因，而不是留个点不动的控件"
+    );
+
+    // 字段草稿进 `fields[]` 的 `{id, value}`，图片草稿进 `images[]` 的 `{id, path: {$blob}}`。
+    let fields_push = script
+        .lines()
+        .find(|line| line.contains("fields.push("))
+        .expect("draftArgs 应把字段草稿拼成 fields[]");
+    assert!(
+        fields_push.contains("id: draft.id") && fields_push.contains("value: draft.value"),
+        "字段草稿应是 {{id, value}}: {fields_push}"
+    );
+    let images_push = script
+        .lines()
+        .find(|line| line.contains("images.push("))
+        .expect("draftArgs 应把图片草稿拼成 images[]");
+    assert!(
+        images_push.contains("blobArg(draft.blobId)"),
+        "图片草稿的 path 应是上传来的 blob: {images_push}"
+    );
+    assert!(
+        !images_push.contains("bbox"),
+        "图片替换草稿不带 bbox（保持原位置与原显示尺寸）: {images_push}"
+    );
+
+    // 两个编辑块都在「选中对象」卡里：字段一块、图片一块；图片那块走 uploadBlob 上传新图。
+    for id in ["fieldbar", "imagebar", "image-file"] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "index.html 应有 id={id} 的元素"
+        );
+    }
+    assert!(
+        script.contains("uploadBlob("),
+        "替换图片要走宿主的上传（ui.uploadBlob）"
+    );
+
+    // 「新增图片（拖框定位）」是下一版的事：这一版不许出现这个入口。
+    assert!(
+        !html.contains("新增图片") && !script.contains("新增图片"),
+        "这一版不做「新增图片」入口（Out of Scope 第 1 条）"
+    );
+}
+
+#[test]
 fn vendored_plugin_ui_matches_the_sdk() {
     // 包里那份是 sdk/web 的副本（README：不要手改 vendored 副本，改 sdk/ 后 plugin-tools sync）。
     // 在仓库外跑测试时没有 sdk/ 可比，那时明确打印「跳过」，不静默变绿。

@@ -221,6 +221,9 @@ button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accen
 .edit-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .edit-row input { flex: 1 1 auto; min-width: 0; font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .edit-row input[type="color"] { flex: 0 0 auto; width: 32px; height: 26px; padding: 2px; }
+.edit-row input[type="checkbox"] { flex: 0 0 auto; width: 15px; height: 15px; padding: 0; }
+.edit-row input[type="file"] { flex: 1 1 auto; padding: 0; border: 0; background: transparent; font-size: 11px; }
+.edit-row select { flex: 1 1 auto; min-width: 0; font: inherit; padding: 3px 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .edit-note { margin: 0; color: var(--warn); font-size: 12px; }
 .editbar-actions { display: flex; gap: 6px; }
 #edit-bold.on { background: var(--soft); color: var(--accent); border-color: var(--accent); }

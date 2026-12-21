@@ -83,6 +83,25 @@
           <button type="button" id="edit-cancel" class="ghost small">取消</button>
         </div>
       </div>
+      <div class="editbar" id="fieldbar" hidden>
+        <p class="editbar-head" id="fieldbar-target"></p>
+        <label class="edit-row" id="field-row-text" hidden>值<input type="text" id="field-text" placeholder="字段值"></label>
+        <label class="edit-row" id="field-row-checkbox" hidden>勾选<input type="checkbox" id="field-checkbox"></label>
+        <label class="edit-row" id="field-row-choice" hidden>选项<select id="field-choice"></select></label>
+        <p class="edit-note" id="field-note" hidden></p>
+        <div class="editbar-actions">
+          <button type="button" id="field-apply" class="primary small">记入草稿</button>
+          <button type="button" id="field-cancel" class="ghost small">取消</button>
+        </div>
+      </div>
+      <div class="editbar" id="imagebar" hidden>
+        <p class="editbar-head" id="imagebar-target"></p>
+        <label class="edit-row">新图<input type="file" id="image-file" accept="image/png,image/jpeg"></label>
+        <p class="edit-note" id="image-note"></p>
+        <div class="editbar-actions">
+          <button type="button" id="image-remove" class="ghost small" hidden>移除这条草稿</button>
+        </div>
+      </div>
     </section>
     <section class="card">
       <div class="card-head">
@@ -110,7 +129,7 @@
         <span class="muted" id="drafts-count"></span>
       </div>
       <div class="draft-list" id="draft-list"></div>
-      <p class="empty" id="drafts-empty">还没有草稿：点一段文字试试（字段与图片的草稿由后面的票补）。</p>
+      <p class="empty" id="drafts-empty">还没有草稿：点一段文字、一个表单字段或一张图片试试。</p>
     </section>
 
     <section class="card">

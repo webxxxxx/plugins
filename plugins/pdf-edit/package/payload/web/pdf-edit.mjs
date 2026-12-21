@@ -1,9 +1,10 @@
 // pdf-edit 网页：上传 PDF → 按需渲染当前页 → 把 inspect 的 bbox 叠成框点选；
-// 选中的文字行可以整行改文本、改字号 / 颜色 / 粗体，改动攒进内存里的草稿清单（票 09）；
+// 选中的文字行可以整行改文本、改字号 / 颜色 / 粗体（票 09）；表单字段按 type 出控件
+// （text 输入框 / checkbox 勾选 / choice 用 inspect 的 options 出下拉，signature / unknown 只读），
+// 图片只能上传新图替换、保持原位置与原显示尺寸（票 10）—— 改动都攒进内存里的草稿清单。
 // 点「保存」把全部草稿一次 `edit`（output: "blob"）提交并下载改好的 PDF，点「另存」写到
 // write_root 下的相对路径（票 11）—— 提交成功后源换成刚产出的文件，草稿清空，重新 inspect + 渲染。
 // 提交失败时把结构化的 `errors[]` 按 `kind` + 下标指回草稿项标红，映射不上的列在页面顶部（票 12）。
-// 表单字段与图片的草稿由后面的票补上。
 //
 // 文件怎么进来：浏览器先把文件上传成宿主内容库里的一个 blob（plugin-ui.mjs 的 uploadBlob），
 // 拿到 `sha256:…`；调用 inspect / render / edit 时把 `ui.blobArg(id)` 塞进 path，宿主把它解析成
@@ -376,9 +377,22 @@ function select(kind, id) {
   paintStage();
   paintLists();
   paintSelection();
-  // 只有文字行能改；选中字段 / 图片就把编辑器收掉，别让上一次的行留在那儿能被「记入」。
+  // 按对象类型打开对应的编辑块；不可改的对象就把编辑块收掉，
+  // 别让上一次的行 / 字段留在那儿能被「记入」。
   const found = selectedObject();
-  if (found && found.group.kind === 'line') openEditBar(found);
+  if (found) openBarFor(found);
+  else closeEditBar();
+}
+
+/** 按对象类型打开对应的编辑块：文字行 / 表单字段 / 图片替换（先全收掉，只留这一块）。 */
+function openBarFor(found) {
+  $('editbar').hidden = true;
+  $('fieldbar').hidden = true;
+  $('imagebar').hidden = true;
+  const kind = found.group.kind;
+  if (kind === 'line') openEditBar(found);
+  else if (kind === 'field') openFieldBar(found);
+  else if (kind === 'image') openImageBar(found);
   else closeEditBar();
 }
 
@@ -720,6 +734,10 @@ function preflight(draft) {
 
 /** 草稿改成什么了（草稿清单那一行的一句摘要）。 */
 function draftSummary(draft) {
+  if (draft.kind === 'field') {
+    return `${fieldDisplay(draft.item, draft.item.value)} → ${fieldDisplay(draft.item, draft.value)}`;
+  }
+  if (draft.kind === 'image') return `换成 ${draft.fileName}（保持原位置与尺寸）`;
   if (draft.kind !== 'line') return '';
   const parts = [];
   if (draft.text !== undefined) {
@@ -751,6 +769,9 @@ function removeDraft(draft) {
   state.drafts = state.drafts.filter((d) => d !== draft);
   paintErrorMarks();
   refreshFailureNote();
+  // 移除的正好是当前选中的对象 → 编辑块也要跟着回到「还没草稿」的样子。
+  const found = selectedObject();
+  if (found && found.group.kind === draft.kind && found.item.id === draft.id) openBarFor(found);
   setStatus(`已移除草稿：${draft.id}`);
 }
 
@@ -1258,9 +1279,11 @@ function openEditBar(found) {
   paintBoldControl(item);
 }
 
-/** 关掉编辑器，顺手把编辑栏上的临时状态清掉。 */
+/** 关掉编辑块（文字行 / 字段 / 图片三块都收），顺手把编辑栏上的临时状态清掉。 */
 function closeEditBar() {
   $('editbar').hidden = true;
+  $('fieldbar').hidden = true;
+  $('imagebar').hidden = true;
   state.colorTouched = false;
   state.boldOn = false;
 }
@@ -1296,6 +1319,183 @@ function applyEditBar() {
   paintErrorMarks();
   refreshFailureNote();
   setStatus(`已记进草稿：${item.id}`);
+}
+
+/* ---- 表单字段与图片替换（票 10，同样在「选中对象」卡里） ---------------- */
+
+/** 插件能改写的字段类型（`edit` 只写 text / checkbox / choice 的 /V /AS /I）。 */
+const FIELD_EDITABLE = ['text', 'checkbox', 'choice'];
+
+/** 其余类型只读显示，并把原因写出来（不静默留个点不动的控件）。 */
+const FIELD_READONLY_NOTE =
+  'signature / unknown 这类字段不支持改写：插件只写 text / checkbox / choice 的 /V。';
+
+/** 字段值的显示口径：下拉优先显示显示值（导出值不同时括在后面），其余照原样。 */
+function fieldDisplay(item, value) {
+  if (item && item.type === 'choice' && Array.isArray(item.options)) {
+    const hit = item.options.find((option) => option.value === value);
+    if (hit && hit.label && hit.label !== hit.value) return `${hit.label}（${hit.value}）`;
+  }
+  return fieldValue(value);
+}
+
+function setFieldNote(note) {
+  const box = $('field-note');
+  box.textContent = note || '';
+  box.hidden = !note;
+}
+
+/**
+ * 把下拉填成 inspect 回来的 `options`：只能从 `/Opt` 里选（不让人手填注定被打回的值）。
+ * 返回候选个数 —— 0 表示这个字段没有 `/Opt`，没得选。
+ */
+function fillChoiceOptions(item, draft) {
+  const select = $('field-choice');
+  select.textContent = '';
+  const options = Array.isArray(item.options) ? item.options : [];
+  const current = draft ? draft.value : item.value;
+  const matched = options.some((option) => option.value === current);
+  if (!matched) {
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = options.length ? '（先选一个候选值）' : '（这个字段没有 /Opt）';
+    none.disabled = true;
+    none.selected = true;
+    select.append(none);
+  }
+  for (const option of options) {
+    const el = document.createElement('option');
+    el.value = option.value;
+    el.textContent = option.label || option.value;
+    select.append(el);
+  }
+  select.value = matched ? current : '';
+  return options.length;
+}
+
+/** 打开表单字段编辑器：按 `type` 出控件；signature / unknown 只说明不可编辑。 */
+function openFieldBar(found) {
+  const { group, item } = found;
+  const draft = draftOf('field', item.id);
+  const type = item.type || 'unknown';
+  const editable = FIELD_EDITABLE.includes(type);
+  $('fieldbar').hidden = false;
+  $('fieldbar-target').textContent =
+    `${group.label} ${item.id} · ${item.name || '（无名）'} · ${type}`;
+  $('field-row-text').hidden = !(editable && type === 'text');
+  $('field-row-checkbox').hidden = !(editable && type === 'checkbox');
+  $('field-row-choice').hidden = !(editable && type === 'choice');
+  $('field-apply').hidden = !editable;
+  $('field-apply').disabled = false;
+  setFieldNote('');
+  if (!editable) {
+    setFieldNote(FIELD_READONLY_NOTE);
+    return;
+  }
+  if (type === 'text') {
+    $('field-text').value = String((draft ? draft.value : item.value) ?? '');
+  } else if (type === 'checkbox') {
+    $('field-checkbox').checked = Boolean(draft ? draft.value : item.value);
+  } else if (!fillChoiceOptions(item, draft)) {
+    setFieldNote('这个下拉字段没有 /Opt 候选值：没有可选项，改不了。');
+    $('field-apply').disabled = true;
+  }
+}
+
+/**
+ * 「记入草稿」：值改回原值就删掉这条草稿（等于撤销），没改就不攒空条目。
+ * 草稿的 `value` 就是 `edit` 的 `fields[].value`：文本 / 下拉是字符串，勾选框是布尔。
+ */
+function applyFieldBar() {
+  const found = selectedObject();
+  if (!found || found.group.kind !== 'field') return;
+  const { item } = found;
+  const type = item.type || 'unknown';
+  let value;
+  if (type === 'text') value = $('field-text').value;
+  else if (type === 'checkbox') value = $('field-checkbox').checked;
+  else if (type === 'choice') {
+    value = $('field-choice').value;
+    if (!value) {
+      setStatus('先从下拉里选一个候选值（只能是这个字段 /Opt 里的项）。');
+      return;
+    }
+  } else return;
+  const existing = draftOf('field', item.id);
+  if (value === item.value) {
+    if (existing) removeDraft(existing);
+    else setStatus('这个字段没有改动，还没进草稿。');
+    return;
+  }
+  if (existing) existing.value = value;
+  else state.drafts.push({ kind: 'field', id: item.id, page: state.page, item, value });
+  paintErrorMarks();
+  refreshFailureNote();
+  setStatus(`已记进草稿：${item.id}`);
+}
+
+function paintImageNote(draft) {
+  $('image-remove').hidden = !draft;
+  $('image-note').textContent = draft
+    ? `已选新图：${draft.fileName}（提交时保持原位置与原显示尺寸）`
+    : '上传新图替换：默认保持原位置与原显示尺寸（不提供拖框定位）。只收 PNG / JPEG。';
+}
+
+/** 打开图片替换：上传新图 → 草稿；位置与尺寸保持原样。 */
+function openImageBar(found) {
+  const { group, item } = found;
+  $('imagebar').hidden = false;
+  $('imagebar-target').textContent = `${group.label} ${item.id} · ${item.name || '（无名）'}`;
+  $('image-file').value = '';
+  paintImageNote(draftOf('image', item.id));
+}
+
+function isReplaceableImage(file) {
+  if (!file) return false;
+  if (['image/png', 'image/jpeg'].includes(file.type)) return true;
+  return /\.(png|jpe?g)$/i.test(file.name || '');
+}
+
+/**
+ * 选好新图 → 上传成宿主 blob → 草稿记 `blobId`（`edit` 的 `images[].path` 吃 `{$blob: id}`）。
+ * 不给 `bbox`：这一版只做替换，位置与尺寸沿用原图。
+ */
+async function replaceImage(file) {
+  if (state.busy) return;
+  const found = selectedObject();
+  if (!found || found.group.kind !== 'image') return;
+  if (!isReplaceableImage(file)) {
+    setStatus('替换用的新图只收 PNG / JPEG（插件解不了别的格式）。', 'bad');
+    return;
+  }
+  setBusy(true);
+  setStatus(`上传新图 ${file.name}…`);
+  try {
+    const meta = await ui.uploadBlob(file);
+    const { item } = found;
+    const existing = draftOf('image', item.id);
+    if (existing) {
+      existing.blobId = meta.id;
+      existing.fileName = file.name;
+    } else {
+      state.drafts.push({
+        kind: 'image',
+        id: item.id,
+        page: state.page,
+        item,
+        blobId: meta.id,
+        fileName: file.name,
+      });
+    }
+    paintErrorMarks();
+    refreshFailureNote();
+    paintImageNote(draftOf('image', item.id));
+    setStatus(`已记进草稿：${item.id} 换成 ${file.name}`, 'ok');
+  } catch (error) {
+    setStatus(`上传新图失败：${explain(errorText(error))}`, 'bad');
+  } finally {
+    setBusy(false);
+  }
 }
 
 function bind() {
@@ -1376,6 +1576,22 @@ function bind() {
   });
   $('edit-apply').addEventListener('click', applyEditBar);
   $('edit-cancel').addEventListener('click', closeEditBar);
+
+  // 表单字段：按 type 出的控件（下拉只能是 options 里的项）→ 记入草稿 / 取消。
+  $('field-apply').addEventListener('click', applyFieldBar);
+  $('field-cancel').addEventListener('click', closeEditBar);
+  // 图片替换：选好新图就上传成 blob 并记草稿；草稿可单独移除。
+  $('image-file').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (file) replaceImage(file);
+    event.target.value = '';
+  });
+  $('image-remove').addEventListener('click', () => {
+    const found = selectedObject();
+    if (!found || found.group.kind !== 'image') return;
+    const draft = draftOf('image', found.item.id);
+    if (draft) removeDraft(draft);
+  });
 
   // 保存（下载）/ 另存（write_root 落盘）：都是一次 edit 把全部草稿提交。
   $('btn-save').addEventListener('click', () => commit('save'));
