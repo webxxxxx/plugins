@@ -350,7 +350,7 @@ impl SkillTool {
 /// 按字符预算截断技能正文；截断时保留资源目录提示，便于按需读取技能资源。
 pub(crate) fn truncate_skill_body(skill: &Skill, max_chars: usize) -> String {
     let total = skill.body.chars().count();
-    if max_chars == 0 || total <= max_chars {
+    if total <= max_chars {
         return skill.body.clone();
     }
     let mut clipped: String = skill.body.chars().take(max_chars).collect();

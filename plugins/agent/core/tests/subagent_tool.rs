@@ -145,13 +145,31 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
             && name.as_deref() == Some("Inspect workspace")
     )));
     assert!(payload["usage"]["total_tokens"].as_u64().unwrap_or(0) >= 2);
+    let mut keys: Vec<&str> = payload
+        .as_object()
+        .expect("payload object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec![
+            "access",
+            "output",
+            "session_id",
+            "stats",
+            "status",
+            "usage",
+            "workspace"
+        ]
+    );
     assert!(payload.get("events").is_none(), "父会话不应再收到 Debug 事件列表");
     assert_eq!(payload["status"], "completed");
-    assert_eq!(payload["output_truncated"], false);
-    assert!(payload["output_spill_path"].is_null());
     assert!(payload["stats"]["events"].as_u64().unwrap_or(0) > 0);
-    assert_eq!(payload["stats"]["turn_finished"], true);
-    assert_eq!(payload["stats"]["errors"], 0);
+    assert_eq!(payload["stats"]["cancelled"], false);
+    assert!(payload["stats"]["tool_calls"].is_u64());
+    assert!(payload["stats"]["compactions"].is_u64());
 
     let approvals = approvals.lock().expect("approvals");
     assert!(
@@ -199,17 +217,20 @@ async fn large_subagent_output_is_spilled_and_parent_receives_bounded_payload() 
     let result = tool_message(&requests[2], "sub_call");
     let payload: Value = serde_json::from_str(&result.content).expect("subagent JSON result");
     assert_eq!(payload["status"], "completed");
-    assert_eq!(payload["output_truncated"], true);
     assert!(payload.get("events").is_none());
-    let spill_path = payload["output_spill_path"]
-        .as_str()
-        .expect("spill path in payload");
-    let saved = std::fs::read_to_string(spill_path).expect("spill file");
-    assert_eq!(saved, huge_output);
     let output = payload["output"].as_str().expect("output");
     assert!(output.contains("full content saved to:"));
     assert!(output.chars().count() < 12_000);
     assert!(output.contains("END_OF_REPORT"));
+    let spill_path = output
+        .split("full content saved to: ")
+        .nth(1)
+        .expect("spill locator")
+        .split(" ...]")
+        .next()
+        .expect("spill path");
+    let saved = std::fs::read_to_string(spill_path).expect("spill file");
+    assert_eq!(saved, huge_output);
     assert!(payload["stats"]["events"].as_u64().unwrap_or(0) > 0);
     parent.close();
 }
@@ -253,11 +274,10 @@ async fn large_subagent_output_truncates_when_parent_spill_is_unavailable() {
     let requests = requests.lock().expect("requests");
     let result = tool_message(&requests[2], "sub_call");
     let payload: Value = serde_json::from_str(&result.content).expect("subagent JSON result");
-    assert_eq!(payload["output_truncated"], true);
-    assert!(payload["output_spill_path"].is_null());
     let output = payload["output"].as_str().expect("output");
     assert!(output.contains("未配置 spill 存储"));
     assert!(output.chars().count() < 12_000);
+    assert_eq!(payload["stats"]["cancelled"], false);
     parent.close();
 }
 
@@ -497,7 +517,6 @@ async fn model_calls_subagent_tool_for_write_subagent_in_worktree() {
     assert_eq!(payload["access"], "write");
     assert_eq!(payload["workspace"], worktree.to_string_lossy().as_ref());
     assert!(payload.get("events").is_none());
-    assert_eq!(payload["stats"]["turn_finished"], true);
     assert!(payload["stats"]["tool_calls"].as_u64().unwrap_or(0) >= 1);
 
     let approvals = approvals.lock().expect("approvals");
