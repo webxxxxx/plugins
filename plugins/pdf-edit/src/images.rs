@@ -328,10 +328,11 @@ fn offset_matrix(desired: [f64; 6], ctm: &[f64; 6]) -> Result<[f64; 6], String> 
 
 // ---------- edit：替换 / 新增 ----------
 
-/// 一条图片改动：`path` 是源图片；给 `id` 是替换（可带 `bbox` 重设位置尺寸），
+/// 一条图片改动：`path` 是源图片（磁盘路径字符串，或宿主解析过的 blob 对象
+/// `{"$blob": id, "path": …}`）；给 `id` 是替换（可带 `bbox` 重设位置尺寸），
 /// 只给 `bbox` 是在 `page`（缺省 0）上新增。
 pub(crate) struct ImageEdit {
-    pub path: String,
+    pub path: Value,
     pub id: Option<String>,
     pub bbox: Option<[f64; 4]>,
     pub page: u32,
@@ -356,10 +357,15 @@ pub(crate) fn parse_image_edits(value: Option<&Value>) -> Result<Vec<ImageEdit>,
             .ok_or_else(|| format!("images[{i}] 必须是对象"))?;
         let path = obj
             .get("path")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("images[{i}] 需要 path（源图片文件）"))?
-            .to_string();
+            .filter(|v| match v {
+                Value::String(s) => !s.is_empty(),
+                Value::Object(_) => true,
+                _ => false,
+            })
+            .ok_or_else(|| {
+                format!("images[{i}] 需要 path（源图片文件，或网页端的 {{\"$blob\": id}}）")
+            })?
+            .clone();
         let id = obj.get("id").and_then(Value::as_str).map(str::to_string);
         let bbox = match obj.get("bbox") {
             None | Some(Value::Null) => None,

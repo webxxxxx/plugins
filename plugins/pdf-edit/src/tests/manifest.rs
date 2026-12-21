@@ -79,8 +79,8 @@ fn manifest_edit_input_schema_declares_fields_and_images_at_top_level() {
     // 顶层 additionalProperties: false 下多出来的两个参数必须真的在顶层。
     assert_eq!(props["fields"]["type"], "array", "fields 是数组");
     assert_eq!(props["images"]["type"], "array", "images 是数组");
-    assert_eq!(
-        props["images"]["items"]["properties"]["path"]["type"], "string",
+    assert!(
+        props["images"]["items"]["properties"].get("path").is_some(),
         "images[] 的 items 应声明 path"
     );
     assert_eq!(
@@ -190,4 +190,41 @@ fn manifest_edit_desc_scopes_unchanged_operators_to_in_place_edits() {
         desc.contains("字距") && desc.contains("不保留"),
         "desc 应说明原字距数字不保留: {desc}"
     );
+}
+
+// ---------- 5. 路径参数（path / images[].path）接受 blob 对象 ----------
+
+#[test]
+fn manifest_path_params_accept_blob_objects() {
+    let m = manifest();
+    let inspect = capability(&m, "inspect");
+    let edit = capability(&m, "edit");
+    let edit_props = &edit["inputSchema"]["properties"];
+    let paths: [(&str, &Value); 3] = [
+        (
+            "inspect.path",
+            &inspect["inputSchema"]["properties"]["path"],
+        ),
+        ("edit.path", &edit_props["path"]),
+        (
+            "edit.images[].path",
+            &edit_props["images"]["items"]["properties"]["path"],
+        ),
+    ];
+    for (which, schema) in paths {
+        let types = schema["type"].as_array().unwrap_or_else(|| {
+            panic!("{which} 的 type 应是数组（string 与 object 都收）: {schema}")
+        });
+        assert!(
+            types.iter().any(|t| t == "string") && types.iter().any(|t| t == "object"),
+            "{which} 应同时接受路径字符串与 blob 对象: {schema}"
+        );
+        let desc = schema["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{which} 应有 description"));
+        assert!(
+            desc.contains("$blob"),
+            "{which} 的描述应写明网页端传 {{\"$blob\": …}}: {desc}"
+        );
+    }
 }

@@ -321,6 +321,27 @@ fn edit_rejects_image_path_escaping_read_root() {
     );
 }
 
+#[test]
+fn edit_accepts_image_blob_path_and_bypasses_read_root() {
+    let (mut app, read_root, write_root) = image_app("images-blob");
+    // 宿主把上传的图落在 temp（不在 read_root 之下）：`{"$blob": id, "path": <副本>}`。
+    let outside = read_root.parent().expect("父目录").join("uploaded.png");
+    write_png(&outside, 4, 4);
+    let out = run_edit(
+        &mut app,
+        serde_json::json!({
+            "path": "image.pdf",
+            "out": "blob-image.pdf",
+            "images": [{
+                "path": { "$blob": "sha256:bb", "path": outside.to_string_lossy() },
+                "bbox": [10.0, 10.0, 20.0, 20.0],
+            }],
+        }),
+    );
+    assert_eq!(out["images"], 1, "blob 图应被嵌进去: {out}");
+    assert!(write_root.join("blob-image.pdf").exists(), "应生成输出文件");
+}
+
 // ---------- 6. edits + images 的原子性 ----------
 
 #[test]

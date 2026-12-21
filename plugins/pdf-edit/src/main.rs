@@ -68,11 +68,32 @@ impl PdfEdit {
     /// 把 arguments.path 解析成真实路径：相对路径从 read_root 解析；
     /// read_root 非空时拒绝越界（`..` 逃逸 / 绝对路径跑出 root）。
     fn resolve_path(&self, arguments: &Value) -> Result<PathBuf, String> {
-        let raw = arguments
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "缺少参数 path".to_string())?;
-        self.resolve_read_file(raw)
+        self.resolve_read_arg(arguments.get("path"), "path")
+    }
+
+    /// 读入文件的入参解析：既可以是磁盘路径字符串（相对路径从 read_root 解析、越界拒绝），
+    /// 也可以是宿主解析过的 blob 对象 `{"$blob": id, "path": <临时只读副本>}` —— 这时直接用
+    /// 那个副本，**不套 read_root**（read_root 只约束调用方给的路径，不约束宿主自己落的这份）。
+    fn resolve_read_arg(&self, value: Option<&Value>, field: &str) -> Result<PathBuf, String> {
+        match value {
+            None | Some(Value::Null) => Err(format!("缺少参数 {field}")),
+            Some(Value::String(raw)) => self.resolve_read_file(raw),
+            Some(Value::Object(obj)) => {
+                let path = obj
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        format!(
+                            "{field} 的对象缺少 path（网页端应传 {{\"$blob\": \"sha256:…\"}}，由宿主解析）"
+                        )
+                    })?;
+                Ok(PathBuf::from(path))
+            }
+            Some(other) => Err(format!(
+                "{field} 必须是路径字符串或 blob 对象，收到 {other}"
+            )),
+        }
     }
 
     /// `resolve_path` 的通用版：任意一个读入文件的相对/绝对路径，规则与 `path` 入参一致
@@ -340,7 +361,8 @@ impl PdfEdit {
             }
             let mut image_hits = 0usize;
             for (i, op) in image_edits.iter().enumerate() {
-                let applied = match self.resolve_read_file(&op.path) {
+                let field = format!("images[{i}].path");
+                let applied = match self.resolve_read_arg(Some(&op.path), &field) {
                     Ok(src) => images::decode_raster(&src)
                         .and_then(|raster| images::apply_image_edit(&mut doc, op, &raster)),
                     Err(e) => Err(e),

@@ -23,9 +23,12 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string",
+            "type": [
+              "string",
+              "object"
+            ],
             "minLength": 1,
-            "description": "PDF 路径；配置了 read_root 时相对路径从该目录解析"
+            "description": "PDF 路径；配置了 read_root 时相对路径从该目录解析。网页端上传后传 {\"$blob\": \"sha256:…\"}，宿主把它解析成 {\"path\": …} 再交给插件（那份临时副本不受 read_root 约束）"
           }
         },
         "required": [
@@ -204,9 +207,12 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string",
+            "type": [
+              "string",
+              "object"
+            ],
             "minLength": 1,
-            "description": "输入 PDF 路径；配置了 read_root 时相对路径从该目录解析"
+            "description": "输入 PDF 路径；配置了 read_root 时相对路径从该目录解析。网页端上传后传 {\"$blob\": \"sha256:…\"}，宿主把它解析成 {\"path\": …} 再交给插件（那份临时副本不受 read_root 约束）"
           },
           "out": {
             "type": "string",
@@ -351,9 +357,12 @@
               "type": "object",
               "properties": {
                 "path": {
-                  "type": "string",
+                  "type": [
+                    "string",
+                    "object"
+                  ],
                   "minLength": 1,
-                  "description": "源图片路径（PNG / JPEG）；配置了 read_root 时相对路径从该目录解析，越界被拒"
+                  "description": "源图片路径（PNG / JPEG）；配置了 read_root 时相对路径从该目录解析，越界被拒。网页端上传后传 {\"$blob\": \"sha256:…\"}，宿主把它解析成 {\"path\": …}（那份临时副本不受 read_root 约束）"
                 },
                 "id": {
                   "type": "string",

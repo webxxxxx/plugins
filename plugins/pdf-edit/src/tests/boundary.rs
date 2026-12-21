@@ -24,6 +24,52 @@ fn read_root_relative_path_is_resolved() {
 }
 
 #[test]
+fn blob_object_without_path_is_error() {
+    let mut app = PdfEdit::from_config(Some(&json!({}))).expect("config");
+    let out = app.call("inspect", &json!({ "path": { "$blob": "sha256:aa" } }));
+    assert!(
+        is_error(&out),
+        "只有 $blob 没有 path 应是 error: {}",
+        show(&out)
+    );
+    let msg = show(&out);
+    assert!(
+        msg.contains("path") && msg.contains("$blob"),
+        "错误要说不清缺的是哪一份：{msg}"
+    );
+}
+
+#[test]
+fn blob_path_still_obeys_max_bytes() {
+    let base = tmpdir("blob-maxbytes");
+    let root = base.join("in");
+    fs::create_dir_all(&root).unwrap();
+    let blob = base.join("uploaded.pdf");
+    write_min_pdf(&blob);
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": root.to_string_lossy(),
+        "max_bytes": 1,
+    })))
+    .expect("config");
+
+    let out = app.call(
+        "inspect",
+        &json!({ "path": { "$blob": "sha256:aa", "path": blob.to_string_lossy() } }),
+    );
+    assert!(
+        is_error(&out),
+        "blob 副本仍受 max_bytes 约束: {}",
+        show(&out)
+    );
+    assert!(
+        show(&out).contains("超过大小上限"),
+        "应报大小上限: {}",
+        show(&out)
+    );
+}
+
+#[test]
 fn read_root_escape_is_rejected() {
     let base = tmpdir("escape");
     let root = base.join("sub");
@@ -40,6 +86,35 @@ fn missing_path_is_error() {
     let mut app = PdfEdit::from_config(Some(&json!({}))).expect("config");
     let out = app.call("inspect", &json!({}));
     assert!(is_error(&out), "缺 path 应是 error: {}", show(&out));
+}
+
+#[test]
+fn blob_path_bypasses_read_root() {
+    let base = tmpdir("blob-path");
+    let root = base.join("in");
+    fs::create_dir_all(&root).unwrap();
+    // 宿主把上传的 blob 落在 temp 里（不在 read_root 之下），调用方拿到
+    // `{"$blob": id, "path": <临时只读副本>}`。
+    let blob = base.join("uploaded.pdf");
+    write_min_pdf(&blob);
+
+    let mut app = PdfEdit::from_config(Some(&json!({ "read_root": root.to_string_lossy() })))
+        .expect("config");
+
+    // 磁盘路径的老行为：跑出 read_root 照旧拒绝。
+    let as_string = app.call("inspect", &json!({ "path": blob.to_string_lossy() }));
+    assert!(
+        is_error(&as_string),
+        "越界磁盘路径仍应拒绝: {}",
+        show(&as_string)
+    );
+
+    let out = app.call(
+        "inspect",
+        &json!({ "path": { "$blob": "sha256:aa", "path": blob.to_string_lossy() } }),
+    );
+    assert!(!is_error(&out), "blob 副本应绕过 read_root: {}", show(&out));
+    assert!(text_of(&out).contains("\"page_count\":1"));
 }
 
 #[test]
