@@ -1154,7 +1154,9 @@ function commitBlocker(mode) {
   if (blocked.length) {
     return `有 ${blocked.length} 条草稿过不了预检：请按草稿清单里的红字拆成两次提交。`;
   }
-  if (!state.drafts.length) return '还没有草稿可提交：先改一点东西（草稿清单是空的）。';
+  if (!state.drafts.length) {
+    return '还没有改动可提交：草稿清单是空的 —— 先在右侧改一处文字或字段（没改、改回原值都不攒草稿）。';
+  }
   if (mode === 'save-as' && !$('save-path').value.trim() && state.path) {
     // 源已经是 write_root 下那份文件：out 留空会指回它自己（要么覆盖自己，要么报「目标已存在」）。
     return '源已经是 write_root 下那份文件：另存请填一个新的相对路径。';
@@ -1169,6 +1171,9 @@ function commitBlocker(mode) {
  */
 async function commit(mode) {
   if (state.busy || !state.doc || !sourceUsable()) return;
+  // 右侧改了还留在输入框里、没点「记入草稿」的那一处，提交前先收编成草稿 —— 改了字直接点
+  // 保存不该白改，也不该只回一句「没有改动」。
+  adoptPendingInput();
   const blocked = commitBlocker(mode);
   if (blocked) {
     showCommitResult('bad', blocked, '');
@@ -1454,6 +1459,19 @@ function applyFieldBar() {
   putDraft('field', item, { value });
 }
 
+/**
+ * 把右侧编辑栏里**还没「记入草稿」**的输入收编成草稿：点「保存」/「另存」前先跑一遍。
+ * 只在对应的编辑栏开着、且选中的确实是那一类对象时才动手 —— 用户改了字直接点保存，
+ * 输入框里的东西就跟着进这次提交，而不是被丢掉再听一句「没有改动」。
+ */
+function adoptPendingInput() {
+  const found = selectedObject();
+  if (!found) return;
+  const kind = found.group.kind;
+  if (kind === 'line' && !$('editbar').hidden) applyEditBar();
+  else if (kind === 'field' && !$('fieldbar').hidden) applyFieldBar();
+}
+
 function paintImageControls(draft) {
   $('image-remove').hidden = !draft;
   $('image-note').textContent = draft
@@ -1579,6 +1597,19 @@ function bind() {
   });
   $('edit-apply').addEventListener('click', applyEditBar);
   $('edit-cancel').addEventListener('click', closeAllBars);
+  // 输入框里按回车也算「记入草稿」：改完直接敲回车，不用再去点按钮。
+  for (const id of ['editbar-text', 'edit-font-size']) {
+    $(id).addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      applyEditBar();
+    });
+  }
+  $('field-text').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    applyFieldBar();
+  });
 
   // 表单字段：按 type 出的控件（下拉只能是 options 里的项）→ 记入草稿 / 取消。
   $('field-apply').addEventListener('click', applyFieldBar);

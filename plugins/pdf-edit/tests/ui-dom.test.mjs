@@ -326,9 +326,10 @@ function browserCheck() {
         tone: byId('save-result').className,
       });
 
-      // 4) 文本改短（字号仍是 14）：预检的红字消失；草稿还是那一条（原地改，不新开）
+      // 4) 文本改短（字号仍是 14）：预检的红字消失；草稿还是那一条（原地改，不新开）。
+      //    这一下按回车而不是点「记入草稿」—— 输入框里回车同样算记入。
       byId('editbar-text').value = 'Hello there';
-      byId('edit-apply').click();
+      byId('editbar-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       const summary = draftRow('p0-l0').querySelector('.draft-summary').textContent;
       put('preflightfixed', {
         rows: draftRows(),
@@ -345,10 +346,10 @@ function browserCheck() {
         count: byId('drafts-count').textContent,
       });
 
-      // 6) 提交被插件打回：结构化 errors[] 标红到那条草稿（草稿清单 / 叠框 / 对象清单三处），草稿留着
+      // 6) 输入框里改了字、**不点「记入草稿」直接点保存**：输入框里的改动被收编成草稿再提交；
+      //    插件打回：结构化 errors[] 标红到那条草稿（草稿清单 / 叠框 / 对象清单三处），草稿留着
       byId('editbar-text').value = 'Hello!';
       byId('edit-font-size').value = '12';
-      byId('edit-apply').click();
       byId('btn-save').click();
       await until(
         '失败标红',
