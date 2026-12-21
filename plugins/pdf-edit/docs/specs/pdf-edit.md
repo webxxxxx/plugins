@@ -85,6 +85,9 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   - `inspect` 的每页新增 `width` / `height`（pt，pdf-edit-web-ui 票 04）：取自与 `bbox` 同一个页 box
     （`/CropBox` → `/MediaBox` → 沿 `/Parent` 继承），页面靠它把 `bbox` 换算成渲染图上的百分比位置；
     页上与 `/Parent` 链上都没有页 box 时为 `null`（不拿 0 或猜的尺寸糊弄）；`/Rotate` 未归一化，口径不变；
+  - `inspect` 的每页新增 `rotate`（pdf-edit-web-ui 票 08）：`/Rotate` 的角度（0 / 90 / 180 / 270），
+    沿 `/Parent` 继承，负数与超 360 的归一化，不是 90 的倍数的非法值当 0；网页据此对旋转页
+    标警告并关掉叠框点选（`bbox` 本身不归一化）；
   - `inspect.path` / `edit.path` / `edit.images[].path` 除磁盘路径外还接受宿主解析过的 blob 对象
     `{"$blob": "sha256:…", "path": …}`（网页端上传后传 `$blob`）：直接用那份临时副本，
     **不套 `read_root`**，但仍受 `max_bytes` 约束；对象不带 `$blob` 或没有 `path` 都报错。
@@ -100,8 +103,9 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   要求降 dpi；网页端靠这个短语给「用 72 dpi 重试」的入口）。页面按短语认，不按中文句子认。
 - **已知缺口**（如实记录，尚未落票）：
   - `/Rotate` 未归一化：`lines[]` / `fields[]` / `images[]` 的 bbox 与 `edit` 的 `bbox` 入参
-    都只按 CropBox/MediaBox 的原点与页高换算，旋转页的坐标对不上视觉位置；网页编辑器（待实现）
-    对这类页**标警告并关闭叠框点选**、只留清单编辑（pdf-edit ADR 0002），归一化仍未落票；
+    都只按 CropBox/MediaBox 的原点与页高换算，旋转页的坐标对不上视觉位置；网页编辑器对这类页
+    **标警告并关闭叠框点选**、只留清单编辑（识别靠 `inspect` 的 `pages[].rotate`，pdf-edit-web-ui
+    票 08 落地；pdf-edit ADR 0002），归一化仍未落票；
   - 页 box 的 x 原点未归一化（票 04 发现，待立票）：`lines[].bbox` / `fields[].bbox` 的 x 是 PDF 里的
     绝对坐标（没减页 box 左边界 `page[0]`），而 `images[].bbox` 减了；页 box 的 `x0 ≠ 0`（非零原点的
     `/CropBox`）时，`pages[].width` / `height` 与 `lines[]` / `fields[]` 的 bbox 不在同一个原点，

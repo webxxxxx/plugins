@@ -52,8 +52,12 @@
       <span class="spacer"></span>
       <span class="muted" id="render-state"></span>
     </div>
+    <p class="rot-warn" id="rot-warn" hidden></p>
     <div class="canvas">
-      <img id="page-image" alt="" hidden>
+      <div class="page-frame" id="page-frame" hidden>
+        <img id="page-image" alt="">
+        <div class="overlay" id="overlay"></div>
+      </div>
       <p class="page-hint" id="page-hint">上传一份 PDF，页面会把当前页渲染在这里。</p>
       <button type="button" class="ghost small" id="retry-low-dpi" hidden>用 72 dpi 重试</button>
     </div>
@@ -61,6 +65,21 @@
   </section>
 
   <aside class="inspector">
+    <section class="card">
+      <div class="card-head"><strong>选中对象</strong></div>
+      <dl class="facts" id="sel-facts"></dl>
+      <p class="empty" id="sel-empty">在渲染图上点一个框，或从下面的清单里选一项；点空白处取消选中。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <strong>对象清单</strong>
+        <span class="muted" id="list-count"></span>
+      </div>
+      <div class="lists" id="object-lists"></div>
+      <p class="empty" id="lists-empty">这一页没有可编辑对象。</p>
+    </section>
+
     <section class="card">
       <div class="card-head"><strong>页状态</strong></div>
       <dl class="facts" id="page-facts"></dl>

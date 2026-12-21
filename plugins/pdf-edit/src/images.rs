@@ -161,6 +161,41 @@ fn resources_of(doc: &Document, page_id: ObjectId) -> Option<Dictionary> {
     None
 }
 
+/// 页面旋转角（度：0 / 90 / 180 / 270）。
+///
+/// `/Rotate` 和页 box 一样是**可继承**属性（PDF 规范：页上的盖过 `/Pages` 上的），所以沿
+/// `/Parent` 链往上找，最多 16 层（与 `page_box` 同一个上限）。没写 → 0。
+/// 超出 0..360 或写负数的归一化到 0 / 90 / 180 / 270；不是 90 的倍数（非法值）当 0，不瞎猜。
+///
+/// `pub(crate)`：`inspect` 的 `pages[].rotate` 用它，网页据此把旋转页的叠框点选关掉。
+pub(crate) fn page_rotate(doc: &Document, page_id: ObjectId) -> i64 {
+    let mut id = page_id;
+    for _ in 0..16 {
+        let Ok(dict) = doc.get_dictionary(id) else {
+            break;
+        };
+        if let Ok(obj) = dict.get(b"Rotate") {
+            let raw = match obj {
+                Object::Integer(v) => Some(*v),
+                Object::Real(v) => Some(*v as i64),
+                Object::Reference(inner) => {
+                    doc.get_object(*inner).ok().and_then(|o| o.as_i64().ok())
+                }
+                _ => None,
+            };
+            if let Some(raw) = raw {
+                let norm = raw.rem_euclid(360);
+                return if norm % 90 == 0 { norm } else { 0 };
+            }
+        }
+        id = match dict.get(b"Parent") {
+            Ok(Object::Reference(parent)) => *parent,
+            _ => break,
+        };
+    }
+    0
+}
+
 /// 页面的 `/Resources /XObject` 字典。
 fn xobjects_of(doc: &Document, page_id: ObjectId) -> Result<Dictionary, String> {
     let res = resources_of(doc, page_id).ok_or_else(|| "页面没有 /Resources".to_string())?;

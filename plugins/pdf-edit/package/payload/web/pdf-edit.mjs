@@ -1,6 +1,6 @@
-// pdf-edit 网页：上传 PDF → 按需渲染当前页 → 呈现每页状态。
+// pdf-edit 网页：上传 PDF → 按需渲染当前页 → 把 inspect 的 bbox 叠成框点选。
 //
-// 叠框点选、草稿与保存由后续票补上；这里只有骨架与第一阶段（User Stories 1–5、10–12）。
+// 草稿与保存由后续票补上（User Stories 6–9、20–26）。
 //
 // 文件怎么进来：浏览器先把文件上传成宿主内容库里的一个 blob（plugin-ui.mjs 的 uploadBlob），
 // 拿到 `sha256:…`；调用 inspect / render 时把 `ui.blobArg(id)` 塞进 path，宿主把它解析成
@@ -15,12 +15,20 @@ const DEFAULT_DPI = 144;
 // 大页渲染慢：单次调用的宿主默认超时是 30 秒，inspect / render 都给足时间。
 const CALL_TIMEOUT_MS = 120000;
 
+// 三类对象：`kind` 进 DOM 的 data-kind，`field` 是 inspect 返回里那个数组的名字。
+const OBJECT_KINDS = [
+  { kind: 'line', field: 'lines', label: '文字行' },
+  { kind: 'field', field: 'fields', label: '表单字段' },
+  { kind: 'image', field: 'images', label: '图片' },
+];
+
 const state = {
   file: null, // { name, size }
   blobId: null, // 源 blob（宿主那边 2 小时 TTL）
   doc: null, // inspect 的返回
   page: 0,
   renders: new Map(), // page → { status: 'loading' | 'ready' | 'error', src?, error?, dpi }
+  selected: null, // { kind, id } —— 只记当前页上的对象
   busy: false,
 };
 
@@ -49,6 +57,12 @@ function formatBytes(bytes) {
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KiB';
   return (bytes / 1048576).toFixed(1) + ' MiB';
+}
+
+/** bbox（pt，左上原点 `[x, y, width, height]`）→ 一行文字。 */
+function formatBbox(bbox) {
+  if (!Array.isArray(bbox) || bbox.length !== 4) return '—';
+  return `[${bbox.map((n) => (Number.isFinite(n) ? Number(n.toFixed(1)) : '?')).join(', ')}] pt`;
 }
 
 /**
@@ -95,6 +109,7 @@ function resetDoc() {
   state.blobId = null;
   state.doc = null;
   state.page = 0;
+  state.selected = null;
   state.renders = new Map();
   paintDoc();
   paintPage();
@@ -152,11 +167,13 @@ async function renderPage(page, dpi) {
   return ui.blobUrl(id);
 }
 
-/** 翻到第 page 页：渲染过的页直接用缓存，没渲染过才发一次 render。 */
+/** 翻到第 page 页：渲染过的页直接用缓存，没渲染过才发一次 render；换页清掉选中态。 */
 async function showPage(page) {
   const pages = state.doc ? state.doc.pages : [];
   if (!pages.length) return;
-  state.page = Math.min(Math.max(0, page), pages.length - 1);
+  const next = Math.min(Math.max(0, page), pages.length - 1);
+  if (next !== state.page) state.selected = null;
+  state.page = next;
   paintPage();
   if (state.renders.has(state.page)) {
     paintStage();
@@ -180,12 +197,80 @@ async function renderIntoCache(page, dpi) {
   paintStage();
 }
 
-/* ---- 渲染（DOM） ------------------------------------------------------ */
+/* ---- 对象与选中 ------------------------------------------------------- */
 
 function pageOf(index) {
   if (!state.doc) return null;
   return state.doc.pages[index] || null;
 }
+
+function objectsOf(page, field) {
+  return (page && Array.isArray(page[field]) && page[field]) || [];
+}
+
+/** 当前页上所有对象：`[{ kind, item }]`。 */
+function boxesOf(page) {
+  const boxes = [];
+  for (const { kind, field } of OBJECT_KINDS) {
+    for (const item of objectsOf(page, field)) boxes.push({ kind, item });
+  }
+  return boxes;
+}
+
+function sameObject(selection, kind, item) {
+  return Boolean(selection) && selection.kind === kind && selection.id === item.id;
+}
+
+function isSelected(kind, id) {
+  return Boolean(state.selected) && state.selected.kind === kind && state.selected.id === id;
+}
+
+/** 选中的对象（在当前页里按 kind + id 找回来）；找不到就是 null。 */
+function selectedObject() {
+  const page = pageOf(state.page);
+  if (!page || !state.selected) return null;
+  const group = OBJECT_KINDS.find((entry) => entry.kind === state.selected.kind);
+  if (!group) return null;
+  const item = objectsOf(page, group.field).find((it) => it.id === state.selected.id);
+  return item ? { kind: state.selected.kind, item } : null;
+}
+
+function select(kind, id) {
+  state.selected = { kind, id };
+  paintStage();
+  paintLists();
+  paintSelection();
+}
+
+function clearSelection() {
+  if (!state.selected) return;
+  state.selected = null;
+  paintStage();
+  paintLists();
+  paintSelection();
+}
+
+/**
+ * 这一页能不能画叠框：三种情况不画 ——
+ * `/Rotate` ≠ 0（bbox 未归一化，画上去会点错位置）、不可编辑页、缺页尺寸。
+ */
+function overlayPolicy(page) {
+  if (page.rotate) {
+    return {
+      drawable: false,
+      warn: `这页 /Rotate = ${page.rotate}°：旋转页的坐标没有归一化，叠框会点错位置 —— 已关闭这一页的点选，请从右侧清单里选。`,
+    };
+  }
+  if (!page.editable) return { drawable: false, warn: '' };
+  const width = page.width;
+  const height = page.height;
+  if (!(typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0)) {
+    return { drawable: false, warn: '这页没有页 box（缺 /CropBox 与 /MediaBox），画不了叠框；可以从右侧清单里选。' };
+  }
+  return { drawable: true, warn: '' };
+}
+
+/* ---- 渲染（DOM） ------------------------------------------------------ */
 
 function editableChip(page) {
   return page.editable ? { text: '可编辑', kind: 'ok' } : { text: '不可编辑', kind: 'bad' };
@@ -228,6 +313,12 @@ function paintPageList() {
       ocr.textContent = '建议先做 OCR';
       button.append(ocr);
     }
+    if (page.rotate) {
+      const rotated = document.createElement('span');
+      rotated.className = 'chip warn';
+      rotated.textContent = `↻ ${page.rotate}°`;
+      button.append(rotated);
+    }
     // 每页的 reason 就写在列表里，不用翻过去才知道这页为什么改不了。
     if (page.reason) {
       const why = document.createElement('span');
@@ -255,27 +346,31 @@ function paintPage() {
 
 function paintStage() {
   const image = $('page-image');
+  const frame = $('page-frame');
   const hint = $('page-hint');
   const entry = state.doc ? state.renders.get(state.page) : null;
   const stateText = $('render-state');
   $('retry-low-dpi').hidden = true;
+  $('rot-warn').hidden = true;
   if (!state.doc) {
-    image.hidden = true;
+    frame.hidden = true;
     image.removeAttribute('src');
+    $('overlay').textContent = '';
     hint.hidden = false;
     hint.textContent = '上传一份 PDF，页面会把当前页渲染在这里。';
     stateText.textContent = '';
     return;
   }
   if (!entry || entry.status === 'loading') {
-    image.hidden = true;
+    frame.hidden = true;
     hint.hidden = false;
     hint.textContent = `正在渲染第 ${state.page + 1} 页…`;
     stateText.textContent = `${entry ? entry.dpi : DEFAULT_DPI} dpi`;
     return;
   }
   if (entry.status === 'error') {
-    image.hidden = true;
+    frame.hidden = true;
+    $('overlay').textContent = '';
     hint.hidden = false;
     hint.textContent = `第 ${state.page + 1} 页渲染失败：${explain(entry.error)}`;
     stateText.textContent = '';
@@ -284,10 +379,41 @@ function paintStage() {
     return;
   }
   hint.hidden = true;
+  frame.hidden = false;
   if (image.getAttribute('src') !== entry.src) image.src = entry.src;
-  image.hidden = false;
   image.alt = `第 ${state.page + 1} 页渲染图`;
   stateText.textContent = `${entry.dpi} dpi`;
+  paintOverlay(pageOf(state.page));
+}
+
+/** 把这一页的对象按 bbox（pt）换成渲染图上的百分比位置画成框。 */
+function paintOverlay(page) {
+  const overlay = $('overlay');
+  overlay.textContent = '';
+  if (!page) return;
+  const policy = overlayPolicy(page);
+  if (policy.warn) {
+    $('rot-warn').hidden = false;
+    $('rot-warn').textContent = policy.warn;
+  }
+  if (!policy.drawable) return;
+  const { width, height } = page;
+  for (const { kind, item } of boxesOf(page)) {
+    const bbox = item.bbox;
+    if (!Array.isArray(bbox) || bbox.length !== 4) continue;
+    if (!bbox.every(Number.isFinite)) continue;
+    const box = document.createElement('button');
+    box.type = 'button';
+    box.className = `box ${kind}` + (isSelected(kind, item.id) ? ' on' : '');
+    box.dataset.kind = kind;
+    box.dataset.id = item.id;
+    box.style.left = `${(bbox[0] / width) * 100}%`;
+    box.style.top = `${(bbox[1] / height) * 100}%`;
+    box.style.width = `${(bbox[2] / width) * 100}%`;
+    box.style.height = `${(bbox[3] / height) * 100}%`;
+    box.title = [item.id, item.text || item.name || ''].filter(Boolean).join(' · ');
+    overlay.append(box);
+  }
 }
 
 function fact(label, value) {
@@ -300,6 +426,83 @@ function fact(label, value) {
   return wrap;
 }
 
+function summaryOf(kind, item) {
+  if (kind === 'line') {
+    const text = item.text || '（空）';
+    const clipped = text.length > 28 ? text.slice(0, 28) + '…' : text;
+    return `${item.id} · ${clipped} · ${item.font_size ?? '?'}pt`;
+  }
+  if (kind === 'field') {
+    return `${item.id} · ${item.name || '（无名）'} · ${item.type || '?'}`;
+  }
+  const size = Array.isArray(item.size) ? item.size.join('×') : '?';
+  return `${item.id} · ${item.name || '（无名）'} · ${size}px`;
+}
+
+function paintLists() {
+  const host = $('object-lists');
+  host.textContent = '';
+  const page = pageOf(state.page);
+  let total = 0;
+  if (page) {
+    for (const { kind, field, label } of OBJECT_KINDS) {
+      const items = objectsOf(page, field);
+      if (!items.length) continue;
+      total += items.length;
+      const head = document.createElement('p');
+      head.className = 'group-head';
+      head.textContent = `${label} · ${items.length}`;
+      host.append(head);
+      for (const item of items) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'row' + (sameObject(state.selected, kind, item) ? ' on' : '');
+        row.dataset.kind = kind;
+        row.dataset.id = item.id;
+        row.textContent = summaryOf(kind, item);
+        host.append(row);
+      }
+    }
+  }
+  $('lists-empty').hidden = total > 0;
+  $('list-count').textContent = total ? `${total} 项` : '';
+}
+
+function fieldValue(value) {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+function paintSelection() {
+  const facts = $('sel-facts');
+  facts.textContent = '';
+  const found = selectedObject();
+  $('sel-empty').hidden = Boolean(found);
+  if (!found) return;
+  const { kind, item } = found;
+  if (kind === 'line') {
+    facts.append(
+      fact('id', item.id || '—'),
+      fact('文本', item.text || '（空）'),
+      fact('字体', item.font || '—'),
+      fact('字号', item.font_size === undefined ? '—' : `${item.font_size} pt`),
+    );
+  } else if (kind === 'field') {
+    facts.append(
+      fact('id', item.id || '—'),
+      fact('名称', item.name || '（无名）'),
+      fact('类型', item.type || '—'),
+      fact('值', fieldValue(item.value)),
+    );
+  } else {
+    const size = Array.isArray(item.size) ? `${item.size[0]} × ${item.size[1]} px` : '—';
+    facts.append(fact('id', item.id || '—'), fact('名称', item.name || '（无名）'), fact('像素尺寸', size));
+  }
+  facts.append(fact('bbox', formatBbox(item.bbox)));
+}
+
 function paintInspector() {
   const facts = $('page-facts');
   facts.textContent = '';
@@ -309,6 +512,8 @@ function paintInspector() {
   const ocr = $('page-ocr');
   ocr.hidden = true;
   const page = pageOf(state.page);
+  paintLists();
+  paintSelection();
   if (!page) return;
 
   facts.append(fact('可编辑', page.editable ? '是' : '否'));
@@ -317,9 +522,10 @@ function paintInspector() {
       ? `${Math.round(page.width)} × ${Math.round(page.height)} pt`
       : '未知（这页没有页 box）';
   facts.append(fact('页尺寸', size));
-  facts.append(fact('文字行', `${(page.lines || []).length} 行`));
-  facts.append(fact('表单字段', `${(page.fields || []).length} 个`));
-  facts.append(fact('图片', `${(page.images || []).length} 张`));
+  facts.append(fact('旋转角', page.rotate ? `${page.rotate}°` : '0°'));
+  facts.append(fact('文字行', `${objectsOf(page, 'lines').length} 行`));
+  facts.append(fact('表单字段', `${objectsOf(page, 'fields').length} 个`));
+  facts.append(fact('图片', `${objectsOf(page, 'images').length} 张`));
 
   if (page.reason) {
     reason.textContent = page.reason;
@@ -379,6 +585,21 @@ function bind() {
     paintStage();
   });
 
+  // 点框选中；点空白（渲染图或叠框层的空白）取消选中。
+  $('overlay').addEventListener('click', (event) => {
+    const box = event.target.closest('.box');
+    if (box) select(box.dataset.kind, box.dataset.id);
+  });
+  $('page-frame').addEventListener('click', (event) => {
+    if (event.target.closest('.box')) return;
+    clearSelection();
+  });
+  // 清单里的行也能选：旋转页 / 不可编辑页照样能选对象。
+  $('object-lists').addEventListener('click', (event) => {
+    const row = event.target.closest('.row');
+    if (row) select(row.dataset.kind, row.dataset.id);
+  });
+
   $('prev').addEventListener('click', () => showPage(state.page - 1));
   $('next').addEventListener('click', () => showPage(state.page + 1));
   $('retry-low-dpi').addEventListener('click', () => {
@@ -391,7 +612,7 @@ function boot() {
   bind();
   paintDoc();
   paintPage();
-  setStatus('传一份 PDF 上来，页面按需渲染当前页，并把每页能不能改的原因列出来。');
+  setStatus('传一份 PDF 上来，页面按需渲染当前页；点渲染图上的框选中对象。');
 }
 
 boot();

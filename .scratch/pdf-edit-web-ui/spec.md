@@ -75,6 +75,7 @@ labels: ["ready-for-agent", "enhancement"]
 4. **`edit` 加 `output: "file" | "blob"`**（默认 `file`）。`blob` 模式写宿主 `incoming` 并返回 `$blob`，**不接受** `out` / `overwrite`；`file` 模式行为不变。这是「保存 = 下载」的出口。
 5. **`path` 与 `images[].path` 接受 `{"$blob": id}`**（照 `ocr` 的先例：宿主解析成临时只读副本，**绕过 `read_root`**）。
 6. **`errors[]` 改结构化**：保留 `message` 字符串，另加 `kind`（`edits` / `fields` / `images`）+ 项下标 + 目标 id，页面按下标标红。
+7. **`inspect` 每页加 `rotate`**（票 08 落地时补的第七条）：0 / 90 / 180 / 270，沿 `/Parent` 继承（`/Rotate` 本来就是可继承属性），负数与超 360 的归一化，不是 90 的倍数的非法值当 0。旋转页降级要靠它 —— 没有这个字段，页面无从判断哪页该关掉叠框点选。
 
 ### 页面结构与数据流
 - 页面三栏：页导航 / 渲染页 + 叠框 / 检查器与草稿面板。
@@ -84,6 +85,8 @@ labels: ["ready-for-agent", "enhancement"]
 - **样式控件**：字号输入 + 颜色选择器（出 `#rrggbb`）+ 粗体开关；粗体按该行 `font` 是否标准 14 **预判**，不支持就禁用并写明原因。
 - **重排与样式的冲突**：页面**预检**——同一行草稿里既有样式改动、又有会把内容改到需要重排的改动时标红，要求用户拆成两次提交（不改插件侧的限制）。
 - **旋转页降级**：检测到 `/Rotate` ≠ 0 的页，页面标警告并**关闭该页的叠框点选**，只留清单编辑。
+  页面靠 `inspect` 的 `pages[].rotate` 判断（第七条契约变更）；`bbox` 本身不归一化，所以这类页仍然
+  只能从清单里选对象。
 - **保存 / 另存语义**：保存 = `edit` 的 `blob` 模式 + 页面 `downloadBlob`；另存 = `edit` 的 `file` 模式 + `out` 填 `write_root` 相对路径并回显。`write_root` 未配置时照写，但页面顶部显式提示「另存可写到任意路径」。
 - 保存成功后在页面显示本次 `edits` / `fields` / `images` 计数与 `warnings`。
   **实测约束（票 03 落地时发现）**：`output: "blob"` 的结果被宿主替换成 `resource_link` +

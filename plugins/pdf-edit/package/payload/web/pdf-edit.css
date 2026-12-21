@@ -146,7 +146,30 @@ button.small { padding: 3px 9px; font-size: 12px; border-radius: 7px; }
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   min-height: 320px;
 }
-#page-image { max-width: 100%; height: auto; border-radius: 6px; box-shadow: 0 2px 12px -6px rgba(16, 24, 40, .5); }
+/* 渲染图 + 叠框：叠框按百分比绝对定位，所以框必须正好等于图的显示框。 */
+.page-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+#page-image { display: block; max-width: 100%; height: auto; border-radius: 6px; box-shadow: 0 2px 12px -6px rgba(16, 24, 40, .5); }
+.overlay { position: absolute; inset: 0; }
+.box {
+  position: absolute; padding: 0; margin: 0; min-width: 0; min-height: 0;
+  border-radius: 3px; border: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  cursor: pointer; line-height: 1;
+}
+.box:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.box.field { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.box.field:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 26%, transparent); }
+.box.image { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.box.image:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 26%, transparent); }
+.box.on {
+  outline: 2px solid var(--ink); outline-offset: 1px; z-index: 2;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.rot-warn {
+  margin: 0; padding: 10px 14px; border-radius: 10px; font-size: 13px;
+  background: var(--warn-bg); color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+}
 .page-hint { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }
 .status { margin: 0; color: var(--muted); font-size: 12px; min-height: 1.5em; }
 .status.ok { color: var(--ok); }
@@ -165,4 +188,20 @@ button.small { padding: 3px 9px; font-size: 12px; border-radius: 7px; }
 .ocr {
   margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12px;
   background: var(--warn-bg); color: var(--warn);
+}
+
+/* ---- 对象清单 ------------------------------------------------------ */
+.lists { display: flex; flex-direction: column; gap: 2px; max-height: 34vh; overflow: auto; }
+.group-head { margin: 8px 0 2px; color: var(--muted); font-size: 11px; letter-spacing: .02em; }
+.group-head:first-child { margin-top: 0; }
+.row {
+  width: 100%; text-align: left; padding: 4px 8px; border-radius: 7px;
+  border-color: transparent; background: transparent;
+  font-size: 12px; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.row:hover:not(:disabled) { background: var(--soft); }
+.row.on {
+  background: var(--soft); color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
