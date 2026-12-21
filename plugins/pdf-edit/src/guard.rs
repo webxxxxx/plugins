@@ -69,6 +69,8 @@ pub(crate) fn rejection(path: &Path) -> Option<String> {
 /// 原始字节里有没有 `/Encrypt`（只给 `lopdf` 连加密字典都读不出来的兜底分支用）。
 fn file_mentions_encrypt(path: &Path) -> bool {
     const NEEDLE: &[u8] = b"/Encrypt";
-    let Ok(bytes) = std::fs::read(path) else { return false };
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
     bytes.windows(NEEDLE.len()).any(|w| w == NEEDLE)
 }

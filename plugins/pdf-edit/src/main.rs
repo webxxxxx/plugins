@@ -3,12 +3,12 @@
 //! 能力：`inspect`（逐页可编辑性 + 文字行 + 表单字段清单 + 图片清单）、
 //! `edit`（写回：文字内容 / 样式 / 表单字段值 / 图片替换与新增；另存 / 覆盖 / 原子替换 / 锁）。
 
-use serde_json::{json, Value};
 use pdf_oxide::editor::EditableDocument;
-use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
 
 mod forms;
 mod guard;
@@ -38,7 +38,11 @@ impl PdfEdit {
     }
 
     fn empty() -> Self {
-        Self { read_root: None, write_root: None, max_bytes: DEFAULT_MAX_BYTES }
+        Self {
+            read_root: None,
+            write_root: None,
+            max_bytes: DEFAULT_MAX_BYTES,
+        }
     }
 
     /// 从 config JSON 构造（测试与 `new` 共用）。
@@ -54,7 +58,11 @@ impl PdfEdit {
         let max_bytes = cfg
             .and_then(|c| c.get("max_bytes").and_then(Value::as_u64))
             .unwrap_or(DEFAULT_MAX_BYTES);
-        Ok(Self { read_root, write_root, max_bytes })
+        Ok(Self {
+            read_root,
+            write_root,
+            max_bytes,
+        })
     }
 
     /// 把 arguments.path 解析成真实路径：相对路径从 read_root 解析；
@@ -77,8 +85,8 @@ impl PdfEdit {
         };
         if let Some(root) = &self.read_root {
             // 越界检查：解析后必须在 root 之内。
-            let root_canon = std::fs::canonicalize(root)
-                .map_err(|e| format!("read_root 不可用：{e}"))?;
+            let root_canon =
+                std::fs::canonicalize(root).map_err(|e| format!("read_root 不可用：{e}"))?;
             let cand_canon = std::fs::canonicalize(&candidate)
                 .map_err(|e| format!("路径 {} 不可用：{e}", candidate.display()))?;
             if !cand_canon.starts_with(&root_canon) {
@@ -113,8 +121,8 @@ impl PdfEdit {
             }
         };
         if let Some(wr) = &self.write_root {
-            let wr_canon = std::fs::canonicalize(wr)
-                .map_err(|e| format!("write_root 不可用：{e}"))?;
+            let wr_canon =
+                std::fs::canonicalize(wr).map_err(|e| format!("write_root 不可用：{e}"))?;
             // 目标可能尚不存在：用其父目录做规范化比较。
             let parent = target.parent().unwrap_or(Path::new("."));
             let parent_canon = std::fs::canonicalize(parent)
@@ -183,7 +191,9 @@ impl PdfEdit {
             let mut editable = false;
             let mut no_text_layer = false;
             let mut reason = String::new();
-            let page_area = lopdf_doc.as_ref().and_then(|d| page_box_of(d, page_index as u32));
+            let page_area = lopdf_doc
+                .as_ref()
+                .and_then(|d| page_box_of(d, page_index as u32));
             match editor.get_page(page_index) {
                 Ok(page) => {
                     let texts = page.find_text(|_| true);
@@ -403,8 +413,7 @@ impl PdfEdit {
 
     /// 同一路径的写回锁（进程内）。
     fn lock_path(target: &Path) -> Result<PathLockGuard, String> {
-        let key = std::fs::canonicalize(target)
-            .unwrap_or_else(|_| target.to_path_buf());
+        let key = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
         loop {
             let mut guard = PATH_LOCKS.lock().map_err(|e| format!("锁表坏了：{e}"))?;
             let set = guard.get_or_insert_with(HashSet::new);
@@ -466,11 +475,15 @@ impl TextEdit {
 /// 缺省/空 → 空列表。每条至少要有内容改写（`text` / `insert` / `delete` 三选一）
 /// 或一个样式字段（`font_size` / `color` / `weight`）。
 fn parse_text_edits(value: Option<&Value>) -> Result<Vec<TextEdit>, String> {
-    let Some(value) = value else { return Ok(Vec::new()) };
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
     if value.is_null() {
         return Ok(Vec::new());
     }
-    let items = value.as_array().ok_or_else(|| "edits 必须是数组".to_string())?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| "edits 必须是数组".to_string())?;
     let mut edits = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
         let obj = item
@@ -485,8 +498,10 @@ fn parse_text_edits(value: Option<&Value>) -> Result<Vec<TextEdit>, String> {
             None | Some(Value::Null) => None,
             Some(v) => Some(parse_delete(v).map_err(|e| format!("edits[{i}] 的 delete {e}"))?),
         };
-        let content_fields =
-            [text.is_some(), insert.is_some(), delete.is_some()].iter().filter(|b| **b).count();
+        let content_fields = [text.is_some(), insert.is_some(), delete.is_some()]
+            .iter()
+            .filter(|b| **b)
+            .count();
         if content_fields > 1 {
             return Err(format!("edits[{i}] 的 text / insert / delete 只能给一个"));
         }
@@ -534,7 +549,13 @@ fn parse_text_edits(value: Option<&Value>) -> Result<Vec<TextEdit>, String> {
             (None, None) => return Err(format!("edits[{i}] 需要 id 或 find 之一")),
             _ => {}
         }
-        if text.is_none() && insert.is_none() && delete.is_none() && font_size.is_none() && color.is_none() && weight.is_none() {
+        if text.is_none()
+            && insert.is_none()
+            && delete.is_none()
+            && font_size.is_none()
+            && color.is_none()
+            && weight.is_none()
+        {
             return Err(format!(
                 "edits[{i}] 至少要有 text、insert、delete、font_size、color、weight 之一"
             ));
@@ -558,7 +579,9 @@ fn parse_text_edits(value: Option<&Value>) -> Result<Vec<TextEdit>, String> {
 
 /// `insert` 入参：`{ at?: 整数 ≥ 0, text: 字符串 }`。
 fn parse_insert(value: &Value) -> Result<InsertSpec, String> {
-    let obj = value.as_object().ok_or_else(|| "必须是对象 { at?, text }".to_string())?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "必须是对象 { at?, text }".to_string())?;
     let text = obj
         .get("text")
         .and_then(Value::as_str)
@@ -577,7 +600,9 @@ fn parse_insert(value: &Value) -> Result<InsertSpec, String> {
 
 /// `delete` 入参：`{ from: 整数 ≥ 0, len: 整数 ≥ 1 }`。
 fn parse_delete(value: &Value) -> Result<DeleteSpec, String> {
-    let obj = value.as_object().ok_or_else(|| "必须是对象 { from, len }".to_string())?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "必须是对象 { from, len }".to_string())?;
     let from = obj
         .get("from")
         .and_then(Value::as_u64)
@@ -600,14 +625,14 @@ fn parse_color(value: &Value) -> Result<[f32; 3], String> {
         let hex = s
             .strip_prefix('#')
             .ok_or_else(|| "字符串要以 # 开头（#rrggbb）".to_string())?;
-        if hex.len() != 6 {
+        if hex.len() != 6 || !hex.is_ascii() {
             return Err("应为 #rrggbb".to_string());
         }
         let mut out = [0f32; 3];
         for (i, slot) in out.iter_mut().enumerate() {
             let part = &hex[i * 2..i * 2 + 2];
-            let n = u8::from_str_radix(part, 16)
-                .map_err(|_| "不是合法的十六进制颜色".to_string())?;
+            let n =
+                u8::from_str_radix(part, 16).map_err(|_| "不是合法的十六进制颜色".to_string())?;
             *slot = n as f32 / 255.0;
         }
         Ok(out)
@@ -617,9 +642,7 @@ fn parse_color(value: &Value) -> Result<[f32; 3], String> {
         }
         let mut out = [0f32; 3];
         for (i, v) in arr.iter().enumerate() {
-            let n = v
-                .as_f64()
-                .ok_or_else(|| "数组元素必须是数字".to_string())?;
+            let n = v.as_f64().ok_or_else(|| "数组元素必须是数字".to_string())?;
             if !(0.0..=1.0).contains(&n) {
                 return Err("数组元素要在 0 到 1 之间".to_string());
             }
@@ -676,11 +699,21 @@ fn apply_text_edit(
                 // 超宽时按行宽在本行内重排（改写内容流）；不超宽就走原地改。
                 let page_id = doc.get_pages().get(&page_no).copied();
                 let reflowed = match page_id {
-                    Some(page_id) => rewrite_line_ops(doc, page_no, page_id, &old_text, new_text, op, index)?,
+                    Some(page_id) => {
+                        rewrite_line_ops(doc, page_no, page_id, &old_text, new_text, op, index)?
+                    }
                     None => Reflow::NotNeeded,
                 };
                 match reflowed {
                     Reflow::Rewritten => {
+                        // 重排把这一行拆成了多个 Tj：样式按整段文本找不到单个目标，
+                        // apply_styles_on_page 会返回 0 并把样式悄悄跳过。按票 04 的约定
+                        // （样式找不到目标 → 整批不写盘 + errors[]），这里直接报错。
+                        if op.wants_style() {
+                            return Err(format!(
+                                "edits[{index}]：第 {page_no} 页这一行被重排成多行，样式（font_size / color / weight）无法定位；请把内容重排与样式改动分开调用 edit"
+                            ));
+                        }
                         changed = true;
                         target_text = new_text.to_string();
                     }
@@ -922,8 +955,8 @@ fn find_target_ops_meta(
             .map(|(name, (encoding, _))| (name, encoding))
             .collect();
     let data = doc.get_page_content(page_id);
-    let content = lopdf::content::Content::decode(&data)
-        .map_err(|e| format!("内容流解码失败：{e}"))?;
+    let content =
+        lopdf::content::Content::decode(&data).map_err(|e| format!("内容流解码失败：{e}"))?;
     let mut hits = Vec::new();
     // (编码, 字体资源名, 字号)；行起点 x 由最近一次 Td/TD/Tm 推出来（BT 归零）。
     let mut current: Option<(&lopdf::Encoding, Vec<u8>, f64)> = None;
@@ -948,12 +981,20 @@ fn find_target_ops_meta(
                 };
             }
             "Td" | "TD" => {
-                if let Some(x) = operation.operands.first().and_then(|o| o.as_float_f64().ok()) {
+                if let Some(x) = operation
+                    .operands
+                    .first()
+                    .and_then(|o| o.as_float_f64().ok())
+                {
                     start_x = x;
                 }
             }
             "Tm" => {
-                if let Some(x) = operation.operands.get(4).and_then(|o| o.as_float_f64().ok()) {
+                if let Some(x) = operation
+                    .operands
+                    .get(4)
+                    .and_then(|o| o.as_float_f64().ok())
+                {
                     start_x = x;
                 }
             }
@@ -983,45 +1024,20 @@ fn page_box_of(doc: &lopdf::Document, page_index: u32) -> Option<[f64; 4]> {
 }
 
 /// PDF 下原点的 `(y, height)` → 左上原点的 y（页顶为 0、向下增大）：`page[3] − (y + height)`。
-/// `pdf_oxide` 的 `Rect` 是 f32，换算结果也留在 f32 里（`x`/`width`/`height` 的类型与数值都不动）。
-/// 与 `images::display_bbox` 同式。`/Rotate` 未归一化（已知缺口）；缺页 box → 保持原值。
+/// 换成 `images::top_left_y` 那一个式子（`f32` 的 `Rect` 结果也留在 f32 里，
+/// `x`/`width`/`height` 的类型与数值都不动）。`/Rotate` 未归一化（已知缺口）；缺页 box → 保持原值。
 fn top_left_y(page: Option<[f64; 4]>, y_pdf: f32, height: f32) -> f32 {
     match page {
-        Some(page) => (page[3] - (y_pdf as f64 + height as f64)) as f32,
+        Some(page) => images::top_left_y(page, y_pdf as f64, height as f64) as f32,
         None => y_pdf,
     }
 }
 
-/// 页面宽度（pt）：优先 `/CropBox`，其次 `/MediaBox`，沿 `/Parent` 继承链找。
+/// 页面宽度（pt）：`/CropBox` → `/MediaBox`（沿 `/Parent` 继承链）那一块页 box 的宽度。
+/// 直接用 `images::page_box`，与 `inspect` 的 bbox 换算同源，不另造一套继承逻辑。
 fn page_width(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<f64> {
-    let mut id = page_id;
-    for _ in 0..16 {
-        let dict = doc.get_dictionary(id).ok()?;
-        for key in [b"CropBox".as_slice(), b"MediaBox".as_slice()] {
-            let Ok(obj) = dict.get(key) else { continue };
-            let items = match obj {
-                lopdf::Object::Array(items) => Some(items.clone()),
-                lopdf::Object::Reference(inner) => doc
-                    .get_object(*inner)
-                    .ok()
-                    .and_then(|o| o.as_array().ok())
-                    .cloned(),
-                _ => None,
-            };
-            if let Some(items) = items {
-                if items.len() == 4 {
-                    let x0 = items[0].as_float_f64().ok()?;
-                    let x1 = items[2].as_float_f64().ok()?;
-                    return Some((x1 - x0).abs());
-                }
-            }
-        }
-        id = match dict.get(b"Parent") {
-            Ok(lopdf::Object::Reference(parent)) => *parent,
-            _ => return None,
-        };
-    }
-    None
+    let page = images::page_box(doc, page_id)?;
+    Some(page[2] - page[0])
 }
 
 /// CJK 字符：字与字之间可以断行。
@@ -1101,6 +1117,13 @@ fn wrap_text(
     if !line.is_empty() {
         lines.push(line);
     }
+    if lines.is_empty() {
+        // 全是空白字符：断不出任何一行。绝不能返回空列表 —— 调用方要拿第一行写 Tj。
+        return Err(format!(
+            "重排后没有任何一行可写：这段文本全是空白（{} 个字符），断不出内容",
+            text.chars().count()
+        ));
+    }
     Ok(lines)
 }
 
@@ -1143,7 +1166,9 @@ fn rewrite_line_ops(
         let mut any_wrap = false;
         for hit in &hits {
             if hit.font_size <= 0.0 {
-                return Err(format!("edits[{index}]：第 {page_no} 页的这一行没有可用字号"));
+                return Err(format!(
+                    "edits[{index}]：第 {page_no} 页的这一行没有可用字号"
+                ));
             }
             let font_name = String::from_utf8_lossy(&hit.font_name).to_string();
             let (encoding, label) = encodings.get(&hit.font_name).ok_or_else(|| {
@@ -1190,7 +1215,11 @@ fn rewrite_line_ops(
                 .and_then(|o| o.operands.first())
                 .and_then(|o| o.as_float_f64().ok())
                 .unwrap_or(0.0);
-            plans.push((hit.index, line_ops(encoding, &lines, hit.font_size, prev_leading)));
+            plans.push((
+                hit.index,
+                line_ops(encoding, &lines, hit.font_size, prev_leading)
+                    .map_err(|e| format!("edits[{index}]：第 {page_no} 页{e}"))?,
+            ));
         }
         if !any_wrap {
             // 一条都不超宽 → 调用方原地改（不动操作序列）。
@@ -1221,12 +1250,13 @@ fn rewrite_line_ops(
 /// 一条命中的新操作序列：原位置放第一行 `Tj`，后面每行用 `T*` + `Tj`（行距由 `TL` 给出）。
 /// `T*` 走文本行距（与 `Td(0, -行高)` 等价），并且让 `extract_text` 认出行断；
 /// 写完把 `TL` 还原成重排前的值（`restore_leading`），不污染后续 `T*`/`'` 操作。
+/// `lines` 空 → Err（不 panic、也不悄悄丢掉这一行的内容）。
 fn line_ops(
     encoding: &lopdf::Encoding,
     lines: &[String],
     font_size: f64,
     restore_leading: f64,
-) -> Vec<lopdf::content::Operation> {
+) -> Result<Vec<lopdf::content::Operation>, String> {
     let show = |text: &str| {
         lopdf::content::Operation::new(
             "Tj",
@@ -1236,13 +1266,16 @@ fn line_ops(
             )],
         )
     };
-    let mut ops = vec![show(&lines[0])];
-    if lines.len() > 1 {
+    let Some((first, rest)) = lines.split_first() else {
+        return Err("重排后没有任何一行可写（这一段文本可能全是空白）".to_string());
+    };
+    let mut ops = vec![show(first)];
+    if !rest.is_empty() {
         ops.push(lopdf::content::Operation::new(
             "TL",
             vec![lopdf::Object::Real(font_size * 1.2)],
         ));
-        for line in &lines[1..] {
+        for line in rest {
             ops.push(lopdf::content::Operation::new("T*", vec![]));
             ops.push(show(line));
         }
@@ -1251,7 +1284,7 @@ fn line_ops(
             vec![lopdf::Object::Real(restore_leading)],
         ));
     }
-    ops
+    Ok(ops)
 }
 
 /// 给这一页里「解码后的文本 == target」的 `Tj` / `TJ` 操作改样式；返回命中的操作数。
@@ -1275,10 +1308,14 @@ fn apply_styles_on_page(
     // 字号 / 字重：找目标文字前面紧邻的 `Tf`。
     let mut weight_fonts: Vec<Vec<u8>> = Vec::new();
     for &idx in &targets {
-        let tf_idx = (0..idx).rev().find(|&i| content.operations[i].operator == "Tf");
+        let tf_idx = (0..idx)
+            .rev()
+            .find(|&i| content.operations[i].operator == "Tf");
         let Some(tf_idx) = tf_idx else {
             if op.font_size.is_some() || op.weight.is_some() {
-                return Err(format!("第 {page_no} 页：目标文字前没有 Tf，改不了字号/字重"));
+                return Err(format!(
+                    "第 {page_no} 页：目标文字前没有 Tf，改不了字号/字重"
+                ));
             }
             continue;
         };
@@ -1357,8 +1394,8 @@ fn find_target_ops(
         encodings.insert(name, encoding);
     }
     let data = doc.get_page_content(page_id);
-    let content = lopdf::content::Content::decode(&data)
-        .map_err(|e| format!("内容流解码失败：{e}"))?;
+    let content =
+        lopdf::content::Content::decode(&data).map_err(|e| format!("内容流解码失败：{e}"))?;
     let mut hits = Vec::new();
     let mut current: Option<&lopdf::Encoding> = None;
     for (i, operation) in content.operations.iter().enumerate() {
@@ -1431,7 +1468,8 @@ fn make_font_bold(
         .get(b"Resources")
         .map_err(|_| "页面没有 Resources".to_string())?
         .clone();
-    let resources = resolve_dict(doc, &resources_obj).ok_or_else(|| "Resources 不是字典".to_string())?;
+    let resources =
+        resolve_dict(doc, &resources_obj).ok_or_else(|| "Resources 不是字典".to_string())?;
     let font_obj = resources
         .get(b"Font")
         .map_err(|_| "Resources 里没有 Font".to_string())?
@@ -1485,14 +1523,20 @@ fn bold_variant(base: &str) -> Option<&'static str> {
 
 /// 把 inspect 的片段 id（`p{页}-t{序号}`）解析成「页（0 起）+ 该片段文本」。
 fn resolve_id_line(path: &Path, id: &str) -> Result<(Option<u32>, String), String> {
-    let rest = id.strip_prefix('p').ok_or_else(|| format!("片段 id 不合法：{id}"))?;
+    let rest = id
+        .strip_prefix('p')
+        .ok_or_else(|| format!("片段 id 不合法：{id}"))?;
     let (page_text, index_text) = rest
         .split_once("-t")
         .ok_or_else(|| format!("片段 id 不合法：{id}（应为 p<页>-t<序号>）"))?;
-    let page: usize = page_text.parse().map_err(|_| format!("片段 id 不合法：{id}"))?;
-    let index: usize = index_text.parse().map_err(|_| format!("片段 id 不合法：{id}"))?;
-    let mut editor = pdf_oxide::editor::DocumentEditor::open(path)
-        .map_err(|e| format!("打开 PDF 失败：{e}"))?;
+    let page: usize = page_text
+        .parse()
+        .map_err(|_| format!("片段 id 不合法：{id}"))?;
+    let index: usize = index_text
+        .parse()
+        .map_err(|_| format!("片段 id 不合法：{id}"))?;
+    let mut editor =
+        pdf_oxide::editor::DocumentEditor::open(path).map_err(|e| format!("打开 PDF 失败：{e}"))?;
     let page_obj = editor
         .get_page(page)
         .map_err(|e| format!("读第 {page} 页失败：{e}"))?;

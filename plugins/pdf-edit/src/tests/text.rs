@@ -30,10 +30,13 @@ fn edit_by_id_rewrites_line_content() {
         .expect("inspect 应列出 Hello 行");
     let id = hello["id"].as_str().expect("id").to_string();
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "id": id, "text": "Salut" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "id": id, "text": "Salut" }],
+        }),
+    );
     assert!(!is_error(&out), "按 id 改字应成功: {}", show(&out));
 
     let text = extract_pdf_text(&write_root.join("a.pdf"));
@@ -56,10 +59,13 @@ fn edit_by_find_rewrites_line_content() {
     })))
     .expect("config");
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "World", "text": "Monde" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "World", "text": "Monde" }],
+        }),
+    );
     assert!(!is_error(&out), "按 find 改字应成功: {}", show(&out));
 
     let text = extract_pdf_text(&write_root.join("a.pdf"));
@@ -83,10 +89,13 @@ fn edit_extract_text_diff_only_at_edited_line() {
     .expect("config");
 
     let before = extract_pdf_text(&read_root.join("a.pdf"));
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "Hello", "text": "Salut" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "Hello", "text": "Salut" }],
+        }),
+    );
     assert!(!is_error(&out), "改字应成功: {}", show(&out));
     let after = extract_pdf_text(&write_root.join("a.pdf"));
 
@@ -110,13 +119,16 @@ fn edit_unfound_target_writes_nothing_and_returns_errors() {
     })))
     .expect("config");
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [
-            { "find": "Hello", "text": "Salut" },
-            { "find": "不存在的文字", "text": "X" }
-        ],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [
+                { "find": "Hello", "text": "Salut" },
+                { "find": "不存在的文字", "text": "X" }
+            ],
+        }),
+    );
     assert!(is_error(&out), "找不到目标应报错: {}", show(&out));
     let message = match &out {
         ToolOutcome::Error(e) => e.clone(),
@@ -140,11 +152,14 @@ fn edit_rejects_malformed_edits() {
     })))
     .expect("config");
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "out": root.join("x.pdf").to_string_lossy(),
-        "edits": [{ "text": "只有新内容" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "out": root.join("x.pdf").to_string_lossy(),
+            "edits": [{ "text": "只有新内容" }],
+        }),
+    );
     assert!(is_error(&out), "缺 id/find 应报错: {}", show(&out));
 }
 
@@ -168,13 +183,20 @@ fn edit_keeps_content_stream_operator_structure() {
         let page_id = *doc.get_pages().values().next().expect("page");
         let data = doc.get_page_content(page_id);
         let content = lopdf::content::Content::decode(&data).expect("decode content");
-        content.operations.iter().map(|o| o.operator.clone()).collect()
+        content
+            .operations
+            .iter()
+            .map(|o| o.operator.clone())
+            .collect()
     }
     let before = operators_of(&read_root.join("a.pdf"));
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "Hello", "text": "Salut" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "Hello", "text": "Salut" }],
+        }),
+    );
     assert!(!is_error(&out), "改字应成功: {}", show(&out));
     let after = operators_of(&write_root.join("a.pdf"));
     assert_eq!(before, after, "原地改 Tj 不应改动内容流的操作序列");
@@ -196,14 +218,21 @@ fn edit_rewrites_text_inside_a_tj_array() {
     })))
     .expect("config");
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "Hello", "text": "Salut" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "Hello", "text": "Salut" }],
+        }),
+    );
     assert!(!is_error(&out), "改 TJ 里的文字应成功: {}", show(&out));
 
     let out_pdf = write_root.join("a.pdf");
-    assert_eq!(operator_names(&out_pdf), before_ops, "改 TJ 不应改动操作序列");
+    assert_eq!(
+        operator_names(&out_pdf),
+        before_ops,
+        "改 TJ 不应改动操作序列"
+    );
     assert_eq!(
         extract_pdf_text(&out_pdf).trim(),
         "Salut",
@@ -217,7 +246,15 @@ fn edit_rewrites_text_inside_a_tj_array() {
         .find(|(operator, _)| operator == "TJ")
         .expect("应还是一个 TJ 操作");
     let items = operands[0].as_array().expect("TJ 的操作数是数组");
-    assert_eq!(items[0], lopdf::Object::string_literal("Salut"), "第一槽放整段新文字");
+    assert_eq!(
+        items[0],
+        lopdf::Object::string_literal("Salut"),
+        "第一槽放整段新文字"
+    );
     assert_eq!(items[1], lopdf::Object::Integer(-20), "字距调整要留着");
-    assert_eq!(items[2], lopdf::Object::string_literal(""), "其余字符串槽清空");
+    assert_eq!(
+        items[2],
+        lopdf::Object::string_literal(""),
+        "其余字符串槽清空"
+    );
 }

@@ -63,12 +63,18 @@ fn scanned_page_suggests_ocr_and_text_page_does_not() {
     assert_eq!(page["editable"], false, "扫描页应判不可编辑");
     let reason = page["reason"].as_str().unwrap_or_default();
     assert!(!reason.is_empty(), "扫描页应给出非空 reason");
-    assert!(reason.contains("OCR"), "reason 应提到 OCR，实际：{reason:?}");
+    assert!(
+        reason.contains("OCR"),
+        "reason 应提到 OCR，实际：{reason:?}"
+    );
     assert!(
         reason.contains("ocr 插件"),
         "reason 应指引先用 ocr 插件做 OCR，实际：{reason:?}"
     );
-    assert_eq!(page["ocr_suggested"], true, "扫描页应建议先由 ocr 插件做 OCR");
+    assert_eq!(
+        page["ocr_suggested"], true,
+        "扫描页应建议先由 ocr 插件做 OCR"
+    );
 
     // 普通文字页：editable:true、reason 空串、ocr_suggested:false。
     let text = root.join("text.pdf");
@@ -109,7 +115,11 @@ fn page_level_parse_failure_marks_only_that_page_not_editable() {
 
     let mut app = app();
     let out = app.call("inspect", &json!({ "path": path.to_string_lossy() }));
-    assert!(!is_error(&out), "页级解析失败不应让 inspect 整体失败: {}", show(&out));
+    assert!(
+        !is_error(&out),
+        "页级解析失败不应让 inspect 整体失败: {}",
+        show(&out)
+    );
     let snap: Value = serde_json::from_str(&text_of(&out)).expect("inspect JSON");
     assert_eq!(snap["page_count"], 2);
 
@@ -120,12 +130,18 @@ fn page_level_parse_failure_marks_only_that_page_not_editable() {
     let broken = &snap["pages"][1];
     assert_eq!(broken["editable"], false, "取不到的第 1 页应判不可编辑");
     let reason = broken["reason"].as_str().unwrap_or_default();
-    assert!(reason.contains("页解析失败"), "reason 应写清解析失败，实际：{reason:?}");
+    assert!(
+        reason.contains("页解析失败"),
+        "reason 应写清解析失败，实际：{reason:?}"
+    );
     assert!(
         broken["lines"].as_array().expect("lines").is_empty(),
         "解析失败的页不应有文字行"
     );
-    assert_eq!(broken["ocr_suggested"], false, "解析失败的页不按扫描页建议 OCR");
+    assert_eq!(
+        broken["ocr_suggested"], false,
+        "解析失败的页不按扫描页建议 OCR"
+    );
 }
 
 #[test]
@@ -152,7 +168,10 @@ fn manifest_declares_ocr_suggested_and_encryption_refusal() {
         "inspect desc 应说明扫描页建议由 ocr 插件先做 OCR"
     );
 
-    let edit = caps.iter().find(|c| c["name"] == "edit").expect("edit capability");
+    let edit = caps
+        .iter()
+        .find(|c| c["name"] == "edit")
+        .expect("edit capability");
     let edit_desc = edit["desc"].as_str().unwrap_or_default();
     assert!(
         edit_desc.contains("需要密码") && edit_desc.contains("权限禁止修改"),
@@ -177,18 +196,15 @@ fn encryption_reasons_are_distinguishable() {
 
     let need_password = error_text(&app.call("inspect", &json!({ "path": pwd.to_string_lossy() })));
     let deny_modify = error_text(&app.call("inspect", &json!({ "path": deny.to_string_lossy() })));
-    let no_writeback = error_text(&app.call(
-        "inspect",
-        &json!({ "path": modifiable.to_string_lossy() }),
-    ));
+    let no_writeback =
+        error_text(&app.call("inspect", &json!({ "path": modifiable.to_string_lossy() })));
 
     assert!(
         need_password.contains("[need_password]") && need_password.contains("需要密码"),
         "非空用户密码的加密文件应报「需要密码」，实际：{need_password}"
     );
     assert!(
-        deny_modify.contains("[permissions_deny_modify]")
-            && deny_modify.contains("权限禁止修改"),
+        deny_modify.contains("[permissions_deny_modify]") && deny_modify.contains("权限禁止修改"),
         "/P 不含 modify contents 位应报「权限禁止修改」，实际：{deny_modify}"
     );
     assert!(
@@ -204,7 +220,11 @@ fn encryption_reasons_are_distinguishable() {
     for (name, src, code) in [
         ("password-out.pdf", &pwd, "[need_password]"),
         ("deny-out.pdf", &deny, "[permissions_deny_modify]"),
-        ("modifiable-out.pdf", &modifiable, "[encrypted_no_writeback]"),
+        (
+            "modifiable-out.pdf",
+            &modifiable,
+            "[encrypted_no_writeback]",
+        ),
     ] {
         let target = root.join(name);
         let out = app.call(

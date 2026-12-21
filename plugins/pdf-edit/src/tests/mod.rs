@@ -4,10 +4,12 @@
 //! - `text`：03 文字内容改写（lopdf 原地改 Tj/TJ）
 //! - `style`：04 文字样式（字号 / 颜色 / 字重）
 //! - `reflow`：05 文字增删 + 行内重排（按行宽断行）
+//! - `widths`：`/Widths` 按字体编码的字符码查表（不是按 Unicode 码位）
 //! - `glyph`：06 编不出来的字报错（逐字列出缺字，不静默换 `?`）
 //! - `forms`：07 表单字段清单 + `edit` 改已有字段值（不拍平、不新增字段）
 //! - `images`：08 图片清单 + `edit` 替换 / 新增 Image XObject
 //! - `guard`：票 09 加密 / 权限受限拒绝 + 不可编辑页 reason + 扫描页 ocr_suggested
+//! - `manifest`：manifest.json 的契约断言（入参 schema 位置 / bbox 口径 / required / desc 措辞）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
 //! - `acceptance`：票 10 验收断言（只测外部行为 + 文本抽取比对）
 
@@ -22,9 +24,11 @@ mod forms;
 mod glyph;
 mod guard;
 mod images;
+mod manifest;
 mod reflow;
 mod style;
 mod text;
+mod widths;
 
 #[test]
 fn declared_capabilities_match_manifest() {
@@ -36,8 +40,10 @@ fn declared_capabilities_match_manifest() {
         .iter()
         .map(|c| c["name"].as_str().unwrap().to_string())
         .collect();
-    let mut declared: Vec<String> =
-        PdfEdit::CAPABILITIES.iter().map(|s| s.to_string()).collect();
+    let mut declared: Vec<String> = PdfEdit::CAPABILITIES
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     declared.sort();
     let mut manifest_names = names.clone();
     manifest_names.sort();
@@ -62,7 +68,10 @@ pub(crate) fn tmpdir(tag: &str) -> PathBuf {
 
 /// 最小 PDF（1 页 1 行文字）。
 pub(crate) fn write_min_pdf(path: &std::path::Path) {
-    use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+    use lopdf::{
+        content::{Content, Operation},
+        dictionary, Document, Object, Stream,
+    };
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let font_id = doc.add_object(dictionary! {
@@ -93,7 +102,10 @@ pub(crate) fn write_min_pdf(path: &std::path::Path) {
 
 /// 两行文字的 PDF：两个独立的 BT/ET 块（Hello / World）。
 pub(crate) fn write_two_line_pdf(path: &std::path::Path) {
-    use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+    use lopdf::{
+        content::{Content, Operation},
+        dictionary, Document, Object, Stream,
+    };
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let font_id = doc.add_object(dictionary! {
@@ -129,7 +141,10 @@ pub(crate) fn write_two_line_pdf(path: &std::path::Path) {
 
 /// `TJ` 数组写一行文字的 PDF：`[(Hel) -20 (lo)]` → 解出来是 "Hello"（字距 -20 不插空格）。
 pub(crate) fn write_tj_pdf(path: &std::path::Path) {
-    use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+    use lopdf::{
+        content::{Content, Operation},
+        dictionary, Document, Object, Stream,
+    };
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let font_id = doc.add_object(dictionary! {
@@ -141,11 +156,14 @@ pub(crate) fn write_tj_pdf(path: &std::path::Path) {
             Operation::new("BT", vec![]),
             Operation::new("Tf", vec!["F1".into(), 12.into()]),
             Operation::new("Td", vec![72.into(), 720.into()]),
-            Operation::new("TJ", vec![Object::Array(vec![
-                Object::string_literal("Hel"),
-                Object::Integer(-20),
-                Object::string_literal("lo"),
-            ])]),
+            Operation::new(
+                "TJ",
+                vec![Object::Array(vec![
+                    Object::string_literal("Hel"),
+                    Object::Integer(-20),
+                    Object::string_literal("lo"),
+                ])],
+            ),
             Operation::new("ET", vec![]),
         ],
     };
@@ -164,7 +182,10 @@ pub(crate) fn write_tj_pdf(path: &std::path::Path) {
 
 /// 带自定义 `/BaseFont` 的 1 页 1 行 PDF（Hello，Tf 12）。
 pub(crate) fn write_pdf_with_basefont(path: &std::path::Path, basefont: &str) {
-    use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+    use lopdf::{
+        content::{Content, Operation},
+        dictionary, Document, Object, Stream,
+    };
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let font_id = doc.add_object(dictionary! {
@@ -255,6 +276,10 @@ pub(crate) fn first_font_basefont(path: &std::path::Path) -> String {
     let page_id = *doc.get_pages().values().next().expect("page");
     let fonts = doc.get_page_fonts(page_id).expect("fonts");
     let font = fonts.values().next().expect("a font");
-    let base = font.get(b"BaseFont").expect("BaseFont").as_name().expect("name");
+    let base = font
+        .get(b"BaseFont")
+        .expect("BaseFont")
+        .as_name()
+        .expect("name");
     String::from_utf8_lossy(base).to_string()
 }

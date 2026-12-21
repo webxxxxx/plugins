@@ -54,7 +54,11 @@ fn annots_len(doc: &lopdf::Document) -> usize {
 fn widget_of<'a>(doc: &'a lopdf::Document, field_name: &str) -> &'a lopdf::Dictionary {
     let page_id = *doc.get_pages().values().next().expect("a page");
     let page = doc.get_dictionary(page_id).expect("page dict");
-    let annots = page.get(b"Annots").expect("Annots").as_array().expect("array");
+    let annots = page
+        .get(b"Annots")
+        .expect("Annots")
+        .as_array()
+        .expect("array");
     for item in annots {
         if let lopdf::Object::Reference(id) = item {
             let dict = doc.get_dictionary(*id).expect("annot dict");
@@ -311,7 +315,11 @@ fn field_inherits_ft_t_v_from_parent_and_value_lands_on_the_field_dict() {
     let doc = lopdf::Document::load(&out_path).expect("load output");
     let page_id = *doc.get_pages().values().next().expect("a page");
     let page = doc.get_dictionary(page_id).expect("page dict");
-    let annots = page.get(b"Annots").expect("Annots").as_array().expect("array");
+    let annots = page
+        .get(b"Annots")
+        .expect("Annots")
+        .as_array()
+        .expect("array");
     let widget = match &annots[0] {
         lopdf::Object::Reference(id) => doc.get_dictionary(*id).expect("widget dict"),
         other => panic!("widget 应是间接引用: {other:?}"),
@@ -355,7 +363,11 @@ fn edit_sets_text_field_value_and_keeps_the_form_interactive() {
     let doc = lopdf::Document::load(&out_path).expect("load output");
     let widget = widget_of(&doc, "name");
     assert_eq!(
-        widget.get(b"V").expect("/V").as_str().expect("string bytes"),
+        widget
+            .get(b"V")
+            .expect("/V")
+            .as_str()
+            .expect("string bytes"),
         &[0xFEu8, 0xFF, 0x5F, 0x20, 0x4E, 0x09][..],
         "“张三”按 PDF 文本字符串标准写成 UTF-16BE + BOM"
     );
@@ -410,7 +422,10 @@ fn edit_toggles_checkbox_and_keeps_v_and_as_in_sync() {
     let widget = widget_of(&doc, "agree");
     assert_eq!(name_value(widget, b"V"), "Off");
     assert_eq!(name_value(widget, b"AS"), "Off");
-    assert_eq!(inspect_any(&off_path)["pages"][0]["fields"][1]["value"], false);
+    assert_eq!(
+        inspect_any(&off_path)["pages"][0]["fields"][1]["value"],
+        false
+    );
 }
 
 #[test]

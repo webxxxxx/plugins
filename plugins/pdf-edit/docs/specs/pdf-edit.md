@@ -45,15 +45,46 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
 ## Implementation Decisions
 
 - **形态**：`modes: ["tool"]`、`protocol: 1`、`exec.ready: "notify"`、headerless；Rust；平台第一版 `x86_64-pc-windows-msvc`；id `pdf-edit`；category `tools`；license `Apache-2.0`。
-- **crate 三件套**：`pdf_oxide` 0.3.78 + `lopdf` 0.48 + `ttf-parser` 0.25。
+- **crate 清单**：`pdf_oxide` 0.3.78 + `lopdf` 0.48 + `ttf-parser` 0.25 三件套，外加第四个
+  `image` 0.25（`default-features = false`，只开 `png` + `jpeg` 两个解码特性）——票 08 的图片嵌入
+  靠它把源图解码成 RGB8，再自己写成 FlateDecode 的 Image XObject。
 - **关键实证（决定路线）**：
   - `pdf_oxide` 的 `set_text` 对源页面 = **擦除原 bbox（destructively redact）+ 叠加新文本层**，**不重排**；`ElementId` 是 UUID 且会重发（不稳定）。
   - `lopdf` 的 `replace_text` = **原地改 `Tj`/`TJ` 字符串**，不改样式、不重排、对 `TJ` 会改结构。
 - **路线已拍板：C 混合**——`pdf_oxide` 做 inspect/表单/图片，文字用 `lopdf` 原地改，重排用 `ttf-parser` 自己算。（用户确认）
-- **坐标**：对外一律左上原点、按 `/Rotate` 与 CropBox 归一化，单位 pt。
-- **id**：只对一次 inspect 快照有效；编辑后返回新快照 id，不承诺跨编辑稳定。
+- **坐标**：对外一律左上原点（页顶为 0、y 向下增大）、单位 pt；按 `/CropBox`（没有就 `/MediaBox`）
+  的原点与页高换算（`lines[]` / `fields[]` / `images[]` 与 `edit` 的 `bbox` 入参同一个式子）。
+  `/Rotate` 未归一化（见下面的已知缺口）。
+- **id**：`p<页>-t<序号>` / `p<页>-f<序号>` / `p<页>-i<序号>` 是**位置型 id**：序号按每次 `inspect`
+  的出现顺序重新编号，只对一次快照有效。规格里「编辑后返回新快照 id」这条**未落票**（见已知缺口）。
 - **子集缺字**：报错并列出缺字，不做字形补齐。
 - **字体度量**：嵌入字体自带 + 标准 14 字体内置；都没有 → 降级「只改内容不重排」并提示。
+  `/Widths` 查表按该字体 `<Encoding>` 编出来的**字符码**（`code − /FirstChar`），不是按 Unicode
+  码位直接减 —— 子集 / `/Differences` 字体（`/FirstChar 1`）的码不是码位。
+- **已落地的对外接口（第一次实现超出原 spec 的部分）**：
+  - `edit` 入参顶层：`path` / `out` / `overwrite` / `edits` / `fields` / `images`
+    （`fields` 与 `images` 是顶层参数，不在 `edits` 里）；
+  - `edit.edits[]` 新增 `insert`（`{ at?, text }`）/ `delete`（`{ from, len }`）/ `line_width` /
+    `reflow`（默认 true）；
+  - `edit` 输出新增 `warnings`（降级提示）/ `fields` / `images`（成功条数），与 `out` / `bytes` /
+    `edits` 一起恒返回；
+  - `inspect` 的每页新增 `fields[]` / `images[]` / `ocr_suggested`；
+  - 触发重排时这一行的 `TJ` 会被改写成多行 `Tj`（`TL` 行高 + `T*` 换行），原字距数字不保留。
+- **加密 / 权限受限的拒绝原因**：`inspect` 与 `edit` 都先过同一道拒绝闸门，一个字节都不写盘，
+  消息以稳定短语开头：`[need_password]`（没有可用的空用户密码）/ `[permissions_deny_modify]`
+  （`/P` 的 modify contents 位为 0）/ `[encrypted_no_writeback]`（空密码可开、权限也允许修改，
+  但文件仍是加密的，本插件不做解密后写回）。判据落在 `lopdf` 侧（`was_encrypted()` /
+  `is_encrypted()` / `encryption_state.permissions()`），不放在 `pdf_oxide` 上。
+- **已知缺口**（如实记录，尚未落票）：
+  - `/Rotate` 未归一化：`lines[]` / `fields[]` / `images[]` 的 bbox 与 `edit` 的 `bbox` 入参
+    都只按 CropBox/MediaBox 的原点与页高换算，旋转页的坐标对不上视觉位置；
+  - `edit` 不返回新快照 id：`p<页>-t<序号>` 是位置型 id，每次 `inspect` 重新编号，
+    规格里「编辑后返回新快照 id」这条未落票；
+  - 触发重排时该行的 `TJ` 被改写成多行 `Tj`，原字距数字不保留；
+  - 重排与样式不能在同一个 `edit` 条目里同时给（重排成多行后样式定位不到，整批不写盘并
+    返回 `errors[]`，要分成两次调用）；
+  - 内联图（`BI` / `ID` / `EI`）不纳入 `images[]`；
+  - `lines[]` 的行起点 x 只取最近一次 `Td` / `Tm` / `TD` 的绝对值，不做多次 `Td` 累加。
 
 ## Testing Decisions
 

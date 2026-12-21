@@ -84,11 +84,20 @@ pub(crate) fn collect_images(doc: &Document) -> Vec<ImageSlot> {
 
 /// 扫一页：维护 CTM，收集指向 Image XObject 的 `Do`。
 fn scan_page(doc: &Document, page_id: ObjectId) -> PageScan {
-    let mut scan = PageScan { hits: Vec::new(), end_ctm: IDENTITY };
-    let Some(page) = page_box(doc, page_id) else { return scan };
-    let Ok(xobjects) = xobjects_of(doc, page_id) else { return scan };
+    let mut scan = PageScan {
+        hits: Vec::new(),
+        end_ctm: IDENTITY,
+    };
+    let Some(page) = page_box(doc, page_id) else {
+        return scan;
+    };
+    let Ok(xobjects) = xobjects_of(doc, page_id) else {
+        return scan;
+    };
     let data = doc.get_page_content(page_id);
-    let Ok(content) = Content::decode(&data) else { return scan };
+    let Ok(content) = Content::decode(&data) else {
+        return scan;
+    };
     let mut ctm = IDENTITY;
     let mut stack: Vec<[f64; 6]> = Vec::new();
     for (op_index, op) in content.operations.iter().enumerate() {
@@ -108,8 +117,12 @@ fn scan_page(doc: &Document, page_id: ObjectId) -> PageScan {
                 let Some(name) = op.operands.first().and_then(|o| o.as_name().ok()) else {
                     continue;
                 };
-                let Ok(obj) = xobjects.get(name) else { continue };
-                let Some(xobj) = xobject_dict(doc, obj) else { continue };
+                let Ok(obj) = xobjects.get(name) else {
+                    continue;
+                };
+                let Some(xobj) = xobject_dict(doc, obj) else {
+                    continue;
+                };
                 if !is_image(&xobj) {
                     continue;
                 }
@@ -177,7 +190,9 @@ pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f64; 4]> {
                     .cloned(),
                 _ => None,
             };
-            let Some(items) = items.filter(|it| it.len() == 4) else { continue };
+            let Some(items) = items.filter(|it| it.len() == 4) else {
+                continue;
+            };
             let mut v = [0.0f64; 4];
             let mut ok = true;
             for (i, item) in items.iter().enumerate() {
@@ -216,7 +231,8 @@ fn xobject_dict(doc: &Document, obj: &Object) -> Option<Dictionary> {
     }
 }
 
-fn is_image(dict: &Dictionary) -> bool {    matches!(dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok()), Some(n) if n == b"Image")
+fn is_image(dict: &Dictionary) -> bool {
+    matches!(dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok()), Some(n) if n == b"Image")
 }
 
 fn number_of(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<f64> {
@@ -273,6 +289,15 @@ fn matrix_of(operands: &[Object]) -> Option<[f64; 6]> {
     Some(m)
 }
 
+/// PDF 下原点的 `(y, height)` → 左上原点的 y：`page_top − (y + height)`（页顶 `page[3]` 为 0）。
+///
+/// 三处对外 bbox 的坐标换算都走这一个式子，别再各写一遍：
+/// `main.rs` 的 `lines[].bbox`、`forms.rs` 的 `fields[].bbox`、本模块的 `images[].bbox`。
+/// `/Rotate` 未归一化（已知缺口）：旋转页仍按未旋转的页 box 换算。
+pub(crate) fn top_left_y(page: [f64; 4], y: f64, height: f64) -> f64 {
+    page[3] - (y + height)
+}
+
 /// 单位方块经 CTM 变换后的显示矩形，翻成左上原点（以页 box 为准）。
 fn display_bbox(ctm: &[f64; 6], page: [f64; 4]) -> [f64; 4] {
     let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| apply(ctm, x, y));
@@ -280,7 +305,12 @@ fn display_bbox(ctm: &[f64; 6], page: [f64; 4]) -> [f64; 4] {
     let xmax = corners.iter().fold(f64::NEG_INFINITY, |a, p| a.max(p.0));
     let ymin = corners.iter().fold(f64::INFINITY, |a, p| a.min(p.1));
     let ymax = corners.iter().fold(f64::NEG_INFINITY, |a, p| a.max(p.1));
-    [xmin - page[0], page[3] - ymax, xmax - xmin, ymax - ymin]
+    [
+        xmin - page[0],
+        top_left_y(page, ymin, ymax - ymin),
+        xmax - xmin,
+        ymax - ymin,
+    ]
 }
 
 /// 把左上原点的 `bbox` 换算成「单位方块 → 页面上的这个矩形」的矩阵（PDF 下原点空间）。
@@ -291,7 +321,8 @@ fn desired_matrix(bbox: [f64; 4], page: [f64; 4]) -> [f64; 6] {
 
 /// 要插入的 `cm`：让「当前 CTM（= 插入矩阵 × 原 CTM）」等于想要的矩阵。
 fn offset_matrix(desired: [f64; 6], ctm: &[f64; 6]) -> Result<[f64; 6], String> {
-    let inv = invert(ctm).ok_or_else(|| "当前位置的 CTM 不可逆，改不了图片的显示矩形".to_string())?;
+    let inv =
+        invert(ctm).ok_or_else(|| "当前位置的 CTM 不可逆，改不了图片的显示矩形".to_string())?;
     Ok(multiply(&desired, &inv))
 }
 
@@ -309,14 +340,20 @@ pub(crate) struct ImageEdit {
 /// 解析 `arguments.images`：数组，每项 `{path, id?, bbox?, page?}`；缺省/空 → 空列表。
 /// 既没 `id` 也没 `bbox` → 参数错误（定位不到要改哪张图、也定不了新增位置）。
 pub(crate) fn parse_image_edits(value: Option<&Value>) -> Result<Vec<ImageEdit>, String> {
-    let Some(value) = value else { return Ok(Vec::new()) };
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
     if value.is_null() {
         return Ok(Vec::new());
     }
-    let items = value.as_array().ok_or_else(|| "images 必须是数组".to_string())?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| "images 必须是数组".to_string())?;
     let mut edits = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
-        let obj = item.as_object().ok_or_else(|| format!("images[{i}] 必须是对象"))?;
+        let obj = item
+            .as_object()
+            .ok_or_else(|| format!("images[{i}] 必须是对象"))?;
         let path = obj
             .get("path")
             .and_then(Value::as_str)
@@ -332,14 +369,20 @@ pub(crate) fn parse_image_edits(value: Option<&Value>) -> Result<Vec<ImageEdit>,
             None | Some(Value::Null) => 0u32,
             Some(v) => v
                 .as_u64()
-                .ok_or_else(|| format!("images[{i}] 的 page 必须是 0 起整数"))? as u32,
+                .ok_or_else(|| format!("images[{i}] 的 page 必须是 0 起整数"))?
+                as u32,
         };
         if id.is_none() && bbox.is_none() {
             return Err(format!(
                 "images[{i}] 需要 id（替换已有图片）或 bbox（在指定位置新增）"
             ));
         }
-        edits.push(ImageEdit { path, id, bbox, page });
+        edits.push(ImageEdit {
+            path,
+            id,
+            bbox,
+            page,
+        });
     }
     Ok(edits)
 }
@@ -372,7 +415,11 @@ pub(crate) struct Raster {
 pub(crate) fn decode_raster(path: &Path) -> Result<Raster, String> {
     let img = image::open(path).map_err(|e| format!("图片 {} 解码失败：{e}", path.display()))?;
     let rgb = img.to_rgb8();
-    Ok(Raster { width: rgb.width(), height: rgb.height(), rgb: rgb.into_raw() })
+    Ok(Raster {
+        width: rgb.width(),
+        height: rgb.height(),
+        rgb: rgb.into_raw(),
+    })
 }
 
 /// `p<页>-i<序号>` → (页, 序号)。
@@ -391,8 +438,8 @@ pub(crate) fn apply_image_edit(
     // 1) 目标页（0 起）。
     let (page_no, replace_at) = match &edit.id {
         Some(id) => {
-            let (page, index) = parse_image_id(id)
-                .ok_or_else(|| format!("id={id} 不是 p<页>-i<序号> 形式"))?;
+            let (page, index) =
+                parse_image_id(id).ok_or_else(|| format!("id={id} 不是 p<页>-i<序号> 形式"))?;
             (page, Some((index, id.clone())))
         }
         None => (edit.page, None),
@@ -456,8 +503,8 @@ pub(crate) fn apply_image_edit(
 
     // 4) 改内容流：替换改命中 Do（或换成 q/cm/Do/Q），新增在末尾追加。
     let data = doc.get_page_content(page_id);
-    let mut content = Content::decode(&data)
-        .map_err(|e| format!("第 {page_no} 页内容流解码失败：{e}"))?;
+    let mut content =
+        Content::decode(&data).map_err(|e| format!("第 {page_no} 页内容流解码失败：{e}"))?;
     match do_target {
         Some(op_index) => match insert_matrix {
             None => {
@@ -499,7 +546,11 @@ fn image_ops(name: &str, matrix: [f64; 6]) -> Vec<Operation> {
 }
 
 /// 把新 XObject 以不冲突的新资源名挂到页面的 `/Resources /XObject` 下，返回资源名。
-fn register_xobject(doc: &mut Document, page_id: ObjectId, obj_id: ObjectId) -> Result<String, String> {
+fn register_xobject(
+    doc: &mut Document,
+    page_id: ObjectId,
+    obj_id: ObjectId,
+) -> Result<String, String> {
     let res_id = ensure_resources_indirect(doc, page_id)?;
     let xobj_id = ensure_xobject_indirect(doc, res_id)?;
     let xdict = doc

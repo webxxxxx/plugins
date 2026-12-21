@@ -2,6 +2,8 @@
 //!
 //! `metrics_for` 按优先级找一个字体的度量来源：
 //! 1. 字体字典自带 `/Widths`（配 `/FirstChar`）——简单字体够用；
+//!    查表要按该字体 `<Encoding>` 编出来的**字符码**（`code - FirstChar`），
+//!    不能按 Unicode 码位直接减：子集 / `/Differences` 字体（`/FirstChar 1`）的码不是码位；
 //! 2. 嵌入的字体程序（`/FontDescriptor` → `/FontFile2` | `/FontFile3`）——ttf-parser 读 cmap + advance；
 //! 3. `/BaseFont` 是标准 14 —— 内置 AFM 宽度表（ASCII 32..126）；
 //! 4. 都没有 → `None`（调用方降级为「只改内容不重排」并在 `warnings` 里提示）。
@@ -11,25 +13,36 @@ use lopdf::Object;
 /// 表里查不到某个码位时的兜底宽度（1/1000 em）。
 const FALLBACK_WIDTH: f64 = 500.0;
 
-pub(crate) struct Metrics {
-    source: Source,
+/// 一个字体量宽度用的度量。`'a` 是字体字典（`/Widths` 那一级的 `/Encoding` 借它）。
+pub(crate) struct Metrics<'a> {
+    source: Source<'a>,
 }
 
-enum Source {
-    /// 字体自带字宽表：码位 `first..first + widths.len()`；值单位 1/1000 em。
-    Table { first: u32, widths: Vec<f64> },
+enum Source<'a> {
+    /// 字体自带字宽表：字符码 `first..first + widths.len()`；值单位 1/1000 em。
+    /// `encoding` 把字符编成该字体的字符码（编不出来 → 走兜底宽度）。
+    Table {
+        first: u32,
+        widths: Vec<f64>,
+        encoding: lopdf::Encoding<'a>,
+    },
     /// 嵌入字体程序（sfnt 字节）；度量由 ttf-parser 现算。
     Embedded(Vec<u8>),
     /// 标准 14 的内置宽度表。
     Standard14(Std14),
 }
 
-impl Metrics {
+impl Metrics<'_> {
     /// 一个字符的 advance（1/1000 em）；查不到 → None（调用方兜底 500）。
     fn advance(&self, ch: char) -> Option<f64> {
         match &self.source {
-            Source::Table { first, widths } => {
-                let idx = (ch as u32).checked_sub(*first)? as usize;
+            Source::Table {
+                first,
+                widths,
+                encoding,
+            } => {
+                let code = char_code(encoding, ch)?;
+                let idx = code.checked_sub(*first)? as usize;
                 widths.get(idx).copied()
             }
             Source::Standard14(std14) => std14.advance(ch),
@@ -66,14 +79,29 @@ impl Metrics {
     }
 }
 
+/// 一个字符在该字体编码下的**字符码**（`/Widths` 的下标口径）。
+/// 编不出字节、不是单字节码（`/Widths` 只用于简单字体）、或字节解不回同一个字 → None。
+fn char_code(encoding: &lopdf::Encoding, ch: char) -> Option<u32> {
+    let mut buf = [0u8; 4];
+    let one: &str = ch.encode_utf8(&mut buf);
+    let bytes = encoding.string_to_bytes(one);
+    // 简单字体的字符码是 1 字节；多字节（CID / ToUnicode 双字节）没有 /Widths 语义。
+    let [code] = bytes.as_slice() else {
+        return None;
+    };
+    // 往返校验：这个码解得回同一个字，才承认它是这个字的字符码。
+    let back = encoding.bytes_to_string(&bytes).ok()?;
+    (back == one).then(|| *code as u32)
+}
+
 /// 取页面上名为 `font_name` 的字体的度量；四级来源都取不到 → None。
-pub(crate) fn metrics_for(
-    doc: &lopdf::Document,
+pub(crate) fn metrics_for<'a>(
+    doc: &'a lopdf::Document,
     page_id: lopdf::ObjectId,
     font_name: &[u8],
-) -> Option<Metrics> {
+) -> Option<Metrics<'a>> {
     let fonts = doc.get_page_fonts(page_id).ok()?;
-    let font = fonts.get(font_name)?;
+    let font = *fonts.get(font_name)?;
     if let Some(source) = from_widths(doc, font) {
         return Some(Metrics { source });
     }
@@ -82,11 +110,14 @@ pub(crate) fn metrics_for(
     }
     let base = font.get(b"BaseFont").ok()?.as_name().ok()?;
     let base = String::from_utf8_lossy(base).to_string();
-    Std14::from_basefont(&base).map(|std14| Metrics { source: Source::Standard14(std14) })
+    Std14::from_basefont(&base).map(|std14| Metrics {
+        source: Source::Standard14(std14),
+    })
 }
 
-/// 第 1 级：字体字典的 `/Widths`（配 `/FirstChar`）。
-fn from_widths(doc: &lopdf::Document, font: &lopdf::Dictionary) -> Option<Source> {
+/// 第 1 级：字体字典的 `/Widths`（配 `/FirstChar`），并带上该字体的 `/Encoding`
+/// —— 查表要用它把字符编成字符码，不能拿 Unicode 码位直接减 `FirstChar`。
+fn from_widths<'a>(doc: &'a lopdf::Document, font: &'a lopdf::Dictionary) -> Option<Source<'a>> {
     let widths_obj = font.get(b"Widths").ok()?;
     let widths_arr = match widths_obj {
         Object::Array(items) => items,
@@ -107,14 +138,23 @@ fn from_widths(doc: &lopdf::Document, font: &lopdf::Dictionary) -> Option<Source
         .and_then(|o| o.as_i64().ok())
         .unwrap_or(0)
         .max(0) as u32;
-    Some(Source::Table { first, widths })
+    // 取不到编码就没法把字符映射成字符码 —— 这样的 /Widths 查表必然全落兜底，
+    // 不如如实交回「没有可用度量」，让下一级来源（嵌入字体 / 标准 14）接手。
+    let encoding = font.get_font_encoding(doc).ok()?;
+    Some(Source::Table {
+        first,
+        widths,
+        encoding,
+    })
 }
 
 /// 第 2 级：嵌入字体程序（`/FontFile2` | `/FontFile3`，ttf-parser 解析得动才算）。
-fn from_embedded(doc: &lopdf::Document, font: &lopdf::Dictionary) -> Option<Source> {
+fn from_embedded<'a>(doc: &'a lopdf::Document, font: &lopdf::Dictionary) -> Option<Source<'a>> {
     let descriptor = crate::resolve_dict(doc, font.get(b"FontDescriptor").ok()?)?;
     for key in [b"FontFile2".as_slice(), b"FontFile3".as_slice()] {
-        let Ok(obj) = descriptor.get(key) else { continue };
+        let Ok(obj) = descriptor.get(key) else {
+            continue;
+        };
         let stream_obj = match obj {
             Object::Reference(id) => match doc.get_object(*id) {
                 Ok(o) => o,
@@ -122,8 +162,12 @@ fn from_embedded(doc: &lopdf::Document, font: &lopdf::Dictionary) -> Option<Sour
             },
             other => other,
         };
-        let Ok(stream) = stream_obj.as_stream() else { continue };
-        let Ok(bytes) = stream.get_plain_content() else { continue };
+        let Ok(stream) = stream_obj.as_stream() else {
+            continue;
+        };
+        let Ok(bytes) = stream.get_plain_content() else {
+            continue;
+        };
         if !bytes.is_empty() && ttf_parser::Face::parse(&bytes, 0).is_ok() {
             return Some(Source::Embedded(bytes));
         }

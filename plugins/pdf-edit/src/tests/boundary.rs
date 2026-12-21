@@ -15,7 +15,11 @@ fn read_root_relative_path_is_resolved() {
         .expect("config");
 
     let out = app.call("inspect", &json!({ "path": "a.pdf" }));
-    assert!(!is_error(&out), "read_root 相对路径应能解析: {}", show(&out));
+    assert!(
+        !is_error(&out),
+        "read_root 相对路径应能解析: {}",
+        show(&out)
+    );
     assert!(text_of(&out).contains("\"page_count\":1"));
 }
 
@@ -44,7 +48,10 @@ fn oversize_file_is_rejected() {
     write_min_pdf(&root.join("big.pdf"));
     let mut app = PdfEdit::from_config(Some(&json!({ "max_bytes": 1 }))).expect("config");
 
-    let out = app.call("inspect", &json!({ "path": root.join("big.pdf").to_string_lossy() }));
+    let out = app.call(
+        "inspect",
+        &json!({ "path": root.join("big.pdf").to_string_lossy() }),
+    );
     assert!(is_error(&out), "超过 max_bytes 应拒绝: {}", show(&out));
 }
 
@@ -65,7 +72,10 @@ fn edit_default_saves_under_write_root() {
 
     let out = app.call("edit", &json!({ "path": "a.pdf" }));
     assert!(!is_error(&out), "edit 应成功: {}", show(&out));
-    assert!(write_root.join("a.pdf").exists(), "edit 默认另存到 write_root/a.pdf");
+    assert!(
+        write_root.join("a.pdf").exists(),
+        "edit 默认另存到 write_root/a.pdf"
+    );
     assert!(read_root.join("a.pdf").exists(), "原文件保留");
 }
 
@@ -86,10 +96,18 @@ fn edit_refuses_overwrite_by_default() {
     .expect("config");
 
     let out = app.call("edit", &json!({ "path": "a.pdf" }));
-    assert!(is_error(&out), "目标已存在且未 overwrite 应报错: {}", show(&out));
+    assert!(
+        is_error(&out),
+        "目标已存在且未 overwrite 应报错: {}",
+        show(&out)
+    );
 
     let out2 = app.call("edit", &json!({ "path": "a.pdf", "overwrite": true }));
-    assert!(!is_error(&out2), "overwrite:true 应允许覆盖: {}", show(&out2));
+    assert!(
+        !is_error(&out2),
+        "overwrite:true 应允许覆盖: {}",
+        show(&out2)
+    );
 }
 
 #[test]
@@ -105,10 +123,13 @@ fn edit_explicit_out_path_is_honoured() {
     })))
     .expect("config");
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "out": target.to_string_lossy(),
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "out": target.to_string_lossy(),
+        }),
+    );
     assert!(!is_error(&out), "显式 out 应可写: {}", show(&out));
     assert!(target.exists(), "out 路径应生成文件");
 }

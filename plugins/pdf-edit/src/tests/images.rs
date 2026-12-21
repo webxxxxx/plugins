@@ -180,7 +180,9 @@ fn edit_replaces_image_with_a_new_xobject_and_keeps_the_text() {
     let do_names: Vec<String> = content_ops_of(&write_root.join("replaced.pdf"))
         .into_iter()
         .filter(|(op, _)| op == "Do")
-        .map(|(_, ops)| String::from_utf8_lossy(ops[0].as_name().expect("Do 操作数是名字")).to_string())
+        .map(|(_, ops)| {
+            String::from_utf8_lossy(ops[0].as_name().expect("Do 操作数是名字")).to_string()
+        })
         .collect();
     assert_eq!(do_names, vec![new_name.clone()], "Do 应改指新资源名");
 

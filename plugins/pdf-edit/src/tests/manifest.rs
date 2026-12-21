@@ -1,0 +1,193 @@
+//! `package/manifest.json` 的契约断言：入参 schema 的位置、bbox 描述口径、
+//! `edit.outputSchema.required`，以及 `edit.desc` 的措辞。
+//!
+//! 这些是「按 schema 生成入参的调用方」看得到的东西，所以和 `inspect` / `edit` 的
+//! 外部行为一样属于被测面。
+
+use serde_json::Value;
+
+fn manifest() -> Value {
+    serde_json::from_str(include_str!("../../package/manifest.json")).expect("manifest is JSON")
+}
+
+fn capability(v: &Value, name: &str) -> Value {
+    v["capabilities"]
+        .as_array()
+        .expect("capabilities array")
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("manifest 里应声明能力 {name}"))
+        .clone()
+}
+
+fn property_names(v: &Value) -> Vec<String> {
+    v.as_object()
+        .expect("properties 应是对象")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+fn has_property(v: &Value, name: &str) -> bool {
+    v.get(name).is_some()
+}
+
+fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.sort();
+    names
+}
+
+// ---------- 1. edit 的入参 schema：fields / images 在顶层，不在 edits 里 ----------
+
+#[test]
+fn manifest_edit_input_schema_declares_fields_and_images_at_top_level() {
+    let m = manifest();
+    let edit = capability(&m, "edit");
+    let props = &edit["inputSchema"]["properties"];
+
+    for name in ["path", "out", "overwrite", "edits", "fields", "images"] {
+        assert!(
+            has_property(props, name),
+            "edit.inputSchema.properties 顶层应有 {name}: {:?}",
+            property_names(props)
+        );
+    }
+    // fields / images 是顶层入参，不是 edits 数组那一层的属性。
+    let edits_schema = &props["edits"];
+    assert!(
+        !has_property(&edits_schema, "fields"),
+        "fields 不该出现在 edits 这一层: {:?}",
+        property_names(edits_schema)
+    );
+    assert!(
+        !has_property(&edits_schema, "images"),
+        "images 不该出现在 edits 这一层: {:?}",
+        property_names(edits_schema)
+    );
+    // edits 只描述数组本身与 items。
+    assert_eq!(
+        sorted(property_names(edits_schema)),
+        vec![
+            "description".to_string(),
+            "items".to_string(),
+            "type".to_string()
+        ],
+        "edits 只该有 type/description/items"
+    );
+    assert_eq!(edits_schema["type"], "array", "edits 是数组");
+    assert_eq!(edits_schema["items"]["type"], "object", "edits[] 是对象");
+    // 顶层 additionalProperties: false 下多出来的两个参数必须真的在顶层。
+    assert_eq!(props["fields"]["type"], "array", "fields 是数组");
+    assert_eq!(props["images"]["type"], "array", "images 是数组");
+    assert_eq!(
+        props["images"]["items"]["properties"]["path"]["type"], "string",
+        "images[] 的 items 应声明 path"
+    );
+    assert_eq!(
+        props["fields"]["items"]["properties"]["value"].is_object(),
+        true,
+        "fields[] 的 items 应声明 value"
+    );
+}
+
+// ---------- 2. 三个 bbox 的描述同口径 ----------
+
+#[test]
+fn manifest_bboxes_share_one_top_left_wording() {
+    let m = manifest();
+    let inspect = capability(&m, "inspect");
+    let page = &inspect["outputSchema"]["properties"]["pages"]["items"]["properties"];
+
+    let lines_bbox = &page["lines"]["items"]["properties"]["bbox"];
+    let fields_bbox = &page["fields"]["items"]["properties"]["bbox"];
+    let images_bbox = &page["images"]["items"]["properties"]["bbox"];
+
+    let desc_of = |bbox: &Value, which: &str| -> String {
+        bbox["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{which}.bbox 应有 description"))
+            .to_string()
+    };
+    let lines = desc_of(lines_bbox, "lines[]");
+    let fields = desc_of(fields_bbox, "fields[]");
+    let images = desc_of(images_bbox, "images[]");
+
+    for (which, desc) in [
+        ("lines[]", &lines),
+        ("fields[]", &fields),
+        ("images[]", &images),
+    ] {
+        assert!(
+            desc.contains("左上原点"),
+            "{which}.bbox 描述应写明左上原点: {desc}"
+        );
+        assert!(
+            desc.contains("[x, y, width, height]"),
+            "{which}.bbox 描述应写明 [x, y, width, height]: {desc}"
+        );
+        assert!(
+            desc.contains("pt"),
+            "{which}.bbox 描述应写明单位 pt: {desc}"
+        );
+        assert!(
+            !desc.contains("左下"),
+            "{which}.bbox 描述不应再说原点在页左下: {desc}"
+        );
+    }
+    assert_eq!(lines, fields, "lines[] 与 fields[] 的 bbox 描述应一致");
+    assert_eq!(lines, images, "lines[] 与 images[] 的 bbox 描述应一致");
+}
+
+// ---------- 3. edit.outputSchema.required 补齐恒返回字段 ----------
+
+#[test]
+fn manifest_edit_output_schema_requires_every_always_returned_field() {
+    let m = manifest();
+    let edit = capability(&m, "edit");
+    let required: Vec<String> = edit["outputSchema"]["required"]
+        .as_array()
+        .expect("outputSchema.required 应是数组")
+        .iter()
+        .map(|v| v.as_str().expect("required 项是字符串").to_string())
+        .collect();
+
+    // edit 的两个 return 分支（带 edits/fields/images 的原地改写、原样另存）都恒返回这六个字段。
+    assert_eq!(
+        sorted(required),
+        vec![
+            "bytes".to_string(),
+            "edits".to_string(),
+            "fields".to_string(),
+            "images".to_string(),
+            "out".to_string(),
+            "warnings".to_string(),
+        ],
+        "edit.outputSchema.required 应正好是代码恒返回的六个字段"
+    );
+}
+
+// ---------- 4. edit.desc 把「不改操作序列」限定在「不触发重排」时 ----------
+
+#[test]
+fn manifest_edit_desc_scopes_unchanged_operators_to_in_place_edits() {
+    let m = manifest();
+    let edit = capability(&m, "edit");
+    let desc = edit["desc"].as_str().expect("edit.desc");
+
+    assert!(
+        !desc.contains("原地改写内容流（不改操作序列）"),
+        "「不改操作序列」不能再当成通用承诺: {desc}"
+    );
+    assert!(
+        desc.contains("不触发重排"),
+        "desc 应说明「不触发重排时不改操作序列」: {desc}"
+    );
+    assert!(
+        desc.contains("TJ") && desc.contains("Tj"),
+        "desc 应说明触发重排时 TJ 会被改写成多行 Tj: {desc}"
+    );
+    assert!(
+        desc.contains("字距") && desc.contains("不保留"),
+        "desc 应说明原字距数字不保留: {desc}"
+    );
+}

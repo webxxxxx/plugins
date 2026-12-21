@@ -4,7 +4,7 @@
 //! 不删 `/Annots`、不删 `/AcroForm`、不删 Widget 注释（保留可交互性，不拍平）。
 //! 第一版不新增字段。
 
-use super::images::page_box;
+use super::images::{page_box, top_left_y};
 use super::resolve_dict;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use serde_json::{json, Value};
@@ -84,9 +84,15 @@ pub(crate) fn collect_fields(doc: &Document) -> Vec<FieldSlot> {
     // lopdf 的页号 1 起；字段清单的 page 用 0 起（与 inspect 的 `page` / `p{页}-t{序号}` 一致）。
     for (page_no, page_id) in doc.get_pages() {
         let page = page_no.saturating_sub(1);
-        let Ok(page_dict) = doc.get_dictionary(page_id) else { continue };
-        let Ok(annots_obj) = page_dict.get(b"Annots") else { continue };
-        let Some(annots) = resolve_array(doc, annots_obj) else { continue };
+        let Ok(page_dict) = doc.get_dictionary(page_id) else {
+            continue;
+        };
+        let Ok(annots_obj) = page_dict.get(b"Annots") else {
+            continue;
+        };
+        let Some(annots) = resolve_array(doc, annots_obj) else {
+            continue;
+        };
         // 字段 bbox 要按本页页 box 翻成左上原点（复用它 images.rs 的那套 CropBox/MediaBox）。
         let page_area = page_box(doc, page_id);
         let mut index = 0usize;
@@ -95,7 +101,9 @@ pub(crate) fn collect_fields(doc: &Document) -> Vec<FieldSlot> {
                 Object::Reference(id) => Some(*id),
                 _ => None,
             };
-            let Some(widget) = resolve_dict(doc, item) else { continue };
+            let Some(widget) = resolve_dict(doc, item) else {
+                continue;
+            };
             if !is_widget(&widget) {
                 continue;
             }
@@ -166,12 +174,16 @@ fn parent_chain(
     let mut chain = vec![(widget_id, widget.clone())];
     let mut cur = widget.clone();
     for _ in 0..32 {
-        let Some(parent_obj) = cur.get(b"Parent").ok() else { break };
+        let Some(parent_obj) = cur.get(b"Parent").ok() else {
+            break;
+        };
         let parent_id = match parent_obj {
             Object::Reference(id) => Some(*id),
             _ => None,
         };
-        let Some(parent) = resolve_dict(doc, parent_obj) else { break };
+        let Some(parent) = resolve_dict(doc, parent_obj) else {
+            break;
+        };
         chain.push((parent_id, parent.clone()));
         cur = parent;
     }
@@ -179,7 +191,11 @@ fn parent_chain(
 }
 
 /// 沿继承链找第一个出现 `key` 的字典，值解掉一层间接引用。
-fn chain_get(doc: &Document, chain: &[(Option<ObjectId>, Dictionary)], key: &[u8]) -> Option<Object> {
+fn chain_get(
+    doc: &Document,
+    chain: &[(Option<ObjectId>, Dictionary)],
+    key: &[u8],
+) -> Option<Object> {
     for (_, dict) in chain {
         if let Ok(obj) = dict.get(key) {
             return Some(deref(doc, obj));
@@ -212,7 +228,9 @@ fn resolve_array(doc: &Document, obj: &Object) -> Option<Vec<Object>> {
 }
 
 fn as_name_string(obj: &Object) -> Option<String> {
-    obj.as_name().ok().map(|b| String::from_utf8_lossy(b).to_string())
+    obj.as_name()
+        .ok()
+        .map(|b| String::from_utf8_lossy(b).to_string())
 }
 
 fn num(obj: &Object) -> Option<f64> {
@@ -240,12 +258,17 @@ fn rect_of(dict: &Dictionary) -> Option<[f64; 4]> {
     Some([x0, y0, x1 - x0, y1 - y0])
 }
 
-/// PDF 下原点的 `[x, y, w, h]` → 左上原点：`y' = page[3] − (y + h)`，与
-/// `main.rs` 的 `top_left_y` / `images.rs` 的 `display_bbox` 同式（单位 pt）。
+/// PDF 下原点的 `[x, y, w, h]` → 左上原点：y 走 `images::top_left_y`（`page[3] − (y + h)`），
+/// 与 `lines[].bbox` / `images[].bbox` 同一个式子（单位 pt）。
 /// `/Rotate` 未归一化（已知缺口）：旋转页仍按未旋转的页 box 换算；缺页 box → 保持原值。
 fn to_top_left(bbox: [f64; 4], page: Option<[f64; 4]>) -> [f64; 4] {
     match page {
-        Some(page) => [bbox[0], page[3] - (bbox[1] + bbox[3]), bbox[2], bbox[3]],
+        Some(page) => [
+            bbox[0],
+            top_left_y(page, bbox[1], bbox[3]),
+            bbox[2],
+            bbox[3],
+        ],
         None => bbox,
     }
 }
@@ -317,8 +340,14 @@ fn options_of(doc: &Document, chain: &[(Option<ObjectId>, Dictionary)]) -> Vec<(
             .iter()
             .filter_map(|o| match deref(doc, o) {
                 Object::Array(pair) => {
-                    let display = pair.first().map(|v| deref(doc, v)).and_then(|v| decode_text(&v));
-                    let export = pair.last().map(|v| deref(doc, v)).and_then(|v| decode_text(&v));
+                    let display = pair
+                        .first()
+                        .map(|v| deref(doc, v))
+                        .and_then(|v| decode_text(&v));
+                    let export = pair
+                        .last()
+                        .map(|v| deref(doc, v))
+                        .and_then(|v| decode_text(&v));
                     match (display, export) {
                         (Some(d), Some(e)) => Some((e, d)),
                         _ => None,
@@ -342,14 +371,20 @@ pub(crate) struct FieldEdit {
 
 /// 解析 `arguments.fields`：数组，每项 `{id|name, value}`；缺省/空 → 空列表。
 pub(crate) fn parse_field_edits(value: Option<&Value>) -> Result<Vec<FieldEdit>, String> {
-    let Some(value) = value else { return Ok(Vec::new()) };
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
     if value.is_null() {
         return Ok(Vec::new());
     }
-    let items = value.as_array().ok_or_else(|| "fields 必须是数组".to_string())?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| "fields 必须是数组".to_string())?;
     let mut edits = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
-        let obj = item.as_object().ok_or_else(|| format!("fields[{i}] 必须是对象"))?;
+        let obj = item
+            .as_object()
+            .ok_or_else(|| format!("fields[{i}] 必须是对象"))?;
         let id = obj.get("id").and_then(Value::as_str).map(str::to_string);
         let name = obj.get("name").and_then(Value::as_str).map(str::to_string);
         match (&id, &name) {
@@ -377,7 +412,9 @@ pub(crate) fn apply_field_edit(
     let slots = collect_fields(doc);
     let found = match (&edit.id, &edit.name) {
         (Some(id), _) => slots.iter().find(|s| &s.id() == id),
-        (None, Some(name)) => slots.iter().find(|s| s.name.as_deref() == Some(name.as_str())),
+        (None, Some(name)) => slots
+            .iter()
+            .find(|s| s.name.as_deref() == Some(name.as_str())),
         _ => None,
     };
     let Some(slot) = found else {
@@ -406,9 +443,15 @@ pub(crate) fn apply_field_edit(
         }
         FieldKind::Checkbox => {
             let Some(on) = edit.value.as_bool() else {
-                return Err(format!("fields[{index}]：勾选框的 value 必须是 true 或 false"));
+                return Err(format!(
+                    "fields[{index}]：勾选框的 value 必须是 true 或 false"
+                ));
             };
-            let state = if on { on_state(doc, widget_id) } else { "Off".to_string() };
+            let state = if on {
+                on_state(doc, widget_id)
+            } else {
+                "Off".to_string()
+            };
             let name = Object::Name(state.into_bytes());
             // /V 与 /AS 用同一个状态名（保持同步）。
             set_in_dict(doc, field_id, "V", name.clone(), index)?;
@@ -441,7 +484,13 @@ pub(crate) fn apply_field_edit(
                 ));
             };
             // /V 写导出值；能算出下标就同时写 /I。
-            set_in_dict(doc, field_id, "V", encode_pdf_string(&options[pos].0), index)?;
+            set_in_dict(
+                doc,
+                field_id,
+                "V",
+                encode_pdf_string(&options[pos].0),
+                index,
+            )?;
             set_in_dict(doc, field_id, "I", Object::Integer(pos as i64), index)?;
         }
         FieldKind::Signature | FieldKind::Unknown => {
@@ -472,11 +521,11 @@ pub(crate) fn mark_need_appearances(doc: &mut Document) -> Result<(), String> {
             acro.set("NeedAppearances", Object::Boolean(true));
         }
         None => {
-            let catalog = doc.catalog_mut().map_err(|e| format!("找不到文档目录：{e}"))?;
+            let catalog = doc
+                .catalog_mut()
+                .map_err(|e| format!("找不到文档目录：{e}"))?;
             match catalog.get_mut(b"AcroForm") {
-                Ok(Object::Dictionary(acro)) => {
-                    acro.set("NeedAppearances", Object::Boolean(true))
-                }
+                Ok(Object::Dictionary(acro)) => acro.set("NeedAppearances", Object::Boolean(true)),
                 _ => return Err("这份 PDF 的 /AcroForm 不是字典".to_string()),
             }
         }
@@ -487,12 +536,22 @@ pub(crate) fn mark_need_appearances(doc: &mut Document) -> Result<(), String> {
 /// `/AP /N` 里除 `Off` 之外的那个状态名（取不到就用 `Yes`）。
 fn on_state(doc: &Document, widget: Option<ObjectId>) -> String {
     let fallback = "Yes".to_string();
-    let Some(widget_id) = widget else { return fallback };
-    let Ok(widget) = doc.get_dictionary(widget_id) else { return fallback };
-    let Ok(ap) = widget.get(b"AP") else { return fallback };
-    let Some(ap) = resolve_dict(doc, ap) else { return fallback };
+    let Some(widget_id) = widget else {
+        return fallback;
+    };
+    let Ok(widget) = doc.get_dictionary(widget_id) else {
+        return fallback;
+    };
+    let Ok(ap) = widget.get(b"AP") else {
+        return fallback;
+    };
+    let Some(ap) = resolve_dict(doc, ap) else {
+        return fallback;
+    };
     let Ok(n) = ap.get(b"N") else { return fallback };
-    let Some(n) = resolve_dict(doc, n) else { return fallback };
+    let Some(n) = resolve_dict(doc, n) else {
+        return fallback;
+    };
     for (key, _) in n.iter() {
         let state = String::from_utf8_lossy(key).to_string();
         if state != "Off" {

@@ -99,7 +99,11 @@ fn corpus_text_pdf_inspect_lists_every_line() {
         assert_eq!(line["id"], format!("p0-t{i}"), "id 形如 p<页>-t<序号>");
         assert_eq!(line["page"], 0);
         assert_eq!(line["font"], "Helvetica");
-        assert_eq!(line["bbox"].as_array().map(|b| b.len()), Some(4), "bbox 是 4 个数字");
+        assert_eq!(
+            line["bbox"].as_array().map(|b| b.len()),
+            Some(4),
+            "bbox 是 4 个数字"
+        );
     }
     assert_eq!(lines[0]["font_size"], 12.0);
     assert_eq!(lines[2]["font_size"], 10.0, "第三行是 10pt");
@@ -148,7 +152,11 @@ fn corpus_form_pdf_exposes_acroform_fields() {
     let doc = lopdf::Document::load(&path).expect("load form pdf");
     let catalog = doc.catalog().expect("catalog");
     let acro = as_dict(&doc, catalog.get(b"AcroForm").expect("AcroForm"));
-    let fields = acro.get(b"Fields").expect("Fields").as_array().expect("Fields array");
+    let fields = acro
+        .get(b"Fields")
+        .expect("Fields")
+        .as_array()
+        .expect("Fields array");
     assert_eq!(fields.len(), 3, "应登记三个字段");
 
     let mut kinds = Vec::new();
@@ -156,7 +164,11 @@ fn corpus_form_pdf_exposes_acroform_fields() {
         let dict = as_dict(&doc, field);
         kinds.push(name_of(dict, b"FT"));
         assert_eq!(name_of(dict, b"Subtype"), "Widget", "字段应有 Widget 注释");
-        let rect = dict.get(b"Rect").expect("Rect").as_array().expect("Rect array");
+        let rect = dict
+            .get(b"Rect")
+            .expect("Rect")
+            .as_array()
+            .expect("Rect array");
         assert_eq!(rect.len(), 4, "Widget 应有 4 个数字的 /Rect");
         dict.get(b"T").expect("字段应有 /T 名字");
     }
@@ -166,7 +178,11 @@ fn corpus_form_pdf_exposes_acroform_fields() {
     // 页面 /Annots 指向同一批字段。
     let page_id = first_page_id(&doc);
     let page = doc.get_dictionary(page_id).expect("page dict");
-    let annots = page.get(b"Annots").expect("Annots").as_array().expect("Annots array");
+    let annots = page
+        .get(b"Annots")
+        .expect("Annots")
+        .as_array()
+        .expect("Annots array");
     assert_eq!(annots.len(), 3, "三个 Widget 都应挂在页面上");
 
     // 外部能力：inspect 除了正文文字层，还给出表单字段清单（票 07）。
@@ -180,7 +196,9 @@ fn corpus_form_pdf_exposes_acroform_fields() {
         .map(|l| l["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts, vec!["Form page"], "正文行照旧只报页面文字");
-    let fields = snap["pages"][0]["fields"].as_array().expect("fields 应是数组");
+    let fields = snap["pages"][0]["fields"]
+        .as_array()
+        .expect("fields 应是数组");
     assert_eq!(fields.len(), 3, "三个字段都应进 inspect 的字段清单");
     let summary: Vec<(String, String, String)> = fields
         .iter()
@@ -196,8 +214,16 @@ fn corpus_form_pdf_exposes_acroform_fields() {
         summary,
         vec![
             ("p0-f0".to_string(), "name".to_string(), "text".to_string()),
-            ("p0-f1".to_string(), "agree".to_string(), "checkbox".to_string()),
-            ("p0-f2".to_string(), "plan".to_string(), "choice".to_string()),
+            (
+                "p0-f1".to_string(),
+                "agree".to_string(),
+                "checkbox".to_string()
+            ),
+            (
+                "p0-f2".to_string(),
+                "plan".to_string(),
+                "choice".to_string()
+            ),
         ],
         "字段 id 按 /Annots 顺序、type 由 /FT 映射"
     );
@@ -221,7 +247,11 @@ fn corpus_image_pdf_ships_a_flate_image_xobject() {
     assert_eq!(name_of(image, b"Subtype"), "Image");
     assert_eq!(image.get(b"Width").unwrap().as_i64().unwrap(), 8);
     assert_eq!(image.get(b"Height").unwrap().as_i64().unwrap(), 8);
-    assert_eq!(name_of(image, b"Filter"), "FlateDecode", "位图应是 FlateDecode 流");
+    assert_eq!(
+        name_of(image, b"Filter"),
+        "FlateDecode",
+        "位图应是 FlateDecode 流"
+    );
     assert_eq!(name_of(image, b"ColorSpace"), "DeviceRGB");
 
     // 页面有文字层 —— 与「扫描件」fixture 的区别就在这里。
@@ -279,8 +309,16 @@ fn corpus_subset_font_pdf_embeds_a_real_truetype_font() {
         .expect("FontFile2 应是流")
         .get_plain_content()
         .expect("读取字体流");
-    assert!(font_bytes.len() > 1000, "嵌入的字体应有真实字节: {}", font_bytes.len());
-    assert_eq!(&font_bytes[0..4], &[0, 1, 0, 0], "应是一份 TrueType（sfnt）字体的开头");
+    assert!(
+        font_bytes.len() > 1000,
+        "嵌入的字体应有真实字节: {}",
+        font_bytes.len()
+    );
+    assert_eq!(
+        &font_bytes[0..4],
+        &[0, 1, 0, 0],
+        "应是一份 TrueType（sfnt）字体的开头"
+    );
 
     // /Widths（或 CID 的 /W）与 /ToUnicode 都在。
     assert!(
@@ -310,7 +348,9 @@ fn corpus_scanned_pdf_is_not_editable() {
     let doc = lopdf::Document::load(&path).expect("load scanned pdf");
     let page_id = first_page_id(&doc);
     assert!(
-        doc.get_page_fonts(page_id).map(|f| f.is_empty()).unwrap_or(true),
+        doc.get_page_fonts(page_id)
+            .map(|f| f.is_empty())
+            .unwrap_or(true),
         "扫描件不应有字体资源"
     );
     let resources = page_resources(&doc, page_id);
@@ -344,7 +384,10 @@ fn corpus_encrypted_pdf_is_a_real_encrypted_file() {
     let raw = std::fs::read(&path).expect("read encrypted pdf");
     let raw_text = String::from_utf8_lossy(&raw);
     assert!(raw_text.contains("/Encrypt"), "文件应带 /Encrypt 字典");
-    assert!(raw_text.contains("/Standard"), "应使用 standard security handler");
+    assert!(
+        raw_text.contains("/Standard"),
+        "应使用 standard security handler"
+    );
 
     // lopdf 打开能识别出「这是个加密文件」：load 会用空用户密码解掉，
     // 所以看的是 was_encrypted()，而不是 is_encrypted()。

@@ -41,14 +41,20 @@ fn edit_rejects_text_the_standard14_font_cannot_encode() {
     let (mut app, read_root, write_root) = setup("glyph-std14");
     write_min_pdf(&read_root.join("a.pdf"));
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "Hello", "text": "Hello α" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "Hello", "text": "Hello α" }],
+        }),
+    );
     assert!(is_error(&out), "编不出来的字应报错: {}", show(&out));
     let message = error_message(&out);
     assert!(message.contains("errors"), "应返回 errors[]: {message}");
-    assert!(message.contains("edits[0]"), "应点名是哪一条 edit: {message}");
+    assert!(
+        message.contains("edits[0]"),
+        "应点名是哪一条 edit: {message}"
+    );
     assert!(message.contains("Helvetica"), "消息应点出字体名: {message}");
     assert!(message.contains('α'), "消息应逐字列出缺的字: {message}");
     assert!(!write_root.join("a.pdf").exists(), "整批不写盘");
@@ -59,10 +65,13 @@ fn edit_lists_every_missing_glyph_in_one_message() {
     let (mut app, read_root, write_root) = setup("glyph-multi");
     write_min_pdf(&read_root.join("a.pdf"));
 
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "Hello", "text": "Hello α+世" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "Hello", "text": "Hello α+世" }],
+        }),
+    );
     assert!(is_error(&out), "编不出来的字应报错: {}", show(&out));
     let message = error_message(&out);
     assert!(
@@ -83,14 +92,20 @@ fn edit_rejects_glyphs_missing_from_the_subset_font() {
     }
     // 子集只登记了码 1..9 的九个小写字母；新文本要写 '世'/'界'，
     // 它们既不在 Differences 里、也没有哪个标准编码能给（往返校验编不出字节）。
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "subset font test", "text": "subset 世界 test" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "subset font test", "text": "subset 世界 test" }],
+        }),
+    );
     assert!(is_error(&out), "子集缺字应报错: {}", show(&out));
     let message = error_message(&out);
     assert!(message.contains("errors"), "应返回 errors[]: {message}");
-    assert!(message.contains("edits[0]"), "应点名是哪一条 edit: {message}");
+    assert!(
+        message.contains("edits[0]"),
+        "应点名是哪一条 edit: {message}"
+    );
     assert!(
         message.contains("AAAAAA+Arial"),
         "消息应点出字体名（/BaseFont）: {message}"
@@ -113,10 +128,13 @@ fn edit_writes_subset_font_text_using_the_differences_encoding() {
     }
     // 反面对照：只用子集里登记过的字形改字，应该成功且文字真的换了
     // （说明写回走的是该字体的 Differences 编码，不是硬塞 UTF-8 或 `?`）。
-    let out = app.call("edit", &json!({
-        "path": "a.pdf",
-        "edits": [{ "find": "subset font test", "text": "subset test" }],
-    }));
+    let out = app.call(
+        "edit",
+        &json!({
+            "path": "a.pdf",
+            "edits": [{ "find": "subset font test", "text": "subset test" }],
+        }),
+    );
     assert!(!is_error(&out), "子集里有的字形应能改: {}", show(&out));
     assert_eq!(
         extract_pdf_text(&write_root.join("a.pdf")).trim(),

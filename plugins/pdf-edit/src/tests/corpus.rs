@@ -214,7 +214,14 @@ pub(crate) fn write_image_pdf(path: &Path) {
         Operation::new("q", vec![]),
         Operation::new(
             "cm",
-            vec![100.into(), 0.into(), 0.into(), 100.into(), 72.into(), 500.into()],
+            vec![
+                100.into(),
+                0.into(),
+                0.into(),
+                100.into(),
+                72.into(),
+                500.into(),
+            ],
         ),
         Operation::new("Do", vec!["Im1".into()]),
         Operation::new("Q", vec![]),
@@ -253,7 +260,14 @@ end
 /// 找一份可用的系统 TrueType（允许运行期从 `C:\Windows\Fonts` 读，读不到就跳过该 fixture）。
 fn system_font() -> Option<Vec<u8>> {
     let dir = Path::new("C:\\Windows\\Fonts");
-    for name in ["arial.ttf", "segoeui.ttf", "verdana.ttf", "calibri.ttf", "cour.ttf", "times.ttf"] {
+    for name in [
+        "arial.ttf",
+        "segoeui.ttf",
+        "verdana.ttf",
+        "calibri.ttf",
+        "cour.ttf",
+        "times.ttf",
+    ] {
         if let Ok(bytes) = std::fs::read(dir.join(name)) {
             if !bytes.is_empty() {
                 return Some(bytes);
@@ -328,8 +342,11 @@ pub(crate) fn write_subset_font_pdf(path: &Path) -> bool {
 /// 调用方负责先把字体字节读出来（读不到就早退，别生成半成品 fixture）。
 fn embedded_descriptor(doc: &mut Document, data: &[u8]) -> ObjectId {
     let font_file_id = doc.add_object(
-        Stream::new(dictionary! { "Length1" => data.len() as i64 }, data.to_vec())
-            .with_compression(false),
+        Stream::new(
+            dictionary! { "Length1" => data.len() as i64 },
+            data.to_vec(),
+        )
+        .with_compression(false),
     );
     doc.add_object(dictionary! {
         "Type" => "FontDescriptor",
@@ -429,10 +446,7 @@ end
 
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
-    let to_unicode_id = doc.add_object(Stream::new(
-        dictionary! {},
-        CJK_CMAP.as_bytes().to_vec(),
-    ));
+    let to_unicode_id = doc.add_object(Stream::new(dictionary! {}, CJK_CMAP.as_bytes().to_vec()));
     let font_id = doc.add_object(dictionary! {
         "Type" => "Font",
         "Subtype" => "TrueType",
@@ -473,7 +487,14 @@ pub(crate) fn write_scanned_pdf(path: &Path) {
         Operation::new("q", vec![]),
         Operation::new(
             "cm",
-            vec![PAGE_W.into(), 0.into(), 0.into(), PAGE_H.into(), 0.into(), 0.into()],
+            vec![
+                PAGE_W.into(),
+                0.into(),
+                0.into(),
+                PAGE_H.into(),
+                0.into(),
+                0.into(),
+            ],
         ),
         Operation::new("Do", vec!["Im0".into()]),
         Operation::new("Q", vec![]),
