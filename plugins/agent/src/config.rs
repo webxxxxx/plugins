@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 37] = [
+const CONFIG_KEYS: [&str; 38] = [
     "base_url",
     "api_key",
     "model",
@@ -46,6 +46,7 @@ const CONFIG_KEYS: [&str; 37] = [
     "context_prune_enabled",
     "context_compaction_enabled",
     "context_dedupe_ttl_secs",
+    "mcp_trust_read_only_hints",
     "system_prompt",
     "workspace_instructions",
 ];
@@ -136,6 +137,8 @@ pub struct Config {
     pub context_compaction_enabled: bool,
     /// 跨轮重复工具结果去重窗口（秒）；0 表示关闭。
     pub context_dedupe_ttl_secs: u64,
+    /// 是否信任外部 MCP 工具声明的 readOnlyHint 作为只读自动放行依据（默认不信任）。
+    pub mcp_trust_read_only_hints: bool,
     pub system_prompt: String,
     pub workspace_instructions: bool,
 }
@@ -191,6 +194,7 @@ impl Default for Config {
             context_prune_enabled: true,
             context_compaction_enabled: true,
             context_dedupe_ttl_secs: 600,
+            mcp_trust_read_only_hints: false,
             system_prompt: String::new(),
             workspace_instructions: true,
         }
@@ -442,6 +446,10 @@ impl Config {
         if let Some(value) = object.get("context_dedupe_ttl_secs") {
             config.context_dedupe_ttl_secs =
                 integer_value(value, "context_dedupe_ttl_secs", 0, 86_400)?;
+        }
+        if let Some(value) = object.get("mcp_trust_read_only_hints") {
+            config.mcp_trust_read_only_hints =
+                bool_value(value, "mcp_trust_read_only_hints")?;
         }
         if let Some(value) = object.get("system_prompt") {
             config.system_prompt = value
@@ -695,7 +703,8 @@ mod tests {
             "context_spill_enabled": false,
             "context_prune_enabled": false,
             "context_compaction_enabled": false,
-            "context_dedupe_ttl_secs": 900
+            "context_dedupe_ttl_secs": 900,
+            "mcp_trust_read_only_hints": true
         }))
         .expect("context config");
         assert_eq!(context.context_window, 200_000);
@@ -720,7 +729,9 @@ mod tests {
         assert!(!context.context_prune_enabled);
         assert!(!context.context_compaction_enabled);
         assert_eq!(context.context_dedupe_ttl_secs, 900);
+        assert!(context.mcp_trust_read_only_hints);
         let defaults = Config::default();
+        assert!(!defaults.mcp_trust_read_only_hints);
         assert_eq!(defaults.compaction_threshold, 0);
         assert_eq!(defaults.overflow_retries, 1);
         assert_eq!(defaults.tool_result_prune_threshold_chars, 8_192);
@@ -770,6 +781,7 @@ mod tests {
         assert!(Config::parse_value(&json!({"context_dedupe_ttl_secs": 86_401})).is_err());
         assert!(Config::parse_value(&json!({"context_dedupe_ttl_secs": -1})).is_err());
         assert!(Config::parse_value(&json!({"context_dedupe_ttl_secs": "600"})).is_err());
+        assert!(Config::parse_value(&json!({"mcp_trust_read_only_hints": "yes"})).is_err());
     }
 
     #[test]
