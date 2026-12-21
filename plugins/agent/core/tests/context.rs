@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextPolicy, Core,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, ContextPolicy, Core,
     CoreConfig, FinishReason, JsonlSessionStore, Message, ModelError, ModelEvent, ModelProvider,
-    ModelRequest, ModelStream, Role, SessionAccess, SessionOptions, SessionRecord, SessionStore,
-    Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
+    ModelRequest, ModelStream, ReadFileTool, Role, SessionAccess, SessionOptions, SessionRecord,
+    SessionStore, Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -465,7 +465,8 @@ fn context_policy_exposes_configuration() {
         .with_headroom_tokens(200)
         .with_min_reclaim_tokens(30)
         .with_overflow_retries(2)
-        .with_tool_result_prune(100, 60, 20);
+        .with_tool_result_prune(100, 60, 20)
+        .with_spill_policy(300, 100, 50);
     assert_eq!(policy.context_window, 2_000);
     assert_eq!(policy.compaction_threshold, 1_500);
     assert_eq!(policy.keep_recent_messages, 3);
@@ -477,6 +478,9 @@ fn context_policy_exposes_configuration() {
     assert_eq!(policy.tool_result_prune_threshold_chars, 100);
     assert_eq!(policy.tool_result_prune_head_chars, 60);
     assert_eq!(policy.tool_result_prune_tail_chars, 20);
+    assert_eq!(policy.spill_threshold_chars, 300);
+    assert_eq!(policy.spill_preview_head_chars, 100);
+    assert_eq!(policy.spill_preview_tail_chars, 50);
     let default = ContextPolicy::default();
     assert!(default.context_window > 0);
     assert!(default.compaction_threshold > 0);
@@ -732,7 +736,8 @@ async fn compaction_drops_oversized_retained_tool_outputs_and_bounds_summary_req
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(500)
         .with_keep_recent_messages(8)
-        .with_keep_recent_tokens(100);
+        .with_keep_recent_tokens(100)
+        .with_spill_policy(0, 0, 0);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(temp.path().join("data"))
@@ -874,7 +879,8 @@ async fn pressure_prunes_oversized_tool_results_without_summary_and_resume_reapp
     });
     let policy = ContextPolicy::new(20_000)
         .with_compaction_threshold(15_000)
-        .with_keep_recent_tokens(8_000);
+        .with_keep_recent_tokens(8_000)
+        .with_spill_policy(0, 0, 0);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(&data_dir)
@@ -906,6 +912,16 @@ async fn pressure_prunes_oversized_tool_results_without_summary_and_resume_reapp
             .expect("tool result message");
         assert!(tool.content.contains("[... tool result middle pruned ...]"));
         assert!(tool.content.chars().count() < TOOL_RESULT_LIMIT);
+        let spill_path = tool
+            .content
+            .split("full content saved to: ")
+            .nth(1)
+            .expect("prune spill locator")
+            .split("; use read_file")
+            .next()
+            .expect("spill path");
+        let saved = std::fs::read_to_string(spill_path).expect("pruned original spill file");
+        assert_eq!(saved.chars().count(), 400_000);
     }
     session.close();
 
@@ -1030,7 +1046,9 @@ async fn context_overflow_prunes_compacts_and_retries_once() {
         normal_calls: Mutex::new(0),
         summary_calls: Arc::clone(&summary_calls),
     });
-    let policy = ContextPolicy::new(1_000_000).with_compaction_threshold(750_000);
+    let policy = ContextPolicy::new(1_000_000)
+        .with_compaction_threshold(750_000)
+        .with_spill_policy(0, 0, 0);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(&data_dir)
@@ -1216,7 +1234,8 @@ async fn pressure_prunes_newest_tool_results_first_to_preserve_cache_prefix() {
         .with_compaction_threshold(150_000)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
-        .with_min_reclaim_tokens(0);
+        .with_min_reclaim_tokens(0)
+        .with_spill_policy(0, 0, 0);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(&data_dir)
@@ -1277,6 +1296,149 @@ async fn pressure_prunes_newest_tool_results_first_to_preserve_cache_prefix() {
         })
         .collect();
     assert_eq!(pruned_ids, vec!["huge_b"]);
+    session.close();
+}
+
+struct MultiLineTool;
+
+#[async_trait]
+impl Tool for MultiLineTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "multi_line_tool",
+            "返回多行大输出的测试工具",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let mut output = String::new();
+        for index in 0..2_000 {
+            output.push_str(&format!("row-{index:04}-{}\n", "x".repeat(24)));
+        }
+        Ok(ToolOutput::success(output))
+    }
+}
+
+struct AutoSpillProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ModelProvider for AutoSpillProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        let call_index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        if call_index == 0 {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "big_call",
+                        "multi_line_tool",
+                        "{}",
+                    )]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("done"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn auto_spill_keeps_full_tool_output_readable_through_read_file() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(MultiLineTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect big output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let spill_path = {
+        let requests = requests.lock().expect("requests lock");
+        let second = requests.get(1).expect("second request");
+        let tool = second
+            .messages
+            .iter()
+            .find(|message| message.role == Role::Tool)
+            .expect("tool message");
+        assert!(tool.content.contains("[... tool result spilled"));
+        assert!(tool.content.chars().count() < 16_384);
+        tool.content
+            .split("full content saved to: ")
+            .nth(1)
+            .expect("spill locator")
+            .split(" ...]")
+            .next()
+            .expect("spill path")
+            .to_string()
+    };
+    let saved = std::fs::read_to_string(&spill_path).expect("spill file");
+    assert_eq!(saved.lines().count(), 2_000);
+    let context = ToolContext {
+        workspace: workspace.clone(),
+        cancel: CancelToken::new(),
+        subagent_spawner: None,
+        event_tx: None,
+        read_roots: vec![data_dir.join("context")],
+        session_id: None,
+        full_access: false,
+        read_only: true,
+        tool_activator: None,
+        spill: None,
+        spill_preview_head_chars: 4_096,
+        spill_preview_tail_chars: 1_024,
+    };
+    let read = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": spill_path, "offset": 1_000, "limit": 2}),
+        )
+        .await
+        .expect("read spill file");
+    let body = read.content.split("\n\n[read_file]").next().expect("body");
+    assert!(body.starts_with("row-0999-"));
+    assert!(body.contains("row-1000-"));
+    assert!(read.content.contains("total_lines=2000"));
     session.close();
 }
 

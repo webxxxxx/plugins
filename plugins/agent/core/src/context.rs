@@ -11,6 +11,9 @@ const DEFAULT_OVERFLOW_RETRIES: usize = 1;
 const DEFAULT_TOOL_RESULT_PRUNE_THRESHOLD_CHARS: usize = 8_192;
 const DEFAULT_TOOL_RESULT_PRUNE_HEAD_CHARS: usize = 4_096;
 const DEFAULT_TOOL_RESULT_PRUNE_TAIL_CHARS: usize = 1_024;
+const DEFAULT_SPILL_THRESHOLD_CHARS: usize = 16_384;
+const DEFAULT_SPILL_PREVIEW_HEAD_CHARS: usize = 4_096;
+const DEFAULT_SPILL_PREVIEW_TAIL_CHARS: usize = 1_024;
 
 pub(crate) const SUMMARY_INSTRUCTION: &str = "[[agent-core:summarize]]\n请把以下对话历史压缩为简洁摘要，保留关键事实、决定、文件路径、命令结果、未完成事项、用户约束，以及尚未解决的问题、用户已确认的结论与当时的推荐原文（逐条保留）；只输出摘要正文，不要调用工具，不要输出任何工具调用标记（例如 DSML / tool_calls）。";
 pub(crate) const SUMMARY_RETRY_NOTE: &str = "上一次摘要输出包含了工具调用标记或无效内容。不要调用工具，不要输出任何标记，只输出自然语言摘要正文，并逐条保留未决问题、用户确认的结论与推荐原文。";
@@ -65,6 +68,12 @@ pub struct ContextPolicy {
     pub tool_result_prune_head_chars: usize,
     /// 修剪后保留的尾部字符数。
     pub tool_result_prune_tail_chars: usize,
+    /// 工具结果超过该字符数时写入 spill 文件并返回头尾预览；0 表示关闭自动 spill。
+    pub spill_threshold_chars: usize,
+    /// spill 预览保留的头部字符数。
+    pub spill_preview_head_chars: usize,
+    /// spill 预览保留的尾部字符数。
+    pub spill_preview_tail_chars: usize,
 }
 
 impl Default for ContextPolicy {
@@ -106,6 +115,9 @@ impl ContextPolicy {
             tool_result_prune_threshold_chars: DEFAULT_TOOL_RESULT_PRUNE_THRESHOLD_CHARS,
             tool_result_prune_head_chars: DEFAULT_TOOL_RESULT_PRUNE_HEAD_CHARS,
             tool_result_prune_tail_chars: DEFAULT_TOOL_RESULT_PRUNE_TAIL_CHARS,
+            spill_threshold_chars: DEFAULT_SPILL_THRESHOLD_CHARS,
+            spill_preview_head_chars: DEFAULT_SPILL_PREVIEW_HEAD_CHARS,
+            spill_preview_tail_chars: DEFAULT_SPILL_PREVIEW_TAIL_CHARS,
         }
     }
 
@@ -167,6 +179,19 @@ impl ContextPolicy {
         self.tool_result_prune_threshold_chars = threshold_chars;
         self.tool_result_prune_head_chars = head_chars;
         self.tool_result_prune_tail_chars = tail_chars;
+        self
+    }
+
+    /// 设置自动 spill 阈值与预览头尾字符数。
+    pub fn with_spill_policy(
+        mut self,
+        threshold_chars: usize,
+        head_chars: usize,
+        tail_chars: usize,
+    ) -> Self {
+        self.spill_threshold_chars = threshold_chars;
+        self.spill_preview_head_chars = head_chars;
+        self.spill_preview_tail_chars = tail_chars;
         self
     }
 

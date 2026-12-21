@@ -1792,9 +1792,19 @@ fn build_core(
             config.tool_result_prune_tail_chars,
         );
     }
+    if config.spill_threshold_chars == 0 {
+        context_policy = context_policy.with_spill_policy(0, 0, 0);
+    } else {
+        context_policy = context_policy.with_spill_policy(
+            config.spill_threshold_chars,
+            config.spill_preview_head_chars,
+            config.spill_preview_tail_chars,
+        );
+    }
     core_config = core_config
         .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
         .with_shared_workspace(true)
+        .with_context_storage(data_dir.join("context"))
         .with_context_policy(context_policy)
         .with_system_prompt(system_prompt)
         .with_runtime_context(runtime_context)

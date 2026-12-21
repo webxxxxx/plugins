@@ -27,6 +27,7 @@ use crate::provider::{ModelProvider, ModelRequest};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
 use crate::skills::SkillCatalogSource;
+use crate::spill::{spill_preview, SpillStore};
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
@@ -66,6 +67,7 @@ pub(crate) struct SessionDeps {
     pub(crate) workspace_instructions: bool,
     pub(crate) shared_workspace: bool,
     pub(crate) tool_groups: Vec<String>,
+    pub(crate) context_storage: Option<PathBuf>,
 }
 
 struct SessionRunState {
@@ -93,6 +95,10 @@ pub(crate) struct SessionInner {
     system_messages: Vec<Message>,
     /// 本会话运行期激活的宿主工具；不持久化、不影响其他会话。
     activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
+    /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
+    context_dir: Option<PathBuf>,
+    /// 当前会话 spill 存储；未配置上下文存储时为 None。
+    spill: Option<Arc<SpillStore>>,
 }
 
 const MAX_ACTIVATED_TOOLS: usize = 8;
@@ -186,6 +192,13 @@ impl Session {
         let root_session_id = root_session_id.or(meta_root);
         let system_messages =
             crate::context::build_system_messages(&workspace, access, root_session_id.is_some(), &deps);
+        let context_dir = deps
+            .context_storage
+            .as_ref()
+            .map(|root| root.join("sessions").join(id.to_string()));
+        let spill = context_dir
+            .as_ref()
+            .map(|dir| Arc::new(SpillStore::new(dir.join("spill"))));
         let inner = Arc::new(SessionInner {
             id,
             root_session_id,
@@ -208,6 +221,8 @@ impl Session {
             steering_queue: StdMutex::new(Vec::new()),
             system_messages,
             activated_tools: Arc::new(StdMutex::new(BTreeMap::new())),
+            context_dir,
+            spill,
         });
         deps.registry.commit(registration, Arc::downgrade(&inner));
         Self { inner }
@@ -1083,34 +1098,60 @@ impl SessionInner {
         stop_below: Option<u64>,
         tokens_before: u64,
     ) -> Result<usize, SessionStoreError> {
-        let replacements: Vec<(String, String)> = {
+        let history_snapshot = {
             let history = self.history.lock().await;
-            let mut total_reduction = 0_u64;
-            let mut selected = Vec::new();
-            for message in history.iter().skip(active_from).rev() {
-                if message.role != Role::Tool {
-                    continue;
+            history.clone()
+        };
+        let mut total_reduction = 0_u64;
+        let mut replacements: Vec<(String, String)> = Vec::new();
+        for message in history_snapshot.iter().skip(active_from).rev() {
+            if message.role != Role::Tool {
+                continue;
+            }
+            let Some(tool_call_id) = message.tool_call_id.as_deref() else {
+                continue;
+            };
+            if message.content.contains("[... tool result spilled:")
+                || message.content.contains(TOOL_RESULT_PRUNE_MARKER)
+            {
+                continue;
+            }
+            let redacted = self.deps.redactor.redact_text(&message.content);
+            let Some((head, tail, omitted)) =
+                prune_tool_result_parts(&redacted, &policy)
+            else {
+                continue;
+            };
+            let locator = if let Some(spill) = &self.spill {
+                match spill
+                    .write_text(&format!("prune-{tool_call_id}"), &redacted)
+                    .await
+                {
+                    Ok(file) => format!(
+                        "{omitted} chars omitted; full content saved to: {}; use read_file (offset/limit or byte_offset/byte_limit for long single lines) or grep on this file to inspect it",
+                        file.path.display()
+                    ),
+                    // 写不进 spill 时保留原文，避免模型失去回读入口。
+                    Err(_) => continue,
                 }
-                let Some(tool_call_id) = message.tool_call_id.as_deref() else {
-                    continue;
-                };
-                let Some(content) = prune_tool_result_content(&message.content, &policy) else {
-                    continue;
-                };
-                let before_tokens = estimate_context_tokens(std::slice::from_ref(message));
-                let after_tokens =
-                    estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
-                total_reduction = total_reduction
-                    .saturating_add(before_tokens.saturating_sub(after_tokens));
-                selected.push((tool_call_id.to_string(), content));
-                if let Some(stop_below) = stop_below {
-                    if tokens_before.saturating_sub(total_reduction) < stop_below {
-                        break;
-                    }
+            } else {
+                format!("{omitted} chars omitted; full content remains in the session JSONL log")
+            };
+            let content = format!(
+                "{head}{TOOL_RESULT_PRUNE_MARKER}[{locator}]\n\n{tail}"
+            );
+            let before_tokens = estimate_context_tokens(std::slice::from_ref(message));
+            let after_tokens =
+                estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
+            total_reduction = total_reduction
+                .saturating_add(before_tokens.saturating_sub(after_tokens));
+            replacements.push((tool_call_id.to_string(), content));
+            if let Some(stop_below) = stop_below {
+                if tokens_before.saturating_sub(total_reduction) < stop_below {
+                    break;
                 }
             }
-            selected
-        };
+        }
         for (tool_call_id, content) in &replacements {
             self.deps
                 .store
@@ -1596,6 +1637,11 @@ impl SessionInner {
         let full_access = self.deps.approval_handler.as_ref().is_some_and(|handler| {
             handler.allows_outside_workspace(self.id, self.root_session_id)
         });
+        let mut read_roots = self.deps.read_roots.clone();
+        if let Some(context_dir) = &self.context_dir {
+            read_roots.push(context_dir.clone());
+        }
+        let policy = self.deps.context_policy;
         ToolContext {
             workspace: self.workspace.clone(),
             cancel,
@@ -1605,7 +1651,7 @@ impl SessionInner {
                 self.root_session_id.unwrap_or(self.id),
             ))),
             event_tx: Some(tx.clone()),
-            read_roots: self.deps.read_roots.clone(),
+            read_roots,
             session_id: Some(self.id),
             full_access,
             read_only: self.access == SessionAccess::ReadOnly,
@@ -1615,6 +1661,9 @@ impl SessionInner {
                 workspace: self.workspace.clone(),
                 access: self.access,
             })),
+            spill: self.spill.clone(),
+            spill_preview_head_chars: policy.spill_preview_head_chars,
+            spill_preview_tail_chars: policy.spill_preview_tail_chars,
         }
     }
 
@@ -1638,7 +1687,12 @@ impl SessionInner {
             return ToolLoopControl::Stop;
         }
         if let Err(error) = self
-            .record_tool_result(turn_id, &outcome.call.id, outcome.content)
+            .record_tool_result(
+                turn_id,
+                Some(&outcome.call.name),
+                &outcome.call.id,
+                outcome.content,
+            )
             .await
         {
             send_store_error(tx, turn_id, error).await;
@@ -1996,12 +2050,55 @@ impl SessionInner {
         Ok(())
     }
 
+    /// 工具结果超过自动 spill 阈值时写入会话 spill 文件，返回头尾预览与定位提示。
+    /// `read_file` 与 `Skill` 不自动 spill：前者用 offset/limit 回读，后者可按技能目录重读。
+    async fn spill_tool_result(
+        &self,
+        tool_name: Option<&str>,
+        tool_call_id: &str,
+        content: String,
+    ) -> String {
+        let Some(tool_name) = tool_name else {
+            return content;
+        };
+        if matches!(tool_name, "read_file" | "Skill") {
+            return content;
+        }
+        let policy = self.deps.context_policy;
+        let content = self.deps.redactor.redact_text(&content);
+        if policy.spill_threshold_chars == 0
+            || content.chars().count() <= policy.spill_threshold_chars
+        {
+            return content;
+        }
+        let Some(spill) = &self.spill else {
+            return content;
+        };
+        match spill
+            .write_text(&format!("{tool_name}-{tool_call_id}"), &content)
+            .await
+        {
+            Ok(file) => spill_preview(
+                &content,
+                &file.path,
+                policy.spill_preview_head_chars,
+                policy.spill_preview_tail_chars,
+                file.truncated,
+            ),
+            Err(_) => content,
+        }
+    }
+
     async fn record_tool_result(
         &self,
         turn_id: TurnId,
+        tool_name: Option<&str>,
         tool_call_id: &str,
         content: String,
     ) -> Result<(), SessionStoreError> {
+        let content = self
+            .spill_tool_result(tool_name, tool_call_id, content)
+            .await;
         let message = Message::tool(tool_call_id, content);
         self.persist_message(turn_id, &message).await?;
         self.history.lock().await.push(message);
@@ -2026,6 +2123,7 @@ impl SessionInner {
             let _ = self
                 .record_tool_result(
                     turn_id,
+                    None,
                     &call_id,
                     "工具调用已中断，未返回结果（自动补齐）。".to_string(),
                 )
@@ -2041,9 +2139,8 @@ fn sanitize_summary_text(text: &str) -> String {
         .replace("\"tool_calls\"", "")
 }
 
-/// 摘要模型多次输出工具调用标记时的确定性降级摘要，避免中断用户回合。
-/// 超大工具结果只保留头尾，中间以固定标记替代；原文仍保留在会话日志中。
-fn prune_tool_result_content(content: &str, policy: &ContextPolicy) -> Option<String> {
+/// 计算超大工具结果的头尾保留片段与省略字符数；不需要修剪时返回 None。
+fn prune_tool_result_parts(content: &str, policy: &ContextPolicy) -> Option<(String, String, usize)> {
     let threshold = policy.tool_result_prune_threshold_chars;
     if threshold == 0 {
         return None;
@@ -2064,9 +2161,7 @@ fn prune_tool_result_content(content: &str, policy: &ContextPolicy) -> Option<St
         .chars()
         .skip(total - tail_chars)
         .collect();
-    Some(format!(
-        "{head}{TOOL_RESULT_PRUNE_MARKER}{tail}"
-    ))
+    Some((head, tail, total.saturating_sub(head_chars + tail_chars)))
 }
 
 const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;

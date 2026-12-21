@@ -24,5 +24,8 @@
   "overflow_retries": 1,
   "tool_result_prune_threshold_chars": 8192,
   "tool_result_prune_head_chars": 4096,
-  "tool_result_prune_tail_chars": 1024
+  "tool_result_prune_tail_chars": 1024,
+  "spill_threshold_chars": 16384,
+  "spill_preview_head_chars": 4096,
+  "spill_preview_tail_chars": 1024
 }

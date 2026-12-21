@@ -7,12 +7,15 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use crate::spill::{SpillFileWriter, SpillStore};
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 use super::path::resolve_workspace_path;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+const DEFAULT_PREVIEW_HEAD_CHARS: usize = 4_096;
+const DEFAULT_PREVIEW_TAIL_CHARS: usize = 1_024;
 
 pub(crate) struct ExecOutput {
     pub output: ToolOutput,
@@ -162,13 +165,34 @@ impl ExecTool {
             _ => None,
         };
         let cap = self.max_output_bytes;
+        let head_chars = if context.spill_preview_head_chars == 0 {
+            DEFAULT_PREVIEW_HEAD_CHARS
+        } else {
+            context.spill_preview_head_chars
+        };
+        let tail_chars = if context.spill_preview_tail_chars == 0 {
+            DEFAULT_PREVIEW_TAIL_CHARS
+        } else {
+            context.spill_preview_tail_chars
+        };
+        let spill = context.spill.clone();
 
         let execution = async move {
-            let (stdout, stderr, status) = tokio::join!(
-                read_capped(stdout, cap),
-                read_capped(stderr, cap),
-                child.wait()
+            let stdout = read_stream(
+                stdout,
+                cap,
+                head_chars,
+                tail_chars,
+                spill.as_deref().map(|store| (store, "exec-stdout")),
             );
+            let stderr = read_stream(
+                stderr,
+                cap,
+                head_chars,
+                tail_chars,
+                spill.as_deref().map(|store| (store, "exec-stderr")),
+            );
+            let (stdout, stderr, status) = tokio::join!(stdout, stderr, child.wait());
             (stdout, stderr, status)
         };
 
@@ -196,21 +220,15 @@ impl ExecTool {
         if let Some(writer) = stdin_writer.take() {
             writer.abort();
         }
-        let (stdout, stdout_truncated) =
+        let stdout =
             stdout.map_err(|error| ToolError::Failed(format!("读取 stdout 失败：{error}")))?;
-        let (stderr, stderr_truncated) =
+        let stderr =
             stderr.map_err(|error| ToolError::Failed(format!("读取 stderr 失败：{error}")))?;
         let status = status.map_err(|error| ToolError::Failed(format!("等待命令失败：{error}")))?;
         guard.disarm();
         let exit_code = status.code();
         Ok(ExecOutput {
-            output: format_exec_output(
-                stdout,
-                stdout_truncated,
-                stderr,
-                stderr_truncated,
-                exit_code,
-            ),
+            output: format_exec_output(stdout, stderr, exit_code),
             exit_code,
         })
     }
@@ -242,28 +260,50 @@ impl Drop for ProcessTreeGuard {
     }
 }
 
+struct StreamCapture {
+    content: String,
+    truncated: bool,
+}
+
+fn clip_head_chars(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    text.chars().take(max_chars).collect()
+}
+
+fn clip_tail_chars(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let total = text.chars().count();
+    if total <= max_chars {
+        text.to_string()
+    } else {
+        text.chars().skip(total - max_chars).collect()
+    }
+}
+
 fn format_exec_output(
-    stdout: String,
-    stdout_truncated: bool,
-    stderr: String,
-    stderr_truncated: bool,
+    stdout: StreamCapture,
+    stderr: StreamCapture,
     exit_code: Option<i32>,
 ) -> ToolOutput {
     let mut output = String::new();
-    if !stdout.is_empty() {
-        output.push_str(&stdout);
+    if !stdout.content.is_empty() {
+        output.push_str(&stdout.content);
         if !output.ends_with('\n') {
             output.push('\n');
         }
     }
-    if !stderr.is_empty() {
+    if !stderr.content.is_empty() {
         output.push_str("[stderr]\n");
-        output.push_str(&stderr);
+        output.push_str(&stderr.content);
         if !output.ends_with('\n') {
             output.push('\n');
         }
     }
-    if stdout_truncated || stderr_truncated {
+    if stdout.truncated || stderr.truncated {
         output.push_str("[输出已截断]\n");
     }
     match exit_code {
@@ -277,32 +317,121 @@ fn format_exec_output(
     }
 }
 
-async fn read_capped<R: AsyncRead + Unpin>(
+/// 读取一个输出流：小输出完整内联；超过内联上限时保留头尾预览，并在配置了
+/// spill 存储时把完整输出（受单文件上限约束）流式写入 spill 文件。
+async fn read_stream<R: AsyncRead + Unpin>(
     reader: Option<R>,
-    cap: usize,
-) -> std::io::Result<(String, bool)> {
+    max_inline_bytes: usize,
+    preview_head_chars: usize,
+    preview_tail_chars: usize,
+    spill: Option<(&SpillStore, &str)>,
+) -> std::io::Result<StreamCapture> {
     let Some(mut reader) = reader else {
-        return Ok((String::new(), false));
+        return Ok(StreamCapture {
+            content: String::new(),
+            truncated: false,
+        });
     };
-    let mut output = Vec::new();
-    let mut truncated = false;
+    let inline_cap = max_inline_bytes.max(1);
+    let head_cap_bytes = preview_head_chars
+        .saturating_mul(4)
+        .min((inline_cap * 3 / 4).max(1));
+    let tail_cap_bytes = preview_tail_chars
+        .saturating_mul(4)
+        .min((inline_cap / 4).max(1));
+    let mut inline = Vec::new();
+    let mut head = Vec::new();
+    let mut tail: Vec<u8> = Vec::new();
+    let mut total_bytes = 0_usize;
+    let mut overflowed = false;
+    let mut writer: Option<SpillFileWriter> = None;
+    let mut spill_failed = false;
     let mut buffer = [0_u8; 8192];
     loop {
         let read = reader.read(&mut buffer).await?;
         if read == 0 {
             break;
         }
-        if output.len() < cap {
-            let take = (cap - output.len()).min(read);
-            output.extend_from_slice(&buffer[..take]);
-            if take < read {
-                truncated = true;
+        let chunk = &buffer[..read];
+        total_bytes = total_bytes.saturating_add(read);
+        if head.len() < head_cap_bytes {
+            let take = (head_cap_bytes - head.len()).min(read);
+            head.extend_from_slice(&chunk[..take]);
+        }
+        tail.extend_from_slice(chunk);
+        if tail.len() > tail_cap_bytes {
+            let drain = tail.len() - tail_cap_bytes;
+            tail.drain(..drain);
+        }
+        if !overflowed {
+            if inline.len() + read <= inline_cap {
+                inline.extend_from_slice(chunk);
+                continue;
             }
-        } else {
-            truncated = true;
+            overflowed = true;
+            if let Some((store, label)) = spill {
+                match store.create_writer(label).await {
+                    Ok(mut new_writer) => {
+                        let buffered = new_writer.write_chunk(&inline).await;
+                        let current = new_writer.write_chunk(chunk).await;
+                        if buffered.is_ok() && current.is_ok() {
+                            writer = Some(new_writer);
+                        } else {
+                            spill_failed = true;
+                        }
+                    }
+                    Err(_) => spill_failed = true,
+                }
+            }
+        } else if let Some(active_writer) = writer.as_mut() {
+            if active_writer.write_chunk(chunk).await.is_err() {
+                writer = None;
+                spill_failed = true;
+            }
         }
     }
-    Ok((String::from_utf8_lossy(&output).into_owned(), truncated))
+    if !overflowed {
+        return Ok(StreamCapture {
+            content: String::from_utf8_lossy(&inline).into_owned(),
+            truncated: false,
+        });
+    }
+    let head_text = clip_head_chars(&String::from_utf8_lossy(&head), preview_head_chars);
+    let tail_text = clip_tail_chars(&String::from_utf8_lossy(&tail), preview_tail_chars);
+    let omitted = total_bytes.saturating_sub(head_text.len() + tail_text.len());
+    let spill_file = match writer {
+        Some(writer) => writer.finish().await.ok(),
+        None => None,
+    };
+    let (content, truncated) = match spill_file {
+        Some(file) => {
+            let mut content = format!(
+                "{head_text}\n\n[... exec output spilled: {omitted} bytes omitted; full output saved to: {} ...]\n[... use read_file with offset/limit (or byte_offset/byte_limit for long single lines) or grep on this file to retrieve omitted output ...]\n\n{tail_text}",
+                file.path.display()
+            );
+            if file.truncated {
+                content.push_str(
+                    "\n[... spill file reached its byte limit; remaining output was not saved ...]",
+                );
+            }
+            (content, file.truncated)
+        }
+        None => (
+            format!(
+                "{head_text}\n\n[... output preview: {omitted} bytes omitted; {} ...]\n\n{tail_text}",
+                if spill_failed {
+                    "spill write failed, keeping head/tail preview only"
+                } else {
+                    "configure context storage to keep full exec output"
+                }
+            ),
+            true,
+        ),
+    };
+    Ok(StreamCapture {
+        content,
+        truncated,
+    })
 }
 
 #[cfg(unix)]

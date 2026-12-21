@@ -6,7 +6,7 @@ use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
     CoreError, EditFileTool, ExecTool, FinishReason, GlobTool, GrepTool, Message, ModelError,
     ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Role, SessionAccess,
-    SessionOptions, SubagentTool, Tool, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry, ToolSpec, Usage,
+    SessionOptions, SpillStore, SubagentTool, Tool, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry, ToolSpec, Usage,
     WriteFileTool,
 };
 use async_trait::async_trait;
@@ -24,6 +24,9 @@ fn test_context(workspace: &Path) -> ToolContext {
         full_access: false,
         read_only: false,
         tool_activator: None,
+        spill: None,
+        spill_preview_head_chars: 4_096,
+        spill_preview_tail_chars: 1_024,
     }
 }
 
@@ -49,7 +52,10 @@ async fn builtin_file_tools_operate_inside_workspace() {
         .execute(&context, json!({"path": "nested/a.txt"}))
         .await
         .expect("read");
-    assert_eq!(read.content, "hello\nworld\nhello");
+    let read_body = read.content.split("\n\n[read_file]").next().expect("body");
+    assert_eq!(read_body, "hello\nworld\nhello");
+    assert!(read.content.contains("total_lines=3"));
+    assert!(read.content.contains("has_more=false"));
 
     let edited = EditFileTool
         .execute(
@@ -132,21 +138,28 @@ async fn read_file_supports_offset_limit_and_truncates_large_files() {
         )
         .await
         .expect("read slice");
-    let lines: Vec<&str> = sliced.content.lines().collect();
+    let sliced_body = sliced.content.split("\n\n[read_file]").next().expect("body");
+    let lines: Vec<&str> = sliced_body.lines().collect();
     assert_eq!(lines.len(), 2);
     assert!(lines[0].starts_with("line-0001-"));
     assert!(lines[1].starts_with("line-0002-"));
+    assert!(sliced.content.contains("total_lines=4000"));
+    assert!(sliced.content.contains("has_more=true"));
+    assert!(sliced.content.contains("next_offset=4"));
     let full = ReadFileTool
         .execute(&context, json!({"path": "large.txt"}))
         .await
         .expect("read large");
+    let full_body = full.content.split("\n\n[read_file]").next().expect("body");
     assert!(
-        full.content.len() <= 128 * 1024 + 256,
-        "read_file 输出超过上限：{} 字节",
-        full.content.len()
+        full_body.len() <= 128 * 1024,
+        "read_file 正文超过上限：{} 字节",
+        full_body.len()
     );
-    assert!(full.content.contains("内容已截断"));
-    assert!(full.content.contains("offset/limit"));
+    assert!(full.content.contains("total_lines=4000"));
+    assert!(full.content.contains("has_more=true"));
+    assert!(full.content.contains("truncated_by_bytes=true"));
+    assert!(full.content.contains("next_offset="));
     let invalid = ReadFileTool
         .execute(&context, json!({"path": "large.txt", "offset": 0}))
         .await
@@ -336,6 +349,9 @@ async fn exec_cancel_aborts_running_command() {
         full_access: false,
         read_only: false,
         tool_activator: None,
+        spill: None,
+        spill_preview_head_chars: 4_096,
+        spill_preview_tail_chars: 1_024,
     };
     let tool = ExecTool::new();
     let argv = sleep_argv();
@@ -385,7 +401,10 @@ async fn full_access_tools_reach_outside_workspace_paths() {
         .execute(&context, json!({"path": absolute}))
         .await
         .expect("full access absolute read");
-    assert_eq!(read.content, "outside content");
+    assert_eq!(
+        read.content.split("\n\n[read_file]").next().expect("body"),
+        "outside content"
+    );
     EditFileTool
         .execute(
             &context,
@@ -766,7 +785,10 @@ async fn read_file_allows_absolute_skill_resources_only_under_read_roots() {
         )
         .await
         .expect("skill resource readable");
-    assert_eq!(read.content, "skill resource");
+    assert_eq!(
+        read.content.split("\n\n[read_file]").next().expect("body"),
+        "skill resource"
+    );
     let denied = ReadFileTool
         .execute(
             &context,
@@ -775,6 +797,202 @@ async fn read_file_allows_absolute_skill_resources_only_under_read_roots() {
         .await
         .expect_err("outside denied");
     assert!(matches!(denied, ToolError::OutsideWorkspace(_)), "{denied:?}");
+}
+
+#[tokio::test]
+async fn read_file_reports_pagination_and_clips_long_lines() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path();
+    std::fs::write(workspace.join("lines.txt"), "a\nb\nc\n").expect("write lines");
+    std::fs::write(
+        workspace.join("long.txt"),
+        format!("{}\nnext\n", "x".repeat(5_000)),
+    )
+    .expect("write long");
+    let context = test_context(workspace);
+    let paged = ReadFileTool
+        .execute(&context, json!({"path": "lines.txt", "offset": 2, "limit": 1}))
+        .await
+        .expect("paged read");
+    assert_eq!(paged.content.split("\n\n[read_file]").next(), Some("b"));
+    assert!(paged.content.contains("total_lines=3"));
+    assert!(paged.content.contains("returned_lines=1"));
+    assert!(paged.content.contains("range=2-2"));
+    assert!(paged.content.contains("has_more=true"));
+    assert!(paged.content.contains("next_offset=3"));
+    let long = ReadFileTool
+        .execute(&context, json!({"path": "long.txt"}))
+        .await
+        .expect("long read");
+    let body = long.content.split("\n\n[read_file]").next().expect("body");
+    let first = body.lines().next().expect("first line");
+    assert!(first.ends_with('…'));
+    assert_eq!(first.chars().count(), 4_001);
+    assert!(long.content.contains("clipped_lines=true"));
+    assert!(long.content.contains("total_lines=2"));
+}
+
+#[tokio::test]
+async fn read_file_byte_mode_reads_long_single_line_chunks() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("one-line.txt"), "x".repeat(10_000)).expect("write");
+    let context = test_context(temp.path());
+    let chunk = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": "one-line.txt", "byte_offset": 5_000, "byte_limit": 1_000}),
+        )
+        .await
+        .expect("byte read");
+    let expected = "x".repeat(1_000);
+    assert_eq!(
+        chunk.content.split("\n\n[read_file]").next(),
+        Some(expected.as_str())
+    );
+    assert!(chunk.content.contains("mode=bytes"));
+    assert!(chunk.content.contains("total_bytes=10000"));
+    assert!(chunk.content.contains("byte_offset=5000"));
+    assert!(chunk.content.contains("returned_bytes=1000"));
+    assert!(chunk.content.contains("has_more=true"));
+    assert!(chunk.content.contains("next_byte_offset=6000"));
+    let tail = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": "one-line.txt", "byte_offset": 9_000, "byte_limit": 2_000}),
+        )
+        .await
+        .expect("byte tail");
+    assert!(tail.content.contains("returned_bytes=1000"));
+    assert!(tail.content.contains("has_more=false"));
+    let invalid = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": "one-line.txt", "byte_offset": 1, "offset": 1}),
+        )
+        .await
+        .expect_err("mixed modes");
+    assert!(matches!(invalid, ToolError::InvalidArguments(_)));
+}
+
+#[tokio::test]
+async fn grep_supports_modes_and_offset_pagination() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path();
+    std::fs::write(
+        workspace.join("a.txt"),
+        "needle one\nother\nneedle two\n",
+    )
+    .expect("write a");
+    std::fs::write(workspace.join("b.txt"), "needle three\n").expect("write b");
+    std::fs::write(workspace.join("c.txt"), "no match\n").expect("write c");
+    let context = test_context(workspace);
+    let first = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "needle", "path": "a.txt", "limit": 1}),
+        )
+        .await
+        .expect("grep first page");
+    assert!(first.content.contains("a.txt:1:needle one"));
+    assert!(!first.content.contains("a.txt:3:needle two"));
+    assert!(first.content.contains("has_more=true"));
+    assert!(first.content.contains("next_offset=1"));
+    let second = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "needle", "path": "a.txt", "offset": 1, "limit": 1}),
+        )
+        .await
+        .expect("grep second page");
+    assert!(second.content.contains("a.txt:3:needle two"));
+    assert!(!second.content.contains("a.txt:1:needle one"));
+    assert!(second.content.contains("has_more=false"));
+
+    let files = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "needle", "mode": "files_with_matches"}),
+        )
+        .await
+        .expect("grep files");
+    assert!(files.content.contains("a.txt"));
+    assert!(files.content.contains("b.txt"));
+    assert!(!files.content.contains("c.txt:"));
+    let counts = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "needle", "path": "a.txt", "mode": "count"}),
+        )
+        .await
+        .expect("grep count");
+    assert!(counts.content.contains("a.txt:2"));
+    let invalid = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "needle", "mode": "unknown"}),
+        )
+        .await
+        .expect_err("invalid mode");
+    assert!(matches!(invalid, ToolError::InvalidArguments(_)));
+}
+
+#[tokio::test]
+async fn glob_paginates_sorted_results() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path();
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(workspace.join(name), name).expect("write file");
+    }
+    let context = test_context(workspace);
+    let page = GlobTool
+        .execute(&context, json!({"pattern": "*.txt", "offset": 1, "limit": 1}))
+        .await
+        .expect("glob page");
+    let body = page.content.split("\n[glob]").next().expect("body");
+    assert_eq!(body, "b.txt");
+    assert!(page.content.contains("total=3"));
+    assert!(page.content.contains("has_more=true"));
+    assert!(page.content.contains("next_offset=2"));
+    let last = GlobTool
+        .execute(&context, json!({"pattern": "*.txt", "offset": 2, "limit": 1}))
+        .await
+        .expect("glob last");
+    assert_eq!(last.content.split("\n[glob]").next(), Some("c.txt"));
+    assert!(last.content.contains("has_more=false"));
+}
+
+#[tokio::test]
+async fn exec_spills_full_output_and_keeps_tail_in_preview() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut context = test_context(temp.path());
+    context.spill = Some(Arc::new(SpillStore::new(temp.path().join("spill"))));
+    let tool = ExecTool::new().with_output_limit(64);
+    let output = tool
+        .execute(
+            &context,
+            json!({"argv": noisy_argv(), "description": "测试 spill 输出"}),
+        )
+        .await
+        .expect("exec");
+    assert!(output.content.contains("exec output spilled"));
+    let path_text = output
+        .content
+        .split("full output saved to: ")
+        .nth(1)
+        .expect("spill locator")
+        .split(" ...]")
+        .next()
+        .expect("spill path");
+    let saved = std::fs::read_to_string(path_text).expect("spill file");
+    assert!(saved.lines().count() >= 100, "完整输出应写入 spill 文件");
+    let last_line = saved.lines().last().expect("last line").trim();
+    assert!(!last_line.is_empty());
+    assert!(
+        output.content.contains(last_line),
+        "预览应保留尾部最后一行：{}",
+        output.content
+    );
+    assert!(!output.is_error);
 }
 
 #[test]

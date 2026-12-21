@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 26] = [
+const CONFIG_KEYS: [&str; 29] = [
     "base_url",
     "api_key",
     "model",
@@ -35,6 +35,9 @@ const CONFIG_KEYS: [&str; 26] = [
     "tool_result_prune_threshold_chars",
     "tool_result_prune_head_chars",
     "tool_result_prune_tail_chars",
+    "spill_threshold_chars",
+    "spill_preview_head_chars",
+    "spill_preview_tail_chars",
     "system_prompt",
     "workspace_instructions",
 ];
@@ -107,6 +110,10 @@ pub struct Config {
     pub tool_result_prune_threshold_chars: usize,
     pub tool_result_prune_head_chars: usize,
     pub tool_result_prune_tail_chars: usize,
+    /// 工具结果超过该字符数时写入 spill 文件；0 表示关闭自动 spill。
+    pub spill_threshold_chars: usize,
+    pub spill_preview_head_chars: usize,
+    pub spill_preview_tail_chars: usize,
     pub system_prompt: String,
     pub workspace_instructions: bool,
 }
@@ -151,6 +158,9 @@ impl Default for Config {
             tool_result_prune_threshold_chars: 8_192,
             tool_result_prune_head_chars: 4_096,
             tool_result_prune_tail_chars: 1_024,
+            spill_threshold_chars: 16_384,
+            spill_preview_head_chars: 4_096,
+            spill_preview_tail_chars: 1_024,
             system_prompt: String::new(),
             workspace_instructions: true,
         }
@@ -349,6 +359,29 @@ impl Config {
         {
             return Err(
                 "tool_result_prune_head_chars + tool_result_prune_tail_chars must be less than tool_result_prune_threshold_chars"
+                    .to_string(),
+            );
+        }
+        if let Some(value) = object.get("spill_threshold_chars") {
+            config.spill_threshold_chars =
+                integer_value(value, "spill_threshold_chars", 0, 10_000_000)? as usize;
+        }
+        if let Some(value) = object.get("spill_preview_head_chars") {
+            config.spill_preview_head_chars =
+                integer_value(value, "spill_preview_head_chars", 0, 1_000_000)? as usize;
+        }
+        if let Some(value) = object.get("spill_preview_tail_chars") {
+            config.spill_preview_tail_chars =
+                integer_value(value, "spill_preview_tail_chars", 0, 1_000_000)? as usize;
+        }
+        if config.spill_threshold_chars > 0
+            && config
+                .spill_preview_head_chars
+                .saturating_add(config.spill_preview_tail_chars)
+                >= config.spill_threshold_chars
+        {
+            return Err(
+                "spill_preview_head_chars + spill_preview_tail_chars must be less than spill_threshold_chars"
                     .to_string(),
             );
         }
@@ -587,7 +620,10 @@ mod tests {
             "overflow_retries": 3,
             "tool_result_prune_threshold_chars": 12000,
             "tool_result_prune_head_chars": 6000,
-            "tool_result_prune_tail_chars": 2000
+            "tool_result_prune_tail_chars": 2000,
+            "spill_threshold_chars": 20000,
+            "spill_preview_head_chars": 5000,
+            "spill_preview_tail_chars": 1500
         }))
         .expect("context config");
         assert_eq!(context.context_window, 200_000);
@@ -601,10 +637,16 @@ mod tests {
         assert_eq!(context.tool_result_prune_threshold_chars, 12_000);
         assert_eq!(context.tool_result_prune_head_chars, 6_000);
         assert_eq!(context.tool_result_prune_tail_chars, 2_000);
+        assert_eq!(context.spill_threshold_chars, 20_000);
+        assert_eq!(context.spill_preview_head_chars, 5_000);
+        assert_eq!(context.spill_preview_tail_chars, 1_500);
         let defaults = Config::default();
         assert_eq!(defaults.compaction_threshold, 0);
         assert_eq!(defaults.overflow_retries, 1);
         assert_eq!(defaults.tool_result_prune_threshold_chars, 8_192);
+        assert_eq!(defaults.spill_threshold_chars, 16_384);
+        assert_eq!(defaults.spill_preview_head_chars, 4_096);
+        assert_eq!(defaults.spill_preview_tail_chars, 1_024);
         assert!(Config::parse_value(&json!({"overflow_retries": 6})).is_err());
         assert!(Config::parse_value(&json!({"keep_recent_messages": 1001})).is_err());
         assert!(Config::parse_value(&json!({"context_window": 1000})).is_err());
@@ -620,6 +662,17 @@ mod tests {
         }))
         .expect("disabled prune");
         assert_eq!(disabled_prune.tool_result_prune_threshold_chars, 0);
+        assert!(Config::parse_value(&json!({
+            "spill_threshold_chars": 100,
+            "spill_preview_head_chars": 80,
+            "spill_preview_tail_chars": 20
+        }))
+        .is_err());
+        let disabled_spill = Config::parse_value(&json!({
+            "spill_threshold_chars": 0
+        }))
+        .expect("disabled spill");
+        assert_eq!(disabled_spill.spill_threshold_chars, 0);
     }
 
     #[test]
