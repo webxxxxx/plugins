@@ -169,7 +169,7 @@ fn corpus_form_pdf_exposes_acroform_fields() {
     let annots = page.get(b"Annots").expect("Annots").as_array().expect("Annots array");
     assert_eq!(annots.len(), 3, "三个 Widget 都应挂在页面上");
 
-    // 外部能力：当前 inspect 只报页面文字层，表单字段还不进 lines（票 07 才做表单读写）。
+    // 外部能力：inspect 除了正文文字层，还给出表单字段清单（票 07）。
     let snap = inspect_any(&path);
     assert_eq!(snap["page_count"], 1);
     assert_eq!(snap["pages"][0]["editable"], true);
@@ -179,7 +179,28 @@ fn corpus_form_pdf_exposes_acroform_fields() {
         .iter()
         .map(|l| l["text"].as_str().unwrap())
         .collect();
-    assert_eq!(texts, vec!["Form page"], "当前只报页面正文文字");
+    assert_eq!(texts, vec!["Form page"], "正文行照旧只报页面文字");
+    let fields = snap["pages"][0]["fields"].as_array().expect("fields 应是数组");
+    assert_eq!(fields.len(), 3, "三个字段都应进 inspect 的字段清单");
+    let summary: Vec<(String, String, String)> = fields
+        .iter()
+        .map(|f| {
+            (
+                f["id"].as_str().expect("字段 id").to_string(),
+                f["name"].as_str().expect("字段 name").to_string(),
+                f["type"].as_str().expect("字段 type").to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("p0-f0".to_string(), "name".to_string(), "text".to_string()),
+            ("p0-f1".to_string(), "agree".to_string(), "checkbox".to_string()),
+            ("p0-f2".to_string(), "plan".to_string(), "choice".to_string()),
+        ],
+        "字段 id 按 /Annots 顺序、type 由 /FT 映射"
+    );
 }
 
 // ---------- 3. 图片 ----------

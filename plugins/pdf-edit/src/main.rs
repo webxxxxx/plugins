@@ -1,6 +1,7 @@
 //! pdf-edit — 编辑 PDF 的 svcd 插件。
 //!
-//! 能力：`inspect`（逐页可编辑性 + 文字行）、`edit`（写回：另存 / 覆盖 / 原子替换 / 锁）。
+//! 能力：`inspect`（逐页可编辑性 + 文字行 + 表单字段清单）、
+//! `edit`（写回：文字内容 / 样式 / 表单字段值；另存 / 覆盖 / 原子替换 / 锁）。
 
 use serde_json::{json, Value};
 use pdf_oxide::editor::EditableDocument;
@@ -9,6 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod forms;
 mod metrics;
 
 const CAP_INSPECT: &str = "inspect";
@@ -140,6 +142,10 @@ impl PdfEdit {
         };
 
         let page_count = editor.current_page_count();
+        // 表单字段清单：按每页 /Annots 里 Widget 的出现顺序，id = p{页}-f{序号}。
+        let form_slots = lopdf::Document::load(&path)
+            .map(|d| forms::collect_fields(&d))
+            .unwrap_or_default();
         let mut pages = Vec::new();
         for page_index in 0..page_count {
             let mut lines = Vec::new();
@@ -169,11 +175,17 @@ impl PdfEdit {
                     return ToolOutcome::error(format!("页 {page_index} 解析失败：{e}"));
                 }
             }
+            let page_fields: Vec<Value> = form_slots
+                .iter()
+                .filter(|s| s.page == page_index as u32)
+                .map(|s| s.to_json())
+                .collect();
             pages.push(json!({
                 "page": page_index,
                 "editable": editable,
                 "reason": reason,
                 "lines": lines,
+                "fields": page_fields,
             }));
         }
 
@@ -226,12 +238,17 @@ impl PdfEdit {
             ));
         }
 
-        // 03：带 edits 时用 lopdf 原地改 Tj/TJ 字符串；任何一条失败 → 整批不写盘。
+        // 03/07：带 edits 或 fields 时用 lopdf 原地改 Tj/TJ 字符串与字段值；
+        // 任何一条失败 → 整批不写盘（先全部算完，再一次性落盘）。
         let text_edits = match parse_text_edits(arguments.get("edits")) {
             Ok(e) => e,
             Err(e) => return ToolOutcome::error(e),
         };
-        if !text_edits.is_empty() {
+        let field_edits = match forms::parse_field_edits(arguments.get("fields")) {
+            Ok(e) => e,
+            Err(e) => return ToolOutcome::error(e),
+        };
+        if !text_edits.is_empty() || !field_edits.is_empty() {
             let tmp = temp_sibling(&target);
             if let Err(e) = std::fs::create_dir_all(target.parent().unwrap_or(Path::new("."))) {
                 return ToolOutcome::error(format!("创建输出目录失败：{e}"));
@@ -249,9 +266,21 @@ impl PdfEdit {
                     Err(e) => errors.push(e),
                 }
             }
+            let mut field_hits = 0usize;
+            for (i, op) in field_edits.iter().enumerate() {
+                match forms::apply_field_edit(&mut doc, i, op) {
+                    Ok(()) => field_hits += 1,
+                    Err(e) => errors.push(e),
+                }
+            }
             if !errors.is_empty() {
                 // 整批不写盘：一个字节都不落。
                 return ToolOutcome::error(json!({ "errors": errors }).to_string());
+            }
+            if field_hits > 0 {
+                if let Err(e) = forms::mark_need_appearances(&mut doc) {
+                    return ToolOutcome::error(e);
+                }
             }
             if let Err(e) = doc.save(&tmp) {
                 let _ = std::fs::remove_file(&tmp);
@@ -266,6 +295,7 @@ impl PdfEdit {
                     "out": target.display().to_string(),
                     "bytes": size,
                     "edits": hits,
+                    "fields": field_hits,
                     "warnings": warnings,
                 })
                 .to_string(),
@@ -294,6 +324,8 @@ impl PdfEdit {
             json!({
                 "out": target.display().to_string(),
                 "bytes": size,
+                "edits": 0,
+                "fields": 0,
                 "warnings": [],
             })
             .to_string(),

@@ -15,6 +15,7 @@ use std::fs;
 mod acceptance;
 mod boundary;
 mod corpus;
+mod forms;
 mod glyph;
 mod reflow;
 mod style;
