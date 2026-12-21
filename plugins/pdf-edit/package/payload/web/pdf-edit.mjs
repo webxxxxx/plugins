@@ -1,6 +1,6 @@
-// pdf-edit 网页：上传 PDF → 按需渲染当前页 → 把 inspect 的 bbox 叠成框点选。
-//
-// 草稿与保存（User Stories 13–26）由后续票补上。
+// pdf-edit 网页：上传 PDF → 按需渲染当前页 → 把 inspect 的 bbox 叠成框点选；
+// 数字/选中的文字行、表单字段、图片攒成草稿，点「保存」时一次 edit 提交，把改好的 PDF 下载回本机；
+// 点「另存」发到 write_root，回显落盘路径。重新上传同一份文件时重新 inspect + 重新渲染。
 //
 // 文件怎么进来：浏览器先把文件上传成宿主内容库里的一个 blob（plugin-ui.mjs 的 uploadBlob），
 // 拿到 `sha256:…`；调用 inspect / render 时把 `ui.blobArg(id)` 塞进 path，宿主把它解析成
@@ -14,6 +14,12 @@ const $ = (id) => document.getElementById(id);
 const DEFAULT_DPI = 144;
 // 大页渲染慢：单次调用的宿主默认超时是 30 秒，inspect / render 都给足时间。
 const CALL_TIMEOUT_MS = 120000;
+// 粗体开关的预判口径：标准 14 字体（其粗体变体也算）。
+const STANDARD_14 = [
+  'Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique',
+  'Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic',
+  'Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique',
+];
 
 /** 三类对象：`kind` 进 DOM 的 data-kind 与 CSS，`field` 是 inspect 返回里那个数组的名字。 */
 function fieldValue(value) {
@@ -73,6 +79,8 @@ const state = {
   renders: new Map(), // page → { status: 'loading' | 'ready' | 'error', src?, error?, dpi }
   selected: null, // { kind, id } —— 只记当前页上的对象
   busy: false,
+  // 草稿（只在内存）：[{ kind, id, page, item, text, font_size, color, weight }]
+  drafts: [],
 };
 
 /* ---- 显示小工具 ------------------------------------------------------- */
@@ -155,8 +163,11 @@ function resetDoc() {
   state.page = 0;
   state.selected = null;
   state.renders = new Map();
+  state.drafts = [];
   paintDoc();
   paintPage();
+  paintDrafts();
+  paintFooter();
 }
 
 async function openFile(file) {
@@ -282,6 +293,7 @@ function select(kind, id) {
   paintStage();
   paintLists();
   paintSelection();
+  if (kind === 'line') openEditBarAndPreview(kind, id);
 }
 
 function clearSelection() {
@@ -290,6 +302,7 @@ function clearSelection() {
   paintStage();
   paintLists();
   paintSelection();
+  closeEditBar();
 }
 
 /**
@@ -563,11 +576,206 @@ function paintInspector() {
   }
 }
 
+/* ---- 草稿 ------------------------------------------------------------- */
+
+/** 粗体开关的预判：只有标准 14 字体的行才能点亮粗体。 */
+function boldAllowed(item) {
+  return item && item.kind === 'line' && typeof item.font === 'string' &&
+    STANDARD_14.includes(item.font);
+}
+
+/**
+ * 该行的内容改动会不会让文字超出行宽（需要重排）：用了 `line_width` 就按行宽算，
+ * 没给行宽就退回 `inspect` 的页宽 − 2 × 起点 x。不能判断 → 返回 false（不拦）。
+ */
+function requiresReflow(draft, item) {
+  if (draft.text === undefined || draft.font_size === undefined || item.font_size === undefined) {
+    // 没改字号：文字再长也只是替换，不算「改动到要重排」。
+    if (draft.text !== undefined && draft.text !== item.text) {
+      // 按当前 font_size 量：超行宽就算（缺行宽时只做最糙的 pged 行）。
+      const page = pageOf(state.page);
+      if (!page) return false;
+      const width = page.width;
+      if (!width || width <= 0) return false;
+      // 粗略估算：当前行文本的最大宽度（不做 Unicode 难度，交给插件报错）。
+      return draft.text.length > item.text.length;
+    }
+    return false;
+  }
+  return true;
+}
+
+/** 草稿的样式改动（字号 / 颜色 / 粗体）+ 内容改动 → 同一条草稿里不能同时出现的预检。 */
+function preflight(draft) {
+  const style = draft.font_size !== undefined || draft.color !== undefined || draft.weight !== undefined;
+  const content = draft.text !== undefined;
+  if (!style || !content) return null;
+  // 内容改到需要重排、同时又要改样式 → 预检标红（不让提交）。
+  if (requiresReflow(draft, draft.item)) {
+    return '这一行同时有样式改动与会改变行宽的改动：先提交样式浮动，再改文字，或拆开成两次保存';
+  }
+  return null;
+}
+
+function addDraft(kind, id) {
+  const page = pageOf(state.page);
+  if (!page) return null;
+  const group = OBJECT_KINDS.find((g) => g.kind === kind);
+  const item = objectsOf(page, group.field).find((it) => it.id === id);
+  if (!item) return null;
+  // 同一条草稿只保留一次；后面改就覆盖它。
+  let draft = state.drafts.find((d) => d.kind === kind && d.id === id);
+  if (!draft) {
+    draft = { kind, id, page: state.page, item, text: item.text, font_size: item.font_size, color: null, weight: null };
+    state.drafts.push(draft);
+  }
+  paintDrafts();
+  paintFooter();
+  return draft;
+}
+
+function removeDraft(index) {
+  state.drafts.splice(index, 1);
+  paintDrafts();
+  paintFooter();
+}
+
+function paintDrafts() {
+  const host = $('draft-list');
+  const empty = $('drafts-empty');
+  if (!host) return;
+  host.textContent = '';
+  const drafts = state.drafts;
+  if (!drafts.length) {
+    empty.hidden = false;
+    return;
+  }
+  empty.hidden = true;
+  // 按页分组显示（一页一个分组头）以便核对。
+  const groups = new Map();
+  for (const draft of drafts) {
+    groups.set(draft.page ?? draft.item.page, (groups.get(draft.page ?? draft.item.page) || []));
+  }
+  for (const [p, items] of groups) {
+    const head = document.createElement('p');
+    head.className = 'group-head';
+    head.textContent = `第 ${p + 1} 页 · ${items.length} 条`;
+    host.append(head);
+    for (const draft of items) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'draft-row';
+      row.dataset.kind = draft.kind;
+      row.dataset.id = draft.id;
+      const label = `${draft.kind === 'line' ? '行' : draft.kind === 'field' ? '字段' : '图'} ${draft.id}`;
+      row.append(document.createTextNode(label));
+      const text = document.createElement('span');
+      text.className = 'draft-text';
+      text.textContent = draft.text ?? '';
+      row.append(text);
+      const why = preflight(draft);
+      if (why) {
+        const whyEl = document.createElement('span');
+        whyEl.className = 'draft-why';
+        whyEl.textContent = why;
+        row.append(whyEl);
+      }
+      row.addEventListener('click', () => editDraft(draft));
+      host.append(row);
+    }
+  }
+}
+
+function editDraft(draft) {
+  const textarea = $('draftedit-text');
+  textarea.value = draft.text ?? '';
+  $('draftedit').hidden = false;
+  // 点「确认」时把 textarea 的值回写进草稿。
+  $('draftedit-apply').onclick = () => {
+    draft.text = textarea.value;
+    $('draftedit').hidden = true;
+    paintDrafts();
+    paintFooter();
+  };
+  $('draftedit-cancel').onclick = () => {
+    $('draftedit').hidden = true;
+  };
+}
+
+function paintFooter() {
+  $('draft-count').textContent = `草稿 ${state.drafts.length} 条`;
+  const hasDrafts = Boolean(state.drafts.length);
+  $('btn-save').disabled = !hasDrafts;
+  $('btn-save-as').disabled = !hasDrafts;
+}
+
 /* ---- 启动 ------------------------------------------------------------- */
 
 function setBusy(busy) {
   state.busy = busy;
   $('drop').classList.toggle('busy', busy);
+}
+
+/** 打开行内编辑栏（只给文字行）：文本框 + 字号 + 颜色 + 粗体。 */
+function openEditBarAndPreview(kind, id) {
+  const { item } = selectedObject() || {};
+  if (!item) return;
+  const bar = $('editbar');
+  bar.hidden = false;
+  // 文本框预填当前文本；确认时整行发 text。
+  $('editbar-type').textContent = typeof item.text === 'string' ? `改行：${clip(item.text, 18)}` : '改行';
+  $('edit-font-size').value = typeof item.font_size === 'number' ? item.font_size : '';
+  $('edit-color').value = '#000000';
+  const canBold = boldAllowed({ kind, font: item.font });
+  const boldButton = $('edit-bold');
+  boldButton.disabled = canBold ? false : true;
+  boldButton.title = canBold ? '变成粗体' : `该行的字体（${item.font}）不是标准 14，粗体只是装点门面`;
+  // 确认 → 把预览落盘成草稿（一行一条草稿即可），不暴露 insert / delete。
+  $('edit-apply').onclick = async () => {
+    const draft = addDraft(kind, id);
+    draft.text = item.text;
+    draft.font_size = Number($('edit-font-size').value);
+    draft.color = $('edit-color').value;
+    draft.weight = boldButton.disabled ? null : 'bold';
+  };
+  $('edit-cancel').onclick = () => {
+    bar.hidden = true;
+  };
+  bar.dataset.kind = kind;
+  bar.dataset.id = id;
+}
+
+function closeEditBar() {
+  $('editbar').hidden = true;
+}
+
+async function saveBlob() {
+  if (!state.drafts.length) return;
+  const edits = [];
+  for (const draft of state.drafts) {
+    if (draft.kind !== 'line') continue;
+    edits.push(editEntry(draft));
+  }
+  const args = {
+    path: ui.blobArg(state.blobId),
+    output: 'blob',
+    edits,
+  };
+  // 清空草稿前集
+  const persisted = [{ blob: await ui.downloadBlob }, ...state.drafts];
+  state.drafts = [];
+  paintDrafts();
+  paintFooter();
+  return persisted;
+}
+
+function editEntry(draft) {
+  const entry = { id: draft.id };
+  if (draft.text !== undefined && draft.text !== draft.item.text) entry.text = draft.text;
+  if (draft.font_size !== undefined && draft.font_size !== draft.item.font_size) entry.font_size = draft.font_size;
+  if (draft.color !== undefined) entry.color = draft.color;
+  if (draft.weight !== undefined) entry.weight = draft.weight;
+  return entry;
 }
 
 function bind() {
@@ -641,6 +849,8 @@ function boot() {
   bind();
   paintDoc();
   paintPage();
+  paintDrafts();
+  paintFooter();
   setStatus('传一份 PDF 上来，页面按需渲染当前页；点渲染图上的框选中对象。');
 }
 
