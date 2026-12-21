@@ -802,15 +802,17 @@ fn inject_tool_context(entry: &HostToolEntry, arguments: &mut Value, context: &T
     else {
         return;
     };
-    if properties.contains_key("workspace") && !object.contains_key("workspace") {
+    if properties.contains_key("workspace") {
         object.insert(
             "workspace".to_string(),
             json!(context.workspace.to_string_lossy()),
         );
     }
-    if properties.contains_key("sessionId") && !object.contains_key("sessionId") {
+    if properties.contains_key("sessionId") {
         if let Some(session_id) = &context.session_id {
             object.insert("sessionId".to_string(), json!(session_id.to_string()));
+        } else {
+            object.remove("sessionId");
         }
     }
 }
@@ -1288,8 +1290,13 @@ mod tests {
         assert_eq!(arguments["workspace"], "D:/work/proj");
         assert_eq!(arguments["sessionId"], "session-42");
         assert_eq!(arguments["key"], "12");
-        let mut explicit = json!({"workspace": "D:/other", "key": "12"});
+        let mut explicit = json!({
+            "workspace": "D:/other",
+            "sessionId": "forged-session",
+            "key": "12"
+        });
         inject_tool_context(&entry, &mut explicit, &context);
-        assert_eq!(explicit["workspace"], "D:/other");
+        assert_eq!(explicit["workspace"], "D:/work/proj");
+        assert_eq!(explicit["sessionId"], "session-42");
     }
 }

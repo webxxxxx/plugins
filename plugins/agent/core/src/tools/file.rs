@@ -340,6 +340,9 @@ impl Tool for WriteFileTool {
         context: &ToolContext,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
+        if context.read_only {
+            return Err(ToolError::Failed("只读会话不允许写文件".to_string()));
+        }
         let args: WriteArgs = parse_arguments(arguments)?;
         let path = resolve_workspace_path(
             &context.workspace,
@@ -404,6 +407,9 @@ impl Tool for EditFileTool {
         context: &ToolContext,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
+        if context.read_only {
+            return Err(ToolError::Failed("只读会话不允许修改文件".to_string()));
+        }
         let args: EditArgs = parse_arguments(arguments)?;
         if args.old.is_empty() {
             return Err(ToolError::InvalidArguments("old 不能为空".to_string()));

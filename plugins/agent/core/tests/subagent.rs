@@ -75,7 +75,11 @@ impl ModelProvider for GateProvider {
 }
 
 fn config(provider: Arc<dyn ModelProvider>, data_dir: &Path) -> CoreConfig {
-    CoreConfig::new(provider).with_data_dir(data_dir)
+    let config = CoreConfig::new(provider).with_data_dir(data_dir);
+    match data_dir.parent() {
+        Some(root) => config.with_workspace_root(root),
+        None => config,
+    }
 }
 
 fn create_dir(path: &Path) {
@@ -130,6 +134,36 @@ fn init_repo_with_worktree(root: &Path) -> (PathBuf, PathBuf) {
     let worktree = root.join("worktree");
     add_worktree(&repo, &worktree);
     (repo, worktree)
+}
+
+#[tokio::test]
+async fn read_subagent_workspace_outside_allowed_roots_is_rejected() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let outside_temp = tempfile::tempdir().expect("outside tempdir");
+    let outside = outside_temp.path().join("outside");
+    create_dir(&outside);
+    let provider = Arc::new(RecordingProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let core = Core::new(config(provider, &temp.path().join("data")));
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open parent");
+    let result = parent
+        .spawn_subagent(SubagentSpec {
+            prompt: "read outside".to_string(),
+            access: SessionAccess::ReadOnly,
+            workspace: Some(outside),
+        })
+        .await;
+    assert!(
+        matches!(result, Err(CoreError::WorkspaceUnavailable(_))),
+        "read 子代理不应接受允许根之外的 workspace"
+    );
+    parent.close();
 }
 
 #[tokio::test]

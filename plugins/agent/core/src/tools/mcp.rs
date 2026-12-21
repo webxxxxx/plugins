@@ -88,6 +88,12 @@ impl Tool for HostMcpTool {
                 self.tool_name
             )));
         }
+        if context.read_only && self.permission.requires_write() {
+            return Err(ToolError::Failed(format!(
+                "只读会话不允许调用写类 MCP 工具：{}",
+                self.tool_name
+            )));
+        }
         if self.server == "local" {
             if let Some(reason) = crate::tools::host::host_tool_disabled_reason(&self.remote_name) {
                 return Err(ToolError::Failed(format!(

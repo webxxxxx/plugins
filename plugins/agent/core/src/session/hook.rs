@@ -4,7 +4,6 @@ use serde_json::json;
 
 use crate::approval::{ApprovalDecision, ApprovalRequest};
 use crate::cancel::CancelToken;
-use crate::core::SessionAccess;
 use crate::error::CoreError;
 use crate::ids::TurnId;
 use crate::store::SessionRecord;
@@ -136,7 +135,7 @@ impl SessionInner {
         spec: HookSpec,
         kind: &'static str,
     ) -> Result<HookResult, CoreError> {
-        if self.access != SessionAccess::ReadWrite {
+        if self.effective_read_only() {
             return Err(CoreError::HookRequiresWrite);
         }
         if spec.argv.is_empty() || spec.argv[0].trim().is_empty() {

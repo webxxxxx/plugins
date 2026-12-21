@@ -114,6 +114,9 @@ impl Tool for ExecTool {
         context: &ToolContext,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
+        if context.read_only {
+            return Err(ToolError::Failed("只读会话不允许执行命令".to_string()));
+        }
         let args: ExecArgs = serde_json::from_value(arguments)
             .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
         let timeout = match args.timeout_ms {
