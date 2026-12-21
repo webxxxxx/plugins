@@ -436,7 +436,7 @@ fn estimate_message_tokens(message: &Message) -> u64 {
     tokens
 }
 
-fn estimate_text_tokens(text: &str) -> u64 {
+pub(crate) fn estimate_text_tokens(text: &str) -> u64 {
     // 代码、JSON 与压缩后的文本实际约 2.5~3 字符/token；按 3 字符/token 保守估算，
     // 避免 4 字符/token 低估导致请求在压缩触发前就超过模型上限。
     let mut tokens = 0_u64;

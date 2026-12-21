@@ -19,6 +19,7 @@ use crate::context::{
     ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
     ACTIVE_STATE_PREFIX, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };
+use crate::preview::{effective_threshold, should_replace, structured_excerpt};
 use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
 use crate::event::{AgentEvent, ModelEvent};
@@ -1293,11 +1294,23 @@ impl SessionInner {
                 continue;
             }
             let redacted = self.deps.redactor.redact_text(&message.content);
-            let Some((head, tail, omitted)) =
+            let Some((head, middle, tail, omitted)) =
                 prune_tool_result_parts(&redacted, &policy)
             else {
                 continue;
             };
+            let format_pruned = |locator: &str| {
+                if middle.is_empty() {
+                    format!("{head}{TOOL_RESULT_PRUNE_MARKER}[{locator}]\n\n{tail}")
+                } else {
+                    format!(
+                        "{head}\n\n[... preserved context lines ...]\n{middle}\n\n{TOOL_RESULT_PRUNE_MARKER}[{locator}]\n\n{tail}"
+                    )
+                }
+            };
+            if !should_replace(&redacted, &format_pruned("locator")) {
+                continue;
+            }
             let mut spill_path = None;
             let locator = if let Some(spill) = spill_store {
                 match spill
@@ -1317,9 +1330,13 @@ impl SessionInner {
             } else {
                 format!("{omitted} chars omitted; full content remains in the session JSONL log")
             };
-            let content = format!(
-                "{head}{TOOL_RESULT_PRUNE_MARKER}[{locator}]\n\n{tail}"
-            );
+            let content = format_pruned(&locator);
+            if !should_replace(&redacted, &content) {
+                if let Some(path) = &spill_path {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+                continue;
+            }
             let before_tokens = estimate_context_tokens(std::slice::from_ref(message));
             let after_tokens =
                 estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
@@ -2222,6 +2239,7 @@ impl SessionInner {
                 Some(&outcome.call.name),
                 &outcome.call.id,
                 content,
+                !outcome.success,
                 Some(tx),
             )
             .await
@@ -2659,6 +2677,7 @@ impl SessionInner {
         tool_name: Option<&str>,
         tool_call_id: &str,
         content: String,
+        is_error: bool,
     ) -> (String, Option<MaintenanceAction>) {
         let Some(tool_name) = tool_name else {
             return (content, None);
@@ -2669,15 +2688,23 @@ impl SessionInner {
         let policy = self.deps.context_policy;
         let content = self.deps.redactor.redact_text(&content);
         let before_chars = content.chars().count();
-        if !policy.spill_enabled
-            || policy.spill_threshold_chars == 0
-            || before_chars <= policy.spill_threshold_chars
-        {
+        let threshold = effective_threshold(policy.spill_threshold_chars, &content, is_error);
+        if !policy.spill_enabled || threshold == 0 || before_chars <= threshold {
             return (content, None);
         }
         let Some(spill) = &self.spill else {
             return (content, None);
         };
+        let placeholder = spill_preview(
+            &content,
+            Path::new("spill-placeholder"),
+            policy.spill_preview_head_chars,
+            policy.spill_preview_tail_chars,
+            false,
+        );
+        if !should_replace(&content, &placeholder) {
+            return (content, None);
+        }
         match spill
             .write_text(&format!("{tool_name}-{tool_call_id}"), &content)
             .await
@@ -2690,6 +2717,10 @@ impl SessionInner {
                     policy.spill_preview_tail_chars,
                     file.truncated,
                 );
+                if !should_replace(&content, &preview) {
+                    let _ = tokio::fs::remove_file(&file.path).await;
+                    return (content, None);
+                }
                 let after_chars = preview.chars().count();
                 let before_tokens =
                     estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
@@ -2718,10 +2749,11 @@ impl SessionInner {
         tool_name: Option<&str>,
         tool_call_id: &str,
         content: String,
+        is_error: bool,
         tx: Option<&mpsc::Sender<AgentEvent>>,
     ) -> Result<(), SessionStoreError> {
         let (content, action) = self
-            .spill_tool_result(tool_name, tool_call_id, content)
+            .spill_tool_result(tool_name, tool_call_id, content, is_error)
             .await;
         if let Some(action) = action {
             self.emit_context_maintenance(turn_id, tx, action).await?;
@@ -2753,6 +2785,7 @@ impl SessionInner {
                     None,
                     &call_id,
                     "工具调用已中断，未返回结果（自动补齐）。".to_string(),
+                    true,
                     None,
                 )
                 .await;
@@ -2874,8 +2907,11 @@ fn collect_recent_user_messages(messages: &[Message], limit: usize) -> Vec<Strin
 }
 
 /// 计算超大工具结果的头尾保留片段与省略字符数；不需要修剪时返回 None。
-fn prune_tool_result_parts(content: &str, policy: &ContextPolicy) -> Option<(String, String, usize)> {
-    let threshold = policy.tool_result_prune_threshold_chars;
+fn prune_tool_result_parts(
+    content: &str,
+    policy: &ContextPolicy,
+) -> Option<(String, String, String, usize)> {
+    let threshold = effective_threshold(policy.tool_result_prune_threshold_chars, content, false);
     if threshold == 0 {
         return None;
     }
@@ -2890,12 +2926,8 @@ fn prune_tool_result_parts(content: &str, policy: &ContextPolicy) -> Option<(Str
     if head_chars + tail_chars >= total {
         return None;
     }
-    let head: String = content.chars().take(head_chars).collect();
-    let tail: String = content
-        .chars()
-        .skip(total - tail_chars)
-        .collect();
-    Some((head, tail, total.saturating_sub(head_chars + tail_chars)))
+    let excerpt = structured_excerpt(content, head_chars, tail_chars);
+    Some((excerpt.head, excerpt.middle, excerpt.tail, excerpt.omitted_chars))
 }
 
 const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;

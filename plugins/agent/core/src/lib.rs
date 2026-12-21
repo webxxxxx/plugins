@@ -14,6 +14,7 @@ mod event;
 mod ids;
 mod jobs;
 mod message;
+mod preview;
 mod provider;
 mod redact;
 mod registry;

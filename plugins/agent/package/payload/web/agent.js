@@ -149,6 +149,7 @@ const view = {
   atMenuRequest: 0,
   compactions: [],
   contextMaintenance: [],
+  contextSavings: null,
   slashData: null,
   slashMenu: null,
   slashItems: [],
@@ -1970,6 +1971,11 @@ function updateSidebarUsage() {
   const maintenanceLine = lastMaintenance
     ? `最近上下文维护：${contextMaintenanceLine(lastMaintenance).replace(/^上下文维护：/, '')}`
     : '最近上下文维护：暂无';
+  const savings = view.contextSavings;
+  const savingsLine =
+    savings && Number(savings.events) > 0
+      ? `上下文维护累计节省 ${formatTokenCount(Math.max(0, Number(savings.saved_tokens) || 0))} tokens（${Math.max(0, Number(savings.saved_chars) || 0)} 字符，${savings.events} 次）`
+      : '上下文维护累计节省暂无';
   const thresholdPercent = threshold > 0 ? Math.round((threshold / windowSize) * 100) : 0;
   node.title = [
     `上下文占用 ${percent}%（约 ${tokens} / ${windowSize} tokens）`,
@@ -1979,6 +1985,7 @@ function updateSidebarUsage() {
     cumulative,
     cacheLine,
     maintenanceLine,
+    savingsLine,
     view.running || view.activeTab !== 'main'
       ? '当前不可手动压缩'
       : '点击或输入 /compact 手动压缩',
@@ -7246,6 +7253,7 @@ function applyState(data) {
     view.pendingApprovals = [];
     view.compactions = [];
     view.contextMaintenance = [];
+    view.contextSavings = null;
     view.imagePreviews.clear();
   }
   view.running = Boolean(data.running);
@@ -7291,6 +7299,7 @@ function applyState(data) {
   view.contextMaintenance = Array.isArray(data.context_maintenance)
     ? data.context_maintenance
     : [];
+  view.contextSavings = data.context_savings ?? null;
   if (Array.isArray(data.sessions)) {
     view.sessions = data.sessions;
     observeSessionStates(view.sessions);
