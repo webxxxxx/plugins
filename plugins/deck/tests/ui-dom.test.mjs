@@ -106,7 +106,7 @@ const tickets = [
     effort: 'alpha',
     number: 2,
     slug: 'second',
-    title: '第二张票',
+    title: '02: 第二张票',
     status: 'open',
     isOpen: true,
     type: 'research',
@@ -163,6 +163,7 @@ const details = {
   },
   '.scratch/alpha/issues/02-second.md': {
     ...tickets[1],
+    title: '02: 第二张票',
     body: '正文二。',
     frontmatter: {},
     comments: [],
@@ -265,11 +266,12 @@ const pluginUiStub = `export function pluginUI() {
       }
       if (name === 'work_route') {
         return JSON.stringify(
-          globalThis.__panelRoute ?? {
-            status: 'ok',
-            text: '在办表',
-            data: { total: 0, returned: 0, groups: [] },
-          },
+          globalThis.__panelRouteBySession?.[args.sessionId] ??
+            globalThis.__panelRoute ?? {
+              status: 'ok',
+              text: '在办表',
+              data: { total: 0, returned: 0, groups: [] },
+            },
         );
       }
       if (name === 'list_backends') {
@@ -278,6 +280,13 @@ const pluginUiStub = `export function pluginUI() {
             { id: 'local-markdown', label: '本地 Markdown' },
             { id: 'local-git', label: '本地 Git' },
           ],
+        });
+      }
+      if (name === 'issue_report') {
+        return JSON.stringify({
+          status: 'ok',
+          text: '票 ' + args.key + ' 已上报',
+          data: { key: args.key, effortId: args.effort },
         });
       }
       if (name === 'comment_add') {
@@ -505,8 +514,14 @@ await runCheck(
       summaryCounts.takeable === 1 &&
         summaryCounts.bug === 1 &&
         summaryCounts.triage === 1 &&
-        rows.length === 4 &&
-        rows.every((row) => row.querySelector('.deck-label')) &&
+        rows.length === 5 &&
+        rows
+          .filter((row) => row.dataset.issueId !== 'effort:alpha:spec')
+          .every((row) => row.querySelector('.deck-label')) &&
+        Boolean(document.querySelector('.deck-ticket[data-issue-id="effort:alpha:spec"]')) &&
+        document.querySelector('.deck-ticket[data-issue-id="effort:alpha:spec"] .deck-ticket-number')
+          ?.textContent === '规格' &&
+        mapRow?.querySelector('.deck-row-primary')?.textContent.trim() === '执行' &&
         !document.querySelector('.deck-detail-card') &&
         Boolean(mapRow) &&
         mapRow?.querySelector('.deck-label')?.textContent === 'wayfinder:map' &&
@@ -550,12 +565,14 @@ await runCheck(
     );
     body.dataset.mapview = String(
       mapText.includes('本图 3 张子票（已完成 1 张）') &&
-        mapActionLabels.includes('继续地图') &&
+        mapActionLabels.includes('执行') &&
         mapActionLabels.includes('查看地图详情') &&
         mapActionLabels.includes('查看规格正文') &&
+        !mapActionLabels.includes('继续地图') &&
         !mapActionLabels.includes('打开地图') &&
         !mapActionLabels.includes('定位地图') &&
-        !document.querySelector('.deck-map-sections') &&
+        !document.querySelector('.deck-doc-section') &&
+        !document.querySelector('.deck-doc-sections') &&
         document.querySelectorAll('.deck-ticket .deck-parent-ticket').length === 3 &&
         Boolean(document.querySelector('.deck-ticket .deck-fallback-label')) &&
         Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/02-second.md"] .deck-fallback-label')) &&
@@ -712,7 +729,7 @@ await runCheck(
     );
     click('返回');
     await new Promise((r) => setTimeout(r, 100));
-    click('继续地图');
+    click('执行');
     click('查看规格正文');
     await new Promise((r) => setTimeout(r, 300));
     const messages = hostMessages();
@@ -752,8 +769,12 @@ await runCheck(
 
     document.querySelector('.deck-blocker')?.click();
     await new Promise((r) => setTimeout(r, 250));
+    const blockerTitle = document
+      .querySelector('.deck-detail-card .deck-card-title')
+      ?.textContent.trim();
     body.dataset.blockerjump = String(
-      document.querySelector('.deck-detail-card')?.textContent.includes('第二张票'),
+      document.querySelector('.deck-detail-card')?.textContent.includes('第二张票') &&
+        blockerTitle === '#2 第二张票',
     );
 
     click('返回');
@@ -763,9 +784,15 @@ await runCheck(
     );
     click('返回');
     await new Promise((r) => setTimeout(r, 150));
+    const secondRowTitle = document
+      .querySelector(
+        '.deck-ticket[data-issue-id=".scratch/alpha/issues/02-second.md"] .deck-ticket-title',
+      )
+      ?.textContent.trim();
     body.dataset.blockerback = String(
       blockerBack &&
         !document.querySelector('.deck-detail-card') &&
+        secondRowTitle === '第二张票' &&
         Boolean(document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/03-done.md"]')),
     );
     document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/03-done.md"]')?.click();
@@ -1451,13 +1478,15 @@ await runCheck(
     );
     body.dataset.taskview = String(taskView);
     body.dataset.maplist = String(
-      afterBack >= 4 &&
-        mapRows.length === 3 &&
-        mapTitles.join(',') === 'Beta 地图,Gamma 规格,Alpha 地图' &&
+      afterBack >= 5 &&
+        mapRows.length === 4 &&
+        mapTitles.join(',') === 'Beta 地图,Gamma 规格,Alpha 地图,Alpha 规格' &&
         mapRows[1]?.querySelector('.deck-ticket-number')?.textContent === '规格' &&
+        mapRows[3]?.querySelector('.deck-ticket-number')?.textContent === '规格' &&
         mapTags[0] === 'wayfinder:map' &&
         mapTags[1] === undefined &&
         mapTags[2] === 'wayfinder:map' &&
+        mapTags[3] === undefined &&
         Boolean(mapBack) &&
         pillNowrap &&
         backToAll,
@@ -1686,3 +1715,437 @@ await runCheck(
   6000,
 );
 console.log('deck panel pagination test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshot = {
+    ...globalThis.__panelSnapshot,
+    efforts: [
+      {
+        slug: 'specdemo',
+        title: 'Demo 地图',
+        path: '.scratch/specdemo',
+        map: {
+          path: '.scratch/specdemo/map.md',
+          title: 'Demo 地图',
+          status: 'active',
+          labels: ['wayfinder:map'],
+          body: '## Destination\\n\\n目标正文',
+          progress: 20,
+          open: { kind: 'file', path: '.scratch/specdemo/map.md' },
+          frontmatter: {},
+        },
+        spec: {
+          path: '.scratch/specdemo/spec.md',
+          title: 'Demo 规格',
+          status: 'open',
+          labels: [],
+          body: '## Problem Statement\\n\\n问题正文\\n\\n## Solution\\n\\n解决正文\\n\\n## User Stories\\n\\n故事正文',
+          progress: null,
+          open: { kind: 'file', path: '.scratch/specdemo/spec.md' },
+          frontmatter: {},
+        },
+        issues: [
+          {
+            id: '.scratch/specdemo/issues/01-a.md',
+            path: '.scratch/specdemo/issues/01-a.md',
+            effort: 'specdemo',
+            number: 1,
+            slug: 'a',
+            title: '实施票一',
+            status: 'open',
+            isOpen: true,
+            labels: ['ready-for-agent'],
+            blockedBy: [],
+            blockedByIds: [],
+            commentsCount: 0,
+            updatedAt: 100,
+            open: { kind: 'file', path: '.scratch/specdemo/issues/01-a.md' },
+          },
+          {
+            id: '.scratch/specdemo/issues/02-b.md',
+            path: '.scratch/specdemo/issues/02-b.md',
+            effort: 'specdemo',
+            number: 2,
+            slug: 'b',
+            title: '被阻塞票',
+            status: 'open',
+            isOpen: true,
+            labels: ['bug'],
+            blockedBy: ['01'],
+            blockedByIds: ['.scratch/specdemo/issues/01-a.md'],
+            commentsCount: 0,
+            updatedAt: 90,
+            open: { kind: 'file', path: '.scratch/specdemo/issues/02-b.md' },
+          },
+        ],
+      },
+      {
+        slug: 'empty-spec',
+        title: '空规格',
+        path: '.scratch/empty-spec',
+        map: null,
+        spec: {
+          path: '.scratch/empty-spec/spec.md',
+          title: '空规格',
+          status: 'open',
+          labels: [],
+          body: '## Problem Statement\\n\\n空规格问题',
+          progress: null,
+          open: { kind: 'file', path: '.scratch/empty-spec/spec.md' },
+          frontmatter: {},
+        },
+        issues: [],
+      },
+      {
+        slug: 'empty-map',
+        title: '空地图',
+        path: '.scratch/empty-map',
+        map: {
+          path: '.scratch/empty-map/map.md',
+          title: '空地图',
+          status: 'active',
+          labels: ['wayfinder:map'],
+          body: '',
+          progress: 0,
+          open: { kind: 'file', path: '.scratch/empty-map/map.md' },
+          frontmatter: {},
+        },
+        spec: null,
+        issues: [],
+      },
+      {
+        slug: 'done-spec',
+        title: '已完成规格',
+        path: '.scratch/done-spec',
+        map: null,
+        spec: {
+          path: '.scratch/done-spec/spec.md',
+          title: '已完成规格',
+          status: 'open',
+          labels: [],
+          body: '',
+          progress: null,
+          open: { kind: 'file', path: '.scratch/done-spec/spec.md' },
+          frontmatter: {},
+        },
+        issues: [
+          {
+            id: '.scratch/done-spec/issues/01-done.md',
+            path: '.scratch/done-spec/issues/01-done.md',
+            effort: 'done-spec',
+            number: 1,
+            slug: 'done',
+            title: '已关闭实施票',
+            status: 'done',
+            isOpen: false,
+            labels: ['ready-for-agent'],
+            blockedBy: [],
+            blockedByIds: [],
+            commentsCount: 0,
+            updatedAt: 90,
+            open: { kind: 'file', path: '.scratch/done-spec/issues/01-done.md' },
+          },
+        ],
+      },
+    ],
+  };
+  globalThis.__panelMap = {
+    effort: 'specdemo',
+    title: 'Demo 地图',
+    map: globalThis.__panelSnapshot.efforts[0].map,
+    spec: globalThis.__panelSnapshot.efforts[0].spec,
+    tickets: globalThis.__panelSnapshot.efforts[0].issues,
+    edges: [],
+  };
+  globalThis.__panelDetails['.scratch/specdemo/issues/01-a.md'] = {
+    ...globalThis.__panelSnapshot.efforts[0].issues[0],
+    body: '实施票正文。',
+    frontmatter: {},
+    comments: [],
+  };
+  globalThis.__panelDetails['.scratch/specdemo/issues/02-b.md'] = {
+    ...globalThis.__panelSnapshot.efforts[0].issues[1],
+    body: '被阻塞票正文。',
+    frontmatter: {},
+    comments: [],
+  };
+  setTimeout(async () => {
+    const body = document.body;
+    const messages = () => JSON.parse(body.dataset.messages ?? '[]');
+    const lastMessage = (type) => messages().filter((message) => message.type === type).at(-1);
+    const ticketRow = (id) => document.querySelector('.deck-ticket[data-issue-id="' + id + '"]');
+    const primaryOf = (row) => row?.querySelector('[data-row-action="primary"]');
+    const buttonWithText = (row, label) =>
+      [...(row?.querySelectorAll('button') ?? [])].find(
+        (node) => node.textContent.trim() === label,
+      );
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    const emptySpecRow = ticketRow('effort:empty-spec');
+    const emptyMapRow = ticketRow('effort:empty-map');
+    const doneSpecRow = ticketRow('effort:done-spec');
+    const issueRow = ticketRow('.scratch/specdemo/issues/01-a.md');
+    const blockedRow = ticketRow('.scratch/specdemo/issues/02-b.md');
+    const labelsOk =
+      primaryOf(emptySpecRow)?.textContent.trim() === '拆票' &&
+      primaryOf(emptyMapRow)?.textContent.trim() === '检查' &&
+      primaryOf(doneSpecRow)?.textContent.trim() === '完成' &&
+      primaryOf(issueRow)?.textContent.trim() === '实施' &&
+      !primaryOf(blockedRow) &&
+      Boolean(buttonWithText(blockedRow, '新会话')) &&
+      !blockedRow?.querySelector('[title="复制链接"]') &&
+      Boolean(blockedRow?.querySelector('[title="打开原票"]'));
+    primaryOf(emptySpecRow)?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const splitMessage = lastMessage('insertPrompt');
+    buttonWithText(emptySpecRow, '新会话')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const newSessionMessage = lastMessage('newSession');
+    emptySpecRow?.querySelector('[title="打开原票"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const openOriginalMessage = lastMessage('openFile');
+    primaryOf(issueRow)?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const issuePrimaryMessage = lastMessage('insertPrompt');
+    const issueReportCall = (globalThis.__panelCalls ?? []).find(
+      (call) => call.name === 'issue_report' && call.args?.key === '1',
+    );
+    const stayedList = !document.querySelector('.deck-detail-card');
+    issueRow?.click();
+    await new Promise((r) => setTimeout(r, 280));
+    const detailOpenButton = [...document.querySelectorAll('.deck-detail-card button')].find(
+      (node) => node.textContent.trim() === '打开原票',
+    );
+    detailOpenButton?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const detailOpen = lastMessage('openFile');
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '返回')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    ticketRow('.scratch/specdemo/issues/02-b.md')?.click();
+    await new Promise((r) => setTimeout(r, 280));
+    const blockerText = document.querySelector('.deck-blocker')?.textContent ?? '';
+    [...document.querySelectorAll('button')]
+      .find((node) => node.textContent.trim() === '返回')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.specactions = String(
+      labelsOk &&
+        splitMessage?.text.startsWith('/to-tickets\\n#empty-spec\\n') &&
+        splitMessage?.send === false &&
+        newSessionMessage?.text.startsWith('/to-tickets\\n#empty-spec\\n') &&
+        typeof newSessionMessage?.title === 'string' &&
+        newSessionMessage.title.length > 0 &&
+        openOriginalMessage?.path === 'D:\\\\work\\\\proj/.scratch/empty-spec/spec.md' &&
+        issuePrimaryMessage?.text.startsWith('/implement\\n#1\\n') &&
+        issuePrimaryMessage?.text.includes('deck_issue_report') &&
+        issueReportCall?.args?.effort === 'specdemo' &&
+        issueReportCall?.args?.sessionId === 's1' &&
+        stayedList &&
+        Boolean(detailOpenButton) &&
+        detailOpen?.path === 'D:\\\\work\\\\proj/.scratch/specdemo/issues/01-a.md' &&
+        detailOpen?.workspace === 'D:\\\\work\\\\proj' &&
+        blockerText.includes('实施票一'),
+    );
+    ticketRow('effort:specdemo:spec')?.click();
+    await new Promise((r) => setTimeout(r, 350));
+    const card = document.querySelector('.deck-map-card');
+    const cardText = card?.textContent ?? '';
+    const specPrimary = card?.querySelector('.deck-action-button');
+    const specPrimaryLabel = specPrimary?.textContent.trim();
+    specPrimary?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const specPrompt = lastMessage('insertPrompt');
+    body.dataset.specview = String(
+      cardText.includes('Demo 规格') &&
+        cardText.includes('本规格 2 张实施票（已完成 0 张）') &&
+        !cardText.includes('本图 2 张子票') &&
+        specPrimaryLabel === '执行' &&
+        !card?.querySelector('.deck-doc-section') &&
+        !card?.querySelector('.deck-doc-sections') &&
+        !cardText.includes('问题正文') &&
+        Boolean(document.querySelector('.deck-ticket')) &&
+        specPrompt?.text.startsWith('/implement-spec\\n#specdemo\\n') &&
+        specPrompt?.send === false,
+    );
+  }, 900);`,
+  { specactions: 'true', specview: 'true' },
+  6000,
+);
+console.log('deck panel spec containers and row actions test passed');
+
+await runCheck(
+  browser,
+  `setTimeout(async () => {
+    const body = document.body;
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: null,
+        workspace: '',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'userPrompt',
+        text: '/implement #3',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const call = (globalThis.__panelCalls ?? []).find(
+      (item) => item.name === 'issue_report' && item.args?.key === '3',
+    );
+    body.dataset.promptticket = String(
+      Boolean(call) &&
+        call.args?.sessionId === 's1' &&
+        call.args?.workspace === 'D:\\\\work\\\\proj',
+    );
+  }, 700);`,
+  { promptticket: 'true' },
+  4000,
+);
+console.log('deck panel user prompt ticket sync test passed');
+
+await runCheck(
+  browser,
+  `setTimeout(async () => {
+    const body = document.body;
+    const route = (sessionId, key) => ({
+      status: 'ok',
+      text: '在办表',
+      data: {
+        total: 1,
+        returned: 1,
+        groups: [
+          {
+            sessionLabel: sessionId,
+            currentSession: true,
+            items: [{ ticketKey: key, title: '任务' + key, state: 'open', actionAt: 1 }],
+          },
+        ],
+      },
+    });
+    globalThis.__panelRouteBySession = {
+      s1: route('s1', '10'),
+      s2: route('s2', '12'),
+    };
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\work\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 450));
+    const currentLabels = () =>
+      JSON.parse(document.body.dataset.messages ?? '[]')
+        .filter((message) => message.type === 'summary')
+        .at(-1)
+        ?.items?.find((item) => item.id === 'entry')?.label ?? '';
+    const first = currentLabels();
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'context',
+        sessionId: 's2',
+        workspace: 'D:\\work\\proj',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 400));
+    const second = currentLabels();
+    const routeCalls = (globalThis.__panelCalls ?? [])
+      .filter((call) => call.name === 'work_route')
+      .map((call) => call.args?.sessionId);
+    body.dataset.routesession = String(
+      first === '#10' && second === '#12' && routeCalls.includes('s1') && routeCalls.includes('s2'),
+    );
+  }, 300);`,
+  { routesession: 'true' },
+);
+console.log('deck panel same-workspace session route refresh test passed');
+
+await runCheck(
+  browser,
+  `setTimeout(async () => {
+    const body = document.body;
+    const oldKey = 'D:\\\\work\\\\old';
+    const newKey = 'D:\\\\work\\\\new';
+    globalThis.__panelPrefs = {
+      [oldKey]: {
+        location: {
+          workspace: 'D:/learn/harmess_workspace/plugins',
+          trackerRoot: '.scratch',
+          label: 'D:/learn/harmess_workspace/plugins/.scratch',
+        },
+        backend: 'local-markdown',
+      },
+    };
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: oldKey,
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'workspaceRenamed',
+        oldWorkspace: oldKey,
+        newWorkspace: newKey,
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const moved = globalThis.__panelPrefs?.[newKey];
+    const cleared = globalThis.__panelPrefs?.[oldKey];
+    body.dataset.workspacerename = String(
+      moved?.location?.workspace === 'D:/learn/harmess_workspace/plugins' &&
+        moved?.location?.trackerRoot === '.scratch' &&
+        moved?.backend === 'local-markdown' &&
+        cleared?.location === null &&
+        cleared?.backend === null,
+    );
+  }, 700);`,
+  { workspacerename: 'true' },
+  4000,
+);
+console.log('deck panel workspace rename preference migration test passed');

@@ -2,6 +2,28 @@
 
 export const LIST_PAGE_SIZE = 50;
 
+const CLOSED_STATUSES = new Set([
+  'done',
+  'closed',
+  'resolved',
+  'cancelled',
+  'canceled',
+  'wontfix',
+  'completed',
+  'fixed',
+  'archived',
+  '已关闭',
+  '已完成',
+  '已解决',
+  '完成',
+  '关闭',
+]);
+
+export function isClosedStatus(status) {
+  const value = String(status ?? '').trim().toLowerCase();
+  return value !== '' && CLOSED_STATUSES.has(value);
+}
+
 export function paginateList(items = [], limit = LIST_PAGE_SIZE) {
   const list = Array.isArray(items) ? items : [];
   const requested = Number(limit);
@@ -179,6 +201,7 @@ export function filterAndSortTickets(
   { tickets = issues, group = 'all', label = '', sort = 'number' } = {},
 ) {
   const filtered = (issues ?? []).filter((issue) => {
+    if (issue?.mapItem && group !== 'all') return false;
     const labels = Array.isArray(issue?.labels) ? issue.labels : [];
     if (group === 'open') {
       if (issue?.isOpen === false) return false;
@@ -205,8 +228,10 @@ export function filterAndSortTickets(
       );
     }
     if (sort === 'updated' || sort === 'created') {
-      const leftTime = Number(left.updatedAt ?? 0);
-      const rightTime = Number(right.updatedAt ?? 0);
+      const field = sort === 'created' ? 'createdAt' : 'updatedAt';
+      const fallback = (item) => Number(item?.[field] ?? item?.updatedAt ?? 0);
+      const leftTime = fallback(left);
+      const rightTime = fallback(right);
       if (leftTime !== rightTime) {
         return sort === 'updated' ? rightTime - leftTime : leftTime - rightTime;
       }
@@ -227,31 +252,36 @@ export function unifiedListItems(snapshot = {}) {
   for (const effort of snapshot?.efforts ?? []) {
     const map = effort?.map;
     const spec = effort?.spec;
-    const container = map ?? spec;
-    const containerKind = map ? 'map' : spec ? 'spec' : null;
     const issues = Array.isArray(effort?.issues) ? effort.issues : [];
-    if (container) {
+    const stats = {
+      total: issues.length,
+      closed: issues.filter((issue) => issue?.isOpen === false).length,
+    };
+    const updatedAt = issues.reduce(
+      (latest, issue) => Math.max(latest, Number(issue?.updatedAt ?? 0)),
+      0,
+    );
+    const pushContainer = (container, containerKind) => {
       const labels = [...new Set(Array.isArray(container.labels) ? container.labels : [])];
       if (containerKind === 'map' && !labels.includes('wayfinder:map')) {
         labels.push('wayfinder:map');
       }
       const status = typeof container.status === 'string' ? container.status.trim() : '';
-      const closed = ['closed', 'done', 'resolved', 'completed'].includes(
-        status.toLowerCase(),
-      );
-      const updatedAt = issues.reduce(
-        (latest, issue) => Math.max(latest, Number(issue?.updatedAt ?? 0)),
-        0,
-      );
+      const id =
+        containerKind === 'map'
+          ? `effort:${effort.slug}`
+          : map
+            ? `effort:${effort.slug}:spec`
+            : `effort:${effort.slug}`;
       items.push({
-        id: `effort:${effort.slug}`,
+        id,
         path: container.path || effort.path,
         effort: effort.slug,
         number: null,
         slug: effort.slug,
         title: container.title || effort.title || effort.slug,
         status: status || 'active',
-        isOpen: !closed,
+        isOpen: !isClosedStatus(status),
         type: containerKind,
         containerKind,
         labels,
@@ -259,9 +289,12 @@ export function unifiedListItems(snapshot = {}) {
         blockedByIds: [],
         commentsCount: 0,
         updatedAt,
+        stats,
         mapItem: true,
       });
-    }
+    };
+    if (map) pushContainer(map, 'map');
+    if (spec) pushContainer(spec, 'spec');
     for (const issue of issues) {
       items.push({ ...issue, mapItem: false });
     }
@@ -307,6 +340,65 @@ export function parseDocumentSections(body) {
   return sections;
 }
 
+const CONTAINER_ACTION_META = {
+  spec: {
+    empty: {
+      label: '拆票',
+      tone: 'amber',
+      icon: 'branch',
+      tip: '该规格还没有实施票：按 to-tickets 规则把它拆成实施票',
+    },
+    open: {
+      label: '执行',
+      tone: 'blue',
+      icon: 'play',
+      tip: '这张规格已有实施票：按 implement-spec 规则逐票推进',
+    },
+    done: {
+      label: '完成',
+      tone: 'green',
+      icon: 'check',
+      tip: '实施票已全部关闭：逐张核对验收判据，通过后关闭规格（人可重开）',
+    },
+  },
+  map: {
+    empty: {
+      label: '检查',
+      tone: 'amber',
+      icon: 'search',
+      tip: '检测空地图并补全 Destination，注入修复提示词',
+    },
+    open: {
+      label: '执行',
+      tone: 'purple',
+      icon: 'play',
+      tip: '从第一性原理推进该地图，注入开始提示词',
+    },
+    done: {
+      label: '完成',
+      tone: 'green',
+      icon: 'check',
+      tip: '核对地图是否真的走清：需要接着做就交棒 /to-spec → /to-tickets，不需要就在正文记下结论、留评论后关闭',
+    },
+  },
+};
+
+export function containerStateOf(input) {
+  if (Array.isArray(input)) {
+    if (input.length === 0) return 'empty';
+    return input.every((ticket) => ticket?.isOpen === false) ? 'done' : 'open';
+  }
+  const total = Number(input?.total ?? input?.tickets?.length ?? 0);
+  const closed = Number(input?.closed ?? 0);
+  if (total === 0) return 'empty';
+  return closed >= total ? 'done' : 'open';
+}
+
+export function containerActionMeta(kind, state) {
+  const table = CONTAINER_ACTION_META[kind === 'spec' ? 'spec' : 'map'];
+  return table[state] ?? table.open;
+}
+
 export function canComment(snapshot) {
   return Boolean(snapshot?.writable && snapshot?.capabilities?.comments);
 }
@@ -339,16 +431,47 @@ function promptPath(base, path) {
   return base ? joinLocalPath(base, path) : path;
 }
 
+function normalizeTicketKey(value) {
+  const key = String(value ?? '').trim();
+  return /^\d+$/.test(key) ? key.replace(/^0+(?=\d)/, '') : key;
+}
+
+export function promptTicketRef(text) {
+  const value = String(text ?? '');
+  const command =
+    /^\s*\/?(implement-spec|implement|triage|wayfinder|grill-with-docs|research|prototype)\b/.exec(
+      value,
+    );
+  if (!command) return null;
+  const rest = value.slice(command[0].length);
+  const hash = /^[\s\S]*?#(?:([A-Za-z0-9_-]+)\/)?(\d+)(?=\s|[^\w]|$)/.exec(rest);
+  if (hash) {
+    return { key: normalizeTicketKey(hash[2]), effort: hash[1] || '' };
+  }
+  // 兼容 `/implement 09` 这类命令后直接跟票号的输入（没有 `#`）。
+  const bare = /^\s+(\d+)(?=\s|[^\w]|$)/.exec(rest);
+  if (bare) return { key: normalizeTicketKey(bare[1]), effort: '' };
+  return null;
+}
+
 export function issuePrompt(issue, mode = 'start', workspace = '') {
   void mode;
   void workspace;
-  return issueActionPrompt(issue);
+  const prompt = issueActionPrompt(issue);
+  const key = issue?.number != null ? String(issue.number) : String(issue?.slug || issue?.id || '');
+  if (!key) return prompt;
+  const marker = prompt.indexOf('\n\n');
+  if (marker < 0) return prompt;
+  const scope = issue?.effort ? `、effort=${issue.effort}` : '';
+  const reminder = `\n\n> 开工第一步：调用 deck_issue_report 上报当前票（key=${key}${scope}），保持 deck 胶囊显示当前任务。`;
+  return `${prompt.slice(0, marker)}${reminder}${prompt.slice(marker)}`;
 }
 
-export function mapPrompt(effort, view, mode = 'continue', workspace = '') {
+export function mapPrompt(effort, view, mode = 'continue', workspace = '', kind = '') {
   void mode;
   void workspace;
-  return mapActionPrompt(effort, view);
+  const target = kind === 'spec' ? { ...view, map: null } : view;
+  return mapActionPrompt(effort, target);
 }
 
 export function fixatePrompt() {
@@ -443,14 +566,27 @@ export function summaryItems(snapshot = {}, workRoute = null) {
   const current = currentRouteItem(workRoute);
   if (current?.ticketKey) {
     const key = String(current.ticketKey).replace(/^#/, '');
-    const issue = (Array.isArray(snapshot?.efforts) ? snapshot.efforts : [])
-      .flatMap((effort) => (Array.isArray(effort?.issues) ? effort.issues : []))
-      .find(
-        (item) =>
+    const routeTitle = String(current.title ?? '').trim();
+    const candidates = (Array.isArray(snapshot?.efforts) ? snapshot.efforts : [])
+      .flatMap((effort) =>
+        (Array.isArray(effort?.issues) ? effort.issues : []).map((item) => ({
+          item,
+          effort: String(item?.effort ?? effort?.slug ?? '').trim(),
+        })),
+      )
+      .filter(
+        ({ item }) =>
           String(item?.number ?? '') === key ||
           String(item?.slug ?? '') === key ||
           String(item?.id ?? '') === key,
       );
+    // 不同 effort 可能有相同票号；优先按标题锁定同一张票，避免把另一个 effort 的
+    // 已完成同号票当成当前任务，导致刚开始的任务被标成灰色已完成。
+    const matched =
+      candidates.find(
+        ({ item }) => routeTitle && String(item?.title ?? '').trim() === routeTitle,
+      ) ?? null;
+    const issue = matched?.item ?? null;
     const state = String((issue ? statusLabel(issue) : current.state) ?? '')
       .trim()
       .toLowerCase();

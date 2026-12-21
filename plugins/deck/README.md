@@ -12,7 +12,7 @@
 | `issue_detail` | 按工作区相对 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 文件信息 |
 | `map_tickets` | 读取一个 effort 的 map/spec 文档、全部子票与阻塞边（含阻塞方是否仍未完成） |
 | `issue_comments` | 读取单票评论列表 |
-| `issue_create` | 在 effort 下创建 `NN-slug.md`（自动编号、frontmatter 字段、原子写入） |
+| `issue_create` | 在 effort 下创建 `NN-slug.md`（编号在每个 tracker 内跨 effort 全局递增，包含 frontmatter 字段、原子写入） |
 | `issue_update` | 更新 title/status/labels/blockedBy/type/partOf；保留未知 frontmatter 与正文 |
 | `comment_add` | 在 `## Comments` / `## 评论` 节追加评论，不存在则创建该节 |
 | `init_tracker` | 在当前工作区初始化本地 tracker：创建 `.scratch/<effort>/` 的 `map.md`、`spec.md` 与 `issues/` 骨架；只读后端拒绝，已有 effort 不覆盖 |
@@ -23,7 +23,7 @@
 | `issue_list` | Agent 工具：按状态/类型/label/assignee/关键词列出地图、规格与任务薄行 |
 | `issue_get` | Agent 工具：按 key 读取票/地图/规格的正文、关系、label、assignee、进度与评论 |
 | `issue_patch` | Agent 工具：改评论、label、assignee、标题正文、进度、维护者原话与关闭（正文替换要 bodyDigest） |
-| `issue_report` | Agent 工具：上报当前会话在办/处理过的票到本机在办表，支持 release 撤销误报 |
+| `issue_report` | Agent 工具：上报当前会话在办/处理过的票到本机在办表（开始/切换/完成/释放某票时调用，保持胶囊显示当前任务），支持 release 撤销误报；与 DSH 一致，`issue_create`/`issue_patch`/`map_link`/`map_plan_create` 成功后也会自动把涉及的票记入当前会话工作路线 |
 | `map_snapshot` | Agent 工具：查看地图全部子票、进度统计与阻塞边 |
 | `map_link` | Agent 工具：补 parent / blockedBy 边或按 edges 批量写边并读回 |
 | `map_plan_create` | Agent 工具：一次建整张地图骨架（地图 + 子票 + 边），planId 复用已完成结果 |
@@ -66,6 +66,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   顶部元数据行、首个 H1 与评论节。
 - 评论位于 `## Comments` 或 `## 评论` 下，每条以 `### 作者` / `### comment N` 开头；
   `comment_add` 追加到该节末尾（或文末新建）。
+- 偏好按 Agent 工作区保存 Tracker 位置与后端，并记录最近一次保存的位置/后端作为无显式覆盖工作区的回退；Agent 切换项目目录（如从 `workspace/default` 到 `workspace/pdf-edit`）后 Deck 不会丢失原有 tracker 数据。项目重命名时接收 `workspaceRenamed` 广播，把偏好键从旧项目路径迁移到新路径并清理旧键；偏好键统一 `/` 分隔并去掉尾斜杠。
 - `blocked_by` 引用支持 `01`、`#01`、`02-slug`、`effort/01`；同一 effort 内会解析成 issue id
   放进 `blockedByIds`，原始引用保留在 `blockedBy`；`map_tickets.edges` 给出 `blockerOpen`。
 - 状态 `done/closed/resolved/cancelled/wontfix/completed/fixed/archived` 等视为已关闭，其余视为 open；
@@ -94,8 +95,10 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 `deck-panel.css` / `deck-panel-model.js` / `deck-markdown.js` / `plugin-ui.mjs`），不依赖 Agent 的 DOM 或内部状态：
 
 - 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
-  `issue_update` / `comment_add`，展示 efforts、地图/规格、任务列表、详情、标签、阻塞关系
-  （阻塞方未完成时高亮，点击跳转）、评论与本地 git 摘要（分支/worktree/未提交状态）。
+  `comment_add` / `init_tracker` / `revision` / `work_route` / `preferences_get` /
+  `preferences_set` / `list_backends` / `list_directories` / `pick_directory`，展示 efforts、
+  地图/规格、任务列表、详情、标签、阻塞关系（阻塞方未完成时高亮，点击跳转）、评论与本地 git
+  摘要（分支/worktree/未提交状态）。
 - 面板头部只保留 logo、工具名称和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
   新建需求弹出“探索地图 / 实施地图”两张卡，分别新开会话并填入 `/wayfinder` 或
   `/grill-with-docs` 提示词；新建 Bug 直接新开会话并填入 `/wayfinder` 新建 BUG 单提示词
@@ -113,32 +116,42 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   路径后打开/定位文件由 Agent 权限决定。
 - 内容区不再保留 efforts 侧栏和地图摘要卡：顶部只显示筛选条件（全部/Open/已关闭/阻塞/可接/
   诊断，更新/创建/编号↓/标题排序，以及彩色 label 筛选），下面是统一的跨 effort 列表。
-  列表项包含所有任务票和地图/规格容器本身；每个 effort 优先取 `map.md`，没有地图时取
-  `spec.md` 作为容器项。只有地图容器固定带 `wayfinder:map` 标签；规格容器只使用 `spec.md`
+  本地 Markdown 新票号在每个 tracker 内全局递增（创建时跨该 tracker 下所有 effort 的 issues 目录取最大编号 +1）；历史数据已有的跨 effort 重号不做迁移；列表、详情、胶囊当前任务和注入提示词统一显示短 `#票号`（不再带 effort 前缀），跨 effort 归属由行内 effort 标签与元信息展示；若本地 Markdown 票面标题自带相同编号前缀（如 `14: …`、`02: …`，允许前导零），展示时去掉重复前缀；列表项包含所有任务票和地图/规格容器本身；一个 effort 同时有 `map.md` 与 `spec.md` 时两者
+  各自作为容器项出现在列表和需求列表里（地图行 id 为 `effort:<slug>`，规格行 id 为
+  `effort:<slug>:spec`），只有地图容器固定带 `wayfinder:map` 标签；规格容器只使用 `spec.md`
   自己的 labels（本地规格没有 labels 时不生成标签，行首类型显示「规格」），点击后进入该
-  effort 的地图/规格详情与相关票（带返回按钮）。需求列表视图（`view=maps`）列出所有地图与
+  effort 对应容器详情与相关票（带返回按钮）。需求列表视图（`view=maps`）列出所有地图与
   规格容器，按最近活动时间（子票 `updatedAt`）倒序排列。
+- 容器主操作按 DSH 三态显示：规格无实施票时为「拆票」、有实施票时为「执行」、全部关闭时为
+  「完成」；地图无子票时为「检查」、有未关闭子票时为「执行」、全部关闭时为「完成」。容器
+  `closed/done/resolved/completed/cancelled/wontfix/fixed/archived` 等状态不显示主操作。
+  列表每行的主操作、新会话与打开原票都在行内直接给出；被阻塞的任务不显示主操作，仍可新会话或
+  打开原票。
 - 任务详情页的描述完整展开、不在卡片内部滚动（仅整页滚动）；顶部为「返回」，按进入路径返回上一页（列表/需求列表/地图或规格详情/上一个任务详情/环境配置），并恢复返回前列表的滚动位置；
-  正文、阻塞跳转、动作按钮、评论列表与发送评论。
+  正文、阻塞跳转、动作按钮、评论列表与发送评论。详情顶部始终提供「打开原票」，按工作区解析为
+  绝对路径交给 Agent 文件页；未完成任务还提供按标签选择的主动作与「新会话」。
   已完成任务在列表和详情中显示绿色对勾，状态文案统一为“已完成”，状态 pill 不换行。
-- 地图详情不再内联渲染正文：“查看地图详情”“查看规格正文”通过 Agent 文件页（tab）打开对应
-  map.md / spec.md，打开后自动关闭抽屉；地图状态为 closed/done/resolved/completed 时隐藏
-  “继续地图”，打开地图/定位地图按钮已移除。
+- 地图/规格详情卡只在标题区域展示标题、状态、标签、子票统计与进度，标题下方直接进入任务列表；
+  正文与分段不内联展示，统一通过“查看地图详情”“查看规格正文”在 Agent 文件页（tab）打开对应
+  map.md / spec.md，打开后自动关闭抽屉；打开地图/定位地图按钮已移除。统计文案区分「本图 N 张
+  子票」与「本规格 N 张实施票」。
 - 提示词统一使用 DSH Deck 同款中文模板（`deck-prompts.js`）：任务详情“实施/新会话”按任务标签
-  选择 DSH 的 `/implement`、`/triage`、`/wayfinder` 等完整模板；继续地图/规格使用 DSH 的
-  mapExecute/mapInspect/complete 与 specExecute/specComplete/specSplit；沉淀、交接、新建需求、
-  新建 Bug 也逐字复用 DSH 文案。
+  选择 DSH 的 `/implement`、`/triage`、`/wayfinder` 等完整模板；地图/规格容器使用 DSH 的
+  mapExecute/mapInspect/complete 与 specExecute/specComplete/specSplit（地图与规格共存时按当前
+  容器分别生成，不会把规格的 /to-tickets 混成地图提示词）；沉淀、交接、新建需求、新建 Bug 也
+  逐字复用 DSH 文案。
 - 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
   `enhancement`/`feature` 青、`wayfinder:map` 紫、`wayfinder:grilling` 橙、`wayfinder:research` 蓝、
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
-- 列表不再显示中文动作标签；详情主按钮仍按 DSH `rowActionKind` 显示中文动作（诊断/修复/讨论/
-  研究/原型/实施/执行/接手/补充）与 DSH 同款 tip；父票徽章按容器类型着色（map 紫、spec 蓝）。
+- 任务行与详情主按钮按 DSH `rowActionKind` 显示中文动作（诊断/修复/讨论/研究/原型/实施/执行/
+  接手/补充）与 DSH 同款 tip；父票徽章按容器类型着色（map 紫、spec 蓝）。
   为避免去掉中文标签后动作信息丢失，任务行会在没有真实动作标签时补一个 DSH 同名的英文标签：
   无标签旧票补 `needs-triage`，只有未知标签的票补 `wayfinder:task`；已有真实动作标签的票不重复补。
-  地图/规格详情里的任务列表同样显示父票徽章与补齐后的英文标签。
+  地图/规格详情里的任务列表同样显示父票徽章与补齐后的英文标签。列表筛选与摘要计数口径一致：
+  可接/阻塞/诊断等筛选只列任务票，不把地图/规格容器算作任务。
 - 任务详情不再展示打开/定位/开始/继续/标记完成按钮；未完成任务的主操作改为“实施”（把实施
   提示词填入当前 Agent 输入框）与“新会话”（通过面板消息桥 `newSession` 新建 Agent 会话后填入
-  提示词）；已完成任务不显示这两个操作。
+  提示词）；已完成任务不显示这两个操作，但仍可打开原票。
 - 地图/规格/任务正文与评论统一用 `deck-markdown.js` 做安全 Markdown 渲染（标题、列表、引用、
   表格、代码块、行内格式与白名单链接），代码块复制按钮可用；与 Agent 的 `agent-markdown.js`
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
@@ -151,13 +164,14 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
 - `summary` 把输入框上方胶囊条需要的摘要发给 Agent：统计整个快照的未完成可接/故障（`bug`）/诊断
   （无标签或 `needs-triage`）数量，并提供：
-  - `entry`：当前会话在办表中按 `actionAt` 最新的一条任务，显示 `#票号`；已完成（`state`
+  - `entry`：当前会话在办表中按 `actionAt` 最新的一条任务，显示短 `#票号`；已完成（`state`
     为 closed/done 等）用灰色、未完成用蓝色，点击打开对应任务详情（`open` + `view=task`）；
+    不同 effort 存在相同票号时按标题匹配所属票，避免把刚开始的同号任务误判成已完成；点击任务行/详情主操作向当前会话注入提示词时会先自动上报 `issue_report`，胶囊条立即显示该票，注入的提示词也提醒 Agent 开工先调用 `deck_issue_report`；
   - `maps`：需求列表，点击打开需求列表视图（含地图与规格容器）、按最近活动时间倒序（`open` + `view=maps`）；
   - `takeable`/`bug`/`triage`：打开面板并应用对应筛选；
   - `fixate`/`handoff`：把提示词填入 Agent 输入框；
   - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。
-  Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。
+  Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。用户发送的提示词由 Agent 以 `userPrompt` 转发给面板；Deck 识别 `/implement #3`、`/triage #3`、`/wayfinder #3` 等开头的票号后立即上报到当前会话工作路线并刷新胶囊，不需要等模型调用 deck 写工具。
 - 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到统一列表，筛选与列表都按整个快照计算，
   数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。每个任务行显示
   它自己的全部 label 标签（如 bug / needs-triage / ready-for-agent），颜色与地图标签一致；
@@ -196,11 +210,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   与 `config.schema.json`，作为 CLI/工具调用的回退；面板内的位置/后端选择保存在本插件的
   `data/preferences.json`（跨客户端同步），不写入 Agent `extensions.json` 或 Deck 配置。
 
-`deck-panel-model.js` 的纯逻辑（分组/KPI、筛选排序、阻塞解析、地图分段、提示词模板、位置/后端
+`deck-panel-model.js` 的纯逻辑（分组/KPI、筛选排序、阻塞解析、提示词模板、位置/后端
 存储、摘要与只读判断）与 `deck-markdown.js` 的安全渲染可在 Node 下直接测试；
 `tests/ui-dom.test.mjs` 用 headless 浏览器 + 桩 `plugin-ui.mjs` 验证面板渲染、主题切换、
-地图/详情/评论的 Markdown 渲染、筛选、打开/定位文件、提示词注入、状态更新通知、系统/内置目录
-选择器、后端切换、位置恢复与关闭消息。
+详情/评论的 Markdown 渲染、筛选、地图/规格三态主操作、列表行内动作（主操作/新会话/打开原票）、
+打开/定位文件、提示词注入、状态更新通知、系统/内置目录选择器、后端切换、位置恢复与关闭消息。
 
 ## 配置
 

@@ -752,10 +752,17 @@ mod tests {
                 "kind": "map-ticket",
                 "parentKey": "alpha",
                 "label": "wayfinder:task",
-                "title": "地图工单"
+                "title": "地图工单",
+                "sessionId": "s1"
             }),
         );
         assert_eq!(created["status"], "ok");
+        let auto_route = call_json(&mut deck, WORK_ROUTE, &json!({"sessionId": "s1"}));
+        assert_eq!(auto_route["data"]["total"], 1, "写工具应自动记录工作路线");
+        assert_eq!(
+            auto_route["data"]["groups"][0]["items"][0]["action"],
+            "create"
+        );
         let child_key = created["data"]["key"]
             .as_str()
             .expect("child key")

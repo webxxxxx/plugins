@@ -186,6 +186,17 @@ fn modified_seconds(path: &Path) -> Option<u64> {
         .map(|duration| duration.as_secs())
 }
 
+fn created_seconds(path: &Path) -> Option<u64> {
+    let metadata = fs::metadata(path).ok()?;
+    metadata
+        .created()
+        .ok()
+        .or_else(|| metadata.modified().ok())?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_secs())
+}
+
 struct EffortDir {
     slug: String,
     path: PathBuf,
@@ -277,6 +288,7 @@ fn read_issue(workspace: &Workspace, effort_slug: &str, path: &Path) -> Result<R
         blocked_by_ids: Vec::new(),
         part_of: parsed.part_of(),
         comments_count: parsed.comments.len(),
+        created_at: created_seconds(&canonical),
         updated_at: modified_seconds(&canonical),
         open: OpenInfo::file(relative),
     };
@@ -753,19 +765,29 @@ impl TrackerBackend for LocalMarkdownBackend {
         if !canonical_issues.starts_with(self.workspace.root()) {
             return Err("issues 目录超出工作区".to_string());
         }
-        let mut max_number = 0_u32;
-        if let Ok(entries) = fs::read_dir(&canonical_issues) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.ends_with(".md") || name.starts_with('.') {
-                    continue;
-                }
-                let (number, _) = parse_issue_filename(&name);
-                if let Some(number) = number {
-                    max_number = max_number.max(number);
+        let max_issue_number = |dir: &Path| -> u32 {
+            let mut max = 0_u32;
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !name.ends_with(".md") || name.starts_with('.') {
+                        continue;
+                    }
+                    let (number, _) = parse_issue_filename(&name);
+                    if let Some(number) = number {
+                        max = max.max(number);
+                    }
                 }
             }
+            max
+        };
+        // 每个 tracker 内全局递增：跨该 tracker 下所有 effort 的 issues 目录取最大编号。
+        // 新建 effort 的 issues 目录刚创建时也纳入扫描；旧数据的 per-effort 重号保留不迁移。
+        let mut max_number = 0_u32;
+        for effort in effort_dirs(&self.workspace, &self.tracker_root)? {
+            max_number = max_number.max(max_issue_number(&effort.path.join("issues")));
         }
+        max_number = max_number.max(max_issue_number(&canonical_issues));
         let number = max_number.saturating_add(1);
         let slug = slugify(&title);
         let stem = format!("{number:02}-{slug}");
@@ -1104,6 +1126,8 @@ mod tests {
             first.blocked_by_ids,
             vec![".scratch/alpha/issues/02-second.md"]
         );
+        assert!(first.created_at.is_some());
+        assert!(first.updated_at.is_some());
         assert_eq!(first.comments_count, 1);
         assert_eq!(
             first.open.path.as_deref(),
@@ -1144,6 +1168,45 @@ mod tests {
         assert_eq!(edge.to, ".scratch/alpha/issues/02-second.md");
         assert_eq!(edge.blocker_open, Some(true));
         assert!(backend.map_tickets("missing").is_err());
+    }
+
+    #[test]
+    fn issue_numbers_increment_across_efforts_within_one_tracker() {
+        let workspace = fixture();
+        workspace.write(
+            ".scratch/beta/issues/07-beta-existing.md",
+            "---\ntitle: Beta 已有票\nstatus: open\n---\n\n正文。\n",
+        );
+        let backend = workspace.backend(false);
+        let created = backend
+            .issue_create(&IssueCreate {
+                effort: "alpha".into(),
+                title: "跨需求新票".into(),
+                body: None,
+                labels: vec![],
+                assignees: vec![],
+                issue_type: None,
+                blocked_by: vec![],
+                status: None,
+                part_of: None,
+            })
+            .expect("create");
+        assert_eq!(created.number, Some(8));
+        assert!(created.id.ends_with("08-issue.md"), "{}", created.id);
+        let other = backend
+            .issue_create(&IssueCreate {
+                effort: "beta".into(),
+                title: "Beta 下一张".into(),
+                body: None,
+                labels: vec![],
+                assignees: vec![],
+                issue_type: None,
+                blocked_by: vec![],
+                status: None,
+                part_of: None,
+            })
+            .expect("create");
+        assert_eq!(other.number, Some(9));
     }
 
     #[test]

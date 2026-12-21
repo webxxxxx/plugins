@@ -60,13 +60,14 @@ fn save(data_dir: Option<&Path>, store: &RouteStore) -> Result<(), String> {
     workspace.write_atomic(Path::new(WORK_ROUTE_FILE), &text)
 }
 
-pub fn report(
+pub fn record(
     data_dir: Option<&Path>,
     workspace: &str,
     session_id: &str,
     ticket_key: &str,
     title: &str,
     state: &str,
+    action: &str,
     now_ms: u64,
 ) -> Result<(), String> {
     let mut store = load(data_dir)?;
@@ -81,7 +82,7 @@ pub fn report(
         ticket_key: ticket_key.to_string(),
         title: title.to_string(),
         state: state.to_string(),
-        action: "report".to_string(),
+        action: action.to_string(),
         action_at: now_ms,
     });
     if store.entries.len() > MAX_ENTRIES {
@@ -89,6 +90,27 @@ pub fn report(
         store.entries.drain(..drop_count);
     }
     save(data_dir, &store)
+}
+
+pub fn report(
+    data_dir: Option<&Path>,
+    workspace: &str,
+    session_id: &str,
+    ticket_key: &str,
+    title: &str,
+    state: &str,
+    now_ms: u64,
+) -> Result<(), String> {
+    record(
+        data_dir,
+        workspace,
+        session_id,
+        ticket_key,
+        title,
+        state,
+        "report",
+        now_ms,
+    )
 }
 
 pub fn release(

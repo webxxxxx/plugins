@@ -392,7 +392,7 @@ pub fn dispatch(
     backend: &dyn TrackerBackend,
     data_dir: Option<&Path>,
 ) -> Result<Value, String> {
-    match name {
+    let result = match name {
         CONTEXT => context(backend),
         ISSUE_CREATE => {
             let snapshot = backend.snapshot()?;
@@ -408,7 +408,149 @@ pub fn dispatch(
         WORK_ROUTE => work_route_tool(backend, object, data_dir),
         PROBE => probe(backend),
         other => Err(format!("未知 Deck Agent 工具：{other}")),
+    }?;
+    if matches!(
+        name,
+        ISSUE_CREATE | ISSUE_PATCH | MAP_LINK | MAP_PLAN_CREATE
+    ) && result.get("status").and_then(Value::as_str) == Some("ok")
+    {
+        // 对齐 DSH：写类 deck 工具成功后自动记入当前会话工作路线，胶囊/在办表不必等
+        // Agent 额外调用 deck_issue_report。记录失败不阻断本次写操作。
+        let _ = record_work_route_for_write(backend, object, data_dir, name, &result);
     }
+    Ok(result)
+}
+
+fn record_work_route_for_write(
+    backend: &dyn TrackerBackend,
+    object: &Map<String, Value>,
+    data_dir: Option<&Path>,
+    tool: &str,
+    result: &Value,
+) -> Result<(), String> {
+    let action = match tool {
+        ISSUE_CREATE => "create",
+        ISSUE_PATCH => "edit",
+        MAP_LINK => "link",
+        MAP_PLAN_CREATE => "plan",
+        _ => return Ok(()),
+    };
+    let Some(session_id) = string_arg(object, "sessionId") else {
+        return Ok(());
+    };
+    let snapshot = backend.snapshot()?;
+    let data = result.get("data").unwrap_or(&Value::Null);
+    let mut tickets: Vec<(String, String, String, String)> = Vec::new();
+    match tool {
+        ISSUE_CREATE | ISSUE_PATCH => {
+            if let Some(row) = data.get("issue").filter(|row| row.is_object()).or_else(|| {
+                if tool == ISSUE_CREATE && data.is_object() {
+                    Some(data)
+                } else {
+                    None
+                }
+            }) {
+                let key = row.get("key").and_then(Value::as_str).unwrap_or("");
+                if !key.is_empty() {
+                    tickets.push((
+                        key.to_string(),
+                        row.get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        row.get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or("open")
+                            .to_string(),
+                        row.get("effortId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    ));
+                }
+            }
+        }
+        MAP_LINK => {
+            if let Some(rows) = data.get("readback").and_then(Value::as_array) {
+                for row in rows {
+                    let key = row.get("key").and_then(Value::as_str).unwrap_or("");
+                    if key.is_empty() {
+                        continue;
+                    }
+                    tickets.push((
+                        key.to_string(),
+                        row.get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        row.get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or("open")
+                            .to_string(),
+                        row.get("effortId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    ));
+                }
+            }
+        }
+        MAP_PLAN_CREATE => {
+            let effort = data
+                .get("map")
+                .and_then(|row| row.get("effortId"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if let Some(children) = data.get("children").and_then(Value::as_array) {
+                for child in children {
+                    let key = child.get("key").and_then(Value::as_str).unwrap_or("");
+                    if key.is_empty() {
+                        continue;
+                    }
+                    tickets.push((
+                        key.to_string(),
+                        child
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        "open".to_string(),
+                        effort.to_string(),
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+    for (key, title, state, effort) in tickets {
+        let resolved = find_issue(
+            &snapshot,
+            &key,
+            if effort.is_empty() {
+                None
+            } else {
+                Some(effort.as_str())
+            },
+        );
+        let (title, state) = match resolved {
+            Some(issue) => (
+                issue.title.clone(),
+                if issue.is_open { "open" } else { "closed" }.to_string(),
+            ),
+            None => (title, state),
+        };
+        work_route::record(
+            data_dir,
+            &snapshot.workspace,
+            &session_id,
+            &key,
+            &title,
+            &state,
+            action,
+            now_ms(),
+        )?;
+    }
+    Ok(())
 }
 
 fn context(backend: &dyn TrackerBackend) -> Result<Value, String> {

@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import {
   canComment,
   canEdit,
+  containerActionMeta,
+  containerStateOf,
   filterAndSortTickets,
   fixatePrompt,
+  isClosedStatus,
   labelTone,
   parseDocumentSections,
   issueBlockedByOpen,
@@ -19,6 +22,7 @@ import {
   LIST_PAGE_SIZE,
   paginateList,
   parentTicketOf,
+  promptTicketRef,
   resolveBlockers,
   splitTrackerPath,
   statusLabel,
@@ -39,6 +43,25 @@ const tickets = [
   { id: 'c', number: 3, title: '已完成', isOpen: false, status: 'done', labels: ['enhancement', 'ready-for-agent'], blockedBy: [], blockedByIds: [], path: '.scratch/x/issues/03-c.md' },
   { id: 'a', number: 1, title: '第一张', isOpen: true, labels: ['ui'], blockedBy: [], blockedByIds: [], path: '.scratch/x/issues/01-a.md', body: '正文' },
 ];
+assert.deepEqual(promptTicketRef('/implement #3'), { key: '3', effort: '' });
+assert.deepEqual(promptTicketRef('/implement\n#3\n\n按 /implement 技能实施这张票。'), {
+  key: '3',
+  effort: '',
+});
+assert.deepEqual(promptTicketRef('/implement #pdf-edit/4'), { key: '4', effort: 'pdf-edit' });
+assert.deepEqual(promptTicketRef('implement #3'), { key: '3', effort: '' });
+assert.equal(promptTicketRef('请帮我看看 #3'), null);
+assert.deepEqual(promptTicketRef('/implement 09'), { key: '9', effort: '' });
+assert.deepEqual(promptTicketRef('/implement #09'), { key: '9', effort: '' });
+assert.deepEqual(promptTicketRef('/implement\n09\n\n按 /implement 技能实施这张票。'), {
+  key: '9',
+  effort: '',
+});
+assert.deepEqual(promptTicketRef('/triage 12 先看看'), { key: '12', effort: '' });
+assert.deepEqual(promptTicketRef('/implement #pdf-edit/09'), { key: '9', effort: 'pdf-edit' });
+assert.equal(promptTicketRef('/implement 说明里提到 09'), null);
+assert.equal(promptTicketRef('看看 09'), null);
+
 assert.equal(statusLabel(tickets[0]), 'open');
 assert.equal(statusLabel(tickets[1]), 'done');
 assert.equal(statusLabel({ isOpen: false }), 'closed');
@@ -264,6 +287,55 @@ const snapshotReopenedRoute = summaryItems(
   },
 );
 assert.equal(snapshotReopenedRoute[0].tone, 'blue');
+const collidingNumbersRoute = summaryItems(
+  {
+    efforts: [
+      {
+        slug: 'pdf-edit',
+        issues: [
+          {
+            id: 'old-1',
+            number: 1,
+            title: '01: inspect 骨架',
+            status: 'done',
+            isOpen: false,
+            labels: [],
+          },
+        ],
+      },
+      {
+        slug: 'pdf-edit-web-ui',
+        issues: [
+          {
+            id: 'new-1',
+            number: 1,
+            title: '01: 路径参数接受 blob',
+            status: 'open',
+            isOpen: true,
+            labels: [],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    groups: [
+      {
+        currentSession: true,
+        items: [
+          {
+            ticketKey: '1',
+            title: '01: 路径参数接受 blob',
+            state: 'open',
+            actionAt: 6,
+          },
+        ],
+      },
+    ],
+  },
+);
+assert.equal(collidingNumbersRoute[0].tone, 'blue');
+assert.ok(collidingNumbersRoute[0].title.includes('未完成'));
 const unified = unifiedListItems({
   efforts: [
     {
@@ -319,6 +391,87 @@ const specWithLabel = unifiedListItems({
   ],
 });
 assert.deepEqual(specWithLabel[0].labels, ['custom']);
+const bothContainers = unifiedListItems({
+  efforts: [
+    {
+      slug: 'both',
+      title: 'Both',
+      path: '.scratch/both',
+      map: { path: '.scratch/both/map.md', title: '地图', status: 'active', labels: [] },
+      spec: { path: '.scratch/both/spec.md', title: '规格', status: 'open', labels: [] },
+      issues: [
+        { id: '.scratch/both/issues/01-a.md', number: 1, title: '票一', isOpen: true, labels: [] },
+        { id: '.scratch/both/issues/02-b.md', number: 2, title: '票二', isOpen: false, labels: [] },
+      ],
+    },
+  ],
+});
+assert.deepEqual(
+  bothContainers.filter((item) => item.mapItem).map((item) => [item.id, item.containerKind]),
+  [
+    ['effort:both', 'map'],
+    ['effort:both:spec', 'spec'],
+  ],
+);
+assert.deepEqual(bothContainers.find((item) => item.id === 'effort:both:spec').stats, {
+  total: 2,
+  closed: 1,
+});
+assert.deepEqual(
+  filterAndSortTickets(bothContainers, { tickets: bothContainers, group: 'triage' }).map(
+    (item) => item.id,
+  ),
+  ['.scratch/both/issues/01-a.md'],
+);
+assert.equal(
+  filterAndSortTickets(bothContainers, { tickets: bothContainers, group: 'all' }).length,
+  4,
+);
+assert.equal(isClosedStatus('cancelled'), true);
+assert.equal(isClosedStatus('已关闭'), true);
+assert.equal(isClosedStatus('active'), false);
+assert.equal(isClosedStatus(''), false);
+for (const [ticketsInput, expected] of [
+  [[], 'empty'],
+  [[{ isOpen: true }], 'open'],
+  [[{ isOpen: false }], 'done'],
+  [[{ isOpen: false }, { isOpen: true }], 'open'],
+  [{ total: 0, closed: 0 }, 'empty'],
+  [{ total: 2, closed: 2 }, 'done'],
+]) {
+  assert.equal(containerStateOf(ticketsInput), expected);
+}
+assert.equal(containerActionMeta('spec', 'empty').label, '拆票');
+assert.equal(containerActionMeta('spec', 'open').label, '执行');
+assert.equal(containerActionMeta('spec', 'done').label, '完成');
+assert.equal(containerActionMeta('map', 'empty').label, '检查');
+assert.equal(containerActionMeta('map', 'done').label, '完成');
+const specKindPrompt = mapPrompt(
+  'both',
+  {
+    title: '地图',
+    map: { path: '.scratch/both/map.md' },
+    spec: { path: '.scratch/both/spec.md' },
+    tickets: [],
+  },
+  'continue',
+  '',
+  'spec',
+);
+assert.match(specKindPrompt, /^\/to-tickets\n#both\n/);
+const specKindDonePrompt = mapPrompt(
+  'both',
+  {
+    title: '地图',
+    map: { path: '.scratch/both/map.md' },
+    spec: { path: '.scratch/both/spec.md' },
+    tickets: [{ id: 'i', isOpen: false }],
+  },
+  'continue',
+  '',
+  'spec',
+);
+assert.match(specKindDonePrompt, /这张规格 issue（#both）下面的实施 issue 已经全部关闭（1\/1）/);
 const specParent = parentTicketOf(specOnly[1], specOnly);
 assert.equal(specParent.kind, 'spec');
 assert.equal(specParent.number, 'legacy');
@@ -404,6 +557,26 @@ assert.deepEqual(
     { sort: 'title' },
   ).map((item) => item.id),
   ['1', '2'],
+);
+assert.deepEqual(
+  filterAndSortTickets(
+    [
+      { id: 'old', updatedAt: 999, createdAt: 10 },
+      { id: 'new', updatedAt: 100, createdAt: 20 },
+    ],
+    { sort: 'created' },
+  ).map((item) => item.id),
+  ['old', 'new'],
+);
+assert.deepEqual(
+  filterAndSortTickets(
+    [
+      { id: 'old', updatedAt: 100 },
+      { id: 'new', updatedAt: 200 },
+    ],
+    { sort: 'updated' },
+  ).map((item) => item.id),
+  ['new', 'old'],
 );
 assert.deepEqual(
   parseDocumentSections('导语一段\n\n## Destination\n\n目标\n\n## Notes\n\n- 笔记\n\n## 空\n'),

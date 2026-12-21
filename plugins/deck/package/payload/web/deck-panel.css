@@ -286,8 +286,6 @@ html[data-theme="dark"] .deck-label.is-gray { color: var(--deck-muted); backgrou
 .deck-pill.is-closed { color: var(--deck-success); border-color: transparent; background: var(--deck-success-soft); }
 .deck-pill.is-readonly { color: var(--deck-warning); border-color: transparent; background: var(--deck-warning-soft); }
 
-.deck-map-body { margin-top: 10px; }
-.deck-map-body summary { cursor: pointer; color: var(--deck-primary); font-size: 12px; }
 .deck-check {
   display: inline-flex;
   align-items: center;
@@ -380,9 +378,6 @@ html[data-theme="dark"] .deck-filter.deck-label-filter.is-orange { color: #fdba7
 .deck-card-stats { margin-top: 8px; color: var(--deck-muted); font-size: 12px; }
 .deck-progress-wrap { margin-top: 10px; }
 .deck-progress-label { display: block; margin-bottom: 4px; color: var(--deck-muted); font-size: 11px; }
-.deck-doc-sections { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
-.deck-doc-section { border-top: 1px solid var(--deck-border); padding-top: 10px; }
-.deck-doc-section-title { margin: 0 0 4px; font-size: 12px; font-weight: 700; color: var(--deck-text); }
 .deck-back-bar { display: flex; }
 .deck-env-head, .deck-env-card { gap: 8px; }
 .deck-env-label { font-size: 12px; font-weight: 700; color: var(--deck-text); }
@@ -411,6 +406,39 @@ html[data-theme="dark"] .deck-filter.deck-label-filter.is-orange { color: #fdba7
 .deck-ticket-number { font-size: 11px; color: var(--deck-muted); flex: none; }
 .deck-ticket-title { flex: 1 1 auto; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck-ticket-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; font-size: 11px; color: var(--deck-muted); }
+.deck-ticket-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 8px; }
+.deck-row-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--deck-border);
+  border-radius: 7px;
+  background: var(--deck-surface-2);
+  color: var(--deck-text);
+  padding: 3px 7px;
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.deck-row-action:hover { border-color: var(--deck-primary); color: var(--deck-primary); background: var(--deck-primary-soft); }
+.deck-row-action.deck-row-primary {
+  border-color: transparent;
+  background: var(--deck-primary);
+  color: #ffffff;
+  font-weight: 600;
+}
+.deck-row-action.deck-row-primary:hover { border-color: transparent; color: #ffffff; filter: brightness(1.08); }
+.deck-row-action.deck-row-primary.is-amber { background: #d97706; }
+.deck-row-action.deck-row-primary.is-red { background: #dc2626; }
+.deck-row-action.deck-row-primary.is-orange { background: #c2410c; }
+.deck-row-action.deck-row-primary.is-blue { background: #2563eb; }
+.deck-row-action.deck-row-primary.is-purple { background: #7c3aed; }
+.deck-row-action.deck-row-primary.is-green { background: #15803d; }
+.deck-row-action.deck-row-primary.is-cyan { background: #0e7490; }
+.deck-row-action svg { color: currentColor; flex: none; }
+.deck-row-icon { width: 23px; height: 23px; border: 1px solid var(--deck-border); background: var(--deck-surface-2); border-radius: 7px; }
+.deck-row-icon:hover:not(:disabled) { border-color: var(--deck-primary); background: var(--deck-primary-soft); color: var(--deck-primary); }
 .deck-parent-ticket { display: inline-flex; align-items: center; flex: none; padding: 1px 7px; border-radius: 999px; font-size: 10px; line-height: 18px; font-weight: 600; white-space: nowrap; color: #6d28d9; background: #f5f3ff; border: 1px solid #c4b5fd; cursor: help; }
 html[data-theme="dark"] .deck-parent-ticket { color: #c4b5fd; background: #241b3d; border-color: #4c1d95; }
 .deck-parent-ticket.is-spec { color: #1d4ed8; background: #eff6ff; border-color: #93c5fd; }
@@ -508,7 +536,4 @@ html[data-theme="dark"] .deck-parent-ticket.is-spec { color: #93c5fd; background
 .deck-chooser-card-body { font-size: 11px; line-height: 1.5; color: var(--deck-muted); }
 html[data-theme="dark"] .deck-chooser-card-eyebrow { color: #c4b5fd; }
 html[data-theme="dark"] .deck-chooser-card.is-spec .deck-chooser-card-eyebrow { color: #93c5fd; }
-.deck-map-sections > summary { cursor: pointer; color: var(--deck-muted); font-size: 12px; font-weight: 600; padding: 2px 0; }
-.deck-map-sections > summary:hover { color: var(--deck-primary); }
-
 .deck-load-more { padding: 6px 2px 10px; text-align: center; color: var(--deck-muted); font-size: 11px; }

@@ -105,6 +105,8 @@ pub struct IssueSummary {
     pub part_of: Option<String>,
     pub comments_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<u64>,
     pub open: OpenInfo,
 }

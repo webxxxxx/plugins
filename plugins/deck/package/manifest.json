@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "deck",
   "name": "任务面板",
-  "version": "0.2.1",
+  "version": "0.2.19",
   "desc": "本地优先的 tracker 后端：读取与写入工作区 Markdown（.scratch 的 map/spec/issues 与 docs 显式目录），可附带本地 git 仓库/分支/worktree/状态上下文；不依赖 GitHub 或网络",
   "category": "tools",
   "author": {
@@ -1033,7 +1033,7 @@
     {
       "name": "issue_report",
       "effect": "write",
-      "desc": "上报当前会话在办/处理过的票，写入本机在办表；release=true 撤销本会话的误报",
+      "desc": "上报当前会话在办/处理过的票，写入本机在办表；开始、切换、完成或释放某张票时调用，保持 deck 胶囊与在办表显示当前任务；release=true 撤销本会话的误报",
       "inputSchema": {
         "type": "object",
         "properties": {
