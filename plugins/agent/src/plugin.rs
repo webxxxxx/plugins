@@ -2028,7 +2028,10 @@ fn write_text_atomic(path: &Path, text: &str) -> std::io::Result<()> {
             .unwrap_or_default()
             .as_nanos()
     ));
-    std::fs::write(&temp, text)?;
+    if let Err(error) = std::fs::write(&temp, text) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
     match std::fs::rename(&temp, path) {
         Ok(()) => Ok(()),
         Err(error) => {

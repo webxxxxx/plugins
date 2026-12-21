@@ -341,7 +341,11 @@ async fn jsonl_store_cleanup_removes_historical_orphan_blobs() {
         .await
         .expect("create session");
     let referenced = store.write_blob(b"kept").await.expect("referenced blob");
-    let orphan = store.write_blob(b"orphan").await.expect("orphan blob");
+    let historical_store = JsonlSessionStore::new(temp.path());
+    let orphan = historical_store
+        .write_blob(b"orphan")
+        .await
+        .expect("orphan blob");
     store
         .append(session, blob_record(1, "call_kept", referenced.clone(), 4))
         .await
@@ -408,6 +412,23 @@ async fn corrupt_middle_transcript_line_does_not_truncate_later_valid_records() 
         .expect("session");
     assert_eq!(reloaded.messages.len(), 3);
     assert_eq!(reloaded.messages[2], Message::user("third"));
+}
+
+#[tokio::test]
+async fn in_flight_blob_survives_delete_session_before_append_reference() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path()).with_blob_grace(Duration::ZERO);
+    let session = SessionId::from(14);
+    store
+        .create_session(meta(session, temp.path()))
+        .await
+        .expect("create session");
+    let inflight = store.write_blob(b"awaiting append").await.expect("write blob");
+    assert!(store.delete_session(session).await.expect("delete session"));
+    assert_eq!(
+        store.read_blob(&inflight).await.expect("inflight blob protected"),
+        b"awaiting append"
+    );
 }
 
 #[tokio::test]
