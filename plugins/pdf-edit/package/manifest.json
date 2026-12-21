@@ -108,7 +108,7 @@
     },
     {
       "name": "edit",
-      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。带 edits 时用 lopdf 原地改写：text 改 Tj/TJ 字符串，font_size / color / weight 改样式（按 inspect 的 id 或按文本 find 定位）；找不到目标或样式做不了就整批不写盘并返回 errors[]。",
+      "desc": "把输入 PDF 写回：默认另存到 write_root（或显式 out 路径）；overwrite:true 才覆盖已存在目标；先写临时文件再原子替换；同一路径加锁。带 edits 时用 lopdf 原地改写：text 改 Tj/TJ 字符串，insert / delete 在该行文本里增删字符，font_size / color / weight 改样式（按 inspect 的 id 或按文本 find 定位）；新文本按当前字体与字号量出来超过该行可用行宽（line_width，缺省 = 页宽 − 2 × 行起点 x）时，只在这一行内按行宽贪心重算断行（段落内重排，不流向相邻段落，不做整页流式排版），断行是 TL 行高 + T* 换行；超宽到断不开（不可断的长词）或字体没有可用度量就整批不写盘并返回 errors[]。找不到目标或样式做不了也整批不写盘。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -127,7 +127,7 @@
           },
           "edits": {
             "type": "array",
-            "description": "改写列表：每项用 id（inspect 的片段 id，如 p0-t0）或 find（按文本查找）定位，可改 text（新内容）和/或样式 font_size / color / weight；每条至少要有 text 或一个样式字段。找不到目标则整批不写盘，返回 errors[]。",
+            "description": "改写列表：每项用 id（inspect 的片段 id，如 p0-t0）或 find（按文本查找）定位，内容改写 text / insert / delete 三选一，样式 font_size / color / weight 可同时给；line_width / reflow 控制超宽时的行内重排。找不到目标、超宽到断不开、字体没有可用度量则整批不写盘，返回 errors[]。",
             "items": {
               "type": "object",
               "properties": {
@@ -146,7 +146,56 @@
                 },
                 "text": {
                   "type": "string",
-                  "description": "新的文本内容；与样式字段同条时先改内容再改样式"
+                  "description": "新的文本内容；与样式字段同条时先改内容再改样式。与 insert / delete 三选一"
+                },
+                "insert": {
+                  "type": "object",
+                  "description": "在原行文本里插入字符；与 text / delete 三选一",
+                  "properties": {
+                    "at": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "原行文本的字符下标（0 起）；缺省 = 行尾"
+                    },
+                    "text": {
+                      "type": "string",
+                      "description": "要插入的字符串"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "delete": {
+                  "type": "object",
+                  "description": "从原行文本里删掉若干字符；与 text / insert 三选一",
+                  "properties": {
+                    "from": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "起始字符下标（0 起）"
+                    },
+                    "len": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "删掉几个字符（≥ 1）"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "len"
+                  ],
+                  "additionalProperties": false
+                },
+                "line_width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "该行的可用行宽（pt）；缺省 = 页宽（CropBox，没有就 MediaBox）− 2 × 本行起点 x"
+                },
+                "reflow": {
+                  "type": "boolean",
+                  "description": "内容变长超过行宽时是否按行宽重算断行（默认 true）；false 则只原地改字符、不重排"
                 },
                 "font_size": {
                   "type": "number",
@@ -199,6 +248,13 @@
           "edits": {
             "type": "integer",
             "description": "成功应用的改写次数（按页计）"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "降级提示（例如字体没有可用度量、只改了内容没重排）；目前恒为空数组"
           }
         },
         "required": [

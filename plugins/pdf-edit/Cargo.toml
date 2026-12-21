@@ -9,9 +9,7 @@ svcd-plugin = { path = "../../sdk/rust" }
 serde_json = "1"
 pdf_oxide = "0.3.78"
 lopdf = "0.48"
-
-[dev-dependencies]
-# 测试用：从系统 TrueType 读真实字形宽度，让语料 fixture 的 /Widths 与字形一致。
+# 行内重排要按字形宽度量文字：嵌入字体（/FontFile2 | /FontFile3）的 cmap + advance。
 ttf-parser = "0.25"
 
 [[bin]]

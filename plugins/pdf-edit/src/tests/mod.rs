@@ -3,6 +3,7 @@
 //! - `boundary`：02 写回边界与参数校验
 //! - `text`：03 文字内容改写（lopdf 原地改 Tj/TJ）
 //! - `style`：04 文字样式（字号 / 颜色 / 字重）
+//! - `reflow`：05 文字增删 + 行内重排（按行宽断行）
 //! - `corpus`：票 10 合成语料 fixture（文字层 / 表单 / 图片 / 子集字体 / 扫描件 / 加密）
 //! - `acceptance`：票 10 验收断言（只测外部行为 + 文本抽取比对）
 
@@ -13,6 +14,7 @@ use std::fs;
 mod acceptance;
 mod boundary;
 mod corpus;
+mod reflow;
 mod style;
 mod text;
 
