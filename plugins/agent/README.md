@@ -142,6 +142,29 @@
 | `shared_workspace`（Core 固定开启） | `true` | agent 插件允许多个会话共享同一项目工作区并行运行 |
 | `approval_timeout_secs` | `300` | 等待 UI 审批的超时；超时按拒绝处理 |
 
+## 模块地图
+
+| 变化域 | 模块 |
+| --- | --- |
+| 插件状态、构造与依赖装配 | `src/plugin/mod.rs`、`src/plugin/lifecycle.rs`、`src/plugin/build.rs` |
+| 能力分发与帧预算 | `src/plugin/dispatch.rs`、`src/plugin/frame.rs` |
+| 审批、待处理请求与记住授权 | `src/plugin/approvals.rs`、`src/plugin/chat.rs` |
+| 会话列表、切换、新建、选项与归档 | `src/plugin/sessions.rs`、`src/plugin/snapshot.rs` |
+| 会话删除、分叉、回退、搜索、导出、审计 | `src/plugin/session_ops.rs` |
+| 子代理与会话视图 | `src/plugin/subagents.rs`、`src/plugin/session_view.rs` |
+| 文件预览/下载/定位、附件与路径围栏 | `src/plugin/files.rs`、`src/plugin/reveal.rs` |
+| 项目、任务、MCP、预设与扩展能力 | `src/plugin/projects.rs`、`src/plugin/jobs.rs`、`src/plugin/mcp.rs`、`src/plugin/presets.rs`、`src/plugin/extensions.rs` |
+| 宿主工具目录与 MCP 工具加载 | `src/plugin/host_tools.rs` |
+| 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs` |
+| 提示词与共享辅助 | `src/plugin/prompt.rs`、`src/plugin/helpers.rs`、`src/plugin/util.rs` |
+| 插件测试 | `src/plugin/tests.rs`（外置测试，生产行按 0 计） |
+| Core 会话状态与生命周期 | `core/src/session/mod.rs`、`core/src/session/handle.rs` |
+| Core 模型流与工具循环 | `core/src/session/run.rs`、`core/src/session/tools.rs` |
+| Core 压缩、摘要与维护 | `core/src/session/context.rs`、`core/src/session/summary.rs`、`core/src/session/maintenance.rs` |
+| Core 持久化与事件 | `core/src/session/persist.rs`、`core/src/session/commands.rs`、`core/src/session/hook.rs` |
+
+文件预算由 `node tools/size-lint.mjs` 守护；规则见仓库根 `AGENTS.md`。
+
 ## 构建与安装
 
 ```bash

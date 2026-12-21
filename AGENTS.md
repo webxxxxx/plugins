@@ -28,3 +28,11 @@ Single-context: one root `GLOSSARY.md` plus ADRs in `docs/adr/`. See `docs/agent
 ## 写插件
 
 新增插件、改插件代码、改 `sdk/` 之前先读 `skills/svcd-plugin/SKILL.md` 的决策表和验收命令；完整细节、SDK 与边界在 `README.md`。
+
+## 文件大小与模块拆分
+
+- 运行 `node tools/size-lint.mjs` 检查 `plugins/agent` 的源码预算：生产行 ≤ 700、总行数 ≤ 1,200；`plugins/agent` 下的 Rust `src/**` 与前端 `package/payload/web/**/*.js` 都计入。
+- 存量超预算文件登记在 `tools/size-budget.json`，**只许降不许升**；新增文件超过预算直接失败。改到白名单文件时，除非票面明确批准调整基线，否则必须先拆出模块或净减少。
+- 拆分以变化域/模块为单位，不以行数为单位；纯拆分提交只移动代码、改模块路径与可见性，不同时改行为，并在每步后跑对应测试。
+- 新行为必须落在其所属能力模块；`plugin/mod.rs` 只保留状态、构造和分发，`session/mod.rs` 只保留会话状态、生命周期与 `run_turn` 编排。模块归属见 `plugins/agent/README.md`。
+- 改动 size-lint 这类 guardrail 时必须跑 `node tools/size-lint.mjs --selftest`，先证明坏输入能红、恢复后能绿。

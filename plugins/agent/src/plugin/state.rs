@@ -1,0 +1,546 @@
+use super::*;
+
+impl AgentPlugin {
+    pub(super) fn transcript_mtime_ms(&self, session_id: SessionId) -> Option<u64> {
+        let path = self
+            .store
+            .root()
+            .join("sessions")
+            .join(session_id.to_string())
+            .join("transcript.jsonl");
+        let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+        modified
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_millis() as u64)
+    }
+
+
+    pub(super) fn transcript_fingerprint(&self, session_id: SessionId) -> String {
+        let path = self
+            .store
+            .root()
+            .join("sessions")
+            .join(session_id.to_string())
+            .join("transcript.jsonl");
+        match std::fs::metadata(&path) {
+            Ok(meta) => {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                format!("{}:{modified}", meta.len())
+            }
+            Err(_) => "missing".to_string(),
+        }
+    }
+
+
+    pub(super) fn save_session_index(&self) {
+        let entries = self
+            .session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .clone();
+        if let Ok(text) = serde_json::to_string_pretty(&entries) {
+            let path = session_index_path(&self.data_dir);
+            if let Err(error) = write_text_atomic(&path, &text) {
+                log_warn!("写入会话索引失败：{error}");
+            }
+        }
+    }
+
+
+    pub(super) fn cached_session_index_entry_for(
+        &self,
+        session_id: SessionId,
+        fingerprint: &str,
+    ) -> Option<SessionIndexEntry> {
+        self.session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .get(&session_id.to_string())
+            .filter(|entry| {
+                entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
+            })
+            .cloned()
+    }
+
+
+    pub(super) fn build_session_index_entry(
+        &self,
+        meta: &SessionMeta,
+        fingerprint: String,
+        messages: &[Message],
+    ) -> SessionIndexEntry {
+        let (children, pending) = subagent_references(messages);
+        let child_ids = children
+            .iter()
+            .filter_map(|reference| reference.id.as_deref())
+            .filter_map(|child_id| parse_session_id(child_id).ok())
+            .map(|id| id.to_string())
+            .collect();
+        let mut search_text = String::new();
+        for message in messages {
+            if message.role == Role::System {
+                continue;
+            }
+            let lower = message.content.to_lowercase();
+            if !lower.is_empty() {
+                search_text.push_str(&lower);
+                search_text.push('\n');
+                if search_text.len() >= 64 * 1024 {
+                    search_text.truncate(
+                        (0..=64 * 1024)
+                            .rev()
+                            .find(|index| search_text.is_char_boundary(*index))
+                            .unwrap_or(0),
+                    );
+                    break;
+                }
+            }
+        }
+        let first_user_prompt = messages
+            .iter()
+            .find(|message| message.role == Role::User)
+            .map(|message| message.content.trim().to_string())
+            .unwrap_or_default();
+        let subagent_prompts = subagent_call_specs(messages)
+            .into_iter()
+            .map(|(prompt, _)| prompt)
+            .collect();
+        let entry = SessionIndexEntry {
+            index_version: SESSION_INDEX_VERSION,
+            fingerprint,
+            title: session_title_from_messages(messages),
+            subagent_count: children.len(),
+            pending_subagents: pending.len(),
+            child_ids,
+            search_text,
+            first_user_prompt,
+            subagent_prompts,
+        };
+        self.session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .insert(meta.id.to_string(), entry.clone());
+        entry
+    }
+
+
+    pub(super) async fn session_index_entry(&self, meta: &SessionMeta) -> (SessionIndexEntry, bool) {
+        self.session_index_entry_with_fingerprint(meta, self.transcript_fingerprint(meta.id))
+            .await
+    }
+
+
+    pub(super) async fn session_index_entry_with_fingerprint(
+        &self,
+        meta: &SessionMeta,
+        fingerprint: String,
+    ) -> (SessionIndexEntry, bool) {
+        if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
+            return (entry, false);
+        }
+        let messages = match self.store.load_session(meta.id).await {
+            Ok(Some(loaded)) => loaded.messages,
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                log_warn!("读取会话日志失败：{error}");
+                Vec::new()
+            }
+        };
+        (self.build_session_index_entry(meta, fingerprint, &messages), true)
+    }
+
+
+    pub(super) fn active_path(&self) -> PathBuf {
+        self.data_dir.join("active-session")
+    }
+
+
+    pub(super) fn read_active_session(&self) -> Option<SessionId> {
+        std::fs::read_to_string(self.active_path())
+            .ok()
+            .and_then(|text| parse_session_id(text.trim()).ok())
+    }
+
+
+    pub(super) fn persist_active(&self, id: SessionId) {
+        if let Err(error) = write_text_atomic(&self.active_path(), &id.to_string()) {
+            log_warn!("写入活动会话失败：{error}");
+        }
+    }
+
+
+    pub(super) fn save_session_overrides(&self) -> Result<(), String> {
+        let overrides = self
+            .session_overrides
+            .lock()
+            .expect("session override lock poisoned")
+            .clone();
+        save_session_overrides_file(&self.data_dir, &overrides)
+    }
+
+
+    pub(super) fn clear_active_file(&self) {
+        match std::fs::remove_file(self.active_path()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log_warn!("清理活动会话文件失败：{error}"),
+        }
+    }
+
+
+    pub(super) fn project_file(&self) -> PathBuf {
+        self.data_dir.join("active-project")
+    }
+
+
+    pub(super) fn read_active_project(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.project_file()).ok()?;
+        let name = validate_project_name(text.trim()).ok()?;
+        self.workspace.join(&name).is_dir().then_some(name)
+    }
+
+
+    pub(super) fn persist_project(&self, name: &str) {
+        if let Err(error) = write_text_atomic(&self.project_file(), name) {
+            log_warn!("写入活动项目失败：{error}");
+        }
+    }
+
+
+    pub(super) fn active_project_from_state(&self, state: &InnerState) -> Option<String> {
+        state
+            .active
+            .as_ref()
+            .and_then(|active| project_for_workspace(&self.workspace, active.session.workspace()))
+    }
+
+
+    pub(super) fn resolve_project_name(
+        &self,
+        explicit: Option<&str>,
+        active_project: Option<&str>,
+    ) -> Result<String, String> {
+        if let Some(name) = explicit {
+            let name = validate_project_name(name)?;
+            if !self.workspace.join(&name).is_dir() {
+                return Err(format!("项目不存在：{name}"));
+            }
+            return Ok(name);
+        }
+        if let Some(name) = active_project {
+            if let Ok(name) = validate_project_name(name) {
+                if self.workspace.join(&name).is_dir() {
+                    return Ok(name);
+                }
+            }
+        }
+        if let Some(name) = self.read_active_project() {
+            return Ok(name);
+        }
+        let names = project_names(&self.workspace)?;
+        if let Some(name) = names.into_iter().next() {
+            return Ok(name);
+        }
+        let path = self.workspace.join(DEFAULT_PROJECT_NAME);
+        std::fs::create_dir_all(&path)
+            .map_err(|error| format!("创建默认项目失败 {}：{error}", path.display()))?;
+        Ok(DEFAULT_PROJECT_NAME.to_string())
+    }
+
+}
+
+pub(super) fn session_index_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("session-index.json")
+}
+
+
+pub(super) fn load_session_index(data_dir: &Path) -> HashMap<String, SessionIndexEntry> {
+    std::fs::read_to_string(session_index_path(data_dir))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+
+pub(super) fn standard_preset() -> Preset {
+    Preset {
+        id: "standard".to_string(),
+        name: "Standard".to_string(),
+        description: "沿用插件配置的技能、附加提示词与审批策略".to_string(),
+        system_prompt: None,
+        skills_root: None,
+        auto_approve: None,
+        approval_timeout_secs: None,
+        tool_groups: None,
+        host_tools: None,
+    }
+}
+
+
+pub(super) fn find_preset(state: &PresetState, id: &str) -> Option<Preset> {
+    if id == "standard" {
+        return Some(standard_preset());
+    }
+    state.presets.iter().find(|preset| preset.id == id).cloned()
+}
+
+
+pub(super) fn active_preset_from(state: &PresetState) -> Preset {
+    let id = if state.active.trim().is_empty() {
+        "standard"
+    } else {
+        state.active.as_str()
+    };
+    find_preset(state, id).unwrap_or_else(standard_preset)
+}
+
+
+pub(super) fn load_presets(data_dir: &Path) -> PresetState {
+    let path = data_dir.join("presets.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<PresetState>(&text) {
+            Ok(mut state) => {
+                if state.active.trim().is_empty() {
+                    state.active = "standard".to_string();
+                }
+                let before = state.presets.len();
+                state.presets.retain(|preset| {
+                    !(preset.name == "自定义模型配置"
+                        && preset.description == "沿用插件配置的模型、技能与审批策略"
+                        && preset.system_prompt.is_none()
+                        && preset.skills_root.is_none()
+                        && preset.auto_approve.is_none()
+                        && preset.approval_timeout_secs.is_none()
+                        && preset.tool_groups.is_none()
+                        && preset.host_tools.is_none())
+                });
+                let mut changed = state.presets.len() != before;
+                if find_preset(&state, &state.active).is_none() {
+                    state.active = "standard".to_string();
+                    changed = true;
+                }
+                if changed {
+                    let _ = save_presets(data_dir, &state);
+                }
+                state
+            }
+            Err(error) => {
+                log_warn!("预设文件格式无效，按默认处理：{error}");
+                PresetState {
+                    active: "standard".to_string(),
+                    presets: Vec::new(),
+                }
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => PresetState {
+            active: "standard".to_string(),
+            presets: Vec::new(),
+        },
+        Err(error) => {
+            log_warn!("读取预设文件失败：{error}");
+            PresetState {
+                active: "standard".to_string(),
+                presets: Vec::new(),
+            }
+        }
+    }
+}
+
+
+pub(super) fn save_presets(data_dir: &Path, state: &PresetState) -> Result<(), String> {
+    let text =
+        serde_json::to_string_pretty(state).map_err(|error| format!("序列化预设失败：{error}"))?;
+    std::fs::write(data_dir.join("presets.json"), text)
+        .map_err(|error| format!("保存预设失败：{error}"))
+}
+
+
+pub(super) fn load_model_config(data_dir: &Path) -> ModelConfig {
+    let path = data_dir.join("model-config.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<ModelConfig>(&text) {
+            Ok(config) => config,
+            Err(error) => {
+                log_warn!("模型配置文件格式无效，按默认处理：{error}");
+                ModelConfig::default()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ModelConfig::default(),
+        Err(error) => {
+            log_warn!("读取模型配置文件失败：{error}");
+            ModelConfig::default()
+        }
+    }
+}
+
+
+pub(super) fn save_model_config(data_dir: &Path, model_config: &ModelConfig) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(model_config)
+        .map_err(|error| format!("序列化模型配置失败：{error}"))?;
+    std::fs::write(data_dir.join("model-config.json"), text)
+        .map_err(|error| format!("保存模型配置失败：{error}"))
+}
+
+
+pub(super) fn load_mcp(data_dir: &Path) -> McpState {
+    let path = data_dir.join("mcp.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<McpState>(&text) {
+            Ok(state) => state,
+            Err(error) => {
+                log_warn!("MCP 配置格式无效，按空处理：{error}");
+                McpState::default()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => McpState::default(),
+        Err(error) => {
+            log_warn!("读取 MCP 配置失败：{error}");
+            McpState::default()
+        }
+    }
+}
+
+
+pub(super) fn save_mcp(data_dir: &Path, state: &McpState) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(state)
+        .map_err(|error| format!("序列化 MCP 配置失败：{error}"))?;
+    std::fs::write(data_dir.join("mcp.json"), text)
+        .map_err(|error| format!("保存 MCP 配置失败：{error}"))
+}
+
+
+pub(super) fn model_config_effective_model(config: &Config, model_config: &ModelConfig) -> String {
+    model_config
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| config.model.trim().to_string())
+}
+
+
+pub(super) fn model_config_effective_base_url(config: &Config, model_config: &ModelConfig) -> String {
+    model_config
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| config.base_url.trim().to_string())
+}
+
+
+pub(super) fn preset_effective_skills_root(
+    base: &Option<PathBuf>,
+    data_dir: &Path,
+    preset: &Preset,
+) -> Option<PathBuf> {
+    if let Some(raw) = preset
+        .skills_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let path = PathBuf::from(raw);
+        Some(if path.is_absolute() {
+            path
+        } else {
+            data_dir.join(path)
+        })
+    } else {
+        base.clone()
+    }
+}
+
+
+pub(super) fn mcp_tool_allowed(server: &McpServer, tool: &str) -> bool {
+    if is_reserved_mcp_server(&server.name) || is_reserved_mcp_tool(tool) {
+        return false;
+    }
+    if server
+        .deny_tools
+        .iter()
+        .any(|rule| mcp_rule_matches(rule, tool))
+    {
+        return false;
+    }
+    if !server.allow_tools.is_empty()
+        && !server
+            .allow_tools
+            .iter()
+            .any(|rule| mcp_rule_matches(rule, tool))
+    {
+        return false;
+    }
+    true
+}
+
+
+pub(super) fn is_reserved_mcp_tool(name: &str) -> bool {
+    let name = name.trim();
+    RESERVED_MCP_TOOL_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+
+pub(super) fn is_reserved_mcp_server(name: &str) -> bool {
+    RESERVED_MCP_SERVERS
+        .iter()
+        .any(|reserved| name.trim().eq_ignore_ascii_case(reserved))
+}
+
+
+pub(super) fn mcp_rule_matches(rule: &str, tool: &str) -> bool {
+    let rule = rule.trim();
+    if rule == "*" {
+        return true;
+    }
+    if let Some(prefix) = rule.strip_suffix('*') {
+        tool.starts_with(prefix)
+    } else {
+        tool == rule
+    }
+}
+
+
+pub(super) fn parse_mcp_tool_rules(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, String> {
+    let mut rules: Vec<String> = Vec::new();
+    match object.get(key) {
+        None => {}
+        Some(Value::Array(items)) => {
+            for item in items {
+                let Some(rule) = item.as_str() else {
+                    return Err(format!("{key} must contain strings"));
+                };
+                let rule = rule.trim();
+                if rule.is_empty() || rule.chars().count() > 100 {
+                    return Err(format!("{key} entries must be 1..=100 characters"));
+                }
+                if !rules.iter().any(|existing| existing == rule) {
+                    rules.push(rule.to_string());
+                }
+            }
+        }
+        Some(_) => return Err(format!("{key} must be an array of strings")),
+    }
+    if rules.len() > 200 {
+        return Err(format!("{key} allows at most 200 rules"));
+    }
+    Ok(rules)
+}
+
+
+pub(super) fn default_mcp_enabled() -> bool {
+    true
+}
