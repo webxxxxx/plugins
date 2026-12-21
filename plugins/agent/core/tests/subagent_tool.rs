@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, FinishReason,
-    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, Role, SessionAccess,
-    SessionOptions, ToolCall, Usage,
+    JsonlSessionStore, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
+    Role, SessionAccess, SessionOptions, ToolCall, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -145,24 +145,119 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
             && name.as_deref() == Some("Inspect workspace")
     )));
     assert!(payload["usage"]["total_tokens"].as_u64().unwrap_or(0) >= 2);
-    let returned_events = payload["events"].as_array().expect("events array");
-    assert!(!returned_events.is_empty());
-    assert!(returned_events.iter().any(|event| {
-        event
-            .as_str()
-            .is_some_and(|text| text.contains("TurnFinished"))
-    }));
-    assert!(returned_events.iter().all(|event| {
-        event
-            .as_str()
-            .is_some_and(|text| !text.contains("TextDelta") && !text.contains("ToolCallDelta"))
-    }));
+    assert!(payload.get("events").is_none(), "父会话不应再收到 Debug 事件列表");
+    assert_eq!(payload["status"], "completed");
+    assert_eq!(payload["output_truncated"], false);
+    assert!(payload["output_spill_path"].is_null());
+    assert!(payload["stats"]["events"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(payload["stats"]["turn_finished"], true);
+    assert_eq!(payload["stats"]["errors"], 0);
 
     let approvals = approvals.lock().expect("approvals");
     assert!(
         approvals.is_empty(),
         "read 子代理调用应为只读动作，不进入审批"
     );
+    parent.close();
+}
+
+#[tokio::test]
+async fn large_subagent_output_is_spilled_and_parent_receives_bounded_payload() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let huge_output = format!("{}END_OF_REPORT", "Z".repeat(20_000));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "sub_call",
+            "subagent",
+            r#"{"prompt":"inspect large output","access":"read"}"#,
+        )]),
+        Step::Text(huge_output.clone()),
+        Step::Text("parent done".to_string()),
+    ]));
+    let requests = Arc::clone(&provider.requests);
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
+    );
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open parent");
+    let _: Vec<AgentEvent> = parent
+        .run("delegate large output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = requests.lock().expect("requests");
+    let result = tool_message(&requests[2], "sub_call");
+    let payload: Value = serde_json::from_str(&result.content).expect("subagent JSON result");
+    assert_eq!(payload["status"], "completed");
+    assert_eq!(payload["output_truncated"], true);
+    assert!(payload.get("events").is_none());
+    let spill_path = payload["output_spill_path"]
+        .as_str()
+        .expect("spill path in payload");
+    let saved = std::fs::read_to_string(spill_path).expect("spill file");
+    assert_eq!(saved, huge_output);
+    let output = payload["output"].as_str().expect("output");
+    assert!(output.contains("full content saved to:"));
+    assert!(output.chars().count() < 12_000);
+    assert!(output.contains("END_OF_REPORT"));
+    assert!(payload["stats"]["events"].as_u64().unwrap_or(0) > 0);
+    parent.close();
+}
+
+#[tokio::test]
+async fn large_subagent_output_truncates_when_parent_spill_is_unavailable() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let huge_output = "Q".repeat(20_000);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "sub_call",
+            "subagent",
+            r#"{"prompt":"inspect large output","access":"read"}"#,
+        )]),
+        Step::Text(huge_output),
+        Step::Text("parent done".to_string()),
+    ]));
+    let requests = Arc::clone(&provider.requests);
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_session_store(Arc::new(JsonlSessionStore::new(
+                temp.path().join("data"),
+            )))
+            .with_approval_handler(Arc::new(AutoApprove {
+                requests: Arc::clone(&approvals),
+            })),
+    );
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open parent");
+    let _: Vec<AgentEvent> = parent
+        .run("delegate large output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = requests.lock().expect("requests");
+    let result = tool_message(&requests[2], "sub_call");
+    let payload: Value = serde_json::from_str(&result.content).expect("subagent JSON result");
+    assert_eq!(payload["output_truncated"], true);
+    assert!(payload["output_spill_path"].is_null());
+    let output = payload["output"].as_str().expect("output");
+    assert!(output.contains("未配置 spill 存储"));
+    assert!(output.chars().count() < 12_000);
     parent.close();
 }
 
@@ -401,13 +496,9 @@ async fn model_calls_subagent_tool_for_write_subagent_in_worktree() {
     assert_eq!(payload["output"], "child wrote");
     assert_eq!(payload["access"], "write");
     assert_eq!(payload["workspace"], worktree.to_string_lossy().as_ref());
-    assert!(payload["events"]
-        .as_array()
-        .expect("events")
-        .iter()
-        .any(|event| event
-            .as_str()
-            .is_some_and(|text| text.contains("TurnFinished"))));
+    assert!(payload.get("events").is_none());
+    assert_eq!(payload["stats"]["turn_finished"], true);
+    assert!(payload["stats"]["tool_calls"].as_u64().unwrap_or(0) >= 1);
 
     let approvals = approvals.lock().expect("approvals");
     let names: Vec<&str> = approvals

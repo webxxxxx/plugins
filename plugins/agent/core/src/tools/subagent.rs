@@ -7,10 +7,14 @@ use serde_json::{json, Value};
 use crate::core::SessionAccess;
 use crate::error::CoreError;
 use crate::event::{AgentEvent, ModelEvent};
+use crate::spill::spill_preview;
 use crate::subagent::SubagentSpec;
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
-/// 模型可见的 `subagent` 工具：启动只读或独立写子代理，并把结果与事件回传。
+/// 父会话内联子代理最终输出的最大字符数；超出时写入 spill 文件。
+const SUBAGENT_OUTPUT_MAX_CHARS: usize = 8_000;
+
+/// 模型可见的 `subagent` 工具：启动只读或独立写子代理，并把有界结果与统计回传。
 pub struct SubagentTool;
 
 impl SubagentTool {
@@ -42,7 +46,7 @@ impl Tool for SubagentTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "subagent",
-            "启动一个拥有独立上下文窗口的子代理。read 子代理默认共享父会话 workspace；write 子代理必须提供独立 worktree/workspace，并取得自己的 workspace 写租约。子代理继承父会话的审批策略（模式/自动审批/已记住工具），写与执行权限由父会话策略决定。调用时请用 name 提供简短清晰的任务名（如“Standards 审查 #965-#966”），用于子会话与后台任务列表显示。返回子代理输出、usage 与规范化事件摘要。",
+            "启动一个拥有独立上下文窗口的子代理。read 子代理默认共享父会话 workspace；write 子代理必须提供独立 worktree/workspace，并取得自己的 workspace 写租约。子代理继承父会话的审批策略（模式/自动审批/已记住工具），写与执行权限由父会话策略决定。调用时请用 name 提供简短清晰的任务名（如“Standards 审查 #965-#966”），用于子会话与后台任务列表显示。返回有界最终输出、session_id、workspace、usage、状态统计与 spill 路径；完整工具事件只保留在子会话中，不重复回传父上下文。",
             json!({
                 "type": "object",
                 "properties": {
@@ -185,23 +189,98 @@ impl Tool for SubagentTool {
                 result.session_id
             )));
         }
-        let events: Vec<String> = result
-            .events
-            .iter()
-            .filter(|event| !matches!(event, AgentEvent::Model(_)))
-            .map(|event| format!("{event:?}"))
-            .collect();
+        let stats = json!({
+            "events": result.events.len(),
+            "tool_calls": result
+                .events
+                .iter()
+                .filter(|event| matches!(event, AgentEvent::ToolCallCompleted { .. }))
+                .count(),
+            "tool_failures": result
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::ToolCallCompleted { success: false, .. }
+                ))
+                .count(),
+            "compactions": result
+                .events
+                .iter()
+                .filter(|event| matches!(event, AgentEvent::Compaction { .. }))
+                .count(),
+            "errors": result
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::Error { .. } | AgentEvent::Model(ModelEvent::Error(_))
+                ))
+                .count(),
+            "steered": result
+                .events
+                .iter()
+                .filter(|event| matches!(event, AgentEvent::Steered { .. }))
+                .count(),
+            "subagents_started": result
+                .events
+                .iter()
+                .filter(|event| matches!(event, AgentEvent::SubagentStarted { .. }))
+                .count(),
+            "turn_finished": result
+                .events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::TurnFinished { .. })),
+        });
+        let output_chars = result.output.chars().count();
+        let mut output = result.output;
+        let mut output_truncated = false;
+        let mut output_spill_path: Option<String> = None;
+        if output_chars > SUBAGENT_OUTPUT_MAX_CHARS {
+            output_truncated = true;
+            if let Some(spill) = &context.spill {
+                match spill
+                    .write_text(&format!("subagent-{}", result.session_id), &output)
+                    .await
+                {
+                    Ok(file) => {
+                        output_spill_path = Some(file.path.display().to_string());
+                        output = spill_preview(
+                            &output,
+                            &file.path,
+                            context.spill_preview_head_chars,
+                            context.spill_preview_tail_chars,
+                            file.truncated,
+                        );
+                    }
+                    Err(_) => {
+                        output = format!(
+                            "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；spill 写入失败，未保存全文]",
+                            output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
+                        );
+                    }
+                }
+            } else {
+                output = format!(
+                    "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；当前未配置 spill 存储，未保存全文]",
+                    output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
+                );
+            }
+        }
         let payload = json!({
             "session_id": result.session_id.to_string(),
             "workspace": result.workspace.display().to_string(),
             "access": access,
-            "output": result.output,
+            "status": "completed",
+            "output": output,
+            "output_truncated": output_truncated,
+            "output_spill_path": output_spill_path,
             "usage": {
                 "input_tokens": result.usage.input_tokens,
                 "output_tokens": result.usage.output_tokens,
                 "total_tokens": result.usage.total_tokens,
             },
-            "events": events,
+            "stats": stats,
         });
         serde_json::to_string_pretty(&payload)
             .map(ToolOutput::success)
