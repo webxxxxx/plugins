@@ -12,10 +12,6 @@ fn error_text(out: &ToolOutcome) -> String {
     }
 }
 
-fn app() -> PdfEdit {
-    PdfEdit::from_config(Some(&json!({}))).expect("config")
-}
-
 #[test]
 fn encrypted_pdf_is_rejected_by_inspect_and_edit() {
     let root = tmpdir("guard-encrypted");

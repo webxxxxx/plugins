@@ -251,7 +251,7 @@ impl PdfEdit {
                 .and_then(|d| page_box_of(d, page_index as u32));
             // 票 04：页尺寸（pt）取自与 `bbox` 同一个页 box —— 页面靠它把 `bbox` 换算成
             // 渲染图上的百分比位置。缺页 box → None → JSON 里是 null（不拿 0 或猜的尺寸糊弄）。
-            let page_size = page_area.map(|b| (b[2] - b[0], b[3] - b[1]));
+            let page_size = page_area.map(PageSize::of_box);
             match editor.get_page(page_index) {
                 Ok(page) => {
                     let texts = page.find_text(|_| true);
@@ -295,8 +295,8 @@ impl PdfEdit {
             let ocr_suggested = no_text_layer && !page_images.is_empty();
             pages.push(json!({
                 "page": page_index,
-                "width": page_size.map(|(w, _)| w),
-                "height": page_size.map(|(_, h)| h),
+                "width": page_size.map(|s| s.width),
+                "height": page_size.map(|s| s.height),
                 "editable": editable,
                 "reason": reason,
                 "ocr_suggested": ocr_suggested,
@@ -1241,11 +1241,28 @@ fn top_left_y(page: Option<[f64; 4]>, y_pdf: f32, height: f32) -> f32 {
     }
 }
 
+/// 页尺寸（pt）：页 box 的宽与高。`inspect` 的 `pages[].width` / `height` 与重排用的页宽
+/// 都从这一个类型出，别再各自算一遍 `page[2] − page[0]`。
+#[derive(Clone, Copy)]
+struct PageSize {
+    width: f64,
+    height: f64,
+}
+
+impl PageSize {
+    /// 页 box `[x0, y0, x1, y1]`（见 `page_box_of`）→ 宽高。
+    fn of_box(page: [f64; 4]) -> Self {
+        Self {
+            width: page[2] - page[0],
+            height: page[3] - page[1],
+        }
+    }
+}
+
 /// 页面宽度（pt）：`/CropBox` → `/MediaBox`（沿 `/Parent` 继承链）那一块页 box 的宽度。
 /// 直接用 `images::page_box`，与 `inspect` 的 bbox 换算同源，不另造一套继承逻辑。
 fn page_width(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<f64> {
-    let page = images::page_box(doc, page_id)?;
-    Some(page[2] - page[0])
+    Some(PageSize::of_box(images::page_box(doc, page_id)?).width)
 }
 
 /// CJK 字符：字与字之间可以断行。

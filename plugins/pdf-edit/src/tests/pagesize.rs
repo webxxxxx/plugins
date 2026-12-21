@@ -6,10 +6,6 @@ use super::*;
 use crate::PdfEdit;
 use serde_json::json;
 
-fn app() -> PdfEdit {
-    PdfEdit::from_config(Some(&json!({}))).expect("config")
-}
-
 fn inspect_file(app: &mut PdfEdit, path: &std::path::Path) -> Value {
     let out = app.call("inspect", &json!({ "path": path.to_string_lossy() }));
     assert!(!is_error(&out), "inspect 应成功: {}", show(&out));
@@ -69,16 +65,17 @@ fn write_box_pdf(
     doc.save(Path::new(path)).expect("save box pdf");
 }
 
-fn page_width_of(page: &Value) -> f64 {
-    page["width"]
-        .as_f64()
-        .unwrap_or_else(|| panic!("pages[] 应有数字 width: {page}"))
-}
+/// 票 04 新增的两个字段，成对出现（schema 断言也要遍历同一对）。
+const SIZE_FIELDS: [&str; 2] = ["width", "height"];
 
-fn page_height_of(page: &Value) -> f64 {
-    page["height"]
-        .as_f64()
-        .unwrap_or_else(|| panic!("pages[] 应有数字 height: {page}"))
+/// 该页的 `width` / `height`（pt）；缺键或不是数字都要炸（缺页 box 时应是 `null`，由专门的用例管）。
+fn page_size_of(page: &Value) -> (f64, f64) {
+    let size = |field: &str| -> f64 {
+        page[field]
+            .as_f64()
+            .unwrap_or_else(|| panic!("pages[] 应有数字 {field}: {page}"))
+    };
+    (size("width"), size("height"))
 }
 
 #[test]
@@ -89,8 +86,11 @@ fn inspect_reports_page_size_in_points() {
     let snap = inspect_file(&mut app(), &path);
     let page = &snap["pages"][0];
     // 最小 PDF 的 MediaBox 是 [0 0 612 792]（pt）。
-    assert_eq!(page_width_of(page), 612.0, "页宽应是 MediaBox 宽: {page}");
-    assert_eq!(page_height_of(page), 792.0, "页高应是 MediaBox 高: {page}");
+    assert_eq!(
+        page_size_of(page),
+        (612.0, 792.0),
+        "页尺寸应是 MediaBox 的宽高: {page}"
+    );
 }
 
 #[test]
@@ -108,15 +108,9 @@ fn inspect_takes_page_size_from_the_same_box_as_the_bboxes() {
     );
     let snap = inspect_file(&mut app, &cropped);
     assert_eq!(
-        page_width_of(&snap["pages"][0]),
-        290.0,
-        "应取 /CropBox 的宽（300 − 10）: {}",
-        snap["pages"][0]
-    );
-    assert_eq!(
-        page_height_of(&snap["pages"][0]),
-        380.0,
-        "应取 /CropBox 的高（400 − 20）: {}",
+        page_size_of(&snap["pages"][0]),
+        (290.0, 380.0),
+        "/CropBox 应盖过 /MediaBox（300 − 10, 400 − 20）: {}",
         snap["pages"][0]
     );
 
@@ -125,15 +119,9 @@ fn inspect_takes_page_size_from_the_same_box_as_the_bboxes() {
     write_box_pdf(&inherited, Some([0.0, 0.0, 595.0, 842.0]), None, true);
     let snap = inspect_file(&mut app, &inherited);
     assert_eq!(
-        page_width_of(&snap["pages"][0]),
-        595.0,
-        "应沿 /Parent 继承 /MediaBox 的宽: {}",
-        snap["pages"][0]
-    );
-    assert_eq!(
-        page_height_of(&snap["pages"][0]),
-        842.0,
-        "应沿 /Parent 继承 /MediaBox 的高: {}",
+        page_size_of(&snap["pages"][0]),
+        (595.0, 842.0),
+        "应沿 /Parent 继承 /MediaBox: {}",
         snap["pages"][0]
     );
 }
@@ -153,10 +141,12 @@ fn inspect_page_size_bounds_every_bbox() {
     for path in [&text, &image, &form] {
         let snap = inspect_file(&mut app, path);
         for page in snap["pages"].as_array().expect("pages 数组") {
-            let w = page_width_of(page);
-            let h = page_height_of(page);
+            let (w, h) = page_size_of(page);
             for kind in ["lines", "fields", "images"] {
-                for item in page[kind].as_array().into_iter().flatten() {
+                let items = page[kind]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("pages[] 缺 {kind} 数组: {page}"));
+                for item in items {
                     let bbox: Vec<f64> = item["bbox"]
                         .as_array()
                         .unwrap_or_else(|| panic!("{kind}[] 应有 bbox: {item}"))
@@ -188,7 +178,7 @@ fn inspect_reports_null_page_size_when_the_page_has_no_box() {
     write_box_pdf(&path, None, None, false);
     let snap = inspect_file(&mut app(), &path);
     let page = &snap["pages"][0];
-    for field in ["width", "height"] {
+    for field in SIZE_FIELDS {
         assert!(
             page.as_object().expect("页对象").contains_key(field),
             "缺页 box 的页也要带 {field} 这个键（值是 null，不是缺键）: {page}"
@@ -210,9 +200,10 @@ fn manifest_inspect_output_schema_declares_page_size() {
         .iter()
         .find(|c| c["name"] == "inspect")
         .expect("inspect capability");
-    let page = &inspect["outputSchema"]["properties"]["pages"]["items"]["properties"];
+    let items = &inspect["outputSchema"]["properties"]["pages"]["items"];
+    let page = &items["properties"];
 
-    for field in ["width", "height"] {
+    for field in SIZE_FIELDS {
         let schema = &page[field];
         let types: Vec<&str> = schema["type"]
             .as_array()
@@ -235,13 +226,13 @@ fn manifest_inspect_output_schema_declares_page_size() {
         );
     }
 
-    let required: Vec<&str> = inspect["outputSchema"]["properties"]["pages"]["items"]["required"]
+    let required: Vec<&str> = items["required"]
         .as_array()
         .expect("pages.items.required")
         .iter()
         .map(|v| v.as_str().expect("required 项是字符串"))
         .collect();
-    for field in ["width", "height"] {
+    for field in SIZE_FIELDS {
         assert!(
             required.contains(&field),
             "pages.items.required 应含 {field}: {required:?}"

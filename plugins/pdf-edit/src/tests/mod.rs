@@ -246,6 +246,11 @@ pub(crate) fn extract_pdf_text(path: &std::path::Path) -> String {
     doc.extract_text(&[1]).unwrap_or_default()
 }
 
+/// 默认配置（不配 read_root / write_root）的插件实例。
+pub(crate) fn app() -> PdfEdit {
+    PdfEdit::from_config(Some(&json!({}))).expect("config")
+}
+
 pub(crate) fn inspect_value(app: &mut PdfEdit, path: &str) -> Value {
     let out = app.call("inspect", &json!({ "path": path }));
     assert!(!is_error(&out), "inspect 应成功: {}", show(&out));

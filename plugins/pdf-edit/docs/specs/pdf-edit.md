@@ -96,6 +96,10 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   - `/Rotate` 未归一化：`lines[]` / `fields[]` / `images[]` 的 bbox 与 `edit` 的 `bbox` 入参
     都只按 CropBox/MediaBox 的原点与页高换算，旋转页的坐标对不上视觉位置；网页编辑器（待实现）
     对这类页**标警告并关闭叠框点选**、只留清单编辑（pdf-edit ADR 0002），归一化仍未落票；
+  - 页 box 的 x 原点未归一化（票 04 发现，待立票）：`lines[].bbox` / `fields[].bbox` 的 x 是 PDF 里的
+    绝对坐标（没减页 box 左边界 `page[0]`），而 `images[].bbox` 减了；页 box 的 `x0 ≠ 0`（非零原点的
+    `/CropBox`）时，`pages[].width` / `height` 与 `lines[]` / `fields[]` 的 bbox 不在同一个原点，
+    叠框会整体右移 `x0`。票 04 只出页尺寸、不改既有 bbox 口径；修正连同语料测试单独立票；
   - `edit` 不返回新快照 id：`p<页>-t<序号>` 是位置型 id，每次 `inspect` 重新编号，
     规格里「编辑后返回新快照 id」这条未落票（网页编辑器提交成功后重新 `inspect` 取新快照，
     见 pdf-edit ADR 0002）；
