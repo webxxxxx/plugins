@@ -158,7 +158,11 @@ fn xobjects_of(doc: &Document, page_id: ObjectId) -> Result<Dictionary, String> 
 }
 
 /// 页面尺寸 `[x0, y0, x1, y1]`：优先 `/CropBox`，其次 `/MediaBox`（沿 `/Parent` 继承）。
-fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f64; 4]> {
+///
+/// `pub(crate)`：`inspect` 的 `lines[].bbox` / `fields[].bbox` 也按这个页 box 翻成左上原点
+/// （`y' = page[3] − (y_pdf + h)`，与下面 `display_bbox` 同式），不要再造一套。
+/// `/Rotate` 未归一化（已知缺口）：旋转页的坐标仍按未旋转的页 box 换算。
+pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f64; 4]> {
     let mut id = page_id;
     for _ in 0..16 {
         let dict = doc.get_dictionary(id).ok()?;

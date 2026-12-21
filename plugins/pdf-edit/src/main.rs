@@ -151,15 +151,21 @@ impl PdfEdit {
         let page_count = editor.current_page_count();
         // 表单字段清单与图片清单都从 lopdf 侧读：字段按每页 /Annots 里 Widget 的出现顺序
         // （id = p{页}-f{序号}），图片按内容流里图片 Do 的出现顺序（id = p{页}-i{序号}）。
-        let (form_slots, image_slots) = match lopdf::Document::load(&path) {
-            Ok(d) => (forms::collect_fields(&d), images::collect_images(&d)),
-            Err(_) => (Vec::new(), Vec::new()),
+        // lopdf 句柄留着：`lines[].bbox` 要按该页的页 box 翻成左上原点。
+        let (lopdf_doc, form_slots, image_slots) = match lopdf::Document::load(&path) {
+            Ok(d) => {
+                let fields = forms::collect_fields(&d);
+                let images = images::collect_images(&d);
+                (Some(d), fields, images)
+            }
+            Err(_) => (None, Vec::new(), Vec::new()),
         };
         let mut pages = Vec::new();
         for page_index in 0..page_count {
             let mut lines = Vec::new();
             let mut editable = false;
             let mut reason = String::new();
+            let page_area = lopdf_doc.as_ref().and_then(|d| page_box_of(d, page_index as u32));
             match editor.get_page(page_index) {
                 Ok(page) => {
                     let texts = page.find_text(|_| true);
@@ -169,13 +175,17 @@ impl PdfEdit {
                         editable = true;
                         for (i, t) in texts.iter().enumerate() {
                             let b = t.bbox();
+                            // pdf_oxide 的 `Rect` 是 PDF 下原点（y = 行盒下沿）：
+                            // 翻成左上原点，y' = 页高 − (y + height)，与 images[]/fields[] 同口径。
+                            // /Rotate 未归一化（已知缺口）：旋转页仍按未旋转的页 box 换算。
+                            let y_top = top_left_y(page_area, b.y, b.height);
                             lines.push(json!({
                                 "id": format!("p{}-t{}", page_index, i),
                                 "page": page_index,
                                 "text": t.text(),
                                 "font": t.font_name(),
                                 "font_size": t.font_size(),
-                                "bbox": [b.x, b.y, b.width, b.height],
+                                "bbox": [b.x, y_top, b.width, b.height],
                             }));
                         }
                     }
@@ -937,6 +947,23 @@ fn find_target_ops_meta(
         }
     }
     Ok(hits)
+}
+
+/// 第 `page_index`（0 起）页的页 box `[x0, y0, x1, y1]`；页面缺 `/CropBox`/`/MediaBox` → None。
+/// 复用 `images::page_box`（同一套 CropBox → MediaBox → 沿 `/Parent` 继承的逻辑），不另造一套。
+fn page_box_of(doc: &lopdf::Document, page_index: u32) -> Option<[f64; 4]> {
+    let page_id = *doc.get_pages().get(&(page_index + 1))?;
+    images::page_box(doc, page_id)
+}
+
+/// PDF 下原点的 `(y, height)` → 左上原点的 y（页顶为 0、向下增大）：`page[3] − (y + height)`。
+/// `pdf_oxide` 的 `Rect` 是 f32，换算结果也留在 f32 里（`x`/`width`/`height` 的类型与数值都不动）。
+/// 与 `images::display_bbox` 同式。`/Rotate` 未归一化（已知缺口）；缺页 box → 保持原值。
+fn top_left_y(page: Option<[f64; 4]>, y_pdf: f32, height: f32) -> f32 {
+    match page {
+        Some(page) => (page[3] - (y_pdf as f64 + height as f64)) as f32,
+        None => y_pdf,
+    }
 }
 
 /// 页面宽度（pt）：优先 `/CropBox`，其次 `/MediaBox`，沿 `/Parent` 继承链找。

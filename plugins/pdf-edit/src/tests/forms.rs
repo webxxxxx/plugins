@@ -255,8 +255,9 @@ fn inspect_lists_acroform_fields_in_annots_order() {
     assert_eq!(fields[0]["value"], "Alice");
     assert_eq!(
         fields[0]["bbox"],
-        serde_json::json!([72.0, 640.0, 228.0, 24.0]),
-        "/Rect [72 640 300 664] → [x, y, w, h]（与 lines[].bbox 同口径）"
+        serde_json::json!([72.0, 128.0, 228.0, 24.0]),
+        "/Rect [72 640 300 664] → [x, y, w, h]，再按页高 792 翻成左上原点：\
+         y = 792 − 640 − 24 = 128"
     );
 
     assert_eq!(fields[1]["id"], "p0-f1");
@@ -265,7 +266,8 @@ fn inspect_lists_acroform_fields_in_annots_order() {
     assert_eq!(fields[1]["value"], false, "/V 是 /Off → false");
     assert_eq!(
         fields[1]["bbox"],
-        serde_json::json!([72.0, 600.0, 24.0, 24.0])
+        serde_json::json!([72.0, 168.0, 24.0, 24.0]),
+        "/Rect [72 600 96 624] → [72, 600, 24, 24]，左上原点 y = 792 − 600 − 24 = 168"
     );
 
     assert_eq!(fields[2]["id"], "p0-f2");
@@ -274,7 +276,8 @@ fn inspect_lists_acroform_fields_in_annots_order() {
     assert_eq!(fields[2]["value"], "Pro", "下拉当前选中项");
     assert_eq!(
         fields[2]["bbox"],
-        serde_json::json!([72.0, 560.0, 128.0, 24.0])
+        serde_json::json!([72.0, 208.0, 128.0, 24.0]),
+        "/Rect [72 560 200 584] → [72, 560, 128, 24]，左上原点 y = 792 − 560 − 24 = 208"
     );
 }
 

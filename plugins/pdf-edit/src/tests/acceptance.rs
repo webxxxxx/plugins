@@ -365,3 +365,66 @@ fn corpus_encrypted_pdf_is_a_real_encrypted_file() {
         .collect();
     assert_eq!(texts, vec!["Encrypted page"], "现状：加密文件的文字照样被抽出来");
 }
+
+// ---------- 7. 坐标口径（规格：对外一律左上原点、单位 pt） ----------
+
+/// 同一页上 `lines[].bbox` / `fields[].bbox` / `images[].bbox` 必须同口径：
+/// y 都是左上原点（页顶为 0、从上往下增大），不再是 PDF 的下原点。
+#[test]
+fn corpus_bboxes_share_one_top_left_origin_across_lines_fields_and_images() {
+    let root = tmpdir("corpus-bbox-origin");
+
+    // --- 文字行 + 图片（write_image_pdf：MediaBox [0 0 612 792]，页高 792） ---
+    // 文字行：Td 72 720、12pt → 行盒高 12，左上 y = 792 − 720 − 12 = 60。
+    // 图片：cm 把单位方块放在 PDF 用户空间 (72,500)-(172,600)，左上 y = 792 − 600 = 192。
+    let image_pdf = root.join("image.pdf");
+    corpus::write_image_pdf(&image_pdf);
+    let snap = inspect_any(&image_pdf);
+    let page = &snap["pages"][0];
+
+    let line_y = page["lines"][0]["bbox"][1]
+        .as_f64()
+        .unwrap_or_else(|| panic!("lines[0].bbox[1] 应是数字: {}", page["lines"][0]));
+    assert!(
+        (line_y - 60.0).abs() < 0.01,
+        "lines[0].bbox[1] 应是左上原点 792 − 720 − 12 = 60，实际 {line_y}"
+    );
+    let image_y = page["images"][0]["bbox"][1]
+        .as_f64()
+        .unwrap_or_else(|| panic!("images[0].bbox[1] 应是数字: {}", page["images"][0]));
+    assert!(
+        (image_y - 192.0).abs() < 0.01,
+        "images[0].bbox[1] 应是左上原点 792 − 600 = 192，实际 {image_y}"
+    );
+    // 同口径的直接体现：页面顶部的文字行（60）在图片（192）之上 → y 更小。
+    assert!(
+        line_y < image_y,
+        "lines 与 images 应同一口径（y 从上往下增大）：line_y={line_y} image_y={image_y}"
+    );
+
+    // --- 文字行 + 表单字段（write_form_pdf，同样页高 792） ---
+    // 文本字段 /Rect [72 640 300 664] → 左上 y = 792 − 640 − 24 = 128，在文字行（60）之下。
+    let form_pdf = root.join("form.pdf");
+    corpus::write_form_pdf(&form_pdf);
+    let snap = inspect_any(&form_pdf);
+    let page = &snap["pages"][0];
+
+    let form_line_y = page["lines"][0]["bbox"][1]
+        .as_f64()
+        .unwrap_or_else(|| panic!("lines[0].bbox[1] 应是数字: {}", page["lines"][0]));
+    assert!(
+        (form_line_y - 60.0).abs() < 0.01,
+        "表单页的文字行同样按左上原点换算：792 − 720 − 12 = 60，实际 {form_line_y}"
+    );
+    let field_y = page["fields"][0]["bbox"][1]
+        .as_f64()
+        .unwrap_or_else(|| panic!("fields[0].bbox[1] 应是数字: {}", page["fields"][0]));
+    assert!(
+        (field_y - 128.0).abs() < 0.01,
+        "fields[0].bbox[1] 应是左上原点 792 − 640 − 24 = 128，实际 {field_y}"
+    );
+    assert!(
+        form_line_y < field_y,
+        "lines 与 fields 应同一口径（y 从上往下增大）：line_y={form_line_y} field_y={field_y}"
+    );
+}

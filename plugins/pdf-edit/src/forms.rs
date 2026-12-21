@@ -4,6 +4,7 @@
 //! 不删 `/Annots`、不删 `/AcroForm`、不删 Widget 注释（保留可交互性，不拍平）。
 //! 第一版不新增字段。
 
+use super::images::page_box;
 use super::resolve_dict;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use serde_json::{json, Value};
@@ -50,8 +51,9 @@ pub(crate) struct FieldSlot {
     pub field_dict: Option<ObjectId>,
     pub name: Option<String>,
     pub kind: FieldKind,
-    /// `/Rect` 归一化成 `[x, y, width, height]`（与 `lines[].bbox` 同口径：
-    /// PDF 用户空间，原点在页左下，单位 pt）。
+    /// `/Rect` 归一化成 `[x, y, width, height]`，再翻成左上原点（`y' = 页顶 − (y + h)`）——
+    /// 与 `lines[].bbox` / `images[].bbox` 同口径：左上原点、单位 pt。
+    /// `/Rotate` 未归一化（已知缺口）。
     pub bbox: [f64; 4],
     pub value: Value,
     /// `/Opt` 每项是（导出值, 显示值）：字符串元素两者相同，
@@ -85,6 +87,8 @@ pub(crate) fn collect_fields(doc: &Document) -> Vec<FieldSlot> {
         let Ok(page_dict) = doc.get_dictionary(page_id) else { continue };
         let Ok(annots_obj) = page_dict.get(b"Annots") else { continue };
         let Some(annots) = resolve_array(doc, annots_obj) else { continue };
+        // 字段 bbox 要按本页页 box 翻成左上原点（复用它 images.rs 的那套 CropBox/MediaBox）。
+        let page_area = page_box(doc, page_id);
         let mut index = 0usize;
         for item in &annots {
             let widget_id = match item {
@@ -95,7 +99,7 @@ pub(crate) fn collect_fields(doc: &Document) -> Vec<FieldSlot> {
             if !is_widget(&widget) {
                 continue;
             }
-            if let Some(slot) = build_slot(doc, page, index, widget_id, &widget) {
+            if let Some(slot) = build_slot(doc, page, index, widget_id, &widget, page_area) {
                 slots.push(slot);
                 index += 1;
             }
@@ -114,12 +118,14 @@ fn is_widget(dict: &Dictionary) -> bool {
 }
 
 /// 从一个注释项构造字段槽位；继承链（`/Parent`）解到 `/FT` `/T` `/V` `/Opt`。
+/// `page_area` 是该页的页 box（缺 → bbox 不翻转）。
 fn build_slot(
     doc: &Document,
     page: u32,
     index: usize,
     widget_id: Option<ObjectId>,
     widget: &Dictionary,
+    page_area: Option<[f64; 4]>,
 ) -> Option<FieldSlot> {
     let chain = parent_chain(doc, widget_id, widget);
     let ft = chain_get(doc, &chain, b"FT").and_then(|o| as_name_string(&o));
@@ -127,7 +133,11 @@ fn build_slot(
     let name = chain_get(doc, &chain, b"T").and_then(|o| decode_text(&o));
     let value = field_value(doc, &chain, kind);
     let options = options_of(doc, &chain);
-    let bbox = rect_of(widget).unwrap_or([0.0; 4]);
+    // `/Rect` 是 PDF 下原点 → 翻成左上原点，与 lines[]/images[] 同口径。
+    let bbox = match rect_of(widget) {
+        Some(rect) => to_top_left(rect, page_area),
+        None => [0.0; 4],
+    };
     let field_dict = chain
         .iter()
         .find(|(_, d)| d.get(b"FT").is_ok())
@@ -228,6 +238,16 @@ fn rect_of(dict: &Dictionary) -> Option<[f64; 4]> {
     let y0 = v[1].min(v[3]);
     let y1 = v[1].max(v[3]);
     Some([x0, y0, x1 - x0, y1 - y0])
+}
+
+/// PDF 下原点的 `[x, y, w, h]` → 左上原点：`y' = page[3] − (y + h)`，与
+/// `main.rs` 的 `top_left_y` / `images.rs` 的 `display_bbox` 同式（单位 pt）。
+/// `/Rotate` 未归一化（已知缺口）：旋转页仍按未旋转的页 box 换算；缺页 box → 保持原值。
+fn to_top_left(bbox: [f64; 4], page: Option<[f64; 4]>) -> [f64; 4] {
+    match page {
+        Some(page) => [bbox[0], page[3] - (bbox[1] + bbox[3]), bbox[2], bbox[3]],
+        None => bbox,
+    }
 }
 
 /// PDF 文本字符串 → Rust 字符串（UTF-16BE 带 BOM 或 UTF-8/PDFDocEncoding 字节）。
