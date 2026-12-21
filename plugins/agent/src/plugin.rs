@@ -1763,6 +1763,13 @@ fn build_core(
         core_config = core_config.with_tool(Arc::new(tool));
     }
     let mut context_policy = ContextPolicy::new(config.context_window);
+    if config.output_reserve_tokens > 0 {
+        context_policy =
+            context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
+    }
+    if config.headroom_tokens > 0 {
+        context_policy = context_policy.with_headroom_tokens(config.headroom_tokens);
+    }
     if config.compaction_threshold > 0 {
         context_policy = context_policy.with_compaction_threshold(config.compaction_threshold);
     }
@@ -1771,13 +1778,6 @@ fn build_core(
     }
     if config.keep_recent_tokens > 0 {
         context_policy = context_policy.with_keep_recent_tokens(config.keep_recent_tokens);
-    }
-    if config.output_reserve_tokens > 0 {
-        context_policy =
-            context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
-    }
-    if config.headroom_tokens > 0 {
-        context_policy = context_policy.with_headroom_tokens(config.headroom_tokens);
     }
     if config.min_reclaim_tokens > 0 {
         context_policy = context_policy.with_min_reclaim_tokens(config.min_reclaim_tokens);
@@ -9907,6 +9907,24 @@ mod tests {
             plugin.runtime.block_on(plugin.bridge.decide(follow_up)),
             ApprovalDecision::Approve
         ));
+    }
+
+    #[test]
+    fn plugin_state_uses_configured_context_budget_overrides() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            output_reserve_tokens: 8_192,
+            headroom_tokens: 64_000,
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        assert_eq!(state["context_window"], 128_000);
+        assert_eq!(state["compaction_threshold"], 55_808);
+        let status = call_json(&mut plugin, "status", &json!({}));
+        assert_eq!(status["compaction_threshold"], 55_808);
     }
 
     #[test]

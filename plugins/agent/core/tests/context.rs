@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, ContextPolicy, Core,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextPolicy, Core,
     CoreConfig, FinishReason, JsonlSessionStore, Message, ModelError, ModelEvent, ModelProvider,
-    ModelRequest, ModelStream, ReadFileTool, Role, SessionAccess, SessionOptions, SessionRecord,
-    SessionStore, Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
+    ModelRequest, ModelStream, Role, SessionAccess, SessionOptions, SessionRecord, SessionStore,
+    Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -490,6 +490,23 @@ fn context_policy_exposes_configuration() {
     let million = ContextPolicy::new(1_000_000);
     assert_eq!(million.compaction_threshold, 800_000);
     assert_eq!(million.keep_recent_tokens, 158_689);
+    let tuned = ContextPolicy::new(128_000)
+        .with_output_reserve_tokens(8_192)
+        .with_headroom_tokens(64_000);
+    assert_eq!(tuned.compaction_threshold, 55_808);
+    assert_eq!(tuned.keep_recent_tokens, 19_169);
+    assert_eq!(tuned.output_reserve_tokens, 8_192);
+    assert_eq!(tuned.headroom_tokens, 64_000);
+    let explicit = ContextPolicy::new(128_000)
+        .with_compaction_threshold(1_000)
+        .with_keep_recent_tokens(500)
+        .with_min_reclaim_tokens(25)
+        .with_headroom_tokens(64_000);
+    assert_eq!(explicit.compaction_threshold, 1_000);
+    assert_eq!(explicit.keep_recent_tokens, 500);
+    assert_eq!(explicit.min_reclaim_tokens, 25);
+    let resized = ContextPolicy::new(128_000).with_context_window(1_000_000);
+    assert_eq!(resized.compaction_threshold, 800_000);
 }
 
 struct RetrySummaryProvider {
@@ -1016,7 +1033,7 @@ impl ModelProvider for OverflowRecoveryProvider {
             ])));
         }
         if call_index == 1 {
-            return Err(ModelError::Provider(
+            return Err(ModelError::ContextWindowExceeded(
                 "HTTP 400: {\"error\":{\"message\":\"This model's maximum context length is 1048576 tokens. However, you requested 1301933 tokens.\"}}".to_string(),
             ));
         }
@@ -1106,13 +1123,19 @@ async fn context_overflow_prunes_compacts_and_retries_once() {
 
 #[test]
 fn model_error_classifies_context_window_exceeded() {
-    let overflow = ModelError::Provider(
+    let normalized = ModelError::ContextWindowExceeded(
         "HTTP 400: {\"error\":{\"message\":\"This model's maximum context length is 1048576 tokens.\"}}"
             .to_string(),
     );
-    assert!(overflow.is_context_window_exceeded());
-    let normalized = ModelError::ContextWindowExceeded("HTTP 400: context_length_exceeded".to_string());
     assert!(normalized.is_context_window_exceeded());
+    let provider_text = ModelError::Provider(
+        "HTTP 400: {\"error\":{\"message\":\"This model's maximum context length is 1048576 tokens.\"}}"
+            .to_string(),
+    );
+    assert!(
+        !provider_text.is_context_window_exceeded(),
+        "会话层不能对未归一化的 Provider 文本做关键词猜测"
+    );
     let other = ModelError::Provider("HTTP 400: invalid model".to_string());
     assert!(!other.is_context_window_exceeded());
     assert!(!ModelError::Transport("timeout".to_string()).is_context_window_exceeded());
@@ -1364,8 +1387,55 @@ impl ModelProvider for AutoSpillProvider {
     }
 }
 
+struct ReadbackProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    spill_path: String,
+    normal_calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ModelProvider for ReadbackProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        let call_index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        if call_index == 0 {
+            let read_args = json!({
+                "path": self.spill_path,
+                "offset": 1_000,
+                "limit": 2
+            })
+            .to_string();
+            let grep_args = json!({"pattern": "row-1500", "path": self.spill_path}).to_string();
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![
+                        ToolCall::new("read_call", "read_file", read_args),
+                        ToolCall::new("grep_call", "grep", grep_args),
+                    ]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("readback done"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
 #[tokio::test]
-async fn auto_spill_keeps_full_tool_output_readable_through_read_file() {
+async fn auto_spill_keeps_full_tool_output_readable_through_session_tools_and_cleans_up() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -1384,6 +1454,7 @@ async fn auto_spill_keeps_full_tool_output_readable_through_read_file() {
         .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
         .await
         .expect("open session");
+    let session_id = session.id();
     let events: Vec<AgentEvent> = session
         .run("inspect big output")
         .await
@@ -1414,32 +1485,71 @@ async fn auto_spill_keeps_full_tool_output_readable_through_read_file() {
     };
     let saved = std::fs::read_to_string(&spill_path).expect("spill file");
     assert_eq!(saved.lines().count(), 2_000);
-    let context = ToolContext {
-        workspace: workspace.clone(),
-        cancel: CancelToken::new(),
-        subagent_spawner: None,
-        event_tx: None,
-        read_roots: vec![data_dir.join("context")],
-        session_id: None,
-        full_access: false,
-        read_only: true,
-        tool_activator: None,
-        spill: None,
-        spill_preview_head_chars: 4_096,
-        spill_preview_tail_chars: 1_024,
-    };
-    let read = ReadFileTool
-        .execute(
-            &context,
-            json!({"path": spill_path, "offset": 1_000, "limit": 2}),
-        )
-        .await
-        .expect("read spill file");
-    let body = read.content.split("\n\n[read_file]").next().expect("body");
-    assert!(body.starts_with("row-0999-"));
-    assert!(body.contains("row-1000-"));
-    assert!(read.content.contains("total_lines=2000"));
     session.close();
+
+    let readback_requests = Arc::new(Mutex::new(Vec::new()));
+    let readback_provider = Arc::new(ReadbackProvider {
+        requests: Arc::clone(&readback_requests),
+        spill_path: spill_path.clone(),
+        normal_calls: Mutex::new(0),
+    });
+    let readback_core = Core::new(
+        CoreConfig::new(readback_provider).with_data_dir(&data_dir),
+    );
+    let resumed = readback_core
+        .resume_session(session_id)
+        .await
+        .expect("resume session");
+    let readback_events: Vec<AgentEvent> = resumed
+        .run("read the spill file")
+        .await
+        .expect("readback run")
+        .collect()
+        .await;
+    assert!(!readback_events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    {
+        let requests = readback_requests.lock().expect("requests lock");
+        let second = requests.get(1).expect("second readback request");
+        let read_tool = second
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::Tool && message.tool_call_id.as_deref() == Some("read_call")
+            })
+            .expect("read_file result");
+        assert!(
+            read_tool.content.starts_with("row-0999-"),
+            "会话 read_file 应能回读 spill：{}",
+            read_tool.content
+        );
+        assert!(read_tool.content.contains("row-1000-"));
+        assert!(read_tool.content.contains("total_lines=2000"));
+        let grep_tool = second
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::Tool && message.tool_call_id.as_deref() == Some("grep_call")
+            })
+            .expect("grep result");
+        assert!(
+            grep_tool.content.contains("row-1500-"),
+            "会话 grep 应能搜索 spill：{}",
+            grep_tool.content
+        );
+    }
+    resumed.close();
+    assert!(readback_core
+        .delete_session(session_id)
+        .await
+        .expect("delete session"));
+    assert!(!std::path::Path::new(&spill_path).exists());
+    assert!(!data_dir
+        .join("context")
+        .join("sessions")
+        .join(session_id.to_string())
+        .exists());
 }
 
 #[tokio::test]

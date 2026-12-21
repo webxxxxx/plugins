@@ -215,7 +215,7 @@ impl OpenAiProvider {
                         continue;
                     }
                     if matches!(status.as_u16(), 400 | 413)
-                        && context_window_message(&error_body, true)
+                        && context_window_message(&error_body)
                     {
                         return Err(ModelError::ContextWindowExceeded(detail));
                     }
@@ -814,7 +814,7 @@ fn extract_provider_error(data: &str) -> Option<ModelError> {
     } else {
         format!("{message}（code: {code}）")
     };
-    if context_window_message(&detail, true) {
+    if context_window_message(&detail) {
         Some(ModelError::ContextWindowExceeded(detail))
     } else {
         Some(ModelError::Provider(detail))

@@ -91,18 +91,8 @@ impl ContextPolicy {
     pub fn new(context_window: u64) -> Self {
         let output_reserve_tokens = DEFAULT_OUTPUT_RESERVE_TOKENS.min(context_window / 16);
         let headroom_tokens = DEFAULT_HEADROOM_TOKENS.min(context_window / 2);
-        let ratio_threshold = context_window.saturating_mul(4) / 5;
-        let headroom_threshold = context_window
-            .saturating_sub(output_reserve_tokens)
-            .saturating_sub(headroom_tokens);
-        let compaction_threshold = ratio_threshold.min(headroom_threshold).max(1);
-        let usable = context_window.saturating_sub(output_reserve_tokens);
-        let keep_recent_tokens = usable
-            .saturating_mul(DEFAULT_RETAIN_RATIO_PERCENT)
-            / 100;
-        let min_reclaim_tokens = (context_window / 100)
-            .max(512)
-            .min((compaction_threshold / 4).max(1));
+        let (compaction_threshold, keep_recent_tokens, min_reclaim_tokens) =
+            Self::derived_defaults(context_window, output_reserve_tokens, headroom_tokens);
         Self {
             context_window,
             compaction_threshold,
@@ -121,9 +111,57 @@ impl ContextPolicy {
         }
     }
 
+    fn derived_defaults(
+        context_window: u64,
+        output_reserve_tokens: u64,
+        headroom_tokens: u64,
+    ) -> (u64, u64, u64) {
+        let ratio_threshold = context_window.saturating_mul(4) / 5;
+        let headroom_threshold = context_window
+            .saturating_sub(output_reserve_tokens)
+            .saturating_sub(headroom_tokens);
+        let compaction_threshold = ratio_threshold.min(headroom_threshold).max(1);
+        let usable = context_window.saturating_sub(output_reserve_tokens);
+        let keep_recent_tokens = usable.saturating_mul(DEFAULT_RETAIN_RATIO_PERCENT) / 100;
+        let min_reclaim_tokens = (context_window / 100)
+            .max(512)
+            .min((compaction_threshold / 4).max(1));
+        (compaction_threshold, keep_recent_tokens, min_reclaim_tokens)
+    }
+
+    /// 窗口、输出预留或安全余量变化时，仅联动仍等于旧推导值的字段；
+    /// 显式覆盖过的阈值/保留预算/最小回收量保持不变。
+    fn update_derived_budget(
+        &mut self,
+        context_window: u64,
+        output_reserve_tokens: u64,
+        headroom_tokens: u64,
+    ) {
+        let old = Self::derived_defaults(
+            self.context_window,
+            self.output_reserve_tokens,
+            self.headroom_tokens,
+        );
+        self.context_window = context_window;
+        self.output_reserve_tokens = output_reserve_tokens;
+        self.headroom_tokens = headroom_tokens;
+        let new = Self::derived_defaults(context_window, output_reserve_tokens, headroom_tokens);
+        if self.compaction_threshold == old.0 {
+            self.compaction_threshold = new.0;
+        }
+        if self.keep_recent_tokens == old.1 {
+            self.keep_recent_tokens = new.1;
+        }
+        if self.min_reclaim_tokens == old.2 {
+            self.min_reclaim_tokens = new.2;
+        }
+    }
+
     /// 设置上下文窗口。
     pub fn with_context_window(mut self, context_window: u64) -> Self {
-        self.context_window = context_window;
+        let output_reserve = self.output_reserve_tokens;
+        let headroom = self.headroom_tokens;
+        self.update_derived_budget(context_window, output_reserve, headroom);
         self
     }
 
@@ -147,13 +185,17 @@ impl ContextPolicy {
 
     /// 设置输出预留 token。
     pub fn with_output_reserve_tokens(mut self, output_reserve_tokens: u64) -> Self {
-        self.output_reserve_tokens = output_reserve_tokens;
+        let window = self.context_window;
+        let headroom = self.headroom_tokens;
+        self.update_derived_budget(window, output_reserve_tokens, headroom);
         self
     }
 
     /// 设置额外安全余量 token。
     pub fn with_headroom_tokens(mut self, headroom_tokens: u64) -> Self {
-        self.headroom_tokens = headroom_tokens;
+        let window = self.context_window;
+        let output_reserve = self.output_reserve_tokens;
+        self.update_derived_budget(window, output_reserve, headroom_tokens);
         self
     }
 

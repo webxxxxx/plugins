@@ -7,15 +7,13 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use crate::spill::{SpillFileWriter, SpillStore};
+use crate::spill::{SpillFileWriter, SpillStore, SPILL_READ_HINT};
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 use super::path::resolve_workspace_path;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
-const DEFAULT_PREVIEW_HEAD_CHARS: usize = 4_096;
-const DEFAULT_PREVIEW_TAIL_CHARS: usize = 1_024;
 
 pub(crate) struct ExecOutput {
     pub output: ToolOutput,
@@ -165,16 +163,8 @@ impl ExecTool {
             _ => None,
         };
         let cap = self.max_output_bytes;
-        let head_chars = if context.spill_preview_head_chars == 0 {
-            DEFAULT_PREVIEW_HEAD_CHARS
-        } else {
-            context.spill_preview_head_chars
-        };
-        let tail_chars = if context.spill_preview_tail_chars == 0 {
-            DEFAULT_PREVIEW_TAIL_CHARS
-        } else {
-            context.spill_preview_tail_chars
-        };
+        let head_chars = context.spill_preview_head_chars;
+        let tail_chars = context.spill_preview_tail_chars;
         let spill = context.spill.clone();
 
         let execution = async move {
@@ -406,7 +396,7 @@ async fn read_stream<R: AsyncRead + Unpin>(
     let (content, truncated) = match spill_file {
         Some(file) => {
             let mut content = format!(
-                "{head_text}\n\n[... exec output spilled: {omitted} bytes omitted; full output saved to: {} ...]\n[... use read_file with offset/limit (or byte_offset/byte_limit for long single lines) or grep on this file to retrieve omitted output ...]\n\n{tail_text}",
+                "{head_text}\n\n[... exec output spilled: {omitted} bytes omitted; full output saved to: {} ...]\n[... {SPILL_READ_HINT} to retrieve omitted output ...]\n\n{tail_text}",
                 file.path.display()
             );
             if file.truncated {

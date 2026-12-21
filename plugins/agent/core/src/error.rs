@@ -27,32 +27,23 @@ pub enum ModelError {
 impl ModelError {
     /// 是否为提供方明确的上下文窗口超限错误，可在压缩后重试。
     ///
-    /// 生产 provider 会在适配层把 HTTP/SSE 错误归一化为
-    /// [`ModelError::ContextWindowExceeded`]；这里保留对 `Provider` 文本的兜底，
-    /// 以兼容自定义 provider 与旧测试桩。
+    /// 提供方适配层把 HTTP/SSE 错误归一化为 [`ModelError::ContextWindowExceeded`]；
+    /// 会话层只按错误类型判断，不做字符串猜测。
     pub fn is_context_window_exceeded(&self) -> bool {
-        match self {
-            Self::ContextWindowExceeded(_) => true,
-            Self::Provider(message) => context_window_message(message, true),
-            _ => false,
-        }
+        matches!(self, Self::ContextWindowExceeded(_))
     }
 }
 
-/// 判断错误文本是否描述上下文窗口超限；`rejected` 表示已确认是 4xx/错误事件。
-pub(crate) fn context_window_message(message: &str, rejected: bool) -> bool {
-    if !rejected {
-        return false;
-    }
+/// 判断提供方错误文本是否描述上下文窗口超限；调用方只在确认 4xx/错误事件时使用。
+pub(crate) fn context_window_message(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    let mentions_limit = lower.contains("maximum context length")
+    lower.contains("maximum context length")
         || lower.contains("context length")
         || lower.contains("context_length_exceeded")
         || lower.contains("context window")
         || lower.contains("too many tokens")
         || lower.contains("prompt is too long")
-        || lower.contains("input length");
-    mentions_limit
+        || lower.contains("input length")
 }
 
 /// `agent-core` 公共 API 返回的错误。
