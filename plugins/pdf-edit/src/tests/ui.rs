@@ -232,29 +232,59 @@ fn page_maps_structured_edit_errors_back_to_drafts() {
     );
 }
 
+/// 从页面脚本里抠出一个顶层函数的函数体（从 `function <name>(` 到行首那个 `}`）。
+/// 只给「这个函数有没有用到某个 SDK 手段 / 某个字段」这类契约断言用，不解析 JS，
+/// 也**不钉排版**（同一个函数换个折行照样过）。
+fn js_function(script: &str, name: &str) -> String {
+    let needle = format!("function {name}(");
+    let start = script
+        .find(&needle)
+        .unwrap_or_else(|| panic!("页面脚本里应有函数 {name}"));
+    let rest = &script[start..];
+    let end = rest
+        .find("\n}")
+        .unwrap_or_else(|| panic!("函数 {name} 的行首收尾 `}}` 没找到"));
+    rest[..end].to_string()
+}
+
+/// 从页面的 `OBJECT_KINDS` 表里抠出一类对象（`line` / `field` / `image`）那一段声明
+/// —— 票 12 之后「草稿 → `edit` 入参」的拼法（`editArray` + `editItem`）就写在每一类里。
+fn js_kind_spec(script: &str, kind: &str) -> String {
+    let needle = format!("kind: '{kind}',");
+    let start = script
+        .find(&needle)
+        .unwrap_or_else(|| panic!("OBJECT_KINDS 里应有 {kind} 这一类"));
+    let rest = &script[start..];
+    let end = rest
+        .find("\n  },")
+        .unwrap_or_else(|| panic!("{kind} 那段声明的收尾 `  }},` 没找到"));
+    rest[..end].to_string()
+}
+
 #[test]
 fn page_form_field_and_image_drafts_match_the_edit_contract() {
     // 票 10：表单字段按 `type` 出控件（`choice` 只能从 inspect 的 `options` 里选，
     // `signature` / `unknown` 只读并写明原因）；图片只做「上传新图替换」，草稿写成
-    // `images[]` 的 `{id, path: {$blob}}`、不带 `bbox`。钉的是「页面 ↔ 插件契约」这几格，
-    // 页面交互本身由票 13 的 headless 浏览器回归覆盖。
+    // `images[]` 的 `{id, path: {$blob}}`、不带 `bbox`，并且能单独移除。
+    // 这里只钉「页面 ↔ 插件契约」这几格（源码级）；真实的点击 / 落草稿行为由票 13 的
+    // headless 浏览器回归覆盖 —— 控件与 type 的对应关系、草稿值类型只有那边才验得准。
     let script = read_web("pdf-edit.mjs");
     let html = read_web("index.html");
 
-    // 三类可编辑字段各出对应控件，下拉的候选值来自 `fields[].options`（不手填值）。
-    for needle in ["'checkbox'", "'choice'"] {
+    // 三类字段各有一件对应控件：文本框 / 勾选框 / 下拉（下拉不是手填值）。
+    for element in [
+        "<input type=\"text\" id=\"field-text\"",
+        "<input type=\"checkbox\" id=\"field-checkbox\"",
+        "<select id=\"field-choice\"",
+    ] {
         assert!(
-            script.contains(needle),
-            "页面应按字段 type 出控件（缺 {needle}）"
+            html.contains(element),
+            "index.html 应给表单字段出这件控件: {element}"
         );
     }
     assert!(
-        html.contains("<select"),
-        "choice 字段应出下拉（<select>），而不是让人手填值"
-    );
-    assert!(
-        script.contains(".options"),
-        "choice 的候选项应取自 inspect 回来的 fields[].options"
+        script.contains("item.options"),
+        "choice 的候选项应取自 inspect 回来的 fields[].options（不手填值）"
     );
     // signature / unknown 只显示、不可编辑，并且把原因说出来（不静默留个空控件）。
     for kind in ["signature", "unknown"] {
@@ -268,38 +298,49 @@ fn page_form_field_and_image_drafts_match_the_edit_contract() {
         "不可编辑的字段类型要给出原因，而不是留个点不动的控件"
     );
 
-    // 字段草稿进 `fields[]` 的 `{id, value}`，图片草稿进 `images[]` 的 `{id, path: {$blob}}`。
-    let fields_push = script
-        .lines()
-        .find(|line| line.contains("fields.push("))
-        .expect("draftArgs 应把字段草稿拼成 fields[]");
+    // 字段草稿进 `fields[]` 的 `{id, value}`；图片草稿进 `images[]` 的 `{id, path: {$blob}}`、不带 bbox。
+    let field_spec = js_kind_spec(&script, "field");
     assert!(
-        fields_push.contains("id: draft.id") && fields_push.contains("value: draft.value"),
-        "字段草稿应是 {{id, value}}: {fields_push}"
+        field_spec.contains("editArray: 'fields'")
+            && field_spec.contains("id: draft.id")
+            && field_spec.contains("value: draft.value"),
+        "字段草稿应拼成 fields[] 的 {{id, value}}: {field_spec}"
     );
-    let images_push = script
-        .lines()
-        .find(|line| line.contains("images.push("))
-        .expect("draftArgs 应把图片草稿拼成 images[]");
+    let image_spec = js_kind_spec(&script, "image");
     assert!(
-        images_push.contains("blobArg(draft.blobId)"),
-        "图片草稿的 path 应是上传来的 blob: {images_push}"
+        image_spec.contains("editArray: 'images'") && image_spec.contains("blobArg(draft.blobId)"),
+        "图片草稿的 path 应是上传回来的 blob: {image_spec}"
     );
     assert!(
-        !images_push.contains("bbox"),
-        "图片替换草稿不带 bbox（保持原位置与原显示尺寸）: {images_push}"
+        !image_spec.contains("bbox"),
+        "图片替换草稿不带 bbox（保持原位置与原显示尺寸）: {image_spec}"
     );
 
-    // 两个编辑块都在「选中对象」卡里：字段一块、图片一块；图片那块走 uploadBlob 上传新图。
-    for id in ["fieldbar", "imagebar", "image-file"] {
+    // 替换图片才是走 uploadBlob 的那条路（PDF 上传早就有了，不能拿它顶替）；
+    // 上传回来的 blobId 进草稿，替换草稿能单独移除。
+    let replace_image = js_function(&script, "replaceImage");
+    assert!(
+        replace_image.contains("ui.uploadBlob("),
+        "替换图片要走宿主的上传（ui.uploadBlob）: {replace_image}"
+    );
+    assert!(
+        replace_image.contains("blobId"),
+        "草稿要记上传回来的 blobId: {replace_image}"
+    );
+    for needle in [
+        "id=\"image-file\"",
+        "id=\"image-remove\"",
+        "id=\"imagebar\"",
+        "id=\"fieldbar\"",
+    ] {
         assert!(
-            html.contains(&format!("id=\"{id}\"")),
-            "index.html 应有 id={id} 的元素"
+            html.contains(needle),
+            "index.html 应有 {needle} 的元素（图片替换块 / 字段块 / 上传口 / 移除按钮）"
         );
     }
     assert!(
-        script.contains("uploadBlob("),
-        "替换图片要走宿主的上传（ui.uploadBlob）"
+        script.contains("$('image-remove').addEventListener('click'"),
+        "「移除这条草稿」按钮要接上"
     );
 
     // 「新增图片（拖框定位）」是下一版的事：这一版不许出现这个入口。

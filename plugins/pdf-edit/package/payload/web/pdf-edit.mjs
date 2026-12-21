@@ -108,8 +108,11 @@ const state = {
   // 编辑栏上的临时状态（不进草稿）：粗体开关是否点亮、颜色选择器是否动过。
   boldOn: false,
   colorTouched: false,
-  // 草稿（只在内存）：[{ kind, id, page, item, text?, font_size?, color?, weight? }]
-  // 只有改过的字段才存在（undefined = 没改）；上一轮提交失败时多一个 `errors: [原因…]`（标红用）。
+  // 草稿（只在内存），三种形状；上一轮提交失败时多一个 `errors: [原因…]`（标红用）：
+  //   文字行 { kind: 'line', id, page, item, text?, font_size?, color?, weight? }
+  //   字段   { kind: 'field', id, page, item, value }          // text/choice 字符串、checkbox 布尔
+  //   图片   { kind: 'image', id, page, item, blobId, fileName }
+  // 文字行的每个字段只在改过时才存在（undefined = 没改）；字段与图片各只有一个值，改过才有草稿。
   drafts: [],
   // 上一轮提交失败的三处落点：草稿级的挂在各条 `draft.errors` 上（草稿清单 / 叠框 / 对象清单标红），
   // 结构化的但对不上草稿的进 `unmappedErrors`（页面顶部兜底列出），整批级的纯文本原因
@@ -209,6 +212,7 @@ function resetDoc() {
   state.page = 0;
   state.drafts = [];
   clearDraftErrors();
+  closeAllBars();
   clearCommitResult();
   forgetDoc();
   paintErrorMarks();
@@ -247,7 +251,7 @@ function forgetDoc() {
   state.doc = null;
   state.renders = new Map();
   state.selected = null;
-  closeEditBar();
+  closeAllBars();
   paintDoc();
   paintPage();
   paintDrafts();
@@ -307,7 +311,7 @@ async function showPage(page) {
   const next = Math.min(Math.max(0, page), pages.length - 1);
   if (next !== state.page) {
     state.selected = null;
-    closeEditBar();
+    closeAllBars();
   }
   state.page = next;
   paintPage();
@@ -381,19 +385,16 @@ function select(kind, id) {
   // 别让上一次的行 / 字段留在那儿能被「记入」。
   const found = selectedObject();
   if (found) openBarFor(found);
-  else closeEditBar();
+  else closeAllBars();
 }
 
 /** 按对象类型打开对应的编辑块：文字行 / 表单字段 / 图片替换（先全收掉，只留这一块）。 */
 function openBarFor(found) {
-  $('editbar').hidden = true;
-  $('fieldbar').hidden = true;
-  $('imagebar').hidden = true;
+  hideAllBars();
   const kind = found.group.kind;
-  if (kind === 'line') openEditBar(found);
+  if (kind === 'line') openLineBar(found);
   else if (kind === 'field') openFieldBar(found);
-  else if (kind === 'image') openImageBar(found);
-  else closeEditBar();
+  else openImageBar(found);
 }
 
 function clearSelection() {
@@ -402,7 +403,7 @@ function clearSelection() {
   paintStage();
   paintLists();
   paintSelection();
-  closeEditBar();
+  closeAllBars();
 }
 
 /**
@@ -753,6 +754,23 @@ function draftSummary(draft) {
 
 function draftOf(kind, id) {
   return state.drafts.find((d) => d.kind === kind && d.id === id) || null;
+}
+
+/**
+ * 记一条草稿：同 kind + id 已有就原地改（改主意 = 原地改，不新开一条），没有才新建；
+ * 顺手刷新草稿清单 / 标红并说一句。`note` 是接在「已记进草稿：<id>」后面的补充。
+ */
+function putDraft(kind, item, payload, note = '') {
+  const existing = draftOf(kind, item.id);
+  if (existing) {
+    Object.assign(existing, payload);
+    delete existing.errors; // 改过了：上一轮的标红作废（再提交会重新判）
+  } else {
+    state.drafts.push({ kind, id: item.id, page: state.page, item, ...payload });
+  }
+  paintErrorMarks();
+  refreshFailureNote();
+  setStatus(`已记进草稿：${item.id}${note}`);
 }
 
 /** 按 kind + id 在当前页上找对象：`{ group, item }`，找不到是 null。 */
@@ -1217,7 +1235,7 @@ async function afterCommit() {
   clearDraftErrors(); // 提交成功：上一轮的标红作废
   state.drafts = [];
   state.selected = null;
-  closeEditBar();
+  closeAllBars();
   paintErrorMarks();
   await reloadDoc();
   setStatus('提交成功：草稿已清空，视图按新快照刷新。', 'ok');
@@ -1233,6 +1251,7 @@ async function reloadDoc() {
   } catch (error) {
     // 另存出来的那份文件能不能读回来，取决于 read_root 覆不覆盖 write_root。
     forgetDoc();
+    closeAllBars();
     setNotice(
       `提交成功，但新产物读不回来：${explain(errorText(error))}` +
         '（另存出来的文件要能被 inspect 读到，read_root 得覆盖 write_root）。',
@@ -1265,7 +1284,7 @@ function paintBoldControl(item) {
 }
 
 /** 打开文字行编辑器：预填当前值；这条已经有草稿就回填草稿里的值（改主意就是原地改）。 */
-function openEditBar(found) {
+function openLineBar(found) {
   const { group, item } = found;
   const draft = draftOf(group.kind, item.id);
   $('editbar').hidden = false;
@@ -1279,11 +1298,16 @@ function openEditBar(found) {
   paintBoldControl(item);
 }
 
-/** 关掉编辑块（文字行 / 字段 / 图片三块都收），顺手把编辑栏上的临时状态清掉。 */
-function closeEditBar() {
-  $('editbar').hidden = true;
-  $('fieldbar').hidden = true;
-  $('imagebar').hidden = true;
+/** 三块编辑块（文字行 / 字段 / 图片）：收的时候一起收，别再各写一遍。 */
+const EDIT_BARS = ['editbar', 'fieldbar', 'imagebar'];
+
+function hideAllBars() {
+  for (const id of EDIT_BARS) $(id).hidden = true;
+}
+
+/** 关掉编辑块（三块都收），顺手把编辑栏上的临时状态清掉。 */
+function closeAllBars() {
+  hideAllBars();
   state.colorTouched = false;
   state.boldOn = false;
 }
@@ -1310,25 +1334,37 @@ function applyEditBar() {
     else setStatus('这一行没有改动，还没进草稿。');
     return;
   }
-  if (existing) {
-    Object.assign(existing, changes);
-    delete existing.errors; // 改过了：上一轮的标红作废（再提交会重新判）
-  } else {
-    state.drafts.push({ kind: 'line', id: item.id, page: state.page, item, ...changes });
-  }
-  paintErrorMarks();
-  refreshFailureNote();
-  setStatus(`已记进草稿：${item.id}`);
+  putDraft('line', item, changes);
 }
 
 /* ---- 表单字段与图片替换（票 10，同样在「选中对象」卡里） ---------------- */
 
-/** 插件能改写的字段类型（`edit` 只写 text / checkbox / choice 的 /V /AS /I）。 */
-const FIELD_EDITABLE = ['text', 'checkbox', 'choice'];
+/** 插件能改写的三种字段：`row` 是控件那一行，`fill` 把当前值填进控件，`read` 从控件读值。 */
+const FIELD_CONTROLS = {
+  text: {
+    row: 'field-row-text',
+    fill: (item, draft) => {
+      $('field-text').value = String((draft ? draft.value : item.value) ?? '');
+    },
+    read: () => $('field-text').value,
+  },
+  checkbox: {
+    row: 'field-row-checkbox',
+    fill: (item, draft) => {
+      $('field-checkbox').checked = Boolean(draft ? draft.value : item.value);
+    },
+    read: () => $('field-checkbox').checked,
+  },
+  choice: {
+    row: 'field-row-choice',
+    fill: (item, draft) => fillChoiceOptions(item, draft),
+    read: () => $('field-choice').value,
+  },
+};
 
 /** 其余类型只读显示，并把原因写出来（不静默留个点不动的控件）。 */
 const FIELD_READONLY_NOTE =
-  'signature / unknown 这类字段不支持改写：插件只写 text / checkbox / choice 的 /V。';
+  'signature / unknown 这类字段不支持改写：插件只写 text / checkbox / choice 的 /V（勾选还写 /AS、下拉还写 /I）。';
 
 /** 字段值的显示口径：下拉优先显示显示值（导出值不同时括在后面），其余照原样。 */
 function fieldDisplay(item, value) {
@@ -1350,8 +1386,8 @@ function setFieldNote(note) {
  * 返回候选个数 —— 0 表示这个字段没有 `/Opt`，没得选。
  */
 function fillChoiceOptions(item, draft) {
-  const select = $('field-choice');
-  select.textContent = '';
+  const picker = $('field-choice');
+  picker.textContent = '';
   const options = Array.isArray(item.options) ? item.options : [];
   const current = draft ? draft.value : item.value;
   const matched = options.some((option) => option.value === current);
@@ -1361,42 +1397,31 @@ function fillChoiceOptions(item, draft) {
     none.textContent = options.length ? '（先选一个候选值）' : '（这个字段没有 /Opt）';
     none.disabled = true;
     none.selected = true;
-    select.append(none);
+    picker.append(none);
   }
   for (const option of options) {
     const el = document.createElement('option');
     el.value = option.value;
     el.textContent = option.label || option.value;
-    select.append(el);
+    picker.append(el);
   }
-  select.value = matched ? current : '';
+  picker.value = matched ? current : '';
   return options.length;
 }
 
-/** 打开表单字段编辑器：按 `type` 出控件；signature / unknown 只说明不可编辑。 */
+/** 打开表单字段编辑器：按 `type` 查 `FIELD_CONTROLS` 出控件；查不到的类型只说明不可编辑。 */
 function openFieldBar(found) {
   const { group, item } = found;
   const draft = draftOf('field', item.id);
-  const type = item.type || 'unknown';
-  const editable = FIELD_EDITABLE.includes(type);
+  const control = FIELD_CONTROLS[item.type] || null;
   $('fieldbar').hidden = false;
-  $('fieldbar-target').textContent =
-    `${group.label} ${item.id} · ${item.name || '（无名）'} · ${type}`;
-  $('field-row-text').hidden = !(editable && type === 'text');
-  $('field-row-checkbox').hidden = !(editable && type === 'checkbox');
-  $('field-row-choice').hidden = !(editable && type === 'choice');
-  $('field-apply').hidden = !editable;
+  $('fieldbar-target').textContent = `${group.label} ${group.summary(item)}`;
+  for (const entry of Object.values(FIELD_CONTROLS)) $(entry.row).hidden = entry !== control;
+  $('field-apply').hidden = !control;
   $('field-apply').disabled = false;
-  setFieldNote('');
-  if (!editable) {
-    setFieldNote(FIELD_READONLY_NOTE);
-    return;
-  }
-  if (type === 'text') {
-    $('field-text').value = String((draft ? draft.value : item.value) ?? '');
-  } else if (type === 'checkbox') {
-    $('field-checkbox').checked = Boolean(draft ? draft.value : item.value);
-  } else if (!fillChoiceOptions(item, draft)) {
+  setFieldNote(control ? '' : FIELD_READONLY_NOTE);
+  if (!control) return;
+  if (control.fill(item, draft) === 0) {
     setFieldNote('这个下拉字段没有 /Opt 候选值：没有可选项，改不了。');
     $('field-apply').disabled = true;
   }
@@ -1410,31 +1435,26 @@ function applyFieldBar() {
   const found = selectedObject();
   if (!found || found.group.kind !== 'field') return;
   const { item } = found;
-  const type = item.type || 'unknown';
-  let value;
-  if (type === 'text') value = $('field-text').value;
-  else if (type === 'checkbox') value = $('field-checkbox').checked;
-  else if (type === 'choice') {
-    value = $('field-choice').value;
-    if (!value) {
-      setStatus('先从下拉里选一个候选值（只能是这个字段 /Opt 里的项）。');
-      return;
-    }
-  } else return;
+  const control = FIELD_CONTROLS[item.type] || null;
+  if (!control) {
+    setStatus(FIELD_READONLY_NOTE);
+    return;
+  }
+  const value = control.read();
+  if (item.type === 'choice' && !value) {
+    setStatus('先从下拉里选一个候选值（只能是这个字段 /Opt 里的项）。');
+    return;
+  }
   const existing = draftOf('field', item.id);
   if (value === item.value) {
     if (existing) removeDraft(existing);
     else setStatus('这个字段没有改动，还没进草稿。');
     return;
   }
-  if (existing) existing.value = value;
-  else state.drafts.push({ kind: 'field', id: item.id, page: state.page, item, value });
-  paintErrorMarks();
-  refreshFailureNote();
-  setStatus(`已记进草稿：${item.id}`);
+  putDraft('field', item, { value });
 }
 
-function paintImageNote(draft) {
+function paintImageControls(draft) {
   $('image-remove').hidden = !draft;
   $('image-note').textContent = draft
     ? `已选新图：${draft.fileName}（提交时保持原位置与原显示尺寸）`
@@ -1445,9 +1465,9 @@ function paintImageNote(draft) {
 function openImageBar(found) {
   const { group, item } = found;
   $('imagebar').hidden = false;
-  $('imagebar-target').textContent = `${group.label} ${item.id} · ${item.name || '（无名）'}`;
+  $('imagebar-target').textContent = `${group.label} ${group.summary(item)}`;
   $('image-file').value = '';
-  paintImageNote(draftOf('image', item.id));
+  paintImageControls(draftOf('image', item.id));
 }
 
 function isReplaceableImage(file) {
@@ -1472,25 +1492,8 @@ async function replaceImage(file) {
   setStatus(`上传新图 ${file.name}…`);
   try {
     const meta = await ui.uploadBlob(file);
-    const { item } = found;
-    const existing = draftOf('image', item.id);
-    if (existing) {
-      existing.blobId = meta.id;
-      existing.fileName = file.name;
-    } else {
-      state.drafts.push({
-        kind: 'image',
-        id: item.id,
-        page: state.page,
-        item,
-        blobId: meta.id,
-        fileName: file.name,
-      });
-    }
-    paintErrorMarks();
-    refreshFailureNote();
-    paintImageNote(draftOf('image', item.id));
-    setStatus(`已记进草稿：${item.id} 换成 ${file.name}`, 'ok');
+    putDraft('image', found.item, { blobId: meta.id, fileName: file.name }, ` 换成 ${file.name}`);
+    paintImageControls(draftOf('image', found.item.id));
   } catch (error) {
     setStatus(`上传新图失败：${explain(errorText(error))}`, 'bad');
   } finally {
@@ -1575,11 +1578,11 @@ function bind() {
     state.colorTouched = true;
   });
   $('edit-apply').addEventListener('click', applyEditBar);
-  $('edit-cancel').addEventListener('click', closeEditBar);
+  $('edit-cancel').addEventListener('click', closeAllBars);
 
   // 表单字段：按 type 出的控件（下拉只能是 options 里的项）→ 记入草稿 / 取消。
   $('field-apply').addEventListener('click', applyFieldBar);
-  $('field-cancel').addEventListener('click', closeEditBar);
+  $('field-cancel').addEventListener('click', closeAllBars);
   // 图片替换：选好新图就上传成 blob 并记草稿；草稿可单独移除。
   $('image-file').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
