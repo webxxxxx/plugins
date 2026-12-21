@@ -257,7 +257,7 @@ async fn max_sessions_counts_read_only_and_frees_on_close_drop_cancel() {
 }
 
 #[tokio::test]
-async fn duplicate_resumes_are_tracked_separately() {
+async fn duplicate_resume_of_open_session_is_rejected_without_leaking_quota() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("ws");
     create_dir(&workspace);
@@ -272,11 +272,21 @@ async fn duplicate_resumes_are_tracked_separately() {
     drop(original);
 
     let first = core.resume_session(session_id).await.expect("first resume");
+    let rejected = core.resume_session(session_id).await;
+    assert!(
+        matches!(
+            rejected,
+            Err(CoreError::SessionStore(
+                agent_core::SessionStoreError::SessionExists(id)
+            )) if id == session_id
+        ),
+        "同一会话已有句柄时再次 resume 必须拒绝"
+    );
+    first.close();
     let second = core
         .resume_session(session_id)
         .await
-        .expect("second resume");
-    first.close();
+        .expect("closing handle allows resume again");
     let third = core
         .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
         .await

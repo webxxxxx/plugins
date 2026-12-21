@@ -344,7 +344,7 @@ impl Core {
             .inner
             .deps
             .registry
-            .reserve(lease, SessionKind::TopLevel)?;
+            .reserve(session_id, lease, SessionKind::TopLevel)?;
         let next_turn = next_turn_from_records(&loaded.records);
         let messages = repair_interrupted_tool_calls(loaded.messages);
         let messages = apply_tool_result_prunes(messages, &loaded.records);
@@ -441,18 +441,38 @@ pub(crate) async fn open_session_with_kind(
     } else {
         lease_for(options.access, &options.workspace)?
     };
-    let registration = deps.registry.reserve(lease, kind)?;
+    let registration = deps.registry.reserve(id, lease, kind)?;
+    let mut reservation = ReservationGuard {
+        registry: Arc::clone(&deps.registry),
+        registration,
+        committed: false,
+    };
     let meta = SessionMeta {
         id,
         workspace: options.workspace,
         access: options.access,
         root_session_id,
     };
-    if let Err(error) = deps.store.create_session(meta.clone()).await {
-        deps.registry.release(registration);
-        return Err(error.into());
-    }
+    deps.store
+        .create_session(meta.clone())
+        .await
+        .map_err(CoreError::from)?;
+    reservation.committed = true;
     Ok(Session::new(meta, deps, registration, root_session_id))
+}
+
+struct ReservationGuard {
+    registry: Arc<CoreRegistry>,
+    registration: u64,
+    committed: bool,
+}
+
+impl Drop for ReservationGuard {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.registry.release(self.registration);
+        }
+    }
 }
 
 fn lease_for(
