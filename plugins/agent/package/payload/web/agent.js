@@ -1892,6 +1892,7 @@ function cacheHitSummary(usage) {
 const CONTEXT_MAINTENANCE_LABELS = {
   tool_result_pruned: '工具结果已修剪',
   tool_result_spilled: '工具结果已写入 spill',
+  tool_result_deduped: '重复工具结果已省略',
   summary_retry: '摘要重试',
   summary_recovered: '摘要恢复成功',
   summary_degraded: '摘要降级',

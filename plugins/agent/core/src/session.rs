@@ -1,11 +1,13 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::{FutureExt, Stream, StreamExt};
 use serde_json::Value;
@@ -107,9 +109,22 @@ pub(crate) struct SessionInner {
     notes_path: Option<PathBuf>,
     /// 当前会话已加载的技能名（按加载顺序）；用于重复加载提示与压缩后重挂。
     loaded_skills: StdMutex<Vec<String>>,
+    /// 近期已写入 spill 的工具结果指纹，仅会话内内存保存，用于跨轮去重。
+    recent_tool_outputs: StdMutex<VecDeque<RecentToolOutput>>,
 }
 
 const MAX_ACTIVATED_TOOLS: usize = 8;
+const RECENT_TOOL_OUTPUTS_LIMIT: usize = 64;
+
+#[derive(Clone)]
+struct RecentToolOutput {
+    tool_name: String,
+    chars: usize,
+    hash: u64,
+    spill_path: PathBuf,
+    tool_call_id: String,
+    recorded_at: Instant,
+}
 
 struct SessionDynamicActivator {
     activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
@@ -251,6 +266,7 @@ impl Session {
             spill,
             notes_path,
             loaded_skills: StdMutex::new(loaded_skills),
+            recent_tool_outputs: StdMutex::new(VecDeque::new()),
         });
         deps.registry.commit(registration, Arc::downgrade(&inner));
         Self { inner }
@@ -2709,6 +2725,63 @@ impl SessionInner {
         let Some(spill) = &self.spill else {
             return (content, None);
         };
+        let content_hash = {
+            let mut hasher = DefaultHasher::new();
+            content.hash(&mut hasher);
+            hasher.finish()
+        };
+        let ttl_secs = policy.dedupe_ttl_secs;
+        let now = Instant::now();
+        if ttl_secs > 0 && !is_error {
+            let candidates = {
+                let mut recent = self
+                    .recent_tool_outputs
+                    .lock()
+                    .expect("recent tool outputs lock poisoned");
+                recent.retain(|entry| {
+                    now.duration_since(entry.recorded_at) <= Duration::from_secs(ttl_secs)
+                        && entry.spill_path.exists()
+                });
+                recent
+                    .iter()
+                    .filter(|entry| {
+                        entry.tool_name == tool_name
+                            && entry.chars == before_chars
+                            && entry.hash == content_hash
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            for entry in candidates {
+                if let Ok(saved) = tokio::fs::read(&entry.spill_path).await {
+                    if saved == content.as_bytes() {
+                        let age = now.duration_since(entry.recorded_at).as_secs();
+                        let stub = format!(
+                            "[... tool result duplicate: 与 {age} 秒前调用 {tool_name}（{}）的输出字节级一致，已省略重复内容；完整原文保存在: {} ...]\n[... {SPILL_READ_HINT} to inspect it ...]",
+                            entry.tool_call_id,
+                            entry.spill_path.display()
+                        );
+                        let before_tokens =
+                            estimate_context_tokens(&[Message::tool(tool_call_id, &content)]);
+                        let after_tokens =
+                            estimate_context_tokens(&[Message::tool(tool_call_id, &stub)]);
+                        let action = MaintenanceAction {
+                            kind: "tool_result_deduped",
+                            detail: format!(
+                                "{tool_name}（{tool_call_id}）与 {age} 秒前调用 {} 输出完全一致，已省略重复内容",
+                                entry.tool_call_id
+                            ),
+                            tokens_before: Some(before_tokens),
+                            tokens_after: Some(after_tokens),
+                            chars_before: Some(before_chars),
+                            chars_after: Some(stub.chars().count()),
+                            spill_path: Some(entry.spill_path.display().to_string()),
+                        };
+                        return (stub, Some(action));
+                    }
+                }
+            }
+        }
         let label = format!("{tool_name}-{tool_call_id}");
         let preview_path = spill.preview_path_for(&label);
         let placeholder = spill_preview(
@@ -2746,6 +2819,27 @@ impl SessionInner {
                     chars_after: Some(after_chars),
                     spill_path: Some(file.path.display().to_string()),
                 };
+                if ttl_secs > 0 && !is_error {
+                    let mut recent = self
+                        .recent_tool_outputs
+                        .lock()
+                        .expect("recent tool outputs lock poisoned");
+                    recent.retain(|entry| {
+                        Instant::now().duration_since(entry.recorded_at)
+                            <= Duration::from_secs(ttl_secs)
+                    });
+                    while recent.len() >= RECENT_TOOL_OUTPUTS_LIMIT {
+                        recent.pop_front();
+                    }
+                    recent.push_back(RecentToolOutput {
+                        tool_name: tool_name.to_string(),
+                        chars: before_chars,
+                        hash: content_hash,
+                        spill_path: file.path.clone(),
+                        tool_call_id: tool_call_id.to_string(),
+                        recorded_at: Instant::now(),
+                    });
+                }
                 (preview, Some(action))
             }
             Err(_) => (content, None),

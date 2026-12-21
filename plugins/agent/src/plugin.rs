@@ -866,6 +866,7 @@ fn context_policy_json(policy: &ContextPolicy) -> Value {
         "spill_enabled": policy.spill_enabled,
         "prune_enabled": policy.prune_enabled,
         "compaction_enabled": policy.compaction_enabled,
+        "dedupe_ttl_secs": policy.dedupe_ttl_secs,
         "skill_max_chars": policy.skill_max_chars,
         "skill_reload_budget_chars": policy.skill_reload_budget_chars,
         "session_notes_max_chars": policy.session_notes_max_chars,
@@ -1745,6 +1746,7 @@ fn context_policy_from_config(config: &Config) -> ContextPolicy {
         .with_skill_limits(config.skill_max_chars, config.skill_reload_budget_chars)
         .with_session_notes_max_chars(config.session_notes_max_chars)
         .with_summary_max_retries(config.summary_max_retries)
+        .with_dedupe_ttl_secs(config.context_dedupe_ttl_secs)
         .with_context_toggles(
             config.context_spill_enabled,
             config.context_prune_enabled,
@@ -10145,6 +10147,7 @@ mod tests {
         assert_eq!(state["context_policy"]["spill_enabled"], true);
         assert_eq!(state["context_policy"]["prune_enabled"], true);
         assert_eq!(state["context_policy"]["compaction_enabled"], true);
+        assert_eq!(state["context_policy"]["dedupe_ttl_secs"], 600);
         assert_eq!(state["context_maintenance"][0]["kind"], "tool_result_pruned");
         assert_eq!(state["context_maintenance"][0]["at_ms"], 42);
         assert_eq!(state["context_savings"]["events"], 1);
