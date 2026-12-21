@@ -901,6 +901,7 @@ dependencies = [
  "pdf_oxide",
  "serde_json",
  "svcd-plugin",
+ "ttf-parser",
 ]
 
 [[package]]

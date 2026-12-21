@@ -1,0 +1,172 @@
+//! 02 的测试：写回边界与参数校验。
+//! 只走外部接口：配置 pdf-edit（read_root / write_root / max_bytes），调 inspect / edit，
+//! 看返回与输出文件。
+
+use super::*;
+use crate::PdfEdit;
+use serde_json::json;
+use std::fs;
+
+#[test]
+fn read_root_relative_path_is_resolved() {
+    let root = tmpdir("readroot");
+    write_min_pdf(&root.join("a.pdf"));
+    let mut app = PdfEdit::from_config(Some(&json!({ "read_root": root.to_string_lossy() })))
+        .expect("config");
+
+    let out = app.call("inspect", &json!({ "path": "a.pdf" }));
+    assert!(!is_error(&out), "read_root 相对路径应能解析: {}", show(&out));
+    assert!(text_of(&out).contains("\"page_count\":1"));
+}
+
+#[test]
+fn read_root_escape_is_rejected() {
+    let base = tmpdir("escape");
+    let root = base.join("sub");
+    fs::create_dir_all(&root).unwrap();
+    let mut app = PdfEdit::from_config(Some(&json!({ "read_root": root.to_string_lossy() })))
+        .expect("config");
+
+    let out = app.call("inspect", &json!({ "path": "../escape.pdf" }));
+    assert!(is_error(&out), "越界 (..) 应拒绝: {}", show(&out));
+}
+
+#[test]
+fn missing_path_is_error() {
+    let mut app = PdfEdit::from_config(Some(&json!({}))).expect("config");
+    let out = app.call("inspect", &json!({}));
+    assert!(is_error(&out), "缺 path 应是 error: {}", show(&out));
+}
+
+#[test]
+fn oversize_file_is_rejected() {
+    let root = tmpdir("maxbytes");
+    write_min_pdf(&root.join("big.pdf"));
+    let mut app = PdfEdit::from_config(Some(&json!({ "max_bytes": 1 }))).expect("config");
+
+    let out = app.call("inspect", &json!({ "path": root.join("big.pdf").to_string_lossy() }));
+    assert!(is_error(&out), "超过 max_bytes 应拒绝: {}", show(&out));
+}
+
+#[test]
+fn edit_default_saves_under_write_root() {
+    let root = tmpdir("writeroot");
+    let read_root = root.join("in");
+    let write_root = root.join("out");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&write_root).unwrap();
+    write_min_pdf(&read_root.join("a.pdf"));
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+        "write_root": write_root.to_string_lossy(),
+    })))
+    .expect("config");
+
+    let out = app.call("edit", &json!({ "path": "a.pdf" }));
+    assert!(!is_error(&out), "edit 应成功: {}", show(&out));
+    assert!(write_root.join("a.pdf").exists(), "edit 默认另存到 write_root/a.pdf");
+    assert!(read_root.join("a.pdf").exists(), "原文件保留");
+}
+
+#[test]
+fn edit_refuses_overwrite_by_default() {
+    let root = tmpdir("overwrite");
+    let read_root = root.join("in");
+    let write_root = root.join("out");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&write_root).unwrap();
+    write_min_pdf(&read_root.join("a.pdf"));
+    fs::write(write_root.join("a.pdf"), b"x").unwrap();
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+        "write_root": write_root.to_string_lossy(),
+    })))
+    .expect("config");
+
+    let out = app.call("edit", &json!({ "path": "a.pdf" }));
+    assert!(is_error(&out), "目标已存在且未 overwrite 应报错: {}", show(&out));
+
+    let out2 = app.call("edit", &json!({ "path": "a.pdf", "overwrite": true }));
+    assert!(!is_error(&out2), "overwrite:true 应允许覆盖: {}", show(&out2));
+}
+
+#[test]
+fn edit_explicit_out_path_is_honoured() {
+    let root = tmpdir("outpath");
+    let read_root = root.join("in");
+    fs::create_dir_all(&read_root).unwrap();
+    write_min_pdf(&read_root.join("a.pdf"));
+    let target = root.join("custom-out.pdf");
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+    })))
+    .expect("config");
+
+    let out = app.call("edit", &json!({
+        "path": "a.pdf",
+        "out": target.to_string_lossy(),
+    }));
+    assert!(!is_error(&out), "显式 out 应可写: {}", show(&out));
+    assert!(target.exists(), "out 路径应生成文件");
+}
+
+#[test]
+fn edit_writes_atomically_no_temp_leftover() {
+    let root = tmpdir("atomic");
+    let read_root = root.join("in");
+    let write_root = root.join("out");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&write_root).unwrap();
+    write_min_pdf(&read_root.join("a.pdf"));
+
+    let mut app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+        "write_root": write_root.to_string_lossy(),
+    })))
+    .expect("config");
+
+    let out = app.call("edit", &json!({ "path": "a.pdf" }));
+    assert!(!is_error(&out), "{}", show(&out));
+
+    let leftovers: Vec<_> = fs::read_dir(&write_root)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "不应留下临时文件: {leftovers:?}");
+}
+
+#[test]
+fn edit_lock_serializes_same_path() {
+    let root = tmpdir("lock");
+    let read_root = root.join("in");
+    let write_root = root.join("out");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&write_root).unwrap();
+    write_min_pdf(&read_root.join("a.pdf"));
+
+    let app = std::sync::Arc::new(std::sync::Mutex::new(
+        PdfEdit::from_config(Some(&json!({
+            "read_root": read_root.to_string_lossy(),
+            "write_root": write_root.to_string_lossy(),
+        })))
+        .expect("config"),
+    ));
+
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let app = app.clone();
+        handles.push(std::thread::spawn(move || {
+            let mut a = app.lock().unwrap();
+            a.call("edit", &json!({ "path": "a.pdf", "overwrite": true }))
+        }));
+    }
+    for h in handles {
+        let out = h.join().unwrap();
+        assert!(!is_error(&out), "并发 edit 应成功: {}", show(&out));
+    }
+    assert!(write_root.join("a.pdf").exists());
+}
