@@ -15,9 +15,9 @@ use tokio::task::JoinSet;
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
-    assemble_context, estimate_context_tokens, estimate_request_tokens, ContextPolicy, ContextState,
-    ContextUsage, RestoredContext, summary_contains_tool_markup, ACTIVE_STATE_PREFIX,
-    SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
+    assemble_context, estimate_context_tokens, estimate_request_tokens, summary_system_message,
+    ContextPolicy, ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
+    ACTIVE_STATE_PREFIX, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };
 use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
@@ -1406,6 +1406,61 @@ impl SessionInner {
         }
     }
 
+    /// 构造摘要请求消息。
+    ///
+    /// 首次尝试优先复用与主请求完全一致的“系统提示 + 已有摘要 + 活跃状态 +
+    /// 待摘要旧消息”热前缀，把摘要指令追加在末尾，让辅助摘要调用成为原会话的
+    /// 真实前缀（对齐 DSH）；精确前缀估算超过安全上限、重试或溢出恢复时，回退到
+    /// “系统提示 + 摘要指令 + 有界旧消息”的截断模式，避免摘要请求自身溢出。
+    #[allow(clippy::too_many_arguments)]
+    fn summary_request_messages(
+        &self,
+        summary: Option<&str>,
+        active_state: Option<&str>,
+        old_messages: &[Message],
+        retry_note: Option<&'static str>,
+        policy: ContextPolicy,
+        budget_divisor: usize,
+        tool_specs: &[ToolSpec],
+    ) -> Vec<Message> {
+        if budget_divisor == 1 {
+            let mut exact = self.context_messages();
+            if let Some(previous) = summary.filter(|summary| !summary.is_empty()) {
+                exact.push(summary_system_message(previous));
+            }
+            if let Some(active) = active_state.filter(|active| !active.is_empty()) {
+                exact.push(Message::system(active));
+            }
+            exact.extend(old_messages.iter().cloned());
+            exact.push(Message::system(SUMMARY_INSTRUCTION));
+            if let Some(note) = retry_note {
+                exact.push(Message::system(note));
+            }
+            let safe_limit = policy
+                .context_window
+                .saturating_sub(policy.output_reserve_tokens);
+            if safe_limit > 0 && estimate_request_tokens(&exact, tool_specs) <= safe_limit {
+                return exact;
+            }
+        }
+        let mut bounded = self.context_messages();
+        bounded.push(Message::system(SUMMARY_INSTRUCTION));
+        if let Some(note) = retry_note {
+            bounded.push(Message::system(note));
+        }
+        if let Some(previous) = summary {
+            let budget = (summary_char_budget(policy) / budget_divisor.max(1)).max(1_000);
+            let previous = truncate_summary_text(previous, (budget / 4).max(1_000));
+            bounded.push(Message::system(format!("已有摘要：\n{previous}")));
+        }
+        bounded.extend(bounded_summary_messages(
+            old_messages,
+            policy,
+            budget_divisor,
+        ));
+        bounded
+    }
+
     async fn maybe_compact(
         &self,
         turn_id: TurnId,
@@ -1629,22 +1684,15 @@ impl SessionInner {
                     Some((fallback, tokens_after, accumulated_summary_usage));
                 break;
             }
-            let mut summary_messages = self.context_messages();
-            summary_messages.push(Message::system(SUMMARY_INSTRUCTION));
-            if let Some(note) = retry_note {
-                summary_messages.push(Message::system(note));
-            }
-            if let Some(previous) = &summary {
-                let budget =
-                    (summary_char_budget(policy) / budget_divisor.max(1)).max(1_000);
-                let previous = truncate_summary_text(previous, (budget / 4).max(1_000));
-                summary_messages.push(Message::system(format!("已有摘要：\n{previous}")));
-            }
-            summary_messages.extend(bounded_summary_messages(
+            let summary_messages = self.summary_request_messages(
+                summary.as_deref(),
+                active_state.as_deref(),
                 old_messages,
+                retry_note,
                 policy,
                 budget_divisor,
-            ));
+                &tool_specs,
+            );
             let mut summary_request = ModelRequest::new(summary_messages, cancel.clone());
             if !tool_specs.is_empty() {
                 summary_request = summary_request
