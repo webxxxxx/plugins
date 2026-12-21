@@ -4,7 +4,7 @@ use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex as StdMutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -226,6 +226,8 @@ pub struct JsonlSessionStore {
     io_lock: AsyncMutex<()>,
     /// 新写入 blob 的保护宽限期，避免写后尚未 append 引用时被 GC 删除。
     blob_grace: Duration,
+    /// 已写入但尚未被 append 引用的 blob（带写入时刻），GC/删除会话时保护。
+    inflight_blobs: StdMutex<HashMap<String, Instant>>,
 }
 
 impl JsonlSessionStore {
@@ -237,6 +239,7 @@ impl JsonlSessionStore {
             valid_tails: StdMutex::new(HashMap::new()),
             io_lock: AsyncMutex::new(()),
             blob_grace: Duration::from_secs(300),
+            inflight_blobs: StdMutex::new(HashMap::new()),
         }
     }
 
@@ -338,15 +341,27 @@ impl JsonlSessionStore {
             if !valid_blob_id(&blob_id) || referenced.contains(&blob_id) {
                 continue;
             }
+            let inflight = self
+                .inflight_blobs
+                .lock()
+                .expect("inflight blobs lock poisoned")
+                .get(&blob_id)
+                .is_some_and(|written| written.elapsed() < Duration::from_secs(60));
+            if inflight {
+                continue;
+            }
             if respect_grace && !self.blob_grace.is_zero() {
-                if let Ok(modified) = entry.metadata().await.and_then(|meta| meta.modified()) {
-                    if SystemTime::now()
-                        .duration_since(modified)
-                        .map(|age| age < self.blob_grace)
-                        .unwrap_or(false)
-                    {
-                        continue;
+                match entry.metadata().await.and_then(|meta| meta.modified()) {
+                    Ok(modified) => {
+                        if SystemTime::now()
+                            .duration_since(modified)
+                            .map(|age| age < self.blob_grace)
+                            .unwrap_or(false)
+                        {
+                            continue;
+                        }
                     }
+                    Err(_) => continue,
                 }
             }
             match tokio::fs::remove_file(entry.path()).await {
@@ -392,6 +407,11 @@ impl SessionStore for JsonlSessionStore {
     ) -> Result<(), SessionStoreError> {
         let _guard = self.io_lock.lock().await;
         let transcript = self.transcript_path(session_id);
+        let record_blob_refs: Vec<String> = record
+            .blob_refs()
+            .into_iter()
+            .map(|blob_id| blob_id.as_str().to_string())
+            .collect();
         let mut value = serde_json::to_value(&record)
             .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
         let object = value.as_object_mut().ok_or_else(|| {
@@ -450,6 +470,15 @@ impl SessionStore for JsonlSessionStore {
             .lock()
             .expect("valid tail lock poisoned")
             .insert(session_id, new_len);
+        if !record_blob_refs.is_empty() {
+            let mut inflight = self
+                .inflight_blobs
+                .lock()
+                .expect("inflight blobs lock poisoned");
+            for blob_id in record_blob_refs {
+                inflight.remove(&blob_id);
+            }
+        }
         Ok(())
     }
 
@@ -541,6 +570,10 @@ impl SessionStore for JsonlSessionStore {
         tokio::fs::write(blobs_dir.join(blob_id.as_str()), bytes)
             .await
             .map_err(io_error)?;
+        self.inflight_blobs
+            .lock()
+            .expect("inflight blobs lock poisoned")
+            .insert(blob_id.as_str().to_string(), Instant::now());
         Ok(blob_id)
     }
 
