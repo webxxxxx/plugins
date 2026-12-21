@@ -95,6 +95,9 @@ docx/pdf 等转成 Markdown）和 `photocraft`（图片编辑）。我需要一�
   （`/P` 的 modify contents 位为 0）/ `[encrypted_no_writeback]`（空密码可开、权限也允许修改，
   但文件仍是加密的，本插件不做解密后写回）。判据落在 `lopdf` 侧（`was_encrypted()` /
   `is_encrypted()` / `encryption_state.permissions()`），不放在 `pdf_oxide` 上。
+  另两条也用稳定短语开头：`[too_large]`（文件超 `max_bytes`，`inspect` / `edit` / `render` 共用
+  那道闸门，所以三条能力都会这么报）与 `[render_too_many_pixels]`（`render` 单页超 16 MP，
+  要求降 dpi；网页端靠这个短语给「用 72 dpi 重试」的入口）。页面按短语认，不按中文句子认。
 - **已知缺口**（如实记录，尚未落票）：
   - `/Rotate` 未归一化：`lines[]` / `fields[]` / `images[]` 的 bbox 与 `edit` 的 `bbox` 入参
     都只按 CropBox/MediaBox 的原点与页高换算，旋转页的坐标对不上视觉位置；网页编辑器（待实现）

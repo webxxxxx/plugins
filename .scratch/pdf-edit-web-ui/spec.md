@@ -90,11 +90,11 @@ labels: ["ready-for-agent", "enhancement"]
   `structuredContent.$blob`，插件带不出那六个字段（`ToolOutcome::Blob` 只有 path/name/mime）。
   所以「保存（blob）」这条路径**拿不到计数与 `warnings`**，只有「另存（file）」能拿到 —— 票 11
   要么把计数显示限定在另存路径，要么先扩 SDK 让 blob 结果带载荷，二者选一。
-- **实测约束（票 07 落地时发现）**：`render` 的 `$blob` 要显示成图片，页面需要一个能喂给
-  `<img src>` 的地址；而 `plugin-ui.mjs` 只给了 `downloadBlob`（会触发浏览器下载），没暴露 blob 的
-  URL 或字节。票 07 用宿主内容库路径 `/api/v1/blobs/<id>`（与 SDK 内部同一条路径，`webxui` 也是
-  这么取图的），所以页面里有**这一处**绝对路径，其余全是相对路径。要彻底消掉，得给
-  `sdk/web/plugin-ui.mjs` 加一个 `blobUrl()` 再 `plugin-tools sync` 全部插件的 vendored 副本。
+- **实测约束（票 07 落地时解决）**：`render` 的 `$blob` 要显示成图片，页面需要一个能喂给
+  `<img src>` 的地址；而 `plugin-ui.mjs` 原本只给了 `downloadBlob`（会触发浏览器下载），没暴露
+  blob 的 URL。票 07 给 `sdk/web/plugin-ui.mjs` 加了 `blobUrl(id)`（返回宿主内容库
+  `/api/v1/blobs/<id>`，并像 `downloadBlob` 一样校验 id 形状），再 `plugin-tools sync` 刷各插件的
+  vendored 副本；页面因此只用 SDK 的手段，**没有任何硬编码的绝对路径**。
 
 ### 边界与已知缺口
 - `max_bytes` 超限、加密 / 权限受限、扫描页（`ocr_suggested`）都只做**提示与降级**，不新做 OCR、不做解密。

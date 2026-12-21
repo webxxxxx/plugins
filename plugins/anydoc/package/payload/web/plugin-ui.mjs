@@ -488,6 +488,22 @@ export function pluginUI(options = {}) {
     return downloadFrom(FILES, id, filename);
   }
 
+  /**
+   * URL of a blob on the host's content store, for a page that wants to *show*
+   * it rather than download it (`<img src>`, `<video src>`, `fetch`).
+   *
+   * `downloadBlob` streams the bytes and then triggers a browser save, which is
+   * the wrong thing for a page that is only rendering them; this hands back the
+   * address and leaves the request to the element. The store is same-origin and
+   * cookie-authenticated, so no token travels here.
+   */
+  function blobUrl(id) {
+    if (!CONTENT_ID.test(id)) {
+      throw new PluginRpcError(-32602, `not a content id: ${id}`);
+    }
+    return `${BLOBS}/${id}`;
+  }
+
   async function downloadFrom(base, id, filename) {
     if (!CONTENT_ID.test(id)) {
       throw new PluginRpcError(-32602, `not a content id: ${id}`);
@@ -526,6 +542,7 @@ export function pluginUI(options = {}) {
     abortUpload,
     downloadBlob,
     downloadFile,
+    blobUrl,
     blobArg,
     fileArg,
   };

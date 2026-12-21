@@ -11,7 +11,7 @@
   <div class="brand">
     <div>
       <h1>PDF 编辑</h1>
-      <p class="sub">上传一份 PDF，按需渲染当前页，逐页看能不能改；改动会先攒成草稿再一次提交。</p>
+      <p class="sub">上传一份 PDF，按需渲染当前页，逐页看能不能改。</p>
     </div>
   </div>
   <div class="head-meta">
@@ -52,7 +52,7 @@
       <span class="spacer"></span>
       <span class="muted" id="render-state"></span>
     </div>
-    <div class="canvas" id="canvas">
+    <div class="canvas">
       <img id="page-image" alt="" hidden>
       <p class="page-hint" id="page-hint">上传一份 PDF，页面会把当前页渲染在这里。</p>
       <button type="button" class="ghost small" id="retry-low-dpi" hidden>用 72 dpi 重试</button>
@@ -60,7 +60,7 @@
     <p class="status" id="status"></p>
   </section>
 
-  <aside class="inspector" id="inspector">
+  <aside class="inspector">
     <section class="card">
       <div class="card-head"><strong>页状态</strong></div>
       <dl class="facts" id="page-facts"></dl>

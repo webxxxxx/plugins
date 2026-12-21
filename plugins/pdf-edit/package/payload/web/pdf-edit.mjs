@@ -2,22 +2,18 @@
 //
 // 叠框点选、草稿与保存由后续票补上；这里只有骨架与第一阶段（User Stories 1–5、10–12）。
 //
-// 文件怎么进来：浏览器先 POST /api/v1/blobs（plugin-ui.mjs 的 uploadBlob），拿到
-// `sha256:…`；调用 inspect / render 时把 `{"$blob": id}` 塞进 path，宿主把它解析成
+// 文件怎么进来：浏览器先把文件上传成宿主内容库里的一个 blob（plugin-ui.mjs 的 uploadBlob），
+// 拿到 `sha256:…`；调用 inspect / render 时把 `ui.blobArg(id)` 塞进 path，宿主把它解析成
 // `{"$blob": id, "path": …}` 的临时只读副本再交给插件 —— 控制帧里始终只有小 JSON。
 import { pluginUI } from './plugin-ui.mjs';
 
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
 
-// 宿主内容库（blob store）的路径：渲染出的 PNG 靠它取字节塞进 <img>。
-// 它是宿主 API，不是本插件的反代前缀（那一段由页面相对路径自己解决）。
-const BLOB_STORE = '/api/v1/blobs/';
-
 // render 的缺省 dpi（与插件侧一致，页面不传 dpi 时就是这个值）。
 const DEFAULT_DPI = 144;
-// 大页渲染慢：单次调用的宿主默认超时是 30 秒，渲染给足时间。
-const RENDER_TIMEOUT_MS = 120000;
+// 大页渲染慢：单次调用的宿主默认超时是 30 秒，inspect / render 都给足时间。
+const CALL_TIMEOUT_MS = 120000;
 
 const state = {
   file: null, // { name, size }
@@ -55,7 +51,11 @@ function formatBytes(bytes) {
   return (bytes / 1048576).toFixed(1) + ' MiB';
 }
 
-/** 插件 / 宿主给的错误文本 → 用户能看懂的原因；认不出来的照原文显示。 */
+/**
+ * 插件 / 宿主给的错误文本 → 用户能看懂的原因；认不出来的照原文显示。
+ * 认的是插件侧的**稳定短语**（`[need_password]` / `[too_large]` / `[render_too_many_pixels]` …），
+ * 不靠中文句子：句子会改写，短语不会。
+ */
 function explain(message) {
   const text = String(message || '').trim();
   if (text.includes('[need_password]')) {
@@ -67,9 +67,14 @@ function explain(message) {
   if (text.includes('[encrypted_no_writeback]')) {
     return '这份 PDF 是加密文件：本插件不做解密后写回（[encrypted_no_writeback]）。';
   }
-  const tooBig = text.match(/超过大小上限（(\d+) > (\d+) 字节）/);
-  if (tooBig) {
-    return `文件 ${formatBytes(Number(tooBig[1]))}，超过插件的 max_bytes 上限（${formatBytes(Number(tooBig[2]))}）。`;
+  if (text.includes('[too_large]')) {
+    const pair = text.match(/（(\d+) > (\d+) 字节）/);
+    if (!pair) return '文件超过插件的 max_bytes 上限（[too_large]）。';
+    return `文件 ${formatBytes(Number(pair[1]))}，超过插件的 max_bytes 上限（${formatBytes(Number(pair[2]))}）。`;
+  }
+  if (text.includes('[render_too_many_pixels]')) {
+    // 插件自己那句话已经说清了要多少像素、让调用方降 dpi；这里只把机器短语剥掉。
+    return text.replace('[render_too_many_pixels]', '').trim();
   }
   if (/blob/i.test(text) && /not found|expired|过期/i.test(text)) {
     return '源文件已过期（blob 只有 2 小时有效），请重新上传这份 PDF。';
@@ -112,13 +117,18 @@ async function openFile(file) {
     setStatus('读取文档结构…');
     const text = await ui.invoke(
       'inspect',
-      { path: { $blob: meta.id } },
-      { timeoutMs: RENDER_TIMEOUT_MS },
+      { path: ui.blobArg(meta.id) },
+      { timeoutMs: CALL_TIMEOUT_MS },
     );
     state.doc = JSON.parse(text);
     paintDoc();
     await showPage(0);
-    setStatus(`已上传 ${file.name}：共 ${state.doc.pages.length} 页`, 'ok');
+    const first = state.renders.get(0);
+    if (first && first.status === 'error') {
+      setStatus(`已上传 ${file.name}：共 ${state.doc.pages.length} 页，但第 1 页渲染失败`, 'bad');
+    } else {
+      setStatus(`已上传 ${file.name}：共 ${state.doc.pages.length} 页`, 'ok');
+    }
   } catch (error) {
     // 打不开的 PDF（加密 / 权限 / 超 max_bytes）不该在页面上留下半截状态。
     resetDoc();
@@ -131,35 +141,32 @@ async function openFile(file) {
 
 /* ---- 按需渲染与缓存 --------------------------------------------------- */
 
-function blobSrc(id) {
-  return BLOB_STORE + encodeURIComponent(id);
-}
-
+/** 调 `render` 出这一页的 PNG，返回它的 blob 地址（给 `<img src>` 用）。 */
 async function renderPage(page, dpi) {
-  const args = { path: { $blob: state.blobId }, page };
+  const args = { path: ui.blobArg(state.blobId), page };
   if (dpi !== DEFAULT_DPI) args.dpi = dpi;
-  const result = await ui.invokeResult('render', args, { timeoutMs: RENDER_TIMEOUT_MS });
+  const result = await ui.invokeResult('render', args, { timeoutMs: CALL_TIMEOUT_MS });
   if (result.isError) throw new Error(result.text || 'render 失败');
   const id = result.structuredContent && result.structuredContent.$blob;
   if (!id) throw new Error('render 没有返回 $blob：' + result.text);
-  return blobSrc(id);
+  return ui.blobUrl(id);
 }
 
 /** 翻到第 page 页：渲染过的页直接用缓存，没渲染过才发一次 render。 */
 async function showPage(page) {
-  if (!state.doc) return;
-  const last = state.doc.pages.length - 1;
-  state.page = Math.min(Math.max(0, page), last);
+  const pages = state.doc ? state.doc.pages : [];
+  if (!pages.length) return;
+  state.page = Math.min(Math.max(0, page), pages.length - 1);
   paintPage();
-  const entry = state.renders.get(state.page);
-  if (entry) {
+  if (state.renders.has(state.page)) {
     paintStage();
     return;
   }
-  await loadRender(state.page, DEFAULT_DPI);
+  await renderIntoCache(state.page, DEFAULT_DPI);
 }
 
-async function loadRender(page, dpi) {
+/** 渲染一页并把它记进缓存（失败也记，下次翻回来能看见原因）。 */
+async function renderIntoCache(page, dpi) {
   const entry = { status: 'loading', dpi };
   state.renders.set(page, entry);
   paintStage();
@@ -180,10 +187,8 @@ function pageOf(index) {
   return state.doc.pages[index] || null;
 }
 
-function pageStatusChip(page) {
-  if (page.editable) return { text: '可编辑', kind: 'ok' };
-  if (page.ocr_suggested) return { text: '建议 OCR', kind: 'warn' };
-  return { text: '不可编辑', kind: 'bad' };
+function editableChip(page) {
+  return page.editable ? { text: '可编辑', kind: 'ok' } : { text: '不可编辑', kind: 'bad' };
 }
 
 function paintDoc() {
@@ -210,11 +215,26 @@ function paintPageList() {
     const number = document.createElement('span');
     number.className = 'num';
     number.textContent = String(index + 1);
-    const chip = pageStatusChip(page);
-    const badge = document.createElement('span');
-    badge.className = 'chip ' + chip.kind;
-    badge.textContent = chip.text;
-    button.append(number, badge);
+    button.append(number);
+
+    const chip = editableChip(page);
+    const editable = document.createElement('span');
+    editable.className = 'chip ' + chip.kind;
+    editable.textContent = chip.text;
+    button.append(editable);
+    if (page.ocr_suggested) {
+      const ocr = document.createElement('span');
+      ocr.className = 'chip warn';
+      ocr.textContent = '建议先做 OCR';
+      button.append(ocr);
+    }
+    // 每页的 reason 就写在列表里，不用翻过去才知道这页为什么改不了。
+    if (page.reason) {
+      const why = document.createElement('span');
+      why.className = 'why';
+      why.textContent = page.reason;
+      button.append(why);
+    }
     button.addEventListener('click', () => showPage(index));
     item.append(button);
     list.append(item);
@@ -260,7 +280,7 @@ function paintStage() {
     hint.textContent = `第 ${state.page + 1} 页渲染失败：${explain(entry.error)}`;
     stateText.textContent = '';
     // 超过渲染像素上限时插件会明确让调用方降 dpi —— 页面给一个降级重试的入口。
-    $('retry-low-dpi').hidden = !/请降低 dpi/.test(entry.error);
+    $('retry-low-dpi').hidden = !entry.error.includes('[render_too_many_pixels]');
     return;
   }
   hint.hidden = true;
@@ -285,12 +305,12 @@ function paintInspector() {
   facts.textContent = '';
   const reason = $('page-reason');
   reason.textContent = '';
+  reason.className = 'reason';
   const ocr = $('page-ocr');
   ocr.hidden = true;
   const page = pageOf(state.page);
   if (!page) return;
 
-  const chip = pageStatusChip(page);
   facts.append(fact('可编辑', page.editable ? '是' : '否'));
   const size =
     typeof page.width === 'number' && typeof page.height === 'number'
@@ -303,14 +323,11 @@ function paintInspector() {
 
   if (page.reason) {
     reason.textContent = page.reason;
-    reason.className = 'reason ' + chip.kind;
-  } else {
-    reason.textContent = '';
-    reason.className = 'reason';
+    reason.className = 'reason ' + editableChip(page).kind;
   }
   if (page.ocr_suggested) {
     ocr.hidden = false;
-    ocr.textContent = '这页没有文字层（扫描页）：建议先用 ocr 插件识别，再回来改。';
+    ocr.textContent = '建议先做 OCR：这页没有文字层（扫描页），先用 ocr 插件识别再回来改。';
   }
 }
 
@@ -352,11 +369,21 @@ function bind() {
     if (file) openFile(file);
   });
 
+  // 图取不到（blob 过期 / 被清）时给出原因，而不是让页面上留一张裂图。
+  $('page-image').addEventListener('error', () => {
+    const entry = state.renders.get(state.page);
+    if (!entry || entry.status !== 'ready') return;
+    entry.status = 'error';
+    entry.error = '渲染图取不到（源文件可能已过期），请重新上传这份 PDF';
+    setStatus(`第 ${state.page + 1} 页的渲染图取不到：源文件可能已过期，请重新上传`, 'bad');
+    paintStage();
+  });
+
   $('prev').addEventListener('click', () => showPage(state.page - 1));
   $('next').addEventListener('click', () => showPage(state.page + 1));
   $('retry-low-dpi').addEventListener('click', () => {
     state.renders.delete(state.page);
-    loadRender(state.page, 72);
+    renderIntoCache(state.page, 72);
   });
 }
 

@@ -192,8 +192,9 @@ impl PdfEdit {
             .map(|m| m.len())
             .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
         if size > self.max_bytes {
+            // 稳定短语开头，页面 / 调用方按短语认，不按中文句子认（句子会改写）。
             return Err(format!(
-                "{} 超过大小上限（{} > {} 字节）",
+                "[too_large] {} 超过大小上限（{} > {} 字节）",
                 path.display(),
                 size,
                 self.max_bytes
@@ -583,9 +584,10 @@ impl PdfEdit {
         // 而不是让 pdf_oxide 悄悄把 scale 压到预算内（它只打一条 warn、照样返回成功）。
         let (want_w, want_h) = render_pixels(&page_info, dpi);
         if u64::from(want_w) * u64::from(want_h) > MAX_RENDER_PIXELS {
+            // `[render_too_many_pixels]` 是稳定短语：页面靠它决定给不给「降 dpi 重试」的入口。
             return ToolOutcome::error(format!(
-                "第 {page} 页在 {dpi} dpi 下要 {want_w}×{want_h} 像素，超过渲染上限 \
-                 {MAX_RENDER_PIXELS} 像素：请降低 dpi"
+                "[render_too_many_pixels] 第 {page} 页在 {dpi} dpi 下要 {want_w}×{want_h} 像素，\
+                 超过渲染上限 {MAX_RENDER_PIXELS} 像素：请降低 dpi"
             ));
         }
 

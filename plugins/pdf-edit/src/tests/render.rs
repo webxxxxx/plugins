@@ -205,6 +205,10 @@ fn render_refuses_a_page_that_would_exceed_the_pixel_budget() {
     );
     let msg = error_text(&out);
     assert!(
+        msg.starts_with("[render_too_many_pixels]"),
+        "超像素预算的错误应以稳定短语 [render_too_many_pixels] 开头（页面按短语给降 dpi 入口）: {msg}"
+    );
+    assert!(
         msg.contains("4768×6742") && msg.contains("请降低 dpi"),
         "错误应给出要多少像素并让调用方降 dpi: {msg}"
     );

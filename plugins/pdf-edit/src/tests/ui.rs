@@ -69,6 +69,7 @@ fn web_page_assets_are_present_and_relative() {
     }
 
     // 页面用相对路径：不能写死反代前缀，也不能出现本机绝对路径。
+    // 取渲染图也不自己拼宿主路径 —— 走 SDK 的 `blobUrl()`（见下面那条用例）。
     for name in ["index.html", "pdf-edit.mjs", "pdf-edit.css"] {
         let text = read_web(name);
         assert!(
@@ -79,8 +80,13 @@ fn web_page_assets_are_present_and_relative() {
             !text.contains("file://"),
             "{name} 不该出现 file:// 绝对路径"
         );
-        for bad in ["/tmp/", "/home/", "/Users/", "C:\\\\", "D:/", "D:\\\\"] {
-            assert!(!text.contains(bad), "{name} 不该出现本机绝对路径 {bad:?}");
+        for bad in [
+            "/tmp/", "/home/", "/Users/", "C:\\\\", "D:/", "D:\\\\", "/api/v1/",
+        ] {
+            assert!(
+                !text.contains(bad),
+                "{name} 不该出现写死的路径 {bad:?}（宿主 API 也走 SDK，不自己拼）"
+            );
         }
     }
 }
@@ -102,19 +108,33 @@ fn web_page_uses_the_host_sdk_for_upload_and_capabilities() {
         script.contains("invokeResult("),
         "render 的 $blob 要留在 structuredContent 里，必须用 invokeResult 拿"
     );
+    // 一条 ``$blob`` 参数 → `ui.blobArg(id)`；渲染图的地址 → `ui.blobUrl(id)`。
+    // 两处都收进 SDK：页面不手写 `{$blob: …}`，也不自己拼宿主路径。
+    assert!(
+        script.contains("ui.blobArg("),
+        "blob 参数应用 ui.blobArg(id)（SKILL §4.4：大对象走 blobArg，不手写 {{\"$blob\": …}}）"
+    );
+    assert!(
+        script.contains("ui.blobUrl("),
+        "渲染图地址应用 ui.blobUrl(id)（不自己拼宿主路径）"
+    );
 }
 
 #[test]
 fn vendored_plugin_ui_matches_the_sdk() {
     // 包里那份是 sdk/web 的副本（README：不要手改 vendored 副本，改 sdk/ 后 plugin-tools sync）。
-    // 在仓库外跑测试时没有 sdk/ 可比，就只验「副本在、非空」。
+    // 在仓库外跑测试时没有 sdk/ 可比，那时明确打印「跳过」，不静默变绿。
     let vendored = read_web("plugin-ui.mjs");
     assert!(!vendored.is_empty(), "vendored plugin-ui.mjs 不能是空文件");
     let canonical = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/web/plugin-ui.mjs");
-    if let Ok(expected) = fs::read_to_string(&canonical) {
-        assert_eq!(
+    match fs::read_to_string(&canonical) {
+        Ok(expected) => assert_eq!(
             vendored, expected,
             "package/payload/web/plugin-ui.mjs 与 sdk/web/plugin-ui.mjs 不一致：跑 plugin-tools sync"
-        );
+        ),
+        Err(e) => eprintln!(
+            "跳过 vendored 副本校验：读不到 {}（{e}）——这份源码树里没有 sdk/，没法比对",
+            canonical.display()
+        ),
     }
 }

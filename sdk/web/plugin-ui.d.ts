@@ -98,6 +98,8 @@ export interface PluginUI {
   downloadBlob(id: string, options?: { filename?: string }): Promise<Blob>;
   /** GET /api/v1/file/<id>; the server streams the parts. */
   downloadFile(id: string, options?: { filename?: string }): Promise<Blob>;
+  /** `/api/v1/blobs/<id>` — the store URL, for showing a blob (`<img src>`) instead of downloading it. */
+  blobUrl(id: string): string;
   /** `{ $blob: id }` — the argument shape a capability expects for blob input. */
   blobArg(id: string): { $blob: string };
   /** `{ $file: id }` — the argument shape for a file package (not a blob). */

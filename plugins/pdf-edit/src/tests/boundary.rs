@@ -63,8 +63,8 @@ fn blob_path_still_obeys_max_bytes() {
         show(&out)
     );
     assert!(
-        show(&out).contains("超过大小上限"),
-        "应报大小上限: {}",
+        show(&out).contains("超过大小上限") && show(&out).contains("[too_large]"),
+        "应报大小上限，并以稳定短语 [too_large] 开头（页面按短语认）: {}",
         show(&out)
     );
 }
