@@ -366,19 +366,6 @@ struct SkillToolArguments {
     name: String,
 }
 
-/// Skill 工具目录中单个技能描述的最大字符数；完整正文由 Skill 工具按需加载。
-const SKILL_DESCRIPTION_MAX_CHARS: usize = 100;
-
-fn clip_skill_description(description: &str) -> String {
-    let mut chars = description.chars();
-    let clipped: String = chars.by_ref().take(SKILL_DESCRIPTION_MAX_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{clipped}…")
-    } else {
-        clipped
-    }
-}
-
 #[async_trait]
 impl Tool for SkillTool {
     fn spec(&self) -> ToolSpec {
@@ -387,11 +374,7 @@ impl Tool for SkillTool {
         match self.skills.catalog() {
             Ok(catalog) => {
                 for skill in catalog.model_visible() {
-                    description.push_str(&format!(
-                        "- {}: {}",
-                        skill.name,
-                        clip_skill_description(&skill.description)
-                    ));
+                    description.push_str(&format!("- {}: {}", skill.name, skill.description));
                     if let Some(hint) = skill.argument_hint {
                         description.push_str(&format!("（参数提示：{hint}）"));
                     }
