@@ -143,12 +143,42 @@ pub(crate) async fn spawn(
     root_session_id: SessionId,
     spec: SubagentSpec,
 ) -> Result<SubagentHandle, CoreError> {
+    let parent = canonical_workspace(parent_workspace)?;
+    let allow_outside = deps
+        .approval_handler
+        .as_ref()
+        .is_some_and(|handler| handler.allows_outside_workspace(root_session_id, Some(root_session_id)));
+    let mut allowed_roots: Vec<PathBuf> = deps
+        .workspace_roots
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .collect();
+    allowed_roots.push(parent.clone());
+    let within_allowed = |path: &Path| {
+        allowed_roots
+            .iter()
+            .any(|root| path == root || path.starts_with(root))
+    };
     let workspace = match (spec.access, spec.workspace) {
-        (SessionAccess::ReadOnly, Some(workspace)) => workspace,
+        (SessionAccess::ReadOnly, Some(workspace)) => {
+            let child = canonical_workspace(&workspace)?;
+            if !allow_outside && !within_allowed(&child) {
+                return Err(CoreError::WorkspaceUnavailable(format!(
+                    "read 子代理工作区不在允许根内：{}",
+                    child.display()
+                )));
+            }
+            workspace
+        }
         (SessionAccess::ReadOnly, None) => parent_workspace.to_path_buf(),
         (SessionAccess::ReadWrite, Some(workspace)) => {
-            let parent = canonical_workspace(parent_workspace)?;
             let child = canonical_workspace(&workspace)?;
+            if !allow_outside && !within_allowed(&child) {
+                return Err(CoreError::WorkspaceUnavailable(format!(
+                    "write 子代理工作区不在允许根内：{}",
+                    child.display()
+                )));
+            }
             if paths_overlap(&parent, &child) {
                 return Err(CoreError::WorkspaceBusy);
             }

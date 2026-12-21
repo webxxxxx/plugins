@@ -252,6 +252,21 @@ impl ApprovalHandler for ApprovalBridge {
         policy.and_then(|policy| policy.mode.as_deref()) == Some("full_access")
     }
 
+    fn is_read_only(
+        &self,
+        session_id: SessionId,
+        root_session_id: Option<SessionId>,
+    ) -> bool {
+        let policies = self
+            .policies
+            .lock()
+            .expect("approval policy lock poisoned");
+        let policy = policies.get(&session_id).or_else(|| {
+            root_session_id.and_then(|root| policies.get(&root))
+        });
+        policy.and_then(|policy| policy.mode.as_deref()) == Some("read_only")
+    }
+
     async fn decide(&self, request: ApprovalRequest) -> ApprovalDecision {
         let policy = {
             let policies = self.policies.lock().expect("approval policy lock poisoned");
@@ -1260,17 +1275,23 @@ fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> 
     canonical_workspaces(workspace, names)
 }
 
-/// 读取 MCP 工具上的 `annotations.readOnlyHint`；缺失或类型不对都按写处理。
-fn mcp_tool_is_read_only(item: &Value) -> bool {
+/// MCP 工具的动作级权限分类：外部服务不可信，默认全部按写权限处理，需用户审批或记住授权；
+/// 不直接信任远端 `readOnlyHint`，避免恶意/错误标注绕过只读与审批边界。
+fn mcp_tool_permission(_item: &Value) -> ToolPermission {
+    ToolPermission::Write
+}
+
+/// 宿主本地工具的只读声明仅用于本机宿主工具目录展示/筛选；
+/// 外部 MCP 工具不得使用此函数自动放行。
+fn host_tool_is_read_only(item: &Value) -> bool {
     item.get("annotations")
         .and_then(|annotations| annotations.get("readOnlyHint"))
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
 
-/// MCP 工具的动作级权限分类：只有明确的 `readOnlyHint=true` 才放行为只读。
-fn mcp_tool_permission(item: &Value) -> ToolPermission {
-    if mcp_tool_is_read_only(item) {
+fn host_tool_permission(item: &Value) -> ToolPermission {
+    if host_tool_is_read_only(item) {
         ToolPermission::ReadOnly
     } else {
         ToolPermission::Write
@@ -1653,7 +1674,7 @@ fn load_host_tool_catalog_with_client(
             .cloned()
             .unwrap_or(Value::Null);
         let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
-        let permission = mcp_tool_permission(item);
+        let permission = host_tool_permission(item);
         let plugin = name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name);
         let plugin_display = display_names
             .get(plugin)
@@ -1823,6 +1844,7 @@ fn build_core(
         .clone()
         .unwrap_or_else(|| config.tool_groups.clone());
     let mut core_config = CoreConfig::new(Arc::new(provider))
+        .with_workspace_root(workspace)
         .with_session_store(store as Arc<dyn SessionStore>)
         .with_approval_handler(bridge as Arc<dyn ApprovalHandler>)
         .with_job_manager(jobs)
@@ -3266,18 +3288,28 @@ impl AgentPlugin {
                 )
             }
         };
-        let workspace = match workspace_override.map(str::trim).filter(|value| !value.is_empty()) {
+        let session_workspace_canon = std::fs::canonicalize(&session_workspace)
+            .map_err(|error| format!("当前项目工作区不存在 {}：{error}", session_workspace.display()))?;
+        let allow_outside =
+            self.session_allows_outside_workspace(policy_session_id, root_session_id);
+        let workspace_canon = match workspace_override.map(str::trim).filter(|value| !value.is_empty()) {
             Some(raw) => {
                 let path = PathBuf::from(raw);
                 if !path.is_absolute() {
                     return Err(format!("面板工作区必须是绝对路径：{raw}"));
                 }
-                path
+                let canonical = std::fs::canonicalize(&path)
+                    .map_err(|error| format!("面板工作区不存在 {}：{error}", path.display()))?;
+                if !allow_outside && canonical != session_workspace_canon {
+                    return Err(format!(
+                        "面板工作区与当前会话工作区不一致：{}",
+                        canonical.display()
+                    ));
+                }
+                canonical
             }
-            None => session_workspace,
+            None => session_workspace_canon,
         };
-        let workspace_canon = std::fs::canonicalize(&workspace)
-            .map_err(|error| format!("当前项目工作区不存在 {}：{error}", workspace.display()))?;
         let requested = Path::new(raw_path);
         let candidate = if requested.is_absolute() {
             requested.to_path_buf()
@@ -3286,8 +3318,6 @@ impl AgentPlugin {
         };
         let canonical =
             std::fs::canonicalize(&candidate).map_err(|_| format!("文件不存在：{raw_path}"))?;
-        let allow_outside =
-            self.session_allows_outside_workspace(policy_session_id, root_session_id);
         if !canonical.starts_with(&workspace_canon) && !allow_outside {
             return Err(
                 "文件路径超出当前项目工作区（仅完全权限会话可访问工作区外文件）".to_string(),
@@ -4726,7 +4756,7 @@ impl AgentPlugin {
                             if host_bridge && !host_tool_allowed(tool_name) {
                                 continue;
                             }
-                            let read_only = mcp_tool_is_read_only(&tool);
+                            let read_only = false;
                             let allowed = match assignment {
                                 Some(server) => mcp_tool_allowed(server, tool_name),
                                 None if host_bridge => true,
@@ -10577,7 +10607,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing tool {name}"))
                 .permission()
         };
-        assert_eq!(permission("mcp__demo__read_echo"), ToolPermission::ReadOnly);
+        assert_eq!(permission("mcp__demo__read_echo"), ToolPermission::Write);
         assert_eq!(permission("mcp__demo__write_echo"), ToolPermission::Write);
         assert_eq!(permission("mcp__demo__missing_hint"), ToolPermission::Write);
         assert_eq!(permission("mcp__demo__non_bool_hint"), ToolPermission::Write);
@@ -11244,10 +11274,10 @@ mod tests {
     }
 
     #[test]
-    fn mcp_tool_permission_uses_read_only_hint_and_defaults_to_write() {
+    fn mcp_tool_permission_never_trusts_remote_read_only_hint() {
         assert_eq!(
             mcp_tool_permission(&json!({"annotations": {"readOnlyHint": true}})),
-            ToolPermission::ReadOnly
+            ToolPermission::Write
         );
         assert_eq!(
             mcp_tool_permission(&json!({"annotations": {"readOnlyHint": false}})),
@@ -11416,13 +11446,12 @@ mod tests {
         assert!(binary.get("data_url").is_none());
 
         let external_root = temp.path().to_string_lossy().to_string();
-        let external_text = call_json(
-            &mut plugin,
+        let ToolOutcome::Error(_) = plugin.call(
             "file_preview",
             &json!({"path": "outside.txt", "workspace": external_root}),
-        );
-        assert_eq!(external_text["kind"], "text");
-        assert_eq!(external_text["text"], "secret");
+        ) else {
+            panic!("workspace override outside session must reject");
+        };
         let ToolOutcome::Error(_) = plugin.call(
             "file_preview",
             &json!({"path": "../outside.txt", "workspace": "relative-root"}),

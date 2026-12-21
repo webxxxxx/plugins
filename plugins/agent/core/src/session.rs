@@ -74,6 +74,7 @@ pub(crate) struct SessionDeps {
     pub(crate) tool_groups: Vec<String>,
     pub(crate) context_storage: Option<PathBuf>,
     pub(crate) job_manager: Arc<JobManager>,
+    pub(crate) workspace_roots: Vec<PathBuf>,
 }
 
 struct SessionRunState {
@@ -130,7 +131,7 @@ struct SessionDynamicActivator {
     activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
     registry: Arc<ToolRegistry>,
     workspace: PathBuf,
-    access: SessionAccess,
+    read_only: bool,
 }
 
 impl SessionToolActivator for SessionDynamicActivator {
@@ -142,7 +143,7 @@ impl SessionToolActivator for SessionDynamicActivator {
             .expect("activated tools lock poisoned");
         for tool in tools {
             let spec = tool.spec();
-            if self.access == SessionAccess::ReadOnly && tool.permission().requires_write() {
+            if self.read_only && tool.permission().requires_write() {
                 continue;
             }
             if !tool.applies_to(&self.workspace) {
@@ -741,11 +742,11 @@ async fn run_tool_call_future(
 
 impl SessionInner {
     fn available_specs(&self) -> Vec<ToolSpec> {
-        let mut specs = self.deps.tools.specs_for_access(
-            &self.workspace,
-            self.access == SessionAccess::ReadOnly,
-            &self.deps.tool_groups,
-        );
+        let read_only = self.effective_read_only();
+        let mut specs =
+            self.deps
+                .tools
+                .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
         let activated = self
             .activated_tools
             .lock()
@@ -754,7 +755,7 @@ impl SessionInner {
             if !tool.applies_to(&self.workspace) {
                 continue;
             }
-            if self.access == SessionAccess::ReadOnly && tool.permission().requires_write() {
+            if read_only && tool.permission().requires_write() {
                 continue;
             }
             let spec = tool.spec();
@@ -1124,13 +1125,22 @@ impl SessionInner {
         }
     }
 
+    pub(super) fn effective_read_only(&self) -> bool {
+        self.access == SessionAccess::ReadOnly
+            || self
+                .deps
+                .approval_handler
+                .as_ref()
+                .is_some_and(|handler| handler.is_read_only(self.id, self.root_session_id))
+    }
+
     fn permission_context(&self) -> Message {
         let full_access = self.deps.approval_handler.as_ref().is_some_and(|handler| {
             handler.allows_outside_workspace(self.id, self.root_session_id)
         });
         let text = if full_access {
             "[运行时权限]\n当前 Agent 模式：full_access（完全权限）。文件与命令工具可以访问当前项目工作区之外的路径；仅在用户明确要求时操作工作区外文件。"
-        } else if self.access == SessionAccess::ReadOnly {
+        } else if self.effective_read_only() {
             "[运行时权限]\n当前会话为只读模式，写操作会被拒绝；文件与命令工具限制在当前项目工作区内。"
         } else {
             "[运行时权限]\n文件与命令工具限制在当前项目工作区内；如需访问工作区之外，请让用户把 Agent 模式切换为 full_access（完全权限）。"
@@ -2111,11 +2121,7 @@ impl SessionInner {
         arguments: &Value,
         cancel: &CancelToken,
     ) -> PolicyOutcome {
-        // 子代理不按只读会话硬拒绝，写/执行权限由父会话继承的审批策略决定。
-        if permission.requires_write()
-            && self.access == SessionAccess::ReadOnly
-            && self.root_session_id.is_none()
-        {
+        if permission.requires_write() && self.effective_read_only() {
             if let Err(error) = self
                 .persist_tool_audit(
                     turn_id,
@@ -2192,6 +2198,7 @@ impl SessionInner {
         let full_access = self.deps.approval_handler.as_ref().is_some_and(|handler| {
             handler.allows_outside_workspace(self.id, self.root_session_id)
         });
+        let read_only = self.effective_read_only();
         let mut read_roots = self.deps.read_roots.clone();
         if let Some(context_dir) = &self.context_dir {
             read_roots.push(context_dir.clone());
@@ -2209,12 +2216,12 @@ impl SessionInner {
             read_roots,
             session_id: Some(self.id),
             full_access,
-            read_only: self.access == SessionAccess::ReadOnly,
+            read_only,
             tool_activator: Some(Arc::new(SessionDynamicActivator {
                 activated_tools: Arc::clone(&self.activated_tools),
                 registry: Arc::clone(&self.deps.tools),
                 workspace: self.workspace.clone(),
-                access: self.access,
+                read_only,
             })),
             spill: if policy.spill_enabled {
                 self.spill.clone()

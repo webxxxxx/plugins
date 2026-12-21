@@ -455,6 +455,7 @@ async fn l2_b_implement_spec_worktree() {
     let core = Core::new(
         CoreConfig::new(provider.clone())
             .with_data_dir(temp.path().join("data"))
+            .with_workspace_root(temp.path())
             .with_approval_handler(approval_handler(&approvals)),
     );
     let parent = core

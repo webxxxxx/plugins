@@ -44,4 +44,13 @@ pub trait ApprovalHandler: Send + Sync {
     ) -> bool {
         false
     }
+
+    /// 当前会话是否处于只读模式（策略层，不依赖 SessionAccess）。
+    fn is_read_only(
+        &self,
+        _session_id: SessionId,
+        _root_session_id: Option<SessionId>,
+    ) -> bool {
+        false
+    }
 }

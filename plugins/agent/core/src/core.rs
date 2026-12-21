@@ -53,6 +53,8 @@ pub struct CoreConfig {
     tool_groups: Vec<String>,
     /// 会话级上下文存储根目录（spill/笔记等）；未配置时禁用 spill 与会话笔记。
     context_storage: Option<PathBuf>,
+    /// 额外允许的子代理/文件工作区根目录（canonicalize 后生效）。
+    workspace_roots: Vec<PathBuf>,
 }
 
 impl CoreConfig {
@@ -80,6 +82,7 @@ impl CoreConfig {
             job_manager: None,
             tool_groups: Vec::new(),
             context_storage: None,
+            workspace_roots: Vec::new(),
         }
     }
 
@@ -166,6 +169,12 @@ impl CoreConfig {
     /// 注入共享后台任务管理器；未注入时每个 Core 使用独立默认管理器。
     pub fn with_job_manager(mut self, manager: Arc<JobManager>) -> Self {
         self.job_manager = Some(manager);
+        self
+    }
+
+    /// 追加允许子代理/文件访问的工作区根目录。
+    pub fn with_workspace_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.workspace_roots.push(root.into());
         self
     }
 
@@ -303,6 +312,7 @@ impl Core {
             tool_groups: config.tool_groups,
             context_storage: config.context_storage,
             job_manager,
+            workspace_roots: config.workspace_roots,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),
