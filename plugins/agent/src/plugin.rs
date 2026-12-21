@@ -108,8 +108,10 @@ struct PendingApprovalEntry {
     request: PendingApproval,
 }
 
+type ApprovalKey = (SessionId, String);
+
 struct ApprovalBridge {
-    pending: StdMutex<HashMap<String, PendingApprovalEntry>>,
+    pending: StdMutex<HashMap<ApprovalKey, PendingApprovalEntry>>,
     auto_approve: AtomicBool,
     timeout_secs: AtomicU64,
     policies: StdMutex<HashMap<SessionId, SessionPolicy>>,
@@ -145,21 +147,74 @@ impl ApprovalBridge {
             .remove(&session_id);
     }
 
-    fn remember_pending(&self, tool_call_id: &str) -> Option<(SessionId, String)> {
+    fn remember_key(request: &PendingApproval) -> String {
+        if request.tool_name == "host_tools_call" {
+            request
+                .arguments
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|target| format!("host_tools_call:{}", target.trim()))
+                .unwrap_or_else(|| "host_tools_call:".to_string())
+        } else {
+            request.tool_name.clone()
+        }
+    }
+
+    fn find_pending_key(
+        &self,
+        session_id: Option<SessionId>,
+        tool_call_id: &str,
+    ) -> Result<ApprovalKey, String> {
         let pending = self.pending.lock().expect("approval lock poisoned");
-        let entry = pending.get(tool_call_id)?;
-        let session_id = entry
-            .request
-            .root_session_id
-            .unwrap_or(entry.request.session_id);
-        let tool_name = entry.request.tool_name.clone();
+        if let Some(session_id) = session_id {
+            let key = (session_id, tool_call_id.to_string());
+            if pending.contains_key(&key) {
+                return Ok(key);
+            }
+            return Err(format!("没有待处理的审批：{tool_call_id}"));
+        }
+        let mut matches = pending
+            .keys()
+            .filter(|(_, id)| id == tool_call_id)
+            .cloned();
+        let Some(first) = matches.next() else {
+            return Err(format!("没有待处理的审批：{tool_call_id}"));
+        };
+        if matches.next().is_some() {
+            return Err(format!(
+                "存在多个同名待审批调用，请提供 session_id：{tool_call_id}"
+            ));
+        }
+        Ok(first)
+    }
+
+    fn remember_tool(&self, session_id: SessionId, tool_name: &str) {
         self.remembered
             .lock()
             .expect("approval memory lock poisoned")
             .entry(session_id)
             .or_default()
-            .insert(tool_name.clone());
-        Some((session_id, tool_name))
+            .insert(tool_name.to_string());
+    }
+
+    fn pending_remember_target(
+        &self,
+        key: &ApprovalKey,
+    ) -> Option<(ApprovalKey, String)> {
+        let pending = self.pending.lock().expect("approval lock poisoned");
+        let entry = pending.get(key)?;
+        let session_id = entry
+            .request
+            .root_session_id
+            .unwrap_or(entry.request.session_id);
+        Some(((session_id, key.1.clone()), Self::remember_key(&entry.request)))
+    }
+
+    fn take_pending(&self, key: &ApprovalKey) -> Option<PendingApprovalEntry> {
+        self.pending
+            .lock()
+            .expect("approval lock poisoned")
+            .remove(key)
     }
 
     fn set_remembered(&self, session_id: SessionId, tools: &[String]) {
@@ -188,18 +243,6 @@ impl ApprovalBridge {
                 entry.request.session_id != session_id
                     && entry.request.root_session_id != Some(session_id)
             });
-    }
-
-    fn resolve(&self, tool_call_id: &str, decision: ApprovalDecision) -> bool {
-        let entry = self
-            .pending
-            .lock()
-            .expect("approval lock poisoned")
-            .remove(tool_call_id);
-        match entry {
-            Some(entry) => entry.sender.send(decision).is_ok(),
-            None => false,
-        }
     }
 
     fn pending_for_session(&self, session_id: SessionId) -> Vec<Value> {
@@ -287,6 +330,16 @@ impl ApprovalHandler for ApprovalBridge {
         if session_mode.as_deref() == Some("full_access") {
             return ApprovalDecision::Approve;
         }
+        let remembered_key = if request.tool_name == "host_tools_call" {
+            request
+                .arguments
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|target| format!("host_tools_call:{}", target.trim()))
+                .unwrap_or_else(|| "host_tools_call:".to_string())
+        } else {
+            request.tool_name.clone()
+        };
         let remembered = {
             let remembered = self
                 .remembered
@@ -299,7 +352,7 @@ impl ApprovalHandler for ApprovalBridge {
                         .root_session_id
                         .and_then(|root| remembered.get(&root))
                 })
-                .is_some_and(|tools| tools.contains(&request.tool_name))
+                .is_some_and(|tools| tools.contains(&remembered_key))
         };
         if remembered {
             return ApprovalDecision::Approve;
@@ -310,26 +363,28 @@ impl ApprovalHandler for ApprovalBridge {
             return ApprovalDecision::Approve;
         }
         let tool_call_id = request.tool_call_id.clone();
-        let session_id = request
-            .root_session_id
-            .unwrap_or(request.session_id)
-            .to_string();
+        let display_session_id = request.root_session_id.unwrap_or(request.session_id);
+        let session_id = display_session_id.to_string();
         let (sender, receiver) = oneshot::channel();
-        self.pending.lock().expect("approval lock poisoned").insert(
-            tool_call_id.clone(),
-            PendingApprovalEntry {
-                sender,
-                request: PendingApproval {
-                    session_id: request.session_id,
-                    root_session_id: request.root_session_id,
-                    tool_call_id: request.tool_call_id.clone(),
-                    tool_name: request.tool_name.clone(),
-                    arguments: request.arguments.clone(),
-                    requires_write: request.requires_write,
-                    permission: request.permission,
+        let key: ApprovalKey = (display_session_id, tool_call_id.clone());
+        self.pending
+            .lock()
+            .expect("approval lock poisoned")
+            .insert(
+                key.clone(),
+                PendingApprovalEntry {
+                    sender,
+                    request: PendingApproval {
+                        session_id: request.session_id,
+                        root_session_id: request.root_session_id,
+                        tool_call_id: request.tool_call_id.clone(),
+                        tool_name: request.tool_name.clone(),
+                        arguments: request.arguments.clone(),
+                        requires_write: request.requires_write,
+                        permission: request.permission,
+                    },
                 },
-            },
-        );
+            );
         emit(
             "notifications/message",
             json!({
@@ -352,7 +407,7 @@ impl ApprovalHandler for ApprovalBridge {
                 self.pending
                     .lock()
                     .expect("approval lock poisoned")
-                    .remove(&tool_call_id);
+                    .remove(&key);
                 emit(
                     "notifications/message",
                     json!({
@@ -6664,10 +6719,20 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if key != "tool_call_id" && key != "decision" && key != "remember" {
+            if !matches!(
+                key.as_str(),
+                "tool_call_id" | "session_id" | "decision" | "remember"
+            ) {
                 return Err(format!("unknown argument: {key}"));
             }
         }
+        let requested_session = match object.get("session_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if !raw.trim().is_empty() => {
+                Some(parse_session_id(raw)?)
+            }
+            Some(_) => return Err("session_id must be a session id string".to_string()),
+        };
         let tool_call_id = object
             .get("tool_call_id")
             .and_then(Value::as_str)
@@ -6685,11 +6750,24 @@ impl AgentPlugin {
         if remember && decision != ApprovalDecision::Approve {
             return Err("只有批准时才能记住本会话授权".to_string());
         }
-        if remember {
-            let Some((session_id, tool_name)) = self.bridge.remember_pending(tool_call_id) else {
+        let key = self.bridge.find_pending_key(requested_session, tool_call_id)?;
+        let remember_target = if remember {
+            let Some(target) = self.bridge.pending_remember_target(&key) else {
                 return Err(format!("没有待处理的审批：{tool_call_id}"));
             };
-            {
+            Some(target)
+        } else {
+            None
+        };
+        let entry = self
+            .bridge
+            .take_pending(&key)
+            .ok_or_else(|| format!("没有待处理的审批：{tool_call_id}"))?;
+        if entry.sender.send(decision).is_err() {
+            return Err(format!("审批已超时或等待方已结束：{tool_call_id}"));
+        }
+        if let Some(((session_id, _), tool_name)) = remember_target {
+            let added = {
                 let mut overrides = self
                     .session_overrides
                     .lock()
@@ -6698,14 +6776,26 @@ impl AgentPlugin {
                     .sessions
                     .entry(session_id.to_string())
                     .or_default();
-                if !entry.approved_tools.iter().any(|item| item == &tool_name) {
-                    entry.approved_tools.push(tool_name);
+                if entry.approved_tools.iter().any(|item| item == &tool_name) {
+                    false
+                } else {
+                    entry.approved_tools.push(tool_name.clone());
+                    true
                 }
+            };
+            if let Err(error) = self.save_session_overrides() {
+                if added {
+                    let mut overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    if let Some(entry) = overrides.sessions.get_mut(&session_id.to_string()) {
+                        entry.approved_tools.retain(|item| item != &tool_name);
+                    }
+                }
+                return Err(error);
             }
-            self.save_session_overrides()?;
-        }
-        if !self.bridge.resolve(tool_call_id, decision) {
-            return Err(format!("没有待处理的审批：{tool_call_id}"));
+            self.bridge.remember_tool(session_id, &tool_name);
         }
         Ok(json!({"ok": true}).to_string())
     }
@@ -10459,27 +10549,7 @@ mod tests {
     fn approval_memory_auto_allows_remembered_tool() {
         let bridge = ApprovalBridge::new(false, Duration::from_secs(1));
         let session_id = SessionId::from(7);
-        let (sender, _receiver) = oneshot::channel();
-        bridge
-            .pending
-            .lock()
-            .expect("approval lock poisoned")
-            .insert(
-                "remember-call".to_string(),
-                PendingApprovalEntry {
-                    sender,
-                    request: PendingApproval {
-                        session_id,
-                        root_session_id: None,
-                        tool_call_id: "remember-call".to_string(),
-                        tool_name: "write_file".to_string(),
-                        arguments: json!({}),
-                        requires_write: true,
-                        permission: ToolPermission::Write,
-                    },
-                },
-            );
-        assert!(bridge.remember_pending("remember-call").is_some());
+        bridge.remember_tool(session_id, "write_file");
         let request = ApprovalRequest {
             session_id,
             root_session_id: None,
@@ -10498,6 +10568,66 @@ mod tests {
             runtime.block_on(bridge.decide(request)),
             ApprovalDecision::Approve
         );
+    }
+
+    #[test]
+    fn host_tools_call_remember_key_is_target_specific() {
+        let request = PendingApproval {
+            session_id: SessionId::from(1),
+            root_session_id: None,
+            tool_call_id: "call-1".to_string(),
+            tool_name: "host_tools_call".to_string(),
+            arguments: json!({"name": "svcd.config_write", "arguments": {}}),
+            requires_write: true,
+            permission: ToolPermission::Write,
+        };
+        assert_eq!(
+            ApprovalBridge::remember_key(&request),
+            "host_tools_call:svcd.config_write"
+        );
+        let mut other = request.clone();
+        other.arguments = json!({"name": "webxui.delete_page"});
+        assert_ne!(
+            ApprovalBridge::remember_key(&request),
+            ApprovalBridge::remember_key(&other)
+        );
+    }
+
+    #[test]
+    fn pending_approvals_with_same_tool_call_id_do_not_collide_across_sessions() {
+        let bridge = ApprovalBridge::new(false, Duration::from_secs(1));
+        let first = SessionId::from(1);
+        let second = SessionId::from(2);
+        for session in [first, second] {
+            let (sender, _receiver) = oneshot::channel();
+            bridge
+                .pending
+                .lock()
+                .expect("approval lock poisoned")
+                .insert(
+                    (session, "call-0".to_string()),
+                    PendingApprovalEntry {
+                        sender,
+                        request: PendingApproval {
+                            session_id: session,
+                            root_session_id: None,
+                            tool_call_id: "call-0".to_string(),
+                            tool_name: "write_file".to_string(),
+                            arguments: json!({}),
+                            requires_write: true,
+                            permission: ToolPermission::Write,
+                        },
+                    },
+                );
+        }
+        assert_eq!(bridge.pending_for_session(first).len(), 1);
+        assert_eq!(bridge.pending_for_session(second).len(), 1);
+        assert!(
+            bridge.find_pending_key(None, "call-0").is_err(),
+            "无 session 的同名审批必须拒绝歧义"
+        );
+        assert!(bridge.find_pending_key(Some(first), "call-0").is_ok());
+        assert!(bridge.find_pending_key(Some(second), "call-0").is_ok());
     }
 
     #[test]

@@ -5137,7 +5137,11 @@ function createApprovalCard(request) {
     remember.disabled = true;
     deny.disabled = true;
     try {
-      const payload = { tool_call_id: request.tool_call_id, decision };
+      const payload = {
+        tool_call_id: request.tool_call_id,
+        session_id: request.session_id || view.sessionId,
+        decision,
+      };
       if (rememberFlag) payload.remember = true;
       await ui.invoke('approve', payload);
       finish();
@@ -8174,7 +8178,10 @@ function handleMessage(method, params) {
       break;
     case 'approval_request':
       if (!view.sessionId || params.session_id === view.sessionId) {
-        const request = params.request ?? {};
+        const request = {
+          ...(params.request ?? {}),
+          session_id: params.session_id || params.request?.session_id || view.sessionId,
+        };
         if (
           request.tool_call_id &&
           !view.pendingApprovals.some((item) => item.tool_call_id === request.tool_call_id)
@@ -8185,8 +8192,13 @@ function handleMessage(method, params) {
       }
       break;
     case 'approval_timeout': {
+      if (params.session_id && view.sessionId && params.session_id !== view.sessionId) {
+        break;
+      }
       view.pendingApprovals = view.pendingApprovals.filter(
-        (item) => item.tool_call_id !== params.tool_call_id,
+        (item) =>
+          item.tool_call_id !== params.tool_call_id ||
+          (params.session_id && item.session_id && item.session_id !== params.session_id),
       );
       const node = messagesEl()?.querySelector(
         `[data-approval-id="${CSS.escape(params.tool_call_id || '')}"]`,

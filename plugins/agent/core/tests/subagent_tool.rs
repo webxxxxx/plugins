@@ -282,7 +282,7 @@ async fn large_subagent_output_truncates_when_parent_spill_is_unavailable() {
 }
 
 #[tokio::test]
-async fn read_subagent_inherits_parent_approval_policy() {
+async fn read_subagent_stays_read_only_even_with_parent_auto_approve() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -322,22 +322,20 @@ async fn read_subagent_inherits_parent_approval_policy() {
     assert!(!events
         .iter()
         .any(|event| matches!(event, AgentEvent::Error { .. })));
-    assert_eq!(
-        std::fs::read_to_string(workspace.join("child.txt")).expect("child file"),
-        "child wrote\n"
+    assert!(
+        !workspace.join("child.txt").exists(),
+        "read 子代理不应绕过只读限制写文件"
     );
     let approvals = approvals.lock().expect("approvals");
-    let names: Vec<&str> = approvals
-        .iter()
-        .map(|request| request.tool_name.as_str())
-        .collect();
-    assert_eq!(names, vec!["write_file"]);
-    let write_approval = approvals
-        .iter()
-        .find(|request| request.tool_name == "write_file")
-        .expect("write approval");
-    assert_eq!(write_approval.root_session_id, Some(parent.id()));
-    assert_ne!(write_approval.session_id, parent.id());
+    assert!(
+        approvals.is_empty(),
+        "只读硬拒绝不应进入审批：{}",
+        approvals
+            .iter()
+            .map(|request| request.tool_name.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     let requests = requests.lock().expect("requests");
     let result = tool_message(requests.last().expect("last request"), "sub_call");
     let payload: Value = serde_json::from_str(&result.content).expect("subagent JSON result");
@@ -485,6 +483,7 @@ async fn model_calls_subagent_tool_for_write_subagent_in_worktree() {
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(temp.path().join("data"))
+            .with_workspace_root(temp.path())
             .with_approval_handler(Arc::new(AutoApprove {
                 requests: Arc::clone(&approvals),
             })),
