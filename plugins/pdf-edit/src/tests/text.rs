@@ -130,20 +130,10 @@ fn edit_unfound_target_writes_nothing_and_returns_errors() {
         }),
     );
     assert!(is_error(&out), "找不到目标应报错: {}", show(&out));
-    let message = match &out {
-        ToolOutcome::Error(e) => e.clone(),
-        _ => panic!("expected Error, got {}", show(&out)),
-    };
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有第 2 条失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
-    assert_eq!(errors[0]["index"], 1, "下标指向 edits[1]: {errors:?}");
+    let e = only_error(&error_message(&out), "edits", 1);
     assert!(
-        errors[0]["message"]
-            .as_str()
-            .expect("message 是字符串")
-            .contains("找不到目标文本"),
-        "message 保留原因说明: {errors:?}"
+        message_of(&e).contains("找不到目标文本"),
+        "message 保留原因说明: {e}"
     );
     assert!(
         !write_root.join("a.pdf").exists(),

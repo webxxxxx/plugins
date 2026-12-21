@@ -204,20 +204,10 @@ fn edit_weight_rejects_non_standard14_font() {
         }),
     );
     assert!(is_error(&out), "非标准 14 字体改字重应报错: {}", show(&out));
-    let message = match &out {
-        ToolOutcome::Error(e) => e.clone(),
-        _ => panic!("expected Error, got {}", show(&out)),
-    };
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有这一条失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
-    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    let e = only_error(&error_message(&out), "edits", 0);
     assert!(
-        errors[0]["message"]
-            .as_str()
-            .expect("message")
-            .contains("字重只支持标准 14 字体"),
-        "message 应说清是字重做不了: {errors:?}"
+        message_of(&e).contains("字重只支持标准 14 字体"),
+        "message 应说清是字重做不了: {e}"
     );
     assert!(!write_root.join("a.pdf").exists(), "整批不写盘");
 }

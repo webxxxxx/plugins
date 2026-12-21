@@ -4,6 +4,7 @@
 //! 这些是「按 schema 生成入参的调用方」看得到的东西，所以和 `inspect` / `edit` 的
 //! 外部行为一样属于被测面。
 
+use super::*;
 use serde_json::Value;
 
 fn manifest() -> Value {
@@ -20,21 +21,8 @@ fn capability(v: &Value, name: &str) -> Value {
         .clone()
 }
 
-fn property_names(v: &Value) -> Vec<String> {
-    v.as_object()
-        .expect("properties 应是对象")
-        .keys()
-        .cloned()
-        .collect()
-}
-
 fn has_property(v: &Value, name: &str) -> bool {
     v.get(name).is_some()
-}
-
-fn sorted(mut names: Vec<String>) -> Vec<String> {
-    names.sort();
-    names
 }
 
 // ---------- 1. edit 的入参 schema：fields / images 在顶层，不在 edits 里 ----------
@@ -57,7 +45,7 @@ fn manifest_edit_input_schema_declares_fields_and_images_at_top_level() {
         assert!(
             has_property(props, name),
             "edit.inputSchema.properties 顶层应有 {name}: {:?}",
-            property_names(props)
+            sorted_keys(props)
         );
     }
     // fields / images 是顶层入参，不是 edits 数组那一层的属性。
@@ -65,16 +53,16 @@ fn manifest_edit_input_schema_declares_fields_and_images_at_top_level() {
     assert!(
         !has_property(&edits_schema, "fields"),
         "fields 不该出现在 edits 这一层: {:?}",
-        property_names(edits_schema)
+        sorted_keys(edits_schema)
     );
     assert!(
         !has_property(&edits_schema, "images"),
         "images 不该出现在 edits 这一层: {:?}",
-        property_names(edits_schema)
+        sorted_keys(edits_schema)
     );
     // edits 只描述数组本身与 items。
     assert_eq!(
-        sorted(property_names(edits_schema)),
+        sorted(sorted_keys(edits_schema)),
         vec![
             "description".to_string(),
             "items".to_string(),
@@ -355,14 +343,14 @@ fn manifest_inspect_field_options_are_declared_for_choice_fields() {
 
     let options = field_props
         .get("options")
-        .unwrap_or_else(|| panic!("fields[] 应声明 options: {:?}", property_names(field_props)));
+        .unwrap_or_else(|| panic!("fields[] 应声明 options: {:?}", sorted_keys(field_props)));
     assert_eq!(options["type"], "array", "options 是数组");
 
     let item_props = &options["items"]["properties"];
     assert!(
         item_props.get("value").is_some() && item_props.get("label").is_some(),
         "options[] 应声明 value 与 label: {:?}",
-        property_names(item_props)
+        sorted_keys(item_props)
     );
 
     let desc = options["description"]
@@ -410,7 +398,7 @@ fn manifest_edit_declares_structured_errors() {
         assert!(
             item_props.get(name).is_some(),
             "errors[] 应声明 {name}: {:?}",
-            property_names(item_props)
+            sorted_keys(item_props)
         );
     }
     let kinds: Vec<&str> = item_props["kind"]["enum"]
@@ -442,7 +430,8 @@ fn manifest_edit_declares_structured_errors() {
         "id 是可选的（按 find / name 定位、只给 bbox 新增都没有 id）"
     );
 
-    // anyOf 里第三支是失败载荷（整批不写盘），与 file / blob 两支互斥。
+    // anyOf 里第三支是失败载荷（整批不写盘）：成功时没有 errors 键，失败时只有 errors，
+    // 所以三支各自只声明自己那几个 required（schema 层面不额外写 not/else）。
     let branches = schema["anyOf"].as_array().expect("edit.outputSchema.anyOf");
     assert_eq!(
         branches.len(),

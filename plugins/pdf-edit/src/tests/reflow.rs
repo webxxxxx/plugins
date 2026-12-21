@@ -6,25 +6,7 @@
 //! Times-Roman 12pt 的 "Hello world" = 57.66pt。
 
 use super::*;
-use crate::PdfEdit;
 use serde_json::json;
-use std::fs;
-use std::path::PathBuf;
-
-/// 建一对 in/out 目录并返回 (app, read_root, write_root)。
-fn setup(tag: &str) -> (PdfEdit, PathBuf, PathBuf) {
-    let root = tmpdir(tag);
-    let read_root = root.join("in");
-    let write_root = root.join("out");
-    fs::create_dir_all(&read_root).unwrap();
-    fs::create_dir_all(&write_root).unwrap();
-    let app = PdfEdit::from_config(Some(&json!({
-        "read_root": read_root.to_string_lossy(),
-        "write_root": write_root.to_string_lossy(),
-    })))
-    .expect("config");
-    (app, read_root, write_root)
-}
 
 /// `extract_text` 的非空行（去掉首尾空白）。
 fn lines_of(text: &str) -> Vec<&str> {
@@ -37,13 +19,6 @@ fn lines_of(text: &str) -> Vec<&str> {
 /// 去掉全部空白，用来比对「断行处空格差异不算」的内容。
 fn squash(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
-}
-
-fn error_message(out: &ToolOutcome) -> String {
-    match out {
-        ToolOutcome::Error(e) => e.clone(),
-        _ => String::new(),
-    }
 }
 
 // ---------- 1. 插入短文本：不超宽，仍是原地改 Tj ----------
@@ -158,14 +133,10 @@ fn edit_reflow_rejects_unbreakable_overwide_word() {
         }),
     );
     assert!(is_error(&out), "断行后仍超宽应报错: {}", show(&out));
-    let message = error_message(&out);
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
-    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
-    let message = errors[0]["message"].as_str().expect("message").to_string();
-    assert!(message.contains("超宽"), "消息应说明超宽: {message}");
-    assert!(message.contains("20"), "消息应写清行宽上限: {message}");
+    let e = only_error(&error_message(&out), "edits", 0);
+    let reason = message_of(&e);
+    assert!(reason.contains("超宽"), "消息应说明超宽: {reason}");
+    assert!(reason.contains("20"), "消息应写清行宽上限: {reason}");
     assert!(
         !write_root.join("a.pdf").exists(),
         "整批不写盘：输出文件不应存在"
@@ -324,15 +295,10 @@ fn edit_rejects_conflicting_and_out_of_range_insert_delete() {
         }),
     );
     assert!(is_error(&out), "insert.at 越界应报错: {}", show(&out));
-    let errors = errors_of(&error_message(&out));
-    assert_eq!(errors[0]["kind"], "edits", "越界也进 errors[]: {errors:?}");
-    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
+    let e = only_error(&error_message(&out), "edits", 0);
     assert!(
-        errors[0]["message"]
-            .as_str()
-            .expect("message")
-            .contains("insert.at=99 越界"),
-        "message 应说明越界（越界说明是原有语义）: {errors:?}"
+        message_of(&e).contains("insert.at=99 越界"),
+        "message 应说明越界（越界说明是原有语义）: {e}"
     );
 
     // delete.from 越界
@@ -592,21 +558,11 @@ fn edit_rejects_style_on_a_reflowed_line() {
         }),
     );
     assert!(is_error(&out), "重排 + 样式同条应报错: {}", show(&out));
-    let message = error_message(&out);
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
-    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
-    let message = errors[0]["message"].as_str().expect("message").to_string();
-    assert!(
-        message.contains("重排"),
-        "消息应说明这一行被重排: {message}"
-    );
-    assert!(
-        message.contains("样式"),
-        "消息应说明样式定位不到: {message}"
-    );
-    assert!(message.contains("分开"), "消息应提示分开调用: {message}");
+    let e = only_error(&error_message(&out), "edits", 0);
+    let reason = message_of(&e);
+    assert!(reason.contains("重排"), "消息应说明这一行被重排: {reason}");
+    assert!(reason.contains("样式"), "消息应说明样式定位不到: {reason}");
+    assert!(reason.contains("分开"), "消息应提示分开调用: {reason}");
     assert!(
         !write_root.join("a.pdf").exists(),
         "整批不写盘：输出文件不应存在"
@@ -634,10 +590,7 @@ fn edit_reflow_rejects_whitespace_only_text_instead_of_panicking() {
         "纯空白且超宽应报错而不是崩溃: {}",
         show(&out)
     );
-    let message = error_message(&out);
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
+    only_error(&error_message(&out), "edits", 0);
     assert!(
         !write_root.join("a.pdf").exists(),
         "整批不写盘：输出文件不应存在"

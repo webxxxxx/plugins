@@ -8,32 +8,8 @@
 //! 6 个字符 × 12pt = 72pt（真值） vs 36pt（500 兜底）—— 行宽 40pt 只有真值会超宽。
 
 use super::*;
-use crate::PdfEdit;
 use serde_json::json;
-use std::fs;
-use std::path::{Path, PathBuf};
-
-/// 建一对 in/out 目录并返回 (app, read_root, write_root)。
-fn setup(tag: &str) -> (PdfEdit, PathBuf, PathBuf) {
-    let root = tmpdir(tag);
-    let read_root = root.join("in");
-    let write_root = root.join("out");
-    fs::create_dir_all(&read_root).unwrap();
-    fs::create_dir_all(&write_root).unwrap();
-    let app = PdfEdit::from_config(Some(&json!({
-        "read_root": read_root.to_string_lossy(),
-        "write_root": write_root.to_string_lossy(),
-    })))
-    .expect("config");
-    (app, read_root, write_root)
-}
-
-fn error_message(out: &ToolOutcome) -> String {
-    match out {
-        ToolOutcome::Error(e) => e.clone(),
-        _ => String::new(),
-    }
-}
+use std::path::Path;
 
 /// 1 页 1 行 `abcde` 的 PDF：字体是 `/FirstChar 1` + 自建 `/Differences`（码 1..6 → a..f）、
 /// `/Widths` 全是 1000（真实字宽，不是 500 兜底）。没有 `/FontFile2`、没有 `/ToUnicode`，
@@ -109,14 +85,10 @@ fn edit_reflow_measures_widths_by_character_code_not_unicode_codepoint() {
         "真字宽 72pt 超过 40pt 行宽，应报超宽（落到 500 兜底就会误判成 36pt）: {}",
         show(&out)
     );
-    let message = error_message(&out);
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
-    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
-    let message = errors[0]["message"].as_str().expect("message").to_string();
-    assert!(message.contains("超宽"), "消息应说明超宽: {message}");
-    assert!(message.contains("40"), "消息应写清行宽上限 40pt: {message}");
+    let e = only_error(&error_message(&out), "edits", 0);
+    let reason = message_of(&e);
+    assert!(reason.contains("超宽"), "消息应说明超宽: {reason}");
+    assert!(reason.contains("40"), "消息应写清行宽上限 40pt: {reason}");
     assert!(
         !write_root.join("a.pdf").exists(),
         "整批不写盘：输出文件不应存在"

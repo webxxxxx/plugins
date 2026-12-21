@@ -29,16 +29,6 @@ fn run_edit(app: &mut PdfEdit, args: Value) -> Value {
     serde_json::from_str(&text_of(&out)).expect("edit JSON")
 }
 
-/// 跑一次应该失败的 `edit`，返回错误文本（`errors[]` 的 JSON 或参数校验消息）。
-fn run_edit_err(app: &mut PdfEdit, args: Value) -> String {
-    let out = app.call("edit", &args);
-    assert!(is_error(&out), "edit 应失败: {}", show(&out));
-    match out {
-        ToolOutcome::Error(e) => e,
-        other => panic!("expected Error, got {}", show(&other)),
-    }
-}
-
 /// 页面的 `/Annots` 数组长度。
 fn annots_len(doc: &lopdf::Document) -> usize {
     let page_id = *doc.get_pages().values().next().expect("a page");

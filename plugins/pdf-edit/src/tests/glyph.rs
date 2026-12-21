@@ -7,32 +7,7 @@
 //! StandardEncoding 与 WinAnsiEncoding 都编不出它们。
 
 use super::*;
-use crate::PdfEdit;
 use serde_json::json;
-use std::fs;
-use std::path::PathBuf;
-
-/// 建一对 in/out 目录并返回 (app, read_root, write_root)。
-fn setup(tag: &str) -> (PdfEdit, PathBuf, PathBuf) {
-    let root = tmpdir(tag);
-    let read_root = root.join("in");
-    let write_root = root.join("out");
-    fs::create_dir_all(&read_root).unwrap();
-    fs::create_dir_all(&write_root).unwrap();
-    let app = PdfEdit::from_config(Some(&json!({
-        "read_root": read_root.to_string_lossy(),
-        "write_root": write_root.to_string_lossy(),
-    })))
-    .expect("config");
-    (app, read_root, write_root)
-}
-
-fn error_message(out: &ToolOutcome) -> String {
-    match out {
-        ToolOutcome::Error(e) => e.clone(),
-        _ => String::new(),
-    }
-}
 
 // ---------- 1. 标准 14 字体（Helvetica，无 /Encoding → StandardEncoding） ----------
 
@@ -49,18 +24,14 @@ fn edit_rejects_text_the_standard14_font_cannot_encode() {
         }),
     );
     assert!(is_error(&out), "编不出来的字应报错: {}", show(&out));
-    let message = error_message(&out);
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
-    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
-    let message = errors[0]["message"].as_str().expect("message").to_string();
+    let e = only_error(&error_message(&out), "edits", 0);
+    let reason = message_of(&e);
     assert!(
-        message.contains("edits[0]"),
-        "message 里保留原有措辞（点名是哪一条）: {message}"
+        reason.contains("edits[0]"),
+        "message 里保留原有措辞（点名是哪一条）: {reason}"
     );
-    assert!(message.contains("Helvetica"), "消息应点出字体名: {message}");
-    assert!(message.contains('α'), "消息应逐字列出缺的字: {message}");
+    assert!(reason.contains("Helvetica"), "消息应点出字体名: {reason}");
+    assert!(reason.contains('α'), "消息应逐字列出缺的字: {reason}");
     assert!(!write_root.join("a.pdf").exists(), "整批不写盘");
 }
 
@@ -77,10 +48,10 @@ fn edit_lists_every_missing_glyph_in_one_message() {
         }),
     );
     assert!(is_error(&out), "编不出来的字应报错: {}", show(&out));
-    let message = error_message(&out);
+    let reason = error_message(&out);
     assert!(
-        message.contains("α、世"),
-        "两个缺字应一起列出（按出现顺序、用「、」连接）: {message}"
+        reason.contains("α、世"),
+        "两个缺字应一起列出（按出现顺序、用「、」连接）: {reason}"
     );
     assert!(!write_root.join("a.pdf").exists(), "整批不写盘");
 }
@@ -104,24 +75,17 @@ fn edit_rejects_glyphs_missing_from_the_subset_font() {
         }),
     );
     assert!(is_error(&out), "子集缺字应报错: {}", show(&out));
-    let message = error_message(&out);
-    let errors = errors_of(&message);
-    assert_eq!(errors.len(), 1, "只有这一条 edit 失败: {errors:?}");
-    assert_eq!(errors[0]["kind"], "edits", "属于 edits 这一组: {errors:?}");
-    assert_eq!(errors[0]["index"], 0, "下标 0 起: {errors:?}");
-    let message = errors[0]["message"].as_str().expect("message").to_string();
+    let e = only_error(&error_message(&out), "edits", 0);
+    let reason = message_of(&e);
     assert!(
-        message.contains("edits[0]"),
-        "message 里保留原有措辞（点名是哪一条）: {message}"
+        reason.contains("edits[0]"),
+        "message 里保留原有措辞（点名是哪一条）: {reason}"
     );
     assert!(
-        message.contains("AAAAAA+Arial"),
-        "消息应点出字体名（/BaseFont）: {message}"
+        reason.contains("AAAAAA+Arial"),
+        "消息应点出字体名（/BaseFont）: {reason}"
     );
-    assert!(
-        message.contains("世、界"),
-        "消息应逐字列出缺的字: {message}"
-    );
+    assert!(reason.contains("世、界"), "消息应逐字列出缺的字: {reason}");
     assert!(!write_root.join("a.pdf").exists(), "整批不写盘");
 }
 

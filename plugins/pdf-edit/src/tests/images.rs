@@ -29,15 +29,6 @@ fn run_edit(app: &mut PdfEdit, args: Value) -> Value {
     serde_json::from_str(&text_of(&out)).expect("edit JSON")
 }
 
-fn run_edit_err(app: &mut PdfEdit, args: Value) -> String {
-    let out = app.call("edit", &args);
-    assert!(is_error(&out), "edit 应失败: {}", show(&out));
-    match out {
-        ToolOutcome::Error(e) => e,
-        other => panic!("expected Error, got {}", show(&other)),
-    }
-}
-
 /// 页面 /Resources /XObject 里的 (资源名, 对象号) 列表（按字典顺序）。
 fn page_xobjects(doc: &lopdf::Document) -> Vec<(String, lopdf::ObjectId)> {
     let page_id = *doc.get_pages().values().next().expect("a page");

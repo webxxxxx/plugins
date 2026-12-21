@@ -249,6 +249,79 @@ pub(crate) fn errors_of(err: &str) -> Vec<Value> {
         .clone()
 }
 
+/// 断言这一次 `edit` 只在某一条入参项上失败，并把那条结构化错误取回来。
+/// `kind`（`edits` / `fields` / `images`）与 `index`（0 起）就是页面标红草稿项的依据。
+pub(crate) fn only_error(err: &str, kind: &str, index: usize) -> Value {
+    let errors = errors_of(err);
+    assert_eq!(
+        errors.len(),
+        1,
+        "预期只有一条失败（{kind}[{index}]）: {errors:?}"
+    );
+    let e = &errors[0];
+    assert_eq!(e["kind"], kind, "错误应属于 {kind} 这一组: {errors:?}");
+    assert_eq!(
+        e["index"], index,
+        "下标应指回 {kind}[{index}]（0 起）: {errors:?}"
+    );
+    errors.into_iter().next().expect("已断言只有一条")
+}
+
+/// 一条结构化错误的原因文本（`message`）。
+pub(crate) fn message_of(e: &Value) -> &str {
+    e["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("errors[] 的每条都该有 message 字符串: {e}"))
+}
+
+/// 对象的键名（排序后），用来断言「恰好有这几个字段、没有多出来的」。
+pub(crate) fn sorted_keys(v: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = v
+        .as_object()
+        .unwrap_or_else(|| panic!("应是对象: {v}"))
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
+}
+
+pub(crate) fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.sort();
+    names
+}
+
+/// 建一对 in/out 目录并返回 (app, read_root, write_root)。
+pub(crate) fn setup(tag: &str) -> (PdfEdit, PathBuf, PathBuf) {
+    let root = tmpdir(tag);
+    let read_root = root.join("in");
+    let write_root = root.join("out");
+    fs::create_dir_all(&read_root).unwrap();
+    fs::create_dir_all(&write_root).unwrap();
+    let app = PdfEdit::from_config(Some(&json!({
+        "read_root": read_root.to_string_lossy(),
+        "write_root": write_root.to_string_lossy(),
+    })))
+    .expect("config");
+    (app, read_root, write_root)
+}
+
+/// 跑一次应当失败的 `edit`，返回错误文本（`errors[]` 的 JSON 或参数校验消息）。
+pub(crate) fn run_edit_err(app: &mut PdfEdit, args: Value) -> String {
+    match app.call("edit", &args) {
+        ToolOutcome::Error(e) => e,
+        other => panic!("edit 应失败: {}", show(&other)),
+    }
+}
+
+/// 从一次 `ToolOutcome` 里取错误文本（按 `ToolOutcome` 断言的用例用）。
+pub(crate) fn error_message(out: &ToolOutcome) -> String {
+    match out {
+        ToolOutcome::Error(e) => e.clone(),
+        _ => String::new(),
+    }
+}
+
 pub(crate) fn show(out: &ToolOutcome) -> String {
     match out {
         ToolOutcome::Text(t) => format!("Text({t})"),
