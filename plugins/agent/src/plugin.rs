@@ -2008,13 +2008,43 @@ fn build_core(
     Ok(Core::new(core_config))
 }
 
+static PERSIST_WRITE_LOCK: StdMutex<()> = StdMutex::new(());
+
+fn write_text_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let _guard = PERSIST_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temp = parent.join(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::write(&temp, text)?;
+    match std::fs::rename(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(error)
+        }
+    }
+}
+
 fn save_session_overrides_file(
     data_dir: &Path,
     overrides: &SessionOverrides,
 ) -> Result<(), String> {
     let text = serde_json::to_string_pretty(overrides)
         .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
-    std::fs::write(data_dir.join("session-meta.json"), text)
+    write_text_atomic(&data_dir.join("session-meta.json"), &text)
         .map_err(|error| format!("保存会话元数据失败：{error}"))
 }
 
@@ -2479,9 +2509,8 @@ impl AgentPlugin {
             .clone();
         if let Ok(text) = serde_json::to_string_pretty(&entries) {
             let path = session_index_path(&self.data_dir);
-            let temp = path.with_extension("json.tmp");
-            if std::fs::write(&temp, text).is_ok() {
-                let _ = std::fs::rename(&temp, &path);
+            if let Err(error) = write_text_atomic(&path, &text) {
+                log_warn!("写入会话索引失败：{error}");
             }
         }
     }
@@ -2523,6 +2552,15 @@ impl AgentPlugin {
             if !lower.is_empty() {
                 search_text.push_str(&lower);
                 search_text.push('\n');
+                if search_text.len() >= 64 * 1024 {
+                    search_text.truncate(
+                        (0..=64 * 1024)
+                            .rev()
+                            .find(|index| search_text.is_char_boundary(*index))
+                            .unwrap_or(0),
+                    );
+                    break;
+                }
             }
         }
         let first_user_prompt = messages
@@ -2587,7 +2625,7 @@ impl AgentPlugin {
     }
 
     fn persist_active(&self, id: SessionId) {
-        if let Err(error) = std::fs::write(self.active_path(), id.to_string()) {
+        if let Err(error) = write_text_atomic(&self.active_path(), &id.to_string()) {
             log_warn!("写入活动会话失败：{error}");
         }
     }
@@ -2620,7 +2658,7 @@ impl AgentPlugin {
     }
 
     fn persist_project(&self, name: &str) {
-        if let Err(error) = std::fs::write(self.project_file(), name) {
+        if let Err(error) = write_text_atomic(&self.project_file(), name) {
             log_warn!("写入活动项目失败：{error}");
         }
     }
@@ -5210,7 +5248,7 @@ impl AgentPlugin {
                         .join("meta.json");
                     let text = serde_json::to_string_pretty(&updated)
                         .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
-                    std::fs::write(&meta_path, text)
+                    write_text_atomic(&meta_path, &text)
                         .map_err(|error| format!("更新会话工作区失败：{error}"))?;
                 }
             }
@@ -5308,6 +5346,16 @@ impl AgentPlugin {
                 }
             }
             self.save_session_overrides()?;
+            {
+                let mut index = self
+                    .session_index
+                    .lock()
+                    .expect("session index lock poisoned");
+                for id in &removed_ids {
+                    index.remove(id);
+                }
+            }
+            self.save_session_index();
             std::fs::remove_dir_all(&path).map_err(|error| format!("删除项目目录失败：{error}"))?;
             if self.read_active_project().as_deref() == Some(name.as_str()) {
                 let _ = std::fs::remove_file(self.project_file());
@@ -5847,6 +5895,14 @@ impl AgentPlugin {
                 overrides.sessions.remove(&id.to_string());
             }
             self.save_session_overrides()?;
+            {
+                let mut index = self
+                    .session_index
+                    .lock()
+                    .expect("session index lock poisoned");
+                index.remove(&id.to_string());
+            }
+            self.save_session_index();
             if is_active {
                 {
                     let mut state = self.state.lock().await;
