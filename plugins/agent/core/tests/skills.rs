@@ -34,7 +34,7 @@ struct TextProvider {
 #[async_trait]
 impl ModelProvider for TextProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
-        let is_summary = request.messages.first().is_some_and(|message| {
+        let is_summary = request.messages.iter().any(|message| {
             message.role == Role::System && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
         });
         let (message, usage) = if is_summary {
@@ -660,7 +660,11 @@ async fn l1_compact_context_compacts_on_demand() {
         .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
         .await
         .expect("open session");
-    for prompt in ["turn-1", "turn-2", "turn-3"] {
+    for prompt in [
+        format!("turn-1 {}", "A".repeat(1_000)),
+        format!("turn-2 {}", "A".repeat(1_000)),
+        format!("turn-3 {}", "A".repeat(1_000)),
+    ] {
         let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
     }
     assert_eq!(session.usage(), Usage::new(6, 9));
@@ -694,11 +698,15 @@ async fn l1_compact_context_compacts_on_demand() {
     assert!(last.messages.iter().any(|message| {
         message.role == Role::System && message.content.contains("MANUAL_SUMMARY")
     }));
-    assert!(last.messages.iter().all(|message| {
-        !message.content.contains("turn-1")
-            && !message.content.contains("turn-2")
-            && !message.content.contains("turn-3")
-    }));
+    assert!(last
+        .messages
+        .iter()
+        .filter(|message| !message.content.starts_with("[压缩后活跃状态]"))
+        .all(|message| {
+            !message.content.contains("turn-1")
+                && !message.content.contains("turn-2")
+                && !message.content.contains("turn-3")
+        }));
     session.close();
 }
 
@@ -776,7 +784,11 @@ async fn l1_run_dispatches_compact_command_and_returns_events() {
         .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
         .await
         .expect("open session");
-    for prompt in ["turn-1", "turn-2", "turn-3"] {
+    for prompt in [
+        format!("turn-1 {}", "A".repeat(1_000)),
+        format!("turn-2 {}", "A".repeat(1_000)),
+        format!("turn-3 {}", "A".repeat(1_000)),
+    ] {
         let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
     }
     let events: Vec<AgentEvent> = session

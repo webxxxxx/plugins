@@ -568,7 +568,9 @@ async fn l2_b_workflow_compaction() {
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(10)
         .with_keep_recent_messages(1)
-        .with_keep_recent_tokens(0);
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_skill_limits(1_000, 0);
     let approvals = Arc::new(Mutex::new(Vec::new()));
     let core = Core::new(
         CoreConfig::new(provider.clone())

@@ -338,12 +338,27 @@ impl SkillCatalogSource {
 
 pub(crate) struct SkillTool {
     skills: Arc<SkillCatalogSource>,
+    max_chars: usize,
 }
 
 impl SkillTool {
-    pub(crate) fn new(skills: Arc<SkillCatalogSource>) -> Self {
-        Self { skills }
+    pub(crate) fn new(skills: Arc<SkillCatalogSource>, max_chars: usize) -> Self {
+        Self { skills, max_chars }
     }
+}
+
+/// 按字符预算截断技能正文；截断时保留资源目录提示，便于按需读取技能资源。
+pub(crate) fn truncate_skill_body(skill: &Skill, max_chars: usize) -> String {
+    let total = skill.body.chars().count();
+    if max_chars == 0 || total <= max_chars {
+        return skill.body.clone();
+    }
+    let mut clipped: String = skill.body.chars().take(max_chars).collect();
+    clipped.push_str(&format!(
+        "\n\n[技能正文已截断：原文 {total} 字符，超过上限 {max_chars} 字符。完整技能目录与资源：{}；请按需读取其中的资源文件，或调整 skill_max_chars。]",
+        skill.directory.display()
+    ));
+    clipped
 }
 
 #[derive(Deserialize)]
@@ -402,6 +417,6 @@ impl Tool for SkillTool {
                 arguments.name
             )));
         }
-        Ok(ToolOutput::success(skill.body.clone()))
+        Ok(ToolOutput::success(truncate_skill_body(skill, self.max_chars)))
     }
 }

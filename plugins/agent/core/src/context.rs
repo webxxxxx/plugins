@@ -14,9 +14,15 @@ const DEFAULT_TOOL_RESULT_PRUNE_TAIL_CHARS: usize = 1_024;
 const DEFAULT_SPILL_THRESHOLD_CHARS: usize = 16_384;
 const DEFAULT_SPILL_PREVIEW_HEAD_CHARS: usize = 4_096;
 const DEFAULT_SPILL_PREVIEW_TAIL_CHARS: usize = 1_024;
+const DEFAULT_SKILL_MAX_CHARS: usize = 32_000;
+const DEFAULT_SKILL_RELOAD_BUDGET_CHARS: usize = 12_000;
+const DEFAULT_SESSION_NOTES_MAX_CHARS: usize = 32_768;
+const DEFAULT_SUMMARY_MAX_RETRIES: usize = 2;
 
-pub(crate) const SUMMARY_INSTRUCTION: &str = "[[agent-core:summarize]]\n请把以下对话历史压缩为简洁摘要，保留关键事实、决定、文件路径、命令结果、未完成事项、用户约束，以及尚未解决的问题、用户已确认的结论与当时的推荐原文（逐条保留）；只输出摘要正文，不要调用工具，不要输出任何工具调用标记（例如 DSML / tool_calls）。";
-pub(crate) const SUMMARY_RETRY_NOTE: &str = "上一次摘要输出包含了工具调用标记或无效内容。不要调用工具，不要输出任何标记，只输出自然语言摘要正文，并逐条保留未决问题、用户确认的结论与推荐原文。";
+pub(crate) const SUMMARY_INSTRUCTION: &str = "[[agent-core:summarize]]\n请把以下对话历史压缩为结构化摘要，严格只输出以下章节（无内容写“无”）：\n## 目标与用户约束\n## 已确认结论与决策\n## 关键事实与精确标识\n## 文件与路径\n## 命令与结果\n## 未解决问题与下一步\n## 已加载技能与工具状态\n要求：关键文件路径、命令、错误信息、标识符、用户原话与已确认结论逐字保留，不要编造；已有摘要中的有效结论合并进来并丢弃已过期事实；不要调用工具，不要输出任何工具调用标记（例如 DSML / tool_calls）。";
+pub(crate) const SUMMARY_RETRY_NOTE: &str = "上一次摘要输出包含了工具调用标记或无效内容。不要调用工具，不要输出任何标记，只按固定章节输出自然语言摘要正文，并逐条保留未决问题、用户确认的结论与关键原话。";
+pub(crate) const SUMMARY_SHRINK_RETRY_NOTE: &str = "上一次摘要没有明显缩短上下文或未达到最小回收量。请更紧凑地重写同一批内容：合并重复描述、删去寒暄与冗余细节，只保留固定章节中的关键决策、精确路径/标识符/命令/错误与未决事项，不要调用工具。";
+pub(crate) const ACTIVE_STATE_PREFIX: &str = "[压缩后活跃状态]";
 
 /// 摘要必须是自然语言，不能混入模型未执行的工具调用标记。
 pub(crate) fn summary_contains_tool_markup(text: &str) -> bool {
@@ -74,6 +80,14 @@ pub struct ContextPolicy {
     pub spill_preview_head_chars: usize,
     /// spill 预览保留的尾部字符数。
     pub spill_preview_tail_chars: usize,
+    /// Skill 工具与 `/skill:` 注入返回的技能正文最大字符数。
+    pub skill_max_chars: usize,
+    /// 压缩后重挂活跃技能的总字符预算。
+    pub skill_reload_budget_chars: usize,
+    /// 会话笔记文件允许的最大字符数。
+    pub session_notes_max_chars: usize,
+    /// 摘要请求失败/溢出后的最大重试次数。
+    pub summary_max_retries: usize,
 }
 
 impl Default for ContextPolicy {
@@ -108,6 +122,10 @@ impl ContextPolicy {
             spill_threshold_chars: DEFAULT_SPILL_THRESHOLD_CHARS,
             spill_preview_head_chars: DEFAULT_SPILL_PREVIEW_HEAD_CHARS,
             spill_preview_tail_chars: DEFAULT_SPILL_PREVIEW_TAIL_CHARS,
+            skill_max_chars: DEFAULT_SKILL_MAX_CHARS,
+            skill_reload_budget_chars: DEFAULT_SKILL_RELOAD_BUDGET_CHARS,
+            session_notes_max_chars: DEFAULT_SESSION_NOTES_MAX_CHARS,
+            summary_max_retries: DEFAULT_SUMMARY_MAX_RETRIES,
         }
     }
 
@@ -237,6 +255,29 @@ impl ContextPolicy {
         self
     }
 
+    /// 设置技能正文上限与压缩后活跃技能重挂预算。
+    pub fn with_skill_limits(
+        mut self,
+        skill_max_chars: usize,
+        skill_reload_budget_chars: usize,
+    ) -> Self {
+        self.skill_max_chars = skill_max_chars;
+        self.skill_reload_budget_chars = skill_reload_budget_chars;
+        self
+    }
+
+    /// 设置会话笔记最大字符数。
+    pub fn with_session_notes_max_chars(mut self, session_notes_max_chars: usize) -> Self {
+        self.session_notes_max_chars = session_notes_max_chars;
+        self
+    }
+
+    /// 设置摘要请求重试上限。
+    pub fn with_summary_max_retries(mut self, summary_max_retries: usize) -> Self {
+        self.summary_max_retries = summary_max_retries;
+        self
+    }
+
     pub(crate) fn trigger_threshold(&self) -> u64 {
         if self.context_window == 0 {
             self.compaction_threshold
@@ -276,6 +317,8 @@ impl ContextPolicy {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ContextState {
     pub summary: Option<String>,
+    /// 压缩时确定性提取并随摘要持久化的活跃状态（最近文件、活跃技能、后台任务、会话笔记等）。
+    pub active_state: Option<String>,
     pub retained_from: usize,
 }
 
@@ -291,6 +334,7 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
         match record {
             SessionRecord::Summary {
                 content,
+                active_state,
                 retained_from,
                 ..
             } => {
@@ -299,6 +343,7 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
                 } else {
                     Some(content.clone())
                 };
+                restored.context.active_state = active_state.clone();
                 restored.context.retained_from = (*retained_from).min(message_count);
             }
             SessionRecord::Usage { usage, .. } => {
@@ -316,12 +361,16 @@ pub(crate) fn summary_system_message(summary: &str) -> Message {
 
 pub(crate) fn assemble_context(
     summary: Option<&str>,
+    active_state: Option<&str>,
     messages: &[Message],
     retained_from: usize,
 ) -> Vec<Message> {
     let mut context = Vec::new();
     if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
         context.push(summary_system_message(summary));
+    }
+    if let Some(active_state) = active_state.filter(|state| !state.is_empty()) {
+        context.push(Message::system(active_state));
     }
     let start = retained_from.min(messages.len());
     context.extend(messages[start..].iter().cloned());

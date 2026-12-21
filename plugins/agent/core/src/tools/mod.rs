@@ -3,6 +3,7 @@ pub mod host;
 pub mod jobs;
 pub mod mcp;
 pub mod file;
+pub mod note;
 mod path;
 pub mod plugin;
 pub mod subagent;
@@ -20,6 +21,7 @@ pub(crate) fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(file::GrepTool),
         Arc::new(file::GlobTool),
         Arc::new(exec::ExecTool::new()),
+        Arc::new(note::SessionNoteTool),
         Arc::new(suggest::SuggestNextStepsTool),
     ]
 }

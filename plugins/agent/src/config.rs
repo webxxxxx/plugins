@@ -10,7 +10,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 29] = [
+const CONFIG_KEYS: [&str; 33] = [
     "base_url",
     "api_key",
     "model",
@@ -38,6 +38,10 @@ const CONFIG_KEYS: [&str; 29] = [
     "spill_threshold_chars",
     "spill_preview_head_chars",
     "spill_preview_tail_chars",
+    "skill_max_chars",
+    "skill_reload_budget_chars",
+    "session_notes_max_chars",
+    "summary_max_retries",
     "system_prompt",
     "workspace_instructions",
 ];
@@ -114,6 +118,14 @@ pub struct Config {
     pub spill_threshold_chars: usize,
     pub spill_preview_head_chars: usize,
     pub spill_preview_tail_chars: usize,
+    /// Skill 工具与 `/skill:` 注入的技能正文最大字符数。
+    pub skill_max_chars: usize,
+    /// 压缩后活跃技能重挂的总字符预算。
+    pub skill_reload_budget_chars: usize,
+    /// 会话笔记文件最大字符数。
+    pub session_notes_max_chars: usize,
+    /// 摘要请求失败/溢出后的最大重试次数。
+    pub summary_max_retries: usize,
     pub system_prompt: String,
     pub workspace_instructions: bool,
 }
@@ -161,6 +173,10 @@ impl Default for Config {
             spill_threshold_chars: 16_384,
             spill_preview_head_chars: 4_096,
             spill_preview_tail_chars: 1_024,
+            skill_max_chars: 32_000,
+            skill_reload_budget_chars: 12_000,
+            session_notes_max_chars: 32_768,
+            summary_max_retries: 2,
             system_prompt: String::new(),
             workspace_instructions: true,
         }
@@ -384,6 +400,21 @@ impl Config {
                 "spill_preview_head_chars + spill_preview_tail_chars must be less than spill_threshold_chars"
                     .to_string(),
             );
+        }
+        if let Some(value) = object.get("skill_max_chars") {
+            config.skill_max_chars = integer_value(value, "skill_max_chars", 1, 1_000_000)? as usize;
+        }
+        if let Some(value) = object.get("skill_reload_budget_chars") {
+            config.skill_reload_budget_chars =
+                integer_value(value, "skill_reload_budget_chars", 0, 1_000_000)? as usize;
+        }
+        if let Some(value) = object.get("session_notes_max_chars") {
+            config.session_notes_max_chars =
+                integer_value(value, "session_notes_max_chars", 1, 1_000_000)? as usize;
+        }
+        if let Some(value) = object.get("summary_max_retries") {
+            config.summary_max_retries =
+                integer_value(value, "summary_max_retries", 0, 10)? as usize;
         }
         if let Some(value) = object.get("system_prompt") {
             config.system_prompt = value
@@ -623,7 +654,11 @@ mod tests {
             "tool_result_prune_tail_chars": 2000,
             "spill_threshold_chars": 20000,
             "spill_preview_head_chars": 5000,
-            "spill_preview_tail_chars": 1500
+            "spill_preview_tail_chars": 1500,
+            "skill_max_chars": 10000,
+            "skill_reload_budget_chars": 4000,
+            "session_notes_max_chars": 16000,
+            "summary_max_retries": 4
         }))
         .expect("context config");
         assert_eq!(context.context_window, 200_000);
@@ -640,6 +675,10 @@ mod tests {
         assert_eq!(context.spill_threshold_chars, 20_000);
         assert_eq!(context.spill_preview_head_chars, 5_000);
         assert_eq!(context.spill_preview_tail_chars, 1_500);
+        assert_eq!(context.skill_max_chars, 10_000);
+        assert_eq!(context.skill_reload_budget_chars, 4_000);
+        assert_eq!(context.session_notes_max_chars, 16_000);
+        assert_eq!(context.summary_max_retries, 4);
         let defaults = Config::default();
         assert_eq!(defaults.compaction_threshold, 0);
         assert_eq!(defaults.overflow_retries, 1);
@@ -647,6 +686,10 @@ mod tests {
         assert_eq!(defaults.spill_threshold_chars, 16_384);
         assert_eq!(defaults.spill_preview_head_chars, 4_096);
         assert_eq!(defaults.spill_preview_tail_chars, 1_024);
+        assert_eq!(defaults.skill_max_chars, 32_000);
+        assert_eq!(defaults.skill_reload_budget_chars, 12_000);
+        assert_eq!(defaults.session_notes_max_chars, 32_768);
+        assert_eq!(defaults.summary_max_retries, 2);
         assert!(Config::parse_value(&json!({"overflow_retries": 6})).is_err());
         assert!(Config::parse_value(&json!({"keep_recent_messages": 1001})).is_err());
         assert!(Config::parse_value(&json!({"context_window": 1000})).is_err());
@@ -673,6 +716,9 @@ mod tests {
         }))
         .expect("disabled spill");
         assert_eq!(disabled_spill.spill_threshold_chars, 0);
+        assert!(Config::parse_value(&json!({"skill_max_chars": 0})).is_err());
+        assert!(Config::parse_value(&json!({"summary_max_retries": 11})).is_err());
+        assert!(Config::parse_value(&json!({"session_notes_max_chars": 0})).is_err());
     }
 
     #[test]

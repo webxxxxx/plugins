@@ -107,10 +107,13 @@ async fn text_turn_streams_normalized_events_and_keeps_history() {
 
     let requests = requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0], vec![Message::user("hi")]);
+    assert_eq!(requests[0].len(), 3);
+    assert!(requests[0][0].content.starts_with("[会话笔记]"));
+    assert!(requests[0][1].content.starts_with("[运行时权限]"));
+    assert_eq!(requests[0][2], Message::user("hi"));
     assert_eq!(
-        requests[1],
-        vec![
+        requests[1][2..],
+        [
             Message::user("hi"),
             Message::assistant("echo: hi"),
             Message::user("second"),
@@ -421,7 +424,7 @@ async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_per
         .iter()
         .filter(|message| message.role == Role::System)
         .collect();
-    assert_eq!(systems.len(), 4);
+    assert_eq!(systems.len(), 5);
     assert_eq!(systems[0].content, "SYSTEM_TEXT");
     assert!(systems[1].content.contains("[运行时上下文]"));
     assert!(systems[1].content.contains(&workspace.display().to_string()));
@@ -429,8 +432,9 @@ async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_per
     assert!(systems[1].content.contains("RUNTIME_TEXT"));
     assert!(systems[2].content.contains("[工作区规则]"));
     assert!(systems[2].content.contains("RULES_TEXT"));
-    assert!(systems[3].content.contains("[运行时权限]"));
-    assert!(systems[3].content.contains("限制在当前项目工作区内"));
+    assert!(systems[3].content.contains("[会话笔记]"));
+    assert!(systems[4].content.contains("[运行时权限]"));
+    assert!(systems[4].content.contains("限制在当前项目工作区内"));
 
     let store = JsonlSessionStore::new(temp.path().join("data"));
     let loaded = store
@@ -456,7 +460,7 @@ async fn hidden_system_runtime_and_workspace_rules_are_injected_once_and_not_per
             .iter()
             .filter(|message| message.role == Role::System)
             .count(),
-        4
+        5
     );
     assert_eq!(
         second

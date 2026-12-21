@@ -15,26 +15,27 @@ use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
     assemble_context, estimate_context_tokens, estimate_request_tokens, ContextPolicy, ContextState,
-    ContextUsage, RestoredContext, summary_contains_tool_markup, SUMMARY_INSTRUCTION,
-    SUMMARY_RETRY_NOTE,
+    ContextUsage, RestoredContext, summary_contains_tool_markup, ACTIVE_STATE_PREFIX,
+    SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };
 use crate::core::SessionAccess;
 use crate::error::{CoreError, ModelError};
 use crate::event::{AgentEvent, ModelEvent};
 use crate::ids::{SessionId, TurnId};
+use crate::jobs::JobManager;
 use crate::message::{ImageInput, Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
-use crate::skills::SkillCatalogSource;
+use crate::skills::{truncate_skill_body, SkillCatalogSource};
 use crate::spill::{spill_preview, SpillStore, SPILL_READ_HINT};
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
 use crate::tool::{
-    suggest_tool_names, SessionToolActivator, Tool, ToolActivation, ToolCall, ToolContext,
-    ToolError, ToolPermission, ToolRegistry, ToolSpec,
+    suggest_tool_names, SessionToolActivator, Tool, ToolActivation, ToolCall, ToolChoice,
+    ToolContext, ToolError, ToolPermission, ToolRegistry, ToolSpec,
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -68,6 +69,7 @@ pub(crate) struct SessionDeps {
     pub(crate) shared_workspace: bool,
     pub(crate) tool_groups: Vec<String>,
     pub(crate) context_storage: Option<PathBuf>,
+    pub(crate) job_manager: Option<Arc<JobManager>>,
 }
 
 struct SessionRunState {
@@ -95,10 +97,14 @@ pub(crate) struct SessionInner {
     system_messages: Vec<Message>,
     /// 本会话运行期激活的宿主工具；不持久化、不影响其他会话。
     activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
-    /// 当前会话上下文存储目录（spill），供只读工具访问。
+    /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
     context_dir: Option<PathBuf>,
     /// 当前会话 spill 存储；未配置上下文存储时为 None。
     spill: Option<Arc<SpillStore>>,
+    /// 当前会话笔记文件路径；未配置上下文存储时为 None。
+    notes_path: Option<PathBuf>,
+    /// 当前会话已加载的技能名（按加载顺序）；用于重复加载提示与压缩后重挂。
+    loaded_skills: StdMutex<Vec<String>>,
 }
 
 const MAX_ACTIVATED_TOOLS: usize = 8;
@@ -190,8 +196,6 @@ impl Session {
             root_session_id: meta_root,
         } = meta;
         let root_session_id = root_session_id.or(meta_root);
-        let system_messages =
-            crate::context::build_system_messages(&workspace, access, root_session_id.is_some(), &deps);
         let context_dir = deps
             .context_storage
             .as_ref()
@@ -199,6 +203,26 @@ impl Session {
         let spill = context_dir
             .as_ref()
             .map(|dir| Arc::new(SpillStore::new(dir.join("spill"))));
+        let notes_path = context_dir.as_ref().map(|dir| dir.join("notes.md"));
+        let mut system_messages = crate::context::build_system_messages(
+            &workspace,
+            access,
+            root_session_id.is_some(),
+            &deps,
+        );
+        if let Some(notes_path) = &notes_path {
+            system_messages.push(Message::system(format!(
+                "[会话笔记]\n存储路径：{}\n使用 session_note 工具（action=read/append/replace）管理长任务进度与决策；也可用 read_file 只读该绝对路径。单篇上限 {} 字符，上下文压缩后会保留该路径。",
+                notes_path.display(),
+                deps.context_policy.session_notes_max_chars
+            )));
+        }
+        let skill_scan_start = if restored.context.summary.is_none() {
+            restored.context.retained_from.min(history.len())
+        } else {
+            0
+        };
+        let loaded_skills = collect_loaded_skills(&history[skill_scan_start..]);
         let inner = Arc::new(SessionInner {
             id,
             root_session_id,
@@ -223,6 +247,8 @@ impl Session {
             activated_tools: Arc::new(StdMutex::new(BTreeMap::new())),
             context_dir,
             spill,
+            notes_path,
+            loaded_skills: StdMutex::new(loaded_skills),
         });
         deps.registry.commit(registration, Arc::downgrade(&inner));
         Self { inner }
@@ -310,7 +336,20 @@ impl Session {
                 Some(commands::CommandOutcome::Skill(invocation)) => {
                     let catalog = self.skills()?;
                     let skill = catalog.skill(&invocation.skill_name)?;
-                    let hidden = vec![Message::system(render_skill_content(skill))];
+                    let hidden = vec![Message::system(render_skill_content(
+                        skill,
+                        self.inner.deps.context_policy.skill_max_chars,
+                    ))];
+                    {
+                        let mut loaded = self
+                            .inner
+                            .loaded_skills
+                            .lock()
+                            .expect("loaded skills lock poisoned");
+                        if !loaded.iter().any(|name| name == &skill.name) {
+                            loaded.push(skill.name.clone());
+                        }
+                    }
                     return self
                         .run_with_context(prompt, hidden, CancelToken::new(), images, None)
                         .await;
@@ -1075,17 +1114,130 @@ impl SessionInner {
             let history = self.history.lock().await;
             history.clone()
         };
-        let (summary, retained_from) = {
+        let (summary, active_state, retained_from) = {
             let state = self.context.lock().expect("context lock poisoned");
-            (state.summary.clone(), state.retained_from)
+            (
+                state.summary.clone(),
+                state.active_state.clone(),
+                state.retained_from,
+            )
         };
         let mut context = self.context_messages();
         context.extend(assemble_context(
             summary.as_deref(),
+            active_state.as_deref(),
             &history,
             retained_from,
         ));
         context
+    }
+
+    /// 压缩后确定性重挂活跃状态：最近文件、活跃技能（按预算）、运行中后台任务、
+    /// 会话笔记路径与最近用户约束。
+    fn build_active_state(&self, messages: &[Message]) -> String {
+        let policy = self.deps.context_policy;
+        let mut out = String::new();
+        out.push_str(ACTIVE_STATE_PREFIX);
+        out.push('\n');
+        out.push_str(&format!("工作区：{}\n", self.workspace.display()));
+
+        let recent_paths = collect_recent_paths(messages, 8);
+        if !recent_paths.is_empty() {
+            out.push_str("最近文件/目录：\n");
+            for path in recent_paths {
+                out.push_str(&format!("- {path}\n"));
+            }
+        }
+
+        let loaded_skills: Vec<String> = self
+            .loaded_skills
+            .lock()
+            .expect("loaded skills lock poisoned")
+            .clone();
+        if !loaded_skills.is_empty() && policy.skill_reload_budget_chars == 0 {
+            out.push_str(&format!(
+                "已加载技能（未重挂正文，可按需用 Skill 重新加载）：{}\n",
+                loaded_skills.join("、")
+            ));
+        } else if !loaded_skills.is_empty() {
+            let catalog = self
+                .deps
+                .skills
+                .as_ref()
+                .and_then(|skills| skills.catalog().ok());
+            let mut budget = policy.skill_reload_budget_chars;
+            let mut sections = Vec::new();
+            let mut skipped = Vec::new();
+            for name in loaded_skills.iter().rev() {
+                let Some(skill) = catalog.as_ref().and_then(|catalog| catalog.get(name)) else {
+                    skipped.push(name.clone());
+                    continue;
+                };
+                let body_budget = budget.min(policy.skill_max_chars);
+                let body = truncate_skill_body(skill, body_budget);
+                let section = format!(
+                    "### 技能 {}\n目录：{}\n{}\n",
+                    skill.name,
+                    skill.directory.display(),
+                    body
+                );
+                let chars = section.chars().count();
+                if chars <= budget {
+                    budget -= chars;
+                    sections.push(section);
+                } else {
+                    skipped.push(name.clone());
+                }
+            }
+            if !sections.is_empty() {
+                out.push_str("活跃技能（压缩后按预算重挂）：\n");
+                for section in sections.iter().rev() {
+                    out.push_str(section);
+                }
+            }
+            if !skipped.is_empty() {
+                skipped.reverse();
+                out.push_str(&format!(
+                    "超出重挂预算的已加载技能：{}（可按需用 Skill 重新加载）\n",
+                    skipped.join("、")
+                ));
+            }
+        }
+
+        if let Some(jobs) = &self.deps.job_manager {
+            let running: Vec<_> = jobs
+                .list_for(Some(self.id))
+                .into_iter()
+                .filter(|job| job.status == "running" || job.status == "stopping")
+                .collect();
+            if !running.is_empty() {
+                out.push_str("运行中的后台任务：\n");
+                for job in running {
+                    out.push_str(&format!(
+                        "- {} [{}] {}\n",
+                        job.id,
+                        job.status,
+                        job.command.join(" ")
+                    ));
+                }
+            }
+        }
+
+        if let Some(notes_path) = &self.notes_path {
+            out.push_str(&format!(
+                "会话笔记：{}（使用 session_note 或 read_file 访问）\n",
+                notes_path.display()
+            ));
+        }
+
+        let user_messages = collect_recent_user_messages(messages, 3);
+        if !user_messages.is_empty() {
+            out.push_str("最近用户消息/约束：\n");
+            for message in user_messages {
+                out.push_str(&format!("- {message}\n"));
+            }
+        }
+        out
     }
 
     /// 从尾部最近消息向前修剪超大工具结果；`stop_below` 为 Some 时一旦预计压力
@@ -1184,6 +1336,39 @@ impl SessionInner {
         Ok(replacements.len())
     }
 
+    /// 计算候选摘要与活跃状态加入后的完整请求压力，并校验收缩不变量与最小回收量。
+    fn validate_summary_candidate(
+        &self,
+        summary_text: &str,
+        active_state: &str,
+        messages: &[Message],
+        keep_start: usize,
+        policy: ContextPolicy,
+        tool_specs: &[ToolSpec],
+        tokens_before: u64,
+        trigger: CompactionTrigger,
+    ) -> (u64, Option<&'static str>) {
+        let mut after_context = self.context_messages();
+        after_context.extend(assemble_context(
+            Some(summary_text),
+            Some(active_state),
+            messages,
+            keep_start,
+        ));
+        let tokens_after = self
+            .anchored_context_tokens(estimate_request_tokens(&after_context, tool_specs));
+        let reclaimed = tokens_before.saturating_sub(tokens_after);
+        if tokens_after >= tokens_before {
+            (tokens_after, Some("摘要未缩小上下文"))
+        } else if trigger != CompactionTrigger::Overflow
+            && reclaimed < policy.min_reclaim_tokens
+        {
+            (tokens_after, Some("摘要回收量不足"))
+        } else {
+            (tokens_after, None)
+        }
+    }
+
     async fn maybe_compact(
         &self,
         turn_id: TurnId,
@@ -1197,16 +1382,18 @@ impl SessionInner {
             let history = self.history.lock().await;
             history.clone()
         };
-        let (mut summary, mut retained_from) = {
+        let (mut summary, mut active_state, mut retained_from) = {
             let state = self.context.lock().expect("context lock poisoned");
             (
                 state.summary.clone(),
+                state.active_state.clone(),
                 state.retained_from.min(messages.len()),
             )
         };
         let mut before = self.context_messages();
         before.extend(assemble_context(
             summary.as_deref(),
+            active_state.as_deref(),
             &messages,
             retained_from,
         ));
@@ -1243,11 +1430,13 @@ impl SessionInner {
             };
             let state = self.context.lock().expect("context lock poisoned");
             summary = state.summary.clone();
+            active_state = state.active_state.clone();
             retained_from = state.retained_from.min(messages.len());
             drop(state);
             before = self.context_messages();
             before.extend(assemble_context(
                 summary.as_deref(),
+                active_state.as_deref(),
                 &messages,
                 retained_from,
             ));
@@ -1307,19 +1496,71 @@ impl SessionInner {
             return ToolLoopControl::Continue;
         }
 
-        let mut summary_result: Option<(String, Option<Usage>)> = None;
-        for attempt in 0..2 {
-            let mut summary_messages = vec![Message::system(SUMMARY_INSTRUCTION)];
-            if attempt > 0 {
-                summary_messages.push(Message::system(SUMMARY_RETRY_NOTE));
+        let active_state_text = self.build_active_state(&messages);
+        let max_attempts = policy.summary_max_retries.saturating_add(1);
+        let mut summary_result: Option<(String, u64, Option<Usage>)> = None;
+        let mut accumulated_summary_usage: Option<Usage> = None;
+        let mut budget_divisor = 1usize;
+        let mut retry_note: Option<&'static str> = None;
+        let mut fallback_reason: &'static str = "摘要请求多次失败或不满足收缩要求";
+        let mut attempts = 0usize;
+        while summary_result.is_none() {
+            if attempts >= max_attempts {
+                let fallback = self.deps.redactor.redact_text(&fallback_summary(
+                    old_messages,
+                    summary.as_deref(),
+                    fallback_reason,
+                ));
+                let (tokens_after, failure) = self.validate_summary_candidate(
+                    &fallback,
+                    &active_state_text,
+                    &messages,
+                    keep_start,
+                    policy,
+                    &tool_specs,
+                    tokens_before,
+                    trigger,
+                );
+                if let Some(reason) = failure {
+                    if trigger == CompactionTrigger::Overflow {
+                        let _ = tx
+                            .send(AgentEvent::Error {
+                                turn_id,
+                                error: CoreError::Model(ModelError::Protocol(format!(
+                                    "压缩摘要失败：{reason}"
+                                ))),
+                            })
+                            .await;
+                        return ToolLoopControl::Stop;
+                    }
+                    return ToolLoopControl::Continue;
+                }
+                summary_result =
+                    Some((fallback, tokens_after, accumulated_summary_usage));
+                break;
+            }
+            let mut summary_messages = self.context_messages();
+            summary_messages.push(Message::system(SUMMARY_INSTRUCTION));
+            if let Some(note) = retry_note {
+                summary_messages.push(Message::system(note));
             }
             if let Some(previous) = &summary {
-                let budget = summary_char_budget(policy);
-                let previous = truncate_summary_text(previous, (budget / 4).max(1000));
+                let budget =
+                    (summary_char_budget(policy) / budget_divisor.max(1)).max(1_000);
+                let previous = truncate_summary_text(previous, (budget / 4).max(1_000));
                 summary_messages.push(Message::system(format!("已有摘要：\n{previous}")));
             }
-            summary_messages.extend(bounded_summary_messages(old_messages, policy));
-            let summary_request = ModelRequest::new(summary_messages, cancel.clone());
+            summary_messages.extend(bounded_summary_messages(
+                old_messages,
+                policy,
+                budget_divisor,
+            ));
+            let mut summary_request = ModelRequest::new(summary_messages, cancel.clone());
+            if budget_divisor == 1 && !tool_specs.is_empty() {
+                summary_request = summary_request
+                    .with_tools(tool_specs.clone())
+                    .with_tool_choice(ToolChoice::None);
+            }
             let stream = tokio::select! {
                 _ = cancel.cancelled() => {
                     send_cancelled(tx, turn_id).await;
@@ -1332,21 +1573,23 @@ impl SessionInner {
                 Err(error) => {
                     if matches!(&error, ModelError::Cancelled) || cancel.is_cancelled() {
                         send_cancelled(tx, turn_id).await;
-                    } else {
-                        let _ = tx
-                            .send(AgentEvent::Error {
-                                turn_id,
-                                error: CoreError::Model(error),
-                            })
-                            .await;
+                        return ToolLoopControl::Stop;
                     }
-                    return ToolLoopControl::Stop;
+                    attempts += 1;
+                    if error.is_context_window_exceeded() {
+                        fallback_reason = "摘要请求上下文溢出";
+                        budget_divisor = budget_divisor.saturating_mul(2);
+                    } else {
+                        fallback_reason = "摘要请求失败";
+                    }
+                    retry_note = Some(SUMMARY_RETRY_NOTE);
+                    continue;
                 }
             };
-
             let mut deltas = String::new();
             let mut summary_text = None;
-            let summary_usage = loop {
+            let mut stream_failure: Option<&'static str> = None;
+            loop {
                 let event = tokio::select! {
                     _ = cancel.cancelled() => {
                         send_cancelled(tx, turn_id).await;
@@ -1357,6 +1600,12 @@ impl SessionInner {
                 match event {
                     Some(ModelEvent::TextDelta(delta)) => deltas.push_str(&delta),
                     Some(ModelEvent::Done { message, usage, .. }) => {
+                        if let Some(usage) = usage {
+                            accumulated_summary_usage = Some(match accumulated_summary_usage {
+                                Some(total) => total + usage,
+                                None => usage,
+                            });
+                        }
                         let content = if message.content.trim().is_empty() {
                             deltas.trim().to_string()
                         } else {
@@ -1365,47 +1614,65 @@ impl SessionInner {
                         if !content.is_empty() {
                             summary_text = Some(content);
                         }
-                        break usage;
+                        break;
                     }
                     Some(ModelEvent::Error(error)) => {
-                        let _ = tx.send(AgentEvent::Model(ModelEvent::Error(error))).await;
-                        return ToolLoopControl::Stop;
+                        stream_failure = Some(if error.is_context_window_exceeded() {
+                            "摘要请求上下文溢出"
+                        } else {
+                            "摘要请求失败"
+                        });
+                        break;
                     }
                     Some(_) => {}
                     None => {
-                        let _ = tx
-                            .send(AgentEvent::Error {
-                                turn_id,
-                                error: CoreError::Model(ModelError::Protocol(
-                                    "摘要流在 done 之前结束".to_string(),
-                                )),
-                            })
-                            .await;
-                        return ToolLoopControl::Stop;
+                        stream_failure = Some("摘要流在 done 之前结束");
+                        break;
                     }
                 }
-            };
+            }
+            if let Some(reason) = stream_failure {
+                attempts += 1;
+                fallback_reason = reason;
+                if reason == "摘要请求上下文溢出" {
+                    budget_divisor = budget_divisor.saturating_mul(2);
+                }
+                retry_note = Some(SUMMARY_RETRY_NOTE);
+                continue;
+            }
             let Some(candidate) = summary_text else {
-                let _ = tx
-                    .send(AgentEvent::Error {
-                        turn_id,
-                        error: CoreError::Model(ModelError::Protocol("摘要为空".to_string())),
-                    })
-                    .await;
-                return ToolLoopControl::Stop;
+                attempts += 1;
+                fallback_reason = "摘要为空";
+                retry_note = Some(SUMMARY_RETRY_NOTE);
+                continue;
             };
             if summary_contains_tool_markup(&candidate) {
-                if attempt == 0 {
-                    continue;
-                }
-                let fallback = fallback_summary(old_messages, summary.as_deref());
-                summary_result = Some((fallback, summary_usage));
-                break;
+                attempts += 1;
+                fallback_reason = "摘要包含工具调用标记";
+                retry_note = Some(SUMMARY_RETRY_NOTE);
+                continue;
             }
-            summary_result = Some((candidate, summary_usage));
+            let redacted = self.deps.redactor.redact_text(&candidate);
+            let (tokens_after, failure) = self.validate_summary_candidate(
+                &redacted,
+                &active_state_text,
+                &messages,
+                keep_start,
+                policy,
+                &tool_specs,
+                tokens_before,
+                trigger,
+            );
+            if let Some(reason) = failure {
+                attempts += 1;
+                fallback_reason = reason;
+                retry_note = Some(SUMMARY_SHRINK_RETRY_NOTE);
+                continue;
+            }
+            summary_result = Some((redacted, tokens_after, accumulated_summary_usage));
             break;
         }
-        let Some((summary_text, summary_usage)) = summary_result else {
+        let Some((summary_text, tokens_after, summary_usage)) = summary_result else {
             return ToolLoopControl::Stop;
         };
         if self
@@ -1413,27 +1680,6 @@ impl SessionInner {
             .await
             .is_err()
         {
-            return ToolLoopControl::Stop;
-        }
-        let summary_text = self.deps.redactor.redact_text(&summary_text);
-        let mut after_context = self.context_messages();
-        after_context.extend(assemble_context(Some(&summary_text), &messages, keep_start));
-        let tokens_after = self
-            .anchored_context_tokens(estimate_request_tokens(&after_context, &tool_specs));
-        let reclaimed = tokens_before.saturating_sub(tokens_after);
-        if trigger != CompactionTrigger::Overflow && reclaimed < policy.min_reclaim_tokens {
-            // 回收量不足以抵消缓存前缀重建成本：保留当前前缀，不写入摘要。
-            return ToolLoopControl::Continue;
-        }
-        if trigger == CompactionTrigger::Overflow && tokens_after >= tokens_before {
-            let _ = tx
-                .send(AgentEvent::Error {
-                    turn_id,
-                    error: CoreError::Model(ModelError::Protocol(
-                        "压缩摘要未能缩小上下文".to_string(),
-                    )),
-                })
-                .await;
             return ToolLoopControl::Stop;
         }
         if let Err(error) = self
@@ -1444,6 +1690,7 @@ impl SessionInner {
                 SessionRecord::Summary {
                     turn_id,
                     content: summary_text.clone(),
+                    active_state: Some(active_state_text.clone()),
                     retained_from: keep_start,
                 },
             )
@@ -1455,6 +1702,7 @@ impl SessionInner {
         {
             let mut state = self.context.lock().expect("context lock poisoned");
             state.summary = Some(summary_text.clone());
+            state.active_state = Some(active_state_text);
             state.retained_from = keep_start;
         }
         if tx
@@ -1661,6 +1909,8 @@ impl SessionInner {
             spill: self.spill.clone(),
             spill_preview_head_chars: policy.spill_preview_head_chars,
             spill_preview_tail_chars: policy.spill_preview_tail_chars,
+            notes_path: self.notes_path.clone(),
+            notes_max_chars: policy.session_notes_max_chars,
         }
     }
 
@@ -1683,12 +1933,28 @@ impl SessionInner {
             send_cancelled(tx, turn_id).await;
             return ToolLoopControl::Stop;
         }
+        let mut content = outcome.content;
+        if outcome.success && outcome.call.name == "Skill" {
+            if let Some(name) = skill_name_from_call(&outcome.call) {
+                let mut loaded = self
+                    .loaded_skills
+                    .lock()
+                    .expect("loaded skills lock poisoned");
+                if loaded.iter().any(|existing| existing == &name) {
+                    content = format!(
+                        "技能 {name} 已在当前会话加载，无需重复读取正文；如需技能资源请按技能目录路径读取，或等待压缩后的活跃状态重挂。"
+                    );
+                } else {
+                    loaded.push(name);
+                }
+            }
+        }
         if let Err(error) = self
             .record_tool_result(
                 turn_id,
                 Some(&outcome.call.name),
                 &outcome.call.id,
-                outcome.content,
+                content,
             )
             .await
         {
@@ -2136,6 +2402,112 @@ fn sanitize_summary_text(text: &str) -> String {
         .replace("\"tool_calls\"", "")
 }
 
+fn skill_name_from_content(content: &str) -> Option<String> {
+    let start = content.find("<skill_content name=\"")? + "<skill_content name=\"".len();
+    let rest = &content[start..];
+    let end = rest.find('"')?;
+    let name = rest[..end].trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn skill_name_from_call(call: &ToolCall) -> Option<String> {
+    if call.name != "Skill" {
+        return None;
+    }
+    let value: Value = serde_json::from_str(&call.arguments).ok()?;
+    value
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+/// 从历史消息提取已加载技能（显式 `/skill:` 隐藏上下文与 `Skill` 工具调用），保持加载顺序去重。
+fn collect_loaded_skills(messages: &[Message]) -> Vec<String> {
+    let mut loaded = Vec::new();
+    for message in messages {
+        let mut found = None;
+        if message.role == Role::System {
+            found = skill_name_from_content(&message.content);
+        } else if message.role == Role::Assistant {
+            for call in &message.tool_calls {
+                if let Some(name) = skill_name_from_call(call) {
+                    found = Some(name);
+                    break;
+                }
+            }
+        }
+        if let Some(name) = found {
+            if !loaded.iter().any(|existing| existing == &name) {
+                loaded.push(name);
+            }
+        }
+    }
+    loaded
+}
+
+fn collect_recent_paths(messages: &[Message], limit: usize) -> Vec<String> {
+    let mut paths = Vec::new();
+    for message in messages.iter().rev() {
+        if message.role != Role::Assistant {
+            continue;
+        }
+        for call in message.tool_calls.iter().rev() {
+            let Ok(value) = serde_json::from_str::<Value>(&call.arguments) else {
+                continue;
+            };
+            let candidate = match call.name.as_str() {
+                "read_file" | "write_file" | "edit_file" | "grep" | "glob" => value
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(|path| path.to_string()),
+                "exec" => value
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .map(|cwd| format!("cwd: {cwd}")),
+                _ => None,
+            };
+            let Some(candidate) = candidate else {
+                continue;
+            };
+            let candidate = candidate.trim();
+            if candidate.is_empty() || candidate == "." || candidate == "cwd: ." {
+                continue;
+            }
+            if !paths.iter().any(|existing| existing == candidate) {
+                paths.push(candidate.to_string());
+                if paths.len() >= limit {
+                    return paths;
+                }
+            }
+        }
+    }
+    paths
+}
+
+fn collect_recent_user_messages(messages: &[Message], limit: usize) -> Vec<String> {
+    let mut snippets = Vec::new();
+    for message in messages.iter().rev() {
+        if message.role != Role::User {
+            continue;
+        }
+        let text = message.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let snippet: String = text.chars().take(240).collect();
+        if !snippet.is_empty() {
+            snippets.push(snippet.replace('\n', " "));
+            if snippets.len() >= limit {
+                break;
+            }
+        }
+    }
+    snippets.reverse();
+    snippets
+}
+
 /// 计算超大工具结果的头尾保留片段与省略字符数；不需要修剪时返回 None。
 fn prune_tool_result_parts(content: &str, policy: &ContextPolicy) -> Option<(String, String, usize)> {
     let threshold = policy.tool_result_prune_threshold_chars;
@@ -2164,9 +2536,9 @@ fn prune_tool_result_parts(content: &str, policy: &ContextPolicy) -> Option<(Str
 const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;
 
 fn summary_char_budget(policy: ContextPolicy) -> usize {
-    (policy.context_window as usize)
-        .saturating_mul(2)
-        .clamp(8_000, 200_000)
+    // 摘要输入预算控制在压缩阈值的一半左右（按 3 字符/token 约 1.5 倍字符），
+    // 给摘要指令、已有摘要与模型输出留出足够空间，避免摘要请求自身溢出。
+    ((policy.trigger_threshold() as usize).saturating_mul(3) / 2).clamp(8_000, 300_000)
 }
 
 fn truncate_summary_text(text: &str, max_chars: usize) -> String {
@@ -2179,9 +2551,16 @@ fn truncate_summary_text(text: &str, max_chars: usize) -> String {
 }
 
 /// 摘要请求本身也必须受模型上下文限制：逐条截断超大工具输出，并控制总字符预算。
-fn bounded_summary_messages(old_messages: &[Message], policy: ContextPolicy) -> Vec<Message> {
-    let budget = summary_char_budget(policy);
-    let per_message = (budget / old_messages.len().max(1)).clamp(200, SUMMARY_MESSAGE_CHAR_LIMIT);
+/// `budget_divisor` 用于摘要请求溢出后的降级重试（1、2、4...）。
+fn bounded_summary_messages(
+    old_messages: &[Message],
+    policy: ContextPolicy,
+    budget_divisor: usize,
+) -> Vec<Message> {
+    let divisor = budget_divisor.max(1);
+    let budget = (summary_char_budget(policy) / divisor).max(1_000);
+    let per_message = (budget / old_messages.len().max(1))
+        .clamp(120, (SUMMARY_MESSAGE_CHAR_LIMIT / divisor).max(200));
     old_messages
         .iter()
         .map(|message| {
@@ -2198,16 +2577,16 @@ fn bounded_summary_messages(old_messages: &[Message], policy: ContextPolicy) -> 
         .collect()
 }
 
-fn fallback_summary(old_messages: &[Message], previous: Option<&str>) -> String {
+fn fallback_summary(old_messages: &[Message], previous: Option<&str>, reason: &str) -> String {
     let mut out = String::new();
     if let Some(prev) = previous {
-        let prev = sanitize_summary_text(prev.trim());
+        let prev = truncate_summary_text(&sanitize_summary_text(prev.trim()), 3_000);
         if !prev.is_empty() {
             out.push_str(&prev);
             out.push('\n');
         }
     }
-    out.push_str("自动摘要输出包含工具调用标记，已改用确定性摘要：\n");
+    out.push_str(&format!("自动摘要降级（{reason}），已改用确定性摘要：\n"));
     for message in old_messages {
         if message.role == Role::User {
             let text = sanitize_summary_text(message.content.trim());
@@ -2241,12 +2620,13 @@ async fn send_cancelled(tx: &mpsc::Sender<AgentEvent>, turn_id: TurnId) {
         .await;
 }
 
-/// 按 DSH 的 `<skill_content>` 形状渲染显式技能上下文。
-fn render_skill_content(skill: &crate::skills::Skill) -> String {
+/// 按 DSH 的 `<skill_content>` 形状渲染显式技能上下文；正文按技能预算截断。
+fn render_skill_content(skill: &crate::skills::Skill, max_chars: usize) -> String {
     let base = skill.directory.display();
+    let body = truncate_skill_body(skill, max_chars);
     format!(
         "<skill_content name=\"{}\">\n<skill_resources>\nBase directory for this skill: {}\nResolve relative paths mentioned by this skill against the base directory before using them. Load referenced resources only as needed.\n</skill_resources>\n\n<skill_instructions>\n{}\n</skill_instructions>\n</skill_content>",
-        skill.name, base, skill.body
+        skill.name, base, body
     )
 }
 

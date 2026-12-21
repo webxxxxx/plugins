@@ -117,6 +117,10 @@ pub struct ToolContext {
     pub spill_preview_head_chars: usize,
     /// spill 预览保留的尾部字符数。
     pub spill_preview_tail_chars: usize,
+    /// 当前会话笔记文件路径；未配置上下文存储时为 None。
+    pub notes_path: Option<PathBuf>,
+    /// 当前会话笔记允许的最大字符数。
+    pub notes_max_chars: usize,
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -138,6 +142,8 @@ impl std::fmt::Debug for ToolContext {
             .field("spill", &self.spill.as_ref().map(|spill| spill.root()))
             .field("spill_preview_head_chars", &self.spill_preview_head_chars)
             .field("spill_preview_tail_chars", &self.spill_preview_tail_chars)
+            .field("notes_path", &self.notes_path)
+            .field("notes_max_chars", &self.notes_max_chars)
             .finish()
     }
 }
@@ -260,7 +266,7 @@ fn levenshtein_distance(left: &[char], right: &[char]) -> usize {
 fn core_tool_group(name: &str) -> Option<&'static str> {
     match name {
         "read_file" | "write_file" | "edit_file" | "grep" | "glob" | "exec" | "subagent"
-        | "Skill" | "jobs" | "suggest_next_steps" => Some("core"),
+        | "Skill" | "jobs" | "session_note" | "suggest_next_steps" => Some("core"),
         "web_search" | "web_fetch" => Some("web"),
         _ => None,
     }

@@ -94,13 +94,22 @@ impl Session {
                 SessionRecord::Summary {
                     turn_id: TurnId::from(0),
                     content: String::new(),
+                    active_state: None,
                     retained_from: history_len,
                 },
             )
             .await?;
-        let mut context = self.inner.context.lock().expect("context lock poisoned");
-        context.summary = None;
-        context.retained_from = history_len;
+        {
+            let mut context = self.inner.context.lock().expect("context lock poisoned");
+            context.summary = None;
+            context.active_state = None;
+            context.retained_from = history_len;
+        }
+        self.inner
+            .loaded_skills
+            .lock()
+            .expect("loaded skills lock poisoned")
+            .clear();
         Ok(())
     }
 

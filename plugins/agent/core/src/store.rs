@@ -108,6 +108,9 @@ pub enum SessionRecord {
     Summary {
         turn_id: TurnId,
         content: String,
+        /// 压缩时确定性提取的活跃状态（最近文件、活跃技能、后台任务、会话笔记路径等）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_state: Option<String>,
         /// 压缩时保留的最近消息在全文消息序列中的起始下标。
         #[serde(default)]
         retained_from: usize,
