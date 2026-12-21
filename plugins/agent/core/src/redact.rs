@@ -6,7 +6,7 @@ use serde_json::Value;
 /// 本地会话日志的脱敏器。
 ///
 /// 调用方可以追加已知 secret；另外尽力匹配常见的 `sk-`/`rk-`/`pk-` 形态密钥。
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Redactor {
     literals: Vec<String>,
 }

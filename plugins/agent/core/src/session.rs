@@ -218,9 +218,16 @@ impl Session {
             .context_storage
             .as_ref()
             .map(|root| root.join("sessions").join(id.to_string()));
-        let spill = context_dir
-            .as_ref()
-            .map(|dir| Arc::new(SpillStore::new(dir.join("spill"))));
+        let spill = context_dir.as_ref().map(|dir| {
+            Arc::new(
+                SpillStore::new(dir.join("spill")).with_redactor(deps.redactor.clone()),
+            )
+        });
+        if let Some(spill) = &spill {
+            for message in &history {
+                spill.protect_references_in(&message.content);
+            }
+        }
         let notes_path = context_dir.as_ref().map(|dir| dir.join("notes.md"));
         let mut system_messages = crate::context::build_system_messages(
             &workspace,
@@ -2647,6 +2654,9 @@ impl SessionInner {
         turn_id: TurnId,
         message: &Message,
     ) -> Result<(), SessionStoreError> {
+        if let Some(spill) = &self.spill {
+            spill.protect_references_in(&message.content);
+        }
         let redacted_content = self.deps.redactor.redact_text(&message.content);
         let mut tool_calls = message.tool_calls.clone();
         for call in &mut tool_calls {
@@ -2670,6 +2680,10 @@ impl SessionInner {
             .reasoning
             .as_ref()
             .map(|text| self.deps.redactor.redact_text(text));
+        let mut metadata = message.metadata.clone();
+        if let Some(value) = metadata.as_mut() {
+            self.deps.redactor.redact_value(value);
+        }
         let stored = StoredMessage {
             role: message.role,
             content,
@@ -2677,7 +2691,7 @@ impl SessionInner {
             tool_calls,
             tool_call_id: message.tool_call_id.clone(),
             images: message.images.clone(),
-            metadata: message.metadata.clone(),
+            metadata,
         };
         self.deps
             .store

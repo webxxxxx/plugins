@@ -8,7 +8,7 @@ use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, Core, CoreConfig, HostMcpTool,
     HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput,
     JobManager, JsonlSessionStore, Message, OpenAiProvider, OpenAiProviderConfig, Role, Run,
-    host_tool_allowed, readable_host_tool_name,
+    host_tool_allowed, readable_host_tool_name, Redactor,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
 };
@@ -565,6 +565,9 @@ struct McpServer {
 }
 
 /// 常驻宿主工具数量上限；超出部分继续走 host_tools_search 目录。
+mod host_tools;
+use host_tools::*;
+
 const HOST_RESIDENT_TOOL_LIMIT: usize = 16;
 /// 宿主 MCP 出站组件里预留给宿主工具桥接的 server 名；由 `host_tools` 统一控制，不按项目分配。
 const HOST_TOOL_SERVER: &str = "local";
@@ -825,6 +828,106 @@ fn trim_messages_for_frame(messages: Value) -> (Value, usize, usize) {
     }
     let user_turns_before = user_turn_count(&items[..start]);
     (Value::Array(items.split_off(start)), start, user_turns_before)
+}
+
+fn json_frame_len(value: &Value) -> usize {
+    serde_json::to_string(value)
+        .map(|text| text.len())
+        .unwrap_or(usize::MAX)
+}
+
+fn shrink_json_for_frame(value: &mut Value, limit: usize) -> bool {
+    if value.as_object().is_some_and(|object| {
+        object.contains_key("base64") || object.contains_key("data_url")
+    }) {
+        return false;
+    }
+    loop {
+        if json_frame_len(value) <= limit {
+            return true;
+        }
+        let Some(object) = value.as_object_mut() else {
+            return false;
+        };
+        let mut shrunk = false;
+        for key in [
+            "messages",
+            "compactions",
+            "context_maintenance",
+            "sessions",
+            "user_prompts",
+            "user_attachments",
+            "pending_approvals",
+            "children",
+            "pending",
+            "jobs",
+            "recent",
+        ] {
+            let Some(Value::Array(items)) = object.get_mut(key) else {
+                continue;
+            };
+            if items.is_empty() {
+                continue;
+            }
+            let remove = ((items.len() + 1) / 2).max(1).min(items.len());
+            items.drain(..remove);
+            if key == "messages" {
+                let offset = object
+                    .get("messages_offset")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    + remove as u64;
+                object.insert("messages_offset".to_string(), json!(offset));
+            }
+            shrunk = true;
+            break;
+        }
+        if shrunk {
+            continue;
+        }
+        let longest = object
+            .iter()
+            .filter_map(|(key, value)| {
+                value.as_str().map(|text| (key.clone(), text.len()))
+            })
+            .max_by_key(|(_, len)| *len);
+        if let Some((key, len)) = longest {
+            if len > 1024 {
+                let short = truncate_text_chars(
+                    object.get(&key).and_then(Value::as_str).unwrap_or(""),
+                    len / 2,
+                );
+                object.insert(key, Value::String(short));
+                continue;
+            }
+        }
+        for key in [
+            "context_maintenance",
+            "compactions",
+            "pending_approvals",
+            "tool_call_metrics",
+        ] {
+            if object.remove(key).is_some() {
+                shrunk = true;
+                break;
+            }
+        }
+        if !shrunk {
+            return false;
+        }
+    }
+}
+
+fn fit_text_for_frame(text: String) -> Result<String, String> {
+    if text.len() <= MAX_FRAME_BYTES {
+        return Ok(text);
+    }
+    let mut value: Value = serde_json::from_str(&text)
+        .map_err(|_| "响应超过单帧上限（1MB）且不是可裁剪的 JSON".to_string())?;
+    if !shrink_json_for_frame(&mut value, MAX_FRAME_BYTES) {
+        return Err("响应超过单帧上限（1MB），已拒绝发送".to_string());
+    }
+    serde_json::to_string(&value).map_err(|error| format!("裁剪响应失败：{error}"))
 }
 
 fn compactions_json(records: &[SessionRecord]) -> Value {
@@ -1274,529 +1377,6 @@ fn sanitize_tool_fragment(value: &str) -> String {
     }
 }
 
-fn unique_mcp_tool_name(server: &str, tool: &str, used: &mut HashSet<String>) -> String {
-    let base = format!(
-        "mcp__{}__{}",
-        sanitize_tool_fragment(server),
-        sanitize_tool_fragment(tool)
-    );
-    let mut candidate = base.chars().take(64).collect::<String>();
-    let mut suffix = 2_u32;
-    while used.contains(&candidate) {
-        let suffix_text = format!("_{suffix}");
-        let keep = 64_usize.saturating_sub(suffix_text.len());
-        let mut trimmed: String = base.chars().take(keep).collect();
-        trimmed.push_str(&suffix_text);
-        candidate = trimmed;
-        suffix += 1;
-    }
-    used.insert(candidate.clone());
-    candidate
-}
-
-fn canonical_workspaces(workspace: &Path, names: Vec<String>) -> Vec<PathBuf> {
-    let mut allowed = Vec::new();
-    for name in names {
-        let path = if name == "." {
-            workspace.to_path_buf()
-        } else {
-            workspace.join(&name)
-        };
-        if let Ok(canonical) = std::fs::canonicalize(&path) {
-            if canonical.is_dir() && !allowed.contains(&canonical) {
-                allowed.push(canonical);
-            }
-        }
-    }
-    allowed
-}
-
-fn all_workspace_names(workspace: &Path) -> Vec<String> {
-    match project_names(workspace) {
-        Ok(mut names) => {
-            names.push(".".to_string());
-            names
-        }
-        Err(_) => vec![".".to_string()],
-    }
-}
-
-fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> {
-    let names = if server.all_projects {
-        all_workspace_names(workspace)
-    } else {
-        server.projects.clone()
-    };
-    canonical_workspaces(workspace, names)
-}
-
-/// MCP 工具的动作级权限分类：外部服务不可信，默认全部按写权限处理，需用户审批或记住授权；
-/// 只有用户显式开启 `mcp_trust_read_only_hints` 时才信任远端 `readOnlyHint`。
-fn mcp_tool_permission(item: &Value, trust_read_only_hints: bool) -> ToolPermission {
-    if trust_read_only_hints && host_tool_is_read_only(item) {
-        ToolPermission::ReadOnly
-    } else {
-        ToolPermission::Write
-    }
-}
-
-/// 宿主本地工具的只读声明仅用于本机宿主工具目录展示/筛选；
-/// 外部 MCP 工具不得使用此函数自动放行。
-fn host_tool_is_read_only(item: &Value) -> bool {
-    item.get("annotations")
-        .and_then(|annotations| annotations.get("readOnlyHint"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-}
-
-fn host_tool_permission(item: &Value) -> ToolPermission {
-    if host_tool_is_read_only(item) {
-        ToolPermission::ReadOnly
-    } else {
-        ToolPermission::Write
-    }
-}
-
-fn decode_mcp_value(value: Value) -> Value {
-    match value {
-        Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
-        value => value,
-    }
-}
-
-fn mcp_item_description<'a>(item: &'a Value, fallback: &'a str) -> &'a str {
-    item.get("description")
-        .or_else(|| item.get("desc"))
-        .and_then(Value::as_str)
-        .filter(|text| !text.trim().is_empty())
-        .unwrap_or(fallback)
-}
-
-fn mcp_tools_from_items(
-    client: Arc<SvcdPluginClient>,
-    server: &str,
-    items: &[Value],
-    allowed: Vec<PathBuf>,
-    used: &mut HashSet<String>,
-    trust_read_only_hints: bool,
-    allow: impl Fn(&str) -> bool,
-) -> Vec<HostMcpTool> {
-    let mut tools = Vec::new();
-    for item in items {
-        let Some(remote_name) = item
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| !name.trim().is_empty())
-        else {
-            continue;
-        };
-        if !allow(remote_name) {
-            continue;
-        }
-        let description = mcp_item_description(item, remote_name);
-        let schema = item
-            .get("inputSchema")
-            .cloned()
-            .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
-        let permission = mcp_tool_permission(item, trust_read_only_hints);
-        let tool_name = unique_mcp_tool_name(server, remote_name, used);
-        tools.push(HostMcpTool::new(
-            Arc::clone(&client),
-            server.to_string(),
-            remote_name.to_string(),
-            tool_name,
-            format!("MCP [{}] {}", server, description),
-            schema,
-            allowed.clone(),
-            permission,
-        ));
-    }
-    tools
-}
-
-fn load_mcp_tools_with_client(
-    runtime: &Runtime,
-    mcp: &McpState,
-    workspace: &Path,
-    client: Arc<SvcdPluginClient>,
-    trust_read_only_hints: bool,
-) -> Vec<HostMcpTool> {
-    let mut used = HashSet::new();
-    let mut tools = Vec::new();
-    for server in mcp.servers.iter().filter(|server| server.enabled) {
-        if is_reserved_mcp_server(&server.name) {
-            log_warn!(
-                "跳过保留 MCP server：{}（宿主桥接由 host_tools 统一加载）",
-                server.name
-            );
-            continue;
-        }
-        let allowed = mcp_allowed_workspaces(workspace, server);
-        if allowed.is_empty() {
-            continue;
-        }
-        let value = match runtime.block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                client.call("mcp.tools", json!({"server": server.name})),
-            )
-            .await
-        }) {
-            Ok(Ok(value)) => value,
-            Ok(Err(error)) => {
-                log_warn!("读取 MCP server {} 工具失败：{error}", server.name);
-                continue;
-            }
-            Err(_) => {
-                log_warn!("读取 MCP server {} 工具超时", server.name);
-                continue;
-            }
-        };
-        let value = decode_mcp_value(value);
-        let Some(items) = value.get("tools").and_then(Value::as_array) else {
-            log_warn!("MCP server {} 返回工具清单格式无效", server.name);
-            continue;
-        };
-        tools.extend(mcp_tools_from_items(
-            Arc::clone(&client),
-            &server.name,
-            items,
-            allowed,
-            &mut used,
-            trust_read_only_hints,
-            |name| mcp_tool_allowed(server, name),
-        ));
-    }
-    tools
-}
-
-fn load_host_service_display_names(
-    runtime: &Runtime,
-    client: &Arc<SvcdPluginClient>,
-) -> HashMap<String, String> {
-    let value = match runtime.block_on(client.call(
-        "mcp.call",
-        json!({
-            "server": HOST_TOOL_SERVER,
-            "tool": "svcd.services",
-            "arguments": {},
-        }),
-    )) {
-        Ok(value) => decode_mcp_value(value),
-        Err(error) => {
-            log_warn!("读取宿主服务显示名失败：{error}");
-            return HashMap::new();
-        }
-    };
-    let mut names = HashMap::new();
-    for group in ["services", "cores", "packages"] {
-        let Some(items) = value.get(group).and_then(Value::as_array) else {
-            continue;
-        };
-        for item in items {
-            let summary = item.get("summary").unwrap_or(item);
-            let Some(id) = summary.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            let display = summary
-                .get("displayName")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|display| !display.is_empty())
-                .unwrap_or(id);
-            names.insert(id.to_string(), display.to_string());
-        }
-    }
-    names
-}
-
-fn valid_json_schema_type(name: &str) -> bool {
-    matches!(
-        name,
-        "object" | "array" | "string" | "number" | "integer" | "boolean" | "null"
-    )
-}
-
-fn schema_plausible(schema: &Value, root: bool) -> bool {
-    if schema.is_boolean() {
-        return !root;
-    }
-    let Some(object) = schema.as_object() else {
-        return false;
-    };
-    if let Some(schema_type) = object.get("type") {
-        match schema_type {
-            Value::String(name) => {
-                if !valid_json_schema_type(name) || (root && name != "object") {
-                    return false;
-                }
-            }
-            Value::Array(names) => {
-                if names.is_empty()
-                    || !names
-                        .iter()
-                        .all(|name| name.as_str().is_some_and(valid_json_schema_type))
-                    || (root && !names.iter().any(|name| name.as_str() == Some("object")))
-                {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    }
-    if let Some(properties) = object.get("properties") {
-        let Some(properties) = properties.as_object() else {
-            return false;
-        };
-        if !properties
-            .values()
-            .all(|property| schema_plausible(property, false))
-        {
-            return false;
-        }
-    }
-    if let Some(required) = object.get("required") {
-        let Some(required) = required.as_array() else {
-            return false;
-        };
-        if !required.iter().all(Value::is_string) {
-            return false;
-        }
-    }
-    if let Some(enum_values) = object.get("enum") {
-        if !enum_values.is_array() {
-            return false;
-        }
-    }
-    if let Some(additional) = object.get("additionalProperties") {
-        if !additional.is_boolean() && !schema_plausible(additional, false) {
-            return false;
-        }
-    }
-    if let Some(items) = object.get("items") {
-        let plausible = match items {
-            Value::Array(items) => items.iter().all(|item| schema_plausible(item, false)),
-            other => schema_plausible(other, false),
-        };
-        if !plausible {
-            return false;
-        }
-    }
-    for key in ["allOf", "anyOf", "oneOf"] {
-        if let Some(list) = object.get(key) {
-            let Some(list) = list.as_array() else {
-                return false;
-            };
-            if list.is_empty() || !list.iter().all(|item| schema_plausible(item, false)) {
-                return false;
-            }
-        }
-    }
-    if let Some(not) = object.get("not") {
-        if !schema_plausible(not, false) {
-            return false;
-        }
-    }
-    true
-}
-
-fn normalize_host_schema(raw: &Value) -> (Value, bool) {
-    let empty = || json!({"type": "object", "properties": {}});
-    if !schema_plausible(raw, true) {
-        return (empty(), true);
-    }
-    let Some(object) = raw.as_object() else {
-        return (empty(), true);
-    };
-    let mut normalized = object.clone();
-    normalized.insert("type".to_string(), json!("object"));
-    normalized
-        .entry("properties".to_string())
-        .or_insert_with(|| json!({}));
-    (Value::Object(normalized), false)
-}
-
-fn native_host_tool_replacement(canonical: &str, web_tools_enabled: bool) -> Option<&'static str> {
-    match canonical {
-        "file.read" => Some("read_file"),
-        "file.write" => Some("write_file"),
-        "file.list" => Some("glob"),
-        "web-search.search" if web_tools_enabled => Some("web_search"),
-        "web-fetch.fetch" if web_tools_enabled => Some("web_fetch"),
-        _ => None,
-    }
-}
-
-fn unique_readable_host_tool_name(canonical: &str, used: &mut HashSet<String>) -> String {
-    let base = readable_host_tool_name(canonical);
-    let mut candidate = base.clone();
-    let mut suffix = 2_u32;
-    while used.contains(&candidate) {
-        let suffix_text = format!("_{suffix}");
-        let keep = 64_usize.saturating_sub(suffix_text.len());
-        let mut trimmed: String = base.chars().take(keep).collect();
-        trimmed.push_str(&suffix_text);
-        candidate = trimmed;
-        suffix += 1;
-    }
-    used.insert(candidate.clone());
-    candidate
-}
-
-fn one_line_description(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn bound_description(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let mut shortened: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    shortened.push('…');
-    shortened
-}
-
-fn compose_host_tool_description(
-    canonical: &str,
-    plugin: &str,
-    plugin_display: &str,
-    source_description: &str,
-    read_only: bool,
-    schema_degraded: bool,
-) -> String {
-    let source = one_line_description(source_description);
-    let capability = canonical
-        .split_once('.')
-        .map(|(_, capability)| capability)
-        .unwrap_or(canonical);
-    let generic = source.is_empty()
-        || source == canonical
-        || source == capability
-        || source.ends_with(&format!(" on {plugin}"));
-    let purpose = if generic {
-        format!("{plugin_display} 的 {capability} 能力")
-    } else {
-        source
-    };
-    let effect = if read_only {
-        "只读，自动放行"
-    } else {
-        "写操作，按会话权限与审批策略处理"
-    };
-    let schema_note = if schema_degraded {
-        "；原 inputSchema 非法，已降级为空对象"
-    } else {
-        ""
-    };
-    bound_description(
-        &format!(
-            "[{plugin_display}] {purpose}。{effect}；生命周期操作（start/stop/restart/install/uninstall/upgrade）已禁用；调用前先 host_tools_search / host_tools_describe{schema_note}。"
-        ),
-        400,
-    )
-}
-
-fn load_host_tool_catalog_with_client(
-    runtime: &Runtime,
-    workspace: &Path,
-    enabled: bool,
-    web_tools_enabled: bool,
-    client: Arc<SvcdPluginClient>,
-) -> Option<HostToolCatalog> {
-    if !enabled {
-        return None;
-    }
-    let value = match runtime.block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
-        )
-        .await
-    }) {
-        Ok(Ok(value)) => value,
-        Ok(Err(error)) => {
-            log_warn!("读取宿主工具失败：{error}");
-            return None;
-        }
-        Err(_) => {
-            log_warn!("读取宿主工具超时");
-            return None;
-        }
-    };
-    let value = decode_mcp_value(value);
-    let Some(items) = value.get("tools").and_then(Value::as_array) else {
-        log_warn!("宿主 local server 返回工具清单格式无效");
-        return None;
-    };
-    let display_names = load_host_service_display_names(runtime, &client);
-    let mut used_names = HashSet::new();
-    let mut alternatives = Vec::new();
-    let mut entries = Vec::new();
-    for item in items {
-        let Some(name) = item
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| !name.trim().is_empty())
-        else {
-            continue;
-        };
-        if !host_tool_allowed(name) {
-            continue;
-        }
-        if let Some(replacement) = native_host_tool_replacement(name, web_tools_enabled) {
-            alternatives.push(HostToolAlternative::new(name, replacement));
-            continue;
-        }
-        let source_description = mcp_item_description(item, name).to_string();
-        let raw_schema = item
-            .get("inputSchema")
-            .cloned()
-            .unwrap_or(Value::Null);
-        let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
-        let permission = host_tool_permission(item);
-        let plugin = name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name);
-        let plugin_display = display_names
-            .get(plugin)
-            .cloned()
-            .unwrap_or_else(|| plugin.to_string());
-        let description = compose_host_tool_description(
-            name,
-            plugin,
-            &plugin_display,
-            &source_description,
-            permission == ToolPermission::ReadOnly,
-            schema_degraded,
-        );
-        let mut tags: Vec<String> = item
-            .get("tags")
-            .and_then(Value::as_array)
-            .map(|tags| {
-                tags.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if tags.is_empty() {
-            tags = name
-                .split(|character: char| matches!(character, '.' | '_' | '-'))
-                .filter(|part| !part.is_empty())
-                .map(str::to_lowercase)
-                .collect();
-            tags.sort();
-            tags.dedup();
-        }
-        let display_name = unique_readable_host_tool_name(name, &mut used_names);
-        entries.push(
-            HostToolEntry::new(name, plugin, description, input_schema, permission, tags)
-                .with_display_name(display_name)
-                .with_plugin_display(plugin_display)
-                .with_schema_degraded(schema_degraded),
-        );
-    }
-    Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))
-}
-
 struct CoreBuildContext<'a> {
     store: Arc<JsonlSessionStore>,
     bridge: Arc<ApprovalBridge>,
@@ -1807,37 +1387,6 @@ struct CoreBuildContext<'a> {
     host_client: Arc<SvcdPluginClient>,
     /// 只来自 active 扩展的结构化语法贡献；由调用方算好后传入。
     extension_prompt: &'a str,
-}
-
-fn host_resident_note(config: &Config) -> Option<String> {
-    (config.resident_host_tools.len() > HOST_RESIDENT_TOOL_LIMIT).then(|| {
-        format!(
-            "常驻宿主工具超过上限 {HOST_RESIDENT_TOOL_LIMIT}，仅加载前 {HOST_RESIDENT_TOOL_LIMIT} 个；请启用工具组或使用 host_tools_search 调用其余工具。"
-        )
-    })
-}
-
-fn configured_host_catalog(
-    catalog: HostToolCatalog,
-    config: &Config,
-    preset: &Preset,
-    groups: Vec<String>,
-) -> HostToolCatalog {
-    let project_rules: Vec<HostToolProjectRule> = config
-        .host_tool_projects
-        .iter()
-        .map(|rule| {
-            HostToolProjectRule::new(
-                rule.projects.clone(),
-                rule.all_projects,
-                rule.groups.clone(),
-                rule.plugins.clone(),
-            )
-        })
-        .collect();
-    catalog
-        .with_filter(groups, preset.host_tools.clone())
-        .with_project_rules(project_rules)
 }
 
 fn context_policy_from_config(config: &Config) -> ContextPolicy {
@@ -2114,6 +1663,14 @@ pub struct AgentPlugin {
 }
 
 impl AgentPlugin {
+    fn redact_plugin_value(&self, value: &mut Value) {
+        let mut redactor = Redactor::new();
+        if !self.config.api_key.is_empty() {
+            redactor = redactor.with_secret(self.config.api_key.clone());
+        }
+        redactor.redact_value(value);
+    }
+
     pub fn new(
         config: Config,
         data_dir: &Path,
@@ -5430,8 +4987,8 @@ impl AgentPlugin {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(encoded)
             .map_err(|_| "data_base64 不是有效的 base64".to_string())?;
-        if bytes.len() > 20 * 1024 * 1024 {
-            return Err("附件过大，最大 20MB".to_string());
+        if bytes.len() > UPLOAD_MAX_BYTES {
+            return Err("附件过大，单帧上传上限约 512KB（base64 后需小于 1MB）".to_string());
         }
         self.runtime.block_on(async {
             let (session_id, workspace) = match requested {
@@ -6331,12 +5888,19 @@ impl AgentPlugin {
             };
             let extension = if format == "json" { "json" } else { "md" };
             let filename = format!("{session_id}.{extension}");
+            let truncated = content.chars().count() > EXPORT_MAX_TEXT_CHARS;
+            let content = if truncated {
+                truncate_text_chars(&content, EXPORT_MAX_TEXT_CHARS)
+            } else {
+                content
+            };
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "format": format,
                 "filename": filename,
                 "message_count": loaded.messages.len(),
+                "truncated": truncated,
                 "content": content,
             })
             .to_string())
@@ -6429,7 +5993,9 @@ impl AgentPlugin {
             Some(id) => self.jobs.list_for(Some(id)),
             None => Vec::new(),
         };
-        Ok(json!({"ok": true, "jobs": jobs}).to_string())
+        let mut value = json!({"ok": true, "jobs": jobs});
+        self.redact_plugin_value(&mut value);
+        Ok(value.to_string())
     }
 
     fn jobs_output(&self, arguments: &Value) -> Result<String, String> {
@@ -6449,10 +6015,17 @@ impl AgentPlugin {
         let session_id = self
             .active_session_id()
             .ok_or_else(|| "没有活动会话".to_string())?;
-        let Some(job) = self.jobs.output_for(Some(session_id), id) else {
+        let Some(mut job) = self.jobs.output_for(Some(session_id), id) else {
             return Err(format!("后台任务不存在：{id}"));
         };
-        Ok(json!({"ok": true, "job": job}).to_string())
+        if let Some(output) = job.output.as_mut() {
+            if output.chars().count() > JOB_OUTPUT_MAX_CHARS {
+                *output = truncate_text_chars(output, JOB_OUTPUT_MAX_CHARS);
+            }
+        }
+        let mut value = json!({"ok": true, "job": job});
+        self.redact_plugin_value(&mut value);
+        Ok(value.to_string())
     }
 
     fn jobs_kill(&self, arguments: &Value) -> Result<String, String> {
@@ -6992,7 +6565,10 @@ impl Plugin for AgentPlugin {
             other => Err(format!("unknown tool: {other}")),
         };
         match result {
-            Ok(text) => ToolOutcome::text(text),
+            Ok(text) => match fit_text_for_frame(text) {
+                Ok(text) => ToolOutcome::text(text),
+                Err(error) => ToolOutcome::error(error),
+            },
             Err(error) => ToolOutcome::error(error),
         }
     }
@@ -7007,8 +6583,13 @@ impl Plugin for AgentPlugin {
     }
 }
 
-const PREVIEW_MAX_BYTES: u64 = 2 * 1024 * 1024;
-const DOWNLOAD_MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// 前端单帧 JSON 硬上限约 1MB，预览/下载/上传/导出都按此留出 JSON 逃逸与字段余量。
+const MAX_FRAME_BYTES: usize = 1024 * 1024;
+const PREVIEW_MAX_BYTES: u64 = 480 * 1024;
+const DOWNLOAD_MAX_BYTES: u64 = 640 * 1024;
+const UPLOAD_MAX_BYTES: usize = 512 * 1024;
+const EXPORT_MAX_TEXT_CHARS: usize = 300_000;
+const JOB_OUTPUT_MAX_CHARS: usize = 300_000;
 
 fn reveal_supported() -> bool {
     cfg!(any(
@@ -11883,6 +11464,27 @@ mod tests {
         assert_eq!(turns[0]["prompt"], "/custom do it");
         assert_eq!(turns[0]["response"], "done");
         assert_eq!(history["has_more"], false);
+    }
+
+    #[test]
+    fn frame_guard_shrinks_large_json_and_rejects_binary_overflow() {
+        let messages: Vec<Value> = (0..200)
+            .map(|index| json!({"role": "user", "content": format!("{index}-{}", "字".repeat(2_000))}))
+            .collect();
+        let huge = json!({
+            "messages": messages,
+            "messages_offset": 0,
+            "compactions": [json!({"content": "x".repeat(300_000)})],
+            "context_maintenance": [json!({"detail": "y".repeat(300_000)})],
+        })
+        .to_string();
+        assert!(huge.len() > MAX_FRAME_BYTES);
+        let fitted = fit_text_for_frame(huge).expect("should shrink");
+        assert!(fitted.len() <= MAX_FRAME_BYTES);
+        let value: Value = serde_json::from_str(&fitted).expect("valid json");
+        assert!(value["messages_offset"].as_u64().unwrap_or(0) > 0);
+        let binary = json!({"ok": true, "base64": "A".repeat(MAX_FRAME_BYTES + 1)}).to_string();
+        assert!(fit_text_for_frame(binary).is_err());
     }
 
     #[test]
