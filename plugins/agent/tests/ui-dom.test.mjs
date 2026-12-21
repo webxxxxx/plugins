@@ -666,6 +666,17 @@ await runCheck(
     const composerOrder = [...(composer?.children ?? [])];
     const statsRow = composer?.querySelector('.agent-composer-stats');
     const statsOrder = [...(statsRow?.children ?? [])];
+    const footerRect = footer?.getBoundingClientRect();
+    const versionEl = footer?.querySelector('.agent-sidebar-version');
+    const versionRect = versionEl?.getBoundingClientRect();
+    const gearRect = footer?.querySelector('.agent-settings-entry')?.getBoundingClientRect();
+    body.dataset.versionright = String(
+      Boolean(footerRect && versionRect && gearRect) &&
+        versionRect.right >= footerRect.right - 20 &&
+        versionRect.right <= footerRect.right &&
+        gearRect.left <= footerRect.left + 20 &&
+        versionRect.left > footerRect.left + footerRect.width / 2,
+    );
     body.dataset.tokenpos = String(
       children[0]?.classList.contains('agent-settings-entry') &&
         children[1]?.classList.contains('agent-sidebar-version') &&
@@ -720,7 +731,9 @@ await runCheck(
         !(globalThis.__pluginCalls ?? []).includes('chat'),
     );
   }, 1200);`,
-  { tokenpos: 'true', tokentext: 'true', tokenmodal: 'true', tokenclick: 'true', maintlive: 'true' },
+  { tokenpos: 'true', versionright: 'true', tokentext: 'true', tokenmodal: 'true', tokenclick: 'true', maintlive: 'true' },
+  3500,
+  '1400,900',
 );
 await runCheck(
   browser,
@@ -2620,6 +2633,16 @@ await runCheck(
     document.body.append(emptyDrawerProbe);
     const emptyDrawerHidden = getComputedStyle(emptyDrawerProbe).display === 'none';
     emptyDrawerProbe.remove();
+    const footer = document.querySelector('.agent-sidebar-footer');
+    const footerRect = footer?.getBoundingClientRect();
+    const versionRect = footer?.querySelector('.agent-sidebar-version')?.getBoundingClientRect();
+    const sidebarRect = sidebarEntry?.getBoundingClientRect();
+    body.dataset.panelversionright = String(
+      Boolean(footerRect && versionRect && sidebarRect) &&
+        versionRect.right >= footerRect.right - 20 &&
+        versionRect.right <= footerRect.right &&
+        sidebarRect.right <= versionRect.left + 1,
+    );
     body.dataset.panelentry = String(
       emptyDrawerHidden &&
         Boolean(entry) &&
@@ -2943,6 +2966,7 @@ await runCheck(
   }, 1200);`,
   {
     panelentry: 'true',
+    panelversionright: 'true',
     panelopen: 'true',
     paneltheme: 'true',
     panelfill: 'true',
@@ -2960,6 +2984,7 @@ await runCheck(
     panelswitch: 'true',
   },
   15000,
+  '1400,900',
 );
 console.log('ui-dom panel host bridge test passed');
 

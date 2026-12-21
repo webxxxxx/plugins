@@ -1368,30 +1368,21 @@ body {
 .agent-expand-toggle:hover { color: #4f8df7; background: #f2f6ff; }
 
 
-/* 侧栏设置按钮与版本号 */
-.agent-sidebar-footer { align-items: center !important; gap: 8px; }
-.agent-sidebar-version { font-size: 11px; color: #9ca3af; user-select: none; white-space: nowrap; }
-
-
-/* 侧栏设置按钮与版本号横向左对齐 */
+/* 侧栏底部：设置按钮靠左、扩展入口紧随其后、版本号贴右 */
 .agent-sidebar-footer {
   display: flex !important;
   flex-direction: row !important;
   align-items: center !important;
   justify-content: flex-start !important;
   gap: 8px;
-}
-
-
-/* 设置按钮靠左、版本号靠右 */
-.agent-sidebar-footer {
-  display: flex !important;
-  flex-direction: row !important;
-  align-items: center !important;
-  justify-content: space-between !important;
   width: 100%;
   box-sizing: border-box;
 }
+.agent-sidebar-footer > .agent-settings-entry { order: 0; }
+.agent-sidebar-footer > .agent-panel-entries-sidebar { order: 1; }
+.agent-sidebar-footer > .agent-panel-entries-sidebar:empty { display: none; }
+.agent-sidebar-footer > .agent-sidebar-version { order: 2; margin-left: auto; }
+.agent-sidebar-version { font-size: 11px; color: #9ca3af; user-select: none; white-space: nowrap; }
 
 
 /* 输入框下方的会话 token 与上下文用量同行（上下文在 token 统计之后） */
