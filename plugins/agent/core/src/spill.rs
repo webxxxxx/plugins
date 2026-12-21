@@ -19,6 +19,25 @@ pub const SPILL_READ_HINT: &str =
 
 static SPILL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+fn cleaned_spill_label(label: &str) -> String {
+    let cleaned: String = label
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .take(48)
+        .collect();
+    if cleaned.is_empty() {
+        "spill".to_string()
+    } else {
+        cleaned
+    }
+}
+
 /// 已写入的 spill 文件信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpillFile {
@@ -74,24 +93,21 @@ impl SpillStore {
             .unwrap_or_default()
             .as_nanos();
         let sequence = SPILL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let cleaned: String = label
-            .chars()
-            .map(|character| {
-                if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-                    character
-                } else {
-                    '-'
-                }
-            })
-            .take(48)
-            .collect();
-        let cleaned = if cleaned.is_empty() {
-            "spill".to_string()
-        } else {
-            cleaned
-        };
-        self.root
-            .join(format!("spill-{now}-{sequence:010}-{cleaned}.txt"))
+        self.root.join(format!(
+            "spill-{now:019}-{sequence:010}-{}.txt",
+            cleaned_spill_label(label)
+        ))
+    }
+
+    /// 生成与真实写入路径等长的占位路径，供 never-worse 门控在写盘前精确估算
+    /// 含 locator 的预览大小；不得用于实际读写文件。
+    pub(crate) fn preview_path_for(&self, label: &str) -> PathBuf {
+        self.root.join(format!(
+            "spill-{:019}-{:010}-{}.txt",
+            0,
+            0,
+            cleaned_spill_label(label)
+        ))
     }
 
     /// 创建流式写入器；调用方持续写入并在结束时调用 [`SpillFileWriter::finish`]。
@@ -258,6 +274,23 @@ mod tests {
         let saved = std::fs::read_to_string(&file.path).expect("spill content");
         assert!(saved.starts_with("01234567"));
         assert!(saved.contains("spill file truncated"));
+    }
+
+    #[tokio::test]
+    async fn preview_placeholder_matches_written_path_length_without_creating_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = SpillStore::new(temp.path().join("spill"));
+        let preview_path = store.preview_path_for("demo-label");
+        assert!(!preview_path.exists(), "占位路径不应创建文件");
+        let actual = store
+            .write_text("demo-label", "hello")
+            .await
+            .expect("write spill");
+        assert_eq!(
+            preview_path.as_os_str().len(),
+            actual.path.as_os_str().len(),
+            "占位路径应与真实路径等长"
+        );
     }
 
     #[tokio::test]

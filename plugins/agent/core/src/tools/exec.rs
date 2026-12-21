@@ -1,3 +1,5 @@
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -7,6 +9,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use crate::preview::{should_replace, structured_excerpt};
 use crate::spill::{SpillFileWriter, SpillStore, SPILL_READ_HINT};
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
@@ -34,6 +37,11 @@ impl ExecTool {
             timeout: DEFAULT_TIMEOUT,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
         }
+    }
+
+    /// 默认超时（120 秒）。
+    pub fn default_timeout() -> Duration {
+        DEFAULT_TIMEOUT
     }
 
     /// 设置超时。
@@ -70,7 +78,7 @@ impl Tool for ExecTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "exec",
-            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码；默认超时 120 秒，可用 timeout_ms 按调用覆盖（1–600000）。长脚本或含 heredoc、引号、中文的命令先用文件工具写入脚本，再以 argv 启动脚本，避免在工具参数中多层转义。description 必填：用一句简短中文说明这条命令要做什么，思考过程会显示它而不是完整命令。",
+            "以 argv 数组直接启动命令，不经过 shell；cwd 可选，默认工作区，full_access 模式允许工作区外目录。输出包含 stdout/stderr 与退出码；默认超时 120 秒，可用 timeout_ms 按调用覆盖（1–600000）。长脚本或含 heredoc、引号、中文的命令先用文件工具写入脚本，再以 argv 启动脚本，避免在工具参数中多层转义；脚本可执行性仍依赖宿主环境。description 必填：用一句简短中文说明这条命令要做什么，思考过程会显示它而不是完整命令。",
             json!({
                 "type": "object",
                 "properties": {
@@ -257,6 +265,28 @@ impl ExecTool {
     }
 }
 
+struct StableEnvPlan {
+    remove_lc_all: bool,
+    set_lc_ctype: Option<OsString>,
+}
+
+fn stable_env_plan(lc_all: Option<&OsStr>, lc_ctype: Option<&OsStr>) -> StableEnvPlan {
+    let Some(lc_all) = lc_all.filter(|value| !value.is_empty()) else {
+        return StableEnvPlan {
+            remove_lc_all: false,
+            set_lc_ctype: None,
+        };
+    };
+    StableEnvPlan {
+        remove_lc_all: true,
+        set_lc_ctype: if lc_ctype.is_none() {
+            Some(lc_all.to_os_string())
+        } else {
+            None
+        },
+    }
+}
+
 /// 给子进程注入稳定环境，避免颜色、分页器与本地化消息污染输出；
 /// 保留 UTF-8/LC_CTYPE 语义：若外层设了 LC_ALL，则解除它并在未显式设置
 /// LC_CTYPE 时继承原值。
@@ -267,13 +297,14 @@ fn apply_stable_env(command: &mut Command) {
         .env("PAGER", "cat")
         .env("GIT_PAGER", "cat")
         .env("LC_MESSAGES", "C");
-    if let Some(lc_all) = std::env::var_os("LC_ALL") {
-        if !lc_all.is_empty() {
-            command.env_remove("LC_ALL");
-            if std::env::var_os("LC_CTYPE").is_none() {
-                command.env("LC_CTYPE", lc_all);
-            }
-        }
+    let lc_all = std::env::var_os("LC_ALL");
+    let lc_ctype = std::env::var_os("LC_CTYPE");
+    let plan = stable_env_plan(lc_all.as_deref(), lc_ctype.as_deref());
+    if plan.remove_lc_all {
+        command.env_remove("LC_ALL");
+    }
+    if let Some(value) = plan.set_lc_ctype {
+        command.env("LC_CTYPE", value);
     }
 }
 
@@ -439,42 +470,121 @@ async fn read_stream<R: AsyncRead + Unpin>(
             truncated: false,
         });
     }
-    let head_text = clip_head_chars(&String::from_utf8_lossy(&head), preview_head_chars);
-    let tail_text = clip_tail_chars(&String::from_utf8_lossy(&tail), preview_tail_chars);
-    let omitted = total_bytes.saturating_sub(head_text.len() + tail_text.len());
+    let head_chars = preview_head_chars.min(head_cap_bytes.max(1));
+    let tail_chars = preview_tail_chars.min(tail_cap_bytes.max(1));
     let spill_file = match writer {
         Some(writer) => writer.finish().await.ok(),
         None => None,
     };
-    let (content, truncated) = match spill_file {
-        Some(file) => {
-            let mut content = format!(
-                "{head_text}\n\n[... exec output spilled: {omitted} bytes omitted; full output saved to: {} ...]\n[... {SPILL_READ_HINT} to retrieve omitted output ...]\n\n{tail_text}",
-                file.path.display()
-            );
-            if file.truncated {
-                content.push_str(
-                    "\n[... spill file reached its byte limit; remaining output was not saved ...]",
-                );
+    if let Some(file) = spill_file {
+        if let Ok(bytes) = tokio::fs::read(&file.path).await {
+            let full = String::from_utf8_lossy(&bytes).into_owned();
+            let preview =
+                exec_spilled_preview(&full, &file.path, head_chars, tail_chars, file.truncated);
+            if should_replace(&full, &preview) {
+                return Ok(StreamCapture {
+                    content: preview,
+                    truncated: file.truncated,
+                });
             }
-            (content, file.truncated)
+            let _ = tokio::fs::remove_file(&file.path).await;
+            let fallback =
+                exec_truncated_preview(&full, head_chars, tail_chars, "预览收益不足，未写入 spill");
+            return Ok(StreamCapture {
+                content: fallback,
+                truncated: true,
+            });
         }
-        None => (
-            format!(
-                "{head_text}\n\n[... output preview: {omitted} bytes omitted; {} ...]\n\n{tail_text}",
-                if spill_failed {
-                    "spill write failed, keeping head/tail preview only"
-                } else {
-                    "configure context storage to keep full exec output"
-                }
-            ),
-            true,
-        ),
-    };
+    }
+    let head_text = clip_head_chars(&String::from_utf8_lossy(&head), head_chars);
+    let tail_text = clip_tail_chars(&String::from_utf8_lossy(&tail), tail_chars);
+    let omitted = total_bytes.saturating_sub(head_text.len() + tail_text.len());
+    let content = format!(
+        "{head_text}\n\n[... output preview: {omitted} bytes omitted; {} ...]\n\n{tail_text}",
+        if spill_failed {
+            "spill write failed, keeping head/tail preview only"
+        } else {
+            "configure context storage to keep full exec output"
+        }
+    );
     Ok(StreamCapture {
         content,
-        truncated,
+        truncated: true,
     })
+}
+
+fn exec_spilled_preview(
+    content: &str,
+    path: &Path,
+    head_chars: usize,
+    tail_chars: usize,
+    truncated: bool,
+) -> String {
+    let excerpt = structured_excerpt(content, head_chars, tail_chars);
+    let preserved = if excerpt.middle.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n[... preserved context lines ...]\n{}", excerpt.middle)
+    };
+    let truncation_note = if truncated {
+        "\n[... spill file reached its byte limit; remaining output was not saved ...]"
+    } else {
+        ""
+    };
+    format!(
+        "{}\n\n[... exec output spilled: {} chars omitted; full output saved to: {} ...]\n[... {SPILL_READ_HINT} to retrieve omitted output ...]{truncation_note}{preserved}\n\n{}",
+        excerpt.head,
+        excerpt.omitted_chars,
+        path.display(),
+        excerpt.tail
+    )
+}
+
+fn exec_truncated_preview(
+    content: &str,
+    head_chars: usize,
+    tail_chars: usize,
+    reason: &str,
+) -> String {
+    let excerpt = structured_excerpt(content, head_chars, tail_chars);
+    let preserved = if excerpt.middle.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n[... preserved context lines ...]\n{}", excerpt.middle)
+    };
+    format!(
+        "{}\n\n[... output preview: {} chars omitted; {reason} ...]{preserved}\n\n{}",
+        excerpt.head, excerpt.omitted_chars, excerpt.tail
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_timeout_is_120_seconds() {
+        assert_eq!(ExecTool::default_timeout(), Duration::from_secs(120));
+    }
+
+    #[test]
+    fn stable_env_inherits_lc_all_into_lc_ctype_only_when_missing() {
+        let plan = stable_env_plan(
+            Some(OsStr::new("zh_CN.UTF-8")),
+            None,
+        );
+        assert!(plan.remove_lc_all);
+        assert_eq!(plan.set_lc_ctype, Some(OsString::from("zh_CN.UTF-8")));
+        let plan = stable_env_plan(
+            Some(OsStr::new("zh_CN.UTF-8")),
+            Some(OsStr::new("C.UTF-8")),
+        );
+        assert!(plan.remove_lc_all);
+        assert_eq!(plan.set_lc_ctype, None);
+        let plan = stable_env_plan(Some(OsStr::new("")), None);
+        assert!(!plan.remove_lc_all);
+        assert_eq!(plan.set_lc_ctype, None);
+    }
 }
 
 #[cfg(unix)]

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::core::SessionAccess;
 use crate::error::CoreError;
 use crate::event::{AgentEvent, ModelEvent};
+use crate::preview::should_replace;
 use crate::spill::spill_preview;
 use crate::subagent::SubagentSpec;
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
@@ -210,25 +211,38 @@ impl Tool for SubagentTool {
         let mut output = result.output;
         if output_chars > SUBAGENT_OUTPUT_MAX_CHARS {
             if let Some(spill) = &context.spill {
-                match spill
-                    .write_text(&format!("subagent-{}", result.session_id), &output)
-                    .await
-                {
-                    Ok(file) => {
-                        output = spill_preview(
-                            &output,
-                            &file.path,
-                            context.spill_preview_head_chars,
-                            context.spill_preview_tail_chars,
-                            file.truncated,
-                        );
+                let label = format!("subagent-{}", result.session_id);
+                let preview_path = spill.preview_path_for(&label);
+                let placeholder = spill_preview(
+                    &output,
+                    &preview_path,
+                    context.spill_preview_head_chars,
+                    context.spill_preview_tail_chars,
+                    false,
+                );
+                if should_replace(&output, &placeholder) {
+                    match spill.write_text(&label, &output).await {
+                        Ok(file) => {
+                            output = spill_preview(
+                                &output,
+                                &file.path,
+                                context.spill_preview_head_chars,
+                                context.spill_preview_tail_chars,
+                                file.truncated,
+                            );
+                        }
+                        Err(_) => {
+                            output = format!(
+                                "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；spill 写入失败，未保存全文]",
+                                output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
+                            );
+                        }
                     }
-                    Err(_) => {
-                        output = format!(
-                            "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；spill 写入失败，未保存全文]",
-                            output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
-                        );
-                    }
+                } else {
+                    output = format!(
+                        "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；预览收益不足，未保存全文]",
+                        output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
+                    );
                 }
             } else {
                 output = format!(

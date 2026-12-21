@@ -3056,6 +3056,59 @@ impl Tool for ErrorLogTool {
     }
 }
 
+struct TableOutputTool;
+
+#[async_trait]
+impl Tool for TableOutputTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "multi_line_tool",
+            "返回长表格用于结构感知 spill 预览测试",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let mut output = String::new();
+        for row in 1..=700 {
+            output.push_str(&format!("| row-{row:03} | value-{row} | ok |\n"));
+        }
+        Ok(ToolOutput::success(output))
+    }
+}
+
+struct SilentErrorTool;
+
+#[async_trait]
+impl Tool for SilentErrorTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "multi_line_tool",
+            "返回无错误关键词但标记 is_error 的长输出",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let mut output = String::new();
+        for line in 1..=120 {
+            output.push_str(&format!("line-{line:03} {}\n", "payload ".repeat(10)));
+        }
+        Ok(ToolOutput {
+            content: output,
+            is_error: true,
+        })
+    }
+}
+
 struct SmallOutputTool;
 
 #[async_trait]
@@ -3223,6 +3276,153 @@ async fn never_worse_gate_skips_unbeneficial_prune() {
         .expect("tool result");
     assert!(tool.content.contains(&"x".repeat(250)));
     assert!(!tool.content.contains("[... tool result middle pruned ...]"));
+    session.close();
+}
+
+#[tokio::test]
+async fn spill_preview_is_structured_and_respects_never_worse_gate() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+
+    // 表格输出自动 spill：保留头尾与带行号的省略区采样行，完整原文落盘。
+    let data_dir = temp.path().join("data-table");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(TableOutputTool))
+            .with_context_policy(ContextPolicy::new(100_000).with_compaction_threshold(100_000)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("inspect table")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = requests.lock().expect("requests lock");
+    let tool = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(tool.content.contains("[... tool result spilled:"));
+    assert!(tool.content.contains("[... preserved context lines ...]"));
+    assert!(tool.content.contains("L"));
+    let spill_path = tool
+        .content
+        .split("full content saved to: ")
+        .nth(1)
+        .expect("spill locator")
+        .split(" ...]")
+        .next()
+        .expect("spill path");
+    let saved = std::fs::read_to_string(spill_path).expect("spill file");
+    assert_eq!(saved.lines().count(), 700);
+    assert!(tool.content.chars().count() < 12_000);
+    session.close();
+
+    // 预览收益不足时保持原文且不写 spill、不产生维护事件。
+    let data_dir = temp.path().join("data-gate");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(100_000)
+        .with_spill_policy(100, 50, 20);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(SmallOutputTool))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect small output")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "tool_result_spilled"
+    )));
+    let requests = requests.lock().expect("requests lock");
+    let tool = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(!tool.content.contains("[... tool result spilled:"));
+    assert_eq!(tool.content, "x".repeat(250));
+    drop(requests);
+    assert_eq!(spill_file_count(&data_dir), 0);
+    session.close();
+}
+
+#[tokio::test]
+async fn persisted_tool_error_metadata_raises_prune_threshold_without_keywords() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_tool_result_prune(8_192, 4_096, 1_024)
+        .with_context_toggles(false, true, false);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_tool(Arc::new(SilentErrorTool))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect silent error")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "tool_result_pruned"
+    )));
+    let requests = requests.lock().expect("requests lock");
+    let tool = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(!tool.content.contains("[... tool result middle pruned ...]"));
+    assert!(tool.content.chars().count() > 8_192);
+    assert!(tool.content.chars().count() < 16_384);
     session.close();
 }
 

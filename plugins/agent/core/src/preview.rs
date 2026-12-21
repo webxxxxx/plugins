@@ -68,6 +68,19 @@ pub(crate) fn should_replace(original: &str, candidate: &str) -> bool {
     estimate_text_tokens(candidate) < estimate_text_tokens(original)
 }
 
+const ERROR_KEYWORDS: [&str; 10] = [
+    "error",
+    "fatal",
+    "traceback",
+    "timeout",
+    "timed out",
+    "exception",
+    "panic",
+    "assertion failed",
+    "access denied",
+    "permission denied",
+];
+
 /// 输出是否像错误/失败现场（显式失败、非零退出码或常见错误关键词）。
 pub(crate) fn output_looks_like_error(content: &str, is_error: bool) -> bool {
     if is_error {
@@ -77,20 +90,9 @@ pub(crate) fn output_looks_like_error(content: &str, is_error: bool) -> bool {
         return true;
     }
     let lower = content.to_lowercase();
-    [
-        "error",
-        "fatal",
-        "traceback",
-        "timeout",
-        "timed out",
-        "exception",
-        "panic",
-        "assertion failed",
-        "access denied",
-        "permission denied",
-    ]
-    .iter()
-    .any(|keyword| lower.contains(keyword))
+    ERROR_KEYWORDS
+        .iter()
+        .any(|keyword| lower.contains(keyword))
 }
 
 /// 错误输出使用更高阈值，降低对排错现场的改写频率；0 仍表示禁用。
@@ -113,7 +115,8 @@ fn has_nonzero_exit_code(content: &str) -> bool {
     let Some(end) = rest.find(']') else {
         return false;
     };
-    !matches!(rest[..end].trim(), "" | "0" | "none")
+    let value = rest[..end].trim();
+    !value.is_empty() && value != "0"
 }
 
 fn preserved_middle(content: &str, omitted_start: usize, omitted_end: usize) -> String {
@@ -206,20 +209,9 @@ fn is_table_line(line: &str) -> bool {
 
 fn is_error_line(line: &str) -> bool {
     let lower = line.to_lowercase();
-    [
-        "error",
-        "fatal",
-        "traceback",
-        "timeout",
-        "timed out",
-        "exception",
-        "panic",
-        "assertion failed",
-        "access denied",
-        "permission denied",
-    ]
-    .iter()
-    .any(|keyword| lower.contains(keyword))
+    ERROR_KEYWORDS
+        .iter()
+        .any(|keyword| lower.contains(keyword))
 }
 
 fn truncate_line(line: &str, max_chars: usize) -> String {
@@ -296,5 +288,7 @@ mod tests {
         assert_eq!(effective_threshold(8_192, "normal output", false), 8_192);
         assert_eq!(effective_threshold(8_192, "normal output", true), 16_384);
         assert_eq!(effective_threshold(0, error, true), 0);
+        assert!(output_looks_like_error("done [exit code: none]", false));
+        assert!(!output_looks_like_error("done [exit code: 0]", false));
     }
 }
