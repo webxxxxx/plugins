@@ -272,8 +272,8 @@ impl Config {
         }
         if let Some(value) = object.get("resident_host_tools") {
             config.resident_host_tools = string_list(value, "resident_host_tools")?;
-            if config.resident_host_tools.len() > 64 {
-                return Err("resident_host_tools must contain at most 64 names".to_string());
+            if config.resident_host_tools.len() > 16 {
+                return Err("resident_host_tools must contain at most 16 names".to_string());
             }
         }
         if let Some(value) = object.get("host_tool_projects") {
@@ -664,6 +664,8 @@ mod tests {
         assert!(Config::parse_value(&json!({"tool_groups": "host_read"})).is_err());
         assert!(Config::parse_value(&json!({"tool_groups": [""]})).is_err());
         assert!(Config::parse_value(&json!({"resident_host_tools": [1]})).is_err());
+        let too_many: Vec<String> = (0..17).map(|index| format!("tool_{index}")).collect();
+        assert!(Config::parse_value(&json!({"resident_host_tools": too_many})).is_err());
         assert!(Config::parse_value(&json!({"host_tool_projects": [{"groups": ["svcd"]}]})).is_err());
         assert!(Config::parse_value(&json!({
             "host_tool_projects": [{"projects": ["proj-a"], "unknown": true}]
