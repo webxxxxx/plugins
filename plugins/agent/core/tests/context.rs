@@ -1692,7 +1692,7 @@ async fn summary_template_contains_fixed_sections_and_reuses_hot_prefix() {
         normal_usage: Usage::new(2, 3),
         summary_usage: Usage::new(10, 5),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
@@ -1747,11 +1747,23 @@ async fn summary_template_contains_fixed_sections_and_reuses_hot_prefix() {
         .iter()
         .take_while(|message| message.role == Role::System)
         .count();
-    assert_eq!(instruction_index, static_prefix_len);
     assert_eq!(
-        &summary_request.messages[..instruction_index],
-        &main_request.messages[..instruction_index]
+        instruction_index,
+        summary_request.messages.len() - 1,
+        "精确模式应把待摘要旧消息原文放在摘要指令之前，指令作为新后缀"
     );
+    assert!(instruction_index > static_prefix_len + 1);
+    assert_eq!(
+        &summary_request.messages[..static_prefix_len],
+        &main_request.messages[..static_prefix_len]
+    );
+    assert!(summary_request.messages[static_prefix_len]
+        .content
+        .starts_with("u1 "));
+    assert!(summary_request
+        .messages
+        .iter()
+        .any(|message| message.content == "assistant-reply"));
     assert_eq!(summary_request.messages[0].content, "STATIC_PREFIX");
     assert_eq!(summary_request.tools, main_request.tools);
     assert_eq!(
@@ -1770,6 +1782,178 @@ async fn summary_template_contains_fixed_sections_and_reuses_hot_prefix() {
     ] {
         assert!(instruction.contains(section), "摘要模板缺少章节：{section}");
     }
+    session.close();
+}
+
+#[tokio::test]
+async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_limit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "FALLBACK_SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_system_prompt("STATIC_PREFIX")
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(10_000)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction { summary, .. } if summary == "FALLBACK_SUMMARY"
+    )));
+    let requests = provider.requests.lock().expect("requests lock");
+    let main_request = &requests[0];
+    let summary_request = requests
+        .iter()
+        .find(|request| {
+            request.messages.iter().any(|message| {
+                message.role == Role::System
+                    && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            })
+        })
+        .expect("summary request");
+    let instruction_index = summary_request
+        .messages
+        .iter()
+        .position(|message| {
+            message.role == Role::System
+                && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        })
+        .expect("summary instruction");
+    let static_prefix_len = main_request
+        .messages
+        .iter()
+        .take_while(|message| message.role == Role::System)
+        .count();
+    assert_eq!(instruction_index, static_prefix_len);
+    assert_eq!(
+        &summary_request.messages[..static_prefix_len],
+        &main_request.messages[..static_prefix_len]
+    );
+    let old_user = summary_request
+        .messages
+        .iter()
+        .find(|message| message.role == Role::User && message.content.starts_with("u1 "))
+        .expect("bounded old user");
+    assert!(old_user.content.contains("摘要输入已截断"));
+    assert!(old_user.content.chars().count() < 10_000);
+    let _ = temp;
+    session.close();
+}
+
+#[tokio::test]
+async fn summary_request_reuses_previous_summary_and_active_state_as_exact_prefix() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "EXACT_SUMMARY".to_string(),
+        reply_text: format!("assistant-reply {}", "x".repeat(400)),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_system_prompt("STATIC_PREFIX")
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    for prompt in [format!("u1 {}", "A".repeat(300)), "u2".to_string(), "u3".to_string()] {
+        let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
+    }
+    let requests = provider.requests.lock().expect("requests lock");
+    let summary_requests: Vec<&ModelRequest> = requests
+        .iter()
+        .filter(|request| {
+            request.messages.iter().any(|message| {
+                message.role == Role::System
+                    && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            })
+        })
+        .collect();
+    assert!(
+        summary_requests.len() >= 2,
+        "应至少发生两次摘要压缩：{}",
+        summary_requests.len()
+    );
+    let summary_request = summary_requests.last().expect("last summary request");
+    let main_request = &requests[0];
+    let static_prefix_len = main_request
+        .messages
+        .iter()
+        .take_while(|message| message.role == Role::System)
+        .count();
+    let instruction_index = summary_request
+        .messages
+        .iter()
+        .position(|message| {
+            message.role == Role::System
+                && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        })
+        .expect("summary instruction");
+    assert_eq!(instruction_index, summary_request.messages.len() - 1);
+    assert_eq!(
+        &summary_request.messages[..static_prefix_len],
+        &main_request.messages[..static_prefix_len]
+    );
+    assert!(summary_request.messages[static_prefix_len]
+        .content
+        .starts_with("[会话压缩摘要]"));
+    assert!(summary_request.messages[static_prefix_len]
+        .content
+        .contains("EXACT_SUMMARY"));
+    assert!(summary_request.messages[static_prefix_len + 1]
+        .content
+        .starts_with("[压缩后活跃状态]"));
+    assert!(summary_request.messages[static_prefix_len + 2..instruction_index]
+        .iter()
+        .any(|message| message.role == Role::User && message.content == "u2"));
+    assert!(summary_request.messages[static_prefix_len + 2..instruction_index]
+        .iter()
+        .any(|message| message.role == Role::Assistant
+            && message.content.starts_with("assistant-reply ")));
+    assert_eq!(summary_request.tools, main_request.tools);
+    assert_eq!(
+        summary_request.tool_choice,
+        Some(agent_core::ToolChoice::None)
+    );
     session.close();
 }
 
@@ -1835,7 +2019,7 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         normal_calls: Mutex::new(0),
         overflow: true,
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
@@ -1877,6 +2061,36 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         })
         .collect();
     assert_eq!(summary_requests.len(), 2);
+    let static_prefix_len = summary_requests[0]
+        .messages
+        .iter()
+        .take_while(|message| message.role == Role::System)
+        .count();
+    let first_instruction = summary_requests[0]
+        .messages
+        .iter()
+        .position(|message| {
+            message.role == Role::System
+                && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        })
+        .expect("first instruction");
+    assert_eq!(
+        first_instruction,
+        summary_requests[0].messages.len() - 1,
+        "首次摘要应使用精确历史前缀，指令在最后"
+    );
+    let second_instruction = summary_requests[1]
+        .messages
+        .iter()
+        .position(|message| {
+            message.role == Role::System
+                && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+        })
+        .expect("second instruction");
+    assert_eq!(
+        second_instruction, static_prefix_len,
+        "失败重试应回退到截断模式，指令紧跟系统前缀"
+    );
     assert!(!summary_requests[0].tools.is_empty());
     assert_eq!(summary_requests[1].tools, summary_requests[0].tools);
     assert_eq!(
@@ -1961,7 +2175,7 @@ async fn summary_non_overflow_failure_also_shrinks_input_budget() {
         normal_calls: Mutex::new(0),
         overflow: false,
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)

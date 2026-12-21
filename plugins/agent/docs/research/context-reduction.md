@@ -213,7 +213,7 @@
 
 ### 5.1 现状盘点（基于当前工作树源码，截至 #1143）
 
-- `[事实]` 自动压缩：默认按 `min(0.8W, W − output_reserve − headroom)` 推导阈值、近期保留为可用窗口 16%，可配置；压缩前先按最近消息向前修剪超大工具结果（默认 8,192 字符→头 4,096+尾 1,024）并支持最小回收量缓存闸门；提供方上下文溢出归一化为 `ModelError::ContextWindowExceeded` 并按配置重试；摘要模板为固定七章节，写入前校验缩小与最小回收量，失败按配置重试并降级确定性摘要；摘要请求复用系统提示/工具定义热前缀；`/compact`、`/clear` 与回滚开关可用 [L1][L2][L7]。
+- `[事实]` 自动压缩：默认按 `min(0.8W, W − output_reserve − headroom)` 推导阈值、近期保留为可用窗口 16%，可配置；压缩前先按最近消息向前修剪超大工具结果（默认 8,192 字符→头 4,096+尾 1,024）并支持最小回收量缓存闸门；提供方上下文溢出归一化为 `ModelError::ContextWindowExceeded` 并按配置重试；摘要模板为固定七章节，写入前校验缩小与最小回收量，失败按配置重试并降级确定性摘要；首次摘要请求精确回放稳定系统前缀、已有摘要、活跃状态与待摘要旧消息原文，再把摘要指令作为新后缀（对齐 DSH 的待摘要历史热前缀复用），超安全上限或重试/溢出时回退有界截断；`/compact`、`/clear` 与回滚开关可用 [L1][L2][L7]。
 - `[事实]` spill 与原文回读：会话级 spill 目录（单文件 16MiB、每会话 64 文件/64MiB、写前清理最旧文件）；工具结果/修剪原文/`exec` 超限/子代理大输出可落盘并在预览中给路径与 `read_file`/`grep`（或 `byte_offset/byte_limit`）读取提示；spill 失败保留内联/原文；`read_file` 流式逐行分页并带 `total_lines/has_more/next_offset`，`grep` 支持模式与分页，`glob` 支持分页 [L3][L4][L7]。
 - `[事实]` 子代理：独立上下文，成功载荷只回传有界 `output`（>8000 字符写父会话 spill 并给路径）、`session_id`、`workspace`、`access`、`usage`、`status` 与极简统计；Debug `events` 不再回传，完整事件留在子会话；失败传播与 Error 记录保留 [L5][L8]。
 - `[事实]` 技能与会话笔记：`Skill`/`/skill:` 正文受 `skill_max_chars` 限制，重复 `Skill` 返回已加载提示；压缩后活跃技能按 `skill_reload_budget_chars` 重挂；`session_note` 工具维护会话级笔记并隐藏注入路径，可被 `read_file` 只读访问 [L6]。
