@@ -1,10 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::error::CoreError;
+use crate::ids::SessionId;
 use crate::session::SessionInner;
+use crate::store::SessionStoreError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionKind {
@@ -21,6 +23,8 @@ struct RegistryState {
     sessions: HashMap<u64, SessionEntry>,
     leases: HashMap<u64, PathBuf>,
     pending: HashMap<u64, SessionKind>,
+    session_ids: HashMap<u64, SessionId>,
+    open_ids: HashSet<SessionId>,
     max_sessions: usize,
     max_subagents: usize,
     shutdown: bool,
@@ -39,6 +43,8 @@ impl CoreRegistry {
                 sessions: HashMap::new(),
                 leases: HashMap::new(),
                 pending: HashMap::new(),
+                session_ids: HashMap::new(),
+                open_ids: HashSet::new(),
                 max_sessions,
                 max_subagents,
                 shutdown: false,
@@ -49,6 +55,7 @@ impl CoreRegistry {
 
     pub(crate) fn reserve(
         &self,
+        session_id: SessionId,
         lease: Option<PathBuf>,
         kind: SessionKind,
     ) -> Result<u64, CoreError> {
@@ -57,6 +64,11 @@ impl CoreRegistry {
             return Err(CoreError::SessionClosed);
         }
         prune(&mut state);
+        if state.open_ids.contains(&session_id) {
+            return Err(CoreError::SessionStore(SessionStoreError::SessionExists(
+                session_id,
+            )));
+        }
         let count = state
             .sessions
             .values()
@@ -89,6 +101,8 @@ impl CoreRegistry {
         if let Some(lease) = lease {
             state.leases.insert(registration, lease);
         }
+        state.session_ids.insert(registration, session_id);
+        state.open_ids.insert(session_id);
         state.pending.insert(registration, kind);
         Ok(registration)
     }
@@ -96,7 +110,7 @@ impl CoreRegistry {
     pub(crate) fn commit(&self, registration: u64, session: Weak<SessionInner>) {
         let mut state = self.state.lock().expect("session registry lock poisoned");
         let Some(kind) = state.pending.remove(&registration) else {
-            state.leases.remove(&registration);
+            remove_registration(&mut state, registration);
             drop(state);
             if let Some(session) = session.upgrade() {
                 session.shutdown();
@@ -104,7 +118,7 @@ impl CoreRegistry {
             return;
         };
         if state.shutdown {
-            state.leases.remove(&registration);
+            remove_registration(&mut state, registration);
             drop(state);
             if let Some(session) = session.upgrade() {
                 session.shutdown();
@@ -118,9 +132,7 @@ impl CoreRegistry {
 
     pub(crate) fn release(&self, registration: u64) {
         let mut state = self.state.lock().expect("session registry lock poisoned");
-        state.sessions.remove(&registration);
-        state.leases.remove(&registration);
-        state.pending.remove(&registration);
+        remove_registration(&mut state, registration);
     }
 
     pub(crate) fn shutdown(&self) {
@@ -129,6 +141,8 @@ impl CoreRegistry {
             state.shutdown = true;
             state.pending.clear();
             state.leases.clear();
+            state.session_ids.clear();
+            state.open_ids.clear();
             state
                 .sessions
                 .drain()
@@ -150,8 +164,16 @@ fn prune(state: &mut RegistryState) {
         })
         .collect();
     for registration in dead {
-        state.sessions.remove(&registration);
-        state.leases.remove(&registration);
+        remove_registration(state, registration);
+    }
+}
+
+fn remove_registration(state: &mut RegistryState, registration: u64) {
+    state.sessions.remove(&registration);
+    state.leases.remove(&registration);
+    state.pending.remove(&registration);
+    if let Some(session_id) = state.session_ids.remove(&registration) {
+        state.open_ids.remove(&session_id);
     }
 }
 

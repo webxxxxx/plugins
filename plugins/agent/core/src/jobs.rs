@@ -301,7 +301,7 @@ impl JobManager {
         let stdout_task = tokio::spawn(pump_stream(stdout, Arc::clone(&entry), false));
         let stderr_task = tokio::spawn(pump_stream(stderr, Arc::clone(&entry), true));
         let watcher_entry = Arc::clone(&entry);
-        let inner = Arc::clone(&self.inner);
+        let inner = Arc::downgrade(&self.inner);
         let watcher = tokio::spawn(async move {
             let status = child.wait().await;
             let readers = async {
@@ -311,6 +311,9 @@ impl JobManager {
             let _ = tokio::time::timeout(Duration::from_millis(500), readers).await;
             watcher_entry.pid.store(0, Ordering::Relaxed);
             watcher_entry.settle(status.ok().and_then(|status| status.code()));
+            let Some(inner) = inner.upgrade() else {
+                return;
+            };
             let snapshot = watcher_entry.snapshot(true);
             persist_snapshot(&inner, &snapshot);
             let _ = inner.settled_tx.send(snapshot);
