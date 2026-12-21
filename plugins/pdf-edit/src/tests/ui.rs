@@ -232,6 +232,38 @@ fn page_maps_structured_edit_errors_back_to_drafts() {
     );
 }
 
+/// 页面交互的自动化闸门在不在：票 13 的那条 headless 浏览器 DOM 回归是页面交互**唯一**的
+/// 自动化回归（叠框换算、选中、草稿增删、预检标红、保存 / 另存传给 `edit` 的参数都在那一条里）。
+/// 它被删掉、或者从 CI 里掉了，这一格就该红 —— 不然 `cargo test` 全绿会给人「页面有人看着」的错觉。
+/// CI 工作流不在源码树里时（仓库外跑测试）明确打印「跳过」，不静默变绿。
+#[test]
+fn headless_dom_regression_is_in_the_repo_and_wired_into_ci() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ui-dom.test.mjs");
+    let text =
+        fs::read_to_string(&script).unwrap_or_else(|e| panic!("读不到 {}：{e}", script.display()));
+    assert!(
+        text.contains("--headless"),
+        "回归要真的开 headless 浏览器跑页面（不是拿 node 假装一遍）: {}",
+        script.display()
+    );
+    assert!(
+        text.contains("index.html") && text.contains("plugin-ui.mjs"),
+        "回归要拿桩 plugin-ui.mjs 打开真实的 index.html: {}",
+        script.display()
+    );
+    let workflow = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/test.yml");
+    match fs::read_to_string(&workflow) {
+        Ok(yaml) => assert!(
+            yaml.contains("node plugins/pdf-edit/tests/ui-dom.test.mjs"),
+            "CI 的 test.yml 要跑这条 DOM 回归（它掉了页面就没人看着了）"
+        ),
+        Err(e) => eprintln!(
+            "跳过 CI 接线校验：读不到 {}（{e}）——这份源码树里没有 .github/，没法比对",
+            workflow.display()
+        ),
+    }
+}
+
 /// 从页面脚本里抠出一个顶层函数的函数体（从 `function <name>(` 到行首那个 `}`）。
 /// 只给「这个函数有没有用到某个 SDK 手段 / 某个字段」这类契约断言用，不解析 JS，
 /// 也**不钉排版**（同一个函数换个折行照样过）。

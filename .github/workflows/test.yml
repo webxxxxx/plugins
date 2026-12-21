@@ -203,6 +203,13 @@ jobs:
       - name: web SDK 写请求带 CSRF 标记
         run: node sdk/web/tests/plugin-ui-csrf.mjs
 
+      # pdf-edit 插件页的 headless 浏览器 DOM 回归（票 13）：真实 index.html + 桩
+      # plugin-ui.mjs，跑完 上传 → 叠框点选 → 草稿 → 预检标红 → 保存 / 另存传给 edit
+      # 的参数 → 旋转页降级 → write_root 未配置的提示。机器上没有 Chromium / Edge 时
+      # 脚本自己打印跳过原因（不静默变绿），跑起来对不上就红。
+      - name: pdf-edit 插件页 DOM 回归
+        run: node plugins/pdf-edit/tests/ui-dom.test.mjs
+
       - name: Build plugin-tools
         run: cargo build --locked --manifest-path tools/cli/Cargo.toml
 
