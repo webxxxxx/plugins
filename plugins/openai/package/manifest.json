@@ -226,7 +226,7 @@
     },
     {
       "name": "models",
-      "desc": "列出当前 API key 可用的模型；无必填参数",
+      "desc": "列出当前 API key 可用的模型，并把 /models 元数据与配置里的手动模型/推理等级按 id 合并；无必填参数",
       "hook": {
         "path": "payload/bin/openai",
         "args": [
@@ -251,7 +251,27 @@
       },
       "outputSchema": {
         "type": "object",
-        "description": "OpenAI models 列表原始对象（object/data/...）"
+        "description": "归一化的模型列表（object/data，条目包含 id/name/context_window/max_output_tokens/effort/source 等）"
+      }
+    },
+    {
+      "name": "providers",
+      "desc": "列出配置的模型 provider（id、api_format、Base URL、默认模型、手动模型与推理等级）；不返回 API Key",
+      "hook": {
+        "path": "payload/bin/openai",
+        "args": [
+          "providers"
+        ],
+        "timeout": 300
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "description": "providers 列表、default_provider、default_model 与每个 provider 的手动模型配置"
       }
     },
     {

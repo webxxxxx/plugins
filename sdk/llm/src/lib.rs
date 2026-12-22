@@ -9,7 +9,9 @@
 mod cancel;
 mod error;
 mod event;
+mod http;
 mod message;
+mod models;
 mod provider;
 mod sse;
 mod tool;
@@ -17,7 +19,9 @@ mod tool;
 pub use cancel::CancelToken;
 pub use error::ModelError;
 pub use event::ModelEvent;
+pub use http::{JsonClient, JsonClientConfig};
 pub use message::{FinishReason, ImageInput, Message, Role, Usage};
+pub use models::parse_model_list;
 pub use provider::{
     ApiFormat, ChatCompletionsProvider, GenerationOptions, ModelCatalog, ModelEffort, ModelInfo,
     ModelProvider, ModelRequest, ModelResponse, ModelStream, ProviderConfig, StreamMetrics,

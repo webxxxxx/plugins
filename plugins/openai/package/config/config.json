@@ -3,11 +3,13 @@
   "base_url": "https://api.openai.com/v1",
   "organization": "",
   "project": "",
+  "api_format": "chat_completions",
   "default_model": "gpt-4o-mini",
   "embedding_model": "text-embedding-3-small",
   "image_model": "gpt-image-1",
   "timeout_ms": 120000,
   "headers": "{}",
+  "models": [],
   "apis": [],
   "default_api": ""
 }

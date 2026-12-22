@@ -76,11 +76,13 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         "base_url",
         "organization",
         "project",
+        "api_format",
         "default_model",
         "embedding_model",
         "image_model",
         "timeout_ms",
         "headers",
+        "models",
         "apis",
         "default_api",
     ] {

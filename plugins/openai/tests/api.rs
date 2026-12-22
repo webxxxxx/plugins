@@ -232,6 +232,88 @@ fn models_uses_get_and_needs_no_body() {
 }
 
 #[test]
+fn providers_lists_configured_entries_without_exposing_keys() {
+    let config = openai::config::parse(
+        &json!({
+            "api_key": "sk-flat",
+            "base_url": "https://flat.example/v1",
+            "apis": [
+                {"id": "ds", "api_format": "anthropic_messages", "base_url": "https://api.deepseek.com/anthropic",
+                 "api_key": "sk-ds", "default_model": "deepseek-flash",
+                 "models": [{"id": "deepseek-flash", "effort_levels": ["low", "high", "max"], "default_effort": "high"}]},
+                {"id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-oai"}
+            ],
+            "default_api": "ds"
+        })
+        .to_string(),
+    )
+    .expect("config");
+    let api = Api::new(config).expect("api");
+    let result = runtime()
+        .block_on(api.call("providers", &json!({})))
+        .expect("providers");
+    assert_eq!(result["default_provider"], "ds");
+    assert_eq!(result["default_model"], "deepseek-flash");
+    let providers = result["providers"].as_array().expect("providers");
+    assert_eq!(providers.len(), 3, "top-level default + two apis");
+    let ds = providers
+        .iter()
+        .find(|provider| provider["id"] == "ds")
+        .expect("ds");
+    assert_eq!(ds["api_format"], "anthropic_messages");
+    assert_eq!(ds["models"][0]["effort_levels"][2], "max");
+    assert!(
+        ds.get("api_key").is_none(),
+        "providers must not expose keys"
+    );
+    let text = result.to_string();
+    assert!(!text.contains("sk-ds") && !text.contains("sk-oai") && !text.contains("sk-flat"));
+}
+
+#[test]
+fn models_merges_api_metadata_with_manual_overrides() {
+    let (base_url, server) = serve_once(
+        "200 OK",
+        r#"{"object":"list","data":[
+            {"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash","context_window":1048576,
+             "max_output_tokens":393216,"input_modalities":["text","image"],
+             "effort":{"supported_levels":["low","high","max"],"default_level":"high"},
+             "api_capabilities":{"anthropic_messages":{"tool_update":"addition-only"}}}
+        ]}"#,
+    );
+    let config = openai::config::parse(
+        &json!({
+            "base_url": base_url,
+            "api_key": "sk-test",
+            "default_model": "deepseek-flash",
+            "models": [
+                {"id": "deepseek-flash", "name": "Flash 覆盖"},
+                {"id": "manual-model", "context_window": 65536, "effort_levels": ["low", "high"], "default_effort": "high"}
+            ]
+        })
+        .to_string(),
+    )
+    .expect("config");
+    let api = Api::new(config).expect("api");
+    let result = runtime()
+        .block_on(api.call("models", &json!({})))
+        .expect("models");
+    let models = result["data"].as_array().expect("data");
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["id"], "deepseek-flash");
+    assert_eq!(models[0]["name"], "Flash 覆盖");
+    assert_eq!(models[0]["source"], "merged");
+    assert_eq!(models[0]["effort"]["default_level"], "high");
+    assert_eq!(models[1]["id"], "manual-model");
+    assert_eq!(models[1]["source"], "manual");
+    assert_eq!(models[1]["context_window"], 65536);
+
+    let request = server.join().expect("server");
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/v1/models");
+}
+
+#[test]
 fn embed_supports_base64_and_passes_the_model_default() {
     let (base_url, server) = serve_once(
         "200 OK",

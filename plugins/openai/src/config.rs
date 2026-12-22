@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use svcd_llm::ApiFormat;
+
 pub const ID: &str = "openai";
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_MODEL: &str = "gpt-4o-mini";
@@ -22,11 +24,13 @@ const ALLOWED_KEYS: &[&str] = &[
     "base_url",
     "organization",
     "project",
+    "api_format",
     "default_model",
     "embedding_model",
     "image_model",
     "timeout_ms",
     "headers",
+    "models",
     "apis",
     "default_api",
 ];
@@ -34,40 +38,60 @@ const ALLOWED_KEYS: &[&str] = &[
 /// `apis[].id` 的形状：小写字母数字开头，后面可以带 `_` `-`。
 const ID_MAX: usize = 64;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// Empty means "fall back to `OPENAI_API_KEY` at call time".
     pub api_key: String,
     pub base_url: String,
     pub organization: Option<String>,
     pub project: Option<String>,
+    pub api_format: ApiFormat,
     pub default_model: String,
     pub embedding_model: String,
     pub image_model: String,
     pub timeout_ms: u64,
     pub headers: BTreeMap<String, String>,
+    /// 手动补充/覆盖的模型元数据；与 `/models` 返回的目录按 id 合并。
+    pub models: Vec<ManualModel>,
     /// 多套 API：每项一个 `id`，调用时用 `api` 参数选。
     pub apis: Vec<ApiEntry>,
     /// 没有传 `api` 时用哪个入口；不设且只有一个入口时就用它。
     pub default_api: Option<String>,
 }
 
+/// 手动添加或覆盖的模型元数据。API 返回的字段已知时以 API 为准，这里的字段覆盖它；
+/// `effort_levels` / `default_effort` 用于 API 不提供推理等级时的补充。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ManualModel {
+    pub id: String,
+    pub name: Option<String>,
+    pub context_window: Option<u64>,
+    pub max_output_tokens: Option<u64>,
+    pub input_modalities: Option<Vec<String>>,
+    pub output_modalities: Option<Vec<String>>,
+    pub effort_levels: Option<Vec<String>>,
+    pub default_effort: Option<String>,
+    pub api_capabilities: Option<Value>,
+}
+
 /// 一套 API 的设置。没写的字段回退到顶层默认值，所以只需要 id + base_url + api_key。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ApiEntry {
     pub id: String,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     pub organization: Option<String>,
     pub project: Option<String>,
+    pub api_format: Option<ApiFormat>,
     pub default_model: Option<String>,
     pub embedding_model: Option<String>,
     pub image_model: Option<String>,
     pub headers: Option<BTreeMap<String, String>>,
+    pub models: Option<Vec<ManualModel>>,
 }
 
 /// 一次调用真正生效的设置：入口字段覆盖顶层默认值之后的结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     /// 入口 id；`None` 表示用的是顶层那套（没有 `apis` 时的老配置）。
     pub id: Option<String>,
@@ -75,11 +99,13 @@ pub struct Provider {
     pub api_key: String,
     pub organization: Option<String>,
     pub project: Option<String>,
+    pub api_format: ApiFormat,
     pub default_model: String,
     pub embedding_model: String,
     pub image_model: String,
     pub timeout_ms: u64,
     pub headers: BTreeMap<String, String>,
+    pub models: Vec<ManualModel>,
 }
 
 impl Default for Config {
@@ -89,11 +115,13 @@ impl Default for Config {
             base_url: DEFAULT_BASE_URL.to_string(),
             organization: None,
             project: None,
+            api_format: ApiFormat::ChatCompletions,
             default_model: DEFAULT_MODEL.to_string(),
             embedding_model: DEFAULT_EMBEDDING_MODEL.to_string(),
             image_model: DEFAULT_IMAGE_MODEL.to_string(),
             timeout_ms: DEFAULT_TIMEOUT_MS,
             headers: BTreeMap::new(),
+            models: Vec::new(),
             apis: Vec::new(),
             default_api: None,
         }
@@ -147,13 +175,15 @@ impl Config {
             "missing"
         };
         format!(
-            "base_url={}; chat_model={}; embedding_model={}; image_model={}; key={}; timeout_ms={}; apis={}",
+            "base_url={}; api_format={}; chat_model={}; embedding_model={}; image_model={}; key={}; timeout_ms={}; models={}; apis={}",
             self.base_url,
+            self.api_format,
             self.default_model,
             self.embedding_model,
             self.image_model,
             key,
             self.timeout_ms,
+            self.models.len(),
             match (&self.default_api, self.apis.len()) {
                 (Some(id), _) => format!("{}（default_api={id}）", self.apis.len()),
                 (None, count) => count.to_string(),
@@ -187,6 +217,8 @@ pub fn parse_value(value: &Value) -> Result<Config, String> {
     let base_url = base_url(root.get("base_url"))?;
     let organization = non_empty(optional_string(root, "organization")?);
     let project = non_empty(optional_string(root, "project")?);
+    let api_format = optional_api_format(root, "api_format")?.unwrap_or(ApiFormat::ChatCompletions);
+    let models = parse_manual_models(root.get("models"), "models")?.unwrap_or_default();
     let default_model = model_name(root, "default_model", DEFAULT_MODEL)?;
     let embedding_model = model_name(root, "embedding_model", DEFAULT_EMBEDDING_MODEL)?;
     let image_model = model_name(root, "image_model", DEFAULT_IMAGE_MODEL)?;
@@ -198,7 +230,7 @@ pub fn parse_value(value: &Value) -> Result<Config, String> {
     let apis = parse_apis(root.get("apis"))?;
     let default_api = non_empty(optional_string(root, "default_api")?);
     if let Some(id) = default_api.as_deref() {
-        if !apis.iter().any(|entry| entry.id == id) {
+        if id != "default" && !apis.iter().any(|entry| entry.id == id) {
             let known: Vec<&str> = apis.iter().map(|entry| entry.id.as_str()).collect();
             return Err(format!(
                 "default_api {id:?} is not one of apis: {}",
@@ -216,11 +248,13 @@ pub fn parse_value(value: &Value) -> Result<Config, String> {
         base_url,
         organization,
         project,
+        api_format,
         default_model,
         embedding_model,
         image_model,
         timeout_ms,
         headers,
+        models,
         apis,
         default_api,
     })
@@ -272,10 +306,12 @@ fn parse_apis(value: Option<&Value>) -> Result<Vec<ApiEntry>, String> {
             api_key: non_empty(optional_string(root, "api_key")?),
             organization: non_empty(optional_string(root, "organization")?),
             project: non_empty(optional_string(root, "project")?),
+            api_format: optional_api_format(root, "api_format")?,
             default_model: non_empty(optional_string(root, "default_model")?),
             embedding_model: non_empty(optional_string(root, "embedding_model")?),
             image_model: non_empty(optional_string(root, "image_model")?),
             headers,
+            models: parse_manual_models(root.get("models"), &format!("{path}.models"))?,
         });
     }
     Ok(apis)
@@ -287,10 +323,24 @@ const ALLOWED_ENTRY_KEYS: &[&str] = &[
     "api_key",
     "organization",
     "project",
+    "api_format",
     "default_model",
     "embedding_model",
     "image_model",
     "headers",
+    "models",
+];
+
+const ALLOWED_MODEL_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "context_window",
+    "max_output_tokens",
+    "input_modalities",
+    "output_modalities",
+    "effort_levels",
+    "default_effort",
+    "api_capabilities",
 ];
 
 fn valid_id(id: &str) -> bool {
@@ -329,6 +379,7 @@ impl Config {
         };
         let entry = match wanted {
             None => None,
+            Some("default") if !self.apis.iter().any(|entry| entry.id == "default") => None,
             Some(id) => match self.apis.iter().find(|entry| entry.id == id) {
                 Some(entry) => Some(entry),
                 None => {
@@ -373,6 +424,9 @@ impl Config {
             api_key,
             organization,
             project,
+            api_format: entry
+                .and_then(|entry| entry.api_format)
+                .unwrap_or(self.api_format),
             default_model: pick(&entry, |entry| &entry.default_model, &self.default_model),
             embedding_model: pick(
                 &entry,
@@ -382,6 +436,9 @@ impl Config {
             image_model: pick(&entry, |entry| &entry.image_model, &self.image_model),
             timeout_ms: self.timeout_ms,
             headers,
+            models: entry
+                .and_then(|entry| entry.models.clone())
+                .unwrap_or_else(|| self.models.clone()),
         })
     }
 }
@@ -409,6 +466,135 @@ fn optional_string(root: &Map<String, Value>, key: &str) -> Result<Option<String
         Some(Value::String(value)) => Ok(Some(value.clone())),
         Some(_) => Err(format!("{key} must be a string")),
     }
+}
+
+fn optional_api_format(root: &Map<String, Value>, key: &str) -> Result<Option<ApiFormat>, String> {
+    match root.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => value
+            .parse::<ApiFormat>()
+            .map(Some)
+            .map_err(|error| format!("{key}: {error}")),
+        Some(_) => Err(format!("{key} must be a string")),
+    }
+}
+
+fn optional_u64_field(
+    root: &Map<String, Value>,
+    key: &str,
+    path: &str,
+) -> Result<Option<u64>, String> {
+    match root.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(number) if number > 0 => Ok(Some(number)),
+            _ => Err(format!("{path}.{key} must be a positive integer")),
+        },
+    }
+}
+
+fn optional_string_list(
+    root: &Map<String, Value>,
+    key: &str,
+    path: &str,
+) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = root.get(key) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("{path}.{key} must be an array of strings"))?;
+    let mut out = Vec::new();
+    for item in items {
+        let item = item
+            .as_str()
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .ok_or_else(|| format!("{path}.{key} must contain non-empty strings"))?;
+        if !out.iter().any(|existing| existing == item) {
+            out.push(item.to_string());
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("{path}.{key} must not be empty"));
+    }
+    Ok(Some(out))
+}
+
+fn parse_manual_models(
+    value: Option<&Value>,
+    path: &str,
+) -> Result<Option<Vec<ManualModel>>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("{path} must be an array"))?;
+    let mut models: Vec<ManualModel> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let item_path = format!("{path}[{index}]");
+        let root = item
+            .as_object()
+            .ok_or_else(|| format!("{item_path} must be an object"))?;
+        for key in root.keys() {
+            if !ALLOWED_MODEL_KEYS.contains(&key.as_str()) {
+                return Err(format!(
+                    "{item_path}: unknown key {key}; allowed keys: {}",
+                    ALLOWED_MODEL_KEYS.join(", ")
+                ));
+            }
+        }
+        let id = root
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| format!("{item_path}.id must be a non-empty string"))?
+            .to_string();
+        if models.iter().any(|model| model.id == id) {
+            return Err(format!("{item_path}.id {id:?} is duplicated"));
+        }
+        let effort_levels = optional_string_list(root, "effort_levels", &item_path)?;
+        let default_effort = non_empty(optional_string(root, "default_effort")?);
+        if let Some(default) = default_effort.as_deref() {
+            let levels = effort_levels
+                .as_ref()
+                .ok_or_else(|| format!("{item_path}.default_effort 需要同时配置 effort_levels"))?;
+            if !levels.iter().any(|level| level == default) {
+                return Err(format!(
+                    "{item_path}.default_effort {default:?} 不在 effort_levels 中"
+                ));
+            }
+        }
+        let api_capabilities = match root.get("api_capabilities") {
+            None | Some(Value::Null) => None,
+            Some(value) if value.is_object() => Some(value.clone()),
+            Some(_) => {
+                return Err(format!(
+                    "{item_path}.api_capabilities must be a JSON object"
+                ))
+            }
+        };
+        models.push(ManualModel {
+            id,
+            name: non_empty(optional_string(root, "name")?),
+            context_window: optional_u64_field(root, "context_window", &item_path)?,
+            max_output_tokens: optional_u64_field(root, "max_output_tokens", &item_path)?,
+            input_modalities: optional_string_list(root, "input_modalities", &item_path)?,
+            output_modalities: optional_string_list(root, "output_modalities", &item_path)?,
+            effort_levels,
+            default_effort,
+            api_capabilities,
+        });
+    }
+    Ok(Some(models))
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
@@ -738,6 +924,68 @@ mod tests {
 
         let error = parsed(json!({"headers": {"X-Test": 1}})).expect_err("value");
         assert!(error.contains("strings"), "{error}");
+    }
+
+    #[test]
+    fn api_format_and_manual_models_parse_and_inherit() {
+        let config = parsed(json!({
+            "api_format": "anthropic_messages",
+            "models": [
+                {"id": "deepseek-flash", "name": "Flash", "context_window": 1048576,
+                 "effort_levels": ["low", "high", "max"], "default_effort": "high"}
+            ],
+            "apis": [
+                {"id": "ds", "base_url": "https://api.deepseek.com/anthropic"},
+                {"id": "other", "base_url": "https://x.example/v1", "api_format": "responses",
+                 "models": [{"id": "manual-model", "effort_levels": ["low"]}]}
+            ]
+        }))
+        .expect("config");
+        assert_eq!(config.api_format, ApiFormat::AnthropicMessages);
+        assert_eq!(config.models.len(), 1);
+        let ds = config.provider(Some("ds")).expect("ds");
+        assert_eq!(ds.api_format, ApiFormat::AnthropicMessages);
+        assert_eq!(ds.models.len(), 1, "entry inherits top-level models");
+        let other = config.provider(Some("other")).expect("other");
+        assert_eq!(other.api_format, ApiFormat::Responses);
+        assert_eq!(other.models[0].id, "manual-model");
+    }
+
+    #[test]
+    fn manual_model_shape_is_validated() {
+        let unknown = parsed(json!({
+            "models": [{"id": "m", "effrot_levels": ["low"]}]
+        }))
+        .expect_err("unknown");
+        assert!(unknown.contains("unknown key effrot_levels"), "{unknown}");
+
+        let dangling = parsed(json!({
+            "models": [{"id": "m", "effort_levels": ["low"], "default_effort": "max"}]
+        }))
+        .expect_err("dangling effort");
+        assert!(dangling.contains("default_effort"), "{dangling}");
+
+        let duplicate = parsed(json!({
+            "models": [{"id": "m"}, {"id": "m"}]
+        }))
+        .expect_err("duplicate");
+        assert!(duplicate.contains("duplicated"), "{duplicate}");
+
+        let bad_format = parsed(json!({"api_format": "unknown"})).expect_err("format");
+        assert!(bad_format.contains("api_format"), "{bad_format}");
+    }
+
+    #[test]
+    fn default_alias_selects_the_top_level_provider() {
+        let config = parsed(json!({
+            "api_key": "sk-flat",
+            "base_url": "https://flat.example/v1",
+            "apis": [{"id": "a", "base_url": "https://a.example/v1"}]
+        }))
+        .expect("config");
+        let provider = config.provider(Some("default")).expect("top-level");
+        assert!(provider.id.is_none());
+        assert_eq!(provider.base_url, "https://flat.example/v1");
     }
 
     #[test]

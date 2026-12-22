@@ -30,6 +30,14 @@
       "description": "可选；非空时作为 OpenAI-Project 请求头发送。"
     },
     {
+      "key": "api_format",
+      "label": "API 格式",
+      "type": "enum",
+      "default": "chat_completions",
+      "options": ["chat_completions", "anthropic_messages", "responses"],
+      "description": "这套 provider 使用的协议格式；默认 chat_completions，Anthropic Messages / Responses 由 Agent 等流式调用方按此选择。"
+    },
+    {
       "key": "default_model",
       "label": "默认对话模型",
       "type": "string",
@@ -65,6 +73,16 @@
       "type": "text",
       "secret": true,
       "description": "可选；填 JSON 对象字符串，例如 {\"X-Custom\":\"value\"}。凭据优先放 API Key。"
+    },
+    {
+      "key": "models",
+      "label": "手动模型与推理等级",
+      "type": "array",
+      "items": {
+        "ref": "OpenAiModel"
+      },
+      "titleKey": "id",
+      "description": "默认从 /models API 读取；这里按 id 覆盖或补充 API 不返回/不支持的模型元数据与推理等级。"
     },
     {
       "key": "apis",
@@ -118,6 +136,13 @@
           "type": "string"
         },
         {
+          "key": "api_format",
+          "label": "API 格式",
+          "type": "enum",
+          "options": ["chat_completions", "anthropic_messages", "responses"],
+          "description": "留空继承顶层 api_format。"
+        },
+        {
           "key": "default_model",
           "label": "默认对话模型",
           "type": "string"
@@ -137,6 +162,78 @@
           "label": "额外请求头（JSON 对象）",
           "type": "text",
           "secret": true
+        },
+        {
+          "key": "models",
+          "label": "手动模型与推理等级",
+          "type": "array",
+          "items": {
+            "ref": "OpenAiModel"
+          },
+          "titleKey": "id",
+          "description": "留空继承顶层 models；填写后覆盖顶层列表。"
+        }
+      ]
+    },
+    "OpenAiModel": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "id",
+          "label": "模型 ID",
+          "type": "string",
+          "required": true,
+          "description": "模型名；与 /models 返回的 id 相同则覆盖，否则作为手动模型加入。"
+        },
+        {
+          "key": "name",
+          "label": "展示名称",
+          "type": "string",
+          "description": "可选；模型选择器显示名，留空用 API 返回值或模型 ID。"
+        },
+        {
+          "key": "context_window",
+          "label": "上下文窗口（tokens）",
+          "type": "integer",
+          "min": 1
+        },
+        {
+          "key": "max_output_tokens",
+          "label": "最大输出（tokens）",
+          "type": "integer",
+          "min": 1
+        },
+        {
+          "key": "input_modalities",
+          "label": "输入模态",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "例如 text、image。"
+        },
+        {
+          "key": "output_modalities",
+          "label": "输出模态",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "key": "effort_levels",
+          "label": "推理等级",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "例如 low、high、max；API 不返回时手动补充。"
+        },
+        {
+          "key": "default_effort",
+          "label": "默认推理等级",
+          "type": "string",
+          "description": "必须是 effort_levels 中的一项。"
         }
       ]
     }

@@ -12,11 +12,12 @@ use async_openai::error::OpenAIError;
 use async_openai::Client;
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
+use svcd_llm::{parse_model_list, JsonClient, JsonClientConfig, ModelInfo};
 use tokio::time::timeout;
 
-use crate::config::{Config, Provider, MAX_TIMEOUT_MS};
+use crate::config::{Config, ManualModel, Provider, MAX_TIMEOUT_MS};
 
-pub const CAPABILITIES: &[&str] = &["chat", "embed", "models", "responses", "image"];
+pub const CAPABILITIES: &[&str] = &["chat", "embed", "models", "providers", "responses", "image"];
 
 /// 单张图上限（OpenAI 也是 20 MiB）；超过就在本地报错，别把请求发出去。
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -90,20 +91,23 @@ impl Api {
         let object = arguments
             .as_object()
             .ok_or_else(|| format!("{capability}: arguments must be a JSON object"))?;
+        if capability == "providers" {
+            return self.providers_json();
+        }
         let provider = self.config.provider(api_argument(object)?)?;
-        let client = self.client_for(&provider)?;
         let timeout_ms = call_timeout(object, &provider)?;
         match capability {
             "chat" => {
                 let body = chat_body(object, &provider)?;
-                // The API group borrows the client; bind it so the request
-                // future below outlives the temporary.
-                let chat = client.chat();
-                let request = chat.create_byot::<Value, Value>(body);
-                request_with_timeout(timeout_ms, request).await
+                let client = json_client(&provider, timeout_ms)?;
+                client
+                    .post_json("/chat/completions", &body)
+                    .await
+                    .map_err(model_error_text)
             }
             "embed" => {
                 let body = embed_body(object, &provider)?;
+                let client = self.client_for(&provider)?;
                 let embeddings = client.embeddings();
                 if body.get("encoding_format").and_then(Value::as_str) == Some("base64") {
                     let request = embeddings.create_base64_byot::<Value, Value>(body);
@@ -114,18 +118,22 @@ impl Api {
                 }
             }
             "models" => {
-                let models = client.models();
-                let request = models.list_byot::<Value>();
-                request_with_timeout(timeout_ms, request).await
+                let client = json_client(&provider, timeout_ms)?;
+                let path = models_path(&provider.base_url);
+                let raw = client.get_json(&path).await.map_err(model_error_text)?;
+                normalized_models_json(&provider, &raw)
             }
             "responses" => {
                 let body = responses_body(object, &provider)?;
-                let responses = client.responses();
-                let request = responses.create_byot::<Value, Value>(body);
-                request_with_timeout(timeout_ms, request).await
+                let client = json_client(&provider, timeout_ms)?;
+                client
+                    .post_json("/responses", &body)
+                    .await
+                    .map_err(model_error_text)
             }
             "image" => {
                 let body = image_body(object, &provider)?;
+                let client = self.client_for(&provider)?;
                 let images = client.images();
                 let request = images.generate_byot::<Value, Value>(body);
                 let response = request_with_timeout(timeout_ms, request).await?;
@@ -137,6 +145,235 @@ impl Api {
             )),
         }
     }
+
+    fn providers_json(&self) -> Result<Value, String> {
+        let mut providers = Vec::new();
+        let top_level_name = "default";
+        let has_entry_named_default = self
+            .config
+            .apis
+            .iter()
+            .any(|entry| entry.id == top_level_name);
+        let include_top_level =
+            self.config.apis.is_empty() || !self.config.api_key.trim().is_empty();
+        if include_top_level && !has_entry_named_default {
+            let provider = self.config.provider(Some(top_level_name))?;
+            providers.push(provider_json(top_level_name, &provider));
+        }
+        for entry in &self.config.apis {
+            let provider = self.config.provider(Some(&entry.id))?;
+            providers.push(provider_json(&entry.id, &provider));
+        }
+        let default_provider = match self.config.default_api.as_deref() {
+            Some(id) if id == top_level_name && !has_entry_named_default => {
+                Some(top_level_name.to_string())
+            }
+            Some(id) => Some(id.to_string()),
+            None if !self.config.api_key.trim().is_empty() => Some(top_level_name.to_string()),
+            None if self.config.apis.len() == 1 => Some(self.config.apis[0].id.clone()),
+            None => None,
+        };
+        let default_model = match default_provider.as_deref() {
+            Some(id) => self
+                .config
+                .provider(Some(id))
+                .ok()
+                .map(|provider| provider.default_model),
+            None => None,
+        };
+        Ok(json!({
+            "ok": true,
+            "default_provider": default_provider,
+            "default_model": default_model,
+            "providers": providers,
+        }))
+    }
+}
+
+fn provider_json(id: &str, provider: &Provider) -> Value {
+    let manual_models = manual_models_json(&provider.models);
+    let default_effort = provider
+        .models
+        .iter()
+        .find(|model| model.id == provider.default_model)
+        .and_then(|model| model.default_effort.clone());
+    json!({
+        "id": id,
+        "api_format": provider.api_format.as_str(),
+        "base_url": provider.base_url,
+        "default_model": provider.default_model,
+        "default_effort": default_effort,
+        "has_api_key": provider.resolved_api_key().is_ok(),
+        "timeout_ms": provider.timeout_ms,
+        "models": manual_models,
+    })
+}
+
+fn manual_models_json(models: &[ManualModel]) -> Value {
+    Value::Array(
+        models
+            .iter()
+            .map(|model| {
+                let mut object = Map::new();
+                object.insert("id".to_string(), Value::String(model.id.clone()));
+                if let Some(name) = &model.name {
+                    object.insert("name".to_string(), Value::String(name.clone()));
+                }
+                if let Some(context_window) = model.context_window {
+                    object.insert("context_window".to_string(), json!(context_window));
+                }
+                if let Some(max_output_tokens) = model.max_output_tokens {
+                    object.insert("max_output_tokens".to_string(), json!(max_output_tokens));
+                }
+                if let Some(input_modalities) = &model.input_modalities {
+                    object.insert("input_modalities".to_string(), json!(input_modalities));
+                }
+                if let Some(output_modalities) = &model.output_modalities {
+                    object.insert("output_modalities".to_string(), json!(output_modalities));
+                }
+                if let Some(effort_levels) = &model.effort_levels {
+                    object.insert("effort_levels".to_string(), json!(effort_levels));
+                }
+                if let Some(default_effort) = &model.default_effort {
+                    object.insert("default_effort".to_string(), json!(default_effort));
+                }
+                if let Some(api_capabilities) = &model.api_capabilities {
+                    object.insert("api_capabilities".to_string(), api_capabilities.clone());
+                }
+                Value::Object(object)
+            })
+            .collect(),
+    )
+}
+
+fn normalized_models_json(provider: &Provider, raw: &Value) -> Result<Value, String> {
+    let catalog = parse_model_list(raw).map_err(model_error_text)?;
+    let api_ids: Vec<String> = catalog
+        .models
+        .iter()
+        .map(|model| model.id.clone())
+        .collect();
+    let mut models = catalog.models;
+    let mut merged_ids = Vec::new();
+    for manual in &provider.models {
+        if let Some(model) = models.iter_mut().find(|model| model.id == manual.id) {
+            apply_manual_model(model, manual);
+            merged_ids.push(manual.id.clone());
+        } else {
+            let mut model = ModelInfo::new(manual.id.clone());
+            apply_manual_model(&mut model, manual);
+            models.push(model);
+            merged_ids.push(manual.id.clone());
+        }
+    }
+    let data: Vec<Value> = models
+        .into_iter()
+        .map(|model| {
+            let source = if merged_ids.iter().any(|id| id == &model.id) {
+                if api_ids.iter().any(|id| id == &model.id) {
+                    "merged"
+                } else {
+                    "manual"
+                }
+            } else {
+                "api"
+            };
+            let mut value = serde_json::to_value(&model).unwrap_or(Value::Null);
+            if let Some(object) = value.as_object_mut() {
+                object.insert("source".to_string(), Value::String(source.to_string()));
+            }
+            value
+        })
+        .collect();
+    let provider_id = provider.id.as_deref().unwrap_or("default");
+    Ok(json!({
+        "object": "list",
+        "provider": provider_id,
+        "api_format": provider.api_format.as_str(),
+        "data": data,
+    }))
+}
+
+fn apply_manual_model(model: &mut ModelInfo, manual: &ManualModel) {
+    if manual.name.is_some() {
+        model.name = manual.name.clone();
+    }
+    if manual.context_window.is_some() {
+        model.context_window = manual.context_window;
+    }
+    if manual.max_output_tokens.is_some() {
+        model.max_output_tokens = manual.max_output_tokens;
+    }
+    if let Some(modalities) = &manual.input_modalities {
+        model.input_modalities = modalities.clone();
+    }
+    if let Some(modalities) = &manual.output_modalities {
+        model.output_modalities = modalities.clone();
+    }
+    if manual.effort_levels.is_some() || manual.default_effort.is_some() {
+        let supported_levels = manual
+            .effort_levels
+            .clone()
+            .or_else(|| {
+                model
+                    .effort
+                    .as_ref()
+                    .map(|effort| effort.supported_levels.clone())
+            })
+            .unwrap_or_default();
+        let default_level = manual.default_effort.clone().or_else(|| {
+            model
+                .effort
+                .as_ref()
+                .and_then(|effort| effort.default_level.clone())
+        });
+        if !supported_levels.is_empty() {
+            model.effort = Some(svcd_llm::ModelEffort {
+                supported_levels,
+                default_level,
+            });
+        }
+    }
+    if manual.api_capabilities.is_some() {
+        model.api_capabilities = manual.api_capabilities.clone();
+    }
+}
+
+fn json_client(provider: &Provider, timeout_ms: u64) -> Result<JsonClient, String> {
+    let key = provider.resolved_api_key()?;
+    JsonClient::new(JsonClientConfig {
+        base_url: provider.base_url.clone(),
+        api_key: key,
+        organization: provider.organization.clone(),
+        project: provider.project.clone(),
+        extra_headers: provider
+            .headers
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+        timeout: Duration::from_millis(timeout_ms),
+    })
+    .map_err(model_error_text)
+}
+
+fn model_error_text(error: svcd_llm::ModelError) -> String {
+    error.to_string()
+}
+
+/// DeepSeek 的模型列表在根域名 `/models`，不在 `/v1` 或 `/anthropic` 下。
+fn models_path(base_url: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    if trimmed.ends_with("/models") {
+        return trimmed.to_string();
+    }
+    if trimmed
+        .strip_prefix("https://api.deepseek.com")
+        .or_else(|| trimmed.strip_prefix("http://api.deepseek.com"))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    {
+        return "https://api.deepseek.com/models".to_string();
+    }
+    "models".to_string()
 }
 
 /// 选 API 的参数：`{"api": "<id>"}`，缺省看配置的 `default_api`。
@@ -703,6 +940,82 @@ mod tests {
             under(root, "posters/x.png").expect("relative"),
             PathBuf::from("/data").join("posters/x.png")
         );
+    }
+
+    #[test]
+    fn models_path_uses_deepseek_root_models_endpoint() {
+        assert_eq!(
+            models_path("https://api.deepseek.com/v1"),
+            "https://api.deepseek.com/models"
+        );
+        assert_eq!(
+            models_path("https://api.deepseek.com/anthropic"),
+            "https://api.deepseek.com/models"
+        );
+        assert_eq!(models_path("http://127.0.0.1:1/v1"), "models");
+    }
+
+    #[test]
+    fn normalized_models_merge_api_and_manual_metadata() {
+        let provider = Provider {
+            id: Some("ds".to_string()),
+            base_url: "https://api.deepseek.com".to_string(),
+            api_key: "sk-test".to_string(),
+            organization: None,
+            project: None,
+            api_format: svcd_llm::ApiFormat::AnthropicMessages,
+            default_model: "deepseek-flash".to_string(),
+            embedding_model: "text-embedding-3-small".to_string(),
+            image_model: "gpt-image-1".to_string(),
+            timeout_ms: 120_000,
+            headers: Default::default(),
+            models: vec![
+                ManualModel {
+                    id: "deepseek-flash".to_string(),
+                    name: Some("Flash 手动名".to_string()),
+                    context_window: None,
+                    max_output_tokens: None,
+                    input_modalities: None,
+                    output_modalities: None,
+                    effort_levels: None,
+                    default_effort: Some("max".to_string()),
+                    api_capabilities: None,
+                },
+                ManualModel {
+                    id: "manual-model".to_string(),
+                    name: Some("手动模型".to_string()),
+                    context_window: Some(65536),
+                    max_output_tokens: Some(4096),
+                    input_modalities: Some(vec!["text".to_string()]),
+                    output_modalities: Some(vec!["text".to_string()]),
+                    effort_levels: Some(vec!["low".to_string(), "high".to_string()]),
+                    default_effort: Some("high".to_string()),
+                    api_capabilities: None,
+                },
+            ],
+        };
+        let raw = json!({
+            "object": "list",
+            "data": [{
+                "id": "deepseek-flash",
+                "name": "DeepSeek-V4.1-Flash",
+                "context_window": 1048576,
+                "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"}
+            }]
+        });
+        let merged = normalized_models_json(&provider, &raw).expect("merged");
+        assert_eq!(merged["provider"], "ds");
+        assert_eq!(merged["api_format"], "anthropic_messages");
+        let models = merged["data"].as_array().expect("data");
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0]["id"], "deepseek-flash");
+        assert_eq!(models[0]["name"], "Flash 手动名");
+        assert_eq!(models[0]["source"], "merged");
+        assert_eq!(models[0]["effort"]["default_level"], "max");
+        assert_eq!(models[0]["context_window"], 1_048_576);
+        assert_eq!(models[1]["id"], "manual-model");
+        assert_eq!(models[1]["source"], "manual");
+        assert_eq!(models[1]["effort"]["supported_levels"][0], "low");
     }
 
     #[test]
