@@ -6575,6 +6575,10 @@ function renderPresetForm(dom, editing) {
     presetListDisplay(preset.host_tools),
     '留空不限制；逗号分隔 canonical 名或可读名；输入（空）表示禁用全部宿主工具',
   );
+  const residentHostTools = settingsInput(
+    presetListDisplay(preset.resident_host_tools),
+    '留空继承插件配置；逗号分隔 canonical 名或可读名，如 deck_context；输入（空）表示不注册常驻宿主工具',
+  );
   form.append(
     settingsField('名称', name),
     settingsField('描述', description),
@@ -6584,6 +6588,7 @@ function renderPresetForm(dom, editing) {
     settingsField('审批超时（秒）', timeout, '10–3600，留空继承插件配置'),
     settingsField('宿主工具组', toolGroups, '留空继承插件配置；空列表表示全部工具组；仅对宿主工具目录与常驻宿主工具生效'),
     settingsField('宿主工具白名单', hostTools, '留空不限制；空列表表示禁用全部宿主工具'),
+    settingsField('常驻宿主工具', residentHostTools, '直接注册到模型工具列表；留空继承插件配置，最多 16 个'),
   );
   const save = document.createElement('button');
   save.type = 'button';
@@ -6601,6 +6606,7 @@ function renderPresetForm(dom, editing) {
       approval_timeout_secs: timeout.value.trim() ? Number(timeout.value.trim()) : null,
       tool_groups: presetListArg(toolGroups.value),
       host_tools: presetListArg(hostTools.value),
+      resident_host_tools: presetListArg(residentHostTools.value),
     };
     if (!editing.isNew && preset.id) args.id = preset.id;
     try {
@@ -6622,7 +6628,7 @@ function renderPresetsTab(dom) {
   dom.content.append(
     settingsHeader(
       'Agent 预设',
-      '预设定义 Agent 的组合（技能目录、附加系统提示词与审批行为）；切换预设只改变 Agent 能力，不改变会话模型选择。',
+      '预设定义 Agent 的组合（技能目录、附加系统提示词、审批行为与宿主工具）；切换预设只改变 Agent 能力，不改变会话模型选择。',
       [
         settingsActionButton('plus', '新建预设', () => {
           settingsState.editing = { isNew: true, preset: {} };
@@ -6659,6 +6665,13 @@ function renderPresetsTab(dom) {
     }
     if (Array.isArray(preset.host_tools)) {
       tags.push(preset.host_tools.length ? '宿主工具白名单' : '宿主工具（空）');
+    }
+    if (Array.isArray(preset.resident_host_tools)) {
+      tags.push(
+        preset.resident_host_tools.length
+          ? `常驻宿主工具 ${preset.resident_host_tools.length} 个`
+          : '常驻宿主工具（空）',
+      );
     }
     meta.textContent = tags.filter(Boolean).join(' · ');
     info.append(name, desc, meta);

@@ -3137,6 +3137,16 @@ await runCheck(
           host_tools: null,
         },
         {
+          id: 'coding',
+          name: '编程模式',
+          description: '带 Deck 任务面板工具的编程预设',
+          builtin: true,
+          active: false,
+          tool_groups: [],
+          host_tools: null,
+          resident_host_tools: ['svcd.services', 'deck_context'],
+        },
+        {
           id: 'custom-filter',
           name: '自定义过滤',
           description: '限制宿主工具',
@@ -3144,6 +3154,7 @@ await runCheck(
           active: false,
           tool_groups: ['host_read'],
           host_tools: [],
+          resident_host_tools: ['deck_context'],
         },
       ],
       defaults: {
@@ -3162,6 +3173,13 @@ await runCheck(
     const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
     nav.find((node) => node.textContent.includes('Agent 预设'))?.click();
     await new Promise((r) => setTimeout(r, 180));
+    const codingCard = [...document.querySelectorAll('.agent-settings-card')].find((node) =>
+      node.textContent.includes('编程模式'),
+    );
+    body.dataset.codingpreset = String(
+      codingCard?.textContent.includes('常驻宿主工具 2 个') &&
+        !codingCard.querySelector('button[title="编辑预设"]'),
+    );
     const card = [...document.querySelectorAll('.agent-settings-card')].find((node) =>
       node.textContent.includes('自定义过滤'),
     );
@@ -3175,27 +3193,32 @@ await runCheck(
     };
     const groups = fieldInput('宿主工具组');
     const allowed = fieldInput('宿主工具白名单');
+    const resident = fieldInput('常驻宿主工具');
     const labels = [...document.querySelectorAll('.agent-settings-field .agent-settings-label')].map(
       (node) => node.textContent,
     );
     body.dataset.presetfields = String(
       labels.includes('宿主工具组') &&
         labels.includes('宿主工具白名单') &&
+        labels.includes('常驻宿主工具') &&
         groups?.value === 'host_read' &&
-        allowed?.value === '（空）',
+        allowed?.value === '（空）' &&
+        resident?.value === 'deck_context',
     );
     if (groups) groups.value = 'host_read, svcd';
     if (allowed) allowed.value = 'svcd.services, svcd.logs';
+    if (resident) resident.value = 'deck_context, deck_probe';
     document.querySelector('.agent-settings-primary')?.click();
     await new Promise((r) => setTimeout(r, 250));
     const calls = (globalThis.__pluginArgs ?? []).filter((call) => call.name === 'preset_save');
     const args = calls[calls.length - 1]?.args ?? {};
     body.dataset.presetsave = String(
       JSON.stringify(args.tool_groups) === JSON.stringify(['host_read', 'svcd']) &&
-        JSON.stringify(args.host_tools) === JSON.stringify(['svcd.services', 'svcd.logs']),
+        JSON.stringify(args.host_tools) === JSON.stringify(['svcd.services', 'svcd.logs']) &&
+        JSON.stringify(args.resident_host_tools) === JSON.stringify(['deck_context', 'deck_probe']),
     );
   }, 1200);`,
-  { presetfields: 'true', presetsave: 'true' },
+  { codingpreset: 'true', presetfields: 'true', presetsave: 'true' },
 );
 console.log('ui-dom preset tool filters test passed');
 

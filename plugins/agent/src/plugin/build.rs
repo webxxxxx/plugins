@@ -162,8 +162,8 @@ pub(super) fn build_core(
             preset,
             host_tool_groups.clone(),
         ));
-        host_tool_note = host_resident_note(config);
-        let resident_names = resident_host_tool_names(config);
+        host_tool_note = host_resident_note(config, preset);
+        let resident_names = resident_host_tool_names(config, preset);
         for tool in catalog
             .clone()
             .resident_tools(Arc::clone(&host_client), &resident_names)

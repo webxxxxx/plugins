@@ -2396,13 +2396,13 @@
             .iter()
             .filter_map(|preset| preset["id"].as_str())
             .collect();
-        assert_eq!(ids, vec!["standard", "custom-2"]);
+        assert_eq!(ids, vec!["standard", "coding", "custom-2"]);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["active_preset"], "standard");
         assert_eq!(status["model"], "mock-model");
         assert_eq!(status["base_url"], "http://127.0.0.1:1/v1");
         let listed = call_json(&mut plugin, "presets_list", &json!({}));
-        assert_eq!(listed["presets"].as_array().expect("presets").len(), 2);
+        assert_eq!(listed["presets"].as_array().expect("presets").len(), 3);
         drop(plugin);
 
         let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored");
