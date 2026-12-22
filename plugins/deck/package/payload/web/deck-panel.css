@@ -452,6 +452,7 @@ html[data-theme="dark"] .deck-parent-ticket { color: #c4b5fd; background: #241b3
 html[data-theme="dark"] .deck-parent-ticket.is-spec { color: #93c5fd; background: #172a46; border-color: #1e3a8a; }
 
 .deck-comment-count { color: var(--deck-muted); }
+.deck-container-stats { color: var(--deck-muted); }
 .deck-blocked-badge { margin-top: 5px; font-size: 11px; color: var(--deck-danger); }
 
 .deck-detail-card .deck-card-head { align-items: flex-start; }

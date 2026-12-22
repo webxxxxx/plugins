@@ -724,6 +724,10 @@ mod tests {
         let context = call_json(&mut deck, CONTEXT, &json!({}));
         assert_eq!(context["status"], "ok");
         assert_eq!(context["data"]["maps"][0]["key"], "alpha");
+        let howto = context["data"]["howto"].as_str().unwrap_or("");
+        assert!(howto.contains("本地 Markdown 建票契约"), "{howto}");
+        assert!(howto.contains("kind=spec-ticket"), "{howto}");
+        assert!(howto.contains("part_of"), "{howto}");
 
         let listed = call_json(
             &mut deck,
@@ -912,6 +916,122 @@ mod tests {
             &json!({"key": "pdf-edit/zh-font-edit/1", "sessionId": "s1"}),
         );
         assert_eq!(reported["status"], "ok");
+
+        let created = call_json(
+            &mut deck,
+            ISSUE_CREATE,
+            &json!({
+                "kind": "spec-ticket",
+                "effort": "zh-font-edit",
+                "parentKey": "#zh-font-edit/spec",
+                "title": "别名父票创建",
+                "sessionId": "s1"
+            }),
+        );
+        assert_eq!(created["status"], "ok", "{created}");
+        assert_eq!(
+            created["data"]["parentKey"], "pdf-edit/zh-font-edit/spec",
+            "{created}"
+        );
+        assert!(created["data"]["url"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with(".scratch/pdf-edit/zh-font-edit/issues/"));
+        let spec = call_json(&mut deck, ISSUE_GET, &json!({"key": "zh-font-edit/spec"}));
+        assert_eq!(spec["status"], "ok", "{spec}");
+        assert_eq!(
+            spec["data"]["children"].as_array().expect("children").len(),
+            2
+        );
+        let conflict = call_json(
+            &mut deck,
+            ISSUE_CREATE,
+            &json!({
+                "kind": "spec-ticket",
+                "effort": "other-effort",
+                "parentKey": "pdf-edit/zh-font-edit/spec",
+                "title": "目录冲突"
+            }),
+        );
+        assert_eq!(conflict["status"], "unsupported");
+        assert!(conflict["text"].as_str().unwrap_or("").contains("不一致"));
+
+        let _ = fs::remove_dir_all(workspace);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn spec_close_guard_requires_tickets_closed_and_comment() {
+        let workspace = temp_workspace("spec-close-guard");
+        let spec_dir = workspace.join(".scratch/req");
+        fs::create_dir_all(spec_dir.join("issues")).expect("spec dirs");
+        fs::write(
+            spec_dir.join("spec.md"),
+            "---\ntitle: 收口规格\nstatus: open\n---\n\n# 收口规格\n",
+        )
+        .expect("spec");
+        let data_dir = temp_workspace("spec-close-guard-data");
+        let mut config = Config::default();
+        config.workspace = Some(workspace.clone());
+        let mut deck = Deck::new(config).with_paths(None, Some(&data_dir));
+
+        let empty = call_json(
+            &mut deck,
+            ISSUE_PATCH,
+            &json!({"key": "req/spec", "close": true, "comment": "逐张核对通过"}),
+        );
+        assert_eq!(empty["status"], "unsupported");
+        assert!(empty["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("还没有实施票"));
+
+        let created = call_json(
+            &mut deck,
+            ISSUE_CREATE,
+            &json!({
+                "kind": "spec-ticket",
+                "parentKey": "req/spec",
+                "title": "实施票一"
+            }),
+        );
+        assert_eq!(created["status"], "ok", "{created}");
+        let child_key = created["data"]["key"].as_str().expect("child").to_string();
+        let open = call_json(
+            &mut deck,
+            ISSUE_PATCH,
+            &json!({"key": "req/spec", "close": true, "comment": "逐张核对通过"}),
+        );
+        assert_eq!(open["status"], "unsupported");
+        assert!(open["text"].as_str().unwrap_or("").contains("没关"));
+
+        let closed_child = call_json(
+            &mut deck,
+            ISSUE_PATCH,
+            &json!({"key": child_key, "close": true}),
+        );
+        assert_eq!(closed_child["status"], "ok", "{closed_child}");
+        let no_comment = call_json(
+            &mut deck,
+            ISSUE_PATCH,
+            &json!({"key": "req/spec", "close": true}),
+        );
+        assert_eq!(no_comment["status"], "unsupported");
+        assert!(no_comment["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("comment"));
+
+        let closed = call_json(
+            &mut deck,
+            ISSUE_PATCH,
+            &json!({"key": "req/spec", "close": true, "comment": "逐张核对通过"}),
+        );
+        assert_eq!(closed["status"], "ok", "{closed}");
+        let detail = call_json(&mut deck, ISSUE_GET, &json!({"key": "req/spec"}));
+        assert_eq!(detail["data"]["state"], "closed");
+        let text = fs::read_to_string(spec_dir.join("spec.md")).expect("closed spec");
+        assert!(text.contains("逐张核对通过"), "{text}");
 
         let _ = fs::remove_dir_all(workspace);
         let _ = fs::remove_dir_all(data_dir);

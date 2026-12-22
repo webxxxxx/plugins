@@ -34,6 +34,16 @@ pub const PROBE: &str = "probe";
 
 const HOWTO: &str = "写票前先调 deck_context 确认工作区与后端。建票用 deck_issue_create（kind=map/spec/map-ticket/spec-ticket/bug/issue）；补边用 deck_map_link；改票、认领与改状态用 deck_issue_patch；上报当前在办哪张票用 deck_issue_report；读一张票用 deck_issue_get；看地图全部子票用 deck_map_snapshot；按状态/label/assignee 列行用 deck_issue_list；在办表用 deck_work_route。";
 
+const LOCAL_HOWTO_SUFFIX: &str = "本地 Markdown 建票契约：每个 effort 一个目录（嵌套时写相对路径，如 pdf-edit/zh-font-edit）；规格在 .scratch/<effort>/spec.md，地图在 .scratch/<effort>/map.md，实施票/地图子票/普通票在 .scratch/<effort>/issues/<NN>-<slug>.md。规格的规范引用是 <effort>/spec（也接受 spec.md 路径、<目录 basename>/spec 旧写法，以及带 effort/feature 的 00）。建票一律走 deck_issue_create：kind=spec/map 建顶层容器，kind=spec-ticket 必须带 parentKey 指向规格，kind=map-ticket 必须带 parentKey 与 label，kind=bug/issue 建普通票；编号、frontmatter 与 part_of 由工具写入并归一化为规范 key，不要手写 .scratch 下的票文件。补边用 deck_map_link；改票/认领/关票用 deck_issue_patch；规格下没有实施票或实施票未全部关闭时不能关闭，关规格必须在同一次调用里带 comment。本地 Markdown 的目录归属是父子关系的事实来源，手写票也会归到所在 effort 的规格/地图，但推荐始终用 deck 工具建票。";
+
+fn howto_for(backend_id: &str) -> String {
+    if matches!(backend_id, "local-markdown" | "local-git") {
+        format!("{HOWTO}{LOCAL_HOWTO_SUFFIX}")
+    } else {
+        HOWTO.to_string()
+    }
+}
+
 fn ok(text: impl Into<String>, data: Value) -> Value {
     json!({"status": "ok", "text": text.into(), "data": data})
 }
@@ -88,20 +98,38 @@ fn string_list(object: &Map<String, Value>, key: &str) -> Result<Vec<String>, St
     }
 }
 
+fn normalize_scope_reference(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    let normalized = trimmed.replace('\\', "/");
+    if normalized.is_empty()
+        || normalized.starts_with('/')
+        || normalized.ends_with('/')
+        || normalized.contains(':')
+        || normalized.contains(['*', '?', '"', '<', '>', '|'])
+        || normalized.chars().any(char::is_control)
+        || normalized
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(format!("目录名不合法：{value}"));
+    }
+    Ok(normalized)
+}
+
 fn scope_of(object: &Map<String, Value>) -> Result<(Option<String>, Option<String>), String> {
     let effort = string_arg(object, "effort");
     let feature = string_arg(object, "feature");
     if effort.is_some() && feature.is_some() {
         return Err("effort 与 feature 只能填一个".to_string());
     }
-    if let Some(value) = effort.as_deref().or(feature.as_deref()) {
-        if value.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
-            || value == "."
-            || value == ".."
-        {
-            return Err(format!("目录名不合法：{value}"));
-        }
-    }
+    let effort = effort
+        .as_deref()
+        .map(normalize_scope_reference)
+        .transpose()?;
+    let feature = feature
+        .as_deref()
+        .map(normalize_scope_reference)
+        .transpose()?;
     Ok((effort, feature))
 }
 
@@ -152,6 +180,66 @@ fn spec_key(effort: &Effort) -> String {
     format!("{}/spec", effort.slug)
 }
 
+fn effort_basename(slug: &str) -> &str {
+    slug.rsplit('/').next().unwrap_or(slug)
+}
+
+fn normalize_ref(raw: &str) -> String {
+    raw.trim().trim_start_matches('#').replace('\\', "/")
+}
+
+fn find_effort_by_ref<'a>(snapshot: &'a Snapshot, reference: &str) -> Option<&'a Effort> {
+    let normalized = normalize_ref(reference);
+    if let Some(effort) = snapshot
+        .efforts
+        .iter()
+        .find(|effort| effort.slug.eq_ignore_ascii_case(&normalized))
+    {
+        return Some(effort);
+    }
+    let mut matches = snapshot
+        .efforts
+        .iter()
+        .filter(|effort| effort_basename(&effort.slug).eq_ignore_ascii_case(&normalized));
+    let first = matches.next()?;
+    if matches.next().is_none() {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+fn spec_ref_matches(effort: &Effort, spec: &Document, normalized: &str) -> bool {
+    let slug = effort.slug.as_str();
+    let base = effort_basename(slug);
+    normalized.eq_ignore_ascii_case(&format!("{slug}/spec"))
+        || normalized.eq_ignore_ascii_case(&format!("{base}/spec"))
+        || normalized.eq_ignore_ascii_case(&spec.path)
+        || spec
+            .frontmatter
+            .get("id")
+            .is_some_and(|id| normalized.eq_ignore_ascii_case(id.trim()))
+        || (effort.map.is_none()
+            && (normalized.eq_ignore_ascii_case(slug) || normalized.eq_ignore_ascii_case(base)))
+}
+
+fn map_ref_matches(effort: &Effort, map: &Document, normalized: &str) -> bool {
+    normalized.eq_ignore_ascii_case(&effort.slug)
+        || normalized.eq_ignore_ascii_case(&map.path)
+        || map
+            .frontmatter
+            .get("id")
+            .is_some_and(|id| normalized.eq_ignore_ascii_case(id.trim()))
+}
+
+fn canonical_parent_ref(target: &Target) -> String {
+    match target {
+        Target::Map(slug) => slug.clone(),
+        Target::Spec(slug) => format!("{slug}/spec"),
+        Target::Issue(issue) => issue.id.clone(),
+    }
+}
+
 fn doc_is_open(doc: &Document) -> bool {
     is_open_status(doc.status.as_deref())
 }
@@ -178,6 +266,7 @@ fn issue_row(snapshot: &Snapshot, issue: &IssueSummary) -> Value {
         "labels": issue.labels,
         "assignees": issue.assignees,
         "blockedBy": blocked_by,
+        "parentKey": issue.part_of,
         "updatedAt": issue.updated_at.map(|value| value.to_string()).unwrap_or_default(),
         "url": issue.path,
         "effortId": issue.effort
@@ -228,27 +317,61 @@ fn find_issue<'a>(
     key: &str,
     scope: Option<&str>,
 ) -> Option<&'a IssueSummary> {
-    let normalized = key.trim().trim_start_matches('#');
+    let normalized = normalize_ref(key);
+    if let Some(issue) = snapshot
+        .efforts
+        .iter()
+        .flat_map(|effort| effort.issues.iter())
+        .find(|issue| {
+            issue.id.eq_ignore_ascii_case(&normalized)
+                || issue.path.eq_ignore_ascii_case(&normalized)
+        })
+    {
+        return Some(issue);
+    }
     let (scope_prefix, bare) = match normalized.rsplit_once('/') {
         Some((left, right)) => (Some(left), right),
-        None => (None, normalized),
+        None => (None, normalized.as_str()),
     };
     let wanted_scope = scope_prefix.or(scope);
     let mut matches = snapshot.efforts.iter().flat_map(|effort| {
         effort.issues.iter().filter(move |issue| {
             if let Some(scope) = wanted_scope {
-                if !issue.effort.eq_ignore_ascii_case(scope) {
+                if !issue.effort.eq_ignore_ascii_case(scope)
+                    && !effort_basename(&issue.effort).eq_ignore_ascii_case(scope)
+                {
                     return false;
                 }
             }
-            issue.id == normalized
-                || issue.path == normalized
-                || issue.slug.eq_ignore_ascii_case(bare)
+            issue.slug.eq_ignore_ascii_case(bare)
                 || issue.number.map(|n| n.to_string()).as_deref() == Some(bare)
                 || issue.number.map(|n| format!("{n:02}")).as_deref() == Some(bare)
         })
     });
     matches.next()
+}
+
+fn resolve_zero_container(
+    snapshot: &Snapshot,
+    scope: Option<&str>,
+    object: &Map<String, Value>,
+) -> Result<Target, String> {
+    let Some(scope) = scope else {
+        return Err("引用 00 时必须带 effort 或 feature 指明目录".to_string());
+    };
+    let Some(found) = find_effort_by_ref(snapshot, scope) else {
+        return Err(format!("找不到工作单元：{scope}"));
+    };
+    if found.spec.is_some() && object.contains_key("feature") {
+        return Ok(Target::Spec(found.slug.clone()));
+    }
+    if found.map.is_some() {
+        return Ok(Target::Map(found.slug.clone()));
+    }
+    if found.spec.is_some() {
+        return Ok(Target::Spec(found.slug.clone()));
+    }
+    Err(format!("工作单元没有地图或规格：{scope}"))
 }
 
 fn resolve_target(
@@ -257,49 +380,82 @@ fn resolve_target(
     scope: Option<&str>,
     object: &Map<String, Value>,
 ) -> Result<Target, String> {
-    let normalized = key.trim().trim_start_matches('#');
+    let normalized = normalize_ref(key);
     if normalized.is_empty() {
         return Err("缺少票号 key".to_string());
     }
+    // 第一层：规范 key（map=<effort>、spec=<effort>/spec）与文件路径。
     for effort in &snapshot.efforts {
-        if effort.slug.eq_ignore_ascii_case(normalized) {
-            if effort.map.is_some() {
-                return Ok(Target::Map(effort.slug.clone()));
-            }
-        }
-        if normalized.eq_ignore_ascii_case(&format!("{}/spec", effort.slug)) || normalized == "spec"
-        {
-            if effort.spec.is_some() {
-                return Ok(Target::Spec(effort.slug.clone()));
-            }
-        }
         if let Some(map) = &effort.map {
-            if map.path == normalized {
+            if normalized.eq_ignore_ascii_case(&effort.slug)
+                || normalized.eq_ignore_ascii_case(&map.path)
+            {
                 return Ok(Target::Map(effort.slug.clone()));
             }
         }
         if let Some(spec) = &effort.spec {
-            if spec.path == normalized {
+            if normalized.eq_ignore_ascii_case(&format!("{}/spec", effort.slug))
+                || normalized.eq_ignore_ascii_case(&spec.path)
+            {
                 return Ok(Target::Spec(effort.slug.clone()));
             }
         }
     }
+    // 第二层：历史/别名引用（basename/spec、frontmatter id、单容器 effort slug、00）。
+    let mut aliases = Vec::new();
     if normalized == "00" {
-        if let Some(effort) = scope_effort(object) {
-            if let Some(found) = snapshot.efforts.iter().find(|item| item.slug == effort) {
-                if found.spec.is_some() && object.contains_key("feature") {
-                    return Ok(Target::Spec(found.slug.clone()));
-                }
-                if found.map.is_some() {
-                    return Ok(Target::Map(found.slug.clone()));
-                }
+        if let Some(found) = scope_effort(object) {
+            return resolve_zero_container(snapshot, Some(&found), object);
+        }
+    } else if let Some(prefix) = normalized.strip_suffix("/00") {
+        return resolve_zero_container(snapshot, Some(prefix), object);
+    }
+    for effort in &snapshot.efforts {
+        if let Some(map) = &effort.map {
+            if map_ref_matches(effort, map, &normalized) {
+                aliases.push(Target::Map(effort.slug.clone()));
+            }
+        }
+        if let Some(spec) = &effort.spec {
+            if spec_ref_matches(effort, spec, &normalized) {
+                aliases.push(Target::Spec(effort.slug.clone()));
+            }
+        }
+    }
+    aliases.sort_by(|left, right| canonical_parent_ref(left).cmp(&canonical_parent_ref(right)));
+    aliases.dedup_by(|left, right| canonical_parent_ref(left) == canonical_parent_ref(right));
+    if aliases.len() > 1 {
+        let names: Vec<String> = aliases.iter().map(canonical_parent_ref).collect();
+        return Err(format!(
+            "引用 {key} 有歧义，匹配到多个容器：{}；请写完整 <effort>/spec 或 spec.md 路径",
+            names.join("、")
+        ));
+    }
+    if let Some(target) = aliases.into_iter().next() {
+        return Ok(target);
+    }
+    if normalized == "spec" {
+        if let Some(scope) = scope {
+            if let Some(found) = find_effort_by_ref(snapshot, scope) {
                 if found.spec.is_some() {
                     return Ok(Target::Spec(found.slug.clone()));
                 }
             }
+            return Err(format!("工作单元没有规格：{scope}"));
+        }
+        let specs: Vec<&Effort> = snapshot
+            .efforts
+            .iter()
+            .filter(|effort| effort.spec.is_some())
+            .collect();
+        if let [only] = specs.as_slice() {
+            return Ok(Target::Spec(only.slug.clone()));
+        }
+        if specs.len() > 1 {
+            return Err("引用 spec 有歧义，请带规格 key 或路径".to_string());
         }
     }
-    if let Some(issue) = find_issue(snapshot, normalized, scope) {
+    if let Some(issue) = find_issue(snapshot, &normalized, scope) {
         return Ok(Target::Issue(issue.clone()));
     }
     Err(format!("找不到票：{key}"))
@@ -561,7 +717,7 @@ fn context(backend: &dyn TrackerBackend) -> Result<Value, String> {
         "backend": {"id": snapshot.backend, "trackerRoot": snapshot.tracker_root, "writable": snapshot.writable},
         "capabilities": snapshot.capabilities,
         "maps": maps,
-        "howto": HOWTO
+        "howto": howto_for(&snapshot.backend)
     });
     Ok(ok(
         format!(
@@ -747,6 +903,7 @@ fn issue_get(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Resul
                 "progress": {"percent": progress, "note": ""},
                 "blockedBy": blocked,
                 "blocking": if bool_arg(object, "blocking") || !object.contains_key("blocking") { blocking } else { Vec::<Value>::new() },
+                "parentKey": detail.summary.part_of,
                 "comments": comments
             });
             Ok(ok(
@@ -805,7 +962,7 @@ fn issue_get(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Resul
                 "body": body_text,
                 "bodyDigest": fnv_digest(&doc.body),
                 "progress": {"percent": doc.progress, "note": ""},
-                "children": if is_map { effort.issues.iter().map(|issue| issue_row(&snapshot, issue)).collect::<Vec<_>>() } else { Vec::<Value>::new() }
+                "children": effort.issues.iter().map(|issue| issue_row(&snapshot, issue)).collect::<Vec<_>>()
             });
             Ok(ok(
                 format!(
@@ -1029,8 +1186,28 @@ fn issue_create(
             _ => {}
         }
     }
-    let effort = explicit_scope
-        .or_else(|| parent_target.as_ref().and_then(target_scope))
+    let parent_scope = parent_target.as_ref().and_then(target_scope);
+    if let (Some(parent_scope), Some(scope)) = (&parent_scope, explicit_scope.as_deref()) {
+        let matches = scope.eq_ignore_ascii_case(parent_scope)
+            || effort_basename(parent_scope).eq_ignore_ascii_case(scope)
+            || find_effort_by_ref(snapshot, scope)
+                .is_some_and(|effort| effort.slug.eq_ignore_ascii_case(parent_scope));
+        if !matches {
+            return Ok(unsupported(
+                format!(
+                    "effort/feature（{scope}）与 parentKey 指向的容器（{parent_scope}）不一致，拒绝把票写到别的目录。"
+                ),
+                json!({}),
+            ));
+        }
+    }
+    let explicit_effort = explicit_scope.as_deref().map(|scope| {
+        find_effort_by_ref(snapshot, scope)
+            .map(|effort| effort.slug.clone())
+            .unwrap_or_else(|| scope.to_string())
+    });
+    let effort = parent_scope
+        .or(explicit_effort)
         .or_else(|| {
             if snapshot.efforts.len() == 1 {
                 snapshot.efforts.first().map(|item| item.slug.clone())
@@ -1045,6 +1222,7 @@ fn issue_create(
                 "default".to_string()
             }
         });
+    let canonical_parent = parent_target.as_ref().map(canonical_parent_ref);
     let mut labels = string_list(object, "labels")?;
     if kind == "map-ticket" {
         let label = string_arg(object, "label").unwrap_or_default();
@@ -1162,24 +1340,47 @@ fn issue_create(
         },
         blocked_by,
         status: string_arg(object, "status"),
-        part_of: parent_key.clone(),
+        part_of: canonical_parent.clone(),
     };
     let summary = backend.issue_create(&request)?;
     let key = issue_key(&summary);
     let refreshed = backend.snapshot()?;
-    let row = snapshot_issue(&refreshed, &summary.id)
+    let landed = snapshot_issue(&refreshed, &summary.id);
+    let row = landed
         .map(|issue| issue_row(&refreshed, issue))
         .unwrap_or_else(|| issue_row(&refreshed, &summary));
+    if let Some(expected) = canonical_parent.as_deref() {
+        let actual = landed.and_then(|issue| issue.part_of.as_deref());
+        if !actual.is_some_and(|value| value.eq_ignore_ascii_case(expected)) {
+            return Ok(json!({
+                "status": "partial",
+                "reason": "parent-readback-failed",
+                "text": format!(
+                    "{} {} 已创建，但写后读回的父子关联不符合预期：要 {}，读到 {}。不要把它当成已经挂到父票上。",
+                    if kind == "bug" { "缺陷票" } else { "任务票" },
+                    key,
+                    expected,
+                    actual.unwrap_or("空")
+                ),
+                "data": row
+            }));
+        }
+    }
     Ok(ok(
         format!(
-            "已创建{}：{}（key {}）。",
+            "已创建{}：{}（key {}）{}。",
             if kind == "bug" {
                 "缺陷票"
             } else {
                 "任务票"
             },
             title,
-            key
+            key,
+            if let Some(parent) = canonical_parent.as_deref() {
+                format!("，父票 {parent}")
+            } else {
+                String::new()
+            }
         ),
         row,
     ))
@@ -1333,6 +1534,54 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
                 target_kind(&snapshot, &key, scope.as_deref(), object),
                 Some(Target::Map(_))
             );
+            let closing = bool_arg(object, "close");
+            let comment = string_arg(object, "comment");
+            let close_reason = string_arg(object, "closeReason");
+            if closing && !is_map {
+                let Some(effort) = snapshot.efforts.iter().find(|item| item.slug == slug) else {
+                    return Err(format!("找不到规格工作单元：{slug}"));
+                };
+                if effort.issues.is_empty() {
+                    return Ok(unsupported(
+                        "这张规格下面还没有实施票：先跑 /to-tickets（用 deck_issue_create，kind=spec-ticket）补实施票再回来关。",
+                        json!({}),
+                    ));
+                }
+                let open: Vec<Value> = effort
+                    .issues
+                    .iter()
+                    .filter(|issue| issue.is_open)
+                    .map(|issue| {
+                        json!({
+                            "key": issue_key(issue),
+                            "title": issue.title,
+                            "state": "open"
+                        })
+                    })
+                    .collect();
+                if !open.is_empty() {
+                    let names: Vec<String> = effort
+                        .issues
+                        .iter()
+                        .filter(|issue| issue.is_open)
+                        .map(|issue| format!("#{}（{}）", issue_key(issue), issue.title))
+                        .collect();
+                    return Ok(unsupported(
+                        format!(
+                            "这张规格下面还有 {} 张实施票没关：{}。实施票没全关时不能关规格。",
+                            open.len(),
+                            names.join("；")
+                        ),
+                        json!({"missing": open}),
+                    ));
+                }
+                if comment.is_none() {
+                    return Ok(unsupported(
+                        "关规格前必须留一条评论写明逐张核对结论：这次调用没带 comment，关闭动作没做（评论与关闭要在同一次调用里）。",
+                        json!({}),
+                    ));
+                }
+            }
             let file = doc_path(&snapshot, &slug, if is_map { "map.md" } else { "spec.md" });
             let (path, mut text) = workspace.read_existing(&file)?;
             let mut changed = false;
@@ -1347,7 +1596,17 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
                 );
                 changed = true;
             }
-            if bool_arg(object, "close") {
+            if let Some(comment) = comment.as_deref() {
+                text = append_comment(&text, comment, None);
+                changed = true;
+            }
+            if let Some(reason) = close_reason.as_deref() {
+                if Some(reason) != comment.as_deref() {
+                    text = append_comment(&text, reason, None);
+                    changed = true;
+                }
+            }
+            if closing {
                 text = apply_metadata(
                     &text,
                     &[FieldUpdate {

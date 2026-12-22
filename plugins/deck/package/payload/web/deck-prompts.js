@@ -127,7 +127,7 @@ export function mapActionPrompt(effort, view) {
   const tickets = Array.isArray(view?.tickets) ? view.tickets : [];
   const total = tickets.length;
   const closed = tickets.filter((ticket) => ticket.isOpen === false).length;
-  const url = `#${effort}`;
+  const url = view?.map ? `#${effort}` : `#${effort}/spec`;
   if (view?.map) {
     if (total === 0) {
       return `/wayfinder ${url}\n\n${fillPrompt(DECK_PROMPTS.mapInspect, {
