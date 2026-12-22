@@ -2758,10 +2758,12 @@ html[data-theme="dark"] .agent-effort-select:hover:not(:disabled) {
 .agent-dialog-field { display: flex; flex-direction: column; gap: 5px; }
 .agent-dialog-label { font-size: 12px; font-weight: 600; color: #374151; }
 .agent-dialog-path-row { display: flex; align-items: center; gap: 8px; }
-.agent-dialog-path-row .agent-dialog-input { flex: 1 1 auto; min-width: 0; }
+.agent-dialog-path-row .agent-dialog-input { flex: 1 1 0; width: auto; min-width: 0; }
+.agent-dialog-path-row .agent-dialog-button,
+.agent-dialog-path-row .agent-picker-button { flex: 0 0 auto; white-space: nowrap; }
 .agent-dialog-hint { font-size: 11px; line-height: 1.5; color: #7a8290; overflow-wrap: anywhere; }
 .agent-dialog-error { font-size: 12px; color: #b91c1c; }
-.agent-dialog-button { border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 9px; padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.agent-dialog-button { border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 9px; padding: 7px 12px; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .agent-dialog-button:hover:not(:disabled) { background: #f1f5f9; }
 .agent-dialog-button.primary { border-color: #2563eb; background: #2563eb; color: #ffffff; }
 .agent-dialog-button.primary:hover:not(:disabled) { background: #1d4ed8; }
@@ -2785,7 +2787,7 @@ html[data-theme="dark"] .agent-effort-select:hover:not(:disabled) {
 .agent-picker-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid #e5e7eb; }
 .agent-picker-current { flex: 1 1 220px; min-width: 0; color: #667085; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-picker-actions { display: flex; align-items: center; gap: 8px; }
-.agent-picker-button { border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.agent-picker-button { border: 1px solid #d9dfe8; background: #ffffff; color: #374151; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .agent-picker-button:hover:not(:disabled) { background: #f1f5f9; }
 .agent-picker-button.primary { border-color: #2563eb; background: #2563eb; color: #ffffff; }
 .agent-picker-button.primary:hover:not(:disabled) { background: #1d4ed8; }
