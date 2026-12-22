@@ -37,6 +37,8 @@ fn capability_names_match_the_code_and_each_has_a_300s_hook() {
 
     for capability in capabilities {
         let name = capability["name"].as_str().expect("name");
+        let effect = capability["effect"].as_str().expect("effect");
+        assert!(matches!(effect, "read" | "write"), "{name}: {effect}");
         let hook = &capability["hook"];
         assert_eq!(hook["path"], "payload/bin/openai", "{name}");
         assert_eq!(hook["args"], serde_json::json!([name]), "{name}");

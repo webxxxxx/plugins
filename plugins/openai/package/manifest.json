@@ -31,6 +31,7 @@
   "capabilities": [
     {
       "name": "chat",
+      "effect": "write",
       "desc": "Chat Completions（非流式）；messages 必填，model 缺省用配置里的 default_model，其余字段原样透传。content 数组里的图片可以用 blob：{\"type\":\"image_url\",\"blob\":{\"$blob\":\"<id>\"}}——宿主把 $blob 物化成 {\"path\":…}，插件读文件转成 data URI 再发（视觉模型用）",
       "hook": {
         "path": "payload/bin/openai",
@@ -150,6 +151,7 @@
     },
     {
       "name": "embed",
+      "effect": "write",
       "desc": "Embeddings；input 必填（字符串或数组），model 缺省用配置里的 embedding_model，返回原始向量对象",
       "hook": {
         "path": "payload/bin/openai",
@@ -226,6 +228,7 @@
     },
     {
       "name": "models",
+      "effect": "read",
       "desc": "列出当前 API key 可用的模型，并把 /models 元数据与配置里的手动模型/推理等级按 id 合并；无必填参数",
       "hook": {
         "path": "payload/bin/openai",
@@ -256,6 +259,7 @@
     },
     {
       "name": "providers",
+      "effect": "read",
       "desc": "列出配置的模型 provider（id、name、api_format、Base URL、默认模型、reasoning 与模型/推理等级配置）；不返回 API Key",
       "hook": {
         "path": "payload/bin/openai",
@@ -276,6 +280,7 @@
     },
     {
       "name": "responses",
+      "effect": "write",
       "desc": "Responses API（非流式）；input 必填，model 缺省用配置里的 default_model，其余字段原样透传。input 里的 content 也可以放 {\"type\":\"input_image\",\"blob\":{\"$blob\":\"<id>\"}}，插件转 data URI",
       "hook": {
         "path": "payload/bin/openai",
@@ -380,6 +385,7 @@
     },
     {
       "name": "image",
+      "effect": "write",
       "desc": "生成图片（POST /v1/images/generations）。返回 b64_json 时落盘：不给 output 就作为 blob 交回（宿主存 blob，UI 能下载），给了 output 就写进插件数据目录并回 {path,bytes,mime}；提供方只回 URL 时原样返回。",
       "inputSchema": {
         "type": "object",
