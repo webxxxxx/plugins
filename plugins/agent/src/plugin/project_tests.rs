@@ -401,6 +401,76 @@ fn project_open_registers_existing_sessions_after_workspace_change() {
 }
 
 #[test]
+fn ungrouped_active_session_does_not_report_selected_project() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace_one = temp.path().join("workspace-one");
+    let external = temp.path().join("external");
+    let data_dir = temp.path().join("data");
+    let config_one = Config {
+        workspace: workspace_one.display().to_string(),
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut first = AgentPlugin::new(config_one, &data_dir, None).expect("first plugin");
+    call_json(&mut first, "project_create", &json!({"name": "legacy"}));
+    let legacy_session = call_json(
+        &mut first,
+        "session_new",
+        &json!({"project": "legacy"}),
+    );
+    let legacy_id = legacy_session["session_id"]
+        .as_str()
+        .expect("legacy session id")
+        .to_string();
+    let other = call_json(
+        &mut first,
+        "project_create",
+        &json!({"name": "other", "location": external.display().to_string()}),
+    );
+    let other_path = other["project"]["path"]
+        .as_str()
+        .expect("other path")
+        .to_string();
+    drop(first);
+    std::fs::remove_file(data_dir.join("projects.json")).expect("remove registry");
+
+    let config_two = Config {
+        workspace: temp.path().join("workspace-two").display().to_string(),
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut second = AgentPlugin::new(config_two, &data_dir, None).expect("second plugin");
+    call_json(&mut second, "project_open", &json!({"path": other_path}));
+    let other_session = call_json(
+        &mut second,
+        "session_new",
+        &json!({"project": "other"}),
+    );
+    let other_session_id = other_session["session_id"]
+        .as_str()
+        .expect("other session id")
+        .to_string();
+
+    call_json(&mut second, "session_switch", &json!({"session_id": legacy_id}));
+    let listed = call_json(&mut second, "projects_list", &json!({}));
+    assert!(listed["active_project"].is_null(), "{listed}");
+    assert!(listed["selected_project"].is_null(), "{listed}");
+    let state = call_json(&mut second, "state", &json!({}));
+    assert!(state["selected_project"].is_null(), "{state}");
+    assert!(state["project"].is_null(), "{state}");
+
+    call_json(
+        &mut second,
+        "session_switch",
+        &json!({"session_id": other_session_id}),
+    );
+    let listed = call_json(&mut second, "projects_list", &json!({}));
+    assert_eq!(listed["selected_project"], "other");
+}
+
+#[test]
 fn list_directories_only_lists_sorted_child_directories() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
