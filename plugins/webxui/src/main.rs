@@ -93,7 +93,7 @@ const CAPABILITIES: &[&str] = &[
     "publish_project",
     "publish_app",
     "export_project_source",
-    "export_svelte_project",
+    "export_aot_source",
     "project_create",
     "page_add",
     "table_add",
@@ -346,7 +346,7 @@ impl Plugin for Webui {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
-            "export_svelte_project" => match self.export_svelte_project(arguments) {
+            "export_aot_source" => match self.export_aot_source(arguments) {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
@@ -1534,12 +1534,12 @@ impl Webui {
         write_png_blob(temp, &page_name, &bytes)
     }
 
-    /// 导出可读的 SvelteKit 源码工程；标准工程结构，adapter-static 构建为静态页面。
-    fn export_svelte_project(&self, arguments: &Value) -> Result<ToolOutcome, String> {
+    /// 导出可编辑的 AOT 源码工程；工程自带构建器，产物与编辑器 AOT 导出一致。
+    fn export_aot_source(&self, arguments: &Value) -> Result<ToolOutcome, String> {
         let id = arguments
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| "export_svelte_project 需要 id".to_string())?;
+            .ok_or_else(|| "export_aot_source 需要 id".to_string())?;
         let entries = source_export::build_entries(&self.paths, &self.engine, id)?;
         let bytes = crate::export_zip::build_zip(&entries)?;
         self.write_blob(&bytes, "webxui-source.zip", "application/zip")

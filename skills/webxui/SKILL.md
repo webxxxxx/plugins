@@ -120,7 +120,7 @@ webxui.page_apply({
 | `webxui.page_preview_image({ "id", "page"?, "editId"?, "width"?, "height"? })` | 返回 PNG `$blob`；桌面 WebView2 优先，否则 Obscura；都没有则返回 `available:false, skipped:true, reason`，不阻塞流程 |
 | `webxui.page_export({ "id", "page"?, "editId"?, "format": "svelte"\|"json"\|"aot"\|"runtime" })` | svelte 源码 / JSON 快照 / AOT HTML / runtime 站点 ZIP blob |
 | `webxui.export_project_source({ "id", "app"?, "outDir"? })` | 标准 spk 源码工程（含 `build.sh [aot\|runtime]`），可写目录或返回 zip |
-| `webxui.export_svelte_project({ "id" })` | 可编辑的 SvelteKit 源码工程（页面/组件 Svelte 源码、样式、资源、静态构建配置），返回 zip |
+| `webxui.export_aot_source({ "id" })` | 可编辑的 AOT 源码工程（页面/岛 Svelte 源码 + AOT 构建器与运行时），返回 zip |
 | `webxui.publish_plan({ "id" })` | 发布前依赖/平台/缺项检查 |
 | `webxui.publish_project({ "id", "mode"? })` / `webxui.publish_app(...)` | 导出发布工程 / 发布应用闭环（按票面配置目标） |
 

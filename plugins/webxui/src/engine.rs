@@ -50,7 +50,7 @@ const SERVER_RUNTIME_JS: &str = include_str!("../assets/svelte-server.js");
 /// The components' TypeScript helper modules, already transformed to ESM.
 const SERVER_HELPERS_JS: &str = include_str!("../assets/server-helpers.js");
 /// Design tokens + responsive rules shared by every page.
-const BASE_CSS: &str = include_str!("../assets/base.css");
+pub(crate) const BASE_CSS: &str = include_str!("../assets/base.css");
 
 /// The same document prelude the builder's `renderDocumentShell` emits: reset,
 /// box-sizing, and the `#app` sizing contract the components assume.
@@ -325,6 +325,11 @@ enum Job {
         snapshot: String,
         reply: Sender<Result<CompileSourceOutput, String>>,
     },
+    /// 生成 AOT 源码工程的一页：壳、岛、计划、sprite 与页面级 CSS。
+    SourcePage {
+        request: String,
+        reply: Sender<Result<String, String>>,
+    },
 }
 
 /// Handle to the renderer threads. QuickJS is single-threaded, so the pool is
@@ -553,6 +558,16 @@ impl Engine {
         })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
     }
+
+    /// 生成 AOT 源码工程的一页；返回 JSON（见 WXExport.sourcePageForAot）。
+    pub fn source_page_for_aot(&self, request: &str) -> Result<String, String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Job::SourcePage {
+            request: request.to_string(),
+            reply,
+        })?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
 }
 
 fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
@@ -719,6 +734,11 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
             Job::CompileSource { snapshot, reply } => {
                 let result = ensure_worker(&mut worker, &paths)
                     .and_then(|worker| worker.compile_source(&snapshot));
+                let _ = reply.send(result);
+            }
+            Job::SourcePage { request, reply } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.source_page_for_aot(&request));
                 let _ = reply.send(result);
             }
         }
@@ -1042,6 +1062,19 @@ impl Worker {
                 source,
                 data,
             })
+        })
+    }
+
+    /// 生成一页 AOT 源码输入；调用 export-plan bundle 里的 sourcePageForAot。
+    fn source_page_for_aot(&mut self, request: &str) -> Result<String, String> {
+        self.ensure_export()?;
+        let Worker { context, .. } = self;
+        context.with(|ctx| {
+            ctx.globals()
+                .set("__wx_source_request", request)
+                .map_err(|error| format!("set source request: {}", describe(&ctx, error)))?;
+            ctx.eval("WXExport.sourcePageForAot(__wx_source_request)")
+                .map_err(|error| format!("sourcePageForAot: {}", describe(&ctx, error)))
         })
     }
 

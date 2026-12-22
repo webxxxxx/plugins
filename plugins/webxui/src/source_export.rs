@@ -1,25 +1,26 @@
-//! Export a project as a readable SvelteKit source project.
+//! Export a project as an editable Svelte source project that builds the same
+//! AOT artifacts as the editor's AOT export (wx-island, AMD-lite chunks and the
+//! classic wx-* runtime).
 //!
-//! Every page is compiled into a .svelte component; the project ships the
-//! component library source, styles, assets and a standard SvelteKit config
-//! with adapter-static. Running the build prerenders each route to static HTML.
+//! The build tooling and AOT runtime source live in the project under src/aot,
+//! so npm run build needs nothing from the plugin after export.
 
+use std::collections::HashMap;
 use std::fs;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::assets;
 use crate::components::{self, Paths};
-use crate::engine::Engine;
+use crate::engine::{self, Engine};
 use crate::files;
 use crate::pages;
 
 const KIT_FILE: &str = "source-kit.json";
-const SVELTEKIT_VERSION: &str = "^2.70.4";
-const ADAPTER_STATIC_VERSION: &str = "^3.0.11";
 
-struct CompiledPage {
+struct SourcePageSummary {
     name: String,
+    route: String,
     title: String,
 }
 
@@ -53,6 +54,18 @@ pub fn build_entries(
     } else {
         names[0].clone()
     };
+    let mut link_files: HashMap<String, String> = HashMap::new();
+    link_files.insert(String::new(), "index.html".to_string());
+    for name in &names {
+        let file = if name == &entry_name {
+            "index.html".to_string()
+        } else if name == "index" {
+            "page-index.html".to_string()
+        } else {
+            format!("{name}.html")
+        };
+        link_files.insert(name.clone(), file);
+    }
 
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     for (rel, value) in kit
@@ -63,18 +76,24 @@ pub fn build_entries(
         let text = value
             .as_str()
             .ok_or_else(|| format!("source-kit.json 的 {rel} 不是文本"))?;
-        entries.push((format!("src/lib/{rel}"), text.as_bytes().to_vec()));
+        entries.push((format!("src/{rel}"), text.as_bytes().to_vec()));
     }
     for component in components::load(paths)?.imported() {
         entries.push((
-            format!("src/lib/components/{}.svelte", component.name),
+            format!("src/components/{}.svelte", component.name),
             component.source.as_bytes().to_vec(),
         ));
     }
+    entries.push((
+        "src/aot/base.css".to_string(),
+        engine::BASE_CSS.as_bytes().to_vec(),
+    ));
 
+    let tokens = document.get("tokens").map(Value::to_string);
+    let mut theme_css: Option<String> = None;
     let prefix = format!("/f/{id}/assets/");
     let mut referenced_assets = Vec::new();
-    let mut compiled_pages = Vec::new();
+    let mut summaries = Vec::new();
 
     for (index, page) in raw_pages.iter().enumerate() {
         let name = &names[index];
@@ -83,50 +102,147 @@ pub fn build_entries(
             .and_then(Value::as_str)
             .unwrap_or(name)
             .to_string();
+        let route = if name == &entry_name {
+            "/".to_string()
+        } else if name == "index" {
+            "/page-index".to_string()
+        } else {
+            format!("/{name}")
+        };
         let mut snapshot = page
             .get("snapshot")
             .cloned()
             .ok_or_else(|| format!("页面 {name} 缺 snapshot"))?;
+        rewrite_page_links(&mut snapshot, &link_files);
         rewrite_asset_nodes(&mut snapshot, &prefix, &mut referenced_assets);
-        let compiled = engine.compile_source(&snapshot.to_string())?;
-        let uses_data = compiled.source.contains("data = $bindable()");
+        let request = json!({
+            "snapshot": snapshot.to_string(),
+            "pageName": name,
+            "shellComponentDir": "../../components",
+            "islandComponentDir": "../../../components",
+            "responsive": page.get("responsive").map(Value::to_string),
+            "tokens": tokens,
+        });
+        let result_text = engine
+            .source_page_for_aot(&request.to_string())
+            .map_err(|error| format!("生成页面 {name} 的 AOT 源码失败：{error}"))?;
+        let result: Value = serde_json::from_str(&result_text)
+            .map_err(|error| format!("解析页面 {name} 的 AOT 源码失败：{error}"))?;
+
+        let shell = result
+            .get("shell")
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("页面 {name} 缺少 shell"))?;
+        let shell_source = shell
+            .get("source")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("页面 {name} 缺少 shell.source"))?;
+        let component_name = shell
+            .get("componentName")
+            .and_then(Value::as_str)
+            .unwrap_or("Page");
         entries.push((
-            format!("src/lib/pages/{name}.svelte"),
-            compiled.source.as_bytes().to_vec(),
+            format!("src/pages/{name}/page.svelte"),
+            shell_source.as_bytes().to_vec(),
         ));
 
-        let page_json = json_string(name);
-        let title_json = json_string(&title);
-        let route = if name == &entry_name {
-            "src/routes/+page.svelte".to_string()
-        } else {
-            format!("src/routes/{name}/+page.svelte")
-        };
-        let wrapper = if uses_data {
-            let initial: Value = serde_json::from_str(&compiled.data)
-                .map_err(|error| format!("{name} 的 dataModel 不是 JSON：{error}"))?;
-            let pretty = serde_json::to_string_pretty(&initial)
-                .map_err(|error| format!("序列化 {name} 的 dataModel：{error}"))?;
+        let mut config_islands = Vec::new();
+        for island in result
+            .get("islands")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
+            let source_id = island
+                .get("sourceId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("页面 {name} 的岛缺少 sourceId"))?;
+            if source_id.contains('/') || source_id.contains('\\') || source_id.contains("..") {
+                return Err(format!("页面 {name} 的岛 id 不合法：{source_id}"));
+            }
+            let source = island
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("页面 {name} 的岛 {source_id} 缺少源码"))?;
             entries.push((
-                format!("src/lib/data/{name}.ts"),
-                format!("export const initialData: Record<string, unknown> = {pretty};\n")
-                    .into_bytes(),
+                format!("src/pages/{name}/islands/{source_id}.svelte"),
+                source.as_bytes().to_vec(),
             ));
-            ROUTE_WITH_DATA
-                .replace("__PAGE__", name)
-                .replace("__PAGE_JSON__", &page_json)
-                .replace("__TITLE_JSON__", &title_json)
-        } else {
-            ROUTE_WITHOUT_DATA
-                .replace("__PAGE__", name)
-                .replace("__PAGE_JSON__", &page_json)
-                .replace("__TITLE_JSON__", &title_json)
-        };
-        entries.push((route, wrapper.into_bytes()));
-        compiled_pages.push(CompiledPage {
+            let mut config = json!({
+                "id": island.get("id").and_then(Value::as_str).unwrap_or(source_id),
+                "sourceId": source_id,
+                "rootId": island.get("rootId").and_then(Value::as_str).unwrap_or(""),
+                "strategy": island.get("strategy").and_then(Value::as_str).unwrap_or("load"),
+                "source": format!("islands/{source_id}.svelte"),
+            });
+            if let Some(media) = island.get("media") {
+                config["media"] = media.clone();
+            }
+            config_islands.push(config);
+        }
+
+        let mut config = json!({
+            "name": name,
+            "route": route,
+            "title": title,
+            "componentName": component_name,
+            "islands": config_islands,
+        });
+        if let Some(lifecycle) = result.get("lifecycle") {
+            if !lifecycle.is_null() {
+                config["lifecycle"] = lifecycle.clone();
+            }
+        }
+        let config_text = format!(
+            "import type {{ AotPageConfig }} from \"../../aot/page-config\";\n\nexport default {} satisfies AotPageConfig;\n",
+            serde_json::to_string_pretty(&config)
+                .map_err(|error| format!("序列化页面 {name} 的配置：{error}"))?
+        );
+        entries.push((
+            format!("src/pages/{name}/page.config.ts"),
+            config_text.into_bytes(),
+        ));
+
+        let data = result.get("data").cloned().unwrap_or_else(|| json!({}));
+        let data_text = format!(
+            "export const initialData: Record<string, unknown> = {};\n",
+            serde_json::to_string_pretty(&data)
+                .map_err(|error| format!("序列化页面 {name} 的数据：{error}"))?
+        );
+        entries.push((format!("src/data/{name}.ts"), data_text.into_bytes()));
+
+        if let Some(sprite) = result.get("sprite").and_then(Value::as_str) {
+            if !sprite.is_empty() {
+                entries.push((
+                    format!("src/pages/{name}/sprite.html"),
+                    sprite.as_bytes().to_vec(),
+                ));
+            }
+        }
+        if let Some(css) = result.get("responsiveCss").and_then(Value::as_str) {
+            if !css.is_empty() {
+                entries.push((
+                    format!("src/pages/{name}/responsive.css"),
+                    css.as_bytes().to_vec(),
+                ));
+            }
+        }
+        if theme_css.is_none() {
+            if let Some(css) = result.get("themeCss").and_then(Value::as_str) {
+                if !css.is_empty() {
+                    theme_css = Some(css.to_string());
+                }
+            }
+        }
+        summaries.push(SourcePageSummary {
             name: name.clone(),
+            route,
             title,
         });
+    }
+
+    if let Some(css) = theme_css {
+        entries.push(("src/aot/theme.css".to_string(), css.into_bytes()));
     }
 
     referenced_assets.sort();
@@ -136,29 +252,22 @@ pub fn build_entries(
         let path = asset_dir.join(&stored);
         let bytes = fs::read(&path)
             .map_err(|error| format!("读取资源 {stored} 失败（{}）：{error}", path.display()))?;
-        entries.push((format!("static/media/{stored}"), bytes));
+        entries.push((format!("public/media/{stored}"), bytes));
     }
 
     entries.push((
         "package.json".to_string(),
         package_json(&kit)?.into_bytes(),
     ));
-    entries.push(("vite.config.ts".to_string(), VITE_CONFIG.as_bytes().to_vec()));
-    entries.push(("svelte.config.js".to_string(), SVELTE_CONFIG.as_bytes().to_vec()));
     entries.push(("tsconfig.json".to_string(), TS_CONFIG.as_bytes().to_vec()));
-    entries.push(("src/app.d.ts".to_string(), APP_D_TS.as_bytes().to_vec()));
-    entries.push(("src/app.html".to_string(), APP_HTML.as_bytes().to_vec()));
-    entries.push(("src/app.css".to_string(), APP_CSS.as_bytes().to_vec()));
-    entries.push(("src/routes/+layout.ts".to_string(), LAYOUT_TS.as_bytes().to_vec()));
-    entries.push(("src/routes/+layout.svelte".to_string(), LAYOUT_SVELTE.as_bytes().to_vec()));
-    entries.push(("src/lib/host.ts".to_string(), HOST_TS.as_bytes().to_vec()));
-    entries.push((".gitignore".to_string(), b"node_modules/\n.svelte-kit/\nbuild/\n".to_vec()));
-    entries.push(("static/.gitkeep".to_string(), Vec::new()));
+    entries.push((
+        ".gitignore".to_string(),
+        b"node_modules/\ndist/\n.aot-cache/\n".to_vec(),
+    ));
     entries.push((
         "README.md".to_string(),
-        readme(&document, id, &compiled_pages).into_bytes(),
+        readme(&document, id, &summaries).into_bytes(),
     ));
-
     Ok(entries)
 }
 
@@ -175,27 +284,17 @@ fn load_kit(paths: &Paths) -> Result<Value, String> {
 
 fn package_json(kit: &Value) -> Result<String, String> {
     let dependencies = kit.get("dependencies").cloned().unwrap_or_else(|| json!({}));
-    let mut dev_dependencies = kit
+    let dev_dependencies = kit
         .get("devDependencies")
-        .and_then(Value::as_object)
         .cloned()
-        .unwrap_or_else(Map::new);
-    dev_dependencies.insert(
-        "@sveltejs/kit".to_string(),
-        json!(SVELTEKIT_VERSION),
-    );
-    dev_dependencies.insert(
-        "@sveltejs/adapter-static".to_string(),
-        json!(ADAPTER_STATIC_VERSION),
-    );
+        .unwrap_or_else(|| json!({}));
     serde_json::to_string_pretty(&json!({
-        "name": "webxui-source-app",
+        "name": "webxui-aot-source",
         "private": true,
         "type": "module",
         "scripts": {
-            "dev": "vite dev",
-            "build": "vite build",
-            "preview": "vite preview"
+            "build": "tsx src/aot/build.ts",
+            "preview": "vite preview --outDir dist --host 127.0.0.1"
         },
         "engines": { "node": ">=20.19" },
         "dependencies": dependencies,
@@ -204,57 +303,122 @@ fn package_json(kit: &Value) -> Result<String, String> {
     .map_err(|error| format!("生成 package.json 失败：{error}"))
 }
 
-fn readme(document: &Value, id: &str, pages: &[CompiledPage]) -> String {
+fn readme(document: &Value, id: &str, pages: &[SourcePageSummary]) -> String {
     let name = document
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or(id);
     let routes = pages
         .iter()
-        .map(|page| {
-            format!(
-                "- {} ({}): src/lib/pages/{}.svelte",
-                page.title.replace('\n', " "),
-                page.name,
-                page.name
-            )
-        })
+        .map(|page| format!("- {} {} → src/pages/{}/page.svelte", page.title, page.route, page.name))
         .collect::<Vec<_>>()
         .join("\n");
     format!(
         r#"# {name}
 
-由 WebXUI 导出的可编辑 SvelteKit 源码工程。页面是真正的 Svelte 组件，组件、样式和资源都可以直接修改。
+可编辑的 WebXUI AOT 源码工程。页面壳和交互岛都是真实 Svelte 组件，样式、资源与运行时也是源码；构建产物与编辑器的 AOT 导出保持同一结构（wx-island、页级 chunk、wx-* 运行时）。
 
 ## 开发与构建
 
     npm install
-    npm run dev
     npm run build
     npm run preview
 
-构建使用 SvelteKit + adapter-static，先预渲染每个路由为静态 HTML，再生成客户端资源，产物在 build/ 目录。
+npm run build 会先生成 SSR 页面，再把页面壳与交互岛编译成经典脚本 chunk，输出到 dist/。dist/index.html、assets/p-<page>.css、assets/p-<page>-anchor.js 和 assets/wx-*.js 就是可直接部署或与 AOT zip 对照的产物。
 
 ## 页面
 
 {routes}
 
-## 目录
+- 页面壳在 src/pages/<page>/page.svelte；交互岛在 src/pages/<page>/islands 下，岛列表与路由在 page.config.ts。
+- 初始数据在 src/data/<page>.ts。
+- 组件与运行时源码在 src/components、src/a2ui、src/shared、src/forms、src/runtime。
+- AOT 构建器在 src/aot，项目级设置（MPA/SPA 导航、输出目录）在 src/aot/config.ts。
+- 根主题与基础 CSS 在 src/aot/base.css；项目自定义主题（如有）在 src/aot/theme.css。
+- 静态资源放在 public/ 下，会原样复制到 dist/ 根。
 
-- src/routes/+page.svelte、src/routes/<page>/+page.svelte：页面路由与标题，绑定初始数据。
-- src/lib/pages/：每个页面由 A2UI 视图编译出的可编辑 .svelte 组件。
-- src/lib/data/：各页面初始 dataModel（TypeScript 模块）。
-- src/lib/components/、src/lib/a2ui/、src/lib/shared/、src/lib/runtime/：组件与运行时辅助源码。
-- src/lib/styles/：token、响应式与交互 CSS；src/app.css 是全局基础样式。
-- src/lib/host.ts：动作与函数调用入口，默认打印日志；接入自己的后端时改这里。
-- static/media/：页面引用的资源。
+## 修改提示
 
-本目录是编辑器的导出快照，不会自动同步回 WebXUI 项目。"#
+页面壳里的 wx-island 占位由 page.config.ts 的岛列表解释；增删岛时同时更新 page.svelte、page.config.ts 与 islands 源码。页面动作与函数调用由 AOT 运行时统一派发 wx-action / a2ui-action / wx-function-call 事件，业务代码监听这些事件即可。
+
+本目录是导出快照，不会自动同步回 WebXUI 项目。"#
     )
 }
 
-fn json_string(value: &str) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+fn rewrite_page_links(value: &mut Value, links: &HashMap<String, String>) {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object.iter_mut() {
+                if key == "href" {
+                    if let Value::String(raw) = child {
+                        if let Some(target) = export_link_target(raw, links) {
+                            *raw = target;
+                        }
+                    }
+                } else {
+                    rewrite_page_links(child, links);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rewrite_page_links(item, links);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn export_link_target(raw: &str, links: &HashMap<String, String>) -> Option<String> {
+    let value = raw.trim();
+    if value.is_empty() || value.starts_with('#') || value.starts_with("//") {
+        return None;
+    }
+    if let Some((scheme, _)) = value.split_once(':') {
+        if !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
+        {
+            return None;
+        }
+    }
+    let (before_hash, hash) = match value.split_once('#') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (value, None),
+    };
+    let path = before_hash.split('?').next().unwrap_or("");
+    let path = path.strip_prefix("./").unwrap_or(path);
+    if path == "index.html" {
+        return Some(match hash {
+            Some(tail) => format!("index.html#{tail}"),
+            None => "index.html".to_string(),
+        });
+    }
+    let name = if path == "/" {
+        ""
+    } else if let Some(rest) = path.strip_prefix("/p/") {
+        rest
+    } else if let Some(rest) = path.strip_prefix("/pages/") {
+        rest
+    } else if let Some(rest) = path.strip_prefix('/') {
+        rest
+    } else {
+        path
+    };
+    let name = name
+        .strip_suffix(".html")
+        .or_else(|| name.strip_suffix(".htm"))
+        .or_else(|| name.strip_suffix(".json"))
+        .unwrap_or(name);
+    if name.contains('/') {
+        return None;
+    }
+    let file = links.get(name)?;
+    Some(match hash {
+        Some(tail) => format!("{file}#{tail}"),
+        None => file.clone(),
+    })
 }
 
 fn rewrite_asset_nodes(value: &mut Value, prefix: &str, names: &mut Vec<String>) {
@@ -295,7 +459,7 @@ fn rewrite_asset_text(text: &str, prefix: &str, names: &mut Vec<String>) -> Stri
             .unwrap_or(tail.len());
         let stored = &tail[..end];
         if assets::valid_stored(stored) {
-            out.push_str("/media/");
+            out.push_str("media/");
             out.push_str(stored);
             names.push(stored.to_string());
         } else {
@@ -308,210 +472,88 @@ fn rewrite_asset_text(text: &str, prefix: &str, names: &mut Vec<String>) -> Stri
     out
 }
 
-const ROUTE_WITH_DATA: &str = r##"<script lang="ts">
-  import Page from "$lib/pages/__PAGE__.svelte";
-  import { initialData } from "$lib/data/__PAGE__";
-  import { createPageHost } from "$lib/host";
-
-  let data = $state(structuredClone(initialData));
-  const host = createPageHost(__PAGE_JSON__);
-  const title = __TITLE_JSON__;
-</script>
-
-<svelte:head>
-  <title>{title}</title>
-</svelte:head>
-
-<Page bind:data={data} onAction={host.onAction} onFunctionCall={host.onFunctionCall} />
-"##;
-
-const ROUTE_WITHOUT_DATA: &str = r##"<script lang="ts">
-  import Page from "$lib/pages/__PAGE__.svelte";
-  import { createPageHost } from "$lib/host";
-
-  const host = createPageHost(__PAGE_JSON__);
-  const title = __TITLE_JSON__;
-</script>
-
-<svelte:head>
-  <title>{title}</title>
-</svelte:head>
-
-<Page onAction={host.onAction} onFunctionCall={host.onFunctionCall} />
-"##;
-
-const HOST_TS: &str = r##"type ActionSource = { surfaceId: string; sourceComponentId: string };
-
-/** 页面动作与函数调用入口；接入自己的后端时改这里。 */
-export function createPageHost(surfaceId: string) {
-  return {
-    onAction(
-      name: string,
-      context: Record<string, unknown> | undefined,
-      source?: ActionSource,
-    ): void {
-      console.info("[webxui:" + surfaceId + "] action", name, context, source);
-    },
-    onFunctionCall(
-      name: string,
-      args: Record<string, unknown>,
-      source?: ActionSource,
-    ): unknown {
-      console.warn("[webxui:" + surfaceId + "] function call is not implemented", name, args, source);
-      return undefined;
-    },
-  };
-}
-"##;
-
-const LAYOUT_TS: &str = r##"export const prerender = true;
-"##;
-
-const LAYOUT_SVELTE: &str = r##"<script lang="ts">
-  import "$lib/styles/tokens.generated.css";
-  import "$lib/styles/responsive.css";
-  import "$lib/styles/interactions.css";
-  import "../app.css";
-
-  let { children } = $props();
-</script>
-
-{@render children()}
-"##;
-
-const APP_HTML: &str = r##"<!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="utf-8" />
-    <link rel="icon" href="data:," />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    %sveltekit.head%
-  </head>
-  <body data-sveltekit-preload-data="hover">
-    <div style="display: contents">%sveltekit.body%</div>
-  </body>
-</html>
-"##;
-
-const APP_CSS: &str = r##"html,
-body {
-  margin: 0;
-  min-height: 100%;
-}
-
-body {
-  background: var(--wx-color-bg);
-  color: var(--wx-color-text);
-  font-family: var(--wx-font-sans);
-}
-
-#app {
-  min-height: 100vh;
-}
-"##;
-
-const VITE_CONFIG: &str = r##"import { sveltekit } from "@sveltejs/kit/vite";
-import { defineConfig } from "vite";
-
-export default defineConfig({ plugins: [sveltekit()] });
-"##;
-
 const TS_CONFIG: &str = r##"{
-  "extends": "./.svelte-kit/tsconfig.json",
   "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "allowJs": true,
-    "checkJs": false,
-    "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
-    "skipLibCheck": true,
-    "sourceMap": true,
     "strict": true,
-    "moduleResolution": "bundler"
-  }
-}
-"##;
-
-const APP_D_TS: &str = r##"declare global {
-  namespace App {}
-}
-
-export {};
-"##;
-
-const SVELTE_CONFIG: &str = r##"import adapter from "@sveltejs/adapter-static";
-import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
-
-export default {
-  preprocess: vitePreprocess(),
-  kit: {
-    adapter: adapter({
-      pages: "build",
-      assets: "build",
-      fallback: undefined,
-      precompress: false,
-      strict: true,
-    }),
+    "skipLibCheck": true,
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "types": ["node"]
   },
-};
+  "include": ["src/**/*.ts"]
+}
 "##;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn builds_sveltekit_project_entries() {
+    fn exports_editable_aot_source_project() {
         let base = components::resolve_paths_for_selftest().expect("web root");
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or_default();
-        let data = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let data = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target")
             .join(format!(
-                "webxui-svelte-source-{}-{unique}",
-                std::process::id()
+                "webxui-aot-source-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.as_nanos())
+                    .unwrap_or_default()
             ));
         let paths = Paths {
             web: base.web,
             data: data.clone(),
         };
         std::fs::create_dir_all(&data).expect("data dir");
-        let home = json!({
-            "name": "home",
-            "title": "首页",
-            "snapshot": {
-                "surfaceId": "home",
-                "catalogId": "https://webxui.dev/catalogs/webxui/v1",
-                "dataModel": { "title": "你好" },
-                "components": [
-                    { "id": "root", "component": "Column", "children": ["title", "logo"] },
-                    { "id": "title", "component": "Text", "text": { "path": "/title" } },
-                    { "id": "logo", "component": "Image", "src": "/f/demo/assets/logo.svg", "alt": "标志" }
-                ]
+
+        let mut contact: Value =
+            serde_json::from_str(include_str!("../assets/snapshots/contact-form.json"))
+                .expect("contact snapshot");
+        if let Some(root) = contact
+            .get_mut("components")
+            .and_then(Value::as_array_mut)
+            .and_then(|components| {
+                components
+                    .iter_mut()
+                    .find(|item| item.get("id").and_then(Value::as_str) == Some("root"))
+            })
+        {
+            if let Some(children) = root.get_mut("children").and_then(Value::as_array_mut) {
+                children.push(json!("logo"));
             }
+        }
+        if let Some(components) = contact.get_mut("components").and_then(Value::as_array_mut) {
+            components.push(json!({
+                "id": "logo",
+                "component": "Image",
+                "src": "/f/demo/assets/logo.svg",
+                "alt": "标志"
+            }));
+        }
+        let services: Value =
+            serde_json::from_str(include_str!("../assets/snapshots/services.json"))
+                .expect("services snapshot");
+        let page1 = json!({
+            "name": "contact-form",
+            "title": "联系我们",
+            "snapshot": contact
         });
-        let about = json!({
-            "name": "about",
-            "title": "关于",
-            "snapshot": {
-                "surfaceId": "about",
-                "catalogId": "https://webxui.dev/catalogs/webxui/v1",
-                "dataModel": {},
-                "components": [
-                    { "id": "root", "component": "Column", "children": ["about-text"] },
-                    { "id": "about-text", "component": "Text", "text": "关于页面" }
-                ]
-            }
+        let page2 = json!({
+            "name": "services",
+            "title": "服务",
+            "snapshot": services
         });
-        files::save(&paths, "demo", None, &[home, about], None, None).expect("save");
+        files::save(&paths, "demo", None, &[page1, page2], None, None).expect("save");
         let asset_dir = assets::assets_dir(&paths, "demo");
         std::fs::create_dir_all(&asset_dir).expect("assets dir");
-        std::fs::write(asset_dir.join("logo.svg"), "<svg></svg>").expect("asset");
+        std::fs::write(asset_dir.join("logo.svg"), "<svg><rect/></svg>").expect("asset");
+
         let engine = Engine::spawn(paths.clone()).expect("engine");
         let entries = build_entries(&paths, &engine, "demo").expect("source export");
         let find = |name: &str| {
@@ -520,35 +562,33 @@ mod tests {
                 .find(|(path, _)| path == name)
                 .map(|(_, bytes)| String::from_utf8_lossy(bytes).to_string())
         };
-        assert!(find("src/routes/+page.svelte").is_some(), "missing entry route");
-        assert!(find("src/routes/about/+page.svelte").is_some(), "missing about route");
-        assert!(find("src/lib/pages/home.svelte").is_some(), "missing compiled page");
-        assert!(find("src/lib/components/Text.svelte").is_some(), "missing component source");
-        let page_source = find("src/lib/pages/home.svelte").expect("page source");
-        assert!(page_source.contains("/media/logo.svg"), "{page_source}");
-        assert!(!page_source.contains("/f/demo/assets/"), "{page_source}");
-        let asset = entries
-            .iter()
-            .find(|(path, _)| path == "static/media/logo.svg")
-            .expect("missing static asset");
-        assert_eq!(asset.1, b"<svg></svg>");
-        let route = find("src/routes/+page.svelte").expect("route");
-        assert!(route.contains("$lib/pages/home.svelte"), "{route}");
-        assert!(route.contains("$lib/data/home"), "{route}");
-        assert!(route.contains("bind:data"), "{route}");
-        let about_route = find("src/routes/about/+page.svelte").expect("about route");
-        assert!(!about_route.contains("bind:data"), "{about_route}");
-        assert!(find("src/lib/data/home.ts").is_some(), "missing home data module");
+        assert!(find("src/aot/build.ts").is_some(), "missing AOT builder");
+        assert!(find("src/aot/runtime/runtime-entry.ts").is_some(), "missing runtime source");
+        assert!(find("src/aot/base.css").is_some(), "missing AOT base CSS");
+        assert!(find("src/aot/config.ts").is_some(), "missing AOT project config");
+        assert!(find("src/components/Button.svelte").is_some(), "missing component source");
+        assert!(find("src/pages/contact-form/page.svelte").is_some(), "missing page shell");
+        assert!(
+            find("src/pages/contact-form/islands/i1.svelte").is_some(),
+            "missing island source"
+        );
+        assert!(find("src/data/contact-form.ts").is_some(), "missing data module");
+        assert!(
+            find("src/pages/contact-form/page.config.ts").is_some(),
+            "missing page config"
+        );
+        let config = find("src/pages/contact-form/page.config.ts").expect("page config");
+        assert!(config.contains("AotPageConfig"), "{config}");
+        assert!(config.contains("\"route\": \"/\""), "{config}");
         let package = find("package.json").expect("package.json");
-        assert!(package.contains("@sveltejs/kit"), "{package}");
-        assert!(package.contains("@sveltejs/adapter-static"), "{package}");
-        let svelte_config = find("svelte.config.js").expect("svelte config");
-        assert!(svelte_config.contains("adapter-static"), "{svelte_config}");
-        let layout_ts = find("src/routes/+layout.ts").expect("layout ts");
-        assert!(layout_ts.contains("prerender = true"), "{layout_ts}");
+        assert!(package.contains("tsx src/aot/build.ts"), "{package}");
+        assert!(package.contains("\"vite\""), "{package}");
+        assert!(package.contains("\"tsx\""), "{package}");
+        let html = find("public/media/logo.svg").expect("missing media asset");
+        assert!(html.contains("<svg"), "{html}");
 
-        if let Some(dump) = std::env::var_os("WEBXUI_SVELTE_EXPORT_DIR") {
-            let root = PathBuf::from(dump);
+        if let Some(dump) = std::env::var_os("WEBXUI_AOT_SOURCE_DIR") {
+            let root = std::path::PathBuf::from(dump);
             std::fs::create_dir_all(&root).expect("dump dir");
             for (entry_path, bytes) in &entries {
                 let target = root.join(entry_path);

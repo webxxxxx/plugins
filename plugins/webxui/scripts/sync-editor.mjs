@@ -171,7 +171,7 @@ for (const item of generated) {
 
 const sourceKitTarget = join(plugin, "package", "payload", "web", "source-kit.json");
 const sourceKitSource = join(webxui, ".scratch", "source-kit.json");
-const sourceKitWatchers = ["src/a2ui", "src/components", "src/forms", "src/runtime", "src/shared", "src/styles"];
+const sourceKitWatchers = ["src/a2ui", "src/components", "src/export", "src/forms", "src/host", "src/runtime", "src/shared", "source-kit"];
 const sourceKitMtime = Math.max(
   ...sourceKitWatchers.map((dir) => newestMtime(join(webxui, dir), /\.(ts|svelte|css)$/)),
 );
