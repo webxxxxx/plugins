@@ -234,10 +234,33 @@ fn parse_manual_models(items: &[Value]) -> Result<Vec<ManualModel>, String> {
             max_output_tokens: positive_u64(root, "max_output_tokens", index)?,
             input_modalities,
             reasoning_efforts,
+            params: parse_params(root.get("params"), &format!("models[{index}].params"))?,
             api_capabilities,
         });
     }
     Ok(models)
+}
+
+fn parse_params(value: Option<&Value>, path: &str) -> Result<Map<String, Value>, String> {
+    let Some(value) = value else {
+        return Ok(Map::new());
+    };
+    if value.is_null() {
+        return Ok(Map::new());
+    }
+    let object = match value {
+        Value::Object(object) => object.clone(),
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(object)) => object,
+            Ok(_) => return Err(format!("openai {path} 必须是 JSON 对象")),
+            Err(error) => return Err(format!("openai {path} 不是合法 JSON 对象：{error}")),
+        },
+        _ => return Err(format!("openai {path} 必须是对象或 JSON 字符串")),
+    };
+    if object.keys().any(|key| key.trim().is_empty()) {
+        return Err(format!("openai {path} 的参数名不能为空"));
+    }
+    Ok(object)
 }
 
 fn parse_reasoning_efforts(value: &Value, path: &str) -> Result<Vec<ReasoningEffort>, String> {
@@ -264,14 +287,16 @@ fn parse_reasoning_efforts(value: &Value, path: &str) -> Result<Vec<ReasoningEff
             Some(Value::String(text)) => text.trim().to_string(),
             Some(_) => return Err(format!("openai {path}[{index}].value 必须是字符串")),
         };
-        if level != "off" && effort_value.is_empty() {
+        let params = parse_params(root.get("params"), &format!("{path}[{index}].params"))?;
+        if level != "off" && effort_value.is_empty() && params.is_empty() {
             return Err(format!(
-                "openai {path}[{index}].value 不能为空：只有 off 可以留空"
+                "openai {path}[{index}].value 不能为空：只有 off 可以留空；非 off 档位需填写 value 或 params"
             ));
         }
         efforts.push(ReasoningEffort {
             level,
             value: effort_value,
+            params,
         });
     }
     if !efforts.is_empty() && !efforts.iter().any(|effort| effort.level != "off") {

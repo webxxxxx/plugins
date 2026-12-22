@@ -21,6 +21,8 @@ pub(super) struct ReasoningEffort {
     pub level: String,
     #[serde(default)]
     pub value: String,
+    #[serde(default)]
+    pub params: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -34,6 +36,9 @@ pub(super) struct ManualModel {
     pub input_modalities: Option<Vec<String>>,
     /// `None` 沿用 `/models` 的推理等级；`Some(vec![])` 显式关闭。
     pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
+    /// 该模型每次请求都要合并的额外顶层参数，键名任意。
+    #[serde(default)]
+    pub params: Map<String, Value>,
     pub api_capabilities: Option<Value>,
 }
 
@@ -149,6 +154,7 @@ impl ProviderRegistry {
                 max_output_tokens: None,
                 input_modalities: None,
                 reasoning_efforts: None,
+                params: Map::new(),
                 api_capabilities: None,
             }],
         }
@@ -314,39 +320,61 @@ impl ProviderRegistry {
         self.default_reasoning_tier(&profile, &model_id)
     }
 
-    /// 把会话选择的推理档位解析成协议要发送的参数值。
+    /// 把会话选择解析成协议推理参数值与要合并进请求体的额外参数。
     ///
-    /// - 未选择档位时回退 `/models` 的模型默认等级；
-    /// - 模型显式声明 `reasoning_efforts` 时按其中的 value 映射，空值（通常是 off）不发送；
-    /// - 未声明映射时按档位名原样发送，off 同样不发送。
+    /// - 模型 `params` 始终生效；选中档位（或 `/models` 默认档位）的 `params` 覆盖模型参数；
+    /// - 模型显式声明 `reasoning_efforts` 时按其中的 value 映射，空值不发送协议推理参数；
+    /// - 未声明映射时按档位名原样发送，off 不发送。
+    pub(super) fn generation_params(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        selected: Option<&str>,
+    ) -> (Option<String>, Map<String, Value>) {
+        let Some(profile) = self.resolve(provider).ok() else {
+            return (None, Map::new());
+        };
+        let model_id = profile.model(model);
+        let entry = profile.models.iter().find(|entry| entry.id == model_id);
+        let mut params = Map::new();
+        if let Some(entry) = entry {
+            params.extend(entry.params.clone());
+        }
+        let tier = selected
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.default_reasoning_tier(&profile, &model_id));
+        let Some(tier) = tier else {
+            return (None, params);
+        };
+        if let Some(entry) = entry {
+            if let Some(efforts) = &entry.reasoning_efforts {
+                if efforts.is_empty() {
+                    return (None, params);
+                }
+                let Some(effort) = efforts.iter().find(|effort| effort.level == tier) else {
+                    return (None, params);
+                };
+                params.extend(effort.params.clone());
+                let value = effort.value.trim();
+                return ((!value.is_empty()).then(|| value.to_string()), params);
+            }
+        }
+        if tier == "off" {
+            (None, params)
+        } else {
+            (Some(tier), params)
+        }
+    }
+
     pub(super) fn reasoning_wire_value(
         &self,
         provider: Option<&str>,
         model: Option<&str>,
         selected: Option<&str>,
     ) -> Option<String> {
-        let profile = self.resolve(provider).ok()?;
-        let model_id = profile.model(model);
-        let tier = selected
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or_else(|| self.default_reasoning_tier(&profile, &model_id))?;
-        if let Some(entry) = profile.models.iter().find(|entry| entry.id == model_id) {
-            if let Some(efforts) = &entry.reasoning_efforts {
-                if efforts.is_empty() {
-                    return None;
-                }
-                let matched = efforts.iter().find(|effort| effort.level == tier)?;
-                let value = matched.value.trim();
-                return (!value.is_empty()).then(|| value.to_string());
-            }
-        }
-        if tier == "off" {
-            None
-        } else {
-            Some(tier)
-        }
+        self.generation_params(provider, model, selected).0
     }
 
     pub(super) async fn catalog_json(&self, refresh: bool) -> Result<Value, String> {

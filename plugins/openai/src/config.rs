@@ -46,9 +46,10 @@ const ALLOWED_MODEL_KEYS: &[&str] = &[
     "max_output_tokens",
     "input_modalities",
     "reasoning_efforts",
+    "params",
     "api_capabilities",
 ];
-const ALLOWED_EFFORT_KEYS: &[&str] = &["level", "value"];
+const ALLOWED_EFFORT_KEYS: &[&str] = &["level", "value", "params"];
 const MODALITIES: &[&str] = &["text", "image"];
 
 /// provider id 的形状：小写字母数字开头，后面可以带 `_` `-`。
@@ -62,11 +63,13 @@ pub struct Config {
 }
 
 /// 一个模型档位与它在协议上发送的 API 参数值。`off` 的 `value` 可为空：
-/// 空值表示不传推理参数；非 off 档位必须给出非空参数值。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 空值表示不传推理参数；非 off 档位须给出非空参数值或非空 `params`。
+#[derive(Debug, Clone, PartialEq)]
 pub struct ReasoningEffort {
     pub level: String,
     pub value: String,
+    /// 选中该档位时合并进请求体的额外顶层参数；键名任意。
+    pub params: BTreeMap<String, Value>,
 }
 
 /// provider 配置的一个模型；`None` 字段沿用 `/models` 返回的元数据。
@@ -81,6 +84,8 @@ pub struct ManualModel {
     pub input_modalities: Option<Vec<String>>,
     /// `None` 沿用 `/models` 的推理等级；`Some(vec![])` 显式关闭推理等级。
     pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
+    /// 始终合并进该模型请求体的额外顶层参数；键名任意。
+    pub params: BTreeMap<String, Value>,
     pub api_capabilities: Option<Value>,
 }
 
@@ -134,6 +139,7 @@ impl Provider {
                 max_output_tokens: None,
                 input_modalities: None,
                 reasoning_efforts: None,
+                params: BTreeMap::new(),
                 api_capabilities: None,
             }],
         }
@@ -497,6 +503,7 @@ fn parse_manual_models(
                 root.get("reasoning_efforts"),
                 &format!("{item_path}.reasoning_efforts"),
             )?,
+            params: parse_params(root.get("params"), &format!("{item_path}.params"))?,
             api_capabilities: parse_api_capabilities(
                 root.get("api_capabilities"),
                 &format!("{item_path}.api_capabilities"),
@@ -547,14 +554,16 @@ fn parse_reasoning_efforts(
             Some(Value::String(text)) => text.trim().to_string(),
             Some(_) => return Err(format!("{item_path}.value must be a string")),
         };
-        if level != "off" && effort_value.is_empty() {
+        let params = parse_params(root.get("params"), &format!("{item_path}.params"))?;
+        if level != "off" && effort_value.is_empty() && params.is_empty() {
             return Err(format!(
-                "{item_path}.value 不能为空：只有 off 可以留空表示不传推理参数"
+                "{item_path}.value 不能为空：只有 off 可以留空；非 off 档位需填写 value 或 params"
             ));
         }
         efforts.push(ReasoningEffort {
             level: level.to_string(),
             value: effort_value,
+            params,
         });
     }
     if !efforts.is_empty() && !efforts.iter().any(|entry| entry.level != "off") {
@@ -563,6 +572,32 @@ fn parse_reasoning_efforts(
         ));
     }
     Ok(Some(efforts))
+}
+
+fn parse_params(value: Option<&Value>, path: &str) -> Result<BTreeMap<String, Value>, String> {
+    let Some(value) = value else {
+        return Ok(BTreeMap::new());
+    };
+    if value.is_null() {
+        return Ok(BTreeMap::new());
+    }
+    let object = match value {
+        Value::Object(object) => object.clone(),
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(object)) => object,
+            Ok(_) => return Err(format!("{path}: must be a JSON object")),
+            Err(error) => return Err(format!("{path}: invalid JSON object: {error}")),
+        },
+        _ => return Err(format!("{path}: must be an object or a JSON object string")),
+    };
+    let mut params = BTreeMap::new();
+    for (key, value) in object {
+        if key.trim().is_empty() {
+            return Err(format!("{path}: parameter name must not be empty"));
+        }
+        params.insert(key, value);
+    }
+    Ok(params)
 }
 
 fn parse_api_capabilities(value: Option<&Value>, path: &str) -> Result<Option<Value>, String> {
@@ -1080,6 +1115,44 @@ mod tests {
             disabled.providers[0].models[0].reasoning_efforts,
             Some(vec![])
         );
+    }
+
+    #[test]
+    fn model_and_effort_params_accept_objects_or_json_text() {
+        let config = parsed(json!({"providers": [{
+            "id": "qwen", "base_url": "https://example.com/v1",
+            "models": [{
+                "id": "qwen-plus", "default": true,
+                "params": {"enable_thinking": true, "thinking_budget": 4096},
+                "reasoning_efforts": [
+                    {"level": "off", "value": "", "params": {"enable_thinking": false}},
+                    {"level": "high", "value": "", "params": "{\"enable_thinking\":true,\"thinking_budget\":8192}"}
+                ]
+            }]
+        }]}))
+        .expect("params config");
+        let model = &config.providers[0].models[0];
+        assert_eq!(model.params["enable_thinking"], true);
+        assert_eq!(model.params["thinking_budget"], 4096);
+        let efforts = model.reasoning_efforts.as_ref().expect("efforts");
+        assert_eq!(efforts[1].value, "");
+        assert_eq!(efforts[1].params["thinking_budget"], 8192);
+
+        let bad = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "default": true, "params": ["enable_thinking"]}]
+        }]}))
+        .expect_err("params array");
+        assert!(bad.contains("params"), "{bad}");
+
+        let empty = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "default": true, "reasoning_efforts": [
+                {"level": "high", "value": ""}
+            ]}]
+        }]}))
+        .expect_err("empty value without params");
+        assert!(empty.contains("params"), "{empty}");
     }
 
     #[test]

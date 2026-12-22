@@ -177,7 +177,13 @@
             "ref": "ReasoningEffort"
           },
           "titleKey": "level",
-          "description": "推理等级数组，可添加、删除并修改档位名与 API 参数值。例如档位 max 的值可以是 xhigh；off 留空表示不发送推理参数。不声明沿用 /models 返回的等级；空数组表示该模型不提供推理等级。"
+          "description": "推理等级数组，可添加、删除并修改档位名、API 参数值和该档位的额外请求参数。例如档位 max 的值可以是 xhigh；off 留空表示不发送协议推理参数。不声明沿用 /models 返回的等级；空数组表示该模型不提供推理等级。"
+        },
+        {
+          "key": "params",
+          "label": "额外请求参数（JSON 对象）",
+          "type": "text",
+          "description": "合并进该模型 Chat/Responses 请求体的额外顶层参数，键名任意、值保持 JSON 类型，例如 {\"enable_thinking\": true, \"thinking_budget\": 4096}；Agent 流式与 openai.chat/openai.responses 都生效，调用方显式传入的同名字段优先，不能覆盖协议关键字段。"
         }
       ]
     },
@@ -196,7 +202,13 @@
           "key": "value",
           "label": "API 参数值",
           "type": "string",
-          "description": "该档位在协议请求中发送的 API 参数值，可修改；只有 off 可以留空（表示不发送推理参数）。"
+          "description": "该档位在协议请求中发送的 API 参数值，可修改；只有 off 可以留空。非 off 档位需填写 value 或 params。"
+        },
+        {
+          "key": "params",
+          "label": "档位请求参数（JSON 对象）",
+          "type": "text",
+          "description": "Agent 选中该档位时合并进请求体的额外顶层参数，键名任意、值保持 JSON 类型，例如 {\"enable_thinking\": false} 或 {\"thinking\": {\"type\": \"enabled\"}}；会覆盖模型的同名 params，不能覆盖协议关键字段。"
         }
       ]
     }

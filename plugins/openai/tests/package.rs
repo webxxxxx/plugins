@@ -126,24 +126,28 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         "max_output_tokens",
         "input_modalities",
         "reasoning_efforts",
+        "params",
     ] {
         assert!(model_fields.contains_key(key), "model schema is missing {key}");
     }
     assert_eq!(model_fields["default"]["type"], "bool");
     assert_eq!(model_fields["default"]["default"], false);
+    assert_eq!(model_fields["params"]["type"], "text");
     assert_eq!(model_fields["reasoning_efforts"]["type"], "array");
     assert_eq!(
         model_fields["reasoning_efforts"]["items"]["ref"], "ReasoningEffort"
     );
     let effort_fields = field_list(&definitions["ReasoningEffort"]);
-    for key in ["level", "value"] {
+    for key in ["level", "value", "params"] {
         assert!(effort_fields.contains_key(key), "effort schema is missing {key}");
     }
     assert_eq!(effort_fields["level"]["type"], "string");
     assert_eq!(effort_fields["value"]["type"], "string");
+    assert_eq!(effort_fields["params"]["type"], "text");
     let provider = &config.providers[0];
     assert_eq!(provider.id, "openai");
     assert_eq!(provider.base_url, "https://api.openai.com/v1");
     assert!(provider.models[0].default);
+    assert!(provider.models[0].params.is_empty());
     assert_eq!(config.default_provider.as_deref(), Some("openai"));
 }

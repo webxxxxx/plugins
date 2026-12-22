@@ -73,13 +73,18 @@ impl AgentPlugin {
                 .providers
                 .supports_native_deferred(selection.provider.as_deref(), model.as_deref());
         let policy = context_policy_for_window(&self.config, context_window);
-        // 会话里保存/展示的是推理档位；发给 provider 前按模型配置映射成协议参数值。
+        // 会话里保存/展示的是推理档位；发给 provider 前按模型配置映射成协议参数值，
+        // 并把模型/档位配置的额外请求参数合并进 extra（会话级 extra 覆盖配置默认）。
         let mut request_selection = selection;
-        request_selection.reasoning_effort = self.providers.reasoning_wire_value(
+        let (reasoning_effort, mut extra) = self.providers.generation_params(
             request_selection.provider.as_deref(),
             model.as_deref(),
             request_selection.reasoning_effort.as_deref(),
         );
+        request_selection.reasoning_effort = reasoning_effort;
+        let user_extra = std::mem::take(&mut request_selection.extra);
+        extra.extend(user_extra);
+        request_selection.extra = extra;
         session.set_model_selection(request_selection);
         session.set_context_policy(policy);
         session.set_native_deferred_tools(native_deferred);

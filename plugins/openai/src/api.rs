@@ -217,11 +217,20 @@ fn manual_models_json(models: &[ManualModel]) -> Value {
                             efforts
                                 .iter()
                                 .map(|effort| {
-                                    json!({"level": effort.level, "value": effort.value})
+                                    let mut entry = Map::new();
+                                    entry.insert("level".to_string(), json!(effort.level));
+                                    entry.insert("value".to_string(), json!(effort.value));
+                                    if !effort.params.is_empty() {
+                                        entry.insert("params".to_string(), json!(effort.params));
+                                    }
+                                    Value::Object(entry)
                                 })
                                 .collect(),
                         ),
                     );
+                }
+                if !model.params.is_empty() {
+                    object.insert("params".to_string(), json!(model.params));
                 }
                 if let Some(api_capabilities) = &model.api_capabilities {
                     object.insert("api_capabilities".to_string(), api_capabilities.clone());
@@ -395,6 +404,7 @@ fn chat_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value, 
     default_model(&mut body, &provider.default_model);
     // A one-shot hook has one stdout at the end; there is nothing to stream to.
     body.insert("stream".to_string(), Value::Bool(false));
+    apply_model_params(&mut body, provider);
     Ok(Value::Object(body))
 }
 
@@ -412,7 +422,32 @@ fn embed_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value,
 fn responses_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value, String> {
     let mut body = request_body(object);
     inline_blobs(&mut body)?;
-    svcd_llm::build_responses_json_body(body, &provider.default_model)
+    let value = svcd_llm::build_responses_json_body(body, &provider.default_model)?;
+    match value {
+        Value::Object(mut object) => {
+            apply_model_params(&mut object, provider);
+            Ok(Value::Object(object))
+        }
+        value => Ok(value),
+    }
+}
+
+/// 把配置模型上的 `params` 作为请求默认值合并；调用方显式传入的同名字段优先。
+fn apply_model_params(body: &mut Map<String, Value>, provider: &Provider) {
+    let model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(provider.default_model.as_str());
+    let Some(entry) = provider.models.iter().find(|entry| entry.id == model) else {
+        return;
+    };
+    for (key, value) in &entry.params {
+        if !body.contains_key(key) {
+            body.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 fn default_model(body: &mut Map<String, Value>, model: &str) {
@@ -948,6 +983,7 @@ mod tests {
                     max_output_tokens: None,
                     input_modalities: None,
                     reasoning_efforts: None,
+                    params: Default::default(),
                     api_capabilities: None,
                 },
                 ManualModel {
@@ -961,6 +997,7 @@ mod tests {
                         svcd_llm_provider_effort("low", "low"),
                         svcd_llm_provider_effort("high", "xhigh"),
                     ]),
+                    params: Default::default(),
                     api_capabilities: None,
                 },
             ],
@@ -995,6 +1032,7 @@ mod tests {
         crate::config::ReasoningEffort {
             level: level.to_string(),
             value: value.to_string(),
+            params: Default::default(),
         }
     }
 

@@ -95,6 +95,43 @@
 }
 ```
 
+第三方 OpenAI 兼容服务（千问 DashScope compatible-mode、智谱 BigModel 等）用同一套字段，不需要新增配置键；服务特有的请求参数放在模型的 `params` 中，推理档位对应的参数名和值放在 `reasoning_efforts[].params`：
+
+```json
+{
+  "providers": [
+    {
+      "id": "qwen",
+      "name": "千问",
+      "api_format": "chat_completions",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key": "sk-…",
+      "models": [{
+        "id": "qwen-plus",
+        "default": true,
+        "params": { "enable_thinking": true, "thinking_budget": 4096 },
+        "reasoning_efforts": [
+          { "level": "off", "value": "", "params": { "enable_thinking": false } },
+          { "level": "high", "value": "", "params": { "enable_thinking": true, "thinking_budget": 8192 } }
+        ]
+      }]
+    },
+    {
+      "id": "zhipu",
+      "name": "智谱",
+      "api_format": "chat_completions",
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "api_key": "sk-…",
+      "models": [{
+        "id": "glm-4.5",
+        "default": true,
+        "params": { "thinking": { "type": "enabled" } }
+      }]
+    }
+  ]
+}
+```
+
 顶层只有 `providers` 和 `default_provider`；旧形状的顶层默认值、`apis`、`default_api` 已删除，不做兼容。
 
 | 键 | 规则 |
@@ -105,8 +142,8 @@
 | provider.`api_key` | 可留空；空时回退到环境变量 `OPENAI_API_KEY`。两处都没有时调用报错并点名这两个位置。 |
 | provider.`organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
 | provider.`api_format` | `chat_completions`（默认）/ `anthropic_messages` / `responses`；描述该 provider 的协议格式，供 Agent 等流式调用方选择。 |
-| provider.`models` | 模型数组，必填且至少一项；每个 provider 必须恰好有一个模型标记 `default: true` 作为默认模型（`chat` / `responses` 未传 `model` 时和 Agent 新会话使用）。Agent 聊天框只列出这里配置的模型，`/models` 只用于按 `id` 补齐未填写的参数。字段：`id`（必填）、`default`（布尔，默认 false，恰好一个为 true）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
-| model.`reasoning_efforts` | 推理等级数组，可添加、删除并修改档位名与 API 参数值，例如 `[{"level":"high","value":"xhigh"}]`。档位名不能为空且不能重复，常用 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，也可以填写自定义名称；只有 `off` 的 `value` 可留空（表示不发送推理参数）；声明时至少要有一个 `off` 以外的档位。不声明沿用 `/models` 的 `effort.supported_levels`（按档位名发送）；空数组表示该模型不提供推理等级。语义对齐 DSH 的 `reasoningEfforts` map；宿主 config schema v2 不支持动态键 map，因此这里用对象数组表达。 |
+| provider.`models` | 模型数组，必填且至少一项；每个 provider 必须恰好有一个模型标记 `default: true` 作为默认模型（`chat` / `responses` 未传 `model` 时和 Agent 新会话使用）。Agent 聊天框只列出这里配置的模型，`/models` 只用于按 `id` 补齐未填写的参数。字段：`id`（必填）、`default`（布尔，默认 false，恰好一个为 true）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、`params`（可选 JSON 对象，键名任意、值保持 JSON 类型，作为 Chat/Responses 请求默认参数合并；Agent 流式与 `openai.chat`/`openai.responses` 都生效，调用方显式参数优先，不能覆盖协议关键字段）、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
+| model.`reasoning_efforts` | 推理等级数组，可添加、删除并修改档位名与 API 参数值，例如 `[{"level":"high","value":"xhigh"}]`。档位名不能为空且不能重复，常用 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，也可以填写自定义名称；`value` 是协议默认推理字段（如 Chat Completions 的 `reasoning_effort`）的参数值，只有 `off` 可以留空；非 off 档位需填写 `value` 或 `params`。可选 `params` 是该档位选中时合并进请求体的额外 JSON 对象，键名任意、值保持 JSON 类型（如千问 `enable_thinking` / `thinking_budget`、智谱 `thinking`），会覆盖模型的同名 `params`，但不能覆盖协议关键字段。声明时至少要有一个 `off` 以外的档位。不声明沿用 `/models` 的 `effort.supported_levels`（按档位名发送）；空数组表示该模型不提供推理等级。语义对齐 DSH 的 `reasoningEfforts` map；宿主 config schema v2 不支持动态键 map，因此这里用对象数组表达。 |
 | provider.`embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
 | provider.`image_model` | `image` 没有传 `model` 时使用；缺省 `gpt-image-1`。兼容服务填它自己的模型名。 |
 | provider.`timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
@@ -245,7 +282,7 @@ Embeddings。必填 `input`（字符串或数组）；`model` 缺省用 `embeddi
 
 无必填参数，不联网、不返回 API Key。返回 `default_provider`、`default_model`（默认 provider 标记 `default: true` 的模型 id）与 `providers`
 数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`、
-`has_api_key`、`timeout_ms` 和 `models` 配置（含 `default` 与 `reasoning_efforts`）。
+`has_api_key`、`timeout_ms` 和 `models` 配置（含 `default`、`params` 与 `reasoning_efforts`）。
 
 ### `openai.responses`
 

@@ -233,10 +233,11 @@ fn providers_lists_configured_entries_without_exposing_keys() {
                 {"id": "ds", "name": "DeepSeek", "api_format": "anthropic_messages",
                  "base_url": "https://api.deepseek.com/anthropic",
                  "api_key": "sk-ds",
-                 "models": [{"id": "deepseek-flash", "default": true, "reasoning_efforts": [
+                 "models": [{"id": "deepseek-flash", "default": true, "params": {"enable_thinking": true},
+                    "reasoning_efforts": [
                     {"level": "low", "value": "low"},
                     {"level": "high", "value": "high"},
-                    {"level": "max", "value": "xhigh"}
+                    {"level": "max", "value": "xhigh", "params": {"thinking_budget": 8192}}
                  ]}]},
                 {"id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-oai",
                  "models": [{"id": "oai-model", "default": true}]}
@@ -261,7 +262,9 @@ fn providers_lists_configured_entries_without_exposing_keys() {
     assert_eq!(ds["api_format"], "anthropic_messages");
     assert!(ds.get("reasoning").is_none(), "推理等级挂在模型上，不在 provider 外层");
     assert_eq!(ds["models"][0]["default"], true);
+    assert_eq!(ds["models"][0]["params"]["enable_thinking"], true);
     assert_eq!(ds["models"][0]["reasoning_efforts"][2]["value"], "xhigh");
+    assert_eq!(ds["models"][0]["reasoning_efforts"][2]["params"]["thinking_budget"], 8192);
     assert!(
         ds.get("api_key").is_none(),
         "providers must not expose keys"
@@ -361,6 +364,46 @@ fn responses_sends_the_body_to_the_responses_path() {
     let body: Value = serde_json::from_str(&request.body).expect("body json");
     assert_eq!(body["stream"], false);
     assert_eq!(body["input"], "hello");
+}
+
+#[test]
+fn model_params_are_request_defaults_and_explicit_arguments_win() {
+    let (base_url, server) = serve_once("200 OK", r#"{"id":"chatcmpl-1","choices":[]}"#);
+    let config = openai::config::parse(
+        &json!({
+            "providers": [{
+                "id": "qwen",
+                "base_url": base_url,
+                "api_key": "sk-qwen",
+                "models": [{
+                    "id": "qwen-plus",
+                    "default": true,
+                    "params": {
+                        "enable_thinking": true,
+                        "thinking_budget": 4096,
+                        "nested": {"mode": "custom"}
+                    }
+                }]
+            }]
+        })
+        .to_string(),
+    )
+    .expect("config");
+    let api = Api::new(config).expect("api");
+    let _ = runtime()
+        .block_on(api.call(
+            "chat",
+            &json!({
+                "messages": [{"role": "user", "content": "hi"}],
+                "enable_thinking": false
+            }),
+        ))
+        .expect("chat");
+    let request = server.join().expect("server");
+    let body: Value = serde_json::from_str(&request.body).expect("body json");
+    assert_eq!(body["enable_thinking"], false, "调用方显式参数优先");
+    assert_eq!(body["thinking_budget"], 4096);
+    assert_eq!(body["nested"]["mode"], "custom");
 }
 
 #[test]

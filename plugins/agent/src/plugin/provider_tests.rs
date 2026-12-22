@@ -388,6 +388,86 @@ fn model_catalog_metadata_persists_across_restart() {
 }
 
 #[test]
+fn model_and_effort_params_merge_into_chat_request() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    let (base_url, requests) = start_text_model_capture(3);
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "providers": [{
+                "id": "default",
+                "api_key": "sk-test",
+                "base_url": base_url,
+                "models": [{
+                    "id": "qwen-plus",
+                    "default": true,
+                    "params": {"enable_thinking": true, "thinking_budget": 4096, "nested": {"mode": "custom"}},
+                    "reasoning_efforts": [
+                        {"level": "off", "value": "", "params": {"enable_thinking": false}},
+                        {"level": "high", "value": "", "params": {"enable_thinking": true, "thinking_budget": 8192}}
+                    ]
+                }]
+            }],
+            "default_provider": "default"
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
+    let _ = call_json(&mut plugin, "provider_catalog", &json!({}));
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    call_json(
+        &mut plugin,
+        "session_set_options",
+        &json!({
+            "session_id": session_id,
+            "provider": "default",
+            "model": "qwen-plus",
+            "reasoning_effort": "high"
+        }),
+    );
+    call_json(&mut plugin, "chat", &json!({"prompt": "hello params"}));
+    let _ = wait_idle(&mut plugin);
+    let mut chat_request = None;
+    for _ in 0..3 {
+        let request = requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("model request");
+        if request.contains("POST /v1/chat/completions")
+            && request.contains("hello params")
+            && request.contains("\"thinking_budget\":8192")
+        {
+            chat_request = Some(request);
+        }
+    }
+    let chat_request = chat_request.expect("chat request");
+    assert!(
+        chat_request.contains("\"enable_thinking\":true"),
+        "档位 params 应覆盖模型默认参数：{chat_request}"
+    );
+    assert!(
+        chat_request.contains("\"thinking_budget\":8192"),
+        "自定义参数名与 JSON 数字应原样发送：{chat_request}"
+    );
+    assert!(
+        chat_request.contains("\"nested\":{\"mode\":\"custom\"}"),
+        "嵌套 JSON 参数应原样发送：{chat_request}"
+    );
+    assert!(
+        !chat_request.contains("\"reasoning_effort\""),
+        "该档位 value 为空时只发送 params，不发送协议推理字段：{chat_request}"
+    );
+}
+
+#[test]
 fn session_model_selection_routes_requests_and_persists() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");
@@ -455,7 +535,10 @@ fn session_model_selection_routes_requests_and_persists() {
         let request = requests
             .recv_timeout(Duration::from_secs(5))
             .expect("model request");
-        if request.contains("POST /v1/chat/completions") && request.contains("hello") {
+        if request.contains("POST /v1/chat/completions")
+            && request.contains("hello")
+            && request.contains("\"thinking\":{\"type\":\"disabled\"}")
+        {
             chat_request = Some(request);
         }
     }
