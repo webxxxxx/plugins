@@ -451,6 +451,82 @@ impl AgentPlugin {
         })
     }
 
+    pub(super) fn cleanup_session_attachments(
+        &self,
+        session_id: SessionId,
+        deleted_paths: &[String],
+    ) {
+        let attachments_root = self.data_dir.join("attachments");
+        let remaining: HashSet<String> = {
+            let overrides = self
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            overrides
+                .sessions
+                .values()
+                .flat_map(|entry| entry.user_attachments.iter().flatten())
+                .map(|attachment| attachment.path.replace('\\', "/"))
+                .collect()
+        };
+        let session_dir = attachments_root.join(session_id.to_string());
+        let mut candidates: HashSet<String> = deleted_paths
+            .iter()
+            .map(|path| path.replace('\\', "/"))
+            .collect();
+        if let Ok(entries) = std::fs::read_dir(&session_dir) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if entry.path().is_file() {
+                        candidates.insert(format!("attachments/{session_id}/{name}"));
+                    }
+                }
+            }
+        }
+        let mut dirs = HashSet::from([session_dir]);
+        for relative in candidates {
+            if remaining.contains(&relative) {
+                continue;
+            }
+            let path = Path::new(&relative);
+            if path.is_absolute()
+                || !path.starts_with("attachments")
+                || path.components().any(|component| {
+                    matches!(
+                        component,
+                        std::path::Component::ParentDir
+                            | std::path::Component::RootDir
+                            | std::path::Component::Prefix(_)
+                    )
+                })
+            {
+                continue;
+            }
+            let file = self.data_dir.join(path);
+            if let Some(parent) = file.parent() {
+                dirs.insert(parent.to_path_buf());
+            }
+            if file.is_file() {
+                if let Err(error) = std::fs::remove_file(&file) {
+                    log_warn!("清理会话附件失败 {}：{error}", file.display());
+                }
+            }
+        }
+        for directory in dirs {
+            if directory == attachments_root || !directory.starts_with(&attachments_root) {
+                continue;
+            }
+            let empty = std::fs::read_dir(&directory)
+                .ok()
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(false);
+            if empty {
+                if let Err(error) = std::fs::remove_dir(&directory) {
+                    log_warn!("清理会话附件目录失败 {}：{error}", directory.display());
+                }
+            }
+        }
+    }
 }
 
 /// 内部附件新位置在插件 data 目录；旧工作区 `attachments/...` 仍可作为回退读取。

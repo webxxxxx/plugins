@@ -41,14 +41,28 @@ impl AgentPlugin {
                 return Err(format!("会话不存在：{id}"));
             }
             self.bridge.remove_session_policy(id);
-            {
+            let deleted_attachments = {
                 let mut overrides = self
                     .session_overrides
                     .lock()
                     .expect("session override lock poisoned");
+                let paths = overrides
+                    .sessions
+                    .get(&id.to_string())
+                    .map(|entry| {
+                        entry
+                            .user_attachments
+                            .iter()
+                            .flatten()
+                            .map(|attachment| attachment.path.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 overrides.sessions.remove(&id.to_string());
-            }
+                paths
+            };
             self.save_session_overrides()?;
+            self.cleanup_session_attachments(id, &deleted_attachments);
             {
                 let mut index = self
                     .session_index

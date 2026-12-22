@@ -2003,6 +2003,91 @@
     }
 
     #[test]
+    fn plugin_session_delete_cleans_session_attachments() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_a = state["session_id"].as_str().expect("session").to_string();
+        let upload = |plugin: &mut AgentPlugin, session: &str, name: &str, text: &str| {
+            call_json(
+                plugin,
+                "attachment_upload",
+                &json!({
+                    "session_id": session,
+                    "name": name,
+                    "mime": "text/plain",
+                    "data_base64": base64::engine::general_purpose::STANDARD.encode(text),
+                }),
+            )
+        };
+        let orphan = upload(&mut plugin, &session_a, "orphan.txt", "orphan");
+        let shared = upload(&mut plugin, &session_a, "shared.txt", "shared");
+        let orphan_file = temp
+            .path()
+            .join(orphan["attachment"]["path"].as_str().expect("orphan path"));
+        let shared_file = temp
+            .path()
+            .join(shared["attachment"]["path"].as_str().expect("shared path"));
+        assert!(orphan_file.is_file());
+        assert!(shared_file.is_file());
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-b"}));
+        let created = call_json(&mut plugin, "session_new", &json!({"project": "proj-b"}));
+        let session_b = created["session_id"].as_str().expect("new session").to_string();
+        assert_ne!(session_b, session_a);
+        let other = upload(&mut plugin, &session_b, "other.txt", "other");
+        let other_file = temp
+            .path()
+            .join(other["attachment"]["path"].as_str().expect("other path"));
+        assert!(other_file.is_file());
+        {
+            let mut overrides = plugin
+                .session_overrides
+                .lock()
+                .expect("session override lock poisoned");
+            let entry = overrides.sessions.entry(session_b.clone()).or_default();
+            entry.user_attachments.push(vec![
+                serde_json::from_value(shared["attachment"].clone()).expect("attachment info"),
+            ]);
+        }
+        plugin.save_session_overrides().expect("save overrides");
+        call_json(
+            &mut plugin,
+            "session_delete",
+            &json!({"session_id": session_a}),
+        );
+        assert!(!orphan_file.exists());
+        assert!(shared_file.is_file());
+        assert!(temp
+            .path()
+            .join("attachments")
+            .join(&session_a)
+            .is_dir());
+        assert!(other_file.is_file());
+        call_json(
+            &mut plugin,
+            "session_delete",
+            &json!({"session_id": session_b}),
+        );
+        assert!(!shared_file.exists());
+        assert!(!other_file.exists());
+        assert!(!temp
+            .path()
+            .join("attachments")
+            .join(&session_a)
+            .exists());
+        assert!(!temp
+            .path()
+            .join("attachments")
+            .join(&session_b)
+            .exists());
+    }
+
+    #[test]
     fn plugin_chat_steer_merges_message_into_running_turn() {
         let temp = tempfile::tempdir().expect("tempdir");
         let (base_url, entered, release) = start_steer_model();
