@@ -112,16 +112,20 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
         .expect("flash");
     assert_eq!(flash["name"], "Flash 手动");
     assert_eq!(flash["source"], "merged");
-    assert_eq!(flash["effort_levels"][2], "max");
-    assert_eq!(flash["default_effort"], "high");
+    assert!(
+        flash["effort_levels"].as_array().expect("levels").is_empty(),
+        "未配置 reasoning_efforts 时不使用 /models 返回的推理等级：{flash}"
+    );
+    assert!(flash.get("default_effort").is_none());
     let manual = models
         .iter()
         .find(|model| model["id"] == "manual-model")
         .expect("manual model");
     assert_eq!(manual["source"], "manual");
+    assert_eq!(manual["effort_levels"], json!(["low", "high"]));
     assert!(
         manual.get("default_effort").is_none(),
-        "手动模型未从 /models 拿到默认等级时不硬设默认：{manual}"
+        "未配置默认等级时不硬设默认：{manual}"
     );
     let text = catalog.to_string();
     assert!(!text.contains("sk-flat") && !text.contains("sk-alt"));

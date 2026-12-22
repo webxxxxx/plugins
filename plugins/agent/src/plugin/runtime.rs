@@ -136,10 +136,16 @@ impl AgentPlugin {
             .clone()
             .or_else(|| profile.as_ref().map(|profile| profile.default_model.clone()))
             .unwrap_or_default();
-        let reasoning_effort = selection.reasoning_effort.clone().or_else(|| {
-            self.providers
-                .model_default_effort(selection.provider.as_deref(), Some(model.as_str()))
-        });
+        let mut reasoning_effort = selection.reasoning_effort.clone();
+        if let Some(effort) = reasoning_effort.as_deref() {
+            let valid = self
+                .providers
+                .model_effort_levels(selection.provider.as_deref(), Some(model.as_str()))
+                .is_none_or(|levels| levels.iter().any(|level| level == effort));
+            if !valid {
+                reasoning_effort = None;
+            }
+        }
         let base_url = profile
             .as_ref()
             .map(|profile| profile.base_url.clone())

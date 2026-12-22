@@ -78,10 +78,11 @@ impl ProviderProfile {
             .filter(|value| !value.is_empty())
     }
 
-    /// 模型目录缓存键：配置中的地址、默认模型与模型数组变化时自动失效。
+    /// 模型目录缓存键：配置中的地址、默认模型与模型数组变化时自动失效；
+    /// 版本前缀让旧版缓存（含 /models 的推理等级）失效。
     pub(super) fn cache_key(&self) -> String {
         let models = serde_json::to_string(&self.models).unwrap_or_default();
-        format!("{}|{}|{}", self.base_url, self.default_model, models)
+        format!("v2|{}|{}|{}", self.base_url, self.default_model, models)
     }
 }
 
@@ -275,7 +276,7 @@ impl ProviderRegistry {
             .cloned()
     }
 
-    /// 模型可用的推理档位：手动声明优先，其次缓存里的 `/models` 元数据。
+    /// 模型可用的推理档位完全来自 openai 配置；未配置或空数组表示不提供推理等级。
     pub(super) fn model_effort_levels(
         &self,
         provider: Option<&str>,
@@ -283,48 +284,21 @@ impl ProviderRegistry {
     ) -> Option<Vec<String>> {
         let profile = self.resolve(provider).ok()?;
         let model_id = profile.model(model);
-        if let Some(entry) = profile.models.iter().find(|model| model.id == model_id) {
-            if let Some(efforts) = &entry.reasoning_efforts {
-                return Some(efforts.iter().map(|effort| effort.level.clone()).collect());
-            }
-        }
-        self.cached_model(&profile, &model_id)
-            .filter(|model| !model.effort_levels.is_empty())
-            .map(|model| model.effort_levels)
-    }
-
-    fn default_reasoning_tier(&self, profile: &ProviderProfile, model_id: &str) -> Option<String> {
-        let levels = self.model_effort_levels(Some(&profile.id), Some(model_id));
-        let offered = |level: &str| {
-            levels
+        let entry = profile.models.iter().find(|model| model.id == model_id)?;
+        Some(
+            entry
+                .reasoning_efforts
                 .as_ref()
-                .map_or(true, |levels| levels.iter().any(|item| item == level))
-        };
-        self.cached_model(profile, model_id)
-            .and_then(|model| model.default_effort)
-            .filter(|level| offered(level))
-    }
-
-    fn draw_default_effort(&self, profile: &ProviderProfile, model: &str) -> Option<String> {
-        let model_id = profile.model(Some(model));
-        self.default_reasoning_tier(profile, &model_id)
-    }
-
-    pub(super) fn model_default_effort(
-        &self,
-        provider: Option<&str>,
-        model: Option<&str>,
-    ) -> Option<String> {
-        let profile = self.resolve(provider).ok()?;
-        let model_id = profile.model(model);
-        self.default_reasoning_tier(&profile, &model_id)
+                .map(|efforts| efforts.iter().map(|effort| effort.level.clone()).collect())
+                .unwrap_or_default(),
+        )
     }
 
     /// 把会话选择解析成协议推理参数值与要合并进请求体的额外参数。
     ///
-    /// - 模型 `params` 始终生效；选中档位（或 `/models` 默认档位）的 `params` 覆盖模型参数；
+    /// - 模型 `params` 始终生效；只有配置了声明的档位被选中时才应用协议参数和档位 `params`；
     /// - 模型显式声明 `reasoning_efforts` 时按其中的 value 映射，空值不发送协议推理参数；
-    /// - 未声明映射时按档位名原样发送，off 不发送。
+    /// - 未声明 `reasoning_efforts` 时不发送推理参数，也不回退 `/models` 的等级。
     pub(super) fn generation_params(
         &self,
         provider: Option<&str>,
@@ -340,32 +314,22 @@ impl ProviderRegistry {
         if let Some(entry) = entry {
             params.extend(entry.params.clone());
         }
-        let tier = selected
+        let selected = selected
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or_else(|| self.default_reasoning_tier(&profile, &model_id));
-        let Some(tier) = tier else {
+            .map(str::to_string);
+        let (Some(entry), Some(tier)) = (entry, selected) else {
             return (None, params);
         };
-        if let Some(entry) = entry {
-            if let Some(efforts) = &entry.reasoning_efforts {
-                if efforts.is_empty() {
-                    return (None, params);
-                }
-                let Some(effort) = efforts.iter().find(|effort| effort.level == tier) else {
-                    return (None, params);
-                };
-                params.extend(effort.params.clone());
-                let value = effort.value.trim();
-                return ((!value.is_empty()).then(|| value.to_string()), params);
-            }
-        }
-        if tier == "off" {
-            (None, params)
-        } else {
-            (Some(tier), params)
-        }
+        let Some(efforts) = &entry.reasoning_efforts else {
+            return (None, params);
+        };
+        let Some(effort) = efforts.iter().find(|effort| effort.level == tier) else {
+            return (None, params);
+        };
+        params.extend(effort.params.clone());
+        let value = effort.value.trim();
+        ((!value.is_empty()).then(|| value.to_string()), params)
     }
 
     pub(super) fn reasoning_wire_value(
@@ -459,15 +423,10 @@ impl ProviderRegistry {
                 .map(|profile| profile.default_model.clone()),
             None => None,
         };
-        let default_effort = default_provider.as_deref().and_then(|id| {
-            let profile = snapshot.profiles.iter().find(|profile| profile.id == id)?;
-            self.draw_default_effort(profile, &profile.default_model)
-        });
         Ok(json!({
             "ok": true,
             "default_provider": default_provider,
             "default_model": default_model,
-            "default_effort": default_effort,
             "providers": providers,
         }))
     }

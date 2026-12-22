@@ -87,8 +87,8 @@ pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedMod
             }
         }
     };
-    // 配置的模型数组是聊天框可选模型的唯一来源；`/models` 只用来补齐模型参数、
-    // 推理等级等元数据，不把 API 返回的其它模型塞进选择器。
+    // 配置的模型数组是聊天框可选模型的唯一来源；`/models` 只用来补齐上下文窗口、
+    // 最大输出、输入类型与协议能力，不把 API 返回的其它模型或推理等级塞进选择器。
     let mut api_models = catalog.models;
     let mut models: Vec<ModelOption> = Vec::with_capacity(profile.models.len());
     for entry in &profile.models {
@@ -110,10 +110,6 @@ pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedMod
 }
 
 fn model_option_from_api(model: ModelInfo) -> ModelOption {
-    let (effort_levels, default_effort) = model
-        .effort
-        .map(|effort| (effort.supported_levels, effort.default_level))
-        .unwrap_or_default();
     ModelOption {
         id: model.id,
         name: model.name,
@@ -121,8 +117,8 @@ fn model_option_from_api(model: ModelInfo) -> ModelOption {
         max_output_tokens: model.max_output_tokens,
         input_modalities: model.input_modalities,
         output_modalities: model.output_modalities,
-        effort_levels,
-        default_effort,
+        effort_levels: Vec::new(),
+        default_effort: None,
         api_capabilities: model.api_capabilities,
         source: "api".to_string(),
     }
@@ -169,16 +165,13 @@ fn apply_manual_option(model: &mut ModelOption, entry: &ManualModel) {
     if let Some(modalities) = &entry.input_modalities {
         model.input_modalities = modalities.clone();
     }
-    if let Some(efforts) = &entry.reasoning_efforts {
-        model.effort_levels = efforts.iter().map(|effort| effort.level.clone()).collect();
-        if !model
-            .default_effort
-            .as_ref()
-            .is_some_and(|default| model.effort_levels.iter().any(|level| level == default))
-        {
-            model.default_effort = None;
-        }
-    }
+    // 推理等级只由 openai 配置决定；/models 返回的 effort 不进入聊天框。
+    model.effort_levels = entry
+        .reasoning_efforts
+        .as_ref()
+        .map(|efforts| efforts.iter().map(|effort| effort.level.clone()).collect())
+        .unwrap_or_default();
+    model.default_effort = None;
     if entry.api_capabilities.is_some() {
         model.api_capabilities = entry.api_capabilities.clone();
     }
