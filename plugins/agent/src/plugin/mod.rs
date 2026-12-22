@@ -587,3 +587,6 @@ mod provider_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ungrouped_tests;

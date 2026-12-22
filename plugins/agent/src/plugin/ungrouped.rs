@@ -62,7 +62,7 @@ fn rollback_moves(plugin: &AgentPlugin, done: &[(PathBuf, PathBuf)]) {
 
 fn remove_created_markers(dirs: &[PathBuf]) {
     for dir in dirs.iter().rev() {
-        let _ = std::fs::remove_dir(dir.join(".scratch"));
+        remove_empty_scratch_marker(dir);
     }
 }
 
@@ -187,23 +187,18 @@ impl AgentPlugin {
                 }
                 done.push((plan.from.clone(), plan.normalized_to.clone()));
             }
-            let marker = plan.normalized_to.join(".scratch");
-            if !marker.is_dir() {
-                if let Err(error) = std::fs::create_dir(&marker) {
-                    migration = Err(format!(
-                        "初始化项目标记失败 {}：{error}",
-                        marker.display()
-                    ));
+            match ensure_scratch_marker(&plan.normalized_to) {
+                Ok(true) => created_markers.push(plan.normalized_to.clone()),
+                Ok(false) => {}
+                Err(error) => {
+                    migration = Err(error);
                     break;
                 }
-                created_markers.push(plan.normalized_to.clone());
             }
-            if find_project(&next_projects, &plan.name).is_none() {
-                next_projects.push(Project {
-                    name: plan.name.clone(),
-                    path: plan.normalized_to.clone(),
-                });
-            }
+            next_projects.push(Project {
+                name: plan.name.clone(),
+                path: plan.normalized_to.clone(),
+            });
             moved_values.push(json!({
                 "from": plan.from.display().to_string(),
                 "to": plan.normalized_to.display().to_string(),
