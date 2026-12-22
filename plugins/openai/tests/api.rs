@@ -63,13 +63,15 @@ fn serve_once(
     (format!("http://{address}/v1"), handle)
 }
 
+fn config(base_url: &str) -> Config {
+    let mut config = Config::default();
+    config.providers[0].base_url = base_url.to_string();
+    config.providers[0].api_key = "sk-test".to_string();
+    config
+}
+
 fn api(base_url: String) -> Api {
-    Api::new(Config {
-        api_key: "sk-test".to_string(),
-        base_url,
-        ..Config::default()
-    })
-    .expect("api")
+    Api::new(config(&base_url)).expect("api")
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -131,11 +133,7 @@ fn image_posts_to_generations_and_returns_a_blob() {
     );
     let temp = tempdir("image");
     let api = Api::with_dirs(
-        Config {
-            api_key: "sk-test".to_string(),
-            base_url,
-            ..Config::default()
-        },
+        config(&base_url),
         Dirs {
             temp: Some(temp.clone()),
             data: None,
@@ -173,11 +171,7 @@ fn image_output_writes_into_the_plugin_data_dir() {
     let temp = tempdir("output");
     let data = temp.join("data");
     let api = Api::with_dirs(
-        Config {
-            api_key: "sk-test".to_string(),
-            base_url,
-            ..Config::default()
-        },
+        config(&base_url),
         Dirs {
             temp: Some(temp.clone()),
             data: Some(data.clone()),
@@ -235,15 +229,18 @@ fn models_uses_get_and_needs_no_body() {
 fn providers_lists_configured_entries_without_exposing_keys() {
     let config = openai::config::parse(
         &json!({
-            "api_key": "sk-flat",
-            "base_url": "https://flat.example/v1",
-            "apis": [
-                {"id": "ds", "api_format": "anthropic_messages", "base_url": "https://api.deepseek.com/anthropic",
-                 "api_key": "sk-ds", "default_model": "deepseek-flash",
-                 "models": [{"id": "deepseek-flash", "effort_levels": ["low", "high", "max"], "default_effort": "high"}]},
+            "providers": [
+                {"id": "ds", "name": "DeepSeek", "api_format": "anthropic_messages",
+                 "base_url": "https://api.deepseek.com/anthropic",
+                 "api_key": "sk-ds", "default_model": "deepseek-flash", "reasoning": "high",
+                 "models": [{"id": "deepseek-flash", "reasoning_efforts": [
+                    {"level": "low", "value": "low"},
+                    {"level": "high", "value": "high"},
+                    {"level": "max", "value": "xhigh"}
+                 ]}]},
                 {"id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-oai"}
             ],
-            "default_api": "ds"
+            "default_provider": "ds"
         })
         .to_string(),
     )
@@ -255,13 +252,14 @@ fn providers_lists_configured_entries_without_exposing_keys() {
     assert_eq!(result["default_provider"], "ds");
     assert_eq!(result["default_model"], "deepseek-flash");
     let providers = result["providers"].as_array().expect("providers");
-    assert_eq!(providers.len(), 3, "top-level default + two apis");
+    assert_eq!(providers.len(), 2);
     let ds = providers
         .iter()
         .find(|provider| provider["id"] == "ds")
         .expect("ds");
     assert_eq!(ds["api_format"], "anthropic_messages");
-    assert_eq!(ds["models"][0]["effort_levels"][2], "max");
+    assert_eq!(ds["reasoning"], "high");
+    assert_eq!(ds["models"][0]["reasoning_efforts"][2]["value"], "xhigh");
     assert!(
         ds.get("api_key").is_none(),
         "providers must not expose keys"
@@ -283,13 +281,20 @@ fn models_merges_api_metadata_with_manual_overrides() {
     );
     let config = openai::config::parse(
         &json!({
-            "base_url": base_url,
-            "api_key": "sk-test",
-            "default_model": "deepseek-flash",
-            "models": [
-                {"id": "deepseek-flash", "name": "Flash 覆盖"},
-                {"id": "manual-model", "context_window": 65536, "effort_levels": ["low", "high"], "default_effort": "high"}
-            ]
+            "providers": [{
+                "id": "ds",
+                "base_url": base_url,
+                "api_key": "sk-test",
+                "default_model": "deepseek-flash",
+                "reasoning": "high",
+                "models": [
+                    {"id": "deepseek-flash", "name": "Flash 覆盖"},
+                    {"id": "manual-model", "context_window": 65536, "reasoning_efforts": [
+                        {"level": "low", "value": "low"},
+                        {"level": "high", "value": "xhigh"}
+                    ]}
+                ]
+            }]
         })
         .to_string(),
     )
@@ -307,6 +312,7 @@ fn models_merges_api_metadata_with_manual_overrides() {
     assert_eq!(models[1]["id"], "manual-model");
     assert_eq!(models[1]["source"], "manual");
     assert_eq!(models[1]["context_window"], 65536);
+    assert_eq!(models[1]["effort"]["supported_levels"][1], "high");
 
     let request = server.join().expect("server");
     assert_eq!(request.method, "GET");
@@ -362,11 +368,9 @@ fn the_api_id_picks_that_entry_and_is_not_forwarded() {
     let (base_url, server) = serve_once("200 OK", r#"{"id":"chatcmpl-1","choices":[]}"#);
     let config = openai::config::parse(
         &json!({
-            "api_key": "sk-flat",
-            "base_url": base_url,
-            "apis": [
-                {"id": "a", "api_key": "sk-a"},
-                {"id": "b", "api_key": "sk-b", "default_model": "b-model"}
+            "providers": [
+                {"id": "a", "base_url": base_url, "api_key": "sk-a"},
+                {"id": "b", "base_url": base_url, "api_key": "sk-b", "default_model": "b-model"}
             ]
         })
         .to_string(),
@@ -392,12 +396,7 @@ fn the_api_id_picks_that_entry_and_is_not_forwarded() {
 
 #[test]
 fn an_unknown_api_id_fails_before_the_request() {
-    let api = Api::new(Config {
-        api_key: "sk-test".to_string(),
-        base_url: "http://127.0.0.1:1/v1".to_string(),
-        ..Config::default()
-    })
-    .expect("api");
+    let api = Api::new(config("http://127.0.0.1:1/v1")).expect("api");
     let error = runtime()
         .block_on(api.call(
             "chat",
@@ -429,12 +428,7 @@ fn an_api_error_is_readable_and_mentions_the_provider_message() {
 
 #[test]
 fn a_missing_messages_array_fails_before_any_request() {
-    let api = Api::new(Config {
-        api_key: "sk-test".to_string(),
-        base_url: "http://127.0.0.1:1/v1".to_string(),
-        ..Config::default()
-    })
-    .expect("api");
+    let api = Api::new(config("http://127.0.0.1:1/v1")).expect("api");
     let error = runtime()
         .block_on(api.call("chat", &json!({})))
         .expect_err("messages");

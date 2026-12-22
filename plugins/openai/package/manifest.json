@@ -3,7 +3,7 @@
   "id": "openai",
   "name": "OpenAI 客户端",
   "version": "0.3.3",
-  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image；支持多套 API（api 参数选 id），配置里的字符串可以用 ${secret:组.项} 从 secret 组件取值",
+  "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image；按 provider 配置地址、协议、模型与推理等级映射（api 参数选 provider id），配置里的字符串可以用 ${secret:组.项} 从 secret 组件取值",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -135,7 +135,7 @@
           },
           "api": {
             "type": "string",
-            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
+            "description": "用配置里 providers 的哪个 id；不传时用 default_provider（只有一个 provider 就直接用它）"
           }
         },
         "required": [
@@ -211,7 +211,7 @@
           },
           "api": {
             "type": "string",
-            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
+            "description": "用配置里 providers 的哪个 id；不传时用 default_provider（只有一个 provider 就直接用它）"
           }
         },
         "required": [
@@ -244,7 +244,7 @@
           },
           "api": {
             "type": "string",
-            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
+            "description": "用配置里 providers 的哪个 id；不传时用 default_provider（只有一个 provider 就直接用它）"
           }
         },
         "additionalProperties": true
@@ -256,7 +256,7 @@
     },
     {
       "name": "providers",
-      "desc": "列出配置的模型 provider（id、api_format、Base URL、默认模型、手动模型与推理等级）；不返回 API Key",
+      "desc": "列出配置的模型 provider（id、name、api_format、Base URL、默认模型、reasoning 与模型/推理等级配置）；不返回 API Key",
       "hook": {
         "path": "payload/bin/openai",
         "args": [
@@ -365,7 +365,7 @@
           },
           "api": {
             "type": "string",
-            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
+            "description": "用配置里 providers 的哪个 id；不传时用 default_provider（只有一个 provider 就直接用它）"
           }
         },
         "required": [
@@ -431,7 +431,7 @@
           },
           "api": {
             "type": "string",
-            "description": "用配置里 apis 的哪个 id；不传时用 default_api（只有一个入口就直接用它）"
+            "description": "用配置里 providers 的哪个 id；不传时用 default_provider（只有一个 provider 就直接用它）"
           }
         },
         "required": [

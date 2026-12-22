@@ -474,6 +474,7 @@ impl AgentPlugin {
                     entry.mode = value;
                 }
                 if model_patch_present {
+                    let previous = entry.model.clone();
                     let mut selection = entry.model.clone().unwrap_or_default();
                     if let Some(provider) = provider_patch {
                         if model_patch.is_none() {
@@ -493,6 +494,10 @@ impl AgentPlugin {
                     }
                     if let Some(extra) = extra_patch {
                         selection.extra = extra;
+                    }
+                    if let Err(error) = self.validate_reasoning_effort(&selection) {
+                        entry.model = previous;
+                        return Err(error);
                     }
                     entry.model = if selection.is_empty() {
                         None

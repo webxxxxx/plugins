@@ -57,8 +57,8 @@ impl Api {
     }
 
     pub fn with_dirs(config: Config, dirs: Dirs) -> Result<Api, String> {
-        // 这里只校验配置形状；真正用哪套 API 由每次调用的 `api` 参数决定。
-        if let Some(id) = config.default_api.as_deref() {
+        // 这里只校验配置形状；真正用哪个 provider 由每次调用的 `api` 参数决定。
+        if let Some(id) = config.default_provider.as_deref() {
             config.provider(Some(id))?;
         }
         Ok(Api { config, dirs })
@@ -147,30 +147,17 @@ impl Api {
     }
 
     fn providers_json(&self) -> Result<Value, String> {
-        let mut providers = Vec::new();
-        let top_level_name = "default";
-        let has_entry_named_default = self
+        let providers: Vec<Value> = self
             .config
-            .apis
+            .providers
             .iter()
-            .any(|entry| entry.id == top_level_name);
-        let include_top_level =
-            self.config.apis.is_empty() || !self.config.api_key.trim().is_empty();
-        if include_top_level && !has_entry_named_default {
-            let provider = self.config.provider(Some(top_level_name))?;
-            providers.push(provider_json(top_level_name, &provider));
-        }
-        for entry in &self.config.apis {
-            let provider = self.config.provider(Some(&entry.id))?;
-            providers.push(provider_json(&entry.id, &provider));
-        }
-        let default_provider = match self.config.default_api.as_deref() {
-            Some(id) if id == top_level_name && !has_entry_named_default => {
-                Some(top_level_name.to_string())
-            }
+            .map(|provider| provider_json(provider))
+            .collect();
+        let default_provider = match self.config.default_provider.as_deref() {
             Some(id) => Some(id.to_string()),
-            None if !self.config.api_key.trim().is_empty() => Some(top_level_name.to_string()),
-            None if self.config.apis.len() == 1 => Some(self.config.apis[0].id.clone()),
+            None if self.config.providers.len() == 1 => {
+                Some(self.config.providers[0].id.clone())
+            }
             None => None,
         };
         let default_model = match default_provider.as_deref() {
@@ -190,22 +177,17 @@ impl Api {
     }
 }
 
-fn provider_json(id: &str, provider: &Provider) -> Value {
-    let manual_models = manual_models_json(&provider.models);
-    let default_effort = provider
-        .models
-        .iter()
-        .find(|model| model.id == provider.default_model)
-        .and_then(|model| model.default_effort.clone());
+fn provider_json(provider: &Provider) -> Value {
     json!({
-        "id": id,
+        "id": provider.id,
+        "name": provider.name,
         "api_format": provider.api_format.as_str(),
         "base_url": provider.base_url,
         "default_model": provider.default_model,
-        "default_effort": default_effort,
+        "reasoning": provider.reasoning,
         "has_api_key": provider.resolved_api_key().is_ok(),
         "timeout_ms": provider.timeout_ms,
-        "models": manual_models,
+        "models": manual_models_json(&provider.models),
     })
 }
 
@@ -228,14 +210,18 @@ fn manual_models_json(models: &[ManualModel]) -> Value {
                 if let Some(input_modalities) = &model.input_modalities {
                     object.insert("input_modalities".to_string(), json!(input_modalities));
                 }
-                if let Some(output_modalities) = &model.output_modalities {
-                    object.insert("output_modalities".to_string(), json!(output_modalities));
-                }
-                if let Some(effort_levels) = &model.effort_levels {
-                    object.insert("effort_levels".to_string(), json!(effort_levels));
-                }
-                if let Some(default_effort) = &model.default_effort {
-                    object.insert("default_effort".to_string(), json!(default_effort));
+                if let Some(efforts) = &model.reasoning_efforts {
+                    object.insert(
+                        "reasoning_efforts".to_string(),
+                        Value::Array(
+                            efforts
+                                .iter()
+                                .map(|effort| {
+                                    json!({"level": effort.level, "value": effort.value})
+                                })
+                                .collect(),
+                        ),
+                    );
                 }
                 if let Some(api_capabilities) = &model.api_capabilities {
                     object.insert("api_capabilities".to_string(), api_capabilities.clone());
@@ -257,13 +243,23 @@ fn normalized_models_json(provider: &Provider, raw: &Value) -> Result<Value, Str
     let mut merged_ids = Vec::new();
     for manual in &provider.models {
         if let Some(model) = models.iter_mut().find(|model| model.id == manual.id) {
-            apply_manual_model(model, manual);
+            apply_manual_model(model, manual, provider.reasoning.as_deref());
             merged_ids.push(manual.id.clone());
         } else {
             let mut model = ModelInfo::new(manual.id.clone());
-            apply_manual_model(&mut model, manual);
+            apply_manual_model(&mut model, manual, provider.reasoning.as_deref());
             models.push(model);
             merged_ids.push(manual.id.clone());
+        }
+    }
+    // 未手动覆盖的模型也沿用 provider 的默认推理档位。
+    if let Some(reasoning) = provider.reasoning.as_deref() {
+        for model in &mut models {
+            if let Some(effort) = model.effort.as_mut() {
+                if effort.supported_levels.iter().any(|level| level == reasoning) {
+                    effort.default_level = Some(reasoning.to_string());
+                }
+            }
         }
     }
     let data: Vec<Value> = models
@@ -285,16 +281,19 @@ fn normalized_models_json(provider: &Provider, raw: &Value) -> Result<Value, Str
             value
         })
         .collect();
-    let provider_id = provider.id.as_deref().unwrap_or("default");
     Ok(json!({
         "object": "list",
-        "provider": provider_id,
+        "provider": provider.id,
         "api_format": provider.api_format.as_str(),
         "data": data,
     }))
 }
 
-fn apply_manual_model(model: &mut ModelInfo, manual: &ManualModel) {
+fn apply_manual_model(
+    model: &mut ModelInfo,
+    manual: &ManualModel,
+    provider_reasoning: Option<&str>,
+) {
     if manual.name.is_some() {
         model.name = manual.name.clone();
     }
@@ -307,31 +306,34 @@ fn apply_manual_model(model: &mut ModelInfo, manual: &ManualModel) {
     if let Some(modalities) = &manual.input_modalities {
         model.input_modalities = modalities.clone();
     }
-    if let Some(modalities) = &manual.output_modalities {
-        model.output_modalities = modalities.clone();
-    }
-    if manual.effort_levels.is_some() || manual.default_effort.is_some() {
-        let supported_levels = manual
-            .effort_levels
-            .clone()
-            .or_else(|| {
-                model
-                    .effort
-                    .as_ref()
-                    .map(|effort| effort.supported_levels.clone())
-            })
-            .unwrap_or_default();
-        let default_level = manual.default_effort.clone().or_else(|| {
-            model
-                .effort
-                .as_ref()
-                .and_then(|effort| effort.default_level.clone())
-        });
-        if !supported_levels.is_empty() {
+    if let Some(efforts) = &manual.reasoning_efforts {
+        if efforts.is_empty() {
+            model.effort = None;
+        } else {
+            let supported_levels: Vec<String> = efforts
+                .iter()
+                .map(|effort| effort.level.clone())
+                .collect();
+            let default_level = provider_reasoning
+                .filter(|level| supported_levels.iter().any(|item| item == level))
+                .map(str::to_string)
+                .or_else(|| {
+                    model
+                        .effort
+                        .as_ref()
+                        .and_then(|effort| effort.default_level.clone())
+                        .filter(|level| supported_levels.iter().any(|item| item == level))
+                });
             model.effort = Some(svcd_llm::ModelEffort {
                 supported_levels,
                 default_level,
             });
+        }
+    } else if let Some(effort) = model.effort.as_mut() {
+        if let Some(reasoning) = provider_reasoning {
+            if effort.supported_levels.iter().any(|level| level == reasoning) {
+                effort.default_level = Some(reasoning.to_string());
+            }
         }
     }
     if manual.api_capabilities.is_some() {
@@ -376,7 +378,7 @@ fn models_path(base_url: &str) -> String {
     "models".to_string()
 }
 
-/// 选 API 的参数：`{"api": "<id>"}`，缺省看配置的 `default_api`。
+/// 选 API 的参数：`{"api": "<id>"}`，缺省看配置的 `default_provider`。
 fn api_argument(object: &Map<String, Value>) -> Result<Option<&str>, String> {
     match object.get("api") {
         None | Some(Value::Null) => Ok(None),
@@ -729,10 +731,9 @@ mod tests {
     use serde_json::json;
 
     fn config() -> Config {
-        Config {
-            api_key: "test".to_string(),
-            ..Config::default()
-        }
+        let mut config = Config::default();
+        config.providers[0].api_key = "test".to_string();
+        config
     }
 
     fn provider() -> Provider {
@@ -951,17 +952,19 @@ mod tests {
     #[test]
     fn normalized_models_merge_api_and_manual_metadata() {
         let provider = Provider {
-            id: Some("ds".to_string()),
+            id: "ds".to_string(),
+            name: Some("DeepSeek".to_string()),
+            api_format: svcd_llm::ApiFormat::AnthropicMessages,
             base_url: "https://api.deepseek.com".to_string(),
             api_key: "sk-test".to_string(),
             organization: None,
             project: None,
-            api_format: svcd_llm::ApiFormat::AnthropicMessages,
+            headers: Default::default(),
+            timeout_ms: 120_000,
             default_model: "deepseek-flash".to_string(),
+            reasoning: Some("max".to_string()),
             embedding_model: "text-embedding-3-small".to_string(),
             image_model: "gpt-image-1".to_string(),
-            timeout_ms: 120_000,
-            headers: Default::default(),
             models: vec![
                 ManualModel {
                     id: "deepseek-flash".to_string(),
@@ -969,9 +972,7 @@ mod tests {
                     context_window: None,
                     max_output_tokens: None,
                     input_modalities: None,
-                    output_modalities: None,
-                    effort_levels: None,
-                    default_effort: Some("max".to_string()),
+                    reasoning_efforts: None,
                     api_capabilities: None,
                 },
                 ManualModel {
@@ -980,9 +981,10 @@ mod tests {
                     context_window: Some(65536),
                     max_output_tokens: Some(4096),
                     input_modalities: Some(vec!["text".to_string()]),
-                    output_modalities: Some(vec!["text".to_string()]),
-                    effort_levels: Some(vec!["low".to_string(), "high".to_string()]),
-                    default_effort: Some("high".to_string()),
+                    reasoning_efforts: Some(vec![
+                        svcd_llm_provider_effort("low", "low"),
+                        svcd_llm_provider_effort("high", "xhigh"),
+                    ]),
                     api_capabilities: None,
                 },
             ],
@@ -1009,6 +1011,15 @@ mod tests {
         assert_eq!(models[1]["id"], "manual-model");
         assert_eq!(models[1]["source"], "manual");
         assert_eq!(models[1]["effort"]["supported_levels"][0], "low");
+        let manual = &provider.models[1].reasoning_efforts.as_ref().expect("efforts")[1];
+        assert_eq!(manual.value, "xhigh");
+    }
+
+    fn svcd_llm_provider_effort(level: &str, value: &str) -> crate::config::ReasoningEffort {
+        crate::config::ReasoningEffort {
+            level: level.to_string(),
+            value: value.to_string(),
+        }
     }
 
     #[test]

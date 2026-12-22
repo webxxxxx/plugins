@@ -1,7 +1,8 @@
-//! The package config: credentials, endpoint, models and call timeout.
+//! openai 包配置：provider、模型元数据、推理档位映射与调用超时。
 //!
-//! The file is JSON. `headers` is either an object or a JSON object string,
-//! because the host's config schema v2 renders it as one text field.
+//! 文件是 JSON。`headers` 接受对象或 JSON 对象字符串，因为宿主 config schema v2
+//! 用单行文本框编辑它。每个 provider 的模型列表既可覆盖 `/models` 返回的条目，
+//! 也可补充 API 不提供的模型；`reasoning_efforts` 把会话可选档位映射成协议实际发送的参数值。
 
 use std::collections::BTreeMap;
 use std::env;
@@ -12,6 +13,7 @@ use serde_json::{Map, Value};
 use svcd_llm::ApiFormat;
 
 pub const ID: &str = "openai";
+pub const DEFAULT_PROVIDER_ID: &str = "openai";
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_MODEL: &str = "gpt-4o-mini";
 pub const DEFAULT_EMBEDDING_MODEL: &str = "text-embedding-3-small";
@@ -19,48 +21,57 @@ pub const DEFAULT_IMAGE_MODEL: &str = "gpt-image-1";
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 pub const MAX_TIMEOUT_MS: u64 = 300_000;
 
-const ALLOWED_KEYS: &[&str] = &[
-    "api_key",
+/// 会话可选推理档位，顺序与 DSH 的 thinking levels 一致。
+pub use svcd_llm::REASONING_LEVELS;
+
+const ALLOWED_KEYS: &[&str] = &["providers", "default_provider"];
+const ALLOWED_PROVIDER_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "api_format",
     "base_url",
+    "api_key",
     "organization",
     "project",
-    "api_format",
+    "headers",
+    "timeout_ms",
     "default_model",
+    "reasoning",
     "embedding_model",
     "image_model",
-    "timeout_ms",
-    "headers",
     "models",
-    "apis",
-    "default_api",
 ];
+const ALLOWED_MODEL_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "context_window",
+    "max_output_tokens",
+    "input_modalities",
+    "reasoning_efforts",
+    "api_capabilities",
+];
+const ALLOWED_EFFORT_KEYS: &[&str] = &["level", "value"];
+const MODALITIES: &[&str] = &["text", "image"];
 
-/// `apis[].id` 的形状：小写字母数字开头，后面可以带 `_` `-`。
+/// provider id 的形状：小写字母数字开头，后面可以带 `_` `-`。
 const ID_MAX: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Empty means "fall back to `OPENAI_API_KEY` at call time".
-    pub api_key: String,
-    pub base_url: String,
-    pub organization: Option<String>,
-    pub project: Option<String>,
-    pub api_format: ApiFormat,
-    pub default_model: String,
-    pub embedding_model: String,
-    pub image_model: String,
-    pub timeout_ms: u64,
-    pub headers: BTreeMap<String, String>,
-    /// 手动补充/覆盖的模型元数据；与 `/models` 返回的目录按 id 合并。
-    pub models: Vec<ManualModel>,
-    /// 多套 API：每项一个 `id`，调用时用 `api` 参数选。
-    pub apis: Vec<ApiEntry>,
-    /// 没有传 `api` 时用哪个入口；不设且只有一个入口时就用它。
-    pub default_api: Option<String>,
+    pub providers: Vec<Provider>,
+    /// 没有传 `api` 时用哪个 provider；不设且只有一个 provider 时就用它。
+    pub default_provider: Option<String>,
 }
 
-/// 手动添加或覆盖的模型元数据。API 返回的字段已知时以 API 为准，这里的字段覆盖它；
-/// `effort_levels` / `default_effort` 用于 API 不提供推理等级时的补充。
+/// 一个模型档位与它在协议上发送的 API 参数值。`off` 的 `value` 可为空：
+/// 空值表示不传推理参数；非 off 档位必须给出非空参数值。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReasoningEffort {
+    pub level: String,
+    pub value: String,
+}
+
+/// 手动添加或覆盖的模型元数据；`None` 字段沿用 `/models` 返回的元数据。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ManualModel {
     pub id: String,
@@ -68,62 +79,57 @@ pub struct ManualModel {
     pub context_window: Option<u64>,
     pub max_output_tokens: Option<u64>,
     pub input_modalities: Option<Vec<String>>,
-    pub output_modalities: Option<Vec<String>>,
-    pub effort_levels: Option<Vec<String>>,
-    pub default_effort: Option<String>,
+    /// `None` 沿用 `/models` 的推理等级；`Some(vec![])` 显式关闭推理等级。
+    pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
     pub api_capabilities: Option<Value>,
 }
 
-/// 一套 API 的设置。没写的字段回退到顶层默认值，所以只需要 id + base_url + api_key。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ApiEntry {
-    pub id: String,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-    pub organization: Option<String>,
-    pub project: Option<String>,
-    pub api_format: Option<ApiFormat>,
-    pub default_model: Option<String>,
-    pub embedding_model: Option<String>,
-    pub image_model: Option<String>,
-    pub headers: Option<BTreeMap<String, String>>,
-    pub models: Option<Vec<ManualModel>>,
-}
-
-/// 一次调用真正生效的设置：入口字段覆盖顶层默认值之后的结果。
+/// 一个 provider：连接信息、默认模型、默认推理档位与模型目录覆盖。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
-    /// 入口 id；`None` 表示用的是顶层那套（没有 `apis` 时的老配置）。
-    pub id: Option<String>,
+    pub id: String,
+    pub name: Option<String>,
+    pub api_format: ApiFormat,
     pub base_url: String,
     pub api_key: String,
     pub organization: Option<String>,
     pub project: Option<String>,
-    pub api_format: ApiFormat,
+    pub headers: BTreeMap<String, String>,
+    pub timeout_ms: u64,
     pub default_model: String,
+    /// 会话未选择推理档位时的默认档位（档位名，不是 API 参数值）。
+    pub reasoning: Option<String>,
     pub embedding_model: String,
     pub image_model: String,
-    pub timeout_ms: u64,
-    pub headers: BTreeMap<String, String>,
     pub models: Vec<ManualModel>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
-            api_key: String::new(),
+            providers: vec![Provider::default_openai()],
+            default_provider: Some(DEFAULT_PROVIDER_ID.to_string()),
+        }
+    }
+}
+
+impl Provider {
+    fn default_openai() -> Self {
+        Provider {
+            id: DEFAULT_PROVIDER_ID.to_string(),
+            name: None,
+            api_format: ApiFormat::ChatCompletions,
             base_url: DEFAULT_BASE_URL.to_string(),
+            api_key: String::new(),
             organization: None,
             project: None,
-            api_format: ApiFormat::ChatCompletions,
+            headers: BTreeMap::new(),
+            timeout_ms: DEFAULT_TIMEOUT_MS,
             default_model: DEFAULT_MODEL.to_string(),
+            reasoning: None,
             embedding_model: DEFAULT_EMBEDDING_MODEL.to_string(),
             image_model: DEFAULT_IMAGE_MODEL.to_string(),
-            timeout_ms: DEFAULT_TIMEOUT_MS,
-            headers: BTreeMap::new(),
             models: Vec::new(),
-            apis: Vec::new(),
-            default_api: None,
         }
     }
 }
@@ -147,47 +153,19 @@ impl Config {
         }
     }
 
-    /// The key is either the config value or `OPENAI_API_KEY`. The error never
-    /// echoes either value.
-    pub fn resolved_api_key(&self) -> Result<String, String> {
-        let from_config = self.api_key.trim();
-        if !from_config.is_empty() {
-            return Ok(from_config.to_string());
-        }
-        match env::var("OPENAI_API_KEY") {
-            Ok(value) if !value.trim().is_empty() => Ok(value.trim().to_string()),
-            _ => Err(
-                "no API key: set config.api_key or the OPENAI_API_KEY environment variable"
-                    .to_string(),
-            ),
-        }
-    }
-
     pub fn summary(&self) -> String {
-        let key = if !self.api_key.trim().is_empty() {
-            "config"
-        } else if env::var("OPENAI_API_KEY")
-            .map(|value| !value.trim().is_empty())
-            .unwrap_or(false)
-        {
-            "env"
-        } else {
-            "missing"
-        };
+        let default = self
+            .default_provider
+            .as_deref()
+            .unwrap_or("(single/implicit)");
+        let providers: Vec<String> = self
+            .providers
+            .iter()
+            .map(|provider| format!("{}:{}", provider.id, provider.models.len()))
+            .collect();
         format!(
-            "base_url={}; api_format={}; chat_model={}; embedding_model={}; image_model={}; key={}; timeout_ms={}; models={}; apis={}",
-            self.base_url,
-            self.api_format,
-            self.default_model,
-            self.embedding_model,
-            self.image_model,
-            key,
-            self.timeout_ms,
-            self.models.len(),
-            match (&self.default_api, self.apis.len()) {
-                (Some(id), _) => format!("{}（default_api={id}）", self.apis.len()),
-                (None, count) => count.to_string(),
-            }
+            "default_provider={default}; providers=[{}]",
+            providers.join(", ")
         )
     }
 }
@@ -212,72 +190,47 @@ pub fn parse_value(value: &Value) -> Result<Config, String> {
             ));
         }
     }
-
-    let api_key = optional_string(root, "api_key")?.unwrap_or_default();
-    let base_url = base_url(root.get("base_url"))?;
-    let organization = non_empty(optional_string(root, "organization")?);
-    let project = non_empty(optional_string(root, "project")?);
-    let api_format = optional_api_format(root, "api_format")?.unwrap_or(ApiFormat::ChatCompletions);
-    let models = parse_manual_models(root.get("models"), "models")?.unwrap_or_default();
-    let default_model = model_name(root, "default_model", DEFAULT_MODEL)?;
-    let embedding_model = model_name(root, "embedding_model", DEFAULT_EMBEDDING_MODEL)?;
-    let image_model = model_name(root, "image_model", DEFAULT_IMAGE_MODEL)?;
-    let timeout_ms = timeout(root.get("timeout_ms"))?;
-    let headers = match root.get("headers") {
-        None | Some(Value::Null) => BTreeMap::new(),
-        Some(value) => parse_headers(value, "headers")?,
-    };
-    let apis = parse_apis(root.get("apis"))?;
-    let default_api = non_empty(optional_string(root, "default_api")?);
-    if let Some(id) = default_api.as_deref() {
-        if id != "default" && !apis.iter().any(|entry| entry.id == id) {
-            let known: Vec<&str> = apis.iter().map(|entry| entry.id.as_str()).collect();
+    let providers = parse_providers(root.get("providers"))?;
+    let default_provider = non_empty(optional_string(root, "default_provider")?);
+    if let Some(id) = default_provider.as_deref() {
+        if !providers.iter().any(|provider| provider.id == id) {
+            let known: Vec<&str> = providers
+                .iter()
+                .map(|provider| provider.id.as_str())
+                .collect();
             return Err(format!(
-                "default_api {id:?} is not one of apis: {}",
+                "default_provider {id:?} is not one of providers: {}",
                 if known.is_empty() {
-                    "(apis 是空的)".to_string()
+                    "(providers 是空的)".to_string()
                 } else {
                     known.join(", ")
                 }
             ));
         }
     }
-
     Ok(Config {
-        api_key,
-        base_url,
-        organization,
-        project,
-        api_format,
-        default_model,
-        embedding_model,
-        image_model,
-        timeout_ms,
-        headers,
-        models,
-        apis,
-        default_api,
+        providers,
+        default_provider,
     })
 }
 
-/// 解析并校验 `apis`：每项一个 id，id 不重复、形状合法；未知键点名。
-fn parse_apis(value: Option<&Value>) -> Result<Vec<ApiEntry>, String> {
+fn parse_providers(value: Option<&Value>) -> Result<Vec<Provider>, String> {
     let items = match value {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(items)) => items,
-        Some(_) => return Err("apis must be an array".to_string()),
+        Some(_) => return Err("providers must be an array".to_string()),
     };
-    let mut apis = Vec::with_capacity(items.len());
+    let mut providers = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        let path = format!("apis[{index}]");
+        let path = format!("providers[{index}]");
         let root = item
             .as_object()
             .ok_or_else(|| format!("{path} must be an object"))?;
         for key in root.keys() {
-            if !ALLOWED_ENTRY_KEYS.contains(&key.as_str()) {
+            if !ALLOWED_PROVIDER_KEYS.contains(&key.as_str()) {
                 return Err(format!(
                     "{path}: unknown key {key}; allowed keys: {}",
-                    ALLOWED_ENTRY_KEYS.join(", ")
+                    ALLOWED_PROVIDER_KEYS.join(", ")
                 ));
             }
         }
@@ -293,55 +246,45 @@ fn parse_apis(value: Option<&Value>) -> Result<Vec<ApiEntry>, String> {
                 ID_MAX - 1
             ));
         }
-        if apis.iter().any(|entry: &ApiEntry| entry.id == id) {
+        if providers.iter().any(|entry: &Provider| entry.id == id) {
             return Err(format!("{path}.id {id:?} is duplicated"));
         }
+        let base_url = required_base_url(root.get("base_url"), &format!("{path}.base_url"))?;
+        let api_format =
+            optional_api_format(root, "api_format", &path)?.unwrap_or(ApiFormat::ChatCompletions);
         let headers = match root.get("headers") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(parse_headers(value, &format!("{path}.headers"))?),
+            None | Some(Value::Null) => BTreeMap::new(),
+            Some(value) => parse_headers(value, &format!("{path}.headers"))?,
         };
-        apis.push(ApiEntry {
+        let reasoning = non_empty(optional_string(root, "reasoning")?);
+        if let Some(level) = reasoning.as_deref() {
+            if !REASONING_LEVELS.contains(&level) {
+                return Err(format!(
+                    "{path}.reasoning must be one of {}: got {level:?}",
+                    REASONING_LEVELS.join(", ")
+                ));
+            }
+        }
+        providers.push(Provider {
             id,
-            base_url: non_empty(optional_string(root, "base_url")?),
-            api_key: non_empty(optional_string(root, "api_key")?),
+            name: non_empty(optional_string(root, "name")?),
+            api_format,
+            base_url,
+            api_key: optional_string(root, "api_key")?.unwrap_or_default(),
             organization: non_empty(optional_string(root, "organization")?),
             project: non_empty(optional_string(root, "project")?),
-            api_format: optional_api_format(root, "api_format")?,
-            default_model: non_empty(optional_string(root, "default_model")?),
-            embedding_model: non_empty(optional_string(root, "embedding_model")?),
-            image_model: non_empty(optional_string(root, "image_model")?),
             headers,
-            models: parse_manual_models(root.get("models"), &format!("{path}.models"))?,
+            timeout_ms: timeout(root.get("timeout_ms"), &format!("{path}.timeout_ms"))?,
+            default_model: model_name(root, "default_model", DEFAULT_MODEL, &path)?,
+            reasoning,
+            embedding_model: model_name(root, "embedding_model", DEFAULT_EMBEDDING_MODEL, &path)?,
+            image_model: model_name(root, "image_model", DEFAULT_IMAGE_MODEL, &path)?,
+            models: parse_manual_models(root.get("models"), &format!("{path}.models"))?
+                .unwrap_or_default(),
         });
     }
-    Ok(apis)
+    Ok(providers)
 }
-
-const ALLOWED_ENTRY_KEYS: &[&str] = &[
-    "id",
-    "base_url",
-    "api_key",
-    "organization",
-    "project",
-    "api_format",
-    "default_model",
-    "embedding_model",
-    "image_model",
-    "headers",
-    "models",
-];
-
-const ALLOWED_MODEL_KEYS: &[&str] = &[
-    "id",
-    "name",
-    "context_window",
-    "max_output_tokens",
-    "input_modalities",
-    "output_modalities",
-    "effort_levels",
-    "default_effort",
-    "api_capabilities",
-];
 
 fn valid_id(id: &str) -> bool {
     if id.is_empty() || id.len() > ID_MAX {
@@ -352,99 +295,57 @@ fn valid_id(id: &str) -> bool {
     if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
         return false;
     }
-    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+    chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
 }
 
 impl Config {
-    /// 选出生效的设置：`api` 指到哪个入口就用哪个，没给就看 `default_api`，
-    /// 再不行就只有一套入口时用它，最后回退到顶层那套（老配置）。
-    pub fn provider(&self, api: Option<&str>) -> Result<Provider, String> {
-        let wanted = match api.map(str::trim).filter(|id| !id.is_empty()) {
-            Some(id) => Some(id),
-            None => match self.default_api.as_deref() {
-                Some(id) => Some(id),
-                // 顶层那套已经配好了 key：它就是默认。往 `apis` 里加入口不会悄悄
-                // 抢走默认，老 flow 继续走原来那家。
-                None if !self.api_key.trim().is_empty() => None,
-                None if self.apis.len() == 1 => Some(self.apis[0].id.as_str()),
-                None if self.apis.len() > 1 => {
-                    let ids: Vec<&str> = self.apis.iter().map(|entry| entry.id.as_str()).collect();
+    /// 选出这次调用使用的 provider：`api` 指到哪个就用哪个；没给就按
+    /// `default_provider`，没有默认但只有一个 provider 时用它，否则报错并列出可选 id。
+    pub fn provider(&self, id: Option<&str>) -> Result<Provider, String> {
+        let wanted = match id.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(id) => id.to_string(),
+            None => match self.default_provider.as_deref() {
+                Some(id) => id.to_string(),
+                None if self.providers.len() == 1 => self.providers[0].id.clone(),
+                None if self.providers.is_empty() => {
+                    return Err("还没有配置 provider：请在配置的 providers 里添加一个".to_string())
+                }
+                None => {
+                    let ids: Vec<&str> = self
+                        .providers
+                        .iter()
+                        .map(|provider| provider.id.as_str())
+                        .collect();
                     return Err(format!(
-                        "有多套 API，调用时要指定 api：{}；或者在配置里设 default_api",
+                        "配置了多个 provider，调用时要指定 api：{}；或者在配置里设 default_provider",
                         ids.join(", ")
                     ));
                 }
-                None => None,
             },
         };
-        let entry = match wanted {
-            None => None,
-            Some("default") if !self.apis.iter().any(|entry| entry.id == "default") => None,
-            Some(id) => match self.apis.iter().find(|entry| entry.id == id) {
-                Some(entry) => Some(entry),
-                None => {
-                    let ids: Vec<&str> = self.apis.iter().map(|entry| entry.id.as_str()).collect();
-                    return Err(format!(
-                        "unknown api {id:?}; configured apis: {}",
-                        if ids.is_empty() {
-                            "(none)".to_string()
-                        } else {
-                            ids.join(", ")
-                        }
-                    ));
-                }
-            },
-        };
-        let pick =
-            |entry: &Option<&ApiEntry>, field: fn(&ApiEntry) -> &Option<String>, base: &str| {
-                entry
-                    .and_then(|entry| field(entry).clone())
-                    .unwrap_or_else(|| base.to_string())
-            };
-        let base_url = match entry.and_then(|entry| entry.base_url.clone()) {
-            Some(url) => normalize_base_url(&url)?,
-            None => self.base_url.clone(),
-        };
-        let api_key = entry
-            .and_then(|entry| entry.api_key.clone())
-            .unwrap_or_else(|| self.api_key.clone());
-        let organization = entry
-            .and_then(|entry| entry.organization.clone())
-            .or_else(|| self.organization.clone());
-        let project = entry
-            .and_then(|entry| entry.project.clone())
-            .or_else(|| self.project.clone());
-        let headers = match entry.and_then(|entry| entry.headers.clone()) {
-            Some(headers) if !headers.is_empty() => headers,
-            _ => self.headers.clone(),
-        };
-        Ok(Provider {
-            id: entry.map(|entry| entry.id.clone()),
-            base_url,
-            api_key,
-            organization,
-            project,
-            api_format: entry
-                .and_then(|entry| entry.api_format)
-                .unwrap_or(self.api_format),
-            default_model: pick(&entry, |entry| &entry.default_model, &self.default_model),
-            embedding_model: pick(
-                &entry,
-                |entry| &entry.embedding_model,
-                &self.embedding_model,
-            ),
-            image_model: pick(&entry, |entry| &entry.image_model, &self.image_model),
-            timeout_ms: self.timeout_ms,
-            headers,
-            models: entry
-                .and_then(|entry| entry.models.clone())
-                .unwrap_or_else(|| self.models.clone()),
-        })
+        match self.providers.iter().find(|provider| provider.id == wanted) {
+            Some(provider) => Ok(provider.clone()),
+            None => {
+                let ids: Vec<&str> = self
+                    .providers
+                    .iter()
+                    .map(|provider| provider.id.as_str())
+                    .collect();
+                Err(format!(
+                    "unknown api {wanted:?}; configured providers: {}",
+                    if ids.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        ids.join(", ")
+                    }
+                ))
+            }
+        }
     }
 }
 
 impl Provider {
-    /// 入口的 key 优先；空时回退 `OPENAI_API_KEY`。错误里不回显任何 key。
+    /// provider 的 key 优先；空时回退 `OPENAI_API_KEY`。错误里不回显任何 key。
     pub fn resolved_api_key(&self) -> Result<String, String> {
         let from_config = self.api_key.trim();
         if !from_config.is_empty() {
@@ -453,7 +354,7 @@ impl Provider {
         match env::var("OPENAI_API_KEY") {
             Ok(value) if !value.trim().is_empty() => Ok(value.trim().to_string()),
             _ => Err(
-                "no API key: set config.api_key (或 apis[].api_key) or the OPENAI_API_KEY environment variable"
+                "no API key: set providers[].api_key (or config.api_key) or the OPENAI_API_KEY environment variable"
                     .to_string(),
             ),
         }
@@ -468,37 +369,23 @@ fn optional_string(root: &Map<String, Value>, key: &str) -> Result<Option<String
     }
 }
 
-fn optional_api_format(root: &Map<String, Value>, key: &str) -> Result<Option<ApiFormat>, String> {
-    match root.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => value
+fn optional_api_format(
+    root: &Map<String, Value>,
+    key: &str,
+    path: &str,
+) -> Result<Option<ApiFormat>, String> {
+    match optional_string(root, key)? {
+        None => Ok(None),
+        Some(value) if value.trim().is_empty() => Ok(None),
+        Some(value) => value
             .parse::<ApiFormat>()
             .map(Some)
-            .map_err(|error| format!("{key}: {error}")),
-        Some(_) => Err(format!("{key} must be a string")),
+            .map_err(|error| format!("{path}.{key}: {error}")),
     }
 }
 
-fn optional_u64_field(
-    root: &Map<String, Value>,
-    key: &str,
-    path: &str,
-) -> Result<Option<u64>, String> {
-    match root.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => match value.as_u64() {
-            Some(number) if number > 0 => Ok(Some(number)),
-            _ => Err(format!("{path}.{key} must be a positive integer")),
-        },
-    }
-}
-
-fn optional_string_list(
-    root: &Map<String, Value>,
-    key: &str,
-    path: &str,
-) -> Result<Option<Vec<String>>, String> {
-    let Some(value) = root.get(key) else {
+fn optional_string_list(value: Option<&Value>, path: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = value else {
         return Ok(None);
     };
     if value.is_null() {
@@ -506,20 +393,17 @@ fn optional_string_list(
     }
     let items = value
         .as_array()
-        .ok_or_else(|| format!("{path}.{key} must be an array of strings"))?;
+        .ok_or_else(|| format!("{path} must be an array of strings"))?;
     let mut out = Vec::new();
     for item in items {
         let item = item
             .as_str()
             .map(str::trim)
             .filter(|item| !item.is_empty())
-            .ok_or_else(|| format!("{path}.{key} must contain non-empty strings"))?;
+            .ok_or_else(|| format!("{path} must contain non-empty strings"))?;
         if !out.iter().any(|existing| existing == item) {
             out.push(item.to_string());
         }
-    }
-    if out.is_empty() {
-        return Err(format!("{path}.{key} must not be empty"));
     }
     Ok(Some(out))
 }
@@ -561,76 +445,155 @@ fn parse_manual_models(
         if models.iter().any(|model| model.id == id) {
             return Err(format!("{item_path}.id {id:?} is duplicated"));
         }
-        let effort_levels = optional_string_list(root, "effort_levels", &item_path)?;
-        let default_effort = non_empty(optional_string(root, "default_effort")?);
-        if let Some(default) = default_effort.as_deref() {
-            let levels = effort_levels
-                .as_ref()
-                .ok_or_else(|| format!("{item_path}.default_effort 需要同时配置 effort_levels"))?;
-            if !levels.iter().any(|level| level == default) {
-                return Err(format!(
-                    "{item_path}.default_effort {default:?} 不在 effort_levels 中"
-                ));
+        let modalities = optional_string_list(
+            root.get("input_modalities"),
+            &format!("{item_path}.input_modalities"),
+        )?;
+        if let Some(modalities) = &modalities {
+            if modalities.is_empty() {
+                return Err(format!("{item_path}.input_modalities must not be empty"));
+            }
+            for modality in modalities {
+                if !MODALITIES.contains(&modality.as_str()) {
+                    return Err(format!(
+                        "{item_path}.input_modalities 只接受 {}：收到 {modality:?}",
+                        MODALITIES.join(", ")
+                    ));
+                }
             }
         }
-        let api_capabilities = match root.get("api_capabilities") {
-            None | Some(Value::Null) => None,
-            Some(value) if value.is_object() => Some(value.clone()),
-            Some(_) => {
-                return Err(format!(
-                    "{item_path}.api_capabilities must be a JSON object"
-                ))
-            }
-        };
         models.push(ManualModel {
             id,
             name: non_empty(optional_string(root, "name")?),
             context_window: optional_u64_field(root, "context_window", &item_path)?,
             max_output_tokens: optional_u64_field(root, "max_output_tokens", &item_path)?,
-            input_modalities: optional_string_list(root, "input_modalities", &item_path)?,
-            output_modalities: optional_string_list(root, "output_modalities", &item_path)?,
-            effort_levels,
-            default_effort,
-            api_capabilities,
+            input_modalities: modalities,
+            reasoning_efforts: parse_reasoning_efforts(
+                root.get("reasoning_efforts"),
+                &format!("{item_path}.reasoning_efforts"),
+            )?,
+            api_capabilities: parse_api_capabilities(
+                root.get("api_capabilities"),
+                &format!("{item_path}.api_capabilities"),
+            )?,
         });
     }
     Ok(Some(models))
 }
 
-fn non_empty(value: Option<String>) -> Option<String> {
-    value.and_then(|value| {
-        let value = value.trim();
-        if value.is_empty() {
-            None
-        } else {
-            Some(value.to_string())
+fn parse_reasoning_efforts(
+    value: Option<&Value>,
+    path: &str,
+) -> Result<Option<Vec<ReasoningEffort>>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("{path} must be an array"))?;
+    let mut efforts: Vec<ReasoningEffort> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let item_path = format!("{path}[{index}]");
+        let root = item
+            .as_object()
+            .ok_or_else(|| format!("{item_path} must be an object"))?;
+        for key in root.keys() {
+            if !ALLOWED_EFFORT_KEYS.contains(&key.as_str()) {
+                return Err(format!(
+                    "{item_path}: unknown key {key}; allowed keys: {}",
+                    ALLOWED_EFFORT_KEYS.join(", ")
+                ));
+            }
         }
-    })
+        let level = root
+            .get("level")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|level| !level.is_empty())
+            .ok_or_else(|| format!("{item_path}.level must be a non-empty string"))?;
+        if !REASONING_LEVELS.contains(&level) {
+            return Err(format!(
+                "{item_path}.level must be one of {}: got {level:?}",
+                REASONING_LEVELS.join(", ")
+            ));
+        }
+        if efforts.iter().any(|entry| entry.level == level) {
+            return Err(format!("{item_path}.level {level:?} is duplicated"));
+        }
+        let effort_value = match root.get("value") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(text)) => text.trim().to_string(),
+            Some(_) => return Err(format!("{item_path}.value must be a string")),
+        };
+        if level != "off" && effort_value.is_empty() {
+            return Err(format!(
+                "{item_path}.value 不能为空：只有 off 可以留空表示不传推理参数"
+            ));
+        }
+        efforts.push(ReasoningEffort {
+            level: level.to_string(),
+            value: effort_value,
+        });
+    }
+    if !efforts.is_empty() && !efforts.iter().any(|entry| entry.level != "off") {
+        return Err(format!(
+            "{path} 至少要有一个 off 以外的档位；不需要推理请设为空数组"
+        ));
+    }
+    Ok(Some(efforts))
 }
 
-fn base_url(value: Option<&Value>) -> Result<String, String> {
-    let raw = match value {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(value)) => value.trim().to_string(),
-        Some(_) => return Err("base_url must be a string".to_string()),
+fn parse_api_capabilities(value: Option<&Value>, path: &str) -> Result<Option<Value>, String> {
+    let Some(value) = value else {
+        return Ok(None);
     };
-    let raw = if raw.is_empty() {
-        env::var("OPENAI_BASE_URL")
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    } else {
-        raw
+    if value.is_null() {
+        return Ok(None);
+    }
+    let object = match value {
+        Value::Object(object) => object.clone(),
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(object)) => object,
+            Ok(_) => return Err(format!("{path}: must be a JSON object")),
+            Err(error) => return Err(format!("{path}: invalid JSON object: {error}")),
+        },
+        _ => return Err(format!("{path}: must be an object or a JSON object string")),
     };
-    let raw = if raw.is_empty() {
-        DEFAULT_BASE_URL.to_string()
-    } else {
-        raw
-    };
-    normalize_base_url(&raw)
+    Ok(Some(Value::Object(object)))
 }
 
-/// 校验并规范化一个 base_url（不做环境变量回退）。
+fn optional_u64_field(
+    root: &Map<String, Value>,
+    key: &str,
+    path: &str,
+) -> Result<Option<u64>, String> {
+    match root.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(number) if number > 0 => Ok(Some(number)),
+            _ => Err(format!("{path}.{key} must be a positive integer")),
+        },
+    }
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn required_base_url(value: Option<&Value>, path: &str) -> Result<String, String> {
+    let raw = value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("{path} must be a non-empty string"))?;
+    normalize_base_url(raw).map_err(|error| format!("{path}: {error}"))
+}
+
 fn normalize_base_url(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if !(raw.starts_with("http://") || raw.starts_with("https://")) {
@@ -645,16 +608,21 @@ fn normalize_base_url(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn model_name(root: &Map<String, Value>, key: &str, default: &str) -> Result<String, String> {
+fn model_name(
+    root: &Map<String, Value>,
+    key: &str,
+    default: &str,
+    path: &str,
+) -> Result<String, String> {
     match root.get(key) {
         None | Some(Value::Null) => Ok(default.to_string()),
         Some(Value::String(value)) if !value.trim().is_empty() => Ok(value.trim().to_string()),
-        Some(Value::String(_)) => Err(format!("{key} must not be empty")),
-        Some(_) => Err(format!("{key} must be a string")),
+        Some(Value::String(_)) => Err(format!("{path}.{key} must not be empty")),
+        Some(_) => Err(format!("{path}.{key} must be a string")),
     }
 }
 
-fn timeout(value: Option<&Value>) -> Result<u64, String> {
+fn timeout(value: Option<&Value>, path: &str) -> Result<u64, String> {
     let Some(value) = value else {
         return Ok(DEFAULT_TIMEOUT_MS);
     };
@@ -663,9 +631,9 @@ fn timeout(value: Option<&Value>) -> Result<u64, String> {
     }
     let ms = value
         .as_u64()
-        .ok_or_else(|| "timeout_ms must be a positive integer".to_string())?;
+        .ok_or_else(|| format!("{path} must be a positive integer"))?;
     if !(1..=MAX_TIMEOUT_MS).contains(&ms) {
-        return Err(format!("timeout_ms must be between 1 and {MAX_TIMEOUT_MS}"));
+        return Err(format!("{path} must be between 1 and {MAX_TIMEOUT_MS}"));
     }
     Ok(ms)
 }
@@ -722,28 +690,24 @@ pub fn config_path() -> Option<PathBuf> {
     if let Some(dir) = env_path("SVCD_PLUGIN_DIR") {
         return Some(dir.join("config"));
     }
-    if let Some(data) = env_path("SVCD_DATA_DIR") {
-        return Some(data.join("cores").join(ID).join("config"));
+    if let Some(dir) = env_path("SVCD_DATA_DIR") {
+        return Some(dir.join("cores").join(ID).join("config"));
     }
-    None
+    Some(PathBuf::from("config"))
 }
 
 fn env_path(key: &str) -> Option<PathBuf> {
-    env::var_os(key)
+    env::var(key)
+        .ok()
+        .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
 fn install_root() -> Option<PathBuf> {
     let exe = env::current_exe().ok()?;
-    let bin = exe.parent()?;
-    let payload = bin.parent()?;
-    let version = payload.parent()?;
-    let name = exe.file_stem()?.to_string_lossy();
-    if name != ID || bin.file_name()? != "bin" || payload.file_name()? != "payload" {
-        return None;
-    }
-    version.parent().map(Path::to_path_buf)
+    let root = exe.parent()?.parent()?.parent()?.parent()?;
+    root.join("config").is_file().then(|| root.to_path_buf())
 }
 
 #[cfg(test)]
@@ -755,56 +719,90 @@ mod tests {
         parse(&value.to_string())
     }
 
+    fn provider(id: &str) -> Value {
+        json!({"id": id, "base_url": "https://example.com/v1"})
+    }
+
     #[test]
     fn the_template_parses() {
         let text = include_str!("../package/config/config.json");
         let config = parse(text).expect("template");
-        assert_eq!(config.base_url, DEFAULT_BASE_URL);
-        assert_eq!(config.default_model, DEFAULT_MODEL);
-        assert_eq!(config.embedding_model, DEFAULT_EMBEDDING_MODEL);
-        assert_eq!(config.timeout_ms, DEFAULT_TIMEOUT_MS);
-        assert!(config.api_key.is_empty());
-        assert!(config.apis.is_empty());
-        assert!(config.default_api.is_none());
+        assert_eq!(config.providers.len(), 1);
+        let provider = &config.providers[0];
+        assert_eq!(provider.id, DEFAULT_PROVIDER_ID);
+        assert_eq!(provider.base_url, DEFAULT_BASE_URL);
+        assert_eq!(provider.default_model, DEFAULT_MODEL);
+        assert_eq!(provider.embedding_model, DEFAULT_EMBEDDING_MODEL);
+        assert_eq!(provider.timeout_ms, DEFAULT_TIMEOUT_MS);
+        assert!(provider.api_key.is_empty());
+        assert_eq!(
+            config.default_provider.as_deref(),
+            Some(DEFAULT_PROVIDER_ID)
+        );
     }
 
     #[test]
-    fn missing_keys_use_defaults() {
+    fn an_empty_document_has_no_providers() {
         let config = parsed(json!({})).expect("empty config");
-        assert_eq!(config, Config::default());
+        assert!(config.providers.is_empty());
+        assert!(config.default_provider.is_none());
+        assert!(config.provider(None).is_err());
     }
 
     #[test]
     fn unknown_keys_are_rejected() {
         let error = parsed(json!({"api_kye": "x"})).expect_err("typo");
         assert!(error.contains("unknown key api_kye"), "{error}");
-        assert!(error.contains("api_key"), "{error}");
+        assert!(error.contains("providers"), "{error}");
+        let error = parsed(
+            json!({"providers": [{"id": "a", "base_url": "https://x/v1", "base_urll": "x"}]}),
+        )
+        .expect_err("provider typo");
+        assert!(error.contains("unknown key base_urll"), "{error}");
     }
 
     #[test]
-    fn base_url_must_be_http_and_keeps_no_trailing_slash() {
-        let config = parsed(json!({"base_url": "https://example.com/v1/"})).expect("url");
-        assert_eq!(config.base_url, "https://example.com/v1");
+    fn provider_base_url_is_required_and_keeps_no_trailing_slash() {
+        let config =
+            parsed(json!({"providers": [{"id": "p", "base_url": "https://example.com/v1/"}]}))
+                .expect("url");
+        assert_eq!(
+            config.provider(Some("p")).expect("p").base_url,
+            "https://example.com/v1"
+        );
 
-        let error = parsed(json!({"base_url": "example.com"})).expect_err("scheme");
+        let missing = parsed(json!({"providers": [{"id": "p"}]})).expect_err("missing url");
+        assert!(missing.contains("base_url"), "{missing}");
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "example.com"}]}))
+            .expect_err("scheme");
         assert!(error.contains("http://"), "{error}");
     }
 
     #[test]
     fn timeout_is_bounded() {
-        assert_eq!(parsed(json!({"timeout_ms": 1})).expect("min").timeout_ms, 1);
-        let error = parsed(json!({"timeout_ms": 0})).expect_err("zero");
+        let config = parsed(json!({"providers": [
+            {"id": "p", "base_url": "https://example.com/v1", "timeout_ms": 1}
+        ]}))
+        .expect("min");
+        assert_eq!(config.provider(Some("p")).expect("p").timeout_ms, 1);
+        let error = parsed(json!({"providers": [
+            {"id": "p", "base_url": "https://example.com/v1", "timeout_ms": 0}
+        ]}))
+        .expect_err("zero");
         assert!(error.contains("between 1"), "{error}");
-        let error = parsed(json!({"timeout_ms": MAX_TIMEOUT_MS + 1})).expect_err("max");
+        let error = parsed(json!({"providers": [
+            {"id": "p", "base_url": "https://example.com/v1", "timeout_ms": MAX_TIMEOUT_MS + 1}
+        ]}))
+        .expect_err("max");
         assert!(error.contains("between 1"), "{error}");
     }
 
-    fn two_apis() -> Config {
+    fn two_providers() -> Config {
         parsed(json!({
-            "base_url": "https://flat.example/v1",
-            "default_model": "flat-model",
-            "apis": [
-                {"id": "ds", "base_url": "https://a.example/v1", "api_key": "sk-a", "default_model": "a-model"},
+            "providers": [
+                {"id": "ds", "base_url": "https://a.example/v1", "api_key": "sk-a", "default_model": "a-model",
+                 "api_format": "anthropic_messages", "reasoning": "high",
+                 "models": [{"id": "a-model", "context_window": 131072}]},
                 {"id": "oai", "base_url": "https://b.example/v1/", "api_key": "sk-b", "image_model": "b-image"}
             ]
         }))
@@ -812,190 +810,271 @@ mod tests {
     }
 
     #[test]
-    fn an_api_id_selects_that_entry() {
-        let config = two_apis();
+    fn a_provider_id_selects_that_entry() {
+        let config = two_providers();
         let b = config.provider(Some("oai")).expect("b");
-        assert_eq!(b.id.as_deref(), Some("oai"));
+        assert_eq!(b.id, "oai");
         assert_eq!(b.base_url, "https://b.example/v1", "trailing slash trimmed");
         assert_eq!(b.api_key, "sk-b");
         assert_eq!(b.image_model, "b-image");
-        assert_eq!(b.default_model, "flat-model", "falls back to the top level");
+        assert_eq!(b.default_model, DEFAULT_MODEL);
 
         let a = config.provider(Some("ds")).expect("a");
-        assert_eq!(a.base_url, "https://a.example/v1");
+        assert_eq!(a.api_format, ApiFormat::AnthropicMessages);
         assert_eq!(a.default_model, "a-model");
+        assert_eq!(a.reasoning.as_deref(), Some("high"));
+        assert_eq!(a.models.len(), 1);
+        assert_eq!(a.models[0].context_window, Some(131_072));
     }
 
     #[test]
     fn an_unknown_api_id_names_the_configured_ones() {
-        let error = two_apis().provider(Some("nope")).expect_err("unknown");
+        let error = two_providers().provider(Some("nope")).expect_err("unknown");
         assert!(error.contains("unknown api"), "{error}");
         assert!(error.contains("ds, oai"), "{error}");
     }
 
     #[test]
-    fn several_entries_without_default_api_ask_for_one() {
-        let error = two_apis().provider(None).expect_err("ambiguous");
-        assert!(error.contains("default_api"), "{error}");
+    fn several_providers_without_default_provider_ask_for_one() {
+        let error = two_providers().provider(None).expect_err("ambiguous");
+        assert!(error.contains("default_provider"), "{error}");
         assert!(error.contains("ds, oai"), "{error}");
     }
 
     #[test]
-    fn default_api_is_used_when_the_call_omits_it() {
+    fn default_provider_is_used_when_the_call_omits_it() {
         let config = parsed(json!({
-            "default_api": "ds",
-            "apis": [
-                {"id": "ds", "base_url": "https://a.example/v1"},
-                {"id": "oai", "base_url": "https://b.example/v1"}
-            ]
+            "default_provider": "ds",
+            "providers": [provider("ds"), provider("oai")]
         }))
         .expect("config");
-        assert_eq!(
-            config.provider(None).expect("default").id.as_deref(),
-            Some("ds")
-        );
+        assert_eq!(config.provider(None).expect("default").id, "ds");
     }
 
     #[test]
-    fn a_single_entry_is_used_when_the_flat_config_has_no_key() {
-        let config = parsed(json!({
-            "api_key": "sk-flat",
-            "apis": [{"id": "only", "base_url": "https://only.example/v1"}]
-        }))
-        .expect("config");
-        // 顶层配了 key：它仍是默认，单入口不抢
-        assert!(config.provider(None).expect("flat").id.is_none());
-
-        let entry_only = parsed(json!({
-            "apis": [{"id": "only", "base_url": "https://only.example/v1"}]
-        }))
-        .expect("config");
-        let provider = entry_only.provider(None).expect("single");
-        assert_eq!(provider.id.as_deref(), Some("only"));
-        assert_eq!(provider.base_url, "https://only.example/v1");
+    fn a_single_provider_is_used_when_no_default_is_set() {
+        let config = parsed(json!({"providers": [provider("only")]})).expect("config");
+        let provider = config.provider(None).expect("single");
+        assert_eq!(provider.id, "only");
+        assert_eq!(provider.base_url, "https://example.com/v1");
     }
 
     #[test]
-    fn no_entries_keeps_the_flat_config() {
-        let provider = parsed(json!({"api_key": "sk-flat"}))
-            .expect("config")
-            .provider(None)
-            .expect("flat");
-        assert!(provider.id.is_none());
-        assert_eq!(provider.base_url, DEFAULT_BASE_URL);
-    }
-
-    #[test]
-    fn api_ids_must_be_unique_and_well_formed() {
-        let duplicate = parsed(json!({"apis": [
-            {"id": "a", "base_url": "https://x/v1"},
-            {"id": "a", "base_url": "https://y/v1"}
-        ]}))
-        .expect_err("duplicate");
+    fn provider_ids_must_be_unique_and_well_formed() {
+        let duplicate =
+            parsed(json!({"providers": [provider("a"), provider("a")]})).expect_err("duplicate");
         assert!(duplicate.contains("duplicated"), "{duplicate}");
 
-        let bad = parsed(json!({"apis": [{"id": "Bad Id", "base_url": "https://x/v1"}]}))
-            .expect_err("bad id");
+        let bad = parsed(json!({"providers": [provider("Bad Id")]})).expect_err("bad id");
         assert!(bad.contains("must match"), "{bad}");
-
-        let typo =
-            parsed(json!({"apis": [{"id": "a", "base_urll": "https://x/v1"}]})).expect_err("typo");
-        assert!(typo.contains("unknown key base_urll"), "{typo}");
     }
 
     #[test]
-    fn default_api_must_point_at_an_entry() {
+    fn default_provider_must_point_at_an_entry() {
         let error = parsed(json!({
-            "default_api": "missing",
-            "apis": [{"id": "a", "base_url": "https://x/v1"}]
+            "default_provider": "missing",
+            "providers": [provider("a")]
         }))
         .expect_err("dangling");
-        assert!(error.contains("default_api"), "{error}");
+        assert!(error.contains("default_provider"), "{error}");
         assert!(error.contains("missing"), "{error}");
     }
 
     #[test]
     fn headers_accept_an_object_or_the_form_text() {
-        let object = parsed(json!({"headers": {"X-Test": "a"}})).expect("object");
-        assert_eq!(object.headers.get("X-Test").map(String::as_str), Some("a"));
+        let object = parsed(json!({"providers": [
+            {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": "a"}}
+        ]}))
+        .expect("object");
+        assert_eq!(
+            object.providers[0]
+                .headers
+                .get("X-Test")
+                .map(String::as_str),
+            Some("a")
+        );
 
-        let text = parsed(json!({"headers": "{\"X-Test\":\"b\"}"})).expect("text");
-        assert_eq!(text.headers.get("X-Test").map(String::as_str), Some("b"));
+        let text = parsed(json!({"providers": [
+            {"id": "p", "base_url": "https://x/v1", "headers": "{\"X-Test\":\"b\"}"}
+        ]}))
+        .expect("text");
+        assert_eq!(
+            text.providers[0].headers.get("X-Test").map(String::as_str),
+            Some("b")
+        );
 
-        let error = parsed(json!({"headers": {"X-Test": 1}})).expect_err("value");
+        let error = parsed(json!({"providers": [
+            {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": 1}}
+        ]}))
+        .expect_err("value");
         assert!(error.contains("strings"), "{error}");
     }
 
     #[test]
-    fn api_format_and_manual_models_parse_and_inherit() {
+    fn provider_api_format_and_models_parse() {
         let config = parsed(json!({
-            "api_format": "anthropic_messages",
-            "models": [
-                {"id": "deepseek-flash", "name": "Flash", "context_window": 1048576,
-                 "effort_levels": ["low", "high", "max"], "default_effort": "high"}
-            ],
-            "apis": [
-                {"id": "ds", "base_url": "https://api.deepseek.com/anthropic"},
+            "providers": [
+                {"id": "ds", "base_url": "https://api.deepseek.com/anthropic", "api_format": "anthropic_messages",
+                 "default_model": "deepseek-flash",
+                 "models": [
+                    {"id": "deepseek-flash", "name": "Flash", "context_window": 1048576,
+                     "max_output_tokens": 131072, "input_modalities": ["text", "image"],
+                     "reasoning_efforts": [
+                        {"level": "off", "value": ""},
+                        {"level": "low", "value": "low"},
+                        {"level": "high", "value": "high"},
+                        {"level": "max", "value": "max"}
+                     ]}
+                 ]},
                 {"id": "other", "base_url": "https://x.example/v1", "api_format": "responses",
-                 "models": [{"id": "manual-model", "effort_levels": ["low"]}]}
+                 "reasoning": "minimal",
+                 "models": [{"id": "manual-model", "reasoning_efforts": [{"level": "low", "value": "L"}]}]}
             ]
         }))
         .expect("config");
-        assert_eq!(config.api_format, ApiFormat::AnthropicMessages);
-        assert_eq!(config.models.len(), 1);
         let ds = config.provider(Some("ds")).expect("ds");
         assert_eq!(ds.api_format, ApiFormat::AnthropicMessages);
-        assert_eq!(ds.models.len(), 1, "entry inherits top-level models");
+        let model = &ds.models[0];
+        assert_eq!(model.context_window, Some(1_048_576));
+        assert_eq!(model.max_output_tokens, Some(131_072));
+        assert_eq!(
+            model.input_modalities.as_deref(),
+            Some(&["text".to_string(), "image".to_string()][..])
+        );
+        let efforts = model.reasoning_efforts.as_ref().expect("efforts");
+        assert_eq!(efforts.len(), 4);
+        assert_eq!(efforts[0].level, "off");
+        assert_eq!(efforts[0].value, "");
+        assert_eq!(efforts[3].value, "max");
         let other = config.provider(Some("other")).expect("other");
         assert_eq!(other.api_format, ApiFormat::Responses);
+        assert_eq!(other.reasoning.as_deref(), Some("minimal"));
         assert_eq!(other.models[0].id, "manual-model");
     }
 
     #[test]
-    fn manual_model_shape_is_validated() {
-        let unknown = parsed(json!({
+    fn reasoning_efforts_validate_levels_and_values() {
+        let unknown_key = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
             "models": [{"id": "m", "effrot_levels": ["low"]}]
-        }))
+        }]}))
         .expect_err("unknown");
-        assert!(unknown.contains("unknown key effrot_levels"), "{unknown}");
+        assert!(
+            unknown_key.contains("unknown key effrot_levels"),
+            "{unknown_key}"
+        );
 
-        let dangling = parsed(json!({
-            "models": [{"id": "m", "effort_levels": ["low"], "default_effort": "max"}]
-        }))
-        .expect_err("dangling effort");
-        assert!(dangling.contains("default_effort"), "{dangling}");
+        let bad_level = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "reasoning_efforts": [{"level": "turbo", "value": "x"}]}]
+        }]}))
+        .expect_err("bad level");
+        assert!(bad_level.contains("must be one of"), "{bad_level}");
 
-        let duplicate = parsed(json!({
-            "models": [{"id": "m"}, {"id": "m"}]
-        }))
-        .expect_err("duplicate");
+        let empty_value = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "reasoning_efforts": [{"level": "high", "value": ""}]}]
+        }]}))
+        .expect_err("empty high");
+        assert!(empty_value.contains("只有 off"), "{empty_value}");
+
+        let duplicate = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "reasoning_efforts": [
+                {"level": "low", "value": "low"}, {"level": "low", "value": "L"}
+            ]}]
+        }]}))
+        .expect_err("duplicate level");
         assert!(duplicate.contains("duplicated"), "{duplicate}");
 
-        let bad_format = parsed(json!({"api_format": "unknown"})).expect_err("format");
-        assert!(bad_format.contains("api_format"), "{bad_format}");
+        let only_off = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "reasoning_efforts": [{"level": "off", "value": ""}]}]
+        }]}))
+        .expect_err("only off");
+        assert!(only_off.contains("off 以外"), "{only_off}");
+
+        let disabled = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "reasoning_efforts": []}]
+        }]}))
+        .expect("empty efforts disables reasoning");
+        assert_eq!(
+            disabled.providers[0].models[0].reasoning_efforts,
+            Some(vec![])
+        );
     }
 
     #[test]
-    fn default_alias_selects_the_top_level_provider() {
-        let config = parsed(json!({
-            "api_key": "sk-flat",
-            "base_url": "https://flat.example/v1",
-            "apis": [{"id": "a", "base_url": "https://a.example/v1"}]
-        }))
-        .expect("config");
-        let provider = config.provider(Some("default")).expect("top-level");
-        assert!(provider.id.is_none());
-        assert_eq!(provider.base_url, "https://flat.example/v1");
+    fn manual_model_shape_is_validated() {
+        let unknown = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "output_modalities": ["text"]}]
+        }]}))
+        .expect_err("unknown");
+        assert!(
+            unknown.contains("unknown key output_modalities"),
+            "{unknown}"
+        );
+
+        let duplicate = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m"}, {"id": "m"}]
+        }]}))
+        .expect_err("duplicate");
+        assert!(duplicate.contains("duplicated"), "{duplicate}");
+
+        let bad_format = parsed(json!({"providers": [
+            {"id": "p", "base_url": "https://x/v1", "api_format": "unknown"}
+        ]}))
+        .expect_err("format");
+        assert!(bad_format.contains("api_format"), "{bad_format}");
+
+        let bad_modality = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "input_modalities": ["audio"]}]
+        }]}))
+        .expect_err("modality");
+        assert!(bad_modality.contains("text, image"), "{bad_modality}");
     }
 
     #[test]
     fn api_key_falls_back_to_the_environment_only_when_config_is_empty() {
         // Do not mutate the process environment here: tests run in parallel and
         // the resolution rule is a pure read of the config first.
-        let config = Config {
-            api_key: "config-key".to_string(),
-            ..Config::default()
-        };
-        assert_eq!(config.resolved_api_key().expect("config"), "config-key");
+        let mut config = Config::default();
+        config.providers[0].api_key = "config-key".to_string();
+        assert_eq!(
+            config.providers[0].resolved_api_key().expect("config"),
+            "config-key"
+        );
+    }
+
+    #[test]
+    fn api_capabilities_accept_object_or_json_text() {
+        let object = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "api_capabilities": {"responses": {"tool_search": true}}}]
+        }]}))
+        .expect("object");
+        assert_eq!(
+            object.providers[0].models[0]
+                .api_capabilities
+                .as_ref()
+                .expect("caps")["responses"]["tool_search"],
+            true
+        );
+        let text = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "api_capabilities": "{\"responses\":{\"tool_search\":true}}"}]
+        }]}))
+        .expect("text");
+        assert_eq!(
+            text.providers[0].models[0]
+                .api_capabilities
+                .as_ref()
+                .expect("caps")["responses"]["tool_search"],
+            true
+        );
     }
 }

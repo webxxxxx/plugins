@@ -1,15 +1,20 @@
 {
-  "api_key": "",
-  "base_url": "https://api.openai.com/v1",
-  "organization": "",
-  "project": "",
-  "api_format": "chat_completions",
-  "default_model": "gpt-4o-mini",
-  "embedding_model": "text-embedding-3-small",
-  "image_model": "gpt-image-1",
-  "timeout_ms": 120000,
-  "headers": "{}",
-  "models": [],
-  "apis": [],
-  "default_api": ""
+  "providers": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "api_format": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "",
+      "organization": "",
+      "project": "",
+      "headers": "{}",
+      "timeout_ms": 120000,
+      "default_model": "gpt-4o-mini",
+      "embedding_model": "text-embedding-3-small",
+      "image_model": "gpt-image-1",
+      "models": []
+    }
+  ],
+  "default_provider": "openai"
 }

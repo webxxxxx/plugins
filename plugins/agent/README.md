@@ -11,7 +11,7 @@
 - 输入任务后会调用 agent-core 的流式模型 provider；文本增量、工具调用、压缩、usage、错误与完成事件通过插件的 SSE 事件流实时推到页面。
 - 项目管理：工作空间根目录（配置 `workspace`）下的直接子文件夹即项目；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化），可创建项目（安全文件夹名校验）、选择项目并在该项目下新建会话；根目录遗留会话归入“未分组”；活动项目持久化；设置页支持项目重命名/删除。
 - 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard + 自定义预设：附加系统提示词/技能目录/审批策略，对新建与切换后的会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；模型与 provider 配置统一由 `openai` 系统组件管理，Agent 设置页不再提供全局模型配置；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
-- 会话模型选择：输入框工具栏提供模型与推理等级选择器，可选项来自 `openai` core 配置的 provider、各 provider `/models` 返回的模型元数据与手动模型覆盖；本会话选择 provider/model/reasoning_effort 持久化到会话元数据，重启、切换会话与子代理继承，切换模型时按模型窗口更新上下文策略；`provider_catalog` 负责拉取/缓存模型目录，不向页面暴露 API Key。
+- 会话模型选择：输入框工具栏提供模型与推理等级选择器，可选项来自 `openai` core 配置的 provider 内 `models` 与各 provider `/models` 返回的模型元数据；模型的 `context_window`、输入类型、`reasoning_efforts`（档位 → API 参数值）与 provider `reasoning` 默认档位统一从 `openai` 配置读取。本会话保存/展示的是 provider/model/推理档位，持久化到会话元数据，重启、切换会话与子代理继承；发起请求前按模型映射把档位换成 API 参数值（`off` 或空值不发送），未选择档位时使用 provider 默认档位再回退 `/models` 默认等级，不在模型档位内的 `reasoning_effort` 在 `session_set_options` 被拒绝；切换模型时按模型 `context_window` 更新上下文策略（模型没有配置时回退 Agent 的 `context_window`）；`provider_catalog` 负责拉取/缓存模型目录，不向页面暴露 API Key。
 - Provider 协议与原生延迟工具：按会话选择的 provider `api_format` 路由到 `svcd-llm` 的 Chat Completions、Anthropic Messages 或 Responses provider；Anthropic Messages 适配 thinking block + signature、图片、usage/cache、tool_use/tool_result 与 defer_loading，Responses 适配 input items、function_call/function_call_output、reasoning item、客户端 tool_search/tool_search_call/tool_search_output、SSE 与 usage/cache。`deepseek-flash` 或模型元数据 `api_capabilities.anthropic_messages` / `api_capabilities.responses` 声明支持时，宿主工具按原生协议加载（Anthropic 用 `defer_loading` + `tool_reference`/`tool_addition`，Responses 用客户端 `tool_search` + `tool_search_output` 重放）；`host_tools_search` 结果的 `tool_references` 持久化到消息 JSONL，压缩/恢复后保持可调用，下一步可直接调用已加载工具；`deepseek-v4-pro`、显式禁用能力的模型或 Chat 格式自动回落 `host_tool_loading` 的 meta/upfront 路径；工具结果引用上限 8 个，超出提示走 `host_tools_call`。
 - 子会话与后台活动：顶栏提供“子会话”与“后台任务”入口；子会话弹窗只展示子代理会话树/运行中子代理；后台任务弹窗只展示主会话运行状态与后台命令 job，不再混入子会话数据；解析父会话 subagent 工具结果展示子会话树/运行中子代理，子会话从顶层列表隐藏；subagent 支持可选 `name` 简短任务名，标题优先显示 name（无 name 时从 prompt 生成短标题；评审类子代理按系统提示与工具说明必须把被评审票号/任务号写进 name，如 `Standards 审查 #1 4315321`；旧评审标题缺票号时从 prompt 或同一评审对象的另一轴标题补齐），子会话列表按父会话 spawn 顺序稳定排序（pending 与 children 合并排序，不再随轮询换位），副标题显示 access 与任务摘要；点击子会话在聊天框顶部独立只读 tab 中查看（可关闭、定时刷新；轮询时消息未变化不重绘，消息变化重绘会保留已展开的思考过程/工具详情与滚动位置）；会话行显示运行中/子会话运行中状态点与子会话数。子会话弹窗支持删除已结束子会话（含下级子会话日志）与清空已结束项，运行中/待开始子会话保留；删除只清理会话日志，不删除 workspace/worktree 文件。
 - 多会话管理：会话列表、新建、切换、重命名、归档/取消归档与删除；活动会话与标题、最近一次用户输入时间元数据保存在插件 data，重启插件后可恢复并 resume；活动会话运行中时拒绝切换/新建/归档/删除，避免并发工作区 lease 冲突；删除活动会话会在同项目自动新建活动会话；侧栏会话行显示最近一次用户输入时间，不显示 session id。
@@ -114,7 +114,7 @@
 
 配置模板在 `package/config/config.json`，配置页可修改：
 
-模型的 provider、API Key、默认模型、模型元数据与推理等级统一在 `openai` 系统组件配置（`openai` 插件 README 的 provider 配置），Agent 不重复保存也不接受旧模型配置字段。
+模型的 provider、API Key、默认模型、模型元数据（上下文窗口、最大输出、输入类型）与推理等级统一在 `openai` 系统组件配置（`openai` 插件 README 的 provider 配置：`providers[]` 内每个 provider 带 `models[]` 与 `reasoning_efforts`），Agent 不重复保存也不接受旧模型配置字段。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
@@ -130,7 +130,7 @@
 | `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
 | `max_concurrent_sessions` | `4` | 允许同时运行的会话数量上限（1–16）；切换会话时后台会话继续运行 |
-| `context_window` | `128000` | 模型上下文窗口 tokens；默认压缩阈值 `min(0.8×窗口, 窗口 − 输出预留 − 安全余量)`，近期保留预算为可用窗口的 16% |
+| `context_window` | `128000` | 模型上下文窗口 tokens 回退值：`openai` 配置或 `/models` 元数据提供模型 `context_window` 时以模型为准；默认压缩阈值 `min(0.8×窗口, 窗口 − 输出预留 − 安全余量)`，近期保留预算为可用窗口的 16% |
 | `compaction_threshold` | `0` | 压缩阈值覆盖（tokens）；`0` 按上下文窗口自动推导 |
 | `keep_recent_messages` | `0` | 压缩后最多保留的最近消息条数；`0` 自动（8 条） |
 | `keep_recent_tokens` | `0` | 压缩后最近消息的 token 预算；`0` 自动（可用窗口的 16%） |
@@ -168,7 +168,7 @@
 | 子代理与会话视图 | `src/plugin/subagents.rs`、`src/plugin/session_view.rs` |
 | 文件预览/下载/定位、附件与路径围栏 | `src/plugin/files.rs`、`src/plugin/reveal.rs` |
 | 项目、任务、MCP、预设与扩展能力 | `src/plugin/projects.rs`、`src/plugin/jobs.rs`、`src/plugin/mcp.rs`、`src/plugin/presets.rs`、`src/plugin/extensions.rs` |
-| Provider 配置读取、模型目录与请求路由 | `src/plugin/providers.rs`、`src/plugin/provider_models.rs` |
+| Provider 配置读取、模型目录与请求路由 | `src/plugin/providers.rs`、`src/plugin/provider_config.rs`、`src/plugin/provider_models.rs` |
 | 宿主工具目录与 MCP 工具加载 | `src/plugin/host_tools.rs` |
 | 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs` |
 | 提示词与共享辅助 | `src/plugin/prompt.rs`、`src/plugin/helpers.rs`、`src/plugin/util.rs` |

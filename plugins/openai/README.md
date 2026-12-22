@@ -2,7 +2,8 @@
 
 宿主托管的 **core 包**：既作为统一的 provider 配置中心，也把 OpenAI API 暴露成宿主能力
 `openai.chat` / `openai.embed` / `openai.models` / `openai.providers` / `openai.responses` / `openai.image`。
-配置里可以加**多套 API**（每套一个 `id`），调用时用 `api` 参数选；每套可以有不同的 `api_format`、模型列表和推理等级。
+配置以 **provider** 为中心：顶层 `providers` 每项一套地址、协议、凭据、默认模型和模型目录，调用时用 `api` 参数选；
+每个模型可配置上下文窗口、最大输出、输入类型，以及「档位 → API 参数值」的推理等级映射。
 与普通插件同一种 `.spk`，但装进 `data/cores/openai`，只在「设置 → 系统组件」里看到与升级，
 不进插件列表。
 
@@ -30,60 +31,80 @@
 
 ```json
 {
-  "api_key": "",
-  "base_url": "https://api.openai.com/v1",
-  "organization": "",
-  "project": "",
-  "api_format": "chat_completions",
-  "default_model": "gpt-4o-mini",
-  "embedding_model": "text-embedding-3-small",
-  "image_model": "gpt-image-1",
-  "timeout_ms": 120000,
-  "headers": "{}",
-  "models": [],
-  "apis": [],
-  "default_api": ""
+  "providers": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "api_format": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "",
+      "organization": "",
+      "project": "",
+      "headers": "{}",
+      "timeout_ms": 120000,
+      "default_model": "gpt-4o-mini",
+      "embedding_model": "text-embedding-3-small",
+      "image_model": "gpt-image-1",
+      "models": []
+    }
+  ],
+  "default_provider": "openai"
 }
 ```
 
-`apis` 里每一项是同一组键，只多一个必填的 `id`：
+每个 provider 的模型目录独立配置：
 
 ```json
 {
-  "apis": [
+  "providers": [
     {
       "id": "ds",
+      "name": "DeepSeek",
       "api_format": "anthropic_messages",
       "base_url": "https://api.deepseek.com/anthropic",
       "api_key": "sk-…",
       "default_model": "deepseek-flash",
+      "reasoning": "high",
       "models": [
-        { "id": "deepseek-flash", "effort_levels": ["low", "high", "max"], "default_effort": "high" }
+        {
+          "id": "deepseek-flash",
+          "name": "DeepSeek Flash",
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "input_modalities": ["text", "image"],
+          "reasoning_efforts": [
+            { "level": "off", "value": "" },
+            { "level": "low", "value": "low" },
+            { "level": "high", "value": "high" },
+            { "level": "max", "value": "xhigh" }
+          ]
+        }
       ]
     },
-    { "id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-…", "image_model": "gpt-image-1" }
+    { "id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-…" }
   ],
-  "default_api": "ds"
+  "default_provider": "ds"
 }
 ```
 
-入口没写的键回退到顶层那套，所以一套只写 `id` + `base_url` + `api_key` 就够；
-顶层的 `api_key` / `base_url` / 模型名继续作为「没有 `apis` 时」的默认配置（老配置不用改）。
+顶层只有 `providers` 和 `default_provider`；旧形状的顶层默认值、`apis`、`default_api` 已删除，不做兼容。
 
 | 键 | 规则 |
 | --- | --- |
-| `api_key` | 可留空；空时回退到环境变量 `OPENAI_API_KEY`。两处都没有时调用报错并点名这两个位置。 |
-| `base_url` | 只接受 `http://` / `https://`；末尾 `/` 会去掉。可指向 OpenAI 兼容服务（DeepSeek、vLLM、Ollama 等）。缺省或空时回退 `OPENAI_BASE_URL`，再缺省用官方地址。 |
-| `organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
-| `api_format` | `chat_completions`（默认）/ `anthropic_messages` / `responses`；描述该 provider 的协议格式，供 Agent 等流式调用方选择。入口可覆盖顶层。 |
-| `default_model` | `chat` / `responses` 没有传 `model` 时使用；缺省 `gpt-4o-mini`。 |
-| `models` | 手动模型与推理等级数组；可按 `id` 覆盖 `/models` 返回的条目，也可补充 API 不返回的模型。字段：`id`（必填）、`name`、`context_window`、`max_output_tokens`、`input_modalities`、`output_modalities`、`effort_levels`、`default_effort`（必须在 `effort_levels` 中）、可选 `api_capabilities` 对象。入口填 `models` 时覆盖顶层列表，不填继承顶层。 |
-| `embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
-| `image_model` | `image` 没有传 `model` 时使用；缺省 `gpt-image-1`。兼容服务填它自己的模型名。 |
-| `timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
-| `headers` | 可选，JSON 对象字符串（表单 text，如 `"{}"`）；手写配置也接受对象，但表单读取只认字符串。键值不能含换行。 |
-| `apis` | 可选，数组；每项 `id` 必填（`[a-z0-9][a-z0-9_-]{0,63}`，不重复），其余键同上。 |
-| `default_api` | 可选；没传 `api` 时用哪个入口。不设时：顶层那套配了 `api_key` 就用顶层（加 `apis` 入口不会悄悄换默认）；否则只有一个入口就用它；多个入口又都没默认时，调用必须带 `api`，否则报错并列出可选 id。 |
+| `providers` | provider 数组。每项 `id` 必填且不重复（`[a-z0-9][a-z0-9_-]{0,63}`）、`base_url` 必填（只接受 `http://` / `https://`，末尾 `/` 去掉）。 |
+| `default_provider` | 可选；没传 `api` 时用哪个 provider。不设时只有一个 provider 就用它，多个 provider 则调用必须带 `api`，否则报错并列出可选 id。 |
+| provider.`name` | 可选显示名；Agent 模型选择器优先显示它。 |
+| provider.`api_key` | 可留空；空时回退到环境变量 `OPENAI_API_KEY`。两处都没有时调用报错并点名这两个位置。 |
+| provider.`organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
+| provider.`api_format` | `chat_completions`（默认）/ `anthropic_messages` / `responses`；描述该 provider 的协议格式，供 Agent 等流式调用方选择。 |
+| provider.`default_model` | `chat` / `responses` 没有传 `model` 时使用；缺省 `gpt-4o-mini`。也作为 Agent 新会话默认模型。 |
+| provider.`reasoning` | 可选默认推理档位（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）；Agent 会话未选档位时使用。实际发送的参数值由模型的 `reasoning_efforts` 映射。 |
+| provider.`models` | 模型数组；可按 `id` 覆盖 `/models` 返回的条目，也可补充 API 不返回的模型。字段：`id`（必填）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
+| model.`reasoning_efforts` | 档位与 API 参数值的数组 `[{"level":"high","value":"xhigh"}]`。档位取 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，不能重复；只有 `off` 的 `value` 可留空（表示不发送推理参数）；声明时至少要有一个 `off` 以外的档位。不声明沿用 `/models` 的 `effort.supported_levels`（按档位名发送）；空数组表示该模型不提供推理等级。语义对齐 DSH 的 `reasoningEfforts` map；宿主 config schema v2 不支持动态键 map，因此这里用对象数组表达。 |
+| provider.`embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
+| provider.`image_model` | `image` 没有传 `model` 时使用；缺省 `gpt-image-1`。兼容服务填它自己的模型名。 |
+| provider.`timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
+| provider.`headers` | 可选，JSON 对象字符串（表单 text，如 `"{}"`）；手写配置也接受对象，但表单读取只认字符串。键值不能含换行。 |
 
 未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，
 不联网、不写文件。配置表单的 `api_key` / `headers` 只是界面遮挡，不是保密边界；
@@ -96,12 +117,16 @@
 
 ```json
 {
-  "api_key": "${secret:intern.key}",
-  "base_url": "https://discovery-api.intern-ai.org.cn/v1",
-  "apis": [
+  "providers": [
+    {
+      "id": "intern",
+      "base_url": "https://discovery-api.intern-ai.org.cn/v1",
+      "api_key": "${secret:intern.key}",
+      "headers": { "X-Trace": "static", "X-Key": "${secret:ds.key}" }
+    },
     { "id": "ds", "base_url": "https://api.deepseek.com/v1", "api_key": "${secret:ds.key}" }
   ],
-  "headers": { "X-Trace": "static", "X-Key": "${secret:ds.key}" }
+  "default_provider": "intern"
 }
 ```
 
@@ -122,11 +147,11 @@ JSON 对象**，不做字段裁剪；Flow 的 step 会按文本 JSON 解析成�
 { "api": "oai", "messages": [{ "role": "user", "content": "hi" }] }
 ```
 
-`api` 是入口 id；省掉时按 `default_api` → 顶层那套（配了 key 时）→ 唯一入口 → 报错的顺序回落。
-key 在**选中的入口**上解析，所以不同入口可以用不同 key；未知 id 会在发请求前失败并列出可选项：
+`api` 是 provider id；省掉时按 `default_provider` → 唯一 provider → 报错的顺序回落。
+key 在**选中的 provider** 上解析，所以不同 provider 可以用不同 key；未知 id 会在发请求前失败并列出可选项：
 
 ```
-unknown api "nope"; configured apis: ds, oai
+unknown api "nope"; configured providers: ds, oai
 ```
 
 ### `openai.chat`
@@ -206,15 +231,15 @@ Embeddings。必填 `input`（字符串或数组）；`model` 缺省用 `embeddi
 `https://api.deepseek.com/models`，其他提供方为 `<base_url>/models`），再把 `data` 归一化为
 `id`、`name`、`context_window`、`max_output_tokens`、`input_modalities`、`output_modalities`、
 `effort.supported_levels` / `effort.default_level`、`api_capabilities`，并与配置里的手动模型按
-`id` 合并/覆盖。条目带 `source`：`api` / `manual` / `merged`；返回对象还带 `provider` 和
-`api_format`。
+`id` 合并/覆盖。手动模型的 `reasoning_efforts` 决定归一化后的 `effort.supported_levels`；
+`provider.reasoning` 若在该模型档位中则作为 `effort.default_level`。条目带 `source`：
+`api` / `manual` / `merged`；返回对象还带 `provider` 和 `api_format`。
 
 ### `openai.providers`
 
 无必填参数，不联网、不返回 API Key。返回 `default_provider`、`default_model` 与 `providers`
-数组：每项包含 `id`、`api_format`、`base_url`、`default_model`、`default_effort`、
-`has_api_key`、`timeout_ms` 和手动 `models` 配置。顶层那套配置在列表中以 `id: "default"`
-出现（若某个 `apis` 入口 id 也叫 `default`，以入口为准），调用时也可以传 `api: "default"`。
+数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`、`reasoning`、
+`has_api_key`、`timeout_ms` 和手动 `models` 配置（含 `reasoning_efforts`）。
 
 ### `openai.responses`
 
@@ -237,7 +262,7 @@ Responses API（非流式）。必填 `input`（字符串或数组）；`model` 
 
 | 情况 | 文本里有什么 |
 | --- | --- |
-| 没有 key | 点名 `config.api_key` 与 `OPENAI_API_KEY` |
+| 没有 key | 点名 `providers[].api_key` 与 `OPENAI_API_KEY` |
 | 配置错误 | JSON 键名 + 允许键/取值 + 改 `config` 后重启 |
 | 401 / 403 | provider 的 message、type/code/param |
 | 网络 / DNS | 底层 reqwest 错误 + 检查 `base_url` 与网络 |

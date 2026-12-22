@@ -53,7 +53,7 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     let config = openai::config::parse(&template).expect("template parses");
     let raw: Value = serde_json::from_str(&template).expect("template json");
     assert!(
-        raw["headers"].is_string(),
+        raw["providers"][0]["headers"].is_string(),
         "the config form's text field expects headers as a JSON string"
     );
 
@@ -61,32 +61,58 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         &fs::read_to_string(root.join("package/config.schema.json")).expect("schema"),
     )
     .expect("json");
-    let keys: Vec<&str> = schema["fields"]
-        .as_array()
-        .expect("fields")
-        .iter()
-        .map(|field| field["key"].as_str().expect("key"))
-        .collect();
-    let mut expected: BTreeMap<&str, ()> = BTreeMap::new();
-    for key in keys {
-        expected.insert(key, ());
+    let keys = |value: &Value| -> BTreeMap<String, ()> {
+        value["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .map(|field| (field["key"].as_str().expect("key").to_string(), ()))
+            .collect()
+    };
+    let top = keys(&schema);
+    for key in ["providers", "default_provider"] {
+        assert!(top.contains_key(key), "top-level schema is missing {key}");
     }
+    let definitions = &schema["definitions"];
+    let provider = keys(&definitions["Provider"]);
     for key in [
-        "api_key",
+        "id",
+        "name",
+        "api_format",
         "base_url",
+        "api_key",
         "organization",
         "project",
-        "api_format",
+        "headers",
+        "timeout_ms",
         "default_model",
+        "reasoning",
         "embedding_model",
         "image_model",
-        "timeout_ms",
-        "headers",
         "models",
-        "apis",
-        "default_api",
     ] {
-        assert!(expected.contains_key(key), "schema is missing {key}");
+        assert!(
+            provider.contains_key(key),
+            "provider schema is missing {key}"
+        );
     }
-    assert_eq!(config.base_url, "https://api.openai.com/v1");
+    let model = keys(&definitions["Model"]);
+    for key in [
+        "id",
+        "name",
+        "context_window",
+        "max_output_tokens",
+        "input_modalities",
+        "reasoning_efforts",
+    ] {
+        assert!(model.contains_key(key), "model schema is missing {key}");
+    }
+    let effort = keys(&definitions["ReasoningEffort"]);
+    for key in ["level", "value"] {
+        assert!(effort.contains_key(key), "effort schema is missing {key}");
+    }
+    let provider = &config.providers[0];
+    assert_eq!(provider.id, "openai");
+    assert_eq!(provider.base_url, "https://api.openai.com/v1");
+    assert_eq!(config.default_provider.as_deref(), Some("openai"));
 }

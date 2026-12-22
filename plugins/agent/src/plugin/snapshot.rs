@@ -230,7 +230,7 @@ impl AgentPlugin {
                 .cloned()
                 .unwrap_or_else(|| json!([]));
             let context = session.context_usage().await;
-            let selection = session.model_selection();
+            let selection = self.session_model_selection(session_id);
             let model_selection = self.selection_view(&selection).to_json();
             let model_text = model_selection["model"].clone();
             let base_url_text = model_selection["base_url"].clone();

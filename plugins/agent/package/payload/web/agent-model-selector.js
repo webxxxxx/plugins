@@ -33,15 +33,16 @@ export function createModelSelector({ view, ui, showError, onCatalogLoaded }) {
       const currentModel = selection.model ?? view.model ?? '';
       let selected = false;
       for (const provider of providers) {
+        const providerName = provider.name || provider.id;
         const group = document.createElement('optgroup');
-        group.label = provider.id;
+        group.label = providerName;
         const models = Array.isArray(provider.models) && provider.models.length > 0
           ? provider.models
           : [{ id: provider.default_model, name: provider.default_model, effort_levels: [] }];
         for (const model of models) {
           const option = document.createElement('option');
           option.value = `${provider.id}\u001f${model.id}`;
-          option.textContent = `${model.name || model.id}${providers.length > 1 ? ` · ${provider.id}` : ''}`;
+          option.textContent = `${model.name || model.id}${providers.length > 1 ? ` · ${providerName}` : ''}`;
           if (provider.id === currentProvider && model.id === currentModel) {
             option.selected = true;
             selected = true;

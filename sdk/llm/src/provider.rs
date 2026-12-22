@@ -30,6 +30,11 @@ const DEFAULT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const DEFAULT_STREAM_BUFFER: usize = 64;
 const DEFAULT_COALESCE_MAX_CHARS: usize = 256;
 
+/// 会话可选推理档位，按升级顺序排列；具体协议值由 provider/模型配置映射。
+pub const REASONING_LEVELS: &[&str] = &[
+    "off", "minimal", "low", "medium", "high", "xhigh", "max",
+];
+
 /// 模型 API 协议格式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

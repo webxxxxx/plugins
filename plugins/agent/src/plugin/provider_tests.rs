@@ -54,18 +54,31 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
     write_openai_core_config(
         temp.path(),
         json!({
-            "api_key": "sk-flat",
-            "base_url": base_url,
-            "api_format": "chat_completions",
-            "default_model": "deepseek-flash",
-            "models": [
-                {"id": "deepseek-flash", "name": "Flash 手动"},
-                {"id": "manual-model", "context_window": 65536, "effort_levels": ["low", "high"], "default_effort": "high"}
+            "providers": [
+                {
+                    "id": "default",
+                    "name": "Main",
+                    "api_key": "sk-flat",
+                    "base_url": base_url,
+                    "api_format": "chat_completions",
+                    "default_model": "deepseek-flash",
+                    "reasoning": "high",
+                    "models": [
+                        {"id": "deepseek-flash", "name": "Flash 手动"},
+                        {"id": "manual-model", "context_window": 65536, "reasoning_efforts": [
+                            {"level": "low", "value": "low"},
+                            {"level": "high", "value": "high"}
+                        ]}
+                    ]
+                },
+                {
+                    "id": "alt",
+                    "base_url": base_url,
+                    "api_key": "sk-alt",
+                    "default_model": "alt-model"
+                }
             ],
-            "apis": [
-                {"id": "alt", "base_url": base_url, "api_key": "sk-alt", "default_model": "alt-model"}
-            ],
-            "default_api": "default"
+            "default_provider": "default"
         }),
     );
     let config = Config {
@@ -83,6 +96,7 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
         .iter()
         .find(|provider| provider["id"] == "default")
         .expect("default provider");
+    assert_eq!(default_provider["name"], "Main");
     let models = default_provider["models"].as_array().expect("models");
     let flash = models
         .iter()
@@ -163,16 +177,20 @@ fn anthropic_provider_routing_and_native_capability_fallback() {
     write_openai_core_config(
         temp.path(),
         json!({
-            "api_key": "sk-test",
-            "base_url": format!("http://{address}/anthropic"),
-            "api_format": "anthropic_messages",
-            "default_model": "deepseek-flash",
-            "models": [
-                {"id": "deepseek-flash"},
-                {"id": "deepseek-v4-pro"},
-                {"id": "custom-native", "api_capabilities": {"anthropic_messages": {"deferred_tools": true}}},
-                {"id": "custom-off", "api_capabilities": {"anthropic_messages": false}}
-            ]
+            "providers": [{
+                "id": "default",
+                "api_key": "sk-test",
+                "base_url": format!("http://{address}/anthropic"),
+                "api_format": "anthropic_messages",
+                "default_model": "deepseek-flash",
+                "models": [
+                    {"id": "deepseek-flash"},
+                    {"id": "deepseek-v4-pro"},
+                    {"id": "custom-native", "api_capabilities": {"anthropic_messages": {"deferred_tools": true}}},
+                    {"id": "custom-off", "api_capabilities": {"anthropic_messages": false}}
+                ]
+            }],
+            "default_provider": "default"
         }),
     );
     let config = Config {
@@ -245,16 +263,20 @@ fn responses_provider_routing_and_native_capability_fallback() {
     write_openai_core_config(
         temp.path(),
         json!({
-            "api_key": "sk-test",
-            "base_url": format!("http://{address}"),
-            "api_format": "responses",
-            "default_model": "deepseek-flash",
-            "models": [
-                {"id": "deepseek-flash"},
-                {"id": "deepseek-v4-pro"},
-                {"id": "custom-native", "api_capabilities": {"responses": {"tool_search": true}}},
-                {"id": "custom-off", "api_capabilities": {"responses": false}}
-            ]
+            "providers": [{
+                "id": "default",
+                "api_key": "sk-test",
+                "base_url": format!("http://{address}"),
+                "api_format": "responses",
+                "default_model": "deepseek-flash",
+                "models": [
+                    {"id": "deepseek-flash"},
+                    {"id": "deepseek-v4-pro"},
+                    {"id": "custom-native", "api_capabilities": {"responses": {"tool_search": true}}},
+                    {"id": "custom-off", "api_capabilities": {"responses": false}}
+                ]
+            }],
+            "default_provider": "default"
         }),
     );
     let config = Config {
@@ -329,9 +351,13 @@ fn model_catalog_metadata_persists_across_restart() {
     write_openai_core_config(
         temp.path(),
         json!({
-            "api_key": "sk-test",
-            "base_url": format!("http://{address}/v1"),
-            "default_model": "deepseek-flash"
+            "providers": [{
+                "id": "default",
+                "api_key": "sk-test",
+                "base_url": format!("http://{address}/v1"),
+                "default_model": "deepseek-flash"
+            }],
+            "default_provider": "default"
         }),
     );
     let config = Config {
@@ -360,13 +386,24 @@ fn session_model_selection_routes_requests_and_persists() {
     write_openai_core_config(
         temp.path(),
         json!({
-            "api_key": "sk-test",
-            "base_url": base_url,
-            "default_model": "base-model",
-            "models": [
-                {"id": "base-model", "context_window": 128000, "effort_levels": ["low", "high"], "default_effort": "high"},
-                {"id": "chosen-model", "context_window": 65536, "effort_levels": ["low", "high"], "default_effort": "high"}
-            ]
+            "providers": [{
+                "id": "default",
+                "api_key": "sk-test",
+                "base_url": base_url,
+                "default_model": "base-model",
+                "reasoning": "high",
+                "models": [
+                    {"id": "base-model", "context_window": 128000, "reasoning_efforts": [
+                        {"level": "low", "value": "low"},
+                        {"level": "high", "value": "high"}
+                    ]},
+                    {"id": "chosen-model", "context_window": 65536, "reasoning_efforts": [
+                        {"level": "low", "value": "low"},
+                        {"level": "high", "value": "xhigh"}
+                    ]}
+                ]
+            }],
+            "default_provider": "default"
         }),
     );
     let config = Config {
@@ -421,8 +458,8 @@ fn session_model_selection_routes_requests_and_persists() {
         "{chat_request}"
     );
     assert!(
-        chat_request.contains("\"reasoning_effort\":\"high\""),
-        "{chat_request}"
+        chat_request.contains("\"reasoning_effort\":\"xhigh\""),
+        "会话档位 high 应映射成 API 参数值 xhigh：{chat_request}"
     );
     assert!(
         chat_request.contains("\"thinking\":{\"type\":\"disabled\"}"),
@@ -441,4 +478,88 @@ fn session_model_selection_routes_requests_and_persists() {
     let state = call_json(&mut restored, "state", &json!({}));
     assert_eq!(state["session_id"], session_id);
     assert_eq!(state["context_window"], 65536);
+}
+
+#[test]
+fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "providers": [{
+                "id": "default",
+                "api_key": "sk-test",
+                "base_url": "http://127.0.0.1:1/v1",
+                "default_model": "model-a",
+                "reasoning": "high",
+                "models": [
+                    {"id": "model-a", "reasoning_efforts": [
+                        {"level": "off", "value": ""},
+                        {"level": "low", "value": "L"},
+                        {"level": "high", "value": "xhigh"}
+                    ]},
+                    {"id": "model-b", "reasoning_efforts": [
+                        {"level": "high", "value": "H"}
+                    ]}
+                ]
+            }],
+            "default_provider": "default"
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
+    let providers = &plugin.providers;
+    assert_eq!(
+        providers
+            .reasoning_wire_value(Some("default"), Some("model-a"), None)
+            .as_deref(),
+        Some("xhigh"),
+        "未选择档位时使用 provider 默认档位 high 并映射成 xhigh"
+    );
+    assert_eq!(
+        providers
+            .reasoning_wire_value(Some("default"), Some("model-a"), Some("low"))
+            .as_deref(),
+        Some("L")
+    );
+    assert_eq!(
+        providers.reasoning_wire_value(Some("default"), Some("model-a"), Some("off")),
+        None,
+        "off 留空表示不发送推理参数"
+    );
+    assert_eq!(
+        providers
+            .reasoning_wire_value(Some("default"), Some("model-b"), None)
+            .as_deref(),
+        Some("H"),
+        "provider 默认档位不在 model-b 档位里时回退模型默认档位"
+    );
+
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let error = plugin
+        .session_set_options(&json!({
+            "session_id": session_id,
+            "model": "model-a",
+            "reasoning_effort": "medium"
+        }))
+        .expect_err("unsupported effort");
+    assert!(error.contains("medium"), "{error}");
+    assert!(error.contains("low"), "{error}");
+    let saved = plugin
+        .session_set_options(&json!({
+            "session_id": session_id,
+            "model": "model-a",
+            "reasoning_effort": "low"
+        }))
+        .expect("supported effort");
+    assert!(saved.contains("\"reasoning_effort\":\"low\""), "{saved}");
 }

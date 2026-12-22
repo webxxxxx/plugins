@@ -7,16 +7,22 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
-use agent_core::ApiFormat;
+use agent_core::{ApiFormat, REASONING_LEVELS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use super::provider_config::{parse_snapshot, ProviderSnapshot};
 use super::provider_models::{load_provider_models, CachedModels};
 use super::Config;
+pub(super) const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
+pub(super) const DEFAULT_OPENAI_TIMEOUT_MS: u64 = 120_000;
 
-const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
-const DEFAULT_OPENAI_TIMEOUT_MS: u64 = 120_000;
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct ReasoningEffort {
+    pub level: String,
+    #[serde(default)]
+    pub value: String,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct ManualModel {
@@ -25,15 +31,15 @@ pub(super) struct ManualModel {
     pub context_window: Option<u64>,
     pub max_output_tokens: Option<u64>,
     pub input_modalities: Option<Vec<String>>,
-    pub output_modalities: Option<Vec<String>>,
-    pub effort_levels: Option<Vec<String>>,
-    pub default_effort: Option<String>,
+    /// `None` 沿用 `/models` 的推理等级；`Some(vec![])` 显式关闭。
+    pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
     pub api_capabilities: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct ProviderProfile {
     pub id: String,
+    pub name: Option<String>,
     pub api_format: ApiFormat,
     pub base_url: String,
     pub api_key: String,
@@ -41,6 +47,7 @@ pub(super) struct ProviderProfile {
     pub project: Option<String>,
     pub headers: Vec<(String, String)>,
     pub default_model: String,
+    pub reasoning: Option<String>,
     pub timeout_ms: u64,
     pub models: Vec<ManualModel>,
 }
@@ -66,18 +73,17 @@ impl ProviderProfile {
             .filter(|value| !value.is_empty())
     }
 
-    /// 模型目录缓存键：配置中的地址、默认模型与手动模型变化时自动失效。
+    /// 模型目录缓存键：配置中的地址、默认模型、推理默认与手动模型变化时自动失效。
     pub(super) fn cache_key(&self) -> String {
         let models = serde_json::to_string(&self.models).unwrap_or_default();
-        format!("{}|{}|{}", self.base_url, self.default_model, models)
+        format!(
+            "{}|{}|{}|{}",
+            self.base_url,
+            self.default_model,
+            self.reasoning.as_deref().unwrap_or(""),
+            models
+        )
     }
-}
-
-#[derive(Debug, Clone)]
-struct ProviderSnapshot {
-    profiles: Vec<ProviderProfile>,
-    default_provider: Option<String>,
-    listed_ids: Vec<String>,
 }
 
 #[cfg(test)]
@@ -132,6 +138,7 @@ impl ProviderRegistry {
     fn fallback_profile(&self) -> ProviderProfile {
         ProviderProfile {
             id: "default".to_string(),
+            name: None,
             api_format: ApiFormat::ChatCompletions,
             base_url: self.fallback.base_url.trim_end_matches('/').to_string(),
             api_key: self.fallback.api_key.clone(),
@@ -139,6 +146,7 @@ impl ProviderRegistry {
             project: None,
             headers: Vec::new(),
             default_model: self.fallback.model.clone(),
+            reasoning: None,
             timeout_ms: DEFAULT_OPENAI_TIMEOUT_MS,
             models: Vec::new(),
         }
@@ -171,10 +179,24 @@ impl ProviderRegistry {
         let snapshot = self.load_snapshot()?;
         let wanted = match provider.map(str::trim).filter(|id| !id.is_empty()) {
             Some(id) => id.to_string(),
-            None => snapshot
-                .default_provider
-                .clone()
-                .ok_or_else(|| "未指定 provider，且 openai 配置没有默认启用项".to_string())?,
+            None => match snapshot.default_provider.clone() {
+                Some(id) => id,
+                None if snapshot.profiles.len() == 1 => snapshot.profiles[0].id.clone(),
+                None if snapshot.profiles.is_empty() => {
+                    return Err("openai 配置还没有 provider：请在 providers 里添加一个".to_string())
+                }
+                None => {
+                    let ids: Vec<&str> = snapshot
+                        .profiles
+                        .iter()
+                        .map(|profile| profile.id.as_str())
+                        .collect();
+                    return Err(format!(
+                        "openai 配置有多个 provider，请在会话里选择 provider，或设置 default_provider：{}",
+                        ids.join("、")
+                    ));
+                }
+            },
         };
         if let Some(profile) = snapshot
             .profiles
@@ -233,6 +255,58 @@ impl ProviderRegistry {
             .and_then(|model| model.context_window)
     }
 
+    fn cached_model(
+        &self,
+        profile: &ProviderProfile,
+        model_id: &str,
+    ) -> Option<super::provider_models::ModelOption> {
+        let cache = self.model_cache.lock().expect("model cache lock poisoned");
+        cache
+            .get(&profile.cache_key())
+            .and_then(|cached| cached.models.iter().find(|model| model.id == model_id))
+            .cloned()
+    }
+
+    /// 模型可用的推理档位：手动声明优先，其次缓存里的 `/models` 元数据。
+    pub(super) fn model_effort_levels(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> Option<Vec<String>> {
+        let profile = self.resolve(provider).ok()?;
+        let model_id = profile.model(model);
+        if let Some(entry) = profile.models.iter().find(|model| model.id == model_id) {
+            if let Some(efforts) = &entry.reasoning_efforts {
+                return Some(efforts.iter().map(|effort| effort.level.clone()).collect());
+            }
+        }
+        self.cached_model(&profile, &model_id)
+            .filter(|model| !model.effort_levels.is_empty())
+            .map(|model| model.effort_levels)
+    }
+
+    fn default_reasoning_tier(&self, profile: &ProviderProfile, model_id: &str) -> Option<String> {
+        let levels = self.model_effort_levels(Some(&profile.id), Some(model_id));
+        let offered = |level: &str| {
+            levels
+                .as_ref()
+                .map_or(true, |levels| levels.iter().any(|item| item == level))
+        };
+        if let Some(reasoning) = profile.reasoning.as_deref() {
+            if offered(reasoning) {
+                return Some(reasoning.to_string());
+            }
+        }
+        self.cached_model(profile, model_id)
+            .and_then(|model| model.default_effort)
+            .filter(|level| offered(level))
+    }
+
+    fn draw_default_effort(&self, profile: &ProviderProfile, model: &str) -> Option<String> {
+        let model_id = profile.model(Some(model));
+        self.default_reasoning_tier(profile, &model_id)
+    }
+
     pub(super) fn model_default_effort(
         &self,
         provider: Option<&str>,
@@ -240,22 +314,42 @@ impl ProviderRegistry {
     ) -> Option<String> {
         let profile = self.resolve(provider).ok()?;
         let model_id = profile.model(model);
-        if let Some(cached) = self
-            .model_cache
-            .lock()
-            .expect("model cache lock poisoned")
-            .get(&profile.cache_key())
-            .cloned()
-        {
-            if let Some(model) = cached.models.iter().find(|model| model.id == model_id) {
-                return model.default_effort.clone();
+        self.default_reasoning_tier(&profile, &model_id)
+    }
+
+    /// 把会话选择的推理档位解析成协议要发送的参数值。
+    ///
+    /// - 未选择档位时使用 provider `reasoning`，再回退 `/models` 的默认等级；
+    /// - 模型显式声明 `reasoning_efforts` 时按其中的 value 映射，空值（通常是 off）不发送；
+    /// - 未声明映射时按档位名原样发送，off 同样不发送。
+    pub(super) fn reasoning_wire_value(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        selected: Option<&str>,
+    ) -> Option<String> {
+        let profile = self.resolve(provider).ok()?;
+        let model_id = profile.model(model);
+        let tier = selected
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.default_reasoning_tier(&profile, &model_id))?;
+        if let Some(entry) = profile.models.iter().find(|entry| entry.id == model_id) {
+            if let Some(efforts) = &entry.reasoning_efforts {
+                if efforts.is_empty() {
+                    return None;
+                }
+                let matched = efforts.iter().find(|effort| effort.level == tier)?;
+                let value = matched.value.trim();
+                return (!value.is_empty()).then(|| value.to_string());
             }
         }
-        profile
-            .models
-            .iter()
-            .find(|model| model.id == model_id)
-            .and_then(|model| model.default_effort.clone())
+        if tier == "off" {
+            None
+        } else {
+            Some(tier)
+        }
     }
 
     pub(super) async fn catalog_json(&self, refresh: bool) -> Result<Value, String> {
@@ -292,6 +386,14 @@ impl ProviderRegistry {
             let mut object = Map::new();
             object.insert("id".to_string(), Value::String(profile.id.clone()));
             object.insert(
+                "name".to_string(),
+                profile
+                    .name
+                    .clone()
+                    .map(Value::String)
+                    .unwrap_or_else(|| Value::String(profile.id.clone())),
+            );
+            object.insert(
                 "api_format".to_string(),
                 Value::String(profile.api_format.as_str().to_string()),
             );
@@ -319,7 +421,11 @@ impl ProviderRegistry {
         if cache_changed {
             self.persist_model_cache();
         }
-        let default_provider = snapshot.default_provider.clone();
+        let default_provider = match snapshot.default_provider.clone() {
+            Some(id) => Some(id),
+            None if snapshot.profiles.len() == 1 => Some(snapshot.profiles[0].id.clone()),
+            None => None,
+        };
         let default_model = match default_provider.as_deref() {
             Some(id) => snapshot
                 .profiles
@@ -330,7 +436,7 @@ impl ProviderRegistry {
         };
         let default_effort = default_provider.as_deref().and_then(|id| {
             let profile = snapshot.profiles.iter().find(|profile| profile.id == id)?;
-            self.model_default_effort(Some(id), Some(profile.default_model.as_str()))
+            self.draw_default_effort(profile, &profile.default_model)
         });
         Ok(json!({
             "ok": true,
@@ -374,275 +480,4 @@ fn find_openai_config(data_dir: &Path) -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn parse_snapshot(value: &Value) -> Result<ProviderSnapshot, String> {
-    let root = value
-        .as_object()
-        .ok_or_else(|| "openai 配置根必须是 JSON 对象".to_string())?;
-    let top = parse_profile_fields(root, None)?;
-    let mut profiles: Vec<ProviderProfile> = Vec::new();
-    let mut listed_ids: Vec<String> = Vec::new();
-    let api_entries = match root.get("apis") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items.clone(),
-        Some(_) => return Err("openai 配置 apis 必须是数组".to_string()),
-    };
-    let has_entry_default = api_entries
-        .iter()
-        .any(|entry| entry.get("id").and_then(Value::as_str).map(str::trim) == Some("default"));
-    let include_top_level = api_entries.is_empty() || !top.api_key.trim().is_empty();
-    if !has_entry_default {
-        profiles.push(ProviderProfile {
-            id: "default".to_string(),
-            ..top.clone()
-        });
-        if include_top_level {
-            listed_ids.push("default".to_string());
-        }
-    }
-    for item in &api_entries {
-        let entry = item
-            .as_object()
-            .ok_or_else(|| "openai 配置 apis 项必须是对象".to_string())?;
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| "openai 配置 apis 项缺少 id".to_string())?
-            .to_string();
-        if profiles.iter().any(|profile| profile.id == id) {
-            return Err(format!("openai 配置 provider id 重复：{id}"));
-        }
-        let fields = parse_profile_fields(entry, Some(&top))?;
-        profiles.push(ProviderProfile {
-            id: id.clone(),
-            ..fields
-        });
-        listed_ids.push(id);
-    }
-    let default_provider = match root
-        .get("default_api")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        Some(id) => {
-            if profiles.iter().any(|profile| profile.id == id) {
-                Some(id.to_string())
-            } else {
-                return Err(format!(
-                    "openai 配置 default_api 指向不存在的 provider：{id}"
-                ));
-            }
-        }
-        None if !top.api_key.trim().is_empty() && !has_entry_default => Some("default".to_string()),
-        None if api_entries.is_empty() => Some("default".to_string()),
-        None if api_entries.len() == 1 => api_entries[0]
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        None => None,
-    };
-    Ok(ProviderSnapshot {
-        profiles,
-        default_provider,
-        listed_ids,
-    })
-}
-
-fn parse_profile_fields(
-    entry: &Map<String, Value>,
-    parent: Option<&ProviderProfile>,
-) -> Result<ProviderProfile, String> {
-    let get_str = |key: &str| {
-        entry
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    };
-    let base_url = get_str("base_url")
-        .or_else(|| parent.map(|profile| profile.base_url.clone()))
-        .unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string());
-    let base_url = base_url.trim_end_matches('/').to_string();
-    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-        return Err(format!(
-            "openai provider base_url 不是合法 HTTP 地址：{base_url}"
-        ));
-    }
-    let api_format = match get_str("api_format") {
-        Some(value) => value
-            .parse::<ApiFormat>()
-            .map_err(|error| format!("openai provider api_format 无效：{error}"))?,
-        None => parent
-            .map(|profile| profile.api_format)
-            .unwrap_or(ApiFormat::ChatCompletions),
-    };
-    let api_key = get_str("api_key")
-        .or_else(|| parent.map(|profile| profile.api_key.clone()))
-        .unwrap_or_default();
-    let organization =
-        get_str("organization").or_else(|| parent.and_then(|profile| profile.organization.clone()));
-    let project = get_str("project").or_else(|| parent.and_then(|profile| profile.project.clone()));
-    let headers = match entry.get("headers") {
-        Some(value) => parse_headers(value)?,
-        None => parent
-            .map(|profile| profile.headers.clone())
-            .unwrap_or_default(),
-    };
-    let default_model = get_str("default_model")
-        .or_else(|| parent.map(|profile| profile.default_model.clone()))
-        .unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_string());
-    let timeout_ms = entry
-        .get("timeout_ms")
-        .and_then(Value::as_u64)
-        .filter(|timeout| (1..=300_000).contains(timeout))
-        .unwrap_or(DEFAULT_OPENAI_TIMEOUT_MS);
-    let models = match entry.get("models") {
-        None | Some(Value::Null) => parent
-            .map(|profile| profile.models.clone())
-            .unwrap_or_default(),
-        Some(Value::Array(items)) => parse_manual_models(items)?,
-        Some(_) => return Err("openai provider models 必须是数组".to_string()),
-    };
-    Ok(ProviderProfile {
-        id: parent
-            .map(|profile| profile.id.clone())
-            .unwrap_or_else(|| "default".to_string()),
-        api_format,
-        base_url,
-        api_key,
-        organization,
-        project,
-        headers,
-        default_model,
-        timeout_ms,
-        models,
-    })
-}
-
-fn parse_headers(value: &Value) -> Result<Vec<(String, String)>, String> {
-    let object = match value {
-        Value::Object(object) => object.clone(),
-        Value::String(text) => match serde_json::from_str::<Value>(text) {
-            Ok(Value::Object(object)) => object,
-            _ => return Err("openai provider headers 字符串必须是 JSON 对象".to_string()),
-        },
-        _ => return Err("openai provider headers 必须是对象或 JSON 字符串".to_string()),
-    };
-    let mut headers = Vec::new();
-    for (name, value) in object {
-        let Some(value) = value.as_str() else {
-            return Err(format!("openai provider header {name} 的值必须是字符串"));
-        };
-        headers.push((name, value.to_string()));
-    }
-    Ok(headers)
-}
-
-fn parse_manual_models(items: &[Value]) -> Result<Vec<ManualModel>, String> {
-    let mut models = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let root = item
-            .as_object()
-            .ok_or_else(|| format!("openai models[{index}] 必须是对象"))?;
-        let id = root
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| format!("openai models[{index}] 缺少 id"))?
-            .to_string();
-        let effort_levels = match root.get("effort_levels") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(parse_string_list(
-                value,
-                &format!("models[{index}].effort_levels"),
-            )?),
-        };
-        let default_effort = root
-            .get("default_effort")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        if let Some(default) = default_effort.as_deref() {
-            let Some(levels) = effort_levels.as_ref() else {
-                return Err(format!(
-                    "openai models[{index}].default_effort 需要 effort_levels"
-                ));
-            };
-            if !levels.iter().any(|level| level == default) {
-                return Err(format!(
-                    "openai models[{index}].default_effort 不在 effort_levels 中"
-                ));
-            }
-        }
-        models.push(ManualModel {
-            id,
-            name: root
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
-            context_window: positive_u64(root, "context_window", index)?,
-            max_output_tokens: positive_u64(root, "max_output_tokens", index)?,
-            input_modalities: match root.get("input_modalities") {
-                None | Some(Value::Null) => None,
-                Some(value) => Some(parse_string_list(
-                    value,
-                    &format!("models[{index}].input_modalities"),
-                )?),
-            },
-            output_modalities: match root.get("output_modalities") {
-                None | Some(Value::Null) => None,
-                Some(value) => Some(parse_string_list(
-                    value,
-                    &format!("models[{index}].output_modalities"),
-                )?),
-            },
-            effort_levels,
-            default_effort,
-            api_capabilities: root
-                .get("api_capabilities")
-                .filter(|value| value.is_object())
-                .cloned(),
-        });
-    }
-    Ok(models)
-}
-
-fn positive_u64(root: &Map<String, Value>, key: &str, index: usize) -> Result<Option<u64>, String> {
-    match root.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => match value.as_u64() {
-            Some(number) if number > 0 => Ok(Some(number)),
-            _ => Err(format!("openai models[{index}].{key} 必须是正整数")),
-        },
-    }
-}
-
-fn parse_string_list(value: &Value, path: &str) -> Result<Vec<String>, String> {
-    let items = value
-        .as_array()
-        .ok_or_else(|| format!("openai {path} 必须是字符串数组"))?;
-    let mut out = Vec::new();
-    for item in items {
-        let text = item
-            .as_str()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| format!("openai {path} 必须只包含非空字符串"))?;
-        if !out.iter().any(|existing| existing == text) {
-            out.push(text.to_string());
-        }
-    }
-    if out.is_empty() {
-        return Err(format!("openai {path} 不能为空"));
-    }
-    Ok(out)
 }

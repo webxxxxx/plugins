@@ -102,6 +102,7 @@ pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedMod
             models.push(model);
         }
     }
+    apply_profile_reasoning(&mut models, profile);
     CachedModels {
         models,
         warning: None,
@@ -128,15 +129,20 @@ fn model_option_from_api(model: ModelInfo) -> ModelOption {
 }
 
 fn model_option_from_manual(entry: &ManualModel) -> ModelOption {
+    let effort_levels = entry
+        .reasoning_efforts
+        .as_ref()
+        .map(|efforts| efforts.iter().map(|effort| effort.level.clone()).collect())
+        .unwrap_or_default();
     ModelOption {
         id: entry.id.clone(),
         name: entry.name.clone(),
         context_window: entry.context_window,
         max_output_tokens: entry.max_output_tokens,
         input_modalities: entry.input_modalities.clone().unwrap_or_default(),
-        output_modalities: entry.output_modalities.clone().unwrap_or_default(),
-        effort_levels: entry.effort_levels.clone().unwrap_or_default(),
-        default_effort: entry.default_effort.clone(),
+        output_modalities: Vec::new(),
+        effort_levels,
+        default_effort: None,
         api_capabilities: entry.api_capabilities.clone(),
         source: "manual".to_string(),
     }
@@ -147,7 +153,19 @@ fn manual_models_as_options(profile: &ProviderProfile) -> Vec<ModelOption> {
     for entry in &profile.models {
         options.push(model_option_from_manual(entry));
     }
+    apply_profile_reasoning(&mut options, profile);
     options
+}
+
+fn apply_profile_reasoning(models: &mut [ModelOption], profile: &ProviderProfile) {
+    let Some(reasoning) = profile.reasoning.as_deref() else {
+        return;
+    };
+    for model in models {
+        if model.effort_levels.iter().any(|level| level == reasoning) {
+            model.default_effort = Some(reasoning.to_string());
+        }
+    }
 }
 
 fn apply_manual_option(model: &mut ModelOption, entry: &ManualModel) {
@@ -163,15 +181,14 @@ fn apply_manual_option(model: &mut ModelOption, entry: &ManualModel) {
     if let Some(modalities) = &entry.input_modalities {
         model.input_modalities = modalities.clone();
     }
-    if let Some(modalities) = &entry.output_modalities {
-        model.output_modalities = modalities.clone();
-    }
-    if entry.effort_levels.is_some() || entry.default_effort.is_some() {
-        if let Some(levels) = &entry.effort_levels {
-            model.effort_levels = levels.clone();
-        }
-        if let Some(default) = &entry.default_effort {
-            model.default_effort = Some(default.clone());
+    if let Some(efforts) = &entry.reasoning_efforts {
+        model.effort_levels = efforts.iter().map(|effort| effort.level.clone()).collect();
+        if !model
+            .default_effort
+            .as_ref()
+            .is_some_and(|default| model.effort_levels.iter().any(|level| level == default))
+        {
+            model.default_effort = None;
         }
     }
     if entry.api_capabilities.is_some() {

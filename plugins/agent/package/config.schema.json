@@ -130,7 +130,7 @@
       "min": 4096,
       "max": 2000000,
       "default": 128000,
-      "description": "模型上下文窗口大小（tokens）。默认压缩阈值为 min(0.8×窗口, 窗口 − 输出预留 − 安全余量)，近期保留预算为可用窗口的 16%。OpenAI 兼容协议标准不返回上下文长度，需按供应商/模型手动配置。"
+      "description": "模型上下文窗口回退值（tokens）：openai 配置或 /models 元数据提供模型 context_window 时以模型为准，都没有时用这里的值。默认压缩阈值为 min(0.8×窗口, 窗口 − 输出预留 − 安全余量)，近期保留预算为可用窗口的 16%。"
     },
     {
       "key": "compaction_threshold",

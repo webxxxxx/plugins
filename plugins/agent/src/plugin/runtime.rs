@@ -73,7 +73,14 @@ impl AgentPlugin {
                 .providers
                 .supports_native_deferred(selection.provider.as_deref(), model.as_deref());
         let policy = context_policy_for_window(&self.config, context_window);
-        session.set_model_selection(selection);
+        // 会话里保存/展示的是推理档位；发给 provider 前按模型配置映射成协议参数值。
+        let mut request_selection = selection;
+        request_selection.reasoning_effort = self.providers.reasoning_wire_value(
+            request_selection.provider.as_deref(),
+            model.as_deref(),
+            request_selection.reasoning_effort.as_deref(),
+        );
+        session.set_model_selection(request_selection);
         session.set_context_policy(policy);
         session.set_native_deferred_tools(native_deferred);
     }
@@ -81,6 +88,36 @@ impl AgentPlugin {
     pub(super) fn apply_session_model(&self, session: &Session, session_id: SessionId) {
         let selection = self.session_model_selection(session_id);
         self.apply_model_selection(session, selection);
+    }
+
+    /// 校验会话选择的推理档位是否属于当前模型可用档位；未知模型/未加载目录时不拦。
+    pub(super) fn validate_reasoning_effort(&self, selection: &ModelSelection) -> Result<(), String> {
+        let Some(effort) = selection.reasoning_effort.as_deref() else {
+            return Ok(());
+        };
+        let profile = self.providers.resolve(selection.provider.as_deref()).ok();
+        let model = selection
+            .model
+            .clone()
+            .or_else(|| profile.as_ref().map(|profile| profile.default_model.clone()));
+        let Some(levels) = self.providers.model_effort_levels(
+            selection.provider.as_deref(),
+            model.as_deref(),
+        ) else {
+            return Ok(());
+        };
+        if levels.iter().any(|level| level == effort) {
+            Ok(())
+        } else {
+            Err(format!(
+                "reasoning_effort {effort:?} 不在模型支持的档位中：{}",
+                if levels.is_empty() {
+                    "模型未声明推理等级".to_string()
+                } else {
+                    levels.join("、")
+                }
+            ))
+        }
     }
 
     pub(super) fn selection_view(&self, selection: &ModelSelection) -> ModelSelectionView {
