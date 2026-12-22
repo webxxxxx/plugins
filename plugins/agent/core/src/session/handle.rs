@@ -185,9 +185,54 @@ impl Session {
     }
 
     /// 当前上下文占用（提供方 prompt tokens 锚定 + 表面启发式增量），用于占用显示与压缩判断。
+    ///
+    /// 只估算，不复制整份历史：state/status 每次刷新都会调用这里。
     pub async fn context_usage(&self) -> ContextUsage {
-        let messages = self.inner.model_context().await;
-        let estimate = estimate_request_tokens(&messages, &self.inner.available_specs());
+        let history = self.inner.history.lock().await;
+        let (summary, active_state, retained_from) = {
+            let state = self
+                .inner
+                .context
+                .lock()
+                .expect("context lock poisoned");
+            (
+                state.summary.clone(),
+                state.active_state.clone(),
+                state.retained_from,
+            )
+        };
+        let mut context = self.inner.context_messages();
+        let native_deferred = self.inner.native_deferred_tools();
+        if native_deferred {
+            context.push(Message::system(
+                "宿主工具使用原生延迟加载：host_tools_search 命中工具会按当前协议加载（tool_reference 或 tool_search_output），下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 host_tools_call。",
+            ));
+        }
+        let mut estimate = estimate_context_tokens(&context);
+        if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
+            estimate = estimate.saturating_add(estimate_context_tokens(
+                &[summary_system_message(&summary)],
+            ));
+        }
+        if let Some(active_state) = active_state.filter(|state| !state.is_empty()) {
+            estimate = estimate.saturating_add(estimate_context_tokens(
+                &[Message::system(active_state)],
+            ));
+        }
+        let start = retained_from.min(history.len());
+        estimate = estimate.saturating_add(estimate_context_tokens(&history[start..]));
+        if native_deferred
+            && history
+                .iter()
+                .any(|message| !message.tool_references.is_empty())
+        {
+            estimate = estimate.saturating_add(estimate_context_tokens(
+                &[Message::system("")],
+            ));
+        }
+        let estimate =
+            estimate.saturating_add(estimate_tool_specs_tokens(&self.inner.available_specs()));
+        drop(history);
         let policy = self.inner.context_policy();
         ContextUsage {
             tokens: self.inner.anchored_context_tokens(estimate),

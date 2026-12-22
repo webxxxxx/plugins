@@ -17,7 +17,8 @@ use tokio::task::JoinSet;
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
-    assemble_context, estimate_context_tokens, estimate_request_tokens, ContextPolicy,
+    assemble_context, estimate_context_tokens, estimate_request_tokens, estimate_tool_specs_tokens,
+    summary_system_message, ContextPolicy,
     ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
     ACTIVE_STATE_PREFIX, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };

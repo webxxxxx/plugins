@@ -65,15 +65,7 @@ fn all_subagent_child_ids(messages: &[Message]) -> Vec<SessionId> {
             if !call_ids.contains(tool_call_id) {
                 continue;
             }
-            let Some(child_id) = serde_json::from_str::<Value>(&message.content)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("session_id")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-            else {
+            let Some(child_id) = session_id_from_tool_content(&message.content) else {
                 continue;
             };
             if let Ok(id) = parse_session_id(&child_id) {
@@ -114,15 +106,7 @@ fn subagent_children_by_turn(messages: &[Message]) -> HashMap<u64, Vec<SessionId
         let Some(turn) = call_turns.get(tool_call_id).copied() else {
             continue;
         };
-        let Some(child_id) = serde_json::from_str::<Value>(&message.content)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("session_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-        else {
+        let Some(child_id) = session_id_from_tool_content(&message.content) else {
             continue;
         };
         if let Ok(id) = parse_session_id(&child_id) {

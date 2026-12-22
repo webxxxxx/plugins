@@ -1,7 +1,7 @@
 use super::*;
 
-/// 单帧 JSON 上限约 1MB；首屏只带最近约 256KB 消息，更早历史由滚动到顶按页加载。
-pub(super) const RESPONSE_MESSAGE_BUDGET_BYTES: usize = 256 * 1024;
+/// 单帧 JSON 上限约 1MB；首屏只带最近约 128KB 消息，更早历史由滚动到顶按页加载。
+pub(super) const RESPONSE_MESSAGE_BUDGET_BYTES: usize = 128 * 1024;
 
 
 pub(super) const MAX_MESSAGE_CONTENT_CHARS: usize = 12_000;

@@ -119,11 +119,18 @@ pub(super) fn move_project_directory(old_path: &Path, new_path: &Path) -> Result
 
 impl AgentPlugin {
     pub(super) async fn projects_json(&self) -> Result<Value, String> {
-        let projects = self.project_snapshot();
         let metas = self
             .store
             .list_sessions()
             .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        self.projects_json_with_metas(&metas).await
+    }
+
+    pub(super) async fn projects_json_with_metas(
+        &self,
+        metas: &[SessionMeta],
+    ) -> Result<Value, String> {
+        let projects = self.project_snapshot();
         let (active_project, has_active_session) = {
             let state = self.state.lock().await;
             (

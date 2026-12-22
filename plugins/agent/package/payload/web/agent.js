@@ -1580,16 +1580,9 @@ function refreshHeaderData() {
   return promise;
 }
 
-async function doRefreshHeaderData(sessionId) {
-  try {
-    const [subRaw, taskRaw] = await Promise.all([
-      ui.invoke('subagent_children', { session_id: sessionId }, { timeoutMs: 15000 }),
-      ui.invoke('background_tasks', { session_id: sessionId }, { timeoutMs: 15000 }),
-    ]);
-    if (view.sessionId !== sessionId) return;
-    const subagents = JSON.parse(subRaw);
-    const tasks = JSON.parse(taskRaw);
-    const children = Array.isArray(subagents.children) ? subagents.children : [];
+function applyHeaderData(sessionId, subagents, tasks) {
+  if (view.sessionId !== sessionId) return;
+  const children = Array.isArray(subagents?.children) ? subagents.children : [];
     const backendPending = Array.isArray(subagents.pending) ? subagents.pending : [];
     const live = view.liveSubagents ?? new Map();
     const pending = backendPending.map((item) => {
@@ -1624,14 +1617,26 @@ async function doRefreshHeaderData(sessionId) {
         live.delete(key);
       }
     }
-    view.subagents = { children, pending };
-    view.tasks = Array.isArray(tasks.tasks) ? tasks.tasks : [];
-    view.jobs = Array.isArray(tasks.jobs) ? tasks.jobs : [];
-    updateHeaderControls();
-    if (view.headerUi?.open) {
-      renderHeaderPopover();
-      positionHeaderPopover();
-    }
+  view.subagents = { children, pending };
+  view.tasks = Array.isArray(tasks?.tasks) ? tasks.tasks : [];
+  view.jobs = Array.isArray(tasks?.jobs) ? tasks.jobs : [];
+  updateHeaderControls();
+  if (view.headerUi?.open) {
+    renderHeaderPopover();
+    positionHeaderPopover();
+  }
+}
+
+async function doRefreshHeaderData(sessionId) {
+  try {
+    const [subRaw, taskRaw] = await Promise.all([
+      ui.invoke('subagent_children', { session_id: sessionId }, { timeoutMs: 15000 }),
+      ui.invoke('background_tasks', { session_id: sessionId }, { timeoutMs: 15000 }),
+    ]);
+    if (view.sessionId !== sessionId) return;
+    const subagents = JSON.parse(subRaw);
+    const tasks = JSON.parse(taskRaw);
+    applyHeaderData(sessionId, subagents, tasks);
   } catch {
     // 子会话/任务摘要读取失败时保留入口，不打断主对话。
   }
@@ -2685,7 +2690,7 @@ function collapseMobileComposer() {
   scheduleVirtualUpdate();
 }
 
-function updateChrome() {
+function updateChrome({ skipHeader = false } = {}) {
   const active = view.sessions.find((session) => session.id === view.sessionId);
   const fileActive = activeFileTab();
   const childActive = view.activeTab !== 'main' && !fileActive;
@@ -2783,7 +2788,7 @@ function updateChrome() {
   if (!view.running && view.pollTimer) {
     window.clearInterval(view.pollTimer);
     view.pollTimer = null;
-    refreshHeaderData();
+    if (!skipHeader) refreshHeaderData();
   }
   syncRunningStatus();
 }
@@ -4097,6 +4102,47 @@ async function loadOlderTurns(topTurn) {
   }
 }
 
+function applyTurnRailData(sessionId, generation, data, reset) {
+  const rail = view.turnRail;
+  if (view.sessionId !== sessionId || rail.generation !== generation) return;
+  const incoming = Array.isArray(data?.turns) ? data.turns : [];
+  if (reset || !rail.extended) {
+    rail.turns = incoming;
+    rail.hasMore = Boolean(data?.has_more);
+  } else {
+    const previousOldest = rail.turns[0]?.turn;
+    const incomingOldest = incoming[0]?.turn;
+    const byTurn = new Map(rail.turns.map((turn) => [turn.turn, turn]));
+    for (const turn of incoming) byTurn.set(turn.turn, turn);
+    rail.turns = [...byTurn.values()].sort((left, right) => left.turn - right.turn);
+    if (
+      previousOldest === undefined ||
+      incomingOldest === undefined ||
+      previousOldest >= incomingOldest
+    ) {
+      rail.hasMore = Boolean(data?.has_more);
+    }
+  }
+  renderTurnRail();
+  updateActiveTurn();
+}
+
+function applyTurnRailFromState(data) {
+  const sessionId = view.sessionId;
+  const rail = view.turnRail;
+  if (!sessionId) {
+    resetTurnRailState();
+    return;
+  }
+  rail.generation += 1;
+  rail.loading = false;
+  rail.busyTurn = null;
+  rail.previewTurn = null;
+  rail.extended = false;
+  rail.sessionId = sessionId;
+  applyTurnRailData(sessionId, rail.generation, data, true);
+}
+
 async function loadTurnRail({ reset = true } = {}) {
   const sessionId = view.sessionId;
   const rail = view.turnRail;
@@ -4121,30 +4167,7 @@ async function loadTurnRail({ reset = true } = {}) {
       { timeoutMs: 30000 },
     );
     const data = JSON.parse(raw);
-    if (view.sessionId !== sessionId || rail.generation !== generation) return;
-    const incoming = Array.isArray(data.turns) ? data.turns : [];
-    if (reset) {
-      rail.turns = incoming;
-      rail.hasMore = Boolean(data.has_more);
-    } else if (!rail.extended) {
-      rail.turns = incoming;
-      rail.hasMore = Boolean(data.has_more);
-    } else {
-      const previousOldest = rail.turns[0]?.turn;
-      const incomingOldest = incoming[0]?.turn;
-      const byTurn = new Map(rail.turns.map((turn) => [turn.turn, turn]));
-      for (const turn of incoming) byTurn.set(turn.turn, turn);
-      rail.turns = [...byTurn.values()].sort((left, right) => left.turn - right.turn);
-      if (
-        previousOldest === undefined ||
-        incomingOldest === undefined ||
-        previousOldest >= incomingOldest
-      ) {
-        rail.hasMore = Boolean(data.has_more);
-      }
-    }
-    renderTurnRail();
-    updateActiveTurn();
+    applyTurnRailData(sessionId, generation, data, reset);
   } catch (error) {
     if (view.sessionId === sessionId && rail.generation === generation) {
       if (reset) {
@@ -8375,12 +8398,8 @@ async function loadUiPreferences() {
   }
 }
 
-async function refresh({ skipStatic = false } = {}) {
-  try {
-    if (!view.preferencesLoaded) await loadUiPreferences();
-    const raw = await ui.invoke('state', {}, { timeoutMs: 30000 });
-    const data = JSON.parse(raw);
-    applyState(data);
+async function applyRefreshState(data, { skipStatic = false } = {}) {
+  applyState(data);
     view.stream = null;
     view.mainMessages = data.messages ?? [];
     view.mainMessagesOffset = Number(data.messages_offset ?? 0);
@@ -8403,13 +8422,28 @@ async function refresh({ skipStatic = false } = {}) {
       if (activeFileTab()) saveActiveFileScroll();
       renderActiveChat();
     }
-    updateChrome();
-    const tasks = [loadTurnRail({ reset: true }), refreshHeaderData()];
+    const hasHeaderData = Boolean(data.subagent_children && data.background_tasks);
+    if (hasHeaderData) {
+      applyHeaderData(view.sessionId, data.subagent_children, data.background_tasks);
+    }
+    updateChrome({ skipHeader: hasHeaderData });
+    const tasks = [];
+    if (data.history_turns) applyTurnRailFromState(data.history_turns);
+    else tasks.push(loadTurnRail({ reset: true }));
+    if (!hasHeaderData) tasks.push(refreshHeaderData());
     if (!skipStatic || !view.slashData) tasks.push(loadSlashSuggestions());
     if (!skipStatic || !view.presetsCache) tasks.push(loadPresetsCache(true));
     if (!view.modelCatalog) tasks.push(modelSelector.loadModelCatalog());
     if (!extensionClient.state.loaded) tasks.push(extensionClient.load().catch(() => {}));
     await Promise.allSettled(tasks);
+}
+
+async function refresh({ skipStatic = false } = {}) {
+  try {
+    if (!view.preferencesLoaded) await loadUiPreferences();
+    const raw = await ui.invoke('state', {}, { timeoutMs: 30000 });
+    const data = JSON.parse(raw);
+    await applyRefreshState(data, { skipStatic });
   } catch (error) {
     setText('status_text', `连接失败：${error.message ?? error}`);
     showError(`加载状态失败：${error.message ?? error}`);
@@ -8901,7 +8935,12 @@ async function locateSearchMatch(turnNumber, query) {
 async function switchSession(id, options = {}) {
   try {
     cacheInputDraft();
-    await ui.invoke('session_switch', { session_id: id }, { timeoutMs: 30000 });
+    const raw = await ui.invoke(
+      'session_switch',
+      { session_id: id, include_state: true },
+      { timeoutMs: 30000 },
+    );
+    const result = JSON.parse(raw);
     closeMobileSidebar();
     clearUnreadDone(id);
     view.stream = null;
@@ -8909,7 +8948,8 @@ async function switchSession(id, options = {}) {
     view.pendingApprovals = [];
     view.liveSubagents = new Map();
     renderQueuedPrompts();
-    await refresh({ skipStatic: true });
+    if (result?.state) await applyRefreshState(result.state, { skipStatic: true });
+    else await refresh({ skipStatic: true });
     if (options.turn || options.query) {
       await locateSearchMatch(options.turn, options.query);
     }

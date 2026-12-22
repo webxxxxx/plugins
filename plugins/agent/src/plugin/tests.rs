@@ -4393,6 +4393,48 @@
     }
 
     #[test]
+    fn session_id_extraction_ignores_escaped_mentions() {
+        let content = r#"{"events":["\"session_id\": \"session-1\""],"output":"x","session_id":"session-1797687029208335200"}"#;
+        assert_eq!(
+            session_id_from_tool_content(content).as_deref(),
+            Some("session-1797687029208335200")
+        );
+        assert_eq!(session_id_from_tool_content("{\"other\": 1}"), None);
+        assert_eq!(session_id_from_tool_content("工具调用已中断"), None);
+    }
+
+    #[test]
+    fn state_and_switch_embed_switch_auxiliary_data() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let first_id = state["session_id"].as_str().expect("first id").to_string();
+        assert!(state["history_turns"]["turns"].is_array());
+        assert!(state["subagent_children"]["children"].is_array());
+        assert!(state["subagent_children"]["pending"].is_array());
+        assert!(state["background_tasks"]["tasks"].is_array());
+        assert!(state["background_tasks"]["jobs"].is_array());
+
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-switch"}));
+        let other = call_json(&mut plugin, "session_new", &json!({"project": "proj-switch"}));
+        let other_id = other["session_id"].as_str().expect("other id").to_string();
+        assert_ne!(other_id, first_id);
+        let switched = call_json(
+            &mut plugin,
+            "session_switch",
+            &json!({"session_id": first_id, "include_state": true}),
+        );
+        assert_eq!(switched["ok"], true);
+        assert_eq!(switched["state"]["session_id"], first_id);
+        assert!(switched["state"]["history_turns"]["turns"].is_array());
+    }
+
+    #[test]
     fn preview_text_matches_full_normalization_semantics() {
         assert_eq!(preview_text("  a\n\t b   c  ", 20), "a b c");
         assert_eq!(preview_text("a\n\t b   c  ", 5), "a b c");

@@ -122,6 +122,12 @@ impl AgentPlugin {
 
     pub(super) fn state_json(&self) -> Result<String, String> {
         self.runtime.block_on(async {
+            self.state_value().await.map(|value| value.to_string())
+        })
+    }
+
+    pub(super) async fn state_value(&self) -> Result<Value, String> {
+        {
             let session = self.ensure_session().await?;
             let session_id = session.id();
             let transcript_fingerprint = self.transcript_fingerprint(session_id);
@@ -187,14 +193,21 @@ impl AgentPlugin {
                 })
                 .unwrap_or_else(|| json!([]));
             let pending_approvals = self.bridge.pending_for_session(session_id);
+            let session_metas = self
+                .store
+                .list_sessions()
+                .map_err(|error| format!("读取会话列表失败：{error}"))?;
             let sessions = self
-                .sessions_json_with_preloaded(loaded.as_ref().map(|loaded| {
-                    (
-                        session_id,
-                        transcript_fingerprint.as_str(),
-                        loaded.messages.as_slice(),
-                    )
-                }))
+                .sessions_json_with_metas(
+                    &session_metas,
+                    loaded.as_ref().map(|loaded| {
+                        (
+                            session_id,
+                            transcript_fingerprint.as_str(),
+                            loaded.messages.as_slice(),
+                        )
+                    }),
+                )
                 .await?;
             let (
                 last_user_at,
@@ -231,7 +244,7 @@ impl AgentPlugin {
                 )
             };
             let turn_stats = turn_stats_json(&self.store, loaded.as_deref(), &turn_durations).await;
-            let project_info = self.projects_json().await?;
+            let project_info = self.projects_json_with_metas(&session_metas).await?;
             let active_project = project_info
                 .get("active_project")
                 .cloned()
@@ -244,13 +257,59 @@ impl AgentPlugin {
                 .get("projects")
                 .cloned()
                 .unwrap_or_else(|| json!([]));
+            let history_turns = match loaded.as_ref() {
+                Some(loaded) => {
+                    let turns = collect_turns(&loaded.messages);
+                    let (page, has_more) = page_turns(&turns, None, DEFAULT_TURN_PAGE_SIZE);
+                    json!({
+                        "ok": true,
+                        "session_id": session_id.to_string(),
+                        "turns": page,
+                        "has_more": has_more,
+                        "limit": DEFAULT_TURN_PAGE_SIZE,
+                    })
+                }
+                None => json!({
+                    "ok": true,
+                    "session_id": session_id.to_string(),
+                    "turns": [],
+                    "has_more": false,
+                    "limit": DEFAULT_TURN_PAGE_SIZE,
+                }),
+            };
+            let subagent_children = match self
+                .collect_subagent_children_with_metas(session_id, &session_metas)
+                .await
+            {
+                Ok((children, pending)) => json!({
+                    "ok": true,
+                    "session_id": session_id.to_string(),
+                    "children": children,
+                    "pending": pending,
+                }),
+                Err(error) => {
+                    log_warn!("读取子会话列表失败：{error}");
+                    json!({
+                        "ok": true,
+                        "session_id": session_id.to_string(),
+                        "children": [],
+                        "pending": [],
+                    })
+                }
+            };
+            let background_title = loaded
+                .as_ref()
+                .map(|loaded| session_title_from_messages(&loaded.messages))
+                .unwrap_or_else(|| "新会话".to_string());
+            let background_tasks =
+                self.background_tasks_value(session_id, running, background_title);
             let context = session.context_usage().await;
             let selection = self.session_model_selection(session_id);
             let model_selection = self.selection_view(&selection).to_json();
             let model_text = model_selection["model"].clone();
             let base_url_text = model_selection["base_url"].clone();
             let api_key_text = model_selection["api_key"].clone();
-            Ok(json!({
+            let value = json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "workspace": self.workspace.to_string_lossy(),
@@ -291,9 +350,15 @@ impl AgentPlugin {
                 "context_tokens": context.tokens,
                 "context_window": context.window,
                 "compaction_threshold": context.compaction_threshold,
-            })
-            .to_string())
-        })
+            });
+            let mut value = value;
+            if let Some(object) = value.as_object_mut() {
+                object.insert("history_turns".to_string(), history_turns);
+                object.insert("subagent_children".to_string(), subagent_children);
+                object.insert("background_tasks".to_string(), background_tasks);
+            }
+            Ok(value)
+        }
     }
 
 }

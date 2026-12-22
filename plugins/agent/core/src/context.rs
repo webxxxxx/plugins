@@ -414,8 +414,8 @@ pub(crate) fn estimate_context_tokens(messages: &[Message]) -> u64 {
     })
 }
 
-pub(crate) fn estimate_request_tokens(messages: &[Message], tools: &[ToolSpec]) -> u64 {
-    let mut tokens = estimate_context_tokens(messages);
+pub(crate) fn estimate_tool_specs_tokens(tools: &[ToolSpec]) -> u64 {
+    let mut tokens = 0_u64;
     for tool in tools {
         tokens = tokens.saturating_add(4);
         tokens = tokens.saturating_add(estimate_text_tokens(&tool.name));
@@ -423,6 +423,10 @@ pub(crate) fn estimate_request_tokens(messages: &[Message], tools: &[ToolSpec]) 
         tokens = tokens.saturating_add(estimate_text_tokens(&tool.parameters.to_string()));
     }
     tokens
+}
+
+pub(crate) fn estimate_request_tokens(messages: &[Message], tools: &[ToolSpec]) -> u64 {
+    estimate_context_tokens(messages).saturating_add(estimate_tool_specs_tokens(tools))
 }
 
 fn estimate_message_tokens(message: &Message) -> u64 {

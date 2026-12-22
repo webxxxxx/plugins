@@ -371,7 +371,7 @@ impl Core {
 
     /// 从会话存储恢复一个已有会话。
     pub async fn resume_session(&self, session_id: SessionId) -> Result<Session, CoreError> {
-        let Some(loaded) = self.inner.deps.store.load_session(session_id).await? else {
+        let Some(loaded) = self.inner.deps.store.load_session_shared(session_id).await? else {
             return Err(CoreError::SessionNotFound(session_id));
         };
         let lease = if self.inner.deps.shared_workspace {
@@ -385,11 +385,11 @@ impl Core {
             .registry
             .reserve(session_id, lease, SessionKind::TopLevel)?;
         let next_turn = next_turn_from_records(&loaded.records);
-        let messages = repair_interrupted_tool_calls(loaded.messages);
+        let messages = repair_interrupted_tool_calls(loaded.messages.clone());
         let messages = apply_tool_result_prunes(messages, &loaded.records);
         let restored = restore_context(&loaded.records, messages.len());
         Ok(Session::resume(
-            loaded.meta,
+            loaded.meta.clone(),
             messages,
             next_turn,
             Arc::clone(&self.inner.deps),

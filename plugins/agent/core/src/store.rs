@@ -193,6 +193,13 @@ pub trait SessionStore: Send + Sync {
         &self,
         session_id: SessionId,
     ) -> Result<Option<LoadedSession>, SessionStoreError>;
+    /// 加载会话并返回共享引用；默认实现转调 [`SessionStore::load_session`]。
+    async fn load_session_shared(
+        &self,
+        session_id: SessionId,
+    ) -> Result<Option<Arc<LoadedSession>>, SessionStoreError> {
+        Ok(self.load_session(session_id).await?.map(Arc::new))
+    }
     /// 删除会话目录并清理不再被任何会话引用的 blob。
     async fn delete_session(&self, session_id: SessionId) -> Result<bool, SessionStoreError>;
     /// 写入一个 blob 并返回引用。
@@ -629,6 +636,13 @@ impl SessionStore for JsonlSessionStore {
             .load_session_shared(session_id)
             .await?
             .map(|loaded| (*loaded).clone()))
+    }
+
+    async fn load_session_shared(
+        &self,
+        session_id: SessionId,
+    ) -> Result<Option<Arc<LoadedSession>>, SessionStoreError> {
+        JsonlSessionStore::load_session_shared(self, session_id).await
     }
 
     async fn delete_session(&self, session_id: SessionId) -> Result<bool, SessionStoreError> {

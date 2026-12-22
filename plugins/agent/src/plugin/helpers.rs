@@ -188,6 +188,27 @@ pub(super) fn parse_session_argument(arguments: &Value, allowed: &[&str]) -> Res
 }
 
 
+/// 从子代理工具结果里只提取顶层 `session_id`，避免为状态刷新解析整段大结果。
+pub(super) fn session_id_from_tool_content(content: &str) -> Option<String> {
+    const KEY: &str = "\"session_id\"";
+    let mut rest = content;
+    while let Some(index) = rest.find(KEY) {
+        let after = &rest[index + KEY.len()..];
+        let trimmed = after.trim_start();
+        if let Some(after_colon) = trimmed.strip_prefix(':') {
+            let value = after_colon.trim_start();
+            if let Some(quoted) = value.strip_prefix('"') {
+                if let Some(end) = quoted.find('"') {
+                    return Some(quoted[..end].to_string());
+                }
+            }
+        }
+        rest = &rest[index + KEY.len()..];
+    }
+    None
+}
+
+
 pub(super) fn subagent_call_specs(messages: &[Message]) -> Vec<(String, Option<String>)> {
     let mut specs = Vec::new();
     for message in messages {
@@ -307,6 +328,7 @@ pub(super) fn subagent_references(messages: &[Message]) -> (Vec<SubagentReferenc
     // 按父会话里 tool_call 出现的顺序收集，而不是用 HashMap 的迭代顺序；
     // 否则并行评审子会话会在运行中随机换位，结束后顺序也会跳变。
     let mut calls: Vec<(String, String, Option<String>, u64)> = Vec::new();
+    let mut subagent_call_ids: HashSet<String> = HashSet::new();
     let mut results: HashMap<String, Option<String>> = HashMap::new();
     for message in messages {
         if message.role == Role::Assistant {
@@ -314,6 +336,7 @@ pub(super) fn subagent_references(messages: &[Message]) -> (Vec<SubagentReferenc
                 if call.name != "subagent" {
                     continue;
                 }
+                subagent_call_ids.insert(call.id.clone());
                 let value = serde_json::from_str::<Value>(&call.arguments).ok();
                 let prompt = value
                     .as_ref()
@@ -337,14 +360,10 @@ pub(super) fn subagent_references(messages: &[Message]) -> (Vec<SubagentReferenc
             let Some(tool_call_id) = message.tool_call_id.as_deref() else {
                 continue;
             };
-            let child_id = serde_json::from_str::<Value>(&message.content)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("session_id")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                });
+            if !subagent_call_ids.contains(tool_call_id) {
+                continue;
+            }
+            let child_id = session_id_from_tool_content(&message.content);
             results.insert(tool_call_id.to_string(), child_id);
         }
     }

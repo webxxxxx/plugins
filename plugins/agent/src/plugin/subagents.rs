@@ -5,12 +5,21 @@ impl AgentPlugin {
         &self,
         root_id: SessionId,
     ) -> Result<(Vec<Value>, Vec<Value>), String> {
-        let metas: HashMap<SessionId, SessionMeta> = self
+        let metas = self
             .store
             .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?
-            .into_iter()
-            .map(|meta| (meta.id, meta))
+            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        self.collect_subagent_children_with_metas(root_id, &metas).await
+    }
+
+    pub(super) async fn collect_subagent_children_with_metas(
+        &self,
+        root_id: SessionId,
+        metas: &[SessionMeta],
+    ) -> Result<(Vec<Value>, Vec<Value>), String> {
+        let metas: HashMap<SessionId, SessionMeta> = metas
+            .iter()
+            .map(|meta| (meta.id, meta.clone()))
             .collect();
         let root_loaded = self
             .store
@@ -106,15 +115,15 @@ impl AgentPlugin {
             let Ok(child_id) = parse_session_id(&id_text) else {
                 continue;
             };
+            let Some(meta) = metas.get(&child_id) else {
+                continue;
+            };
             let Some(loaded) = self
                 .store
                 .load_session_shared(child_id)
                 .await
                 .map_err(|error| format!("读取子会话失败：{error}"))?
             else {
-                continue;
-            };
-            let Some(meta) = metas.get(&child_id) else {
                 continue;
             };
             let title = subagent_title(name.as_deref(), &prompt);

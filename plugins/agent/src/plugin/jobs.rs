@@ -92,7 +92,7 @@ impl AgentPlugin {
             };
             let loaded = self
                 .store
-                .load_session(session_id)
+                .load_session_shared(session_id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?
                 .ok_or_else(|| format!("会话不存在：{session_id}"))?;
@@ -101,35 +101,42 @@ impl AgentPlugin {
                 session_running(&state, session_id)
             };
             let title = session_title_from_messages(&loaded.messages);
-            let mut tasks = Vec::new();
-            if running {
-                tasks.push(json!({
-                    "id": "main-turn",
-                    "kind": "session",
-                    "label": title,
-                    "status": "running",
-                    "detail": "主会话回合运行中",
-                    "session_id": session_id.to_string(),
-                }));
-            }
-            let running_count = tasks
-                .iter()
-                .filter(|task| task["status"].as_str() == Some("running"))
-                .count();
-            let jobs = self.jobs.list_for(Some(session_id));
-            let running_count = running_count
-                + jobs
-                    .iter()
-                    .filter(|job| matches!(job.status.as_str(), "running" | "stopping"))
-                    .count();
-            Ok(json!({
-                "ok": true,
+            Ok(self.background_tasks_value(session_id, running, title).to_string())
+        })
+    }
+
+    pub(super) fn background_tasks_value(
+        &self,
+        session_id: SessionId,
+        running: bool,
+        title: String,
+    ) -> Value {
+        let mut tasks = Vec::new();
+        if running {
+            tasks.push(json!({
+                "id": "main-turn",
+                "kind": "session",
+                "label": title,
+                "status": "running",
+                "detail": "主会话回合运行中",
                 "session_id": session_id.to_string(),
-                "tasks": tasks,
-                "jobs": jobs,
-                "running_count": running_count,
-            })
-            .to_string())
+            }));
+        }
+        let jobs = self.jobs.list_for(Some(session_id));
+        let running_count = tasks
+            .iter()
+            .filter(|task| task["status"].as_str() == Some("running"))
+            .count()
+            + jobs
+                .iter()
+                .filter(|job| matches!(job.status.as_str(), "running" | "stopping"))
+                .count();
+        json!({
+            "ok": true,
+            "session_id": session_id.to_string(),
+            "tasks": tasks,
+            "jobs": jobs,
+            "running_count": running_count,
         })
     }
 

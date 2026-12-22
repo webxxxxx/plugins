@@ -2,18 +2,19 @@ use super::*;
 
 impl AgentPlugin {
     pub(super) async fn sessions_json(&self) -> Result<Value, String> {
-        self.sessions_json_with_preloaded(None).await
-    }
-
-
-    pub(super) async fn sessions_json_with_preloaded(
-        &self,
-        preloaded: Option<(SessionId, &str, &[Message])>,
-    ) -> Result<Value, String> {
         let metas = self
             .store
             .list_sessions()
             .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        self.sessions_json_with_metas(&metas, None).await
+    }
+
+
+    pub(super) async fn sessions_json_with_metas(
+        &self,
+        metas: &[SessionMeta],
+        preloaded: Option<(SessionId, &str, &[Message])>,
+    ) -> Result<Value, String> {
         let (active_id, running_ids) = {
             let state = self.state.lock().await;
             let mut running_ids = std::collections::HashSet::new();
@@ -36,7 +37,7 @@ impl AgentPlugin {
             .clone();
         let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
         let mut index_changed = false;
-        for meta in &metas {
+        for meta in metas {
             let fingerprint = self.transcript_fingerprint(meta.id);
             let (entry, changed) =
                 if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
@@ -59,12 +60,13 @@ impl AgentPlugin {
             index_changed |= changed;
             entries.insert(meta.id, entry);
         }
-        let child_ids = hidden_child_session_ids(&metas, &entries);
+        let child_ids = hidden_child_session_ids(metas, &entries);
         let existing_session_ids: std::collections::HashSet<SessionId> =
             metas.iter().map(|meta| meta.id).collect();
         if index_changed {
             self.save_session_index();
         }
+        let projects_snapshot = self.project_snapshot();
         let mut sessions = Vec::with_capacity(metas.len());
         for meta in metas {
             if child_ids.contains(&meta.id) {
@@ -119,7 +121,7 @@ impl AgentPlugin {
                 "subagent_count": subagent_count,
                 "last_user_at": last_user_at,
                 "workspace": meta.workspace.display().to_string(),
-                "project": self.project_for_workspace_name(&meta.workspace),
+                "project": project_for_workspace(&projects_snapshot, &meta.workspace),
             }));
         }
         sessions.sort_by(|left, right| {
@@ -289,7 +291,12 @@ impl AgentPlugin {
 
 
     pub(super) fn session_switch(&self, arguments: &Value) -> Result<String, String> {
-        let id = parse_session_argument(arguments, &["session_id"])?;
+        let id = parse_session_argument(arguments, &["session_id", "include_state"])?;
+        let include_state = match arguments.get("include_state") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("include_state must be a boolean".to_string()),
+        };
         let meta_path = self
             .store
             .root()
@@ -301,10 +308,13 @@ impl AgentPlugin {
         }
         self.runtime.block_on(async {
             let mut state = self.state.lock().await;
-            if let Some(active) = &state.active {
-                if active.id == id {
-                    return Ok(json!({"ok": true, "session_id": id.to_string()}).to_string());
+            if state.active.as_ref().is_some_and(|active| active.id == id) {
+                drop(state);
+                let mut response = json!({"ok": true, "session_id": id.to_string()});
+                if include_state {
+                    response["state"] = self.state_value().await?;
                 }
+                return Ok(response.to_string());
             }
             let project;
             if let Some(target) = state.background.remove(&id) {
@@ -345,7 +355,11 @@ impl AgentPlugin {
                 self.persist_project(&project);
             }
             self.sync_session_policy(id);
-            Ok(json!({"ok": true, "session_id": id.to_string()}).to_string())
+            let mut response = json!({"ok": true, "session_id": id.to_string()});
+            if include_state {
+                response["state"] = self.state_value().await?;
+            }
+            Ok(response.to_string())
         })
     }
 
