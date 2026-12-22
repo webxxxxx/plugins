@@ -1062,48 +1062,60 @@ impl TrackerBackend for LocalMarkdownBackend {
     }
 
     fn revision(&self) -> Result<String, String> {
-        fn walk(
+        fn record(
             root: &Path,
-            dir: &Path,
+            path: &Path,
             entries: &mut Vec<(String, u64, u64)>,
             limit: usize,
-        ) -> Result<(), String> {
-            let Ok(read) = fs::read_dir(dir) else {
-                return Ok(());
-            };
-            for entry in read.flatten() {
-                if entries.len() >= limit {
-                    break;
-                }
-                let path = entry.path();
-                let Ok(metadata) = entry.metadata() else {
-                    continue;
-                };
-                if metadata.file_type().is_symlink() || entry.file_name().to_string_lossy() == "." {
-                    continue;
-                }
-                if metadata.is_dir() {
-                    walk(root, &path, entries, limit)?;
-                } else if metadata.is_file() {
-                    let relative = path
-                        .strip_prefix(root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .to_string();
-                    let mtime = metadata
-                        .modified()
-                        .ok()
-                        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                        .map(|duration| duration.as_nanos() as u64)
-                        .unwrap_or(0);
-                    entries.push((relative, metadata.len(), mtime));
-                }
+        ) {
+            if entries.len() >= limit {
+                return;
             }
-            Ok(())
+            let Ok(metadata) = fs::symlink_metadata(path) else {
+                return;
+            };
+            if !metadata.file_type().is_file() {
+                return;
+            }
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .to_string();
+            let mtime = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos() as u64)
+                .unwrap_or(0);
+            entries.push((relative, metadata.len(), mtime));
         }
 
+        // 与 snapshot 读取的文件保持一致：只统计 map.md、spec.md 和 issues/*.md，
+        // 避免每 5 秒把附件、图片等非 tracker 文件也递归扫一遍。
         let mut entries = Vec::new();
-        walk(&self.tracker_root, &self.tracker_root, &mut entries, 5000)?;
+        let root = self
+            .tracker_root
+            .canonicalize()
+            .unwrap_or_else(|_| self.tracker_root.clone());
+        for effort in effort_dirs(&self.workspace, &self.tracker_root)? {
+            record(&root, &effort.path.join("map.md"), &mut entries, 5000);
+            record(&root, &effort.path.join("spec.md"), &mut entries, 5000);
+            let issues_dir = effort.path.join("issues");
+            let Ok(read) = fs::read_dir(&issues_dir) else {
+                continue;
+            };
+            for entry in read.flatten() {
+                if entries.len() >= 5000 {
+                    break;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || !name.ends_with(".md") {
+                    continue;
+                }
+                record(&root, &entry.path(), &mut entries, 5000);
+            }
+        }
         entries.sort();
         let mut hash: u64 = 0xcbf29ce484222325;
         for (path, size, mtime) in entries {
@@ -1778,5 +1790,39 @@ mod tests {
             .err()
             .expect("unknown backend");
         assert!(error.contains("未知 deck 后端"), "{error}");
+    }
+
+    #[test]
+    fn revision_only_tracks_tracker_markdown_files() {
+        let workspace = fixture();
+        let backend = workspace.backend(false);
+        let baseline = backend.revision().expect("revision");
+
+        workspace.write(".scratch/alpha/assets/photo.png", "not markdown");
+        workspace.write(".scratch/alpha/issues/readme.txt", "not markdown");
+        workspace.write(".scratch/notes.md", "# 非 effort 目录文件");
+        assert_eq!(
+            backend.revision().expect("revision"),
+            baseline,
+            "附件、说明文本和非 tracker Markdown 不应改变 revision"
+        );
+
+        workspace.write(
+            ".scratch/alpha/issues/01-first.md",
+            "# First\n\nStatus: open\n\n新增内容\n",
+        );
+        let modified = backend.revision().expect("revision");
+        assert_ne!(modified, baseline, "issue Markdown 修改应改变 revision");
+
+        workspace.write(".scratch/alpha/map.md", "# Alpha 地图\n\n## 目的\n\n更新后的目的\n");
+        let map_changed = backend.revision().expect("revision");
+        assert_ne!(map_changed, modified, "map.md 修改应改变 revision");
+
+        fs::remove_file(workspace.path.join(".scratch/alpha/issues/03-done.md")).expect("remove");
+        let removed = backend.revision().expect("revision");
+        assert_ne!(
+            removed, map_changed,
+            "issue Markdown 删除应改变 revision"
+        );
     }
 }
