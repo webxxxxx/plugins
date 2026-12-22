@@ -5555,6 +5555,25 @@ console.log('ui-dom sidebar empty and collapse text alignment test passed');
 
 await runCheck(
   browser,
+  makeStub({ state: stateSidebarAlign }),
+  `setTimeout(() => {
+    const body = document.body;
+    const isNone = (node) => Boolean(node) && getComputedStyle(node).userSelect === 'none';
+    const projectTitle = document.querySelector('.agent-project-title');
+    const sessionTitle = document.querySelector('.agent-session-title');
+    const headerTitle = document.querySelector('[data-a2ui-id="session_title"]');
+    const meta = document.querySelector('.agent-session-meta');
+    body.dataset.titleselect = String(
+      isNone(projectTitle) && isNone(sessionTitle) && isNone(headerTitle) && Boolean(meta) && !isNone(meta),
+    );
+  }, 900);`,
+  { titleselect: 'true' },
+  4500,
+);
+console.log('ui-dom project and session titles disable text selection test passed');
+
+await runCheck(
+  browser,
   makeStub({ state: statePanel, extensions: panelExtensions }),
   `setTimeout(async () => {
     const body = document.body;
