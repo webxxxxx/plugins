@@ -444,7 +444,9 @@ export function promptTicketRef(text) {
     );
   if (!command) return null;
   const rest = value.slice(command[0].length);
-  const hash = /^[\s\S]*?#(?:([A-Za-z0-9_-]+)\/)?(\d+)(?=\s|[^\w]|$)/.exec(rest);
+  const hash = /^[\s\S]*?#(?:([A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)\/)?(\d+)(?=\s|[^\w]|$)/.exec(
+    rest,
+  );
   if (hash) {
     return { key: normalizeTicketKey(hash[2]), effort: hash[1] || '' };
   }

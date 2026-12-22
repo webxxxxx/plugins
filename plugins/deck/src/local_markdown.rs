@@ -209,6 +209,55 @@ fn has_effort_markers(path: &Path) -> bool {
             || path.join("issues").is_dir())
 }
 
+const MAX_EFFORT_SCAN_DEPTH: usize = 6;
+
+fn collect_child_efforts(
+    workspace: &Workspace,
+    dir: &Path,
+    relative: &Path,
+    depth: usize,
+    efforts: &mut Vec<EffortDir>,
+) -> Result<(), String> {
+    if depth > MAX_EFFORT_SCAN_DEPTH {
+        return Ok(());
+    }
+    let entries = fs::read_dir(dir).map_err(|error| format!("读取 tracker 目录失败：{error}"))?;
+    let mut children: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            continue;
+        }
+        children.push((name, path));
+    }
+    children.sort_by(|left, right| left.0.cmp(&right.0));
+    for (name, path) in children {
+        if name == "issues" {
+            continue;
+        }
+        let canonical = match path.canonicalize() {
+            Ok(canonical) if canonical.starts_with(workspace.root()) => canonical,
+            _ => continue,
+        };
+        let child_relative = relative.join(&name);
+        if has_effort_markers(&canonical) {
+            efforts.push(EffortDir {
+                slug: child_relative.to_string_lossy().replace('\\', "/"),
+                path: canonical.clone(),
+            });
+        }
+        collect_child_efforts(workspace, &canonical, &child_relative, depth + 1, efforts)?;
+    }
+    Ok(())
+}
+
 fn effort_dirs(workspace: &Workspace, tracker_root: &Path) -> Result<Vec<EffortDir>, String> {
     if !tracker_root.is_dir() {
         return Ok(Vec::new());
@@ -216,6 +265,7 @@ fn effort_dirs(workspace: &Workspace, tracker_root: &Path) -> Result<Vec<EffortD
     let canonical_root = tracker_root
         .canonicalize()
         .map_err(|error| format!("解析 tracker 目录失败：{error}"))?;
+    let mut efforts = Vec::new();
     if has_effort_markers(&canonical_root) {
         // tracker_root 本身就是一个 effort 目录（例如显式指向 .scratch/<effort>）。
         let slug = canonical_root
@@ -223,32 +273,12 @@ fn effort_dirs(workspace: &Workspace, tracker_root: &Path) -> Result<Vec<EffortD
             .and_then(|value| value.to_str())
             .unwrap_or("effort")
             .to_string();
-        return Ok(vec![EffortDir {
+        efforts.push(EffortDir {
             slug,
-            path: canonical_root,
-        }]);
+            path: canonical_root.clone(),
+        });
     }
-    let mut efforts = Vec::new();
-    let entries =
-        fs::read_dir(&canonical_root).map_err(|error| format!("读取 tracker 目录失败：{error}"))?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        if has_effort_markers(&path) {
-            let canonical = path
-                .canonicalize()
-                .map_err(|error| format!("解析 effort 目录失败：{error}"))?;
-            if canonical.starts_with(workspace.root()) {
-                efforts.push(EffortDir {
-                    slug: name,
-                    path: canonical,
-                });
-            }
-        }
-    }
+    collect_child_efforts(workspace, &canonical_root, Path::new(""), 0, &mut efforts)?;
     efforts.sort_by(|left, right| left.slug.cmp(&right.slug));
     Ok(efforts)
 }
@@ -351,7 +381,7 @@ fn issues_for_effort(
         for raw in refs {
             let reference = raw.trim().trim_start_matches('#');
             let lower = reference.to_ascii_lowercase();
-            let target = if let Some((effort_part, rest)) = reference.split_once('/') {
+            let target = if let Some((effort_part, rest)) = reference.rsplit_once('/') {
                 if effort_part.eq_ignore_ascii_case(effort_slug) {
                     index
                         .get(rest)
@@ -417,12 +447,6 @@ impl LocalMarkdownBackend {
         Ok(())
     }
 
-    fn effort_exists(&self, slug: &str) -> bool {
-        effort_dirs(&self.workspace, &self.tracker_root)
-            .map(|efforts| efforts.iter().any(|effort| effort.slug == slug))
-            .unwrap_or(false)
-    }
-
     fn resolve_issue_id(&self, id: &str) -> Result<(EffortDir, PathBuf), String> {
         let candidate = self.workspace.resolve_relative(Path::new(id))?;
         let canonical = candidate
@@ -448,20 +472,26 @@ impl LocalMarkdownBackend {
             .components()
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
             .collect();
-        let (effort_slug, effort_path) = if components.len() == 2 && components[0] == "issues" {
-            let slug = root
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("effort")
-                .to_string();
-            (slug, root.clone())
-        } else if components.len() == 3 && components[1] == "issues" {
-            let effort_slug = components[0].clone();
-            let effort_path = root.join(&effort_slug);
-            (effort_slug, effort_path)
-        } else {
-            return Err(format!("issue 必须位于 <effort>/issues/ 下：{id}"));
-        };
+        let (effort_slug, effort_path) =
+            if components.len() >= 2 && components[components.len() - 2] == "issues" {
+                let effort_parts = &components[..components.len() - 2];
+                if effort_parts.is_empty() {
+                    let slug = root
+                        .file_name()
+                        .and_then(|value| value.to_str())
+                        .unwrap_or("effort")
+                        .to_string();
+                    (slug, root.clone())
+                } else {
+                    let mut effort_path = root.clone();
+                    for part in effort_parts {
+                        effort_path.push(part);
+                    }
+                    (effort_parts.join("/"), effort_path)
+                }
+            } else {
+                return Err(format!("issue 必须位于 <effort>/issues/ 下：{id}"));
+            };
         let effort = EffortDir {
             slug: effort_slug,
             path: effort_path,
@@ -720,7 +750,13 @@ impl TrackerBackend for LocalMarkdownBackend {
 
     fn issue_create(&self, request: &IssueCreate) -> Result<IssueSummary, String> {
         self.ensure_writable()?;
-        let effort_slug = validate_effort_slug(&request.effort)?;
+        let requested_effort = request.effort.trim();
+        if requested_effort.is_empty() {
+            return Err(format!("effort 名称不合法：{}", request.effort));
+        }
+        let existing_effort = effort_dirs(&self.workspace, &self.tracker_root)?
+            .into_iter()
+            .find(|effort| effort.slug == requested_effort);
         let title = validate_text(&request.title, "title", MAX_TITLE_CHARS)?;
         let body = match &request.body {
             Some(body) => validate_body(body)?,
@@ -740,9 +776,10 @@ impl TrackerBackend for LocalMarkdownBackend {
             Some(value) if !value.trim().is_empty() => Some(validate_text(value, "partOf", 128)?),
             _ => None,
         };
-        let effort_path = if self.effort_exists(&effort_slug) {
-            self.find_effort(&effort_slug)?.path
+        let effort_path = if let Some(effort) = existing_effort {
+            effort.path
         } else {
+            let effort_slug = validate_effort_slug(&request.effort)?;
             // 单 effort 布局：tracker_root 自身有 issues 目录且名称匹配时直接写根部。
             let root_is_effort = has_effort_markers(&self.tracker_root);
             let root_slug = self
@@ -1139,6 +1176,111 @@ mod tests {
         assert_eq!(second.labels, vec!["frontend"]);
         assert_eq!(second.part_of.as_deref(), Some("alpha"));
         assert!(!alpha.issues[2].is_open);
+    }
+
+    #[test]
+    fn snapshot_discovers_spec_in_nested_requirement_directory() {
+        let workspace = TempWorkspace::new("nested-requirement");
+        workspace.write(
+            ".scratch/pdf-edit/spec.md",
+            "# PDF 编辑第一版\n\nStatus: closed\n",
+        );
+        workspace.write(
+            ".scratch/pdf-edit/issues/01-first.md",
+            "# 第一版实施票\n\nStatus: closed\n",
+        );
+        workspace.write(
+            ".scratch/pdf-edit/zh-font-edit/spec.md",
+            "# 中文文字字体路径\n\nStatus: open\n",
+        );
+        workspace.write(
+            ".scratch/pdf-edit/zh-font-edit/sample/notes.txt",
+            "不是需求目录",
+        );
+        let backend = workspace.backend(false);
+        let snapshot = backend.snapshot().expect("snapshot");
+        let nested = snapshot
+            .efforts
+            .iter()
+            .find(|effort| effort.slug == "pdf-edit/zh-font-edit")
+            .expect("嵌套目录应被识别为独立需求");
+        assert_eq!(
+            nested.spec.as_ref().expect("spec").title,
+            "中文文字字体路径"
+        );
+        assert!(nested.issues.is_empty());
+    }
+
+    #[test]
+    fn nested_requirement_supports_ticket_create_update_and_comments() {
+        let workspace = TempWorkspace::new("nested-requirement-write");
+        workspace.write(
+            ".scratch/pdf-edit/spec.md",
+            "# PDF 编辑第一版\n\nStatus: closed\n",
+        );
+        workspace.write(
+            ".scratch/pdf-edit/zh-font-edit/spec.md",
+            "# 中文文字字体路径\n\nStatus: open\n",
+        );
+        let backend = workspace.backend(false);
+        let created = backend
+            .issue_create(&IssueCreate {
+                effort: "pdf-edit/zh-font-edit".into(),
+                title: "接入内置 CJK 字体".into(),
+                labels: vec!["ready-for-agent".into()],
+                ..IssueCreate::default()
+            })
+            .expect("nested issue_create");
+        assert!(created
+            .id
+            .starts_with(".scratch/pdf-edit/zh-font-edit/issues/01-"));
+        assert_eq!(created.effort, "pdf-edit/zh-font-edit");
+        assert!(workspace
+            .path
+            .join(".scratch/pdf-edit/zh-font-edit/issues")
+            .join(created.id.rsplit('/').next().unwrap())
+            .is_file());
+
+        let view = backend
+            .map_tickets("pdf-edit/zh-font-edit")
+            .expect("nested map_tickets");
+        assert_eq!(view.title, "中文文字字体路径");
+        assert_eq!(view.tickets.len(), 1);
+        assert_eq!(view.tickets[0].id, created.id);
+
+        let updated = backend
+            .issue_update(&IssueUpdate {
+                id: created.id.clone(),
+                status: Some("done".into()),
+                ..IssueUpdate::default()
+            })
+            .expect("nested issue_update");
+        assert!(!updated.summary.is_open);
+
+        backend
+            .comment_add(&CommentAdd {
+                id: created.id.clone(),
+                body: "嵌套需求评论".into(),
+                author: Some("alice".into()),
+            })
+            .expect("nested comment_add");
+        assert_eq!(
+            backend
+                .issue_detail(&created.id)
+                .expect("nested detail")
+                .comments
+                .len(),
+            1
+        );
+
+        let error = backend
+            .issue_create(&IssueCreate {
+                effort: "pdf-edit/../escape".into(),
+                title: "不能越界".into(),
+                ..IssueCreate::default()
+            })
+            .expect_err("nested traversal must be rejected");
+        assert!(error.contains("effort 名称不合法"), "{error}");
     }
 
     #[test]
