@@ -591,7 +591,7 @@ await runCheck(
           message.type === 'openFile' &&
           message.path === 'D:\\\\work\\\\proj/.scratch/alpha/map.md' &&
           message.workspace === 'D:\\\\work\\\\proj',
-      ) && mapOpenMessages.some((message) => message.type === 'close'),
+      ) && !mapOpenMessages.some((message) => message.type === 'close'),
     );
 
     window.postMessage({ source: 'agent-host', version: 1, type: 'theme', theme: 'dark' }, '*');
@@ -738,7 +738,7 @@ await runCheck(
       body.dataset.actions === 'true' &&
         open?.path === 'D:\\\\work\\\\proj/.scratch/alpha/spec.md' &&
         open?.workspace === 'D:\\\\work\\\\proj' &&
-        messages.some((message) => message.type === 'close') &&
+        !messages.some((message) => message.type === 'close') &&
         !messages.some((message) => message.type === 'revealPath') &&
         messages.some(
           (message) =>

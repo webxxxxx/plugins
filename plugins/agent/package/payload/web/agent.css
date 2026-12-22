@@ -2376,6 +2376,7 @@ html[data-theme="dark"] .agent-interaction.is-answered { border: 0; background: 
 .agent-composer-seg.is-purple:hover { background: #faf5ff; }
 .agent-composer-seg.is-blue:hover { background: #eff6ff; }
 .agent-panel-overlay { position: fixed; inset: 0; z-index: 230; display: flex; align-items: stretch; justify-content: flex-end; background: transparent; pointer-events: none; }
+.agent-panel-overlay.is-minimized { visibility: hidden; pointer-events: none; }
 .agent-panel-card { position: relative; display: flex; flex-direction: column; width: min(640px, 42vw); min-width: min(360px, 92vw); height: 100%; pointer-events: auto; background: #ffffff; color: #1f2937; border-left: 1px solid #dbe3ef; box-shadow: -12px 0 40px rgba(15, 23, 42, .22); }
 .agent-panel-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; z-index: 3; cursor: col-resize; touch-action: none; outline: none; }
 .agent-panel-resize::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .15s ease; }

@@ -1242,12 +1242,6 @@ function createPanel() {
     sendToHost({ type: 'revealPath', path: absoluteOpenPath(path), workspace });
   }
 
-  function openFileInTab(path) {
-    if (!path) return;
-    openFile(path);
-    setTimeout(() => sendToHost({ type: 'close' }), 120);
-  }
-
   function renderHeader() {
     const refresh = byId('refresh_button');
     if (refresh) refresh.disabled = state.loading;
@@ -1435,14 +1429,14 @@ function createPanel() {
     if (view.map?.open?.path || view.map?.path) {
       actions.append(
         actionButton('查看地图详情', () =>
-          openFileInTab(view.map.open?.path || view.map.path),
+          openFile(view.map.open?.path || view.map.path),
         ),
       );
     }
     if (view.spec?.open?.path || view.spec?.path) {
       actions.append(
         actionButton('查看规格正文', () =>
-          openFileInTab(view.spec.open?.path || view.spec.path),
+          openFile(view.spec.open?.path || view.spec.path),
         ),
       );
     }

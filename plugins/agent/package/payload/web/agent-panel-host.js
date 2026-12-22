@@ -9,13 +9,13 @@ import {
   validatePanelMessage,
   validatePanelToken,
 } from './agent-panel-bridge.js';
+import { setupPanelResize } from './agent-panel-resize.js';
 
 const DEFAULT_TIMINGS = {
   token: 10_000,
   load: 10_000,
   ready: 8_000,
 };
-const PANEL_WIDTH_KEY = 'agent.panel.width.v1';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -77,18 +77,15 @@ export function createPanelHost({
   let lastComposer = null;
   let lastSignature = null;
 
-  function close(reason = 'manual') {
-    if (!active) return;
-    const current = active;
-    const closingExtension = current.extension;
-    active = null;
-    openSequence += 1;
-    for (const timer of Object.values(current.timers)) {
+  function destroyPanelState(current) {
+    for (const timer of Object.values(current.timers ?? {})) {
       if (timer) globalThis.clearTimeout(timer);
     }
     current.timers = {};
     current.removeKeydown?.();
+    current.removeKeydown = null;
     current.resizeCleanup?.();
+    current.resizeCleanup = null;
     if (current.iframe) {
       try {
         current.iframe.src = 'about:blank';
@@ -96,16 +93,54 @@ export function createPanelHost({
         // 忽略清理阶段的 iframe 状态错误。
       }
       current.iframe.remove();
+      current.iframe = null;
     }
     current.overlay?.remove();
     current.token = null;
     current.extension = null;
+    current.minimized = false;
+  }
+
+  function close(reason = 'manual', options = {}) {
+    if (!active) return;
+    const current = active;
+    active = null;
+    openSequence += 1;
+    destroyPanelState(current);
     void reason;
-    for (const button of globalThis.document?.querySelectorAll?.('.agent-panel-entry.is-active') ?? []) {
-      button.classList.remove('is-active');
-      button.setAttribute('aria-pressed', 'false');
+    if (options.sync !== false) {
+      lastSignature = null;
+      sync();
+    } else {
+      for (const button of globalThis.document?.querySelectorAll?.('.agent-panel-entry.is-active') ?? []) {
+        button.classList.remove('is-active');
+        button.setAttribute('aria-pressed', 'false');
+      }
     }
-    void closingExtension;
+  }
+
+  function minimize(reason = 'manual') {
+    if (!active || active.minimized) return;
+    active.minimized = true;
+    active.overlay.classList.add('is-minimized');
+    active.overlay.setAttribute('aria-hidden', 'true');
+    active.overlay.setAttribute('inert', '');
+    lastSignature = null;
+    sync();
+    void reason;
+  }
+
+  function restore(extension = null) {
+    if (!active || !active.minimized) return false;
+    if (extension && active.extension?.id !== extension.id) return false;
+    active.minimized = false;
+    active.overlay.classList.remove('is-minimized');
+    active.overlay.removeAttribute('aria-hidden');
+    active.overlay.removeAttribute('inert');
+    lastSignature = null;
+    sync();
+    active.iframe?.focus?.();
+    return true;
   }
 
   function collapseComposerExtensions() {
@@ -352,9 +387,14 @@ export function createPanelHost({
       return;
     }
     if (message.type === 'openFile') {
-      Promise.resolve(actions.openFile?.(message.path, { workspace: message.workspace })).catch((error) =>
-        console.warn('面板打开文件失败', error),
-      );
+      if (typeof actions.openFile !== 'function') return;
+      const requester = state;
+      Promise.resolve()
+        .then(() => actions.openFile(message.path, { workspace: message.workspace }))
+        .then(() => {
+          if (active === requester) minimize('file-open');
+        })
+        .catch((error) => console.warn('面板打开文件失败', error));
       return;
     }
     if (message.type === 'revealPath') {
@@ -370,120 +410,6 @@ export function createPanelHost({
 
   const onWindowMessage = (event) => onMessage(event);
   globalThis.addEventListener?.('message', onWindowMessage);
-
-  function panelWidthBounds() {
-    const viewport = Number(globalThis.innerWidth) || 1280;
-    const max = Math.max(320, viewport - 16);
-    const min = Math.min(360, max);
-    return { min, max };
-  }
-
-  function applyPanelWidth(state, width, persist = false) {
-    const handle = state.resize;
-    const card = state.card;
-    if (!handle || !card) return;
-    if (width == null) {
-      card.style.width = '';
-      handle.setAttribute('aria-valuenow', '');
-      if (persist) {
-        try {
-          globalThis.localStorage?.removeItem(PANEL_WIDTH_KEY);
-        } catch {
-          // 忽略浏览器禁用存储的情况。
-        }
-      }
-      return;
-    }
-    const bounds = panelWidthBounds();
-    const next = Math.round(Math.min(bounds.max, Math.max(bounds.min, width)));
-    card.style.width = `${next}px`;
-    handle.setAttribute('aria-valuenow', String(next));
-    if (persist) {
-      try {
-        globalThis.localStorage?.setItem(PANEL_WIDTH_KEY, String(next));
-      } catch {
-        // 忽略浏览器禁用存储的情况。
-      }
-    }
-  }
-
-  function setupPanelResize(state) {
-    const handle = state.resize;
-    const card = state.card;
-    if (!handle || !card) return;
-    let saved = null;
-    try {
-      const raw = globalThis.localStorage?.getItem(PANEL_WIDTH_KEY);
-      if (raw) saved = Number(raw);
-    } catch {
-      saved = null;
-    }
-    if (Number.isFinite(saved) && saved > 0) applyPanelWidth(state, saved);
-    let dragging = false;
-    let startX = 0;
-    let startWidth = 0;
-    const onMove = (event) => {
-      if (!dragging) return;
-      applyPanelWidth(state, startWidth + (startX - event.clientX));
-    };
-    const onUp = () => {
-      if (!dragging) return;
-      dragging = false;
-      handle.classList.remove('is-dragging');
-      if (state.iframe) state.iframe.style.pointerEvents = '';
-      globalThis.document?.removeEventListener?.('pointermove', onMove);
-      globalThis.document?.removeEventListener?.('pointerup', onUp);
-      globalThis.document?.removeEventListener?.('pointercancel', onUp);
-      applyPanelWidth(
-        state,
-        card.getBoundingClientRect?.().width ?? parseFloat(card.style.width),
-        true,
-      );
-    };
-    const onDown = (event) => {
-      if (event.button !== undefined && event.button !== 0) return;
-      event.preventDefault();
-      dragging = true;
-      startX = event.clientX;
-      startWidth = card.getBoundingClientRect?.().width ?? parseFloat(card.style.width) ?? 640;
-      handle.classList.add('is-dragging');
-      if (state.iframe) state.iframe.style.pointerEvents = 'none';
-      handle.setPointerCapture?.(event.pointerId);
-      globalThis.document?.addEventListener?.('pointermove', onMove);
-      globalThis.document?.addEventListener?.('pointerup', onUp);
-      globalThis.document?.addEventListener?.('pointercancel', onUp);
-    };
-    const onKey = (event) => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const bounds = panelWidthBounds();
-      const current = card.getBoundingClientRect?.().width ?? 640;
-      if (event.key === 'ArrowLeft') applyPanelWidth(state, current + 24, true);
-      else if (event.key === 'ArrowRight') applyPanelWidth(state, current - 24, true);
-      else if (event.key === 'Home') applyPanelWidth(state, bounds.min, true);
-      else applyPanelWidth(state, bounds.max, true);
-    };
-    const onDouble = () => applyPanelWidth(state, null, true);
-    const onWindowResize = () => {
-      if (card.style.width) {
-        applyPanelWidth(state, card.getBoundingClientRect?.().width ?? parseFloat(card.style.width));
-      }
-    };
-    handle.addEventListener('pointerdown', onDown);
-    handle.addEventListener('keydown', onKey);
-    handle.addEventListener('dblclick', onDouble);
-    globalThis.addEventListener?.('resize', onWindowResize);
-    state.resizeCleanup = () => {
-      handle.removeEventListener('pointerdown', onDown);
-      handle.removeEventListener('keydown', onKey);
-      handle.removeEventListener('dblclick', onDouble);
-      globalThis.removeEventListener?.('resize', onWindowResize);
-      globalThis.document?.removeEventListener?.('pointermove', onMove);
-      globalThis.document?.removeEventListener?.('pointerup', onUp);
-      globalThis.document?.removeEventListener?.('pointercancel', onUp);
-      if (state.iframe) state.iframe.style.pointerEvents = '';
-    };
-  }
 
   function overlayFor(extension) {
     const overlay = el('div', 'agent-panel-overlay');
@@ -542,6 +468,7 @@ export function createPanelHost({
       loaded: false,
       ready: false,
       navigating: false,
+      minimized: false,
       token: null,
       sessionId: snapshot.sessionId ?? null,
       workspace: snapshot.workspace ?? '',
@@ -556,7 +483,7 @@ export function createPanelHost({
       button.setAttribute('aria-pressed', String(isCurrent));
     }
     const keydown = (event) => {
-      if (event.key === 'Escape' && active === state) {
+      if (event.key === 'Escape' && active === state && !state.minimized) {
         event.preventDefault();
         close('manual');
       }
@@ -618,9 +545,9 @@ export function createPanelHost({
         entryUrl = resolvePanelEntryUrl(extension.entry, token.baseUrl);
         state.timers.expiry = globalThis.setTimeout(
           () => {
-            if (active === state) {
-              fail(state, '面板令牌已过期，请重新打开。');
-            }
+            if (active !== state) return;
+            if (state.minimized) close('token');
+            else fail(state, '面板令牌已过期，请重新打开。');
           },
           Math.min(token.expiresIn * 1000, 2_147_483_647),
         );
@@ -786,7 +713,7 @@ export function createPanelHost({
       regions.drawer !== lastDrawer ||
       regions.composer !== lastComposer;
     if (active && !panels.some((item) => item.id === active.extension?.id)) {
-      close('extension-inactive');
+      close('extension-inactive', { sync: false });
     }
     if (!regionsChanged && signature === lastSignature) return;
     lastTopbar = regions.topbar ?? null;
@@ -809,10 +736,16 @@ export function createPanelHost({
     if (lastSidebar) lastSidebar.replaceChildren();
     if (lastDrawer) lastDrawer.replaceChildren();
     if (lastComposer) lastComposer.replaceChildren();
+    const visibleActive = active && !active.minimized ? active : null;
     for (const extension of panels) {
       const rawPlacement = panelPlacement(extension.placement);
-      const collapsed = rawPlacement === 'composer' && collapsedComposer.has(extension.id);
-      const placement = collapsed ? 'topbar' : rawPlacement;
+      const isMinimized = Boolean(
+        active?.minimized && active.extension?.id === extension.id,
+      );
+      const collapsed =
+        rawPlacement === 'composer' &&
+        (collapsedComposer.has(extension.id) || isMinimized);
+      const placement = isMinimized || collapsed ? 'topbar' : rawPlacement;
       const region =
         placement === 'sidebar'
           ? lastSidebar
@@ -843,14 +776,18 @@ export function createPanelHost({
         button.dataset.composerCollapsed = 'true';
         button.classList.add('is-collapsed');
       }
+      if (isMinimized) {
+        button.dataset.panelMinimized = 'true';
+        button.classList.add('is-minimized');
+      }
       if (entryItem) button.dataset.composerEntry = 'true';
       button.title = entryItem?.title || `打开面板 ${extension.title || extension.id}`;
       button.setAttribute(
         'aria-label',
         entryItem?.title || `打开面板 ${extension.title || extension.id}`,
       );
-      button.setAttribute('aria-pressed', String(active?.extension?.id === extension.id));
-      if (active?.extension?.id === extension.id) button.classList.add('is-active');
+      button.setAttribute('aria-pressed', String(visibleActive?.extension?.id === extension.id));
+      if (visibleActive?.extension?.id === extension.id) button.classList.add('is-active');
       if (renderIcon) {
         button.append(renderIcon(entryItem?.icon || extension.icon || 'layers', 14));
       }
@@ -859,6 +796,7 @@ export function createPanelHost({
       button.append(label);
       button.addEventListener('click', () => {
         if (entryItem?.action) runSummaryAction(extension, entryItem.action);
+        else if (isMinimized) restore(extension);
         else if (active?.extension?.id === extension.id) close('manual');
         else open(extension);
       });
@@ -929,7 +867,7 @@ export function createPanelHost({
   });
 
   function dispose() {
-    close('dispose');
+    close('dispose', { sync: false });
     for (const extensionId of [...composerStates.keys()]) {
       cleanupComposerSummary(extensionId);
     }
@@ -949,7 +887,7 @@ export function createPanelHost({
     notifyWorkspaceRenamed,
     notifyPrompt,
     get activeId() {
-      return active?.extension?.id ?? null;
+      return active && !active.minimized ? active.extension?.id ?? null : null;
     },
     get protocolVersion() {
       return PANEL_PROTOCOL_VERSION;

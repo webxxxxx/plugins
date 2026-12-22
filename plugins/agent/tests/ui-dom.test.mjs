@@ -2517,7 +2517,7 @@ const panelExtensions = {
       type: 'panel',
       typeLabel: '面板',
       entry: 'panel.html',
-      permissions: ['context.read'],
+      permissions: ['context.read', 'composer.insert', 'file.open', 'file.reveal'],
       placement: 'composer',
       icon: 'icons/deck.svg',
       source: { kind: 'plugin', pluginId: 'deck', version: '0.1.0', enabled: true },
@@ -4131,6 +4131,123 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom composer close and top icon test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: statePanel,
+    extensions: panelExtensions,
+    filePreview: {
+      ok: true,
+      kind: 'text',
+      path: 'docs/map.md',
+      name: 'map.md',
+      text: '# map',
+      reveal_supported: false,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const composer = () => document.querySelector('.agent-panel-entries-composer');
+    const tokenRequests = () =>
+      (globalThis.__hostRequests ?? []).filter(
+        (call) => call.path === '/api/v1/plugins/deck/ui-token',
+      ).length;
+    await new Promise((r) => setTimeout(r, 500));
+    document
+      .querySelector('.agent-panel-entry-composer[data-panel-extension="deck/composer"]')
+      ?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const iframe = document.querySelector('.agent-panel-frame');
+    const opened = Boolean(document.querySelector('.agent-panel-overlay')) && Boolean(iframe);
+    const doc = iframe?.contentDocument;
+    let beforeScroll = -1;
+    if (doc) {
+      doc.body.style.margin = '0';
+      const marker = doc.createElement('div');
+      marker.id = 'page-marker';
+      marker.textContent = 'map-page';
+      doc.body.append(marker);
+      const spacer = doc.createElement('div');
+      spacer.style.height = '2400px';
+      doc.body.append(spacer);
+      doc.scrollingElement.scrollTop = 260;
+      beforeScroll = doc.scrollingElement.scrollTop;
+    }
+    const tokensBefore = tokenRequests();
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'openFile',
+      path: 'docs/map.md',
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const minimizedOverlay = document.querySelector('.agent-panel-overlay');
+    const minimizedIcon = document.querySelector(
+      '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
+    );
+    const minimized = Boolean(
+      opened &&
+        minimizedOverlay &&
+        minimizedOverlay.classList.contains('is-minimized') &&
+        getComputedStyle(minimizedOverlay).visibility === 'hidden' &&
+        getComputedStyle(minimizedOverlay).pointerEvents === 'none' &&
+        document.querySelector('.agent-panel-frame') === iframe &&
+        minimizedIcon &&
+        minimizedIcon.dataset.panelMinimized === 'true' &&
+        getComputedStyle(minimizedIcon).display !== 'none' &&
+        !composer()?.querySelector('.agent-panel-entry') &&
+        (globalThis.__pluginArgs ?? []).some(
+          (call) => call.name === 'file_preview' && call.args.path === 'docs/map.md',
+        ),
+    );
+    minimizedIcon?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const restoredOverlay = document.querySelector('.agent-panel-overlay');
+    const restoredIframe = document.querySelector('.agent-panel-frame');
+    const restoredDoc = restoredIframe?.contentDocument;
+    const restored = Boolean(
+      restoredOverlay &&
+        !restoredOverlay.classList.contains('is-minimized') &&
+        getComputedStyle(restoredOverlay).visibility !== 'hidden' &&
+        restoredIframe === iframe &&
+        restoredDoc?.getElementById('page-marker')?.textContent === 'map-page' &&
+        (restoredDoc?.scrollingElement?.scrollTop ?? -1) === beforeScroll &&
+        tokenRequests() === tokensBefore &&
+        !document.querySelector(
+          '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
+        ) &&
+        Boolean(
+          composer()?.querySelector(
+            '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
+          ),
+        ),
+    );
+    restoredIframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'close',
+    });
+    await new Promise((r) => setTimeout(r, 160));
+    const manualClosed = Boolean(
+      !document.querySelector('.agent-panel-overlay') &&
+        !document.querySelector('.agent-panel-frame') &&
+        !document.querySelector(
+          '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
+        ) &&
+        composer()?.querySelector(
+          '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
+        ),
+    );
+    body.dataset.fileminimize = String(opened && minimized);
+    body.dataset.filerestore = String(restored);
+    body.dataset.filemanualclose = String(manualClosed);
+  }, 900);`,
+  { fileminimize: 'true', filerestore: 'true', filemanualclose: 'true' },
+  6000,
+  '1200,800',
+);
+console.log('ui-dom panel file open minimize restore test passed');
 
 await runCheck(
   browser,

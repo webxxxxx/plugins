@@ -133,7 +133,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   已完成任务在列表和详情中显示绿色对勾，状态文案统一为“已完成”，状态 pill 不换行。
 - 地图/规格详情卡只在标题区域展示标题、状态、标签、子票统计与进度，标题下方直接进入任务列表；
   正文与分段不内联展示，统一通过“查看地图详情”“查看规格正文”在 Agent 文件页（tab）打开对应
-  map.md / spec.md，打开后自动关闭抽屉；打开地图/定位地图按钮已移除。统计文案区分「本图 N 张
+  map.md / spec.md，打开后由 Agent 面板宿主自动最小化到顶部图标，点击图标还原到原页面与滚动位置；打开地图/定位地图按钮已移除。统计文案区分「本图 N 张
   子票」与「本规格 N 张实施票」。
 - 提示词统一使用 DSH Deck 同款中文模板（`deck-prompts.js`）：任务详情“实施/新会话”按任务标签
   选择 DSH 的 `/implement`、`/triage`、`/wayfinder` 等完整模板；地图/规格容器使用 DSH 的
@@ -156,9 +156,10 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   表格、代码块、行内格式与白名单链接），代码块复制按钮可用；与 Agent 的 `agent-markdown.js`
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
 - 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图”等模板填入
-  Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`、`revealPath`
-  （都携带当前 tracker 工作区 `workspace`，即使 tracker 关联在 Agent 会话工作区之外也能打开文件）、
-  `notify`、`summary` 与 `close`；
+  Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`（在文件页
+  打开后由宿主最小化面板，不发送 `close`）、`revealPath`（都携带当前 tracker 工作区
+  `workspace`，即使 tracker 关联在 Agent 会话工作区之外也能打开文件）、`notify`、`summary`
+  与 `close`（手动关闭面板）；
   响应 `init` / `theme` / `context` / `filter` / `view`，支持 `init.view` 与 `view` 消息切换
   `environment` / `maps` / `task` 视图；主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
@@ -214,7 +215,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 存储、摘要与只读判断）与 `deck-markdown.js` 的安全渲染可在 Node 下直接测试；
 `tests/ui-dom.test.mjs` 用 headless 浏览器 + 桩 `plugin-ui.mjs` 验证面板渲染、主题切换、
 详情/评论的 Markdown 渲染、筛选、地图/规格三态主操作、列表行内动作（主操作/新会话/打开原票）、
-打开/定位文件、提示词注入、状态更新通知、系统/内置目录选择器、后端切换、位置恢复与关闭消息。
+打开/定位文件（打开文件不发送关闭消息）、提示词注入、状态更新通知、系统/内置目录选择器、后端切换、位置恢复与关闭消息。
 
 ## 配置
 
