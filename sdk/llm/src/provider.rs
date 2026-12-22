@@ -17,10 +17,12 @@ use crate::tool::{ToolChoice, ToolSpec};
 mod anthropic;
 mod chat;
 mod responses;
+mod responses_request;
+mod responses_stream;
 
 pub use anthropic::AnthropicMessagesProvider;
 pub use chat::ChatCompletionsProvider;
-pub use responses::ResponsesProvider;
+pub use responses::{build_responses_json_body, ResponsesProvider};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_MAX_RETRIES: u32 = 2;

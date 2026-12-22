@@ -346,7 +346,8 @@ impl ProviderRegistry {
             }
         }
         normalized.contains("deepseek-flash")
-            || normalized.starts_with("claude-haiku")
-            || normalized.starts_with("claude-sonnet")
+            || (profile.api_format == ApiFormat::AnthropicMessages
+                && (normalized.starts_with("claude-haiku")
+                    || normalized.starts_with("claude-sonnet")))
     }
 }

@@ -434,15 +434,8 @@ fn embed_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value,
 
 fn responses_body(object: &Map<String, Value>, provider: &Provider) -> Result<Value, String> {
     let mut body = request_body(object);
-    match body.get("input") {
-        Some(Value::String(input)) if !input.is_empty() => {}
-        Some(Value::Array(input)) if !input.is_empty() => {}
-        _ => return Err("responses: input must be a non-empty string or array".to_string()),
-    }
     inline_blobs(&mut body)?;
-    default_model(&mut body, &provider.default_model);
-    body.insert("stream".to_string(), Value::Bool(false));
-    Ok(Value::Object(body))
+    svcd_llm::build_responses_json_body(body, &provider.default_model)
 }
 
 fn default_model(body: &mut Map<String, Value>, model: &str) {

@@ -68,9 +68,10 @@ impl AgentPlugin {
             .providers
             .model_context_window(selection.provider.as_deref(), model.as_deref())
             .unwrap_or(self.config.context_window);
-        let native_deferred = self
-            .providers
-            .supports_native_deferred(selection.provider.as_deref(), model.as_deref());
+        let native_deferred = !matches!(self.config.host_tool_loading, HostToolLoading::Upfront)
+            && self
+                .providers
+                .supports_native_deferred(selection.provider.as_deref(), model.as_deref());
         let policy = context_policy_for_window(&self.config, context_window);
         session.set_model_selection(selection);
         session.set_context_policy(policy);

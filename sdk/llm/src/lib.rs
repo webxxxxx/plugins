@@ -25,7 +25,7 @@ pub use models::parse_model_list;
 pub use provider::{
     AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider, GenerationOptions, ModelCatalog,
     ModelEffort, ModelInfo, ModelProvider, ModelRequest, ModelResponse, ModelSelection, ModelStream,
-    ProviderConfig, ResponsesProvider, StreamMetrics,
+    ProviderConfig, ResponsesProvider, StreamMetrics, build_responses_json_body,
 };
 pub use sse::SseParser;
 pub use tool::{ToolCall, ToolChoice, ToolSpec};
