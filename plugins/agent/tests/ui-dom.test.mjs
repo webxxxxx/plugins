@@ -4759,6 +4759,14 @@ await runCheck(
     const separated =
       Boolean(activeHolder) &&
       getComputedStyle(activeHolder).backgroundColor !== 'rgba(0, 0, 0, 0)';
+    const holderLine = activeHolder ? getComputedStyle(activeHolder, '::after') : null;
+    const activeButton = activeHolder?.querySelector('.agent-chat-tab.active');
+    const underlineOnHolder =
+      Boolean(holderLine && activeButton) &&
+      holderLine.content !== 'none' &&
+      holderLine.position === 'absolute' &&
+      holderLine.height === '2px' &&
+      getComputedStyle(activeButton).borderBottomColor === 'rgba(0, 0, 0, 0)';
     if (tabs) {
       tabs.scrollLeft = 0;
       tabs.dispatchEvent(
@@ -4771,6 +4779,7 @@ await runCheck(
         scrollbarWidth === 'none' &&
         activeVisible &&
         separated &&
+        underlineOnHolder &&
         tabs.scrollLeft > 0,
     );
   }, 900);`,
