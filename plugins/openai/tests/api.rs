@@ -233,13 +233,13 @@ fn providers_lists_configured_entries_without_exposing_keys() {
                 {"id": "ds", "name": "DeepSeek", "api_format": "anthropic_messages",
                  "base_url": "https://api.deepseek.com/anthropic",
                  "api_key": "sk-ds", "reasoning": "high",
-                 "models": [{"id": "deepseek-flash", "reasoning_efforts": [
+                 "models": [{"id": "deepseek-flash", "default": true, "reasoning_efforts": [
                     {"level": "low", "value": "low"},
                     {"level": "high", "value": "high"},
                     {"level": "max", "value": "xhigh"}
                  ]}]},
                 {"id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-oai",
-                 "models": [{"id": "oai-model"}]}
+                 "models": [{"id": "oai-model", "default": true}]}
             ],
             "default_provider": "ds"
         })
@@ -260,6 +260,7 @@ fn providers_lists_configured_entries_without_exposing_keys() {
         .expect("ds");
     assert_eq!(ds["api_format"], "anthropic_messages");
     assert_eq!(ds["reasoning"], "high");
+    assert_eq!(ds["models"][0]["default"], true);
     assert_eq!(ds["models"][0]["reasoning_efforts"][2]["value"], "xhigh");
     assert!(
         ds.get("api_key").is_none(),
@@ -288,7 +289,7 @@ fn models_merges_api_metadata_with_manual_overrides() {
                 "api_key": "sk-test",
                 "reasoning": "high",
                 "models": [
-                    {"id": "deepseek-flash", "name": "Flash 覆盖"},
+                    {"id": "deepseek-flash", "default": true, "name": "Flash 覆盖"},
                     {"id": "manual-model", "context_window": 65536, "reasoning_efforts": [
                         {"level": "low", "value": "low"},
                         {"level": "high", "value": "xhigh"}
@@ -369,8 +370,8 @@ fn the_api_id_picks_that_entry_and_is_not_forwarded() {
     let config = openai::config::parse(
         &json!({
             "providers": [
-                {"id": "a", "base_url": base_url, "api_key": "sk-a", "models": [{"id": "a-model"}]},
-                {"id": "b", "base_url": base_url, "api_key": "sk-b", "models": [{"id": "b-model"}]}
+                {"id": "a", "base_url": base_url, "api_key": "sk-a", "models": [{"id": "a-model", "default": true}]},
+                {"id": "b", "base_url": base_url, "api_key": "sk-b", "models": [{"id": "b-model", "default": true}]}
             ]
         })
         .to_string(),

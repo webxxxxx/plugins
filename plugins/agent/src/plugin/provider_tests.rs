@@ -64,7 +64,7 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
                     "reasoning": "high",
                     "models": [
                         {"id": "deepseek-flash", "name": "Flash 手动"},
-                        {"id": "manual-model", "context_window": 65536, "reasoning_efforts": [
+                        {"id": "manual-model", "default": true, "context_window": 65536, "reasoning_efforts": [
                             {"level": "low", "value": "low"},
                             {"level": "high", "value": "high"}
                         ]}
@@ -74,7 +74,7 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
                     "id": "alt",
                     "base_url": base_url,
                     "api_key": "sk-alt",
-                    "models": [{"id": "alt-model"}]
+                    "models": [{"id": "alt-model", "default": true}]
                 }
             ],
             "default_provider": "default"
@@ -88,7 +88,7 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
     let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
     let catalog = call_json(&mut plugin, "provider_catalog", &json!({}));
     assert_eq!(catalog["default_provider"], "default");
-    assert_eq!(catalog["default_model"], "deepseek-flash");
+    assert_eq!(catalog["default_model"], "manual-model");
     let providers = catalog["providers"].as_array().expect("providers");
     assert_eq!(providers.len(), 2);
     let default_provider = providers
@@ -192,7 +192,7 @@ fn anthropic_provider_routing_and_native_capability_fallback() {
                 "base_url": format!("http://{address}/anthropic"),
                 "api_format": "anthropic_messages",
                 "models": [
-                    {"id": "deepseek-flash"},
+                    {"id": "deepseek-flash", "default": true},
                     {"id": "deepseek-v4-pro"},
                     {"id": "custom-native", "api_capabilities": {"anthropic_messages": {"deferred_tools": true}}},
                     {"id": "custom-off", "api_capabilities": {"anthropic_messages": false}}
@@ -277,7 +277,7 @@ fn responses_provider_routing_and_native_capability_fallback() {
                 "base_url": format!("http://{address}"),
                 "api_format": "responses",
                 "models": [
-                    {"id": "deepseek-flash"},
+                    {"id": "deepseek-flash", "default": true},
                     {"id": "deepseek-v4-pro"},
                     {"id": "custom-native", "api_capabilities": {"responses": {"tool_search": true}}},
                     {"id": "custom-off", "api_capabilities": {"responses": false}}
@@ -362,7 +362,7 @@ fn model_catalog_metadata_persists_across_restart() {
                 "id": "default",
                 "api_key": "sk-test",
                 "base_url": format!("http://{address}/v1"),
-                "models": [{"id": "deepseek-flash"}]
+                "models": [{"id": "deepseek-flash", "default": true}]
             }],
             "default_provider": "default"
         }),
@@ -399,7 +399,7 @@ fn session_model_selection_routes_requests_and_persists() {
                 "base_url": base_url,
                 "reasoning": "high",
                 "models": [
-                    {"id": "base-model", "context_window": 128000, "reasoning_efforts": [
+                    {"id": "base-model", "default": true, "context_window": 128000, "reasoning_efforts": [
                         {"level": "low", "value": "low"},
                         {"level": "high", "value": "high"}
                     ]},
@@ -499,7 +499,7 @@ fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
                 "base_url": "http://127.0.0.1:1/v1",
                 "reasoning": "high",
                 "models": [
-                    {"id": "model-a", "reasoning_efforts": [
+                    {"id": "model-a", "default": true, "reasoning_efforts": [
                         {"level": "off", "value": ""},
                         {"level": "low", "value": "L"},
                         {"level": "high", "value": "xhigh"}

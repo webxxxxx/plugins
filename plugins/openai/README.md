@@ -3,7 +3,7 @@
 宿主托管的 **core 包**：既作为统一的 provider 配置中心，也把 OpenAI API 暴露成宿主能力
 `openai.chat` / `openai.embed` / `openai.models` / `openai.providers` / `openai.responses` / `openai.image`。
 配置以 **provider** 为中心：顶层 `providers` 每项一套地址、协议、凭据和模型数组，调用时用 `api` 参数选；
-模型数组可添加多个模型，排在第一的模型是默认模型；每个模型可配置上下文窗口、最大输出、输入类型，以及可增删改的「档位 → API 参数值」推理等级数组。
+模型数组可添加多个模型，每个 provider 恰好一个模型标记 `default: true` 作为默认模型；每个模型可配置上下文窗口、最大输出、输入类型，以及可增删改的「档位 → API 参数值」推理等级数组。
 与普通插件同一种 `.spk`，但装进 `data/cores/openai`，只在「设置 → 系统组件」里看到与升级，
 不进插件列表。
 
@@ -47,6 +47,7 @@
       "models": [
         {
           "id": "gpt-4o-mini",
+          "default": true,
           "name": "GPT-4o mini",
           "context_window": 128000,
           "max_output_tokens": 16384,
@@ -59,7 +60,7 @@
 }
 ```
 
-每个 provider 的模型数组独立配置，第一个模型是默认模型；Agent 聊天框按这个数组的顺序列出可选模型：
+每个 provider 的模型数组独立配置，恰好一个模型标记 `default: true` 作为默认模型；Agent 聊天框按这个数组的顺序列出可选模型：
 
 ```json
 {
@@ -74,6 +75,7 @@
       "models": [
         {
           "id": "deepseek-flash",
+          "default": true,
           "name": "DeepSeek Flash",
           "context_window": 1048576,
           "max_output_tokens": 131072,
@@ -88,7 +90,7 @@
       ]
     },
     { "id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-…",
-      "models": [{ "id": "gpt-4o-mini", "context_window": 128000 }] }
+      "models": [{ "id": "gpt-4o-mini", "default": true, "context_window": 128000 }] }
   ],
   "default_provider": "ds"
 }
@@ -104,7 +106,7 @@
 | provider.`api_key` | 可留空；空时回退到环境变量 `OPENAI_API_KEY`。两处都没有时调用报错并点名这两个位置。 |
 | provider.`organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
 | provider.`api_format` | `chat_completions`（默认）/ `anthropic_messages` / `responses`；描述该 provider 的协议格式，供 Agent 等流式调用方选择。 |
-| provider.`models` | 模型数组，必填且至少一项；排在第一的模型是默认模型（`chat` / `responses` 未传 `model` 时和 Agent 新会话使用）。Agent 聊天框只列出这里配置的模型，`/models` 只用于按 `id` 补齐未填写的参数。字段：`id`（必填）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
+| provider.`models` | 模型数组，必填且至少一项；每个 provider 必须恰好有一个模型标记 `default: true` 作为默认模型（`chat` / `responses` 未传 `model` 时和 Agent 新会话使用）。Agent 聊天框只列出这里配置的模型，`/models` 只用于按 `id` 补齐未填写的参数。字段：`id`（必填）、`default`（布尔，默认 false，恰好一个为 true）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
 | provider.`reasoning` | 可选默认推理档位名；Agent 会话未选档位时使用。档位名可自定义，实际发送的参数值由模型的 `reasoning_efforts` 映射。 |
 | model.`reasoning_efforts` | 推理等级数组，可添加、删除并修改档位名与 API 参数值，例如 `[{"level":"high","value":"xhigh"}]`。档位名不能为空且不能重复，常用 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，也可以填写自定义名称；只有 `off` 的 `value` 可留空（表示不发送推理参数）；声明时至少要有一个 `off` 以外的档位。不声明沿用 `/models` 的 `effort.supported_levels`（按档位名发送）；空数组表示该模型不提供推理等级。语义对齐 DSH 的 `reasoningEfforts` map；宿主 config schema v2 不支持动态键 map，因此这里用对象数组表达。 |
 | provider.`embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
@@ -162,7 +164,7 @@ unknown api "nope"; configured providers: ds, oai
 
 ### `openai.chat`
 
-Chat Completions（非流式）。必填 `messages`；`model` 缺省用 `models` 数组第一项（默认模型）。
+Chat Completions（非流式）。必填 `messages`；`model` 缺省用标记 `default: true` 的默认模型。
 其余字段（`temperature`、`tools`、`tool_choice`、`response_format` 等）原样透传，
 `stream` 会被强制改成 `false`。
 
@@ -243,13 +245,13 @@ Embeddings。必填 `input`（字符串或数组）；`model` 缺省用 `embeddi
 
 ### `openai.providers`
 
-无必填参数，不联网、不返回 API Key。返回 `default_provider`、`default_model`（默认 provider 的模型数组第一项）与 `providers`
-数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`（模型数组第一项）、`reasoning`、
-`has_api_key`、`timeout_ms` 和 `models` 配置（含 `reasoning_efforts`）。
+无必填参数，不联网、不返回 API Key。返回 `default_provider`、`default_model`（默认 provider 标记 `default: true` 的模型 id）与 `providers`
+数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`、`reasoning`、
+`has_api_key`、`timeout_ms` 和 `models` 配置（含 `default` 与 `reasoning_efforts`）。
 
 ### `openai.responses`
 
-Responses API（非流式）。必填 `input`（字符串或数组）；`model` 缺省用 `models` 数组第一项（默认模型）；
+Responses API（非流式）。必填 `input`（字符串或数组）；`model` 缺省用标记 `default: true` 的默认模型；
 `instructions`、`tools`、`text`、`reasoning`、`previous_response_id` 等字段原样透传，
 `stream` 同样强制为 `false`。
 

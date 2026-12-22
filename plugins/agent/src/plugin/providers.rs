@@ -26,6 +26,8 @@ pub(super) struct ReasoningEffort {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct ManualModel {
     pub id: String,
+    /// 是否为该 provider 的默认模型；每个 provider 恰好一个模型为 true。
+    pub default: bool,
     pub name: Option<String>,
     pub context_window: Option<u64>,
     pub max_output_tokens: Option<u64>,
@@ -149,6 +151,7 @@ impl ProviderRegistry {
             timeout_ms: DEFAULT_OPENAI_TIMEOUT_MS,
             models: vec![ManualModel {
                 id: self.fallback.model.clone(),
+                default: true,
                 name: None,
                 context_window: None,
                 max_output_tokens: None,

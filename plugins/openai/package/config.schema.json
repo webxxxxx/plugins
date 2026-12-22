@@ -2,205 +2,223 @@
   "schema": 2,
   "title": "OpenAI 客户端",
   "format": "json",
+  "definitions": {
+    "Provider": {
+      "type": "object",
+      "description": "每个 provider 一套地址、协议、凭据与模型数组；添加 provider 时在模型数组里配置模型、推理等级、上下文与输出参数。",
+      "fields": [
+        {
+          "key": "id",
+          "label": "Provider ID",
+          "type": "string",
+          "required": true,
+          "description": "[a-z0-9][a-z0-9_-]{0,63}，不能重复；调用时 api 参数、Agent 会话和默认项都用它。"
+        },
+        {
+          "key": "name",
+          "label": "显示名称",
+          "type": "string",
+          "description": "浏览器和 Agent 模型选择器展示的名称；留空用 Provider ID。"
+        },
+        {
+          "key": "api_format",
+          "label": "API 协议",
+          "type": "enum",
+          "default": "chat_completions",
+          "options": [
+            {
+              "value": "chat_completions",
+              "label": "OpenAI Chat Completions"
+            },
+            {
+              "value": "responses",
+              "label": "OpenAI Responses"
+            },
+            {
+              "value": "anthropic_messages",
+              "label": "Anthropic Messages"
+            }
+          ],
+          "description": "这个 provider 实际使用的协议；Agent 流式请求按它选择 provider 实现。"
+        },
+        {
+          "key": "base_url",
+          "label": "API 地址",
+          "type": "string",
+          "required": true,
+          "placeholder": "https://gateway.example/v1",
+          "description": "OpenAI 兼容服务的根地址，只接受 http:// 或 https://；末尾斜杠会去掉。"
+        },
+        {
+          "key": "api_key",
+          "label": "API 密钥",
+          "type": "string",
+          "secret": true,
+          "description": "留空回退到环境变量 OPENAI_API_KEY；也可以写 ${secret:组.项}。"
+        },
+        {
+          "key": "organization",
+          "label": "Organization",
+          "type": "string",
+          "description": "可选；非空时作为 OpenAI-Organization 请求头发送。"
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "string",
+          "description": "可选；非空时作为 OpenAI-Project 请求头发送。"
+        },
+        {
+          "key": "headers",
+          "label": "额外请求头（JSON 对象）",
+          "type": "text",
+          "secret": true,
+          "description": "可选；填 JSON 对象字符串，例如 {\"X-Custom\":\"value\"}。凭据优先放 API Key。"
+        },
+        {
+          "key": "timeout_ms",
+          "label": "调用超时（毫秒）",
+          "type": "integer",
+          "min": 1,
+          "max": 300000,
+          "default": 120000,
+          "description": "这个 provider 的单次调用上限；能力参数里的 timeout_ms 可逐次覆盖。"
+        },
+        {
+          "key": "models",
+          "label": "模型",
+          "type": "array",
+          "items": {
+            "ref": "Model"
+          },
+          "titleKey": "id",
+          "description": "模型数组，可添加多个；勾选「默认模型」的模型作为默认模型（每个 provider 恰好一个；调用未传 model 与 Agent 新会话使用）。Agent 聊天框按这里的顺序列出这些模型，并用 /models 的返回补齐未填写的参数。",
+          "minItems": 1
+        },
+        {
+          "key": "reasoning",
+          "label": "默认推理档位",
+          "type": "string",
+          "placeholder": "high",
+          "description": "会话没有选择推理档位时使用的档位名；不填则沿用模型或 /models 的默认档位。实际发送的 API 参数值在模型的推理等级数组中配置。"
+        },
+        {
+          "key": "embedding_model",
+          "label": "默认向量模型",
+          "type": "string",
+          "default": "text-embedding-3-small",
+          "description": "embed 没有传 model 时使用。"
+        },
+        {
+          "key": "image_model",
+          "label": "默认生图模型",
+          "type": "string",
+          "default": "gpt-image-1",
+          "description": "image 没有传 model 时使用；OpenAI 兼容的生图服务按它自己的模型名填。"
+        }
+      ]
+    },
+    "Model": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "id",
+          "label": "模型 ID",
+          "type": "string",
+          "required": true,
+          "description": "模型名；Agent 聊天框按模型数组顺序列出模型，这里与 /models 同 id 时只用 /models 补齐未填写的参数。"
+        },
+        {
+          "key": "default",
+          "label": "默认模型",
+          "type": "bool",
+          "default": false,
+          "description": "每个 provider 恰好勾选一个模型作为默认模型；调用未传 model 与 Agent 新会话使用。"
+        },
+        {
+          "key": "name",
+          "label": "显示名称",
+          "type": "string",
+          "description": "可选；模型选择器显示名，留空用 API 返回值或模型 ID。"
+        },
+        {
+          "key": "context_window",
+          "label": "上下文窗口（tokens）",
+          "type": "integer",
+          "min": 1,
+          "placeholder": "128000",
+          "description": "模型上下文窗口大小；Agent 用它推导压缩阈值和宿主工具加载策略。"
+        },
+        {
+          "key": "max_output_tokens",
+          "label": "最大输出 token 数",
+          "type": "integer",
+          "min": 1,
+          "placeholder": "16384",
+          "description": "模型单次最大输出 token 数。"
+        },
+        {
+          "key": "input_modalities",
+          "label": "输入类型",
+          "type": "multi",
+          "default": [
+            "text"
+          ],
+          "options": [
+            {
+              "value": "text",
+              "label": "文本"
+            },
+            {
+              "value": "image",
+              "label": "图片"
+            }
+          ],
+          "description": "该模型接受的输入类型；支持图片的模型勾选图片。"
+        },
+        {
+          "key": "reasoning_efforts",
+          "label": "推理等级",
+          "type": "array",
+          "items": {
+            "ref": "ReasoningEffort"
+          },
+          "titleKey": "level",
+          "description": "推理等级数组，可添加、删除并修改档位名与 API 参数值。例如档位 max 的值可以是 xhigh；off 留空表示不发送推理参数。不声明沿用 /models 返回的等级；空数组表示该模型不提供推理等级。"
+        }
+      ]
+    },
+    "ReasoningEffort": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "level",
+          "label": "档位",
+          "type": "string",
+          "required": true,
+          "placeholder": "high",
+          "description": "Agent 模型选择器里显示的档位名，可自行修改；常用 off / minimal / low / medium / high / xhigh / max。"
+        },
+        {
+          "key": "value",
+          "label": "API 参数值",
+          "type": "string",
+          "description": "该档位在协议请求中发送的 API 参数值，可修改；只有 off 可以留空（表示不发送推理参数）。"
+        }
+      ]
+    }
+  },
   "fields": [
     {
       "key": "providers",
       "label": "模型提供商",
       "type": "array",
       "items": {
-        "type": "object",
-        "fields": [
-          {
-            "key": "id",
-            "label": "Provider ID",
-            "type": "string",
-            "required": true,
-            "description": "[a-z0-9][a-z0-9_-]{0,63}，不能重复；调用时 api 参数、Agent 会话和默认项都用它。"
-          },
-          {
-            "key": "name",
-            "label": "显示名称",
-            "type": "string",
-            "description": "浏览器和 Agent 模型选择器展示的名称；留空用 Provider ID。"
-          },
-          {
-            "key": "api_format",
-            "label": "API 协议",
-            "type": "enum",
-            "default": "chat_completions",
-            "options": [
-              {
-                "value": "chat_completions",
-                "label": "OpenAI Chat Completions"
-              },
-              {
-                "value": "responses",
-                "label": "OpenAI Responses"
-              },
-              {
-                "value": "anthropic_messages",
-                "label": "Anthropic Messages"
-              }
-            ],
-            "description": "这个 provider 实际使用的协议；Agent 流式请求按它选择 provider 实现。"
-          },
-          {
-            "key": "base_url",
-            "label": "API 地址",
-            "type": "string",
-            "required": true,
-            "placeholder": "https://gateway.example/v1",
-            "description": "OpenAI 兼容服务的根地址，只接受 http:// 或 https://；末尾斜杠会去掉。"
-          },
-          {
-            "key": "api_key",
-            "label": "API 密钥",
-            "type": "string",
-            "secret": true,
-            "description": "留空回退到环境变量 OPENAI_API_KEY；也可以写 ${secret:组.项}。"
-          },
-          {
-            "key": "organization",
-            "label": "Organization",
-            "type": "string",
-            "description": "可选；非空时作为 OpenAI-Organization 请求头发送。"
-          },
-          {
-            "key": "project",
-            "label": "Project",
-            "type": "string",
-            "description": "可选；非空时作为 OpenAI-Project 请求头发送。"
-          },
-          {
-            "key": "headers",
-            "label": "额外请求头（JSON 对象）",
-            "type": "text",
-            "secret": true,
-            "description": "可选；填 JSON 对象字符串，例如 {\"X-Custom\":\"value\"}。凭据优先放 API Key。"
-          },
-          {
-            "key": "timeout_ms",
-            "label": "调用超时（毫秒）",
-            "type": "integer",
-            "min": 1,
-            "max": 300000,
-            "default": 120000,
-            "description": "这个 provider 的单次调用上限；能力参数里的 timeout_ms 可逐次覆盖。"
-          },
-          {
-            "key": "models",
-            "label": "模型",
-            "type": "array",
-            "items": {
-              "type": "object",
-              "fields": [
-                {
-                  "key": "id",
-                  "label": "模型 ID",
-                  "type": "string",
-                  "required": true,
-                  "description": "模型名；Agent 聊天框按模型数组顺序列出模型，这里与 /models 同 id 时只用 /models 补齐未填写的参数。"
-                },
-                {
-                  "key": "name",
-                  "label": "显示名称",
-                  "type": "string",
-                  "description": "可选；模型选择器显示名，留空用 API 返回值或模型 ID。"
-                },
-                {
-                  "key": "context_window",
-                  "label": "上下文窗口（tokens）",
-                  "type": "integer",
-                  "min": 1,
-                  "placeholder": "128000",
-                  "description": "模型上下文窗口大小；Agent 用它推导压缩阈值和宿主工具加载策略。"
-                },
-                {
-                  "key": "max_output_tokens",
-                  "label": "最大输出 token 数",
-                  "type": "integer",
-                  "min": 1,
-                  "placeholder": "16384",
-                  "description": "模型单次最大输出 token 数。"
-                },
-                {
-                  "key": "input_modalities",
-                  "label": "输入类型",
-                  "type": "multi",
-                  "default": [
-                    "text"
-                  ],
-                  "options": [
-                    {
-                      "value": "text",
-                      "label": "文本"
-                    },
-                    {
-                      "value": "image",
-                      "label": "图片"
-                    }
-                  ],
-                  "description": "该模型接受的输入类型；支持图片的模型勾选图片。"
-                },
-                {
-                  "key": "reasoning_efforts",
-                  "label": "推理等级",
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "fields": [
-                      {
-                        "key": "level",
-                        "label": "档位",
-                        "type": "string",
-                        "required": true,
-                        "placeholder": "high",
-                        "description": "Agent 模型选择器里显示的档位名，可自行修改；常用 off / minimal / low / medium / high / xhigh / max。"
-                      },
-                      {
-                        "key": "value",
-                        "label": "API 参数值",
-                        "type": "string",
-                        "description": "该档位在协议请求中发送的 API 参数值，可修改；只有 off 可以留空（表示不发送推理参数）。"
-                      }
-                    ]
-                  },
-                  "titleKey": "level",
-                  "description": "推理等级数组，可添加、删除并修改档位名与 API 参数值。例如档位 max 的值可以是 xhigh；off 留空表示不发送推理参数。不声明沿用 /models 返回的等级；空数组表示该模型不提供推理等级。"
-                }
-              ]
-            },
-            "titleKey": "id",
-            "description": "模型数组，可添加多个；排在第一的模型是默认模型（调用未传 model 与 Agent 新会话使用）。Agent 聊天框按这里的顺序列出这些模型，并用 /models 的返回补齐未填写的参数。",
-            "minItems": 1
-          },
-          {
-            "key": "reasoning",
-            "label": "默认推理档位",
-            "type": "string",
-            "placeholder": "high",
-            "description": "会话没有选择推理档位时使用的档位名；不填则沿用模型或 /models 的默认档位。实际发送的 API 参数值在模型的推理等级数组中配置。"
-          },
-          {
-            "key": "embedding_model",
-            "label": "默认向量模型",
-            "type": "string",
-            "default": "text-embedding-3-small",
-            "description": "embed 没有传 model 时使用。"
-          },
-          {
-            "key": "image_model",
-            "label": "默认生图模型",
-            "type": "string",
-            "default": "gpt-image-1",
-            "description": "image 没有传 model 时使用；OpenAI 兼容的生图服务按它自己的模型名填。"
-          }
-        ],
-        "description": "每个 provider 一套地址、协议、凭据与模型数组；添加 provider 时在模型数组里配置模型、推理等级、上下文与输出参数。"
+        "ref": "Provider"
       },
       "titleKey": "id",
       "minItems": 1,
-      "description": "每个 provider 一套地址、协议、凭据和模型目录；添加 provider 时在它的模型目录里配置模型与推理等级。"
+      "description": "每个 provider 一套地址、协议、凭据与模型数组；添加 provider 时在模型数组里配置模型、推理等级、上下文与输出参数。"
     },
     {
       "key": "default_provider",

@@ -80,7 +80,12 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     for key in ["providers", "default_provider"] {
         assert!(top.contains_key(key), "top-level schema is missing {key}");
     }
-    let provider_fields = field_list(&top["providers"]["items"]);
+    assert_eq!(
+        top["providers"]["items"]["ref"], "Provider",
+        "provider 定义应通过 ref 复用"
+    );
+    let definitions = &schema["definitions"];
+    let provider_fields = field_list(&definitions["Provider"]);
     for key in [
         "id",
         "name",
@@ -103,15 +108,17 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     }
     assert!(
         !provider_fields.contains_key("default_model"),
-        "默认模型由模型数组第一项决定，不再有独立的 default_model 字段"
+        "默认模型由模型条的 default 标记决定，不再有独立的 default_model 字段"
     );
     assert_eq!(provider_fields["models"]["type"], "array");
     assert_eq!(provider_fields["models"]["minItems"], 1);
     assert_eq!(provider_fields["models"]["label"], "模型");
+    assert_eq!(provider_fields["models"]["items"]["ref"], "Model");
     assert_eq!(provider_fields["reasoning"]["type"], "string");
-    let model_fields = field_list(&provider_fields["models"]["items"]);
+    let model_fields = field_list(&definitions["Model"]);
     for key in [
         "id",
+        "default",
         "name",
         "context_window",
         "max_output_tokens",
@@ -120,8 +127,13 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     ] {
         assert!(model_fields.contains_key(key), "model schema is missing {key}");
     }
+    assert_eq!(model_fields["default"]["type"], "bool");
+    assert_eq!(model_fields["default"]["default"], false);
     assert_eq!(model_fields["reasoning_efforts"]["type"], "array");
-    let effort_fields = field_list(&model_fields["reasoning_efforts"]["items"]);
+    assert_eq!(
+        model_fields["reasoning_efforts"]["items"]["ref"], "ReasoningEffort"
+    );
+    let effort_fields = field_list(&definitions["ReasoningEffort"]);
     for key in ["level", "value"] {
         assert!(effort_fields.contains_key(key), "effort schema is missing {key}");
     }
@@ -130,5 +142,6 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     let provider = &config.providers[0];
     assert_eq!(provider.id, "openai");
     assert_eq!(provider.base_url, "https://api.openai.com/v1");
+    assert!(provider.models[0].default);
     assert_eq!(config.default_provider.as_deref(), Some("openai"));
 }

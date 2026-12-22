@@ -15,6 +15,7 @@
       "models": [
         {
           "id": "gpt-4o-mini",
+          "default": true,
           "name": "GPT-4o mini",
           "context_window": 128000,
           "max_output_tokens": 16384,

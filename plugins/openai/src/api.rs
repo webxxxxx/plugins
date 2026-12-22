@@ -198,6 +198,7 @@ fn manual_models_json(models: &[ManualModel]) -> Value {
             .map(|model| {
                 let mut object = Map::new();
                 object.insert("id".to_string(), Value::String(model.id.clone()));
+                object.insert("default".to_string(), Value::Bool(model.default));
                 if let Some(name) = &model.name {
                     object.insert("name".to_string(), Value::String(name.clone()));
                 }
@@ -968,6 +969,7 @@ mod tests {
             models: vec![
                 ManualModel {
                     id: "deepseek-flash".to_string(),
+                    default: true,
                     name: Some("Flash 手动名".to_string()),
                     context_window: None,
                     max_output_tokens: None,
@@ -977,6 +979,7 @@ mod tests {
                 },
                 ManualModel {
                     id: "manual-model".to_string(),
+                    default: false,
                     name: Some("手动模型".to_string()),
                     context_window: Some(65536),
                     max_output_tokens: Some(4096),

@@ -116,10 +116,26 @@ fn parse_profile_fields(entry: &Map<String, Value>) -> Result<ProviderProfile, S
     };
     if models.is_empty() {
         return Err(format!(
-            "openai provider {id} 的 models 至少包含一个模型；排在第一的模型作为默认模型"
+            "openai provider {id} 的 models 至少包含一个模型，并恰好有一个模型设置 default: true"
         ));
     }
-    let default_model = models[0].id.clone();
+    let default_models: Vec<&ManualModel> = models.iter().filter(|model| model.default).collect();
+    if default_models.len() != 1 {
+        return Err(format!(
+            "openai provider {id} 的 models 必须恰好有一个模型设置 default: true；当前 {} 个（{}）",
+            default_models.len(),
+            if default_models.is_empty() {
+                "没有默认模型".to_string()
+            } else {
+                default_models
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join("、")
+            }
+        ));
+    }
+    let default_model = default_models[0].id.clone();
     Ok(ProviderProfile {
         id,
         name,
@@ -202,8 +218,14 @@ fn parse_manual_models(items: &[Value]) -> Result<Vec<ManualModel>, String> {
                 ))
             }
         };
+        let is_default = match root.get("default") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err(format!("openai models[{index}].default 必须是布尔值")),
+        };
         models.push(ManualModel {
             id,
+            default: is_default,
             name: root
                 .get("name")
                 .and_then(Value::as_str)

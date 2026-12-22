@@ -1,9 +1,10 @@
 //! openai 包配置：provider、模型元数据、推理档位映射与调用超时。
 //!
 //! 文件是 JSON。`headers` 接受对象或 JSON 对象字符串，因为宿主 config schema v2
-//! 用单行文本框编辑它。每个 provider 的 `models` 是模型数组，可添加多个；排在第一的
-//! 模型是默认模型（调用未传 `model` 时和 Agent 新会话使用），`reasoning_efforts`
-//! 把会话可选档位映射成协议实际发送的参数值。
+//! 用单行文本框编辑它。每个 provider 的 `models` 是模型数组，可添加多个；每个
+//! provider 必须恰好有一个模型标记 `default: true` 作为默认模型（调用未传
+//! `model` 时和 Agent 新会话使用），`reasoning_efforts` 把会话可选档位映射成
+//! 协议实际发送的参数值。
 
 use std::collections::BTreeMap;
 use std::env;
@@ -40,6 +41,7 @@ const ALLOWED_PROVIDER_KEYS: &[&str] = &[
 ];
 const ALLOWED_MODEL_KEYS: &[&str] = &[
     "id",
+    "default",
     "name",
     "context_window",
     "max_output_tokens",
@@ -72,6 +74,8 @@ pub struct ReasoningEffort {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ManualModel {
     pub id: String,
+    /// 是否为该 provider 的默认模型；每个 provider 恰好一个模型为 true。
+    pub default: bool,
     pub name: Option<String>,
     pub context_window: Option<u64>,
     pub max_output_tokens: Option<u64>,
@@ -81,7 +85,8 @@ pub struct ManualModel {
     pub api_capabilities: Option<Value>,
 }
 
-/// 一个 provider：连接信息、模型数组、默认推理档位；`default_model` 恒为模型数组第一项。
+/// 一个 provider：连接信息、模型数组、默认推理档位；`default_model` 为标记了
+/// `default: true` 的模型 id。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub id: String,
@@ -128,6 +133,7 @@ impl Provider {
             image_model: DEFAULT_IMAGE_MODEL.to_string(),
             models: vec![ManualModel {
                 id: DEFAULT_MODEL.to_string(),
+                default: true,
                 name: None,
                 context_window: None,
                 max_output_tokens: None,
@@ -266,10 +272,26 @@ fn parse_providers(value: Option<&Value>) -> Result<Vec<Provider>, String> {
             .unwrap_or_default();
         if models.is_empty() {
             return Err(format!(
-                "{path}.models 至少包含一个模型；排在第一的模型作为默认模型"
+                "{path}.models 至少包含一个模型，并恰好有一个模型设置 default: true"
             ));
         }
-        let default_model = models[0].id.clone();
+        let default_models: Vec<&str> = models
+            .iter()
+            .filter(|model| model.default)
+            .map(|model| model.id.as_str())
+            .collect();
+        if default_models.len() != 1 {
+            return Err(format!(
+                "{path}.models 必须恰好有一个模型设置 default: true；当前 {} 个（{}）",
+                default_models.len(),
+                if default_models.is_empty() {
+                    "没有默认模型".to_string()
+                } else {
+                    default_models.join(", ")
+                }
+            ));
+        }
+        let default_model = default_models[0].to_string();
         providers.push(Provider {
             id,
             name: non_empty(optional_string(root, "name")?),
@@ -466,8 +488,14 @@ fn parse_manual_models(
                 }
             }
         }
+        let is_default = match root.get("default") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err(format!("{item_path}.default must be a boolean")),
+        };
         models.push(ManualModel {
             id,
+            default: is_default,
             name: non_empty(optional_string(root, "name")?),
             context_window: optional_u64_field(root, "context_window", &item_path)?,
             max_output_tokens: optional_u64_field(root, "max_output_tokens", &item_path)?,
@@ -721,7 +749,7 @@ mod tests {
         json!({
             "id": id,
             "base_url": "https://example.com/v1",
-            "models": [{"id": "gpt-4o-mini"}]
+            "models": [{"id": "gpt-4o-mini", "default": true}]
         })
     }
 
@@ -735,6 +763,7 @@ mod tests {
         assert_eq!(provider.base_url, DEFAULT_BASE_URL);
         assert_eq!(provider.default_model, DEFAULT_MODEL);
         assert_eq!(provider.models[0].id, DEFAULT_MODEL);
+        assert!(provider.models[0].default);
         assert_eq!(provider.models[0].context_window, Some(128_000));
         assert_eq!(provider.models[0].max_output_tokens, Some(16_384));
         assert_eq!(provider.embedding_model, DEFAULT_EMBEDDING_MODEL);
@@ -770,18 +799,18 @@ mod tests {
     fn provider_base_url_is_required_and_keeps_no_trailing_slash() {
         let config =
             parsed(json!({"providers": [{"id": "p", "base_url": "https://example.com/v1/",
-                 "models": [{"id": "m"}]}]}))
+                 "models": [{"id": "m", "default": true}]}]}))
                 .expect("url");
         assert_eq!(
             config.provider(Some("p")).expect("p").base_url,
             "https://example.com/v1"
         );
 
-        let missing = parsed(json!({"providers": [{"id": "p", "models": [{"id": "m"}]}]}))
+        let missing = parsed(json!({"providers": [{"id": "p", "models": [{"id": "m", "default": true}]}]}))
             .expect_err("missing url");
         assert!(missing.contains("base_url"), "{missing}");
         let error = parsed(json!({"providers": [{"id": "p", "base_url": "example.com",
-            "models": [{"id": "m"}]}]}))
+            "models": [{"id": "m", "default": true}]}]}))
         .expect_err("scheme");
         assert!(error.contains("http://"), "{error}");
     }
@@ -789,7 +818,7 @@ mod tests {
     #[test]
     fn timeout_is_bounded() {
         let provider = json!({"id": "p", "base_url": "https://example.com/v1",
-            "models": [{"id": "m"}]});
+            "models": [{"id": "m", "default": true}]});
         let mut min = provider.clone();
         min["timeout_ms"] = json!(1);
         let config = parsed(json!({"providers": [min]})).expect("min");
@@ -805,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn models_array_is_required_and_the_first_model_is_the_default() {
+    fn models_array_is_required_and_requires_exactly_one_default() {
         let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1"}]}))
             .expect_err("missing models");
         assert!(error.contains("models"), "{error}");
@@ -814,14 +843,28 @@ mod tests {
         .expect_err("empty models");
         assert!(error.contains("至少包含一个模型"), "{error}");
         let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
-            "default_model": "m", "models": [{"id": "m"}]}]}))
+            "default_model": "m", "models": [{"id": "m", "default": true}]}]}))
         .expect_err("old default_model key");
         assert!(error.contains("unknown key default_model"), "{error}");
-        let config = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
             "models": [{"id": "first"}, {"id": "second"}]}]}))
+        .expect_err("no default");
+        assert!(error.contains("恰好有一个模型设置 default: true"), "{error}");
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "first", "default": true}, {"id": "second", "default": true}]}]}))
+        .expect_err("two defaults");
+        assert!(error.contains("恰好有一个模型设置 default: true"), "{error}");
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "first", "default": "yes"}]}]}))
+        .expect_err("default must be bool");
+        assert!(error.contains("default must be a boolean"), "{error}");
+        let config = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "first"}, {"id": "second", "default": true}]}]}))
         .expect("models array");
-        assert_eq!(config.providers[0].default_model, "first");
+        assert_eq!(config.providers[0].default_model, "second");
         assert_eq!(config.providers[0].models.len(), 2);
+        assert!(!config.providers[0].models[0].default);
+        assert!(config.providers[0].models[1].default);
     }
 
     fn two_providers() -> Config {
@@ -829,9 +872,9 @@ mod tests {
             "providers": [
                 {"id": "ds", "base_url": "https://a.example/v1", "api_key": "sk-a",
                  "api_format": "anthropic_messages", "reasoning": "high",
-                 "models": [{"id": "a-model", "context_window": 131072}]},
+                 "models": [{"id": "a-model", "default": true, "context_window": 131072}]},
                 {"id": "oai", "base_url": "https://b.example/v1/", "api_key": "sk-b", "image_model": "b-image",
-                 "models": [{"id": "b-model"}]}
+                 "models": [{"id": "b-model", "default": true}]}
             ]
         }))
         .expect("config")
@@ -912,7 +955,7 @@ mod tests {
     fn headers_accept_an_object_or_the_form_text() {
         let object = parsed(json!({"providers": [
             {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": "a"},
-             "models": [{"id": "m"}]}
+             "models": [{"id": "m", "default": true}]}
         ]}))
         .expect("object");
         assert_eq!(
@@ -925,7 +968,7 @@ mod tests {
 
         let text = parsed(json!({"providers": [
             {"id": "p", "base_url": "https://x/v1", "headers": "{\"X-Test\":\"b\"}",
-             "models": [{"id": "m"}]}
+             "models": [{"id": "m", "default": true}]}
         ]}))
         .expect("text");
         assert_eq!(
@@ -935,7 +978,7 @@ mod tests {
 
         let error = parsed(json!({"providers": [
             {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": 1},
-             "models": [{"id": "m"}]}
+             "models": [{"id": "m", "default": true}]}
         ]}))
         .expect_err("value");
         assert!(error.contains("strings"), "{error}");
@@ -947,7 +990,7 @@ mod tests {
             "providers": [
                 {"id": "ds", "base_url": "https://api.deepseek.com/anthropic", "api_format": "anthropic_messages",
                  "models": [
-                    {"id": "deepseek-flash", "name": "Flash", "context_window": 1048576,
+                    {"id": "deepseek-flash", "default": true, "name": "Flash", "context_window": 1048576,
                      "max_output_tokens": 131072, "input_modalities": ["text", "image"],
                      "reasoning_efforts": [
                         {"level": "off", "value": ""},
@@ -958,7 +1001,7 @@ mod tests {
                  ]},
                 {"id": "other", "base_url": "https://x.example/v1", "api_format": "responses",
                  "reasoning": "minimal",
-                 "models": [{"id": "manual-model", "reasoning_efforts": [{"level": "low", "value": "L"}]}]}
+                 "models": [{"id": "manual-model", "default": true, "reasoning_efforts": [{"level": "low", "value": "L"}]}]}
             ]
         }))
         .expect("config");
@@ -986,7 +1029,7 @@ mod tests {
     fn reasoning_efforts_validate_levels_and_values() {
         let unknown_key = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "effrot_levels": ["low"]}]
+            "models": [{"id": "m", "default": true, "effrot_levels": ["low"]}]
         }]}))
         .expect_err("unknown");
         assert!(
@@ -996,14 +1039,14 @@ mod tests {
 
         let empty_level = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "reasoning_efforts": [{"level": "", "value": "x"}]}]
+            "models": [{"id": "m", "default": true, "reasoning_efforts": [{"level": "", "value": "x"}]}]
         }]}))
         .expect_err("empty level");
         assert!(empty_level.contains("non-empty string"), "{empty_level}");
 
         let custom = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "reasoning_efforts": [{"level": "turbo", "value": "x"}]}]
+            "models": [{"id": "m", "default": true, "reasoning_efforts": [{"level": "turbo", "value": "x"}]}]
         }]}))
         .expect("custom level is editable");
         assert_eq!(
@@ -1017,14 +1060,14 @@ mod tests {
 
         let empty_value = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "reasoning_efforts": [{"level": "high", "value": ""}]}]
+            "models": [{"id": "m", "default": true, "reasoning_efforts": [{"level": "high", "value": ""}]}]
         }]}))
         .expect_err("empty high");
         assert!(empty_value.contains("只有 off"), "{empty_value}");
 
         let duplicate = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "reasoning_efforts": [
+            "models": [{"id": "m", "default": true, "reasoning_efforts": [
                 {"level": "low", "value": "low"}, {"level": "low", "value": "L"}
             ]}]
         }]}))
@@ -1033,14 +1076,14 @@ mod tests {
 
         let only_off = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "reasoning_efforts": [{"level": "off", "value": ""}]}]
+            "models": [{"id": "m", "default": true, "reasoning_efforts": [{"level": "off", "value": ""}]}]
         }]}))
         .expect_err("only off");
         assert!(only_off.contains("off 以外"), "{only_off}");
 
         let disabled = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "reasoning_efforts": []}]
+            "models": [{"id": "m", "default": true, "reasoning_efforts": []}]
         }]}))
         .expect("empty efforts disables reasoning");
         assert_eq!(
@@ -1053,7 +1096,7 @@ mod tests {
     fn manual_model_shape_is_validated() {
         let unknown = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "output_modalities": ["text"]}]
+            "models": [{"id": "m", "default": true, "output_modalities": ["text"]}]
         }]}))
         .expect_err("unknown");
         assert!(
@@ -1063,7 +1106,7 @@ mod tests {
 
         let duplicate = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m"}, {"id": "m"}]
+            "models": [{"id": "m", "default": true}, {"id": "m"}]
         }]}))
         .expect_err("duplicate");
         assert!(duplicate.contains("duplicated"), "{duplicate}");
@@ -1076,7 +1119,7 @@ mod tests {
 
         let bad_modality = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "input_modalities": ["audio"]}]
+            "models": [{"id": "m", "default": true, "input_modalities": ["audio"]}]
         }]}))
         .expect_err("modality");
         assert!(bad_modality.contains("text, image"), "{bad_modality}");
@@ -1098,7 +1141,7 @@ mod tests {
     fn api_capabilities_accept_object_or_json_text() {
         let object = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "api_capabilities": {"responses": {"tool_search": true}}}]
+            "models": [{"id": "m", "default": true, "api_capabilities": {"responses": {"tool_search": true}}}]
         }]}))
         .expect("object");
         assert_eq!(
@@ -1110,7 +1153,7 @@ mod tests {
         );
         let text = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
-            "models": [{"id": "m", "api_capabilities": "{\"responses\":{\"tool_search\":true}}"}]
+            "models": [{"id": "m", "default": true, "api_capabilities": "{\"responses\":{\"tool_search\":true}}"}]
         }]}))
         .expect("text");
         assert_eq!(
