@@ -5,7 +5,7 @@ pub(super) fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(".scratch").is_dir()
 }
 
-fn arguments_object<'a>(
+pub(super) fn arguments_object<'a>(
     arguments: &'a Value,
     allowed: &[&str],
 ) -> Result<&'a serde_json::Map<String, Value>, String> {
@@ -20,7 +20,7 @@ fn arguments_object<'a>(
     Ok(object)
 }
 
-fn required_str<'a>(
+pub(super) fn required_str<'a>(
     object: &'a serde_json::Map<String, Value>,
     key: &str,
 ) -> Result<&'a str, String> {
@@ -41,7 +41,7 @@ fn optional_str<'a>(
     }
 }
 
-fn normalize_custom_location(raw: &str, field: &str) -> Result<PathBuf, String> {
+pub(super) fn normalize_custom_location(raw: &str, field: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(format!("{field}不能为空"));
@@ -85,7 +85,7 @@ fn copy_project_symlink(source: &Path, target: &Path) -> std::io::Result<()> {
     }
 }
 
-fn move_project_directory(old_path: &Path, new_path: &Path) -> Result<(), String> {
+pub(super) fn move_project_directory(old_path: &Path, new_path: &Path) -> Result<(), String> {
     match std::fs::rename(old_path, new_path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
@@ -356,7 +356,7 @@ impl AgentPlugin {
         Ok(active_in_project)
     }
 
-    fn update_session_workspace_paths(&self, old_path: &Path, new_path: &Path) -> Result<(), String> {
+    pub(super) fn update_session_workspace_paths(&self, old_path: &Path, new_path: &Path) -> Result<(), String> {
         let metas = self
             .store
             .list_sessions()

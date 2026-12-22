@@ -257,6 +257,23 @@ export function pluginUI() {
           project: { name: args.name, path: location + '/' + args.name },
         });
       }
+      if (name === 'ungrouped_migrate') {
+        const sep = String.fromCharCode(92);
+        let location = String(args.location ?? '');
+        while (location.endsWith('/') || location.endsWith(sep)) location = location.slice(0, -1);
+        const workspaces = [];
+        const seen = new Set();
+        for (const session of state.sessions ?? []) {
+          if (session.project) continue;
+          let workspace = String(session.workspace ?? '');
+          while (workspace.endsWith('/') || workspace.endsWith(sep)) workspace = workspace.slice(0, -1);
+          if (!workspace || seen.has(workspace)) continue;
+          seen.add(workspace);
+          const namePart = workspace.split(sep).join('/').split('/').filter(Boolean).pop() || workspace;
+          workspaces.push({ from: workspace, to: location + '/' + namePart });
+        }
+        return JSON.stringify({ ok: true, workspaces, projects: [] });
+      }
       if (name === 'slash_suggestions') return JSON.stringify(slashSuggestions ?? { ok: true, commands: [], skills: [] });
       if (name === 'session_search') {
         return JSON.stringify(sessionSearch ?? { ok: true, sessions: [] });
@@ -5992,6 +6009,7 @@ const stateUngrouped = {
       id: 'proj-session',
       title: '项目会话',
       project: 'proj-a',
+      workspace: 'D:/work/proj-a',
       active: true,
       running: false,
       running_subagents: 0,
@@ -6001,15 +6019,30 @@ const stateUngrouped = {
       id: 'legacy-session',
       title: '未分组会话',
       project: null,
+      workspace: 'D:/legacy/pdf-edit',
       active: false,
       running: false,
       running_subagents: 0,
     },
   ],
 };
+const ungroupedDirectories = {
+  'D:/work': {
+    path: 'D:/work',
+    parent: 'D:/',
+    entries: [{ name: 'target', path: 'D:/work/target' }],
+    truncated: false,
+  },
+  'D:/work/target': {
+    path: 'D:/work/target',
+    parent: 'D:/work',
+    entries: [],
+    truncated: false,
+  },
+};
 await runCheck(
   browser,
-  makeStub({ state: stateUngrouped }),
+  makeStub({ state: stateUngrouped, directoryListings: ungroupedDirectories }),
   `setTimeout(async () => {
     const body = document.body;
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -6041,8 +6074,38 @@ await runCheck(
       ),
     );
     body.dataset.ungroupedhighlight = String(projectActiveBefore && Boolean(cleared) && legacyActive);
-  }, 900);`,
-  { ungroupedhighlight: 'true' },
-  4500,
+
+    const calls = (name) => (globalThis.__pluginArgs ?? []).filter((call) => call.name === name);
+    const migrateButton = document.querySelector('.agent-project-row.legacy [title="迁移工作空间"]');
+    migrateButton?.click();
+    const migratePicker = await waitFor(() => document.querySelector('.agent-picker-backdrop'));
+    const migrateEntry = await waitFor(() =>
+      migratePicker?.querySelector('.agent-picker-entry[title="D:/work/target"]'),
+    );
+    migrateEntry?.click();
+    await waitFor(() => {
+      const text = migratePicker?.querySelector('.agent-picker-current')?.textContent ?? '';
+      return text.includes('D:/work/target');
+    });
+    const migrateConfirm = migratePicker?.querySelector('.agent-picker-actions .agent-picker-button.primary');
+    await waitFor(() => migrateConfirm && !migrateConfirm.disabled);
+    migrateConfirm?.click();
+    const confirmDialog = await waitFor(() => document.querySelector('.agent-dialog'));
+    const confirmMessage = confirmDialog?.querySelector('.agent-dialog-message')?.textContent ?? '';
+    confirmDialog?.querySelector('.agent-dialog-confirm')?.click();
+    await waitFor(() => calls('ungrouped_migrate').length > 0);
+    await wait(200);
+    const migrateCall = calls('ungrouped_migrate').at(-1);
+    body.dataset.ungroupedmigrate = String(
+      Boolean(migrateButton) &&
+        migrateCall &&
+        migrateCall.args.location === 'D:/work/target' &&
+        confirmMessage.includes('D:/legacy/pdf-edit') &&
+        confirmMessage.includes('D:/work/target/pdf-edit') &&
+        !document.querySelector('.agent-dialog'),
+    );
+  }, 1200);`,
+  { ungroupedhighlight: 'true', ungroupedmigrate: 'true' },
+  6500,
 );
-console.log('ui-dom ungrouped session clears project highlight test passed');
+console.log('ui-dom ungrouped session highlight and migration test passed');

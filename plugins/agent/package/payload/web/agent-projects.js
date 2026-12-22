@@ -525,6 +525,64 @@ export function createProjectController({
     }
   };
 
+  const migrateUngrouped = async (group) => {
+    if (view.running) return;
+    const knownProjects = new Set((view.projects ?? []).map((project) => project.name));
+    const ungroupedSessions = (view.sessions ?? []).filter(
+      (session) => !session.project || !knownProjects.has(session.project),
+    );
+    const sourceSessions = ungroupedSessions.length > 0 ? ungroupedSessions : group.sessions ?? [];
+    const workspaces = [
+      ...new Set(
+        sourceSessions
+          .map((session) => String(session.workspace ?? '').replace(/[\\/]+$/, ''))
+          .filter(Boolean),
+      ),
+    ].sort();
+    if (workspaces.length === 0) {
+      showError('未分组会话没有可迁移的工作空间');
+      return;
+    }
+    const defaultLocation = view.workspace || '';
+    const location = await picker.open({
+      title: '迁移工作空间',
+      hint: `未分组会话的遗留工作空间：\n${workspaces.join('\n')}\n选择新的父位置，各工作空间会迁移到所选位置下的同名目录；含 .scratch 的目录会登记为项目。`,
+      initialPath: defaultLocation,
+      shortcutLabel: '默认位置',
+      shortcutPath: defaultLocation,
+      confirmLabel: '选择此位置',
+    });
+    if (!location) return;
+    const targets = workspaces
+      .map((path) => {
+        const name = path.split(/[\\/]/).pop() || path;
+        return `${path}\n→ ${joinProjectPath(location, name)}`;
+      })
+      .join('\n');
+    const result = await openDialog({
+      title: '迁移工作空间',
+      message: `迁移未分组会话的工作空间：\n${targets}\n\n会移动工作空间目录并同步更新未分组会话的 workspace 路径；含 .scratch 的目录会登记为项目并归组。`,
+      confirmIcon: 'handoff',
+      confirmTitle: '迁移',
+    });
+    if (!result.confirmed) return;
+    try {
+      const raw = await ui.invoke(
+        'ungrouped_migrate',
+        { location },
+        { timeoutMs: 120000 },
+      );
+      const data = JSON.parse(raw);
+      for (const item of data?.workspaces ?? []) {
+        if (item?.from && item?.to) panelHost.notifyWorkspaceRenamed(item.from, item.to);
+      }
+      await refresh();
+      await reloadSettings?.();
+    } catch (error) {
+      showError(`迁移未分组工作空间失败：${error.message ?? error}`);
+    }
+  };
+
   const deleteProject = async (project) => {
     if (view.running) return;
     const result = await openDialog({
@@ -586,6 +644,7 @@ export function createProjectController({
     revealProject,
     renameProject,
     migrateProject,
+    migrateUngrouped,
     deleteProject,
     renderProjectsTab,
   };

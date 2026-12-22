@@ -3419,6 +3419,18 @@ function renderSessions() {
         makeActionButton('trash', '删除项目', () => projectController.deleteProject(group), view.running),
       );
       header.append(actions);
+    } else {
+      const actions = document.createElement('span');
+      actions.className = 'agent-project-actions';
+      actions.append(
+        makeActionButton(
+          'handoff',
+          '迁移工作空间',
+          () => projectController.migrateUngrouped(group),
+          view.running,
+        ),
+      );
+      header.append(actions);
     }
     header.addEventListener('click', () => {
       if (group.legacy) {

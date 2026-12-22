@@ -56,6 +56,8 @@ mod providers;
 use providers::*;
 mod projects;
 use projects::*;
+mod ungrouped;
+use ungrouped::*;
 mod project_registry;
 use project_registry::*;
 mod prompt;
@@ -127,6 +129,7 @@ pub const CAPABILITIES: &[&str] = &[
     "project_migrate",
     "project_delete",
     "project_reveal",
+    "ungrouped_migrate",
     "sessions_list",
     "session_new",
     "session_delete",
