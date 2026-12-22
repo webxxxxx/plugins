@@ -1,5 +1,29 @@
 use super::*;
 
+/// 会话选择在状态接口与前端中的统一展示形态。
+#[derive(Debug, Clone)]
+pub(super) struct ModelSelectionView {
+    pub provider: Option<String>,
+    pub model: String,
+    pub reasoning_effort: Option<String>,
+    pub extra: serde_json::Map<String, Value>,
+    pub base_url: String,
+    pub api_key: String,
+}
+
+impl ModelSelectionView {
+    pub(super) fn to_json(&self) -> Value {
+        json!({
+            "provider": self.provider,
+            "model": self.model,
+            "reasoning_effort": self.reasoning_effort,
+            "extra": self.extra,
+            "base_url": self.base_url,
+            "api_key": self.api_key,
+        })
+    }
+}
+
 impl AgentPlugin {
     pub(super) fn current_preset(&self) -> Preset {
         let state = self.presets.lock().expect("preset lock poisoned");
@@ -54,10 +78,7 @@ impl AgentPlugin {
         self.apply_model_selection(session, selection);
     }
 
-    pub(super) fn selection_view(
-        &self,
-        selection: &ModelSelection,
-    ) -> (Option<String>, String, Option<String>, Option<String>, String) {
+    pub(super) fn selection_view(&self, selection: &ModelSelection) -> ModelSelectionView {
         let profile = self.providers.resolve(selection.provider.as_deref()).ok();
         let provider_id = selection
             .provider
@@ -78,15 +99,15 @@ impl AgentPlugin {
             .unwrap_or_default();
         let has_key = profile
             .as_ref()
-            .is_some_and(|profile| !profile.api_key.trim().is_empty());
-        let api_key_source = if has_key { "configured" } else { "missing" }.to_string();
-        (
-            provider_id,
+            .is_some_and(|profile| profile.resolved_api_key().is_some());
+        ModelSelectionView {
+            provider: provider_id,
             model,
             reasoning_effort,
-            Some(base_url),
-            api_key_source,
-        )
+            extra: selection.extra.clone(),
+            base_url,
+            api_key: if has_key { "configured" } else { "missing" }.to_string(),
+        }
     }
 
     pub(super) async fn apply_active_session_model(&self, session_id: SessionId) {

@@ -394,7 +394,9 @@ impl SessionInner {
     ) -> ModelRequest {
         let selection = self.model_selection();
         let mut request = ModelRequest::new(messages, cancel);
-        request.provider = selection.provider.clone();
+        if let Some(provider) = selection.provider.clone() {
+            request = request.with_provider(provider);
+        }
         if let Some(model) = selection.model.clone() {
             request.model = Some(model);
         }

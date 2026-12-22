@@ -1,14 +1,20 @@
 //! 模型目录：把 provider 的 `/models` 元数据与手动模型合并为页面可用的模型列表。
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use agent_core::{parse_model_list, JsonClient, JsonClientConfig, ModelInfo};
-use serde::Serialize;
+use agent_core::{
+    parse_model_list, ApiFormat, ChatCompletionsProvider, JsonClient, JsonClientConfig, ModelError,
+    ModelInfo, ModelProvider, ModelRequest, ModelStream, OpenAiProviderConfig,
+};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::providers::{ManualModel, ProviderProfile};
+use super::providers::{ManualModel, ProviderProfile, ProviderRegistry};
+use super::AgentPlugin;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct ModelOption {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,7 +33,7 @@ pub(super) struct ModelOption {
     pub source: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct CachedModels {
     pub(super) models: Vec<ModelOption>,
     pub(super) warning: Option<String>,
@@ -35,7 +41,7 @@ pub(super) struct CachedModels {
 
 pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedModels {
     let manual = manual_models_as_options(profile);
-    if profile.api_key.trim().is_empty() {
+    let Some(api_key) = profile.resolved_api_key() else {
         return CachedModels {
             models: manual,
             warning: Some(format!(
@@ -43,10 +49,10 @@ pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedMod
                 profile.id
             )),
         };
-    }
+    };
     let client = match JsonClient::new(JsonClientConfig {
         base_url: profile.base_url.clone(),
-        api_key: profile.api_key.clone(),
+        api_key,
         organization: profile.organization.clone(),
         project: profile.project.clone(),
         extra_headers: profile.headers.clone(),
@@ -184,4 +190,82 @@ fn models_path(base_url: &str) -> String {
         return "https://api.deepseek.com/models".to_string();
     }
     "models".to_string()
+}
+
+/// 按会话选择路由到 openai core 配置的 provider，再用共享 `svcd-llm` 发起流式请求。
+#[derive(Clone)]
+pub(super) struct AgentModelProvider {
+    registry: Arc<ProviderRegistry>,
+}
+
+impl AgentModelProvider {
+    pub(super) fn new(registry: Arc<ProviderRegistry>) -> Self {
+        Self { registry }
+    }
+}
+
+impl AgentPlugin {
+    /// 返回 provider 列表与模型/推理等级目录；并刷新当前会话的模型上下文策略。
+    pub(super) fn provider_catalog(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        let refresh = match object.get("refresh") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("refresh must be a boolean".to_string()),
+        };
+        let catalog = self.runtime.block_on(async {
+            let catalog = self.providers.catalog_json(refresh).await?;
+            let session = {
+                let state = self.state.lock().await;
+                state
+                    .active
+                    .as_ref()
+                    .map(|active| Arc::clone(&active.session))
+            };
+            if let Some(session) = session {
+                self.apply_session_model(&session, session.id());
+            }
+            Ok::<Value, String>(catalog)
+        })?;
+        Ok(catalog.to_string())
+    }
+}
+
+#[async_trait]
+impl ModelProvider for AgentModelProvider {
+    async fn stream(&self, mut request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let profile = self
+            .registry
+            .resolve(request.provider.as_deref())
+            .map_err(ModelError::Provider)?;
+        if profile.api_format != ApiFormat::ChatCompletions {
+            return Err(ModelError::Provider(format!(
+                "provider {} 的 api_format={} 尚未支持流式调用",
+                profile.id, profile.api_format
+            )));
+        }
+        request.model = Some(profile.model(request.model.as_deref()));
+        let api_key = profile.resolved_api_key().unwrap_or_default();
+        let config = OpenAiProviderConfig {
+            api_format: ApiFormat::ChatCompletions,
+            base_url: profile.base_url,
+            api_key,
+            organization: profile.organization,
+            project: profile.project,
+            extra_headers: profile.headers,
+            default_model: profile.default_model,
+            timeout: Duration::from_millis(profile.timeout_ms),
+            max_retries: 2,
+            retry_delay: Duration::from_millis(100),
+            stream_buffer: 64,
+            coalesce_deltas: false,
+            coalesce_max_chars: 256,
+            coalesce_window: None,
+        };
+        let provider = ChatCompletionsProvider::new(config)
+            .map_err(|error| ModelError::Provider(error.to_string()))?;
+        provider.stream(request).await
+    }
 }

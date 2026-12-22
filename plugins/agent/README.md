@@ -113,7 +113,7 @@
 
 配置模板在 `package/config/config.json`，配置页可修改：
 
-模型的 provider、API Key、默认模型、模型元数据与推理等级统一在 `openai` 系统组件配置（`openai` 插件 README 的 provider 配置），Agent 不重复保存；仅在找不到 `openai` core 配置的独立测试/极简运行环境回退到旧 `base_url` / `api_key` / `model` 配置字段。
+模型的 provider、API Key、默认模型、模型元数据与推理等级统一在 `openai` 系统组件配置（`openai` 插件 README 的 provider 配置），Agent 不重复保存也不接受旧模型配置字段。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
@@ -167,10 +167,11 @@
 | 子代理与会话视图 | `src/plugin/subagents.rs`、`src/plugin/session_view.rs` |
 | 文件预览/下载/定位、附件与路径围栏 | `src/plugin/files.rs`、`src/plugin/reveal.rs` |
 | 项目、任务、MCP、预设与扩展能力 | `src/plugin/projects.rs`、`src/plugin/jobs.rs`、`src/plugin/mcp.rs`、`src/plugin/presets.rs`、`src/plugin/extensions.rs` |
+| Provider 配置读取、模型目录与请求路由 | `src/plugin/providers.rs`、`src/plugin/provider_models.rs` |
 | 宿主工具目录与 MCP 工具加载 | `src/plugin/host_tools.rs` |
 | 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs` |
 | 提示词与共享辅助 | `src/plugin/prompt.rs`、`src/plugin/helpers.rs`、`src/plugin/util.rs` |
-| 插件测试 | `src/plugin/tests.rs`（外置测试，生产行按 0 计） |
+| 插件测试 | `src/plugin/tests.rs`、`src/plugin/provider_tests.rs`（外置测试，生产行按 0 计） |
 | Core 会话状态与生命周期 | `core/src/session/mod.rs`、`core/src/session/handle.rs` |
 | Core 模型流与工具循环 | `core/src/session/run.rs`、`core/src/session/tools.rs` |
 | Core 压缩、摘要与维护 | `core/src/session/context.rs`、`core/src/session/summary.rs`、`core/src/session/maintenance.rs` |
@@ -201,7 +202,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 
 插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算、交互响应校验/过期/fork/rewind/裁剪，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；Markdown 组件测试：`node tests/markdown.test.mjs`；产出文件与内容扩展运行时测试：`node tests/content.test.mjs`；扩展客户端/上下文测试：`node tests/extensions.test.mjs`；交互状态持久化测试：`node tests/interaction-store.test.mjs`；面板消息桥纯协议测试：`node tests/panel-bridge.test.mjs`；UI DOM 回归（含 Mermaid 正常渲染/错误回退/主题切换/流式不增强、question 原位置渲染/选择恢复/仅选择提交/错误回滚/重载已答、panel 入口/打开/主题/insertPrompt/openFile 自动最小化与顶部图标原地还原/revealPath/notify/手动关闭/会话切换清理及令牌失败降级）：`node tests/ui-dom.test.mjs`。
 
-端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，在 `openai` core 配置 provider 与默认模型（或独立测试时设置旧 `base_url`/`model`）、设置 `auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
+端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，在 `openai` core 配置 provider 与默认模型、设置 `auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
 
 
 ## 测试与部署

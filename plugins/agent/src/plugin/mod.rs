@@ -47,6 +47,7 @@ use mcp::*;
 mod presets;
 use presets::*;
 mod provider_models;
+use provider_models::*;
 mod providers;
 use providers::*;
 mod projects;

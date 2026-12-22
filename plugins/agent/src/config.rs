@@ -5,15 +5,14 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 pub const ID: &str = "agent";
+#[cfg(test)]
 pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/v1";
+#[cfg(test)]
 pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 39] = [
-    "base_url",
-    "api_key",
-    "model",
+const CONFIG_KEYS: [&str; 36] = [
     "workspace",
     "skills_root",
     "auto_approve",
@@ -52,6 +51,19 @@ const CONFIG_KEYS: [&str; 39] = [
     "workspace_instructions",
 ];
 
+fn is_config_key(key: &str) -> bool {
+    if CONFIG_KEYS.contains(&key) {
+        return true;
+    }
+    #[cfg(test)]
+    {
+        if matches!(key, "base_url" | "api_key" | "model") {
+            return true;
+        }
+    }
+    false
+}
+
 /// 项目级宿主工具分配：匹配项目名后启用对应工具组/插件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostToolProjectAssignment {
@@ -84,8 +96,11 @@ fn string_list(value: &Value, key: &str) -> Result<Vec<String>, String> {
 /// 插件配置。所有路径都在运行时落到插件 data 目录或显式绝对路径。
 #[derive(Debug, Clone)]
 pub struct Config {
+    #[cfg(test)]
     pub api_key: String,
+    #[cfg(test)]
     pub base_url: String,
+    #[cfg(test)]
     pub model: String,
     pub workspace: String,
     pub skills_root: String,
@@ -149,8 +164,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
             api_key: String::new(),
+            #[cfg(test)]
             base_url: DEFAULT_BASE_URL.to_string(),
+            #[cfg(test)]
             model: DEFAULT_MODEL.to_string(),
             workspace: String::new(),
             skills_root: String::new(),
@@ -214,19 +232,22 @@ impl Config {
             .as_object()
             .ok_or_else(|| "config must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !CONFIG_KEYS.contains(&key.as_str()) {
+            if !is_config_key(key) {
                 return Err(format!("unknown config key: {key}"));
             }
         }
         let mut config = Self::default();
-        if let Some(value) = object.get("api_key") {
-            config.api_key = string_value(value, "api_key")?;
-        }
-        if let Some(value) = object.get("base_url") {
-            config.base_url = string_value(value, "base_url")?;
-        }
-        if let Some(value) = object.get("model") {
-            config.model = string_value(value, "model")?;
+        #[cfg(test)]
+        {
+            if let Some(value) = object.get("api_key") {
+                config.api_key = string_value(value, "api_key")?;
+            }
+            if let Some(value) = object.get("base_url") {
+                config.base_url = string_value(value, "base_url")?;
+            }
+            if let Some(value) = object.get("model") {
+                config.model = string_value(value, "model")?;
+            }
         }
         if let Some(value) = object.get("workspace") {
             config.workspace = string_value(value, "workspace")?;
@@ -463,18 +484,21 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), String> {
-        let base_url = self.base_url.trim();
-        if base_url.is_empty() {
-            return Err("base_url must not be empty".to_string());
-        }
-        if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
-            return Err("base_url must start with http:// or https://".to_string());
-        }
-        if base_url.chars().any(char::is_whitespace) {
-            return Err("base_url must not contain whitespace".to_string());
-        }
-        if self.model.trim().is_empty() {
-            return Err("model must not be empty".to_string());
+        #[cfg(test)]
+        {
+            let base_url = self.base_url.trim();
+            if base_url.is_empty() {
+                return Err("base_url must not be empty".to_string());
+            }
+            if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
+                return Err("base_url must start with http:// or https://".to_string());
+            }
+            if base_url.chars().any(char::is_whitespace) {
+                return Err("base_url must not contain whitespace".to_string());
+            }
+            if self.model.trim().is_empty() {
+                return Err("model must not be empty".to_string());
+            }
         }
         if self.workspace.contains('\0') || self.skills_root.contains('\0') {
             return Err("paths must not contain NUL".to_string());
@@ -482,7 +506,8 @@ impl Config {
         Ok(())
     }
 
-    /// 配置里的 key 优先；否则回退 `DEEPSEEK_API_KEY`；都没有返回空串（本地模型可无鉴权）。
+    /// 测试用旧模型配置的 key 解析；生产 provider 配置由 openai core 负责。
+    #[cfg(test)]
     pub fn resolved_api_key(&self) -> String {
         let configured = self.api_key.trim();
         if !configured.is_empty() {
@@ -495,7 +520,8 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// 返回 key 来源，用于 status 展示（不输出密钥正文）。
+    /// 测试用旧模型配置的 key 来源；不输出密钥正文。
+    #[cfg(test)]
     pub fn api_key_source(&self) -> &'static str {
         if !self.api_key.trim().is_empty() {
             "config"
@@ -511,9 +537,7 @@ impl Config {
 
     pub fn summary(&self) -> String {
         format!(
-            "base_url={}; model={}; workspace={}; skills_root={}; key={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; host_tools={}; tool_groups={}; resident_host_tools={}; host_tool_projects={}; host_tool_dynamic_activation={}; system_prompt_chars={}; workspace_instructions={}",
-            self.base_url.trim(),
-            self.model.trim(),
+            "workspace={}; skills_root={}; auto_approve={}; approval_timeout_secs={}; web_tools={}; host_tools={}; tool_groups={}; resident_host_tools={}; host_tool_projects={}; host_tool_dynamic_activation={}; system_prompt_chars={}; workspace_instructions={}",
             if self.workspace.trim().is_empty() {
                 "(data/workspace)"
             } else {
@@ -524,7 +548,6 @@ impl Config {
             } else {
                 self.skills_root.trim()
             },
-            self.api_key_source(),
             self.auto_approve,
             self.approval_timeout_secs,
             self.web_tools,

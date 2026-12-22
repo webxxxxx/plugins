@@ -476,7 +476,7 @@ impl AgentPlugin {
                 if model_patch_present {
                     let mut selection = entry.model.clone().unwrap_or_default();
                     if let Some(provider) = provider_patch {
-                        if provider.is_some() && model_patch.is_none() {
+                        if model_patch.is_none() {
                             selection.model = None;
                             selection.reasoning_effort = None;
                         }
@@ -528,16 +528,17 @@ impl AgentPlugin {
             }
             self.sync_session_policy(session_id);
             let selection = self.session_model_selection(session_id);
-            let (provider_id, model, reasoning_effort, _, _) = self.selection_view(&selection);
+            let view = self.selection_view(&selection);
+            let model_selection = view.to_json();
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "auto_approve": auto_approve,
                 "mode": mode,
-                "provider": provider_id,
-                "model": model,
-                "reasoning_effort": reasoning_effort,
-                "model_selection": selection,
+                "provider": model_selection["provider"],
+                "model": model_selection["model"],
+                "reasoning_effort": model_selection["reasoning_effort"],
+                "model_selection": model_selection,
             })
             .to_string())
         })

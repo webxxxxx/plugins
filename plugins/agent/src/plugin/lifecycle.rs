@@ -6,9 +6,6 @@ impl AgentPlugin {
         for secret in self.providers.secrets() {
             redactor = redactor.with_secret(secret);
         }
-        if !self.config.api_key.is_empty() {
-            redactor = redactor.with_secret(self.config.api_key.clone());
-        }
         redactor.redact_value(value);
     }
 

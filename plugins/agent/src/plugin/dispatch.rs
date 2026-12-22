@@ -91,11 +91,21 @@ impl Plugin for AgentPlugin {
     }
 
     fn status(&self) -> Option<String> {
+        let (model, key) = self
+            .providers
+            .resolve(None)
+            .map(|profile| {
+                let key = if profile.resolved_api_key().is_some() {
+                    "configured"
+                } else {
+                    "missing"
+                };
+                (profile.default_model, key)
+            })
+            .unwrap_or_else(|_| (String::new(), "missing"));
         Some(format!(
-            "workspace={}; model={}; key={}",
+            "workspace={}; model={model}; key={key}",
             self.workspace.display(),
-            self.config.model.trim(),
-            self.config.api_key_source()
         ))
     }
 }

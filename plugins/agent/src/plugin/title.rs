@@ -17,17 +17,14 @@ impl AgentPlugin {
             Ok(profile) => profile,
             Err(_) => return,
         };
-        if profile.api_format != agent_core::ApiFormat::ChatCompletions
-            || profile.api_key.trim().is_empty()
-        {
+        if profile.api_format != agent_core::ApiFormat::ChatCompletions {
             return;
         }
+        let Some(api_key) = profile.resolved_api_key() else {
+            return;
+        };
+        let model = profile.model(selection.model.as_deref());
         let base_url = profile.base_url;
-        let api_key = profile.api_key;
-        let model = selection
-            .model
-            .filter(|model| !model.trim().is_empty())
-            .unwrap_or(profile.default_model);
         let session_overrides = Arc::clone(&self.session_overrides);
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();

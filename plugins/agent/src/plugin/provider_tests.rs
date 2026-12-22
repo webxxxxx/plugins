@@ -103,6 +103,62 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
 }
 
 #[test]
+fn model_catalog_metadata_persists_across_restart() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind models server");
+    let address = listener.local_addr().expect("address");
+    thread::spawn(move || {
+        for stream in listener.incoming().take(1) {
+            let mut stream = stream.expect("accept");
+            let _ = read_request(&mut stream);
+            let body = json!({
+                "object": "list",
+                "data": [{
+                    "id": "deepseek-flash",
+                    "name": "DeepSeek Flash",
+                    "context_window": 1048576,
+                    "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"}
+                }]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write response");
+            stream.flush().expect("flush");
+        }
+    });
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "api_key": "sk-test",
+            "base_url": format!("http://{address}/v1"),
+            "default_model": "deepseek-flash"
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config.clone(), &data_dir, None).expect("plugin");
+    let _ = call_json(&mut plugin, "provider_catalog", &json!({}));
+    let state = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(state["context_window"], 1048576);
+    assert!(data_dir.join("model-catalog.json").is_file());
+    drop(plugin);
+
+    // 重启后未重新调用 provider_catalog，仍能从落盘缓存读取 /models 元数据。
+    let mut restored = AgentPlugin::new(config, &data_dir, None).expect("restored");
+    let state = call_json(&mut restored, "state", &json!({}));
+    assert_eq!(state["context_window"], 1048576);
+}
+
+#[test]
 fn session_model_selection_routes_requests_and_persists() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");

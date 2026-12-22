@@ -34,16 +34,7 @@ impl AgentPlugin {
         let selection = session_id
             .map(|id| self.session_model_selection(id))
             .unwrap_or_default();
-        let (provider_id, model, reasoning_effort, base_url, api_key_source) =
-            self.selection_view(&selection);
-        let model_selection = json!({
-            "provider": provider_id,
-            "model": model,
-            "reasoning_effort": reasoning_effort,
-            "extra": selection.extra,
-            "base_url": base_url.unwrap_or_default(),
-            "api_key": api_key_source,
-        });
+        let model_selection = self.selection_view(&selection).to_json();
         let model_text = model_selection["model"].clone();
         let base_url_text = model_selection["base_url"].clone();
         let api_key_text = model_selection["api_key"].clone();
@@ -240,16 +231,7 @@ impl AgentPlugin {
                 .unwrap_or_else(|| json!([]));
             let context = session.context_usage().await;
             let selection = session.model_selection();
-            let (provider_id, model, reasoning_effort, base_url, api_key_source) =
-                self.selection_view(&selection);
-            let model_selection = json!({
-                "provider": provider_id,
-                "model": model,
-                "reasoning_effort": reasoning_effort,
-                "extra": selection.extra,
-                "base_url": base_url.unwrap_or_default(),
-                "api_key": api_key_source,
-            });
+            let model_selection = self.selection_view(&selection).to_json();
             let model_text = model_selection["model"].clone();
             let base_url_text = model_selection["base_url"].clone();
             let api_key_text = model_selection["api_key"].clone();

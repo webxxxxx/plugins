@@ -6,23 +6,19 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
 
-use agent_core::{
-    ApiFormat, ChatCompletionsProvider, ModelError, ModelProvider, ModelRequest, ModelStream,
-    OpenAiProviderConfig,
-};
-use async_trait::async_trait;
+use agent_core::ApiFormat;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::provider_models::{load_provider_models, CachedModels};
-use super::{AgentPlugin, Config};
+use super::Config;
 
 const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_OPENAI_TIMEOUT_MS: u64 = 120_000;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct ManualModel {
     pub id: String,
     pub name: Option<String>,
@@ -50,12 +46,30 @@ pub(super) struct ProviderProfile {
 }
 
 impl ProviderProfile {
-    fn model(&self, model: Option<&str>) -> String {
+    pub(super) fn model(&self, model: Option<&str>) -> String {
         model
             .map(str::trim)
             .filter(|model| !model.is_empty())
             .unwrap_or(self.default_model.as_str())
             .to_string()
+    }
+
+    /// 与 openai core 一致：provider 配置里的 key 优先，空时回退 `OPENAI_API_KEY`。
+    pub(super) fn resolved_api_key(&self) -> Option<String> {
+        let configured = self.api_key.trim();
+        if !configured.is_empty() {
+            return Some(configured.to_string());
+        }
+        std::env::var("OPENAI_API_KEY")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    }
+
+    /// 模型目录缓存键：配置中的地址、默认模型与手动模型变化时自动失效。
+    fn cache_key(&self) -> String {
+        let models = serde_json::to_string(&self.models).unwrap_or_default();
+        format!("{}|{}|{}", self.base_url, self.default_model, models)
     }
 }
 
@@ -66,6 +80,7 @@ struct ProviderSnapshot {
     listed_ids: Vec<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 struct FallbackConfig {
     base_url: String,
@@ -75,27 +90,45 @@ struct FallbackConfig {
 
 pub(super) struct ProviderRegistry {
     data_dir: PathBuf,
+    #[cfg(test)]
     fallback: FallbackConfig,
     model_cache: StdMutex<HashMap<String, CachedModels>>,
 }
 
 impl ProviderRegistry {
-    pub(super) fn new(config: &Config, data_dir: &Path) -> Arc<Self> {
+    pub(super) fn new(_config: &Config, data_dir: &Path) -> Arc<Self> {
+        let model_cache = std::fs::read_to_string(data_dir.join("model-catalog.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
         Arc::new(Self {
             data_dir: data_dir.to_path_buf(),
+            #[cfg(test)]
             fallback: FallbackConfig {
-                base_url: config.base_url.trim().to_string(),
-                api_key: config.resolved_api_key(),
-                model: config.model.trim().to_string(),
+                base_url: _config.base_url.trim().to_string(),
+                api_key: _config.resolved_api_key(),
+                model: _config.model.trim().to_string(),
             },
-            model_cache: StdMutex::new(HashMap::new()),
+            model_cache: StdMutex::new(model_cache),
         })
+    }
+
+    fn persist_model_cache(&self) {
+        let cache = self
+            .model_cache
+            .lock()
+            .expect("model cache lock poisoned")
+            .clone();
+        if let Ok(text) = serde_json::to_string(&cache) {
+            let _ = std::fs::write(self.data_dir.join("model-catalog.json"), text);
+        }
     }
 
     fn config_path(&self) -> Option<PathBuf> {
         find_openai_config(&self.data_dir)
     }
 
+    #[cfg(test)]
     fn fallback_profile(&self) -> ProviderProfile {
         ProviderProfile {
             id: "default".to_string(),
@@ -113,12 +146,17 @@ impl ProviderRegistry {
 
     fn load_snapshot(&self) -> Result<ProviderSnapshot, String> {
         let Some(path) = self.config_path() else {
-            let profile = self.fallback_profile();
-            return Ok(ProviderSnapshot {
-                profiles: vec![profile],
-                default_provider: Some("default".to_string()),
-                listed_ids: vec!["default".to_string()],
-            });
+            #[cfg(test)]
+            {
+                let profile = self.fallback_profile();
+                return Ok(ProviderSnapshot {
+                    profiles: vec![profile],
+                    default_provider: Some("default".to_string()),
+                    listed_ids: vec!["default".to_string()],
+                });
+            }
+            #[cfg(not(test))]
+            return Err("未找到 openai core provider 配置：请先安装并配置 openai 组件".to_string());
         };
         let text = std::fs::read_to_string(&path).map_err(|error| {
             format!("读取 openai provider 配置失败 {}：{error}", path.display())
@@ -160,13 +198,12 @@ impl ProviderRegistry {
         let mut secrets = Vec::new();
         if let Ok(snapshot) = self.load_snapshot() {
             for profile in snapshot.profiles {
-                if !profile.api_key.trim().is_empty() && !secrets.contains(&profile.api_key) {
-                    secrets.push(profile.api_key);
+                if let Some(key) = profile.resolved_api_key() {
+                    if !secrets.contains(&key) {
+                        secrets.push(key);
+                    }
                 }
             }
-        }
-        if !self.fallback.api_key.trim().is_empty() && !secrets.contains(&self.fallback.api_key) {
-            secrets.push(self.fallback.api_key.clone());
         }
         secrets
     }
@@ -180,7 +217,7 @@ impl ProviderRegistry {
         let model_id = profile.model(model);
         let cached = {
             let cache = self.model_cache.lock().expect("model cache lock poisoned");
-            cache.get(&profile.id).cloned()
+            cache.get(&profile.cache_key()).cloned()
         };
         if let Some(cached) = cached {
             if let Some(model) = cached.models.iter().find(|model| model.id == model_id) {
@@ -207,7 +244,7 @@ impl ProviderRegistry {
             .model_cache
             .lock()
             .expect("model cache lock poisoned")
-            .get(&profile.id)
+            .get(&profile.cache_key())
             .cloned()
         {
             if let Some(model) = cached.models.iter().find(|model| model.id == model_id) {
@@ -230,13 +267,15 @@ impl ProviderRegistry {
                 .clear();
         }
         let mut providers = Vec::new();
+        let mut cache_changed = false;
         for id in &snapshot.listed_ids {
             let Some(profile) = snapshot.profiles.iter().find(|profile| &profile.id == id) else {
                 continue;
             };
+            let key = profile.cache_key();
             let cached = {
                 let cache = self.model_cache.lock().expect("model cache lock poisoned");
-                cache.get(id).cloned()
+                cache.get(&key).cloned()
             };
             let cached = match cached {
                 Some(cached) => cached,
@@ -245,7 +284,8 @@ impl ProviderRegistry {
                     self.model_cache
                         .lock()
                         .expect("model cache lock poisoned")
-                        .insert(id.clone(), loaded.clone());
+                        .insert(key, loaded.clone());
+                    cache_changed = true;
                     loaded
                 }
             };
@@ -265,7 +305,7 @@ impl ProviderRegistry {
             );
             object.insert(
                 "has_api_key".to_string(),
-                Value::Bool(!profile.api_key.trim().is_empty()),
+                Value::Bool(profile.resolved_api_key().is_some()),
             );
             object.insert(
                 "models".to_string(),
@@ -275,6 +315,9 @@ impl ProviderRegistry {
                 object.insert("warning".to_string(), Value::String(warning.clone()));
             }
             providers.push(Value::Object(object));
+        }
+        if cache_changed {
+            self.persist_model_cache();
         }
         let default_provider = snapshot.default_provider.clone();
         let default_model = match default_provider.as_deref() {
@@ -602,81 +645,4 @@ fn parse_string_list(value: &Value, path: &str) -> Result<Vec<String>, String> {
         return Err(format!("openai {path} 不能为空"));
     }
     Ok(out)
-}
-
-/// 按会话选择路由到 openai core 配置的 provider，再用共享 `svcd-llm` 发起流式请求。
-#[derive(Clone)]
-pub(super) struct AgentModelProvider {
-    registry: Arc<ProviderRegistry>,
-}
-
-impl AgentModelProvider {
-    pub(super) fn new(registry: Arc<ProviderRegistry>) -> Self {
-        Self { registry }
-    }
-}
-
-impl AgentPlugin {
-    /// 返回 provider 列表与模型/推理等级目录；并刷新当前会话的模型上下文策略。
-    pub(super) fn provider_catalog(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        let refresh = match object.get("refresh") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(value)) => *value,
-            Some(_) => return Err("refresh must be a boolean".to_string()),
-        };
-        let catalog = self.runtime.block_on(async {
-            let catalog = self.providers.catalog_json(refresh).await?;
-            let session = {
-                let state = self.state.lock().await;
-                state
-                    .active
-                    .as_ref()
-                    .map(|active| Arc::clone(&active.session))
-            };
-            if let Some(session) = session {
-                self.apply_session_model(&session, session.id());
-            }
-            Ok::<Value, String>(catalog)
-        })?;
-        Ok(catalog.to_string())
-    }
-}
-
-#[async_trait]
-impl ModelProvider for AgentModelProvider {
-    async fn stream(&self, mut request: ModelRequest) -> Result<ModelStream, ModelError> {
-        let profile = self
-            .registry
-            .resolve(request.provider.as_deref())
-            .map_err(ModelError::Provider)?;
-        if profile.api_format != ApiFormat::ChatCompletions {
-            return Err(ModelError::Provider(format!(
-                "provider {} 的 api_format={} 尚未支持流式调用",
-                profile.id, profile.api_format
-            )));
-        }
-        request.model = Some(profile.model(request.model.as_deref()));
-        let config = OpenAiProviderConfig {
-            api_format: ApiFormat::ChatCompletions,
-            base_url: profile.base_url,
-            api_key: profile.api_key,
-            organization: profile.organization,
-            project: profile.project,
-            extra_headers: profile.headers,
-            default_model: profile.default_model,
-            timeout: Duration::from_millis(profile.timeout_ms),
-            max_retries: 2,
-            retry_delay: Duration::from_millis(100),
-            stream_buffer: 64,
-            coalesce_deltas: false,
-            coalesce_max_chars: 256,
-            coalesce_window: None,
-        };
-        let provider = ChatCompletionsProvider::new(config)
-            .map_err(|error| ModelError::Provider(error.to_string()))?;
-        provider.stream(request).await
-    }
 }
