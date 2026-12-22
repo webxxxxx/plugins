@@ -108,13 +108,19 @@ impl AgentPlugin {
             .store
             .list_sessions()
             .map_err(|error| format!("读取会话列表失败：{error}"))?;
-        let active_project = {
+        let (active_project, has_active_session) = {
             let state = self.state.lock().await;
-            self.active_project_from_state(&state)
+            (
+                self.active_project_from_state(&state),
+                state.active.is_some(),
+            )
         };
-        let selected_project = self
-            .read_active_project()
-            .or_else(|| active_project.clone());
+        // 当前会话所属项目决定项目高亮；未分组的活动会话不应沿用之前选中的项目。
+        let selected_project = if has_active_session {
+            active_project.clone()
+        } else {
+            self.read_active_project()
+        };
         let mut items = Vec::with_capacity(projects.len());
         for project in &projects {
             let count = metas

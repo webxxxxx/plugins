@@ -151,6 +151,11 @@ export function pluginUI() {
       }
       if (name === 'session_switch') {
         state.session_id = args.session_id;
+        const target = (state.sessions ?? []).find((session) => session.id === args.session_id);
+        if (target) {
+          state.selected_project = target.project ?? null;
+          state.project = target.project ?? null;
+        }
         state.sessions = (state.sessions ?? []).map((session) => ({
           ...session,
           active: session.id === args.session_id,
@@ -5973,3 +5978,71 @@ await runCheck(
   '1400,900',
 );
 console.log('ui-dom project workspace picker and migration test passed');
+
+const stateUngrouped = {
+  ...stateBase,
+  workspace: 'D:/work',
+  running: false,
+  selected_project: 'proj-a',
+  project: 'proj-a',
+  projects: [{ name: 'proj-a', path: 'D:/work/proj-a', session_count: 1 }],
+  sessions: [
+    {
+      ...stateBase.sessions[0],
+      id: 'proj-session',
+      title: '项目会话',
+      project: 'proj-a',
+      active: true,
+      running: false,
+      running_subagents: 0,
+    },
+    {
+      ...stateBase.sessions[0],
+      id: 'legacy-session',
+      title: '未分组会话',
+      project: null,
+      active: false,
+      running: false,
+      running_subagents: 0,
+    },
+  ],
+};
+await runCheck(
+  browser,
+  makeStub({ state: stateUngrouped }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 2500) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    await wait(700);
+    const projectActiveBefore = Boolean(
+      [...document.querySelectorAll('.agent-project-row.active')].some((row) =>
+        row.textContent.includes('proj-a'),
+      ),
+    );
+    const legacyRow = [...document.querySelectorAll('.agent-session-row')].find((row) =>
+      row.textContent.includes('未分组会话'),
+    );
+    legacyRow?.click();
+    const cleared = await waitFor(
+      () => document.querySelectorAll('.agent-project-row.active').length === 0,
+    );
+    const legacyActive = Boolean(
+      [...document.querySelectorAll('.agent-session-row.active')].some((row) =>
+        row.textContent.includes('未分组会话'),
+      ),
+    );
+    body.dataset.ungroupedhighlight = String(projectActiveBefore && Boolean(cleared) && legacyActive);
+  }, 900);`,
+  { ungroupedhighlight: 'true' },
+  4500,
+);
+console.log('ui-dom ungrouped session clears project highlight test passed');

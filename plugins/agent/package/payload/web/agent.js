@@ -8303,8 +8303,8 @@ function applyState(data) {
   }
   if (Array.isArray(data.projects)) view.projects = data.projects;
   if (data.project !== undefined) view.project = data.project ?? null;
-  if (data.selected_project) {
-    view.selectedProject = data.selected_project;
+  if (data.selected_project !== undefined) {
+    view.selectedProject = data.selected_project || null;
   } else if (view.project) {
     view.selectedProject = view.project;
   }
@@ -8312,10 +8312,7 @@ function applyState(data) {
     view.selectedProject &&
     !view.projects.some((project) => project.name === view.selectedProject)
   ) {
-    view.selectedProject = view.projects[0]?.name ?? null;
-  }
-  if (!view.selectedProject && view.projects.length > 0) {
-    view.selectedProject = view.projects[0].name;
+    view.selectedProject = null;
   }
   updateChrome();
   if (sessionChanged) applyInputDraft();
