@@ -3,7 +3,7 @@ use super::*;
 impl AgentPlugin {
     pub(super) fn mcp_list_json(&self) -> Result<String, String> {
         let state = self.mcp.lock().expect("mcp lock poisoned").clone();
-        let projects = project_names(&self.workspace)?;
+        let projects = self.project_name_list();
         let client = Arc::clone(&self.host_client);
         let servers_response = self.runtime.block_on(async {
             tokio::time::timeout(
@@ -323,7 +323,10 @@ impl AgentPlugin {
         if !all_projects {
             for project in &projects {
                 let project = validate_project_name(project)?;
-                if !self.workspace.join(&project).is_dir() {
+                if !self
+                    .project_named(&project)
+                    .is_some_and(|entry| is_project_dir(&entry.path))
+                {
                     return Err(format!("项目不存在：{project}"));
                 }
             }

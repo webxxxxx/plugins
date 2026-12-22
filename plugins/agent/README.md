@@ -9,8 +9,8 @@
 - 打开插件 UI（`/plugin-ui/agent/`）就是 DSH 风格工作台：左侧会话列表/工作区信息，中间消息流，底部输入框。
 - 亮/暗主题：品牌行主题按钮切换并保存到 `localStorage`，未手动选择时跟随系统偏好；首屏绘制前应用主题避免闪白，暗色样式覆盖聊天、工具卡片、侧栏、设置与移动端控件。
 - 输入任务后会调用 agent-core 的流式模型 provider；文本增量、工具调用、压缩、usage、错误与完成事件通过插件的 SSE 事件流实时推到页面。
-- 项目管理：工作空间根目录（配置 `workspace`）下**包含 `.scratch` 目录**的直接子文件夹才是项目；侧栏按项目分组展示会话，不含 `.scratch` 的目录不显示；分组可展开/折叠（本地持久化），可创建项目（创建目录时自动建 `.scratch`，并做安全文件夹名校验）、选择项目并在该项目下新建会话；根目录遗留会话归入“未分组”；活动项目持久化；设置页支持项目重命名/删除。
-- 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard 与编程模式 + 自定义预设：附加系统提示词/技能目录/审批策略/宿主工具组/宿主工具白名单/常驻宿主工具，对新建与切换后的会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；模型与 provider 配置统一由 `openai` 系统组件管理，Agent 设置页不再提供全局模型配置；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
+- 项目管理：配置 `workspace` 只是**默认项目位置**，新建项目可选择任意父位置（不选则使用默认位置），在 `<位置>/<名称>` 创建目录并初始化 `.scratch`；项目以插件 data 下的 `projects.json` 注册表为准（名称唯一，目录必须包含 `.scratch`，首次启用注册表时纳入默认位置下已有的直接子项目），支持通过内置目录选择器打开任意已有 `.scratch` 项目并登记（不移动文件、已有会话按 workspace 路径自动归组）；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化），选择项目并在该项目下新建会话；根目录或未登记路径的会话归入“未分组”；活动项目持久化；设置页和侧栏项目标题操作支持重命名、迁移工作空间（移动项目目录到新的父位置，同步项目注册表、会话 `meta.workspace`、活动状态并通知面板迁移 Deck 偏好）与删除；目录选择只读枚举子目录（`list_directories`），不读取文件内容。
+- 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard 与编程模式 + 自定义预设：附加系统提示词/技能目录/审批策略/宿主工具组/宿主工具白名单/常驻宿主工具，对新建与切换后的会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（打开/新建/重命名/迁移工作空间/删除，复用 Deck 风格的内置目录选择器）；模型与 provider 配置统一由 `openai` 系统组件管理，Agent 设置页不再提供全局模型配置；所有会话/项目对话框使用自定义弹框，不再使用浏览器原生 prompt/confirm。
 - 会话模型选择：输入框工具栏提供模型与推理等级选择器，模型列表、`context_window`、最大输出、输入类型、协议能力、推理等级与请求参数全部直接来自 `openai` core 配置的 provider 内 `models` 数组（按数组顺序列出，标记 `default: true` 的模型是默认模型），不请求各 provider 的 `/models`；可选的推理等级只来自每个模型的 `reasoning_efforts` 数组（档位名、API 参数值与档位参数都可增删改），未配置或空数组时不显示推理等级、不发送推理参数。本会话保存/展示的是 provider/model/推理档位，持久化到会话元数据，重启、切换会话与子代理继承；发起请求前按模型映射把档位换成 API 参数值（`off` 或空值不发送），并合并模型的 `params` 与选中档位的 `reasoning_efforts[].params` 到请求体（键名任意、值保持 JSON 类型，会话级 `extra` 可覆盖；协议关键字段由共享 SDK 拒绝覆盖），未选择档位时不发送推理参数，不在模型档位内的 `reasoning_effort` 在 `session_set_options` 被拒绝；切换模型时按模型 `context_window` 更新上下文策略（未配置时为内置回退值 128000）；`provider_catalog` 直接转换配置，不向页面暴露 API Key。
 - Provider 协议与原生延迟工具：按会话选择的 provider `api_format` 路由到 `svcd-llm` 的 Chat Completions、Anthropic Messages 或 Responses provider；Anthropic Messages 适配 thinking block + signature、图片、usage/cache、tool_use/tool_result 与 defer_loading，Responses 适配 input items、function_call/function_call_output、reasoning item、客户端 tool_search/tool_search_call/tool_search_output、SSE 与 usage/cache。`deepseek-flash` 或模型元数据 `api_capabilities.anthropic_messages` / `api_capabilities.responses` 声明支持时，宿主工具按原生协议加载（Anthropic 用 `defer_loading` + `tool_reference`/`tool_addition`，Responses 用客户端 `tool_search` + `tool_search_output` 重放）；`host_tools_search` 结果的 `tool_references` 持久化到消息 JSONL，压缩/恢复后保持可调用，下一步可直接调用已加载工具；`deepseek-v4-pro`、显式禁用能力的模型或 Chat 格式自动回落 `host_tool_loading` 的 meta/upfront 路径；工具结果引用上限 8 个，超出提示走 `host_tools_call`。
 - 子会话与后台活动：顶栏提供“子会话”与“后台任务”入口；子会话弹窗只展示子代理会话树/运行中子代理；后台任务弹窗只展示主会话运行状态与后台命令 job，不再混入子会话数据；解析父会话 subagent 工具结果展示子会话树/运行中子代理，子会话从顶层列表隐藏；subagent 支持可选 `name` 简短任务名，标题优先显示 name（无 name 时从 prompt 生成短标题；评审类子代理按系统提示与工具说明必须把被评审票号/任务号写进 name，如 `Standards 审查 #1 4315321`；旧评审标题缺票号时从 prompt 或同一评审对象的另一轴标题补齐），子会话列表按父会话 spawn 顺序稳定排序（pending 与 children 合并排序，不再随轮询换位），副标题显示 access 与任务摘要；点击子会话在聊天框顶部独立只读 tab 中查看（可关闭、定时刷新；轮询时消息未变化不重绘，消息变化重绘会保留已展开的思考过程/工具详情与滚动位置）；会话行显示运行中/子会话运行中状态点与子会话数。子会话弹窗支持删除已结束子会话（含下级子会话日志）与清空已结束项，运行中/待开始子会话保留；删除只清理会话日志，不删除 workspace/worktree 文件。
@@ -92,9 +92,12 @@
 | `file_preview` | 预览项目工作区文件（`full_access` 会话可访问工作区外文件；`file_preview`/`file_download`/`reveal_path` 支持可选 `workspace` 指定面板关联的 tracker 工作区；内部 `attachments/...` 优先读插件 data 目录，缺失的图片回退会话 transcript 的 `images[].data_url`）：文本返回文本、图片返回 data URL、其它返回 other |
 | `file_download` | 返回项目工作区文件的 base64 供下载（≤20MB） |
 | `reveal_path` | 在宿主资源管理器中定位文件（`full_access` 会话可定位工作区外文件） |
-| `projects_list` | 列出工作空间下包含 `.scratch` 目录的项目文件夹、路径、会话数与选中/活动项目 |
-| `project_create` | 创建项目文件夹并初始化 `.scratch` 目录（拒绝路径穿越、非法字符与 Windows 保留名） |
-| `project_rename` / `project_delete` | 重命名/删除包含 `.scratch` 的项目并同步会话元数据与日志 |
+| `list_directories` | 只读列举绝对路径下的直接子目录（空路径返回盘符/根目录；最多 500 项），供项目目录选择器使用 |
+| `projects_list` | 列出已登记项目的名称、绝对路径、会话数与选中/活动项目，并返回默认项目位置 `root` |
+| `project_create` | 在指定父位置（缺省默认位置）创建 `<名称>` 项目目录并初始化 `.scratch`（名称全局唯一，拒绝非法字符与 Windows 保留名） |
+| `project_open` | 登记已包含 `.scratch` 的已有项目目录；不移动/复制文件，已有会话按 workspace 路径归组 |
+| `project_migrate` | 将项目目录迁移到新的父位置（目标 `<新位置>/<项目名>`），同步项目注册表、会话工作区元数据与活动状态；运行中拒绝 |
+| `project_rename` / `project_delete` | 重命名/删除包含 `.scratch` 的项目并同步项目注册表、会话元数据与日志 |
 | `sessions_list` | 列出所有会话的标题、所属项目、归档/活动/运行状态 |
 | `session_new` | 关闭当前会话、清理待审批、在指定/当前/默认项目下新建会话 |
 | `session_delete` | 永久删除会话日志与元数据并清理无引用的孤儿 blob；当前活动会话删除后切换到同项目下一个既有会话，没有才新建 |
@@ -118,7 +121,7 @@
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `workspace` | 空 | 工作区目录；空为插件 `data/workspace`，相对路径相对 data 目录 |
+| `workspace` | 空 | 默认项目位置（新建项目未选择位置时的父目录）；空为插件 `data/workspace`，相对路径相对 data 目录；已登记项目可位于任意绝对路径 |
 | `skills_root` | 空 | Skills 根目录；空为随包 `payload/skills`（递归加载其中 SKILL.md） |
 | `web_tools` | `true` | 向模型注册 `web_search` / `web_fetch`，通过本机 svcd 调用已安装的 web-search / web-fetch 插件 |
 | `host_tools` | `true` | 经宿主 local MCP server 开放宿主工具目录（排除 `agent.*`、`*.start`、svcd 生命周期操作与 `mcp.call`，flow 能力全部开放）；工具对所有项目工作区可用，权限按 `readOnlyHint` 分类 |
@@ -166,7 +169,7 @@
 | 会话删除、分叉、回退、搜索、导出、审计 | `src/plugin/session_ops.rs` |
 | 子代理与会话视图 | `src/plugin/subagents.rs`、`src/plugin/session_view.rs` |
 | 文件预览/下载/定位、附件与路径围栏 | `src/plugin/files.rs`、`src/plugin/reveal.rs` |
-| 项目、任务、MCP、预设与扩展能力 | `src/plugin/projects.rs`、`src/plugin/jobs.rs`、`src/plugin/mcp.rs`、`src/plugin/presets.rs`、`src/plugin/extensions.rs` |
+| 项目、任务、MCP、预设与扩展能力 | `src/plugin/projects.rs`、`src/plugin/project_registry.rs`、`src/plugin/browse.rs`、`src/plugin/jobs.rs`、`src/plugin/mcp.rs`、`src/plugin/presets.rs`、`src/plugin/extensions.rs` |
 | Provider 配置读取、模型目录与请求路由 | `src/plugin/providers.rs`、`src/plugin/provider_config.rs`、`src/plugin/provider_models.rs` |
 | 宿主工具目录与 MCP 工具加载 | `src/plugin/host_tools.rs` |
 | 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs` |

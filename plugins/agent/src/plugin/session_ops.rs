@@ -227,7 +227,7 @@ impl AgentPlugin {
             }
             self.save_session_overrides()?;
             self.persist_active(fork_id);
-            if let Some(project) = project_for_workspace(&self.workspace, &source_meta.workspace) {
+            if let Some(project) = self.project_for_workspace_name(&source_meta.workspace) {
                 self.persist_project(&project);
             }
             self.sync_session_policy(fork_id);
@@ -500,7 +500,7 @@ impl AgentPlugin {
                     "snippet": snippet,
                     "matched_in": matched_in,
                     "turn": turn,
-                    "project": project_for_workspace(&self.workspace, &meta.workspace),
+                    "project": self.project_for_workspace_name(&meta.workspace),
                     "workspace": meta.workspace.display().to_string(),
                     "archived": entry.is_some_and(|entry| entry.archived),
                     "pinned": entry.is_some_and(|entry| entry.pinned),

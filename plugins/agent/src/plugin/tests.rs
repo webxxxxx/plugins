@@ -3385,8 +3385,14 @@
         let client = Arc::new(
             SvcdPluginClient::new().with_base_url(format!("http://{address}")),
         );
+        let project_path = std::fs::canonicalize(temp.path().join("proj-a"))
+            .expect("canonical project");
+        let projects = vec![Project {
+            name: "proj-a".to_string(),
+            path: project_path,
+        }];
         let tools =
-            load_mcp_tools_with_client(&runtime, &mcp, temp.path(), client, false);
+            load_mcp_tools_with_client(&runtime, &mcp, temp.path(), &projects, client, false);
         server.join().expect("mock host");
         let permission = |name: &str| {
             tools
@@ -3726,8 +3732,13 @@
             host_tools: Some(vec!["webxui.list_pages".to_string()]),
             ..standard_preset()
         };
-        let catalog =
-            configured_host_catalog(catalog, &config, &preset, vec!["webxui".to_string()]);
+        let catalog = configured_host_catalog(
+            catalog,
+            &config,
+            &preset,
+            vec!["webxui".to_string()],
+            &[],
+        );
         let read = catalog.find("webxui.list_pages").expect("read tool");
         let write = catalog.find("svcd.config_write").expect("write tool");
         assert!(catalog.entry_allowed(read, &project_a, false));
@@ -3748,6 +3759,7 @@
             &Config::default(),
             &write_preset,
             Vec::new(),
+            &[],
         );
         assert!(!empty.entry_allowed(read, &project_a, false));
     }
@@ -4010,13 +4022,23 @@
             allow_tools: vec!["read_*".to_string()],
             deny_tools: vec!["delete_*".to_string()],
         };
-        let allowed = mcp_allowed_workspaces(&root, &server);
+        let projects = vec![
+            Project {
+                name: "proj-a".to_string(),
+                path: std::fs::canonicalize(root.join("proj-a")).expect("proj a path"),
+            },
+            Project {
+                name: "proj-b".to_string(),
+                path: std::fs::canonicalize(root.join("proj-b")).expect("proj b path"),
+            },
+        ];
+        let allowed = mcp_allowed_workspaces(&root, &projects, &server);
         assert_eq!(allowed.len(), 1);
         assert!(allowed[0].ends_with("proj-a"));
         let mut all = server.clone();
         all.all_projects = true;
         all.projects.clear();
-        let allowed_all = mcp_allowed_workspaces(&root, &all);
+        let allowed_all = mcp_allowed_workspaces(&root, &projects, &all);
         assert!(allowed_all.iter().any(|path| path.ends_with("proj-a")));
         assert!(allowed_all.iter().any(|path| path.ends_with("proj-b")));
         let mut names = HashSet::new();

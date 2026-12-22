@@ -8,6 +8,7 @@ import { createInteractionSystem } from './agent-interactions.js';
 import { createPanelHost } from './agent-panel-host.js';
 import { renderExtensionSettings } from './agent-settings-extensions.js';
 import { createModelSelector } from './agent-model-selector.js';
+import { createProjectController } from './agent-projects.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -192,6 +193,21 @@ const view = {
 Object.assign(view, { modelSelection: null, modelCatalog: null, modelCatalogLoading: false });
 
 const modelSelector = createModelSelector({ view, ui, showError, onCatalogLoaded: () => renderComposerToolbar() });
+const projectController = createProjectController({
+  ui,
+  view,
+  panelHost,
+  openDialog: openAgentDialog,
+  showError,
+  refresh,
+  renderSessions,
+  reloadSettings: async () => {
+    if (settingsDom && !settingsDom.overlay.hidden) await loadSettingsData();
+  },
+  settingsHeader,
+  settingsActionButton,
+  renderIcon: (name, size = 14) => iconSvg(name, size),
+});
 
 function setText(id, text) {
   const el = byId(id);
@@ -244,6 +260,7 @@ const ICON_PATHS = {
   'icons/deck.svg': 'M3 6l2 2 3-4M11 6h9M3 12l2 2 3-4M11 12h9M3 18l2 2 3-4M11 18h7',
   map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6ZM9 3v15M15 6v15',
   folder: 'M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z',
+  folderOpen: 'M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2H3V6ZM3 10h18l-2 9H5l-2-9Z',
   folderPlus: 'M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6ZM12 11v5M9.5 13.5h5',
   refresh: 'M20 11a8 8 0 1 0 2 5M20 4v7h-7',
   stop: 'M6 6h12v12H6z',
@@ -3193,10 +3210,13 @@ function renderSessions() {
       sessionList()?.querySelector('.agent-session-search-input')?.focus();
     }
   });
+  const openProjectButton = setIconButton(document.createElement('button'), 'folderOpen', '打开项目');
+  openProjectButton.classList.add('agent-workspace-action');
+  openProjectButton.addEventListener('click', projectController.openProject);
   const newProjectButton = setIconButton(document.createElement('button'), 'folderPlus', '新建项目');
   newProjectButton.classList.add('agent-workspace-action');
-  newProjectButton.addEventListener('click', createProject);
-  workspaceActions.append(searchButton, newProjectButton);
+  newProjectButton.addEventListener('click', projectController.createProject);
+  workspaceActions.append(searchButton, openProjectButton, newProjectButton);
   workspaceHeader.append(workspaceTitle, workspaceActions);
   list.append(workspaceHeader);
 
@@ -3391,11 +3411,12 @@ function renderSessions() {
         makeActionButton(
           'folder',
           '打开项目文件夹',
-          () => revealProject(group),
+          () => projectController.revealProject(group),
           !view.revealSupported,
         ),
-        makeActionButton('edit', '重命名项目', () => renameProject(group), view.running),
-        makeActionButton('trash', '删除项目', () => deleteProject(group), view.running),
+        makeActionButton('edit', '重命名项目', () => projectController.renameProject(group), view.running),
+        makeActionButton('handoff', '迁移工作空间', () => projectController.migrateProject(group), view.running),
+        makeActionButton('trash', '删除项目', () => projectController.deleteProject(group), view.running),
       );
       header.append(actions);
     }
@@ -7061,89 +7082,7 @@ function renderMcpTab(dom) {
 function renderProjectsTab(dom) {
   const data = settingsState.projects;
   if (!data) return;
-  dom.content.append(
-    settingsHeader('项目管理', '项目对应工作空间下的文件夹；可重命名或删除项目。', [
-      settingsActionButton('folderPlus', '新建项目', () => {
-        createProject().then(() => loadSettingsData());
-      }),
-    ]),
-  );
-  const list = document.createElement('div');
-  list.className = 'agent-settings-list';
-  for (const project of data.projects ?? []) {
-    const card = document.createElement('div');
-    card.className = 'agent-settings-card';
-    const info = document.createElement('div');
-    info.className = 'agent-settings-card-info';
-    const title = document.createElement('div');
-    title.className = 'agent-settings-card-title';
-    title.textContent = project.name;
-    const desc = document.createElement('div');
-    desc.className = 'agent-settings-card-desc';
-    desc.textContent = project.path;
-    const meta = document.createElement('div');
-    meta.className = 'agent-settings-card-meta';
-    meta.textContent = `${project.session_count ?? 0} 个会话`;
-    info.append(title, desc, meta);
-    const actions = document.createElement('div');
-    actions.className = 'agent-settings-actions';
-    actions.append(
-      settingsActionButton('edit', '重命名项目', async () => {
-        const result = await openAgentDialog({
-          title: '重命名项目',
-          message: '会同步更新该项目下会话的 workspace 路径。',
-          input: true,
-          defaultValue: project.name,
-          placeholder: '项目文件夹名',
-          confirmTitle: '保存',
-        });
-        if (!result.confirmed) return;
-        const newName = result.value.trim();
-        if (!newName) {
-          showError('项目名不能为空');
-          return;
-        }
-        try {
-          const renamed = await ui.invoke(
-            'project_rename',
-            { name: project.name, new_name: newName },
-            { timeoutMs: 30000 },
-          );
-          await notifyProjectRenamed(project, renamed);
-          await refresh();
-          await loadSettingsData();
-        } catch (error) {
-          showError(`重命名项目失败：${error.message ?? error}`);
-        }
-      }),
-      settingsActionButton('trash', '删除项目', async () => {
-        const result = await openAgentDialog({
-          title: '删除项目',
-          message: `删除项目“${project.name}”及其所有会话与文件夹？此操作不可恢复。`,
-          confirmIcon: 'trash',
-          confirmTitle: '删除项目',
-          danger: true,
-        });
-        if (!result.confirmed) return;
-        try {
-          await ui.invoke('project_delete', { name: project.name }, { timeoutMs: 60000 });
-          await refresh();
-          await loadSettingsData();
-        } catch (error) {
-          showError(`删除项目失败：${error.message ?? error}`);
-        }
-      }),
-    );
-    card.append(info, actions);
-    list.append(card);
-  }
-  if (!(data.projects ?? []).length) {
-    const empty = document.createElement('div');
-    empty.className = 'agent-settings-empty';
-    empty.textContent = '暂无项目，点击右上角新建项目';
-    list.append(empty);
-  }
-  dom.content.append(list);
+  projectController.renderProjectsTab(dom, data);
 }
 
 async function refreshExtensionsSettings() {
@@ -8802,99 +8741,6 @@ async function panelNewSession(text, title = '') {
     }
   } catch (error) {
     showError(`新建会话失败：${error.message ?? error}`);
-  }
-}
-
-async function revealProject(project) {
-  try {
-    await ui.invoke('project_reveal', { name: project.name }, { timeoutMs: 15000 });
-  } catch (error) {
-    showError(`打开项目文件夹失败：${error.message ?? error}`);
-  }
-}
-
-async function notifyProjectRenamed(project, result) {
-  let newWorkspace = '';
-  try {
-    newWorkspace = String(JSON.parse(result)?.project?.path ?? '');
-  } catch {
-    newWorkspace = '';
-  }
-  if (newWorkspace) panelHost.notifyWorkspaceRenamed(project.path, newWorkspace);
-}
-
-async function renameProject(project) {
-  if (view.running) return;
-  const result = await openAgentDialog({
-    title: '重命名项目',
-    message: '会同步更新该项目下会话的 workspace 路径。',
-    input: true,
-    defaultValue: project.name,
-    placeholder: '项目文件夹名',
-    confirmTitle: '保存',
-  });
-  if (!result.confirmed) return;
-  const newName = result.value.trim();
-  if (!newName) {
-    showError('项目名不能为空');
-    return;
-  }
-  try {
-    const renamed = await ui.invoke(
-      'project_rename',
-      { name: project.name, new_name: newName },
-      { timeoutMs: 30000 },
-    );
-    await notifyProjectRenamed(project, renamed);
-    await refresh();
-  } catch (error) {
-    showError(`重命名项目失败：${error.message ?? error}`);
-  }
-}
-
-async function deleteProject(project) {
-  if (view.running) return;
-  const result = await openAgentDialog({
-    title: '删除项目',
-    message: `删除项目“${project.name}”及其所有会话与文件夹？此操作不可恢复。`,
-    confirmIcon: 'trash',
-    confirmTitle: '删除项目',
-    danger: true,
-  });
-  if (!result.confirmed) return;
-  try {
-    await ui.invoke('project_delete', { name: project.name }, { timeoutMs: 60000 });
-    await refresh();
-  } catch (error) {
-    showError(`删除项目失败：${error.message ?? error}`);
-  }
-}
-
-async function createProject() {
-  const result = await openAgentDialog({
-    title: '新建项目',
-    message: '项目名称对应工作空间下的文件夹名。',
-    input: true,
-    placeholder: '例如：my-project',
-    confirmIcon: 'check',
-    confirmTitle: '创建项目',
-  });
-  if (!result.confirmed) return;
-  const name = result.value.trim();
-  if (!name) {
-    showError('项目名不能为空');
-    return;
-  }
-  try {
-    const raw = await ui.invoke('project_create', { name }, { timeoutMs: 15000 });
-    const data = JSON.parse(raw);
-    await refresh();
-    if (data.project?.name) {
-      view.selectedProject = data.project.name;
-      renderSessions();
-    }
-  } catch (error) {
-    showError(`新建项目失败：${error.message ?? error}`);
   }
 }
 

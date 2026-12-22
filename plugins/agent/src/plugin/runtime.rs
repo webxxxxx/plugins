@@ -284,9 +284,10 @@ impl AgentPlugin {
         active_project: Option<&str>,
     ) -> Result<(Arc<Session>, String), String> {
         let project = self.resolve_project_name(explicit_project, active_project)?;
-        let path = self.workspace.join(&project);
-        std::fs::create_dir_all(&path)
-            .map_err(|error| format!("创建项目目录失败 {}：{error}", path.display()))?;
+        let path = self
+            .project_path_named(&project)
+            .filter(|path| is_project_dir(path))
+            .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{project}"))?;
         let mut state = self.state.lock().await;
         let session = state
             .core
@@ -322,7 +323,7 @@ impl AgentPlugin {
         let mut state = self.state.lock().await;
         if let Some(active) = &state.active {
             if active.id == id {
-                let project = project_for_workspace(&self.workspace, active.session.workspace());
+                let project = self.project_for_workspace_name(active.session.workspace());
                 drop(state);
                 self.persist_active(id);
                 if let Some(project) = &project {
@@ -334,7 +335,7 @@ impl AgentPlugin {
         }
         let project;
         if let Some(target) = state.background.remove(&id) {
-            project = project_for_workspace(&self.workspace, target.session.workspace());
+            project = self.project_for_workspace_name(target.session.workspace());
             let closed = retire_active(&mut state);
             state.active = Some(target);
             drop(state);
@@ -348,7 +349,7 @@ impl AgentPlugin {
                 .resume_session(id)
                 .await
                 .map_err(|error| format!("切换会话失败：{error}"))?;
-            project = project_for_workspace(&self.workspace, session.workspace());
+            project = self.project_for_workspace_name(session.workspace());
             let session = Arc::new(session);
             let generation = state.next_generation;
             state.next_generation = state.next_generation.wrapping_add(1);
@@ -414,7 +415,7 @@ impl AgentPlugin {
             if meta.root_session_id.is_some() {
                 continue;
             }
-            if project_for_workspace(&self.workspace, &meta.workspace).as_deref() != Some(project) {
+            if self.project_for_workspace_name(&meta.workspace).as_deref() != Some(project) {
                 continue;
             }
             if archived_ids.contains(&meta.id.to_string()) || running_ids.contains(&meta.id) {
@@ -596,6 +597,7 @@ impl AgentPlugin {
         let preset = self.current_preset();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let extension_prompt = self.extension_prompt();
+        let projects = self.project_snapshot();
         let core = build_core(
             &self.config,
             &self.data_dir,
@@ -609,6 +611,7 @@ impl AgentPlugin {
                 runtime: &self.runtime,
                 mcp: &mcp_state,
                 workspace: &self.workspace,
+                projects: &projects,
                 host_client: Arc::clone(&self.host_client),
                 extension_prompt: &extension_prompt,
             },

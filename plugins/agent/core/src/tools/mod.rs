@@ -1,5 +1,6 @@
 pub mod exec;
 pub mod host;
+mod host_projects;
 mod host_refs;
 pub mod jobs;
 pub mod mcp;

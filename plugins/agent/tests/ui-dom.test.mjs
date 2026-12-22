@@ -25,11 +25,17 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings }) {
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
   const panelTokenValue = panelToken ?? { token: 'tok', url: '/plugin-ui/deck/tok/', expiresIn: 3600 };
+  const projectsListValue = projectsList ?? {
+    ok: true,
+    root: 'D:/work',
+    projects: [{ name: 'proj-a', path: 'D:/work/proj-a', session_count: 1 }],
+  };
+  const directoryListingsValue = directoryListings ?? {};
   const extensionsValue = extensions ?? {
     ok: true,
     protocol: 1,
@@ -127,6 +133,8 @@ const preferences = ${JSON.stringify(preferencesValue)};
 const chatError = ${JSON.stringify(chatError ?? null)};
 const panelToken = ${JSON.stringify(panelTokenValue)};
 const panelTokenError = ${JSON.stringify(panelTokenError ?? null)};
+const projectsListValue = ${JSON.stringify(projectsListValue)};
+const directoryListingsValue = ${JSON.stringify(directoryListingsValue)};
 let backgroundCleared = false;
 export function pluginUI() {
   return {
@@ -211,7 +219,39 @@ export function pluginUI() {
         extensionsState.revision = Number(extensionsState.revision ?? 0) + 1;
         return JSON.stringify(extensionsState);
       }
-      if (name === 'projects_list') return JSON.stringify({ ok: true, projects: [{ name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 }] });
+      if (name === 'projects_list') return JSON.stringify(projectsListValue);
+      if (name === 'list_directories') {
+        const key = typeof args.path === 'string' ? args.path : '';
+        const listing = directoryListingsValue[key] ?? directoryListingsValue[''] ?? {
+          path: key,
+          parent: null,
+          entries: [],
+          truncated: false,
+        };
+        return JSON.stringify(listing);
+      }
+      if (name === 'project_create') {
+        const location = typeof args.location === 'string' && args.location ? args.location : 'D:/work';
+        return JSON.stringify({
+          ok: true,
+          project: { name: args.name, path: location.replace(/[\\\\/]+$/, '') + '/' + args.name },
+        });
+      }
+      if (name === 'project_open') {
+        const projectPath = String(args.path ?? '');
+        const parts = projectPath.split(/[\\\\/]/).filter(Boolean);
+        return JSON.stringify({
+          ok: true,
+          project: { name: parts.at(-1) ?? 'opened', path: projectPath },
+        });
+      }
+      if (name === 'project_migrate') {
+        const location = String(args.location ?? '').replace(/[\\\\/]+$/, '');
+        return JSON.stringify({
+          ok: true,
+          project: { name: args.name, path: location + '/' + args.name },
+        });
+      }
       if (name === 'slash_suggestions') return JSON.stringify(slashSuggestions ?? { ok: true, commands: [], skills: [] });
       if (name === 'session_search') {
         return JSON.stringify(sessionSearch ?? { ok: true, sessions: [] });
@@ -5728,3 +5768,208 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom missing image attachment shows cleaned notice test passed');
+
+const stateProjects = {
+  ...stateBase,
+  workspace: 'D:/work',
+  running: false,
+  projects: [{ name: 'proj-a', path: 'D:/work/proj-a', session_count: 1 }],
+  sessions: [{ ...stateBase.sessions[0], running: false, running_subagents: 0 }],
+};
+const projectDirectories = {
+  'D:/work': {
+    path: 'D:/work',
+    parent: 'D:/',
+    entries: [
+      { name: 'other', path: 'D:/other' },
+      { name: 'proj-a', path: 'D:/work/proj-a' },
+    ],
+    truncated: false,
+  },
+  'D:/other': {
+    path: 'D:/other',
+    parent: 'D:/',
+    entries: [{ name: 'sub', path: 'D:/other/sub' }],
+    truncated: false,
+  },
+  'D:/work/proj-a': {
+    path: 'D:/work/proj-a',
+    parent: 'D:/work',
+    entries: [],
+    truncated: false,
+  },
+};
+await runCheck(
+  browser,
+  makeStub({
+    state: stateProjects,
+    projectsList: {
+      ok: true,
+      root: 'D:/work',
+      projects: [{ name: 'proj-a', path: 'D:/work/proj-a', session_count: 1 }],
+    },
+    directoryListings: projectDirectories,
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 2500) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    const clickByTitle = (root, title) =>
+      root?.querySelector('[title="' + title + '"]')?.click();
+    const calls = (name) => (globalThis.__pluginArgs ?? []).filter((call) => call.name === name);
+    const buttonByText = (root, text) =>
+      [...(root?.querySelectorAll('button') ?? [])].find(
+        (button) => button.textContent.trim() === text,
+      );
+
+    await wait(700);
+    const sidebarReady = Boolean(
+      document.querySelector('.agent-project-actions [title="迁移工作空间"]') &&
+        document.querySelector('.agent-workspace-actions [title="打开项目"]') &&
+        document.querySelector('.agent-workspace-actions [title="新建项目"]'),
+    );
+
+    document.querySelector('.agent-settings-entry')?.click();
+    await wait(400);
+    const navButton = [...document.querySelectorAll('.agent-settings-nav-item')].find(
+      (item) => item.textContent.includes('项目管理'),
+    );
+    navButton?.click();
+    await wait(250);
+
+    const settingsReady = Boolean(
+      document.querySelector('.agent-settings-tab-head [title="打开项目"]') &&
+        document.querySelector('.agent-settings-tab-head [title="新建项目"]') &&
+        document.querySelector('.agent-settings-card [title="迁移工作空间"]'),
+    );
+
+    clickByTitle(document.querySelector('.agent-settings-tab-head'), '新建项目');
+    const form = await waitFor(() => document.querySelector('.agent-dialog-wide'));
+    const nameInput = form?.querySelector('input[placeholder="例如：my-project"]');
+    if (nameInput) {
+      nameInput.value = 'demo';
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    buttonByText(form, '选择目录')?.click();
+    const locationPicker = await waitFor(() => document.querySelector('.agent-picker-backdrop'));
+    const locationEntry = await waitFor(() =>
+      locationPicker?.querySelector('.agent-picker-entry[title="D:/other"]'),
+    );
+    const locationPickerReady = Boolean(
+      locationPicker?.querySelector('.agent-picker-title')?.textContent === '选择项目位置' &&
+        locationEntry,
+    );
+    locationEntry?.click();
+    const locationPathText =
+      (await waitFor(() => {
+        const text = locationPicker?.querySelector('.agent-picker-current')?.textContent ?? '';
+        return text.includes('D:/other') ? text : null;
+      })) ?? '';
+    const locationConfirm = locationPicker?.querySelector('.agent-picker-actions .agent-picker-button.primary');
+    await waitFor(() => locationConfirm && !locationConfirm.disabled);
+    locationConfirm?.click();
+    await waitFor(() => !document.querySelector('.agent-picker-backdrop'));
+    const locationAfterPicker = form?.querySelector('.agent-dialog-path-row input')?.value ?? '';
+    const pickerClosedAfterLocation = !document.querySelector('.agent-picker-backdrop');
+    buttonByText(form, '创建项目')?.click();
+    await waitFor(() => calls('project_create').length > 0);
+    await wait(250);
+    const createProjectCall = calls('project_create').at(-1);
+    const createdWithLocation = Boolean(
+      createProjectCall &&
+        createProjectCall.args.name === 'demo' &&
+        createProjectCall.args.location === 'D:/other',
+    );
+
+    clickByTitle(document.querySelector('.agent-settings-tab-head'), '打开项目');
+    const openPicker = await waitFor(() => document.querySelector('.agent-picker-backdrop'));
+    const openEntry = await waitFor(() =>
+      openPicker?.querySelector('.agent-picker-entry[title="D:/work/proj-a"]'),
+    );
+    const openPickerReady = Boolean(
+      openPicker?.querySelector('.agent-picker-title')?.textContent === '打开项目' &&
+        openEntry,
+    );
+    openEntry?.click();
+    await waitFor(() => {
+      const text = openPicker?.querySelector('.agent-picker-current')?.textContent ?? '';
+      return text.includes('D:/work/proj-a');
+    });
+    const openConfirm = openPicker?.querySelector('.agent-picker-actions .agent-picker-button.primary');
+    await waitFor(() => openConfirm && !openConfirm.disabled);
+    openConfirm?.click();
+    await waitFor(() => calls('project_open').length > 0);
+    await wait(300);
+    const openProjectCall = calls('project_open').at(-1);
+    const openedProject = Boolean(
+      openProjectCall &&
+        openProjectCall.args.path === 'D:/work/proj-a' &&
+        !document.querySelector('.agent-picker-backdrop'),
+    );
+
+    const migrateButton = document.querySelector('.agent-settings-card [title="迁移工作空间"]');
+    migrateButton?.click();
+    const migratePicker = await waitFor(() => document.querySelector('.agent-picker-backdrop'));
+    const migrateEntry = await waitFor(() =>
+      migratePicker?.querySelector('.agent-picker-entry[title="D:/other"]'),
+    );
+    const migratePickerReady = Boolean(
+      migratePicker?.querySelector('.agent-picker-title')?.textContent === '迁移工作空间' &&
+        migrateEntry,
+    );
+    migrateEntry?.click();
+    await waitFor(() => {
+      const text = migratePicker?.querySelector('.agent-picker-current')?.textContent ?? '';
+      return text.includes('D:/other');
+    });
+    const migrateConfirm = migratePicker?.querySelector('.agent-picker-actions .agent-picker-button.primary');
+    await waitFor(() => migrateConfirm && !migrateConfirm.disabled);
+    migrateConfirm?.click();
+    const confirmDialog = await waitFor(() => document.querySelector('.agent-dialog'));
+    const confirmMessage = confirmDialog?.querySelector('.agent-dialog-message')?.textContent ?? '';
+    const migrateConfirmReady = Boolean(
+      confirmMessage.includes('D:/work/proj-a') &&
+        confirmMessage.includes('D:/other/proj-a'),
+    );
+    confirmDialog?.querySelector('.agent-dialog-confirm')?.click();
+    await waitFor(() => calls('project_migrate').length > 0);
+    await wait(300);
+    const migrateCall = calls('project_migrate').at(-1);
+    const migrated = Boolean(
+      migrateCall &&
+        migrateCall.args.name === 'proj-a' &&
+        migrateCall.args.location === 'D:/other' &&
+        !document.querySelector('.agent-dialog'),
+    );
+
+    body.dataset.sidebarprojects = String(sidebarReady);
+    body.dataset.projectssettings = String(settingsReady);
+    body.dataset.locationpicker = String(
+      locationPickerReady &&
+        locationPathText.includes('D:/other') &&
+        locationAfterPicker === 'D:/other' &&
+        pickerClosedAfterLocation &&
+        createdWithLocation,
+    );
+    body.dataset.openproject = String(openPickerReady && openedProject);
+    body.dataset.migrateproject = String(migratePickerReady && migrateConfirmReady && migrated);
+  }, 800);`,
+  {
+    sidebarprojects: 'true',
+    projectssettings: 'true',
+    locationpicker: 'true',
+    openproject: 'true',
+    migrateproject: 'true',
+  },
+  8500,
+  '1400,900',
+);
+console.log('ui-dom project workspace picker and migration test passed');

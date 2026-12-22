@@ -1,20 +1,109 @@
 use super::*;
 
-/// 工作空间项目判定：目录本身存在且内部有 `.scratch` 目录。
+/// 项目判定：目录本身存在且内部有 `.scratch` 目录。
 pub(super) fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(".scratch").is_dir()
 }
 
-
-/// 工作空间根下的指定名称项目判定（校验名称合法性并检查 `.scratch`）。
-pub(super) fn is_workspace_project(root: &Path, name: &str) -> bool {
-    validate_project_name(name).is_ok() && is_project_dir(&root.join(name))
+fn arguments_object<'a>(
+    arguments: &'a Value,
+    allowed: &[&str],
+) -> Result<&'a serde_json::Map<String, Value>, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    for key in object.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("unknown argument: {key}"));
+        }
+    }
+    Ok(object)
 }
 
+fn required_str<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<&'a str, String> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} must be a string"))
+}
+
+fn optional_str<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, String> {
+    match object.get(key) {
+        None => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.as_str())),
+        Some(_) => Err(format!("{key} must be a string")),
+    }
+}
+
+fn normalize_custom_location(raw: &str, field: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{field}不能为空"));
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err(format!("{field}必须是绝对路径：{trimmed}"));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn copy_project_tree(source: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let destination = target.join(entry.file_name());
+        if file_type.is_symlink() {
+            copy_project_symlink(&entry.path(), &destination)?;
+        } else if file_type.is_dir() {
+            copy_project_tree(&entry.path(), &destination)?;
+        } else {
+            std::fs::copy(entry.path(), destination)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn copy_project_symlink(source: &Path, target: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(std::fs::read_link(source)?, target)
+}
+
+#[cfg(windows)]
+fn copy_project_symlink(source: &Path, target: &Path) -> std::io::Result<()> {
+    let resolved = std::fs::canonicalize(source)?;
+    if resolved.is_dir() {
+        std::os::windows::fs::symlink_dir(resolved, target)
+    } else {
+        std::os::windows::fs::symlink_file(resolved, target)
+    }
+}
+
+fn move_project_directory(old_path: &Path, new_path: &Path) -> Result<(), String> {
+    match std::fs::rename(old_path, new_path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_project_tree(old_path, new_path)
+                .map_err(|error| format!("迁移项目目录失败：{error}"))?;
+            if let Err(error) = std::fs::remove_dir_all(old_path) {
+                let _ = std::fs::remove_dir_all(new_path);
+                return Err(format!("迁移项目目录后清理原目录失败：{error}"));
+            }
+            Ok(())
+        }
+        Err(error) => Err(format!("迁移项目目录失败：{error}")),
+    }
+}
 
 impl AgentPlugin {
     pub(super) async fn projects_json(&self) -> Result<Value, String> {
-        let names = project_names(&self.workspace)?;
+        let projects = self.project_snapshot();
         let metas = self
             .store
             .list_sessions()
@@ -26,29 +115,34 @@ impl AgentPlugin {
         let selected_project = self
             .read_active_project()
             .or_else(|| active_project.clone());
-        let mut projects = Vec::with_capacity(names.len());
-        for name in &names {
+        let mut items = Vec::with_capacity(projects.len());
+        for project in &projects {
             let count = metas
                 .iter()
                 .filter(|meta| {
-                    project_for_workspace(&self.workspace, &meta.workspace).as_deref()
-                        == Some(name.as_str())
+                    project_for_workspace(&projects, &meta.workspace).as_deref()
+                        == Some(project.name.as_str())
                 })
                 .count();
-            projects.push(json!({
-                "name": name,
-                "path": self.workspace.join(name).display().to_string(),
+            items.push(json!({
+                "name": project.name,
+                "path": project.path.display().to_string(),
                 "session_count": count,
             }));
         }
+        items.sort_by(|left, right| {
+            left["name"]
+                .as_str()
+                .unwrap_or_default()
+                .cmp(right["name"].as_str().unwrap_or_default())
+        });
         Ok(json!({
             "root": self.workspace.display().to_string(),
             "active_project": active_project,
             "selected_project": selected_project,
-            "projects": projects,
+            "projects": items,
         }))
     }
-
 
     pub(super) fn projects_list_json(&self) -> Result<String, String> {
         self.runtime.block_on(async {
@@ -60,26 +154,33 @@ impl AgentPlugin {
         })
     }
 
-
-    pub(super) fn project_create(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        for key in object.keys() {
-            if key != "name" {
-                return Err(format!("unknown argument: {key}"));
-            }
-        }
-        let name = object
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "name must be a string".to_string())?;
+    pub(super) fn create_project_internal(
+        &self,
+        name: &str,
+        location: Option<&str>,
+    ) -> Result<Project, String> {
         let name = validate_project_name(name)?;
-        std::fs::create_dir_all(&self.workspace)
-            .map_err(|error| format!("创建工作空间失败 {}：{error}", self.workspace.display()))?;
-        let path = self.workspace.join(&name);
+        let projects = self.project_snapshot();
+        if let Some(existing) = find_project(&projects, &name) {
+            return Err(format!(
+                "项目已存在：{name}（{}）",
+                existing.path.display()
+            ));
+        }
+        let requested_location = match location.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => normalize_custom_location(value, "项目位置")?,
+            None => self.workspace.clone(),
+        };
+        std::fs::create_dir_all(&requested_location).map_err(|error| {
+            format!(
+                "创建工作空间失败 {}：{error}",
+                requested_location.display()
+            )
+        })?;
+        let location = normalize_project_path(&requested_location)?;
+        let path = location.join(&name);
         if path.exists() {
-            return Err(format!("项目已存在：{name}"));
+            return Err(format!("目标目录已存在：{}", path.display()));
         }
         std::fs::create_dir(&path)
             .map_err(|error| format!("创建项目失败 {}：{error}", path.display()))?;
@@ -87,225 +188,387 @@ impl AgentPlugin {
             let _ = std::fs::remove_dir(&path);
             return Err(format!("创建项目失败 {}：{error}", path.display()));
         }
-        self.persist_project(&name);
+        let normalized = match normalize_project_path(&path) {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&path);
+                return Err(error);
+            }
+        };
+        let project = Project {
+            name: name.clone(),
+            path: normalized,
+        };
+        let mut next = projects;
+        next.push(project.clone());
+        if let Err(error) = self.commit_projects(next) {
+            let _ = std::fs::remove_dir_all(&project.path);
+            return Err(error);
+        }
+        Ok(project)
+    }
+
+    pub(super) fn project_create(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments_object(arguments, &["name", "location"])?;
+        let name = required_str(object, "name")?;
+        let location = optional_str(object, "location")?;
+        let project = self.create_project_internal(name, location)?;
+        self.persist_project(&project.name);
         Ok(json!({
             "ok": true,
             "project": {
-                "name": name,
-                "path": path.display().to_string(),
+                "name": project.name,
+                "path": project.path.display().to_string(),
             },
         })
         .to_string())
     }
 
+    pub(super) fn project_open(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments_object(arguments, &["path"])?;
+        let raw_path = required_str(object, "path")?.trim();
+        if raw_path.is_empty() {
+            return Err("项目目录不能为空".to_string());
+        }
+        let requested = Path::new(raw_path);
+        if !requested.is_absolute() {
+            return Err(format!("项目目录必须是绝对路径：{raw_path}"));
+        }
+        if !requested.is_dir() {
+            return Err(format!("项目目录不存在：{raw_path}"));
+        }
+        if !requested.join(".scratch").is_dir() {
+            return Err(format!("不是项目目录（缺少 .scratch 目录）：{raw_path}"));
+        }
+        let path = normalize_project_path(requested)?;
+        let projects = self.project_snapshot();
+        if let Some(existing) = find_project_by_path(&projects, &path) {
+            self.persist_project(&existing.name);
+            return Ok(json!({
+                "ok": true,
+                "existing": true,
+                "project": {
+                    "name": existing.name,
+                    "path": existing.path.display().to_string(),
+                },
+            })
+            .to_string());
+        }
+        let folder_name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .ok_or_else(|| format!("无法从目录名读取项目名：{}", path.display()))?;
+        let name = validate_project_name(folder_name)?;
+        if let Some(existing) = find_project(&projects, &name) {
+            return Err(format!(
+                "项目名已存在：{name}（{}）；请先重命名已有项目或更改目录名",
+                existing.path.display()
+            ));
+        }
+        let project = Project {
+            name: name.clone(),
+            path: path.clone(),
+        };
+        let mut next = projects;
+        next.push(project.clone());
+        self.commit_projects(next)?;
+        self.persist_project(&project.name);
+        Ok(json!({
+            "ok": true,
+            "existing": false,
+            "project": {
+                "name": project.name,
+                "path": project.path.display().to_string(),
+            },
+        })
+        .to_string())
+    }
 
     pub(super) fn project_reveal(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        for key in object.keys() {
-            if key != "name" {
-                return Err(format!("unknown argument: {key}"));
-            }
-        }
-        let name = object
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "name must be a string".to_string())?;
+        let object = arguments_object(arguments, &["name"])?;
+        let name = required_str(object, "name")?;
         let name = validate_project_name(name)?;
-        let path = self.workspace.join(&name);
-        if !is_project_dir(&path) {
+        let project = self
+            .project_named(&name)
+            .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
+        if !is_project_dir(&project.path) {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         if !reveal_supported() {
             return Err("当前平台不支持在资源管理器中打开文件夹".to_string());
         }
-        let canonical =
-            std::fs::canonicalize(&path).map_err(|error| format!("读取项目目录失败：{error}"))?;
-        let root = std::fs::canonicalize(&self.workspace)
-            .map_err(|error| format!("读取工作区失败：{error}"))?;
-        if !canonical.starts_with(&root) {
-            return Err("项目目录超出工作区范围".to_string());
-        }
+        let canonical = std::fs::canonicalize(&project.path)
+            .map_err(|error| format!("读取项目目录失败：{error}"))?;
         reveal_in_file_manager(&canonical, &self.data_dir.join("tmp"))?;
-        Ok(json!({"ok": true, "name": name, "path": canonical.display().to_string()}).to_string())
+        Ok(json!({
+            "ok": true,
+            "name": name,
+            "path": project.path.display().to_string(),
+        })
+        .to_string())
     }
 
-
-    pub(super) fn project_rename(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        for key in object.keys() {
-            if key != "name" && key != "new_name" {
-                return Err(format!("unknown argument: {key}"));
+    async fn close_project_sessions_for_move(
+        &self,
+        name: &str,
+        projects: &[Project],
+    ) -> Result<bool, String> {
+        let mut active_in_project = false;
+        let mut closed_id = None;
+        {
+            let mut state = self.state.lock().await;
+            if let Some(active) = state.active.as_ref() {
+                if project_for_workspace(projects, active.session.workspace()).as_deref()
+                    == Some(name)
+                {
+                    if active.running {
+                        return Err("项目内会话正在运行，请先停止或等待完成".to_string());
+                    }
+                    active_in_project = true;
+                }
+            }
+            if state.background.values().any(|active| {
+                active.running
+                    && project_for_workspace(projects, active.session.workspace()).as_deref()
+                        == Some(name)
+            }) {
+                return Err("项目内会话正在运行，请先停止或等待完成".to_string());
+            }
+            if active_in_project {
+                if let Some(old) = state.active.take() {
+                    closed_id = Some(old.id);
+                    old.session.close();
+                }
             }
         }
-        let name = object
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "name must be a string".to_string())?;
-        let new_name = object
-            .get("new_name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "new_name must be a string".to_string())?;
-        let name = validate_project_name(name)?;
-        let new_name = validate_project_name(new_name)?;
-        if name == new_name {
-            return Ok(json!({"ok": true, "project": {"name": name}}).to_string());
+        if let Some(id) = closed_id {
+            self.bridge.clear_pending_for_session(id);
         }
-        let old_path = self.workspace.join(&name);
-        let new_path = self.workspace.join(&new_name);
-        if !is_project_dir(&old_path) {
+        if active_in_project {
+            self.clear_active_file();
+        }
+        Ok(active_in_project)
+    }
+
+    fn update_session_workspace_paths(&self, old_path: &Path, new_path: &Path) -> Result<(), String> {
+        let metas = self
+            .store
+            .list_sessions()
+            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let old_canonical = std::fs::canonicalize(old_path).ok();
+        for meta in metas {
+            let relative = meta
+                .workspace
+                .strip_prefix(old_path)
+                .ok()
+                .map(Path::to_path_buf)
+                .or_else(|| {
+                    let workspace = std::fs::canonicalize(&meta.workspace).ok()?;
+                    let old = old_canonical.as_ref()?;
+                    workspace.strip_prefix(old).ok().map(Path::to_path_buf)
+                });
+            let Some(relative) = relative else {
+                continue;
+            };
+            // 项目根下的会话直接指向新项目根，避免 join("") 留下尾分隔符。
+            let workspace = if relative.as_os_str().is_empty() {
+                new_path.to_path_buf()
+            } else {
+                new_path.join(relative)
+            };
+            let updated = SessionMeta {
+                workspace,
+                ..meta.clone()
+            };
+            let meta_path = self
+                .store
+                .root()
+                .join("sessions")
+                .join(meta.id.to_string())
+                .join("meta.json");
+            let text = serde_json::to_string_pretty(&updated)
+                .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
+            write_text_atomic(&meta_path, &text)
+                .map_err(|error| format!("更新会话工作区失败：{error}"))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn project_rename(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments_object(arguments, &["name", "new_name"])?;
+        let name = validate_project_name(required_str(object, "name")?)?;
+        let new_name = validate_project_name(required_str(object, "new_name")?)?;
+        let projects = self.project_snapshot();
+        let project = find_project(&projects, &name)
+            .cloned()
+            .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
+        if project.name.eq_ignore_ascii_case(&new_name) {
+            return Ok(json!({
+                "ok": true,
+                "project": {
+                    "name": project.name,
+                    "path": project.path.display().to_string(),
+                },
+            })
+            .to_string());
+        }
+        if !is_project_dir(&project.path) {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
+        if find_project(&projects, &new_name).is_some() {
+            return Err(format!("目标项目已存在：{new_name}"));
+        }
+        let parent = project
+            .path
+            .parent()
+            .ok_or_else(|| format!("无法读取项目父目录：{}", project.path.display()))?;
+        let new_path = parent.join(&new_name);
         if new_path.exists() {
             return Err(format!("目标项目已存在：{new_name}"));
         }
+        let selected_old = self
+            .read_active_project()
+            .is_some_and(|active| active.eq_ignore_ascii_case(&project.name));
         self.runtime.block_on(async {
-            let mut active_in_old = false;
-            let mut closed_id = None;
-            {
-                let mut state = self.state.lock().await;
-                if let Some(active) = state.active.as_ref() {
-                    if project_for_workspace(&self.workspace, active.session.workspace()).as_deref()
-                        == Some(name.as_str())
-                    {
-                        if active.running {
-                            return Err("项目内会话正在运行，请先停止或等待完成".to_string());
-                        }
-                        active_in_old = true;
-                    }
-                }
-                if state.background.values().any(|active| {
-                    active.running
-                        && project_for_workspace(&self.workspace, active.session.workspace())
-                            .as_deref()
-                            == Some(name.as_str())
-                }) {
-                    return Err("项目内会话正在运行，请先停止或等待完成".to_string());
-                }
-                if active_in_old {
-                    if let Some(old) = state.active.take() {
-                        closed_id = Some(old.id);
-                        old.session.close();
-                    }
-                }
-            }
-            if let Some(id) = closed_id {
-                self.bridge.clear_pending_for_session(id);
-            }
-            if active_in_old {
-                self.clear_active_file();
-            }
-            std::fs::rename(&old_path, &new_path)
+            let active_in_old = self
+                .close_project_sessions_for_move(&project.name, &projects)
+                .await?;
+            std::fs::rename(&project.path, &new_path)
                 .map_err(|error| format!("重命名项目目录失败：{error}"))?;
-            let metas = self
-                .store
-                .list_sessions()
-                .map_err(|error| format!("读取会话列表失败：{error}"))?;
-            for meta in metas {
-                if let Ok(relative) = meta.workspace.strip_prefix(&old_path) {
-                    // 项目根下的会话直接指向新项目根，避免 join("") 留下尾分隔符造成
-                    // 面板/偏好键与项目路径不一致。
-                    let workspace = if relative.as_os_str().is_empty() {
-                        new_path.clone()
-                    } else {
-                        new_path.join(relative)
-                    };
-                    let updated = SessionMeta {
-                        workspace,
-                        ..meta.clone()
-                    };
-                    let meta_path = self
-                        .store
-                        .root()
-                        .join("sessions")
-                        .join(meta.id.to_string())
-                        .join("meta.json");
-                    let text = serde_json::to_string_pretty(&updated)
-                        .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
-                    write_text_atomic(&meta_path, &text)
-                        .map_err(|error| format!("更新会话工作区失败：{error}"))?;
+            let normalized = normalize_project_path(&new_path)?;
+            if let Err(error) = self.update_session_workspace_paths(&project.path, &normalized) {
+                let _ = self.update_session_workspace_paths(&normalized, &project.path);
+                let _ = std::fs::rename(&normalized, &project.path);
+                return Err(error);
+            }
+            let mut next = projects;
+            for item in &mut next {
+                if item.name.eq_ignore_ascii_case(&project.name) {
+                    item.name = new_name.clone();
+                    item.path = normalized.clone();
                 }
             }
-            if self.read_active_project().as_deref() == Some(name.as_str()) {
+            if let Err(error) = self.commit_projects(next) {
+                let _ = self.update_session_workspace_paths(&normalized, &project.path);
+                let _ = std::fs::rename(&normalized, &project.path);
+                return Err(error);
+            }
+            if active_in_old || selected_old {
                 self.persist_project(&new_name);
             }
             Ok(json!({
                 "ok": true,
                 "project": {
                     "name": new_name,
-                    "path": new_path.display().to_string(),
+                    "path": normalized.display().to_string(),
                 },
             })
             .to_string())
         })
     }
 
-
-    pub(super) fn project_delete(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        for key in object.keys() {
-            if key != "name" {
-                return Err(format!("unknown argument: {key}"));
-            }
-        }
-        let name = object
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "name must be a string".to_string())?;
-        let name = validate_project_name(name)?;
-        let path = self.workspace.join(&name);
-        if !is_project_dir(&path) {
+    pub(super) fn project_migrate(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments_object(arguments, &["name", "location"])?;
+        let name = validate_project_name(required_str(object, "name")?)?;
+        let location_raw = required_str(object, "location")?;
+        let location = normalize_custom_location(location_raw, "迁移目标位置")?;
+        let projects = self.project_snapshot();
+        let project = find_project(&projects, &name)
+            .cloned()
+            .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
+        if !is_project_dir(&project.path) {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
+        let old_key = normalize_project_path(&project.path)?;
+        let requested_target =
+            std::path::absolute(&location).map_err(|error| format!("解析目标位置失败：{error}"))?;
+        if requested_target.starts_with(&old_key) || location.starts_with(&old_key) {
+            return Err("不能把项目迁移到自身目录内".to_string());
+        }
+        std::fs::create_dir_all(&location).map_err(|error| {
+            format!(
+                "创建迁移目标位置失败 {}：{error}",
+                location.display()
+            )
+        })?;
+        let location = normalize_project_path(&location)?;
+        let target = location.join(&project.name);
+        if target == old_key {
+            return Ok(json!({
+                "ok": true,
+                "project": {
+                    "name": project.name,
+                    "path": project.path.display().to_string(),
+                },
+            })
+            .to_string());
+        }
+        if target.exists() {
+            return Err(format!("目标路径已存在：{}", target.display()));
+        }
         self.runtime.block_on(async {
-            let mut active_in_project = false;
-            let mut closed_id = None;
-            {
-                let mut state = self.state.lock().await;
-                if let Some(active) = state.active.as_ref() {
-                    if project_for_workspace(&self.workspace, active.session.workspace()).as_deref()
-                        == Some(name.as_str())
-                    {
-                        if active.running {
-                            return Err("项目内会话正在运行，请先停止或等待完成".to_string());
-                        }
-                        active_in_project = true;
-                    }
-                }
-                if state.background.values().any(|active| {
-                    active.running
-                        && project_for_workspace(&self.workspace, active.session.workspace())
-                            .as_deref()
-                            == Some(name.as_str())
-                }) {
-                    return Err("项目内会话正在运行，请先停止或等待完成".to_string());
-                }
-                if active_in_project {
-                    if let Some(old) = state.active.take() {
-                        closed_id = Some(old.id);
-                        old.session.close();
-                    }
+            let active_in_project = self
+                .close_project_sessions_for_move(&project.name, &projects)
+                .await?;
+            move_project_directory(&project.path, &target)?;
+            let normalized = normalize_project_path(&target)?;
+            if let Err(error) = self.update_session_workspace_paths(&project.path, &normalized) {
+                let _ = self.update_session_workspace_paths(&normalized, &project.path);
+                let _ = move_project_directory(&normalized, &project.path);
+                return Err(error);
+            }
+            let mut next = projects;
+            for item in &mut next {
+                if item.name.eq_ignore_ascii_case(&project.name) {
+                    item.path = normalized.clone();
                 }
             }
-            if let Some(id) = closed_id {
-                self.bridge.clear_pending_for_session(id);
+            if let Err(error) = self.commit_projects(next) {
+                let _ = self.update_session_workspace_paths(&normalized, &project.path);
+                let _ = move_project_directory(&normalized, &project.path);
+                return Err(error);
             }
             if active_in_project {
-                self.clear_active_file();
+                self.persist_project(&project.name);
             }
+            Ok(json!({
+                "ok": true,
+                "project": {
+                    "name": project.name,
+                    "path": normalized.display().to_string(),
+                },
+            })
+            .to_string())
+        })
+    }
+
+    pub(super) fn project_delete(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments_object(arguments, &["name"])?;
+        let name = validate_project_name(required_str(object, "name")?)?;
+        let path = {
+            let projects = self.project_snapshot();
+            let project = find_project(&projects, &name)
+                .cloned()
+                .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
+            if !is_project_dir(&project.path) {
+                return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
+            }
+            project.path
+        };
+        let selected_project = self
+            .read_active_project()
+            .is_some_and(|active| active.eq_ignore_ascii_case(&name));
+        self.runtime.block_on(async {
+            self.close_project_sessions_for_move(&name, &self.project_snapshot())
+                .await?;
+            let projects = self.project_snapshot();
             let metas = self
                 .store
                 .list_sessions()
                 .map_err(|error| format!("读取会话列表失败：{error}"))?;
             let mut removed_ids = Vec::new();
             for meta in metas {
-                if project_for_workspace(&self.workspace, &meta.workspace).as_deref()
-                    == Some(name.as_str())
+                if project_for_workspace(&projects, &meta.workspace).as_deref() == Some(name.as_str())
                 {
                     self.store
                         .delete_session(meta.id)
@@ -334,12 +597,18 @@ impl AgentPlugin {
                 }
             }
             self.save_session_index();
-            std::fs::remove_dir_all(&path).map_err(|error| format!("删除项目目录失败：{error}"))?;
-            if self.read_active_project().as_deref() == Some(name.as_str()) {
+            std::fs::remove_dir_all(&path)
+                .map_err(|error| format!("删除项目目录失败：{error}"))?;
+            let next: Vec<Project> = self
+                .project_snapshot()
+                .into_iter()
+                .filter(|project| !project.name.eq_ignore_ascii_case(&name))
+                .collect();
+            self.commit_projects(next)?;
+            if selected_project {
                 let _ = std::fs::remove_file(self.project_file());
             }
             Ok(json!({"ok": true, "deleted": true, "project": name}).to_string())
         })
     }
-
 }

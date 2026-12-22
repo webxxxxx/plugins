@@ -261,7 +261,7 @@ impl AgentPlugin {
                 "compactions": compactions,
                 "context_maintenance": context_maintenance,
                 "workspace": loaded.meta.workspace.display().to_string(),
-                "project": project_for_workspace(&self.workspace, &loaded.meta.workspace),
+                "project": self.project_for_workspace_name(&loaded.meta.workspace),
                 "running": requested_running,
                 "read_only": active_id != Some(session_id),
                 "last_user_at": summary.1,
