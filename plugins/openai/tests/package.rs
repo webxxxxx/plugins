@@ -63,20 +63,24 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         &fs::read_to_string(root.join("package/config.schema.json")).expect("schema"),
     )
     .expect("json");
-    let keys = |value: &Value| -> BTreeMap<String, ()> {
+    let field_list = |value: &Value| -> BTreeMap<String, Value> {
         value["fields"]
             .as_array()
             .expect("fields")
             .iter()
-            .map(|field| (field["key"].as_str().expect("key").to_string(), ()))
+            .map(|field| {
+                (
+                    field["key"].as_str().expect("key").to_string(),
+                    field.clone(),
+                )
+            })
             .collect()
     };
-    let top = keys(&schema);
+    let top = field_list(&schema);
     for key in ["providers", "default_provider"] {
         assert!(top.contains_key(key), "top-level schema is missing {key}");
     }
-    let definitions = &schema["definitions"];
-    let provider = keys(&definitions["Provider"]);
+    let provider_fields = field_list(&top["providers"]["items"]);
     for key in [
         "id",
         "name",
@@ -94,11 +98,11 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         "models",
     ] {
         assert!(
-            provider.contains_key(key),
+            provider_fields.contains_key(key),
             "provider schema is missing {key}"
         );
     }
-    let model = keys(&definitions["Model"]);
+    let model_fields = field_list(&provider_fields["models"]["items"]);
     for key in [
         "id",
         "name",
@@ -107,11 +111,11 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         "input_modalities",
         "reasoning_efforts",
     ] {
-        assert!(model.contains_key(key), "model schema is missing {key}");
+        assert!(model_fields.contains_key(key), "model schema is missing {key}");
     }
-    let effort = keys(&definitions["ReasoningEffort"]);
+    let effort_fields = field_list(&model_fields["reasoning_efforts"]["items"]);
     for key in ["level", "value"] {
-        assert!(effort.contains_key(key), "effort schema is missing {key}");
+        assert!(effort_fields.contains_key(key), "effort schema is missing {key}");
     }
     let provider = &config.providers[0];
     assert_eq!(provider.id, "openai");
