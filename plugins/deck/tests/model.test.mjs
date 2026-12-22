@@ -220,7 +220,7 @@ const routed = summaryItems(
 );
 assert.equal(routed[0].id, 'entry');
 assert.equal(routed[0].label, '#1132');
-assert.equal(routed[0].icon, 'locate');
+assert.equal(routed[0].icon, 'mapPin');
 assert.equal(routed[0].tone, 'blue');
 assert.deepEqual(routed[0].action, { type: 'open', view: 'task' });
 assert.equal(routed[1].id, 'maps');

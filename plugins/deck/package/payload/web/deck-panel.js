@@ -130,6 +130,32 @@ function createPanel() {
     document.documentElement.setAttribute('data-theme', normalizeTheme(theme));
   }
 
+  const PIN_STORAGE_KEY = 'deck.panel.pinned.v1';
+  function readPinned() {
+    try {
+      return globalThis.localStorage?.getItem(PIN_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+  function writePinned(pinned) {
+    try {
+      globalThis.localStorage?.setItem(PIN_STORAGE_KEY, pinned ? '1' : '0');
+    } catch {
+      // 忽略浏览器禁用存储的情况。
+    }
+  }
+  function applyPinned(pinned) {
+    state.pinned = pinned;
+    const button = byId('pin_button');
+    if (!button) return;
+    button.classList.toggle('active', pinned);
+    button.setAttribute('aria-pressed', String(pinned));
+    const label = pinned ? '取消常驻面板' : '常驻面板';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+
   function showNotice(text) {
     state.notice = text;
     if (noticeTimer) clearTimeout(noticeTimer);
@@ -160,7 +186,9 @@ function createPanel() {
       state.detailBackStack = [];
       state.activeContainer = '';
       applyTheme(data.theme);
+      applyPinned(readPinned());
       sendToHost({ type: 'ready' });
+      if (state.pinned) sendToHost({ type: 'pin', pinned: true });
       loadWorkspaceState({ resetSelection: true });
       return;
     }
@@ -2397,20 +2425,16 @@ function createPanel() {
       loadWorkspaceState({ resetSelection: false }),
     );
     const pinButton = byId('pin_button');
-    const applyPinned = (pinned) => {
-      state.pinned = pinned;
-      if (!pinButton) return;
-      pinButton.classList.toggle('active', pinned);
-      pinButton.setAttribute('aria-pressed', String(pinned));
-      const label = pinned ? '取消常驻面板' : '常驻面板';
-      pinButton.title = label;
-      pinButton.setAttribute('aria-label', label);
-    };
     pinButton?.addEventListener('click', () => {
       applyPinned(!state.pinned);
+      writePinned(state.pinned);
       sendToHost({ type: 'pin', pinned: state.pinned });
     });
-    byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
+    byId('close_button')?.addEventListener('click', () => {
+      applyPinned(false);
+      writePinned(false);
+      sendToHost({ type: 'close' });
+    });
     byId('new_requirement_button')?.addEventListener('click', () => {
       state.chooserOpen = !state.chooserOpen;
       render();

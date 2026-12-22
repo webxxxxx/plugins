@@ -56,6 +56,9 @@ impl AgentPlugin {
             None => session_workspace_canon,
         };
         let requested = Path::new(raw_path);
+        if let Some(found) = resolve_internal_attachment(&self.data_dir, &workspace_canon, requested) {
+            return Ok(found);
+        }
         let candidate = if requested.is_absolute() {
             requested.to_path_buf()
         } else {
@@ -82,6 +85,55 @@ impl AgentPlugin {
     }
 
 
+    async fn transcript_image_attachment(
+        &self,
+        session_id: SessionId,
+        raw_path: &str,
+    ) -> Option<(AttachmentInfo, ImageInput)> {
+        let wanted = raw_path.replace('\\', "/");
+        if !wanted.starts_with("attachments/") {
+            return None;
+        }
+        let attachments = {
+            let overrides = self.session_overrides.lock().ok()?;
+            overrides
+                .sessions
+                .get(&session_id.to_string())?
+                .user_attachments
+                .clone()
+        };
+        let loaded = self.store.load_session(session_id).await.ok().flatten()?;
+        let user_messages = loaded
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .collect::<Vec<_>>();
+        for (turn_index, list) in attachments.iter().enumerate() {
+            let Some(message) = user_messages.get(turn_index) else {
+                break;
+            };
+            let mut image_index = 0usize;
+            for attachment in list {
+                let is_image =
+                    attachment.kind == "image" || attachment.mime.starts_with("image/");
+                if attachment.path.replace('\\', "/") == wanted {
+                    return if is_image {
+                        message
+                            .images
+                            .get(image_index)
+                            .map(|image| (attachment.clone(), image.clone()))
+                    } else {
+                        None
+                    };
+                }
+                if is_image {
+                    image_index += 1;
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn file_preview(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -105,7 +157,33 @@ impl AgentPlugin {
             .ok_or_else(|| "path must be a non-empty string".to_string())?
             .to_string();
         self.runtime.block_on(async {
-            let (canonical, relative) = self.resolve_file_path(session_id, &raw_path, workspace.as_deref()).await?;
+            let (canonical, relative) = match self
+                .resolve_file_path(session_id, &raw_path, workspace.as_deref())
+                .await
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    if let Some(session_id) = session_id {
+                        if let Some((attachment, image)) = self
+                            .transcript_image_attachment(session_id, &raw_path)
+                            .await
+                        {
+                            return Ok(json!({
+                                "ok": true,
+                                "path": attachment.path.replace('\\', "/"),
+                                "name": attachment.name,
+                                "size": attachment.size,
+                                "mime": attachment.mime,
+                                "kind": "image",
+                                "reveal_supported": false,
+                                "data_url": image.data_url,
+                            })
+                            .to_string());
+                        }
+                    }
+                    return Err(error);
+                }
+            };
             let metadata = std::fs::metadata(&canonical)
                 .map_err(|error| format!("读取文件元数据失败：{error}"))?;
             let size = metadata.len();
@@ -326,24 +404,20 @@ impl AgentPlugin {
             return Err("附件过大，单帧上传上限约 512KB（base64 后需小于 1MB）".to_string());
         }
         self.runtime.block_on(async {
-            let (session_id, workspace) = match requested {
+            let session_id = match requested {
                 Some(id) => {
-                    let meta = self
-                        .store
+                    self.store
                         .list_sessions()
                         .map_err(|error| format!("读取会话列表失败：{error}"))?
                         .into_iter()
                         .find(|meta| meta.id == id)
                         .ok_or_else(|| format!("会话不存在：{id}"))?;
-                    (id, meta.workspace)
+                    id
                 }
-                None => {
-                    let session = self.ensure_session().await?;
-                    (session.id(), session.workspace().to_path_buf())
-                }
+                None => self.ensure_session().await?.id(),
             };
             let safe_name = safe_attachment_name(&name);
-            let directory = workspace.join("attachments").join(session_id.to_string());
+            let directory = self.data_dir.join("attachments").join(session_id.to_string());
             std::fs::create_dir_all(&directory)
                 .map_err(|error| format!("创建附件目录失败：{error}"))?;
             let timestamp = SystemTime::now()
@@ -378,6 +452,34 @@ impl AgentPlugin {
     }
 
 }
+
+/// 内部附件新位置在插件 data 目录；旧工作区 `attachments/...` 仍可作为回退读取。
+pub(super) fn resolve_internal_attachment(
+    data_dir: &Path,
+    workspace: &Path,
+    requested: &Path,
+) -> Option<(PathBuf, String)> {
+    if requested.is_absolute()
+        || requested.components().next()?.as_os_str() != "attachments"
+    {
+        return None;
+    }
+    let relative = requested.to_string_lossy().replace('\\', "/");
+    if let Ok(root) = std::fs::canonicalize(data_dir.join("attachments")) {
+        if let Ok(canonical) = std::fs::canonicalize(data_dir.join(requested)) {
+            if canonical.starts_with(&root) && canonical.is_file() {
+                return Some((canonical, relative));
+            }
+        }
+    }
+    if let Ok(canonical) = std::fs::canonicalize(workspace.join(requested)) {
+        if canonical.starts_with(workspace) && canonical.is_file() {
+            return Some((canonical, relative));
+        }
+    }
+    None
+}
+
 
 pub(super) const PREVIEW_MAX_BYTES: u64 = 480 * 1024;
 

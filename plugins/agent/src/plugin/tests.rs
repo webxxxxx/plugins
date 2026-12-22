@@ -676,6 +676,17 @@
             }),
         );
         assert_eq!(upload["attachment"]["kind"], "image");
+        let attachment_path = upload["attachment"]["path"]
+            .as_str()
+            .expect("attachment path")
+            .to_string();
+        assert!(temp.path().join(&attachment_path).is_file());
+        assert!(!temp
+            .path()
+            .join("workspace")
+            .join("default")
+            .join(&attachment_path)
+            .exists());
         call_json(
             &mut plugin,
             "chat",
@@ -691,6 +702,15 @@
             "{request}"
         );
         assert_eq!(state["messages"][0]["image_count"], 1);
+        std::fs::remove_file(temp.path().join(&attachment_path)).expect("remove attachment");
+        let preview = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({"session_id": session_id, "path": attachment_path}),
+        );
+        assert_eq!(preview["ok"], true);
+        assert_eq!(preview["kind"], "image");
+        assert_eq!(preview["data_url"], "data:image/png;base64,AQIDBA==");
     }
 
     #[test]
@@ -2371,12 +2391,20 @@
         );
         let attachment = upload["attachment"].clone();
         let path = attachment["path"].as_str().expect("attachment path");
-        assert!(temp
+        assert!(temp.path().join(path).is_file());
+        assert!(!temp
             .path()
             .join("workspace")
             .join("default")
             .join(path)
-            .is_file());
+            .exists());
+        let preview = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({"session_id": session_id, "path": path}),
+        );
+        assert_eq!(preview["ok"], true);
+        assert_eq!(preview["text"], "hello");
         let ToolOutcome::Error(_) = plugin.call(
             "attachment_upload",
             &json!({"name": "bad.txt", "data_base64": "***"}),

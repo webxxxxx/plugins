@@ -2722,7 +2722,7 @@ await runCheck(
           id: 'entry',
           label: '#42',
           tone: 'blue',
-          icon: 'pin',
+          icon: 'mapPin',
           title: '当前任务：#42（未完成）',
           action: { type: 'open', view: 'task' },
         },
@@ -2781,6 +2781,8 @@ await runCheck(
         entryButton?.dataset?.composerEntry === 'true' &&
         entryButton?.classList.contains('is-blue') &&
         entryButton?.textContent.includes('#42') &&
+        entryButton?.querySelector('svg path')?.getAttribute('d') ===
+          'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' &&
         !entryDuplicated &&
         mapsSeg?.textContent.includes('需求列表') &&
         envSeg?.textContent.includes('环境配置'),
@@ -4883,7 +4885,7 @@ await runCheck(
           id: 'entry',
           label: '#42',
           tone: 'blue',
-          icon: 'pin',
+          icon: 'mapPin',
           title: '当前任务：#42（未完成）',
           action: { type: 'open', view: 'task' },
         },
@@ -5394,20 +5396,19 @@ await runCheck(
         '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
       );
     const input = () => document.querySelector('[data-a2ui-id="prompt_input"] textarea');
-    const topbarWhenHidden = Boolean(topEntry() && composerEntry());
-    composerEntry()?.click();
-    await new Promise((r) => setTimeout(r, 650));
-    let iframe = document.querySelector('.agent-panel-frame');
-    const opened = Boolean(
-      document.querySelector('.agent-panel-overlay') && iframe && !topEntry(),
-    );
-    iframe?.contentWindow?.__sendPanelMessage?.({
+    const summaryFrame = document.querySelector('.agent-panel-summary-frame');
+    const topbarWhenHidden = Boolean(topEntry() && composerEntry() && summaryFrame);
+    summaryFrame?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
       type: 'pin',
       pinned: true,
     });
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 650));
+    let iframe = document.querySelector('.agent-panel-frame');
+    const pinOpensPanel = Boolean(
+      document.querySelector('.agent-panel-overlay') && iframe && !topEntry(),
+    );
     input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     input()?.focus();
     await new Promise((r) => setTimeout(r, 180));
@@ -5418,6 +5419,18 @@ await runCheck(
     secondSession?.click();
     await new Promise((r) => setTimeout(r, 400));
     const pinnedAcrossSession = Boolean(document.querySelector('.agent-panel-overlay'));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    const closedKeepsPin = Boolean(
+      !document.querySelector('.agent-panel-overlay') && topEntry() && composerEntry(),
+    );
+    topEntry()?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    iframe = document.querySelector('.agent-panel-frame');
+    const reopenedPinned = Boolean(document.querySelector('.agent-panel-overlay'));
+    input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    const stillPinnedAfterReopen = Boolean(document.querySelector('.agent-panel-overlay'));
     iframe?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
@@ -5449,23 +5462,26 @@ await runCheck(
     );
     topEntry()?.click();
     await new Promise((r) => setTimeout(r, 650));
-    const reopened = Boolean(document.querySelector('.agent-panel-overlay'));
+    const reopenedAfterX = Boolean(document.querySelector('.agent-panel-overlay'));
     input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 180));
     const pinResetOnClose = Boolean(!document.querySelector('.agent-panel-overlay'));
     body.dataset.panelpin = String(
       topbarWhenHidden &&
-        opened &&
+        pinOpensPanel &&
         pinnedStays &&
         pinnedAcrossSession &&
+        closedKeepsPin &&
+        reopenedPinned &&
+        stillPinnedAfterReopen &&
         unpinnedCloses &&
         closedHidden &&
-        reopened &&
+        reopenedAfterX &&
         pinResetOnClose,
     );
   }, 900);`,
   { panelpin: 'true' },
-  8000,
+  9000,
   '1200,800',
 );
 console.log('ui-dom panel pin stay and reset test passed');
@@ -5504,3 +5520,54 @@ await runCheck(
   '1200,800',
 );
 console.log('ui-dom disabled deck leaves normal interaction untouched test passed');
+
+const stateMissingImage = {
+  ...stateBase,
+  running: false,
+  user_prompts: ['还是一样'],
+  user_attachments: [
+    [
+      {
+        name: '{D3433E0E-46D1-4D3B-87CC-25F1E09B85FD}.png',
+        path: 'attachments/session-1/missing.png',
+        mime: 'image/png',
+        kind: 'image',
+        size: 142864,
+      },
+    ],
+  ],
+  messages: [
+    { role: 'user', content: '还是一样', tool_calls: [], tool_call_id: null, image_count: 1 },
+    { role: 'assistant', content: '收到', tool_calls: [], tool_call_id: null, image_count: 0 },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMissingImage,
+    filePreviewError: '文件不存在：attachments/session-1/missing.png',
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const thumb = document.querySelector('.agent-image-thumb');
+    const failed = Boolean(
+      thumb &&
+        thumb.classList.contains('failed') &&
+        thumb.textContent.includes('图片文件已被清理'),
+    );
+    thumb?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const toast = document.querySelector('.agent-toast')?.textContent ?? '';
+    body.dataset.imagecleaned = String(
+      failed &&
+        toast.includes('图片文件已被清理') &&
+        !toast.includes('打开文件失败'),
+    );
+  }, 800);`,
+  { imagecleaned: 'true' },
+  4000,
+  '1200,800',
+);
+console.log('ui-dom missing image attachment shows cleaned notice test passed');

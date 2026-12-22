@@ -128,6 +128,7 @@ pub(super) fn build_core(
         .unwrap_or_else(|| config.tool_groups.clone());
     let mut core_config = CoreConfig::new(Arc::new(provider))
         .with_workspace_root(workspace)
+        .with_read_root(data_dir.join("attachments"))
         .with_session_store(store as Arc<dyn SessionStore>)
         .with_approval_handler(bridge as Arc<dyn ApprovalHandler>)
         .with_job_manager(jobs)

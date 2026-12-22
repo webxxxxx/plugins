@@ -2154,6 +2154,7 @@ await runCheck(
   browser,
   `setTimeout(async () => {
     const body = document.body;
+    localStorage.setItem('deck.panel.pinned.v1', '1');
     window.postMessage(
       {
         source: 'agent-host',
@@ -2177,9 +2178,7 @@ await runCheck(
         title.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
     const iconPath = pin?.querySelector('svg path')?.getAttribute('d');
-    pin?.click();
-    await new Promise((r) => setTimeout(r, 50));
-    const on = Boolean(
+    const initialOn = Boolean(
       pin?.classList.contains('active') &&
         pin.getAttribute('aria-pressed') === 'true' &&
         messages().some((message) => message.type === 'pin' && message.pinned === true),
@@ -2189,13 +2188,30 @@ await runCheck(
     const off = Boolean(
       !pin?.classList.contains('active') &&
         pin.getAttribute('aria-pressed') === 'false' &&
+        localStorage.getItem('deck.panel.pinned.v1') === '0' &&
         messages().some((message) => message.type === 'pin' && message.pinned === false),
+    );
+    pin?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    const onAgain = Boolean(
+      pin?.classList.contains('active') &&
+        localStorage.getItem('deck.panel.pinned.v1') === '1' &&
+        messages().filter((message) => message.type === 'pin' && message.pinned === true).length >= 2,
+    );
+    document.getElementById('close_button')?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    const closed = Boolean(
+      !pin?.classList.contains('active') &&
+        localStorage.getItem('deck.panel.pinned.v1') === '0' &&
+        messages().some((message) => message.type === 'close'),
     );
     body.dataset.pinbutton = String(
       afterTitle &&
         iconPath === 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9' &&
-        on &&
-        off,
+        initialOn &&
+        off &&
+        onAgain &&
+        closed,
     );
   }, 600);`,
   { pinbutton: 'true' },

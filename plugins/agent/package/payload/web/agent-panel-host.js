@@ -71,6 +71,7 @@ export function createPanelHost({
   const composerStates = new Map();
   const composerSummaries = new Map();
   const collapsedComposer = new Set();
+  const pinnedExtensions = new Set();
   let lastTopbar = null;
   let lastSidebar = null;
   let lastDrawer = null;
@@ -371,11 +372,18 @@ export function createPanelHost({
       return;
     }
     if (message.type === 'pin') {
-      if (active === state) state.pinned = message.pinned === true;
+      const id = state.extension?.id;
+      if (!id) return;
+      message.pinned ? pinnedExtensions.add(id) : pinnedExtensions.delete(id);
+      if (message.pinned && active === state && state.minimized) restore(state.extension);
+      if (message.pinned && !active) {
+        const panel = activePanels(extensionClient).find((item) => item.id === id);
+        if (panel) open(panel);
+      }
       return;
     }
     if (message.type === 'close') {
-      if (active === state) close('panel');
+      if (active === state) { pinnedExtensions.delete(state.extension?.id); close('panel'); }
       return;
     }
     if (message.type === 'insertPrompt') {
@@ -473,7 +481,6 @@ export function createPanelHost({
       ready: false,
       navigating: false,
       minimized: false,
-      pinned: false,
       token: null,
       sessionId: snapshot.sessionId ?? null,
       workspace: snapshot.workspace ?? '',
@@ -803,14 +810,9 @@ export function createPanelHost({
         else open(extension);
       });
       region.append(button);
-      if (
-        rawPlacement === 'composer' &&
-        placement === 'composer' &&
-        visibleActive?.extension?.id !== extension.id
-      ) {
-        const topButton = document.createElement('button');
+      if (rawPlacement === 'composer' && placement === 'composer' && visibleActive?.extension?.id !== extension.id) {
+        const topButton = el('button', 'agent-header-action agent-panel-entry');
         topButton.type = 'button';
-        topButton.className = 'agent-header-action agent-panel-entry';
         topButton.dataset.panelExtension = extension.id;
         topButton.title = `打开面板 ${extension.title || extension.id}`;
         topButton.setAttribute('aria-label', topButton.title);
@@ -860,7 +862,7 @@ export function createPanelHost({
     if (kind === 'context') {
       if (active) {
         const sessionChanged = snapshot.sessionId !== active.sessionId;
-        if (sessionChanged && !active.pinned) {
+        if (sessionChanged && !pinnedExtensions.has(active.extension?.id)) {
           close('session');
         } else if (sessionChanged || snapshot.workspace !== active.workspace) {
           active.sessionId = snapshot.sessionId ?? null;
@@ -910,7 +912,7 @@ export function createPanelHost({
       return active && !active.minimized ? active.extension?.id ?? null : null;
     },
     get pinned() {
-      return Boolean(active && !active.minimized && active.pinned);
+      return Boolean(active && !active.minimized && pinnedExtensions.has(active.extension?.id));
     },
     get protocolVersion() {
       return PANEL_PROTOCOL_VERSION;

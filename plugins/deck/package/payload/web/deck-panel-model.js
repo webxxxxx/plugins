@@ -597,7 +597,7 @@ export function summaryItems(snapshot = {}, workRoute = null) {
       id: 'entry',
       label: `#${key}`,
       tone: completed ? 'gray' : 'blue',
-      icon: 'locate',
+      icon: 'mapPin',
       title: `当前任务：#${key} ${issue?.title ?? current.title ?? ''}${completed ? '（已完成）' : '（未完成）'}（点击看详情）`.trim(),
       action: { type: 'open', view: 'task' },
     });

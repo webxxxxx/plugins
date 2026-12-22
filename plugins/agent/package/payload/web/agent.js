@@ -273,6 +273,7 @@ const ICON_PATHS = {
   loader: 'M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M7.76 7.76l2.83 2.83',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2',
   pin: 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9',
+  mapPin: 'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   fork: 'M6 3v12a3 3 0 0 0 3 3h6M18 3v6M4 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM16 3a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM10 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   top: 'M12 19V5M5 12l7-7 7 7',
@@ -4218,7 +4219,7 @@ function openImageLightbox(url, name) {
 async function openImageAttachment(attachment) {
   const url = await ensureImagePreview(attachment.path);
   if (url) openImageLightbox(url, attachment.name);
-  else openFilePath(attachment.path);
+  else showToast(`图片文件已被清理：${attachment.name || attachment.path}`, 5000);
 }
 
 function createImageThumb(attachment, extraClass = '') {
@@ -4239,7 +4240,9 @@ function createImageThumb(attachment, extraClass = '') {
     if (!button.isConnected) return;
     if (!url) {
       button.classList.add('failed');
-      placeholder.textContent = attachment.name || '无法预览';
+      button.title = '图片文件已被清理';
+      button.setAttribute('aria-label', '图片文件已被清理');
+      placeholder.textContent = '图片文件已被清理';
       return;
     }
     const image = document.createElement('img');

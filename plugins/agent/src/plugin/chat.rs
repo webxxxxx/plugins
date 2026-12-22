@@ -126,39 +126,51 @@ impl AgentPlugin {
             let session_id = session.id();
             let workspace_canon = std::fs::canonicalize(session.workspace())
                 .map_err(|error| format!("当前项目工作区不可用：{error}"))?;
+            let data_attachments = self.data_dir.join("attachments");
+            let data_attachments_canon =
+                std::fs::canonicalize(&data_attachments).unwrap_or(data_attachments);
+            let mut attachment_files: Vec<PathBuf> = Vec::with_capacity(attachments.len());
             for attachment in &mut attachments {
                 let requested = Path::new(&attachment.path);
-                let candidate = if requested.is_absolute() {
-                    requested.to_path_buf()
+                let (canonical, relative) = if let Some(found) =
+                    resolve_internal_attachment(&self.data_dir, &workspace_canon, requested)
+                {
+                    found
                 } else {
-                    workspace_canon.join(requested)
+                    let candidate = if requested.is_absolute() {
+                        requested.to_path_buf()
+                    } else {
+                        workspace_canon.join(requested)
+                    };
+                    let canonical = std::fs::canonicalize(&candidate)
+                        .map_err(|_| format!("附件不存在：{}", attachment.path))?;
+                    if !canonical.starts_with(&workspace_canon) {
+                        return Err("附件路径超出当前项目工作区".to_string());
+                    }
+                    let relative = canonical
+                        .strip_prefix(&workspace_canon)
+                        .unwrap_or(&canonical)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    (canonical, relative)
                 };
-                let canonical = std::fs::canonicalize(&candidate)
-                    .map_err(|_| format!("附件不存在：{}", attachment.path))?;
-                if !canonical.starts_with(&workspace_canon) {
-                    return Err("附件路径超出当前项目工作区".to_string());
-                }
                 let metadata = std::fs::metadata(&canonical)
                     .map_err(|error| format!("读取附件元数据失败：{error}"))?;
                 if !metadata.is_file() {
                     return Err("附件必须是文件".to_string());
                 }
-                attachment.path = canonical
-                    .strip_prefix(&workspace_canon)
-                    .unwrap_or(&canonical)
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                attachment.path = relative;
                 attachment.size = metadata.len();
+                attachment_files.push(canonical);
             }
             let mut images: Vec<ImageInput> = Vec::new();
-            let mut text_attachments: Vec<&AttachmentInfo> = Vec::new();
-            for attachment in &attachments {
+            let mut text_attachments: Vec<(&AttachmentInfo, &PathBuf)> = Vec::new();
+            for (index, attachment) in attachments.iter().enumerate() {
                 if attachment.kind == "image" || attachment.mime.starts_with("image/") {
                     if attachment.size > 8 * 1024 * 1024 {
                         return Err(format!("图片附件过大：{}（最大 8MB）", attachment.name));
                     }
-                    let file = workspace_canon.join(&attachment.path);
-                    let bytes = std::fs::read(&file)
+                    let bytes = std::fs::read(&attachment_files[index])
                         .map_err(|error| format!("读取图片附件失败：{error}"))?;
                     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
                     images.push(ImageInput::new(
@@ -166,7 +178,7 @@ impl AgentPlugin {
                         format!("data:{};base64,{}", attachment.mime, encoded),
                     ));
                 } else {
-                    text_attachments.push(attachment);
+                    text_attachments.push((attachment, &attachment_files[index]));
                 }
             }
             let interaction_prompt = if interaction_responses.is_empty() {
@@ -198,14 +210,19 @@ impl AgentPlugin {
                     model_prompt.push_str("请查看用户上传的附件。\n\n");
                 }
                 model_prompt.push_str("[用户上传的附件]\n");
-                for attachment in &text_attachments {
+                for (attachment, file) in &text_attachments {
+                    let display_path = if file.starts_with(&data_attachments_canon) {
+                        file.to_string_lossy().to_string()
+                    } else {
+                        attachment.path.clone()
+                    };
                     model_prompt.push_str(&format!(
                         "- {} ({}, {}, {} bytes): {}\n",
                         attachment.name,
                         attachment.kind,
                         attachment.mime,
                         attachment.size,
-                        attachment.path
+                        display_path
                     ));
                 }
                 model_prompt.push_str("请按需使用文件工具读取附件。\n");

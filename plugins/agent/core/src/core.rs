@@ -187,6 +187,15 @@ impl CoreConfig {
         self
     }
 
+    /// 追加只读资源根目录（绝对路径文件工具只能读取这些根内的文件）。
+    pub fn with_read_root(mut self, root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        if !self.read_roots.contains(&root) {
+            self.read_roots.push(root);
+        }
+        self
+    }
+
     /// 注入静态系统提示；会作为隐藏上下文进入模型请求，不写入会话 transcript。
     pub fn with_system_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.system_prompt = Some(prompt.into());
