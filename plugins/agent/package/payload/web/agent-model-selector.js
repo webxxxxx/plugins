@@ -158,7 +158,7 @@ export function createModelSelector({ view, ui, showError, onCatalogLoaded }) {
       if (effortLabel) effortLabel.textContent = label;
       ui.effortSelect.title = `本会话推理等级：${label}`;
       ui.effortSelect.setAttribute('aria-label', `本会话推理等级：${label}`);
-      ui.effortSelect.hidden = levels.length === 0 && !currentEffort;
+      ui.effortSelect.hidden = levels.length === 0;
     }
   }
 

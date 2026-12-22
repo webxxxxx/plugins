@@ -189,6 +189,16 @@ export function pluginUI() {
         return JSON.stringify({ ok: true, removed_jobs: 1 });
       }
       if (name === 'jobs_output') return JSON.stringify({ ok: true, job: { output: jobsOutput } });
+      if (name === 'session_set_options') {
+        state.model_selection = {
+          ...(state.model_selection ?? {}),
+          provider: args.provider ?? state.model_selection?.provider,
+          model: args.model ?? state.model_selection?.model,
+          reasoning_effort: args.reasoning_effort ?? null,
+        };
+        state.model = state.model_selection.model;
+        return JSON.stringify({ ok: true, model_selection: state.model_selection });
+      }
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
       if (name === 'provider_catalog') {
         return JSON.stringify({
@@ -204,6 +214,7 @@ export function pluginUI() {
             models: [
               { id: 'mock', name: 'Mock', effort_levels: ['low', 'high'], default_effort: 'high', source: 'manual' },
               { id: 'mock-fast', name: 'Mock Fast', effort_levels: ['high'], default_effort: 'high', source: 'manual' },
+              { id: 'mock-plain', name: 'Mock Plain', effort_levels: [], default_effort: null, source: 'manual' },
             ],
           }],
         });
@@ -3162,7 +3173,10 @@ await runCheck(
     const modelSelect = document.querySelector('.agent-model-select');
     const effortSelect = document.querySelector('.agent-effort-select');
     body.dataset.modelselectors = String(
-      modelSelect?.tagName === 'BUTTON' && effortSelect?.tagName === 'BUTTON',
+      modelSelect?.tagName === 'BUTTON' &&
+        effortSelect?.tagName === 'BUTTON' &&
+        !effortSelect.hidden &&
+        getComputedStyle(effortSelect).display !== 'none',
     );
     let modelMenuOpen = false;
     let modelMenuClosed = false;
@@ -3179,12 +3193,25 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 300));
     const args = (globalThis.__pluginArgs ?? []).filter((entry) => entry.name === 'session_set_options');
     const last = args[args.length - 1]?.args ?? {};
+    let effortHidden = false;
+    if (modelSelect) {
+      modelSelect.click();
+      const menu = document.querySelector('.agent-model-menu');
+      [...(menu?.querySelectorAll('.agent-model-option') ?? [])]
+        .find((node) => node.textContent.includes('Mock Plain'))
+        ?.click();
+      await new Promise((r) => setTimeout(r, 300));
+      effortHidden = Boolean(
+        effortSelect?.hidden && getComputedStyle(effortSelect).display === 'none',
+      );
+    }
     body.dataset.modelselect = String(
       last.provider === 'default' &&
         last.model === 'mock-fast' &&
         modelMenuOpen &&
         modelMenuClosed &&
-        optionCount >= 2,
+        optionCount >= 2 &&
+        effortHidden,
     );
   }, 1200);`,
   { modelnav: 'true', modelselectors: 'true', modelselect: 'true' },
