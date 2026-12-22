@@ -8430,7 +8430,7 @@ async function refresh({ skipStatic = false } = {}) {
     const tasks = [loadTurnRail({ reset: true }), refreshHeaderData()];
     if (!skipStatic || !view.slashData) tasks.push(loadSlashSuggestions());
     if (!skipStatic || !view.presetsCache) tasks.push(loadPresetsCache(true));
-    if (!view.modelCatalog) tasks.push(modelSelector.loadModelCatalog(false));
+    if (!view.modelCatalog) tasks.push(modelSelector.loadModelCatalog());
     if (!extensionClient.state.loaded) tasks.push(extensionClient.load().catch(() => {}));
     await Promise.allSettled(tasks);
   } catch (error) {
@@ -8460,7 +8460,7 @@ async function handleLocalSlash(text) {
       return true;
     }
     if (command === 'model') {
-      await modelSelector.loadModelCatalog(false);
+      await modelSelector.loadModelCatalog();
       const select = view.composerUi?.modelSelect;
       if (select) {
         select.focus();

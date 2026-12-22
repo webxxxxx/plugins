@@ -4,13 +4,13 @@ export function createModelSelector({ view, ui, showError, onCatalogLoaded }) {
     return provider?.models?.find((item) => item.id === modelId) ?? null;
   }
 
-  async function loadModelCatalog(refresh = false) {
+  async function loadModelCatalog() {
     if (view.modelCatalogLoading) return;
     view.modelCatalogLoading = true;
     try {
       const raw = await ui.invoke(
         'provider_catalog',
-        refresh ? { refresh: true } : {},
+        {},
         { timeoutMs: 30000 },
       );
       view.modelCatalog = JSON.parse(raw);

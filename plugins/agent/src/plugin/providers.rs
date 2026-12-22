@@ -3,16 +3,15 @@
 //! `openai` core 的配置文件是 provider 的唯一配置来源；测试或未安装 openai core 的独立
 //! 运行环境在找不到该文件时回退到 Agent 旧配置（`base_url` / `api_key` / `model`）。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 
 use agent_core::ApiFormat;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::provider_config::{parse_snapshot, ProviderSnapshot};
-use super::provider_models::{load_provider_models, CachedModels};
+use super::provider_models::load_provider_models;
 use super::Config;
 pub(super) const DEFAULT_OPENAI_TIMEOUT_MS: u64 = 120_000;
 
@@ -34,7 +33,7 @@ pub(super) struct ManualModel {
     pub context_window: Option<u64>,
     pub max_output_tokens: Option<u64>,
     pub input_modalities: Option<Vec<String>>,
-    /// `None` 沿用 `/models` 的推理等级；`Some(vec![])` 显式关闭。
+    /// `None` 或 `Some(vec![])` 表示该模型不提供推理等级；只有配置的档位可选。
     pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
     /// 该模型每次请求都要合并的额外顶层参数，键名任意。
     #[serde(default)]
@@ -78,12 +77,6 @@ impl ProviderProfile {
             .filter(|value| !value.is_empty())
     }
 
-    /// 模型目录缓存键：配置中的地址、默认模型与模型数组变化时自动失效；
-    /// 版本前缀让旧版缓存（含 /models 的推理等级）失效。
-    pub(super) fn cache_key(&self) -> String {
-        let models = serde_json::to_string(&self.models).unwrap_or_default();
-        format!("v2|{}|{}|{}", self.base_url, self.default_model, models)
-    }
 }
 
 #[cfg(test)]
@@ -98,15 +91,10 @@ pub(super) struct ProviderRegistry {
     data_dir: PathBuf,
     #[cfg(test)]
     fallback: FallbackConfig,
-    pub(super) model_cache: StdMutex<HashMap<String, CachedModels>>,
 }
 
 impl ProviderRegistry {
     pub(super) fn new(_config: &Config, data_dir: &Path) -> Arc<Self> {
-        let model_cache = std::fs::read_to_string(data_dir.join("model-catalog.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
         Arc::new(Self {
             data_dir: data_dir.to_path_buf(),
             #[cfg(test)]
@@ -115,19 +103,7 @@ impl ProviderRegistry {
                 api_key: _config.resolved_api_key(),
                 model: _config.model.trim().to_string(),
             },
-            model_cache: StdMutex::new(model_cache),
         })
-    }
-
-    fn persist_model_cache(&self) {
-        let cache = self
-            .model_cache
-            .lock()
-            .expect("model cache lock poisoned")
-            .clone();
-        if let Ok(text) = serde_json::to_string(&cache) {
-            let _ = std::fs::write(self.data_dir.join("model-catalog.json"), text);
-        }
     }
 
     fn config_path(&self) -> Option<PathBuf> {
@@ -246,34 +222,11 @@ impl ProviderRegistry {
     ) -> Option<u64> {
         let profile = self.resolve(provider).ok()?;
         let model_id = profile.model(model);
-        let cached = {
-            let cache = self.model_cache.lock().expect("model cache lock poisoned");
-            cache.get(&profile.cache_key()).cloned()
-        };
-        if let Some(cached) = cached {
-            if let Some(model) = cached.models.iter().find(|model| model.id == model_id) {
-                if model.context_window.is_some() {
-                    return model.context_window;
-                }
-            }
-        }
         profile
             .models
             .iter()
             .find(|model| model.id == model_id)
             .and_then(|model| model.context_window)
-    }
-
-    fn cached_model(
-        &self,
-        profile: &ProviderProfile,
-        model_id: &str,
-    ) -> Option<super::provider_models::ModelOption> {
-        let cache = self.model_cache.lock().expect("model cache lock poisoned");
-        cache
-            .get(&profile.cache_key())
-            .and_then(|cached| cached.models.iter().find(|model| model.id == model_id))
-            .cloned()
     }
 
     /// 模型可用的推理档位完全来自 openai 配置；未配置或空数组表示不提供推理等级。
@@ -341,37 +294,14 @@ impl ProviderRegistry {
         self.generation_params(provider, model, selected).0
     }
 
-    pub(super) async fn catalog_json(&self, refresh: bool) -> Result<Value, String> {
+    pub(super) fn catalog_json(&self) -> Result<Value, String> {
         let snapshot = self.load_snapshot()?;
-        if refresh {
-            self.model_cache
-                .lock()
-                .expect("model cache lock poisoned")
-                .clear();
-        }
         let mut providers = Vec::new();
-        let mut cache_changed = false;
         for id in &snapshot.listed_ids {
             let Some(profile) = snapshot.profiles.iter().find(|profile| &profile.id == id) else {
                 continue;
             };
-            let key = profile.cache_key();
-            let cached = {
-                let cache = self.model_cache.lock().expect("model cache lock poisoned");
-                cache.get(&key).cloned()
-            };
-            let cached = match cached {
-                Some(cached) => cached,
-                None => {
-                    let loaded = load_provider_models(profile).await;
-                    self.model_cache
-                        .lock()
-                        .expect("model cache lock poisoned")
-                        .insert(key, loaded.clone());
-                    cache_changed = true;
-                    loaded
-                }
-            };
+            let models = load_provider_models(profile);
             let mut object = Map::new();
             object.insert("id".to_string(), Value::String(profile.id.clone()));
             object.insert(
@@ -400,15 +330,9 @@ impl ProviderRegistry {
             );
             object.insert(
                 "models".to_string(),
-                serde_json::to_value(&cached.models).unwrap_or(Value::Array(Vec::new())),
+                serde_json::to_value(&models).unwrap_or(Value::Array(Vec::new())),
             );
-            if let Some(warning) = &cached.warning {
-                object.insert("warning".to_string(), Value::String(warning.clone()));
-            }
             providers.push(Value::Object(object));
-        }
-        if cache_changed {
-            self.persist_model_cache();
         }
         let default_provider = match snapshot.default_provider.clone() {
             Some(id) => Some(id),

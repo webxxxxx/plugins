@@ -116,15 +116,10 @@
     },
     {
       "name": "provider_catalog",
-      "desc": "读取 openai core 统一配置的 provider、模型列表与推理等级（默认内建 /models 元数据与手动模型的合并结果）；refresh=true 重新拉取模型列表",
+      "desc": "读取 openai core 统一配置的 provider、模型列表、模型参数与推理等级；全部来自配置，不请求 /models",
       "inputSchema": {
         "type": "object",
-        "properties": {
-          "refresh": {
-            "type": "boolean",
-            "description": "true 时忽略缓存并重新请求各 provider 的 /models"
-          }
-        },
+        "properties": {},
         "additionalProperties": false
       },
       "effect": "read"

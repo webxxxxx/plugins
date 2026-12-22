@@ -1,17 +1,15 @@
-//! 模型目录：把 provider 的 `/models` 元数据与手动模型合并为页面可用的模型列表。
+//! 模型目录：直接来自 openai core 配置中的模型数组，不请求 `/models`。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::{
-    parse_model_list, AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider, JsonClient,
-    JsonClientConfig, ModelError, ModelInfo, ModelProvider, ModelRequest, ModelStream,
-    OpenAiProviderConfig, ResponsesProvider,
+    AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider, ModelError, ModelProvider,
+    ModelRequest, ModelStream, OpenAiProviderConfig, ResponsesProvider,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
 
 use super::providers::{ManualModel, ProviderProfile, ProviderRegistry};
 use super::AgentPlugin;
@@ -35,101 +33,12 @@ pub(super) struct ModelOption {
     pub source: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(super) struct CachedModels {
-    pub(super) models: Vec<ModelOption>,
-    pub(super) warning: Option<String>,
-}
-
-pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedModels {
-    let manual = manual_models_as_options(profile);
-    let Some(api_key) = profile.resolved_api_key() else {
-        return CachedModels {
-            models: manual,
-            warning: Some(format!(
-                "provider {} 未配置 API Key，只显示手动模型",
-                profile.id
-            )),
-        };
-    };
-    let client = match JsonClient::new(JsonClientConfig {
-        base_url: profile.base_url.clone(),
-        api_key,
-        organization: profile.organization.clone(),
-        project: profile.project.clone(),
-        extra_headers: profile.headers.clone(),
-        timeout: Duration::from_millis(profile.timeout_ms),
-    }) {
-        Ok(client) => client,
-        Err(error) => {
-            return CachedModels {
-                models: manual,
-                warning: Some(error.to_string()),
-            }
-        }
-    };
-    let path = models_path(&profile.base_url);
-    let raw = match client.get_json(&path).await {
-        Ok(raw) => raw,
-        Err(error) => {
-            return CachedModels {
-                models: manual,
-                warning: Some(error.to_string()),
-            }
-        }
-    };
-    let catalog = match parse_model_list(&raw) {
-        Ok(catalog) => catalog,
-        Err(error) => {
-            return CachedModels {
-                models: manual,
-                warning: Some(error.to_string()),
-            }
-        }
-    };
-    // 配置的模型数组是聊天框可选模型的唯一来源；`/models` 只用来补齐上下文窗口、
-    // 最大输出、输入类型与协议能力，不把 API 返回的其它模型或推理等级塞进选择器。
-    let mut api_models = catalog.models;
-    let mut models: Vec<ModelOption> = Vec::with_capacity(profile.models.len());
-    for entry in &profile.models {
-        if let Some(index) = api_models.iter().position(|model| model.id == entry.id) {
-            let mut model = model_option_from_api(api_models.remove(index));
-            apply_manual_option(&mut model, entry);
-            model.source = "merged".to_string();
-            models.push(model);
-        } else {
-            let mut model = model_option_from_manual(entry);
-            model.source = "manual".to_string();
-            models.push(model);
-        }
-    }
-    CachedModels {
-        models,
-        warning: None,
-    }
-}
-
-fn model_option_from_api(model: ModelInfo) -> ModelOption {
-    ModelOption {
-        id: model.id,
-        name: model.name,
-        context_window: model.context_window,
-        max_output_tokens: model.max_output_tokens,
-        input_modalities: model.input_modalities,
-        output_modalities: model.output_modalities,
-        effort_levels: Vec::new(),
-        default_effort: None,
-        api_capabilities: model.api_capabilities,
-        source: "api".to_string(),
-    }
+/// 直接按配置生成可选模型；模型数量和顺序都以 openai 配置的 models 数组为准。
+pub(super) fn load_provider_models(profile: &ProviderProfile) -> Vec<ModelOption> {
+    profile.models.iter().map(model_option_from_manual).collect()
 }
 
 fn model_option_from_manual(entry: &ManualModel) -> ModelOption {
-    let effort_levels = entry
-        .reasoning_efforts
-        .as_ref()
-        .map(|efforts| efforts.iter().map(|effort| effort.level.clone()).collect())
-        .unwrap_or_default();
     ModelOption {
         id: entry.id.clone(),
         name: entry.name.clone(),
@@ -137,59 +46,15 @@ fn model_option_from_manual(entry: &ManualModel) -> ModelOption {
         max_output_tokens: entry.max_output_tokens,
         input_modalities: entry.input_modalities.clone().unwrap_or_default(),
         output_modalities: Vec::new(),
-        effort_levels,
+        effort_levels: entry
+            .reasoning_efforts
+            .as_ref()
+            .map(|efforts| efforts.iter().map(|effort| effort.level.clone()).collect())
+            .unwrap_or_default(),
         default_effort: None,
         api_capabilities: entry.api_capabilities.clone(),
-        source: "manual".to_string(),
+        source: "config".to_string(),
     }
-}
-
-fn manual_models_as_options(profile: &ProviderProfile) -> Vec<ModelOption> {
-    let mut options = Vec::new();
-    for entry in &profile.models {
-        options.push(model_option_from_manual(entry));
-    }
-    options
-}
-
-fn apply_manual_option(model: &mut ModelOption, entry: &ManualModel) {
-    if entry.name.is_some() {
-        model.name = entry.name.clone();
-    }
-    if entry.context_window.is_some() {
-        model.context_window = entry.context_window;
-    }
-    if entry.max_output_tokens.is_some() {
-        model.max_output_tokens = entry.max_output_tokens;
-    }
-    if let Some(modalities) = &entry.input_modalities {
-        model.input_modalities = modalities.clone();
-    }
-    // 推理等级只由 openai 配置决定；/models 返回的 effort 不进入聊天框。
-    model.effort_levels = entry
-        .reasoning_efforts
-        .as_ref()
-        .map(|efforts| efforts.iter().map(|effort| effort.level.clone()).collect())
-        .unwrap_or_default();
-    model.default_effort = None;
-    if entry.api_capabilities.is_some() {
-        model.api_capabilities = entry.api_capabilities.clone();
-    }
-}
-
-fn models_path(base_url: &str) -> String {
-    let trimmed = base_url.trim_end_matches('/');
-    if trimmed.ends_with("/models") {
-        return trimmed.to_string();
-    }
-    if trimmed
-        .strip_prefix("https://api.deepseek.com")
-        .or_else(|| trimmed.strip_prefix("http://api.deepseek.com"))
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    {
-        return "https://api.deepseek.com/models".to_string();
-    }
-    "models".to_string()
 }
 
 /// 按会话选择路由到 openai core 配置的 provider，再用共享 `svcd-llm` 发起流式请求。
@@ -206,29 +71,18 @@ impl AgentModelProvider {
 
 impl AgentPlugin {
     /// 返回 provider 列表与模型/推理等级目录；并刷新当前会话的模型上下文策略。
-    pub(super) fn provider_catalog(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        let refresh = match object.get("refresh") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(value)) => *value,
-            Some(_) => return Err("refresh must be a boolean".to_string()),
-        };
-        let catalog = self.runtime.block_on(async {
-            let catalog = self.providers.catalog_json(refresh).await?;
-            let session = {
-                let state = self.state.lock().await;
-                state
-                    .active
-                    .as_ref()
-                    .map(|active| Arc::clone(&active.session))
-            };
-            if let Some(session) = session {
-                self.apply_session_model(&session, session.id());
-            }
-            Ok::<Value, String>(catalog)
-        })?;
+    pub(super) fn provider_catalog(&self, _arguments: &Value) -> Result<String, String> {
+        let catalog = self.providers.catalog_json()?;
+        let session = self.runtime.block_on(async {
+            let state = self.state.lock().await;
+            state
+                .active
+                .as_ref()
+                .map(|active| Arc::clone(&active.session))
+        });
+        if let Some(session) = session {
+            self.apply_session_model(&session, session.id());
+        }
         Ok(catalog.to_string())
     }
 }
@@ -300,20 +154,11 @@ impl ProviderRegistry {
         if normalized.contains("deepseek-v4-pro") || normalized.starts_with("claude-opus") {
             return false;
         }
-        let capabilities = {
-            let cache = self.model_cache.lock().expect("model cache lock poisoned");
-            cache
-                .get(&profile.cache_key())
-                .and_then(|cached| cached.models.iter().find(|item| item.id == model_id))
-                .and_then(|item| item.api_capabilities.clone())
-        }
-        .or_else(|| {
-            profile
-                .models
-                .iter()
-                .find(|item| item.id == model_id)
-                .and_then(|item| item.api_capabilities.clone())
-        });
+        let capabilities = profile
+            .models
+            .iter()
+            .find(|item| item.id == model_id)
+            .and_then(|item| item.api_capabilities.clone());
         let key = match profile.api_format {
             ApiFormat::AnthropicMessages => "anthropic_messages",
             ApiFormat::Responses => "responses",

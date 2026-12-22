@@ -18,39 +18,9 @@ fn write_openai_core_config(root: &std::path::Path, config: Value) {
 }
 
 #[test]
-fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
+fn provider_catalog_reads_models_from_openai_core_config() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind models server");
-    let address = listener.local_addr().expect("address");
-    thread::spawn(move || {
-        for stream in listener.incoming().take(2) {
-            let mut stream = stream.expect("accept");
-            let _ = read_request(&mut stream);
-            let body = json!({
-                "object": "list",
-                "data": [{
-                    "id": "deepseek-flash",
-                    "name": "DeepSeek Flash",
-                    "context_window": 1048576,
-                    "max_output_tokens": 393216,
-                    "input_modalities": ["text", "image"],
-                    "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"},
-                    "api_capabilities": {"anthropic_messages": {"tool_update": "addition-only"}}
-                }]
-            })
-            .to_string();
-            let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            stream
-                .write_all(response.as_bytes())
-                .expect("write response");
-            stream.flush().expect("flush");
-        }
-    });
-    let base_url = format!("http://{address}/v1");
     write_openai_core_config(
         temp.path(),
         json!({
@@ -59,10 +29,17 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
                     "id": "default",
                     "name": "Main",
                     "api_key": "sk-flat",
-                    "base_url": base_url,
+                    "base_url": "https://api.example/v1",
                     "api_format": "chat_completions",
                     "models": [
-                        {"id": "deepseek-flash", "name": "Flash 手动"},
+                        {
+                            "id": "deepseek-flash",
+                            "name": "Flash 配置",
+                            "context_window": 1048576,
+                            "max_output_tokens": 393216,
+                            "input_modalities": ["text", "image"],
+                            "api_capabilities": {"anthropic_messages": {"tool_update": "addition-only"}}
+                        },
                         {"id": "manual-model", "default": true, "context_window": 65536, "reasoning_efforts": [
                             {"level": "low", "value": "low"},
                             {"level": "high", "value": "high"}
@@ -71,7 +48,7 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
                 },
                 {
                     "id": "alt",
-                    "base_url": base_url,
+                    "base_url": "https://alt.example/v1",
                     "api_key": "sk-alt",
                     "models": [{"id": "alt-model", "default": true}]
                 }
@@ -96,7 +73,7 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
         .expect("default provider");
     assert_eq!(default_provider["name"], "Main");
     let models = default_provider["models"].as_array().expect("models");
-    assert_eq!(models.len(), 2, "聊天框只列配置里的模型，不把 /models 的其它条目塞进来");
+    assert_eq!(models.len(), 2, "聊天框只列配置里的模型");
     assert_eq!(models[0]["id"], "deepseek-flash", "按模型数组顺序列出");
     assert_eq!(models[1]["id"], "manual-model");
     let alt = providers
@@ -110,18 +87,25 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
         .iter()
         .find(|model| model["id"] == "deepseek-flash")
         .expect("flash");
-    assert_eq!(flash["name"], "Flash 手动");
-    assert_eq!(flash["source"], "merged");
+    assert_eq!(flash["source"], "config");
+    assert_eq!(flash["name"], "Flash 配置");
+    assert_eq!(flash["context_window"], 1_048_576);
+    assert_eq!(flash["max_output_tokens"], 393_216);
+    assert_eq!(flash["input_modalities"], json!(["text", "image"]));
+    assert_eq!(
+        flash["api_capabilities"]["anthropic_messages"]["tool_update"],
+        "addition-only"
+    );
     assert!(
         flash["effort_levels"].as_array().expect("levels").is_empty(),
-        "未配置 reasoning_efforts 时不使用 /models 返回的推理等级：{flash}"
+        "未配置 reasoning_efforts 时没有推理等级：{flash}"
     );
     assert!(flash.get("default_effort").is_none());
     let manual = models
         .iter()
         .find(|model| model["id"] == "manual-model")
         .expect("manual model");
-    assert_eq!(manual["source"], "manual");
+    assert_eq!(manual["source"], "config");
     assert_eq!(manual["effort_levels"], json!(["low", "high"]));
     assert!(
         manual.get("default_effort").is_none(),
@@ -332,43 +316,17 @@ fn responses_provider_routing_and_native_capability_fallback() {
 }
 
 #[test]
-fn model_catalog_metadata_persists_across_restart() {
+fn model_metadata_comes_from_config_and_survives_restart() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind models server");
-    let address = listener.local_addr().expect("address");
-    thread::spawn(move || {
-        for stream in listener.incoming().take(1) {
-            let mut stream = stream.expect("accept");
-            let _ = read_request(&mut stream);
-            let body = json!({
-                "object": "list",
-                "data": [{
-                    "id": "deepseek-flash",
-                    "name": "DeepSeek Flash",
-                    "context_window": 1048576,
-                    "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"}
-                }]
-            })
-            .to_string();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream
-                .write_all(response.as_bytes())
-                .expect("write response");
-            stream.flush().expect("flush");
-        }
-    });
     write_openai_core_config(
         temp.path(),
         json!({
             "providers": [{
                 "id": "default",
                 "api_key": "sk-test",
-                "base_url": format!("http://{address}/v1"),
-                "models": [{"id": "deepseek-flash", "default": true}]
+                "base_url": "https://api.example/v1",
+                "models": [{"id": "deepseek-flash", "default": true, "context_window": 200000}]
             }],
             "default_provider": "default"
         }),
@@ -379,23 +337,24 @@ fn model_catalog_metadata_persists_across_restart() {
         ..Config::default()
     };
     let mut plugin = AgentPlugin::new(config.clone(), &data_dir, None).expect("plugin");
-    let _ = call_json(&mut plugin, "provider_catalog", &json!({}));
     let state = call_json(&mut plugin, "state", &json!({}));
-    assert_eq!(state["context_window"], 1048576);
-    assert!(data_dir.join("model-catalog.json").is_file());
+    assert_eq!(state["context_window"], 200000);
+    assert!(
+        !data_dir.join("model-catalog.json").exists(),
+        "模型元数据全部来自配置，不落盘 /models 缓存"
+    );
     drop(plugin);
 
-    // 重启后未重新调用 provider_catalog，仍能从落盘缓存读取 /models 元数据。
     let mut restored = AgentPlugin::new(config, &data_dir, None).expect("restored");
     let state = call_json(&mut restored, "state", &json!({}));
-    assert_eq!(state["context_window"], 1048576);
+    assert_eq!(state["context_window"], 200000);
 }
 
 #[test]
 fn model_and_effort_params_merge_into_chat_request() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");
-    let (base_url, requests) = start_text_model_capture(3);
+    let (base_url, requests) = start_text_model_capture(2);
     write_openai_core_config(
         temp.path(),
         json!({
@@ -441,7 +400,7 @@ fn model_and_effort_params_merge_into_chat_request() {
     call_json(&mut plugin, "chat", &json!({"prompt": "hello params"}));
     let _ = wait_idle(&mut plugin);
     let mut chat_request = None;
-    for _ in 0..3 {
+    for _ in 0..2 {
         let request = requests
             .recv_timeout(Duration::from_secs(5))
             .expect("model request");
@@ -475,7 +434,7 @@ fn model_and_effort_params_merge_into_chat_request() {
 fn session_model_selection_routes_requests_and_persists() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");
-    let (base_url, requests) = start_text_model_capture(3);
+    let (base_url, requests) = start_text_model_capture(2);
     write_openai_core_config(
         temp.path(),
         json!({
@@ -503,7 +462,6 @@ fn session_model_selection_routes_requests_and_persists() {
         ..Config::default()
     };
     let mut plugin = AgentPlugin::new(config.clone(), &data_dir, None).expect("plugin");
-    // 加载模型目录（GET /models 由 mock 以 SSE 响应，解析失败时回退手动模型信息）。
     let _ = call_json(&mut plugin, "provider_catalog", &json!({}));
     let state = call_json(&mut plugin, "state", &json!({}));
     let session_id = state["session_id"]
@@ -535,7 +493,7 @@ fn session_model_selection_routes_requests_and_persists() {
     call_json(&mut plugin, "chat", &json!({"prompt": "hello"}));
     let _ = wait_idle(&mut plugin);
     let mut chat_request = None;
-    for _ in 0..3 {
+    for _ in 0..2 {
         let request = requests
             .recv_timeout(Duration::from_secs(5))
             .expect("model request");
@@ -609,7 +567,7 @@ fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
     assert_eq!(
         providers.reasoning_wire_value(Some("default"), Some("model-a"), None),
         None,
-        "未选择档位且 /models 没有默认等级时不发送推理参数"
+        "未选择档位时不发送推理参数"
     );
     assert_eq!(
         providers
