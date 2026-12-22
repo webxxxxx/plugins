@@ -8425,11 +8425,7 @@ async function handleLocalSlash(text) {
       const select = view.composerUi?.modelSelect;
       if (select) {
         select.focus();
-        if (typeof select.showPicker === 'function') {
-          try {
-            select.showPicker();
-          } catch {}
-        }
+        select.click();
       }
       return true;
     }

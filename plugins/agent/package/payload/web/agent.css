@@ -2733,44 +2733,108 @@ html[data-theme="dark"] .agent-session-row.active:hover {
 
 .agent-model-select,
 .agent-effort-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
   max-width: 230px;
-  border: 1px solid #d9dfe8;
-  background: #ffffff;
-  color: #374151;
+  border: 0;
   border-radius: 8px;
-  padding: 5px 8px;
-  font-size: 12px;
+  background: transparent;
+  color: #475569;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12.5px;
   cursor: pointer;
 }
 .agent-effort-select { max-width: 110px; }
 .agent-model-select:hover:not(:disabled),
-.agent-effort-select:hover:not(:disabled) { border-color: #b9cdf3; }
+.agent-effort-select:hover:not(:disabled) { background: #f2f6ff; color: #3b7bea; }
 .agent-model-select:focus-visible,
-.agent-effort-select:focus-visible { outline: none; border-color: #93b4ef; }
-.agent-model-select option,
-.agent-model-select optgroup,
-.agent-effort-select option,
-.agent-effort-select optgroup {
+.agent-effort-select:focus-visible { outline: 2px solid #93b4ef; outline-offset: 1px; }
+.agent-model-select:disabled,
+.agent-effort-select:disabled { opacity: .4; cursor: not-allowed; }
+.agent-model-label,
+.agent-effort-label {
+  max-width: 160px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-effort-label { max-width: 80px; }
+.agent-model-select svg,
+.agent-effort-select svg { flex: 0 0 auto; }
+.agent-model-menu,
+.agent-effort-menu {
+  position: fixed;
+  z-index: 115;
+  min-width: 190px;
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #e1e6ee;
+  border-radius: 12px;
   background: #ffffff;
-  color: #374151;
+  box-shadow: 0 12px 34px rgba(15, 23, 42, .18);
+  box-sizing: border-box;
 }
+.agent-model-menu[hidden],
+.agent-effort-menu[hidden] { display: none; }
+.agent-model-group {
+  padding: 6px 9px 4px;
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 600;
+}
+.agent-model-group:first-child { padding-top: 4px; }
+.agent-model-option,
+.agent-effort-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #1f2937;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.agent-model-option:hover,
+.agent-model-option.selected,
+.agent-effort-option:hover,
+.agent-effort-option.selected { background: #f2f6ff; color: #4f8df7; }
+.agent-model-option > span,
+.agent-effort-option > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-model-option > svg,
+.agent-effort-option > svg { flex: 0 0 auto; }
+.agent-model-empty { padding: 8px 10px 10px; color: #9aa3b2; font-size: 12px; }
 html[data-theme="dark"] .agent-model-select,
-html[data-theme="dark"] .agent-effort-select {
-  border: 1px solid #2b3648;
-  background: #111827;
-  color: #cbd5e1;
-}
+html[data-theme="dark"] .agent-effort-select { color: #b6c2d1; }
 html[data-theme="dark"] .agent-model-select:hover:not(:disabled),
-html[data-theme="dark"] .agent-effort-select:hover:not(:disabled) { border-color: #3f5b8a; }
+html[data-theme="dark"] .agent-effort-select:hover:not(:disabled) { background: #1b2a44; color: #7db0ff; }
 html[data-theme="dark"] .agent-model-select:focus-visible,
-html[data-theme="dark"] .agent-effort-select:focus-visible { border-color: #4f8df7; }
-html[data-theme="dark"] .agent-model-select option,
-html[data-theme="dark"] .agent-model-select optgroup,
-html[data-theme="dark"] .agent-effort-select option,
-html[data-theme="dark"] .agent-effort-select optgroup {
-  background: #111827;
-  color: #cbd5e1;
-}
+html[data-theme="dark"] .agent-effort-select:focus-visible { outline-color: #4f8df7; }
+html[data-theme="dark"] .agent-model-menu,
+html[data-theme="dark"] .agent-effort-menu { border-color: #2b3648; background: #111827; }
+html[data-theme="dark"] .agent-model-group { color: #97a3b4; }
+html[data-theme="dark"] .agent-model-option,
+html[data-theme="dark"] .agent-effort-option { color: #e2e8f0; }
+html[data-theme="dark"] .agent-model-option:hover,
+html[data-theme="dark"] .agent-model-option.selected,
+html[data-theme="dark"] .agent-effort-option:hover,
+html[data-theme="dark"] .agent-effort-option.selected { background: #1b2a44; color: #6aa6ff; }
+html[data-theme="dark"] .agent-model-empty { color: #7f8b9c; }
 
 /* ===== 项目管理对话框与目录选择器 ===== */
 .agent-dialog-wide { width: min(560px, 94vw); }

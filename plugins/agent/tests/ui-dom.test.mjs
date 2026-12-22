@@ -3161,16 +3161,30 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 120));
     const modelSelect = document.querySelector('.agent-model-select');
     const effortSelect = document.querySelector('.agent-effort-select');
-    body.dataset.modelselectors = String(Boolean(modelSelect) && Boolean(effortSelect));
+    body.dataset.modelselectors = String(
+      modelSelect?.tagName === 'BUTTON' && effortSelect?.tagName === 'BUTTON',
+    );
+    let modelMenuOpen = false;
+    let modelMenuClosed = false;
+    let optionCount = 0;
     if (modelSelect) {
-      modelSelect.value = ['default', 'mock-fast'].join('\\u001f');
-      modelSelect.dispatchEvent(new Event('change'));
+      modelSelect.click();
+      const menu = document.querySelector('.agent-model-menu');
+      modelMenuOpen = Boolean(menu && !menu.hidden);
+      const options = [...(menu?.querySelectorAll('.agent-model-option') ?? [])];
+      optionCount = options.length;
+      options.find((node) => node.textContent.includes('Mock Fast'))?.click();
+      modelMenuClosed = Boolean(menu && menu.hidden);
     }
     await new Promise((r) => setTimeout(r, 300));
     const args = (globalThis.__pluginArgs ?? []).filter((entry) => entry.name === 'session_set_options');
     const last = args[args.length - 1]?.args ?? {};
     body.dataset.modelselect = String(
-      last.provider === 'default' && last.model === 'mock-fast' && modelSelect?.options.length >= 2,
+      last.provider === 'default' &&
+        last.model === 'mock-fast' &&
+        modelMenuOpen &&
+        modelMenuClosed &&
+        optionCount >= 2,
     );
   }, 1200);`,
   { modelnav: 'true', modelselectors: 'true', modelselect: 'true' },
