@@ -170,13 +170,16 @@ fn project_registry_supports_custom_location_open_and_scratch_validation() {
 
     let plain = temp.path().join("plain");
     std::fs::create_dir_all(&plain).expect("plain dir");
-    let ToolOutcome::Error(message) = plugin.call(
+    std::fs::write(plain.join("keep.txt"), "keep").expect("plain file");
+    let opened_plain = call_json(
+        &mut plugin,
         "project_open",
         &json!({"path": plain.display().to_string()}),
-    ) else {
-        panic!("opening a directory without .scratch should fail");
-    };
-    assert!(message.contains(".scratch"), "{message}");
+    );
+    assert_eq!(opened_plain["existing"], false);
+    assert_eq!(opened_plain["project"]["name"], "plain");
+    assert!(plain.join(".scratch").is_dir());
+    assert!(plain.join("keep.txt").is_file());
 
     let duplicate_path = temp.path().join("elsewhere").join("outside");
     std::fs::create_dir_all(duplicate_path.join(".scratch")).expect("duplicate scratch");
@@ -187,6 +190,17 @@ fn project_registry_supports_custom_location_open_and_scratch_validation() {
         panic!("opening a duplicate project name should fail");
     };
     assert!(message.contains("项目名已存在"), "{message}");
+
+    let duplicate_plain = temp.path().join("duplicate").join("plain");
+    std::fs::create_dir_all(&duplicate_plain).expect("duplicate plain dir");
+    let ToolOutcome::Error(message) = plugin.call(
+        "project_open",
+        &json!({"path": duplicate_plain.display().to_string()}),
+    ) else {
+        panic!("opening a duplicate plain directory should fail");
+    };
+    assert!(message.contains("项目名已存在"), "{message}");
+    assert!(!duplicate_plain.join(".scratch").exists());
 
     let session = call_json(
         &mut plugin,
