@@ -1,4 +1,4 @@
-﻿## Agent skills
+## Agent skills
 
 ### Issue tracker
 
@@ -18,7 +18,7 @@ Single-context: one root `GLOSSARY.md` plus ADRs in `docs/adr/`. See `docs/agent
 
 ## 仓库结构
 
-- `sdk/rust`：协议壳 crate `svcd-plugin`；`sdk/c`：单头文件壳；`sdk/shell`：POSIX sh 壳；`sdk/powershell`：PS 壳；`sdk/web`：浏览器 toolkit（无构建步骤）
+- `sdk/rust`：协议壳 crate `svcd-plugin`；`sdk/llm`：共享模型 provider 协议层 crate `svcd-llm`；`sdk/c`：单头文件壳；`sdk/shell`：POSIX sh 壳；`sdk/powershell`：PS 壳；`sdk/web`：浏览器 toolkit（无构建步骤）
 - `samples/{hello,hello-c,hello-shell,hello-powershell}` 是四份等价的手写参考实现（同一组五能力），不要手改模板来迁就它们
 - `tools/cli` 是 Rust 工具链 `plugin-tools`（单二进制）：`template` 建项目、`build` 构建打包、`dev` 装并启动、`devkey`、`sync`、`check`
 - `tools/cross-env.sh` 是三元组到交叉工具链的唯一表；`tools/pack.sh` 在 docker 里打包（给 `build.sh` 的信号是 `SVCD_DOCKER=1`）。改构建脚本前先看这两个，别自己拼 `CC`/`AR`

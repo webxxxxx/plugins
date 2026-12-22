@@ -1,0 +1,19 @@
+[package]
+name = "svcd-llm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "svcd 插件共享的模型 provider 协议层：chat / messages / responses、SSE、选项与模型元数据"
+
+[lib]
+name = "svcd_llm"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = "0.1"
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }

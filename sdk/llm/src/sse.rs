@@ -1,18 +1,18 @@
 /// 最小的 SSE 字节流解析器：只聚合 `data:` 字段，按空行分发事件。
-pub(super) struct SseParser {
+pub struct SseParser {
     buffer: Vec<u8>,
     data_lines: Vec<String>,
 }
 
 impl SseParser {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             buffer: Vec::new(),
             data_lines: Vec::new(),
         }
     }
 
-    pub(super) fn feed(&mut self, chunk: &[u8], events: &mut Vec<String>) {
+    pub fn feed(&mut self, chunk: &[u8], events: &mut Vec<String>) {
         self.buffer.extend_from_slice(chunk);
         while let Some((index, separator_len)) = find_line_end(&self.buffer) {
             let line_bytes: Vec<u8> = self.buffer[..index].to_vec();
@@ -22,7 +22,7 @@ impl SseParser {
         }
     }
 
-    pub(super) fn finish(&mut self, events: &mut Vec<String>) {
+    pub fn finish(&mut self, events: &mut Vec<String>) {
         if !self.buffer.is_empty() {
             let remaining = std::mem::take(&mut self.buffer);
             let line = String::from_utf8_lossy(&remaining).into_owned();

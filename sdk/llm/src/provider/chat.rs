@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -17,115 +17,44 @@ use crate::cancel::CancelToken;
 use crate::error::{context_window_message, ModelError};
 use crate::event::ModelEvent;
 use crate::message::{FinishReason, Message, Role, Usage};
-use crate::provider::{ModelProvider, ModelRequest, ModelStream};
+use crate::provider::{
+    ApiFormat, GenerationOptions, ModelProvider, ModelRequest, ModelStream, ProviderConfig,
+    StreamMetrics,
+};
+use crate::sse::SseParser;
 use crate::tool::{ToolCall, ToolChoice, ToolSpec};
 
-mod sse;
-
-use sse::SseParser;
-
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
-const DEFAULT_MAX_RETRIES: u32 = 2;
-const DEFAULT_RETRY_DELAY: Duration = Duration::from_millis(100);
-const DEFAULT_STREAM_BUFFER: usize = 64;
-const DEFAULT_COALESCE_MAX_CHARS: usize = 256;
 const MAX_ERROR_BODY_CHARS: usize = 2048;
-
-/// 一次模型流的事件队列观测值，供基准与测试使用。
-#[derive(Clone)]
-pub struct StreamMetrics {
-    inner: Arc<StreamMetricsInner>,
-}
-
-struct StreamMetricsInner {
-    capacity: usize,
-    max_queue_depth: AtomicUsize,
-}
-
-impl StreamMetrics {
-    fn new(capacity: usize) -> Self {
-        Self {
-            inner: Arc::new(StreamMetricsInner {
-                capacity,
-                max_queue_depth: AtomicUsize::new(0),
-            }),
-        }
-    }
-
-    /// 队列容量。
-    pub fn queue_capacity(&self) -> usize {
-        self.inner.capacity
-    }
-
-    /// 观测到的最大排队事件数。
-    pub fn max_queue_depth(&self) -> usize {
-        self.inner.max_queue_depth.load(Ordering::Relaxed)
-    }
-
-    fn observe(&self, depth: usize) {
-        self.inner
-            .max_queue_depth
-            .fetch_max(depth, Ordering::Relaxed);
-    }
-}
-
-/// OpenAI-compatible Chat Completions provider 的配置。
-#[derive(Clone)]
-pub struct OpenAiProviderConfig {
-    pub base_url: String,
-    pub api_key: String,
-    pub organization: Option<String>,
-    pub project: Option<String>,
-    pub extra_headers: Vec<(String, String)>,
-    pub default_model: String,
-    pub timeout: Duration,
-    pub max_retries: u32,
-    pub retry_delay: Duration,
-    pub stream_buffer: usize,
-    pub coalesce_deltas: bool,
-    pub coalesce_max_chars: usize,
-    pub coalesce_window: Option<Duration>,
-}
-
-impl OpenAiProviderConfig {
-    /// 创建配置；网络相关默认值可由调用方按需覆盖。
-    pub fn new(
-        base_url: impl Into<String>,
-        api_key: impl Into<String>,
-        default_model: impl Into<String>,
-    ) -> Self {
-        Self {
-            base_url: base_url.into(),
-            api_key: api_key.into(),
-            organization: None,
-            project: None,
-            extra_headers: Vec::new(),
-            default_model: default_model.into(),
-            timeout: DEFAULT_TIMEOUT,
-            max_retries: DEFAULT_MAX_RETRIES,
-            retry_delay: DEFAULT_RETRY_DELAY,
-            stream_buffer: DEFAULT_STREAM_BUFFER,
-            coalesce_deltas: false,
-            coalesce_max_chars: DEFAULT_COALESCE_MAX_CHARS,
-            coalesce_window: None,
-        }
-    }
-}
+/// Chat Completions 请求体中由协议层拥有的字段，`GenerationOptions::extra` 不得覆盖。
+const RESERVED_EXTRA_KEYS: &[&str] = &[
+    "model",
+    "messages",
+    "stream",
+    "stream_options",
+    "tools",
+    "tool_choice",
+];
 
 /// 使用 OpenAI-compatible Chat Completions 直连的模型提供方。
 #[derive(Clone)]
-pub struct OpenAiProvider {
+pub struct ChatCompletionsProvider {
     client: Client,
-    config: Arc<OpenAiProviderConfig>,
+    config: Arc<ProviderConfig>,
     endpoint: String,
     headers: HeaderMap,
     /// 某些严格网关要求所有 system 消息集中到请求开头；首次 400 后记住并后续主动归一化。
     system_prefix_required: Arc<AtomicBool>,
 }
 
-impl OpenAiProvider {
+impl ChatCompletionsProvider {
     /// 校验配置并创建 provider。
-    pub fn new(config: OpenAiProviderConfig) -> Result<Self, ModelError> {
+    pub fn new(config: ProviderConfig) -> Result<Self, ModelError> {
+        if config.api_format != ApiFormat::ChatCompletions {
+            return Err(ModelError::Provider(format!(
+                "ChatCompletionsProvider 不支持 api_format={}",
+                config.api_format
+            )));
+        }
         if config.stream_buffer == 0 {
             return Err(ModelError::Provider("stream_buffer 不能为 0".to_string()));
         }
@@ -165,7 +94,7 @@ impl OpenAiProvider {
         &self,
         request: ModelRequest,
     ) -> Result<(ModelStream, StreamMetrics), ModelError> {
-        let mut body = build_request_body(&self.config.default_model, &request);
+        let mut body = build_request_body(&self.config.default_model, &request)?;
         if self.system_prefix_required.load(Ordering::Relaxed) {
             normalize_system_messages(&mut body);
         }
@@ -230,9 +159,7 @@ impl OpenAiProvider {
                         normalize_system_messages(&mut body);
                         continue;
                     }
-                    if matches!(status.as_u16(), 400 | 413)
-                        && context_window_message(&error_body)
-                    {
+                    if matches!(status.as_u16(), 400 | 413) && context_window_message(&error_body) {
                         return Err(ModelError::ContextWindowExceeded(detail));
                     }
                     if is_transient_status(status) && retries_used < self.config.max_retries {
@@ -277,7 +204,7 @@ impl OpenAiProvider {
 }
 
 #[async_trait]
-impl ModelProvider for OpenAiProvider {
+impl ModelProvider for ChatCompletionsProvider {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
         self.stream_with_metrics(request)
             .await
@@ -298,7 +225,7 @@ impl Stream for EventReceiverStream {
     }
 }
 
-fn build_headers(config: &OpenAiProviderConfig) -> Result<HeaderMap, ModelError> {
+fn build_headers(config: &ProviderConfig) -> Result<HeaderMap, ModelError> {
     let mut headers = HeaderMap::new();
     headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
     if !config.api_key.is_empty() {
@@ -327,7 +254,7 @@ fn build_headers(config: &OpenAiProviderConfig) -> Result<HeaderMap, ModelError>
     Ok(headers)
 }
 
-fn build_request_body(default_model: &str, request: &ModelRequest) -> Value {
+fn build_request_body(default_model: &str, request: &ModelRequest) -> Result<Value, ModelError> {
     let model = request.model.as_deref().unwrap_or(default_model);
     let mut body = Map::new();
     body.insert("model".to_string(), Value::String(model.to_string()));
@@ -349,7 +276,48 @@ fn build_request_body(default_model: &str, request: &ModelRequest) -> Value {
     if let Some(tool_choice) = &request.tool_choice {
         body.insert("tool_choice".to_string(), tool_choice_to_value(tool_choice));
     }
-    Value::Object(body)
+    apply_generation_options(&mut body, &request.options)?;
+    Ok(Value::Object(body))
+}
+
+fn apply_generation_options(
+    body: &mut Map<String, Value>,
+    options: &GenerationOptions,
+) -> Result<(), ModelError> {
+    if let Some(effort) = options.reasoning_effort.as_deref() {
+        let effort = effort.trim();
+        if !effort.is_empty() {
+            body.insert(
+                "reasoning_effort".to_string(),
+                Value::String(effort.to_string()),
+            );
+        }
+    }
+    if let Some(max_output_tokens) = options.max_output_tokens {
+        body.insert(
+            "max_tokens".to_string(),
+            Value::Number(max_output_tokens.into()),
+        );
+    }
+    if let Some(temperature) = options.temperature {
+        let number = serde_json::Number::from_f64(temperature)
+            .ok_or_else(|| ModelError::Provider("temperature 必须是有限数字".to_string()))?;
+        body.insert("temperature".to_string(), Value::Number(number));
+    }
+    if let Some(top_p) = options.top_p {
+        let number = serde_json::Number::from_f64(top_p)
+            .ok_or_else(|| ModelError::Provider("top_p 必须是有限数字".to_string()))?;
+        body.insert("top_p".to_string(), Value::Number(number));
+    }
+    for (key, value) in &options.extra {
+        if RESERVED_EXTRA_KEYS.contains(&key.as_str()) {
+            return Err(ModelError::Provider(format!(
+                "生成参数不得覆盖协议字段：{key}"
+            )));
+        }
+        body.insert(key.clone(), value.clone());
+    }
+    Ok(())
 }
 
 fn message_to_value(message: &Message) -> Value {
@@ -437,8 +405,7 @@ fn message_to_value(message: &Message) -> Value {
 /// 判断上游是否要求 system 消息只能出现在请求开头。
 fn system_message_position_error(error_body: &str) -> bool {
     let lower = error_body.to_ascii_lowercase();
-    lower.contains("system message")
-        && (lower.contains("beginning") || lower.contains("start"))
+    lower.contains("system message") && (lower.contains("beginning") || lower.contains("start"))
 }
 
 /// 把历史里穿插出现的 system 消息合并成一条并移到消息列表最前面。
@@ -715,7 +682,7 @@ async fn fail_stream(coalescer: &mut EventCoalescer, sink: &EventSink, error: Mo
 async fn pump_sse(
     response: Response,
     tx: mpsc::Sender<ModelEvent>,
-    config: Arc<OpenAiProviderConfig>,
+    config: Arc<ProviderConfig>,
     cancel: CancelToken,
     metrics: StreamMetrics,
 ) {
@@ -899,7 +866,10 @@ fn extract_provider_error(data: &str) -> Option<ModelError> {
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or("模型返回错误事件");
-    let code = error.get("code").and_then(Value::as_str).unwrap_or_default();
+    let code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let detail = if code.is_empty() {
         message.to_string()
     } else {
@@ -1176,9 +1146,7 @@ impl ResponseState {
         let message = Message {
             role: Role::Assistant,
             content: self.content.clone(),
-            reasoning: self
-                .saw_reasoning
-                .then(|| self.reasoning_content.clone()),
+            reasoning: self.saw_reasoning.then(|| self.reasoning_content.clone()),
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
@@ -1231,13 +1199,56 @@ mod tests {
     use crate::message::{ImageInput, Message};
 
     #[test]
+    fn generation_options_map_to_chat_request_fields() {
+        let mut request = ModelRequest::new(vec![Message::user("hi")], CancelToken::new());
+        let mut extra = Map::new();
+        extra.insert(
+            "thinking".to_string(),
+            serde_json::json!({"type": "enabled"}),
+        );
+        request.options = GenerationOptions {
+            reasoning_effort: Some("high".to_string()),
+            max_output_tokens: Some(128),
+            temperature: Some(0.2),
+            top_p: Some(0.9),
+            extra,
+        };
+        let body = build_request_body("test-model", &request).expect("request body");
+        assert_eq!(body["model"], "test-model");
+        assert_eq!(body["reasoning_effort"], "high");
+        assert_eq!(body["max_tokens"], 128);
+        assert_eq!(body["temperature"], 0.2);
+        assert_eq!(body["top_p"], 0.9);
+        assert_eq!(body["thinking"]["type"], "enabled");
+    }
+
+    #[test]
+    fn generation_options_reject_reserved_extra_keys() {
+        let mut request = ModelRequest::new(vec![Message::user("hi")], CancelToken::new());
+        request
+            .options
+            .extra
+            .insert("messages".to_string(), serde_json::json!([]));
+        let error = build_request_body("test-model", &request).expect_err("reserved key");
+        assert!(error.to_string().contains("messages"), "{error}");
+    }
+
+    #[test]
+    fn provider_rejects_unsupported_api_format() {
+        let config = ProviderConfig::new("http://127.0.0.1:1", "sk-test", "test-model")
+            .with_api_format(ApiFormat::AnthropicMessages);
+        let error = match ChatCompletionsProvider::new(config) {
+            Ok(_) => panic!("unsupported format must fail"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("api_format"), "{error}");
+    }
+
+    #[test]
     fn user_message_with_images_uses_openai_content_parts() {
         let message = Message::user_with_images(
             "describe",
-            vec![ImageInput::new(
-                "image/png",
-                "data:image/png;base64,AAAA",
-            )],
+            vec![ImageInput::new("image/png", "data:image/png;base64,AAAA")],
         );
         let value = message_to_value(&message);
         assert_eq!(value["role"], "user");
@@ -1271,7 +1282,10 @@ mod tests {
         ));
         let value = message_to_value(&message);
         assert_eq!(value["tool_calls"][0]["function"]["arguments"], "{}");
-        assert_eq!(value["tool_calls"][1]["function"]["arguments"], r#"{"argv":["a"]}"#);
+        assert_eq!(
+            value["tool_calls"][1]["function"]["arguments"],
+            r#"{"argv":["a"]}"#
+        );
     }
 
     #[test]
@@ -1343,7 +1357,10 @@ mod tests {
         let messages = body["messages"].as_array().expect("messages");
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[0]["role"], "system");
-        assert_eq!(messages[0]["content"], "基础系统提示\n\n<skill_content>技能上下文</skill_content>");
+        assert_eq!(
+            messages[0]["content"],
+            "基础系统提示\n\n<skill_content>技能上下文</skill_content>"
+        );
         assert_eq!(messages[1]["role"], "user");
         assert_eq!(messages[2]["role"], "assistant");
         assert_eq!(messages[3]["role"], "user");

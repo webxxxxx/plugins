@@ -72,6 +72,7 @@ icons/...              可选：包图标
 | 路径 | 作用 |
 | --- | --- |
 | `sdk/rust` | Rust 协议壳 crate `svcd-plugin`：协议循环、线程池、取消令牌、MCP 返回形状、blob/file |
+| `sdk/llm` | 共享模型 provider 协议层 crate `svcd-llm`：消息/工具/事件类型、provider 配置与生成选项、模型元数据及 Chat Completions 等 API 适配 |
 | `sdk/c` | 单头文件 C 协议壳 `svcd_plugin.h` |
 | `sdk/shell` | POSIX sh 协议壳 `svcd-plugin.sh` |
 | `sdk/powershell` | PowerShell 协议壳 `SvcdPlugin.ps1` |
@@ -2270,6 +2271,7 @@ EOF
 ```bash
 # 1. 在仓库根跑共享测试
 cargo test --locked --manifest-path sdk/rust/Cargo.toml
+cargo test --locked --manifest-path sdk/llm/Cargo.toml
 cargo test --locked --manifest-path tools/cli/Cargo.toml
 cargo test --locked --manifest-path samples/hello-rust/Cargo.toml
 

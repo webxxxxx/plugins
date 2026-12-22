@@ -36,7 +36,8 @@ pub use ids::{SessionId, TurnId};
 pub use jobs::{JobManager, JobSnapshot};
 pub use message::{FinishReason, ImageInput, Message, Role, Usage};
 pub use provider::{
-    ModelProvider, ModelRequest, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
+    ApiFormat, GenerationOptions, ModelCatalog, ModelEffort, ModelInfo, ModelProvider,
+    ModelRequest, ModelResponse, ModelStream, OpenAiProvider, OpenAiProviderConfig, StreamMetrics,
 };
 pub use redact::Redactor;
 pub use session::commands::{CommandOutcome, SessionCommand};
