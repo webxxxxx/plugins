@@ -594,7 +594,8 @@ body {
 /* 项目 hover 操作图标 */
 .agent-project-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; margin-left: 2px; opacity: 0; visibility: hidden; transition: opacity .12s ease; }
 .agent-project-row:hover .agent-project-actions,
-.agent-project-row:focus-within .agent-project-actions { opacity: 1; visibility: visible; }
+.agent-project-row:focus-within .agent-project-actions,
+.agent-project-row.legacy .agent-project-actions { opacity: 1; visibility: visible; }
 .agent-project-actions .agent-session-action { width: 20px; height: 20px; padding: 2px; }
 
 /* 会话搜索、置顶/分叉与工作区分组 */
