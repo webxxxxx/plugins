@@ -119,7 +119,7 @@ impl AgentPlugin {
                 "subagent_count": subagent_count,
                 "last_user_at": last_user_at,
                 "workspace": meta.workspace.display().to_string(),
-                "project": project_for_workspace(&self.workspace, &meta.workspace),
+                "project": self.project_for_workspace_name(&meta.workspace),
             }));
         }
         sessions.sort_by(|left, right| {
@@ -200,7 +200,8 @@ impl AgentPlugin {
                     .as_ref()
                     .filter(|active| {
                         !active.running
-                            && project_for_workspace(&self.workspace, active.session.workspace())
+                            && self
+                                .project_for_workspace_name(active.session.workspace())
                                 .as_deref()
                                 == Some(project.as_str())
                     })
@@ -219,7 +220,7 @@ impl AgentPlugin {
                         "ok": true,
                         "session_id": id.to_string(),
                         "project": project,
-                        "workspace": self.workspace.join(&project).display().to_string(),
+                        "workspace": self.project_display_path(&project)?,
                         "reused": true,
                     })
                     .to_string());
@@ -235,7 +236,7 @@ impl AgentPlugin {
                     "ok": true,
                     "session_id": existing.to_string(),
                     "project": project,
-                    "workspace": self.workspace.join(&project).display().to_string(),
+                    "workspace": self.project_display_path(&project)?,
                     "reused": true,
                 })
                 .to_string());
@@ -254,7 +255,7 @@ impl AgentPlugin {
                 "ok": true,
                 "session_id": id.to_string(),
                 "project": project,
-                "workspace": self.workspace.join(&project).display().to_string(),
+                "workspace": self.project_display_path(&project)?,
                 "reused": false,
             })
             .to_string())
@@ -307,7 +308,7 @@ impl AgentPlugin {
             }
             let project;
             if let Some(target) = state.background.remove(&id) {
-                project = project_for_workspace(&self.workspace, target.session.workspace());
+                project = self.project_for_workspace_name(target.session.workspace());
                 let closed = retire_active(&mut state);
                 state.active = Some(target);
                 drop(state);
@@ -321,7 +322,7 @@ impl AgentPlugin {
                     .resume_session(id)
                     .await
                     .map_err(|error| format!("切换会话失败：{error}"))?;
-                project = project_for_workspace(&self.workspace, session.workspace());
+                project = self.project_for_workspace_name(session.workspace());
                 let session = Arc::new(session);
                 let generation = state.next_generation;
                 state.next_generation = state.next_generation.wrapping_add(1);

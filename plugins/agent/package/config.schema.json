@@ -5,9 +5,9 @@
   "fields": [
     {
       "key": "workspace",
-      "label": "工作区目录",
+      "label": "默认项目位置",
       "type": "string",
-      "description": "agent 读写文件和执行命令的工作区；留空使用插件 data/workspace。相对路径相对插件 data 目录解析。工作区根下只有包含 .scratch 目录的直接子目录才被识别为项目。"
+      "description": "新建项目未选择位置时使用的默认父目录；留空使用插件 data/workspace，相对路径相对插件 data 目录解析。已登记项目可位于任意绝对路径，首次启用注册表时只纳入该位置下直接包含 .scratch 的子目录。"
     },
     {
       "key": "skills_root",

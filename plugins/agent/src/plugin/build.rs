@@ -161,6 +161,7 @@ pub(super) fn build_core(
             config,
             preset,
             host_tool_groups.clone(),
+            context.projects,
         ));
         host_tool_note = host_resident_note(config, preset);
         let resident_names = resident_host_tool_names(config, preset);
@@ -219,6 +220,7 @@ pub(super) fn build_core(
         runtime,
         mcp,
         workspace,
+        context.projects,
         Arc::clone(&host_client),
         config.mcp_trust_read_only_hints,
     ) {

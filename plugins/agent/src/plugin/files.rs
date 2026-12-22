@@ -39,9 +39,7 @@ impl AgentPlugin {
                 }
                 let canonical = std::fs::canonicalize(&path)
                     .map_err(|error| format!("面板工作区不存在 {}：{error}", path.display()))?;
-                let registered = project_names(&self.workspace)
-                    .map(|names| canonical_workspaces(&self.workspace, names))
-                    .unwrap_or_default();
+                let registered = self.registered_project_roots();
                 if !allow_outside
                     && canonical != session_workspace_canon
                     && !registered.contains(&canonical)

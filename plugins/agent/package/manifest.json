@@ -757,8 +757,22 @@
       "effect": "read"
     },
     {
+      "name": "list_directories",
+      "desc": "列举绝对路径下的直接子目录（只读、只枚举目录），供项目目录选择器使用；空路径返回盘符/根目录",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
       "name": "projects_list",
-      "desc": "列出工作空间下包含 .scratch 目录的项目文件夹、路径、会话数以及活动/选中项目",
+      "desc": "列出已登记项目（包含 .scratch 目录的绝对路径）、会话数以及活动/选中项目",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -768,7 +782,7 @@
     },
     {
       "name": "project_create",
-      "desc": "在工作空间根目录下新建项目文件夹并初始化 .scratch 目录；项目名会做路径穿越、非法字符与 Windows 保留名校验",
+      "desc": "在指定父位置（缺省使用默认项目位置）下新建项目文件夹并初始化 .scratch 目录；项目名全局唯一并做非法字符与 Windows 保留名校验",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -776,6 +790,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          },
+          "location": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -786,8 +804,26 @@
       "effect": "write"
     },
     {
+      "name": "project_open",
+      "desc": "登记一个已存在的包含 .scratch 目录的项目文件夹；不移动或复制文件，已有会话会按 workspace 路径自动归组",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "project_rename",
-      "desc": "重命名包含 .scratch 的项目文件夹并更新项目内会话工作区元数据；运行中拒绝",
+      "desc": "重命名包含 .scratch 的项目文件夹并更新项目注册表、项目内会话工作区元数据；运行中拒绝",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -807,8 +843,31 @@
       "effect": "write"
     },
     {
+      "name": "project_migrate",
+      "desc": "把项目文件夹迁移到新的父位置（目标路径为 新位置/项目名），同步项目注册表、会话工作区元数据与活动状态；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "location": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name",
+          "location"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "project_delete",
-      "desc": "删除包含 .scratch 的项目文件夹及其下会话日志/元数据；运行中拒绝",
+      "desc": "删除包含 .scratch 的项目文件夹及其下会话日志/元数据并移除注册表项；运行中拒绝",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -870,7 +929,7 @@
     },
     {
       "name": "session_new",
-      "desc": "新建会话；可传 project 指定工作空间下包含 .scratch 的项目文件夹，缺省使用当前会话项目/已有项目/默认 default 项目",
+      "desc": "新建会话；可传 project 指定已登记项目，缺省使用当前会话项目/活动项目/已有已登记项目/默认 default 项目",
       "inputSchema": {
         "type": "object",
         "properties": {

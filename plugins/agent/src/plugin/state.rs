@@ -202,7 +202,8 @@ impl AgentPlugin {
     pub(super) fn read_active_project(&self) -> Option<String> {
         let text = std::fs::read_to_string(self.project_file()).ok()?;
         let name = validate_project_name(text.trim()).ok()?;
-        is_project_dir(&self.workspace.join(&name)).then_some(name)
+        let project = self.project_named(&name)?;
+        is_project_dir(&project.path).then_some(project.name)
     }
 
 
@@ -217,7 +218,7 @@ impl AgentPlugin {
         state
             .active
             .as_ref()
-            .and_then(|active| project_for_workspace(&self.workspace, active.session.workspace()))
+            .and_then(|active| self.project_for_workspace_name(active.session.workspace()))
     }
 
 
@@ -226,29 +227,34 @@ impl AgentPlugin {
         explicit: Option<&str>,
         active_project: Option<&str>,
     ) -> Result<String, String> {
+        let projects = self.project_snapshot();
         if let Some(name) = explicit {
             let name = validate_project_name(name)?;
-            if !is_workspace_project(&self.workspace, &name) {
-                return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
+            if let Some(project) = find_project(&projects, &name) {
+                if is_project_dir(&project.path) {
+                    return Ok(project.name.clone());
+                }
             }
-            return Ok(name);
+            return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         if let Some(name) = active_project {
-            if is_workspace_project(&self.workspace, name) {
-                return Ok(validate_project_name(name)?);
+            if let Some(project) = find_project(&projects, name) {
+                if is_project_dir(&project.path) {
+                    return Ok(project.name.clone());
+                }
             }
         }
         if let Some(name) = self.read_active_project() {
             return Ok(name);
         }
-        let names = project_names(&self.workspace)?;
-        if let Some(name) = names.into_iter().next() {
-            return Ok(name);
+        if let Some(project) = projects
+            .iter()
+            .find(|project| is_project_dir(&project.path))
+        {
+            return Ok(project.name.clone());
         }
-        let path = self.workspace.join(DEFAULT_PROJECT_NAME);
-        std::fs::create_dir_all(path.join(".scratch"))
-            .map_err(|error| format!("创建默认项目失败 {}：{error}", path.display()))?;
-        Ok(DEFAULT_PROJECT_NAME.to_string())
+        let project = self.create_project_internal(DEFAULT_PROJECT_NAME, None)?;
+        Ok(project.name)
     }
 
 }

@@ -31,6 +31,8 @@ use crate::interactions::InteractionKindRegistry;
 
 mod approvals;
 use approvals::*;
+mod browse;
+use browse::*;
 mod build;
 use build::*;
 mod chat;
@@ -54,6 +56,8 @@ mod providers;
 use providers::*;
 mod projects;
 use projects::*;
+mod project_registry;
+use project_registry::*;
 mod prompt;
 use prompt::*;
 mod reveal;
@@ -115,9 +119,12 @@ pub const CAPABILITIES: &[&str] = &[
     "slash_suggestions",
     "attachment_upload",
     "session_set_options",
+    "list_directories",
     "projects_list",
     "project_create",
+    "project_open",
     "project_rename",
+    "project_migrate",
     "project_delete",
     "project_reveal",
     "sessions_list",
@@ -441,6 +448,8 @@ struct CoreBuildContext<'a> {
     runtime: &'a Runtime,
     mcp: &'a McpState,
     workspace: &'a Path,
+    /// 已登记项目；用于 MCP 允许工作区与宿主工具项目过滤。
+    projects: &'a [Project],
     host_client: Arc<SvcdPluginClient>,
     /// 只来自 active 扩展的结构化语法贡献；由调用方算好后传入。
     extension_prompt: &'a str,
@@ -470,7 +479,9 @@ enum ChatStart {
 pub struct AgentPlugin {
     config: Config,
     data_dir: PathBuf,
+    /// 默认项目位置（配置 `workspace`）；不再限制项目必须位于其直接子目录。
     workspace: PathBuf,
+    projects: StdMutex<Vec<Project>>,
     skills_root: Option<PathBuf>,
     store: Arc<JsonlSessionStore>,
     bridge: Arc<ApprovalBridge>,

@@ -12,8 +12,8 @@ use svcd_plugin::log_warn;
 use tokio::runtime::Runtime;
 
 use super::{
-    Config, HOST_RESIDENT_TOOL_LIMIT, HOST_TOOL_SERVER, McpServer, McpState, Preset,
-    is_reserved_mcp_server, mcp_tool_allowed, project_names, sanitize_tool_fragment,
+    Config, HOST_RESIDENT_TOOL_LIMIT, HOST_TOOL_SERVER, McpServer, McpState, Preset, Project,
+    find_project_names, is_reserved_mcp_server, mcp_tool_allowed, sanitize_tool_fragment,
 };
 
 pub(super) fn unique_mcp_tool_name(server: &str, tool: &str, used: &mut HashSet<String>) -> String {
@@ -36,40 +36,30 @@ pub(super) fn unique_mcp_tool_name(server: &str, tool: &str, used: &mut HashSet<
     candidate
 }
 
-pub(super) fn canonical_workspaces(workspace: &Path, names: Vec<String>) -> Vec<PathBuf> {
-    let mut allowed = Vec::new();
-    for name in names {
-        let path = if name == "." {
-            workspace.to_path_buf()
-        } else {
-            workspace.join(&name)
-        };
-        if let Ok(canonical) = std::fs::canonicalize(&path) {
-            if canonical.is_dir() && !allowed.contains(&canonical) {
-                allowed.push(canonical);
+pub(super) fn mcp_allowed_workspaces(
+    workspace: &Path,
+    projects: &[Project],
+    server: &McpServer,
+) -> Vec<PathBuf> {
+    let mut allowed = if server.all_projects {
+        let mut paths = find_project_names(
+            projects,
+            &projects
+                .iter()
+                .map(|project| project.name.clone())
+                .collect::<Vec<_>>(),
+        );
+        if let Ok(canonical) = std::fs::canonicalize(workspace) {
+            if canonical.is_dir() && !paths.contains(&canonical) {
+                paths.push(canonical);
             }
         }
-    }
-    allowed
-}
-
-pub(super) fn all_workspace_names(workspace: &Path) -> Vec<String> {
-    match project_names(workspace) {
-        Ok(mut names) => {
-            names.push(".".to_string());
-            names
-        }
-        Err(_) => vec![".".to_string()],
-    }
-}
-
-pub(super) fn mcp_allowed_workspaces(workspace: &Path, server: &McpServer) -> Vec<PathBuf> {
-    let names = if server.all_projects {
-        all_workspace_names(workspace)
+        paths
     } else {
-        server.projects.clone()
+        find_project_names(projects, &server.projects)
     };
-    canonical_workspaces(workspace, names)
+    allowed.dedup();
+    allowed
 }
 
 /// MCP 工具的动作级权限分类：外部服务不可信，默认全部按写权限处理，需用户审批或记住授权；
@@ -160,6 +150,7 @@ pub(super) fn load_mcp_tools_with_client(
     runtime: &Runtime,
     mcp: &McpState,
     workspace: &Path,
+    projects: &[Project],
     client: Arc<SvcdPluginClient>,
     trust_read_only_hints: bool,
 ) -> Vec<HostMcpTool> {
@@ -173,7 +164,7 @@ pub(super) fn load_mcp_tools_with_client(
             );
             continue;
         }
-        let allowed = mcp_allowed_workspaces(workspace, server);
+        let allowed = mcp_allowed_workspaces(workspace, projects, server);
         if allowed.is_empty() {
             continue;
         }
@@ -579,6 +570,7 @@ pub(super) fn configured_host_catalog(
     config: &Config,
     preset: &Preset,
     groups: Vec<String>,
+    projects: &[Project],
 ) -> HostToolCatalog {
     let project_rules: Vec<HostToolProjectRule> = config
         .host_tool_projects
@@ -592,8 +584,13 @@ pub(super) fn configured_host_catalog(
             )
         })
         .collect();
+    let known_projects = projects
+        .iter()
+        .map(|project| (project.path.clone(), project.name.clone()))
+        .collect();
     catalog
         .with_filter(groups, preset.host_tools.clone())
         .with_project_rules(project_rules)
+        .with_known_projects(known_projects)
 }
 

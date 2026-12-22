@@ -212,6 +212,7 @@ pub struct HostToolCatalog {
     tools_allowlist: Option<Vec<String>>,
     project_rules: Vec<HostToolProjectRule>,
     workspace_root: PathBuf,
+    known_projects: Vec<(PathBuf, String)>,
 }
 
 impl HostToolCatalog {
@@ -224,7 +225,14 @@ impl HostToolCatalog {
             tools_allowlist: None,
             project_rules: Vec::new(),
             workspace_root: workspace_root.into(),
+            known_projects: Vec::new(),
         }
+    }
+
+    /// 设置已登记项目根目录及项目名，允许会话工作区位于默认根目录之外。
+    pub fn with_known_projects(mut self, known_projects: Vec<(PathBuf, String)>) -> Self {
+        self.known_projects = known_projects;
+        self
     }
 
     /// 设置启用工具组与宿主工具白名单（None 表示不限制）。
@@ -292,17 +300,7 @@ impl HostToolCatalog {
     }
 
     fn project_name(&self, workspace: &Path) -> Option<String> {
-        let workspace = canonical_workspace(workspace);
-        let root = canonical_workspace(&self.workspace_root);
-        if workspace == root {
-            return Some(".".to_string());
-        }
-        if workspace.parent() == Some(root.as_path()) {
-            return workspace
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string());
-        }
-        None
+        super::host_projects::project_name(&self.workspace_root, &self.known_projects, workspace)
     }
 
     /// 创建常驻宿主工具（直接以可读名注册，仍受项目/预设/模式规则约束）。
@@ -361,9 +359,7 @@ impl HostToolCatalog {
 
     /// 工具对工作区根目录及其直接子项目可用（覆盖运行期新建项目）。
     pub fn applies_to(&self, workspace: &Path) -> bool {
-        let workspace = canonical_workspace(workspace);
-        let root = canonical_workspace(&self.workspace_root);
-        workspace == root || workspace.parent() == Some(root.as_path())
+        super::host_projects::applies_to(&self.workspace_root, &self.known_projects, workspace)
     }
 
     /// 创建搜索、描述与调用三个元工具。
@@ -410,10 +406,6 @@ fn access_error(
         "宿主工具 {} 未在当前项目、预设或工具组中启用；请调整工具组/白名单或使用 host_tools_search。",
         entry.display_name
     )))
-}
-
-fn canonical_workspace(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn ensure_workspace(catalog: &HostToolCatalog, context: &ToolContext) -> Result<(), ToolError> {

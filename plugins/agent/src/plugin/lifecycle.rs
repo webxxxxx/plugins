@@ -56,6 +56,7 @@ impl AgentPlugin {
             }
         }
         let workspace = config.workspace_path(data_dir);
+        let projects = load_projects(data_dir, &workspace)?;
         let store = Arc::new(JsonlSessionStore::new(data_dir.join("sessions")));
         let preset_state = load_presets(data_dir);
         let providers = ProviderRegistry::new(&config, data_dir);
@@ -120,6 +121,7 @@ impl AgentPlugin {
                 runtime: &runtime,
                 mcp: &mcp,
                 workspace: &workspace,
+                projects: &projects,
                 host_client: Arc::clone(&host_client),
                 extension_prompt: &extension_prompt,
             },
@@ -128,6 +130,7 @@ impl AgentPlugin {
             config,
             data_dir: data_dir.to_path_buf(),
             workspace,
+            projects: StdMutex::new(projects),
             skills_root,
             store,
             bridge,
