@@ -260,7 +260,7 @@
     {
       "name": "providers",
       "effect": "read",
-      "desc": "列出配置的模型 provider（id、name、api_format、Base URL、默认模型、reasoning 与模型/推理等级配置）；不返回 API Key",
+      "desc": "列出配置的模型 provider（id、name、api_format、Base URL、默认模型与模型/推理等级配置）；不返回 API Key",
       "hook": {
         "path": "payload/bin/openai",
         "args": [

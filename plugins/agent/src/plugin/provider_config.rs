@@ -103,7 +103,6 @@ fn parse_profile_fields(entry: &Map<String, Value>) -> Result<ProviderProfile, S
         Some(value) => parse_headers(value)?,
     };
     let name = get_str("name");
-    let reasoning = get_str("reasoning");
     let timeout_ms = entry
         .get("timeout_ms")
         .and_then(Value::as_u64)
@@ -146,7 +145,6 @@ fn parse_profile_fields(entry: &Map<String, Value>) -> Result<ProviderProfile, S
         project,
         headers,
         default_model,
-        reasoning,
         timeout_ms,
         models,
     })

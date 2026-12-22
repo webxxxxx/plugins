@@ -184,7 +184,6 @@ fn provider_json(provider: &Provider) -> Value {
         "api_format": provider.api_format.as_str(),
         "base_url": provider.base_url,
         "default_model": provider.default_model,
-        "reasoning": provider.reasoning,
         "has_api_key": provider.resolved_api_key().is_ok(),
         "timeout_ms": provider.timeout_ms,
         "models": manual_models_json(&provider.models),
@@ -244,23 +243,13 @@ fn normalized_models_json(provider: &Provider, raw: &Value) -> Result<Value, Str
     let mut merged_ids = Vec::new();
     for manual in &provider.models {
         if let Some(model) = models.iter_mut().find(|model| model.id == manual.id) {
-            apply_manual_model(model, manual, provider.reasoning.as_deref());
+            apply_manual_model(model, manual);
             merged_ids.push(manual.id.clone());
         } else {
             let mut model = ModelInfo::new(manual.id.clone());
-            apply_manual_model(&mut model, manual, provider.reasoning.as_deref());
+            apply_manual_model(&mut model, manual);
             models.push(model);
             merged_ids.push(manual.id.clone());
-        }
-    }
-    // 未手动覆盖的模型也沿用 provider 的默认推理档位。
-    if let Some(reasoning) = provider.reasoning.as_deref() {
-        for model in &mut models {
-            if let Some(effort) = model.effort.as_mut() {
-                if effort.supported_levels.iter().any(|level| level == reasoning) {
-                    effort.default_level = Some(reasoning.to_string());
-                }
-            }
         }
     }
     let data: Vec<Value> = models
@@ -290,11 +279,7 @@ fn normalized_models_json(provider: &Provider, raw: &Value) -> Result<Value, Str
     }))
 }
 
-fn apply_manual_model(
-    model: &mut ModelInfo,
-    manual: &ManualModel,
-    provider_reasoning: Option<&str>,
-) {
+fn apply_manual_model(model: &mut ModelInfo, manual: &ManualModel) {
     if manual.name.is_some() {
         model.name = manual.name.clone();
     }
@@ -315,26 +300,15 @@ fn apply_manual_model(
                 .iter()
                 .map(|effort| effort.level.clone())
                 .collect();
-            let default_level = provider_reasoning
-                .filter(|level| supported_levels.iter().any(|item| item == level))
-                .map(str::to_string)
-                .or_else(|| {
-                    model
-                        .effort
-                        .as_ref()
-                        .and_then(|effort| effort.default_level.clone())
-                        .filter(|level| supported_levels.iter().any(|item| item == level))
-                });
+            let default_level = model
+                .effort
+                .as_ref()
+                .and_then(|effort| effort.default_level.clone())
+                .filter(|level| supported_levels.iter().any(|item| item == level));
             model.effort = Some(svcd_llm::ModelEffort {
                 supported_levels,
                 default_level,
             });
-        }
-    } else if let Some(effort) = model.effort.as_mut() {
-        if let Some(reasoning) = provider_reasoning {
-            if effort.supported_levels.iter().any(|level| level == reasoning) {
-                effort.default_level = Some(reasoning.to_string());
-            }
         }
     }
     if manual.api_capabilities.is_some() {
@@ -963,7 +937,6 @@ mod tests {
             headers: Default::default(),
             timeout_ms: 120_000,
             default_model: "deepseek-flash".to_string(),
-            reasoning: Some("max".to_string()),
             embedding_model: "text-embedding-3-small".to_string(),
             image_model: "gpt-image-1".to_string(),
             models: vec![
@@ -1009,7 +982,7 @@ mod tests {
         assert_eq!(models[0]["id"], "deepseek-flash");
         assert_eq!(models[0]["name"], "Flash 手动名");
         assert_eq!(models[0]["source"], "merged");
-        assert_eq!(models[0]["effort"]["default_level"], "max");
+        assert_eq!(models[0]["effort"]["default_level"], "high");
         assert_eq!(models[0]["context_window"], 1_048_576);
         assert_eq!(models[1]["id"], "manual-model");
         assert_eq!(models[1]["source"], "manual");

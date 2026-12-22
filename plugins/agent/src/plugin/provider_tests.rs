@@ -61,7 +61,6 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
                     "api_key": "sk-flat",
                     "base_url": base_url,
                     "api_format": "chat_completions",
-                    "reasoning": "high",
                     "models": [
                         {"id": "deepseek-flash", "name": "Flash 手动"},
                         {"id": "manual-model", "default": true, "context_window": 65536, "reasoning_efforts": [
@@ -120,7 +119,10 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
         .find(|model| model["id"] == "manual-model")
         .expect("manual model");
     assert_eq!(manual["source"], "manual");
-    assert_eq!(manual["default_effort"], "high");
+    assert!(
+        manual.get("default_effort").is_none(),
+        "手动模型未从 /models 拿到默认等级时不硬设默认：{manual}"
+    );
     let text = catalog.to_string();
     assert!(!text.contains("sk-flat") && !text.contains("sk-alt"));
 }
@@ -397,7 +399,6 @@ fn session_model_selection_routes_requests_and_persists() {
                 "id": "default",
                 "api_key": "sk-test",
                 "base_url": base_url,
-                "reasoning": "high",
                 "models": [
                     {"id": "base-model", "default": true, "context_window": 128000, "reasoning_efforts": [
                         {"level": "low", "value": "low"},
@@ -497,7 +498,6 @@ fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
                 "id": "default",
                 "api_key": "sk-test",
                 "base_url": "http://127.0.0.1:1/v1",
-                "reasoning": "high",
                 "models": [
                     {"id": "model-a", "default": true, "reasoning_efforts": [
                         {"level": "off", "value": ""},
@@ -520,11 +520,16 @@ fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
     let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
     let providers = &plugin.providers;
     assert_eq!(
+        providers.reasoning_wire_value(Some("default"), Some("model-a"), None),
+        None,
+        "未选择档位且 /models 没有默认等级时不发送推理参数"
+    );
+    assert_eq!(
         providers
-            .reasoning_wire_value(Some("default"), Some("model-a"), None)
+            .reasoning_wire_value(Some("default"), Some("model-a"), Some("high"))
             .as_deref(),
         Some("xhigh"),
-        "未选择档位时使用 provider 默认档位 high 并映射成 xhigh"
+        "模型档位 high 映射成 API 参数值 xhigh"
     );
     assert_eq!(
         providers
@@ -539,10 +544,10 @@ fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
     );
     assert_eq!(
         providers
-            .reasoning_wire_value(Some("default"), Some("model-b"), None)
+            .reasoning_wire_value(Some("default"), Some("model-b"), Some("high"))
             .as_deref(),
         Some("H"),
-        "provider 默认档位不在 model-b 档位里时回退模型默认档位"
+        "model-b 的 high 档位映射成 H"
     );
 
     let state = call_json(&mut plugin, "state", &json!({}));

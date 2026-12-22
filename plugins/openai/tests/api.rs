@@ -232,7 +232,7 @@ fn providers_lists_configured_entries_without_exposing_keys() {
             "providers": [
                 {"id": "ds", "name": "DeepSeek", "api_format": "anthropic_messages",
                  "base_url": "https://api.deepseek.com/anthropic",
-                 "api_key": "sk-ds", "reasoning": "high",
+                 "api_key": "sk-ds",
                  "models": [{"id": "deepseek-flash", "default": true, "reasoning_efforts": [
                     {"level": "low", "value": "low"},
                     {"level": "high", "value": "high"},
@@ -259,7 +259,7 @@ fn providers_lists_configured_entries_without_exposing_keys() {
         .find(|provider| provider["id"] == "ds")
         .expect("ds");
     assert_eq!(ds["api_format"], "anthropic_messages");
-    assert_eq!(ds["reasoning"], "high");
+    assert!(ds.get("reasoning").is_none(), "推理等级挂在模型上，不在 provider 外层");
     assert_eq!(ds["models"][0]["default"], true);
     assert_eq!(ds["models"][0]["reasoning_efforts"][2]["value"], "xhigh");
     assert!(
@@ -287,7 +287,6 @@ fn models_merges_api_metadata_with_manual_overrides() {
                 "id": "ds",
                 "base_url": base_url,
                 "api_key": "sk-test",
-                "reasoning": "high",
                 "models": [
                     {"id": "deepseek-flash", "default": true, "name": "Flash 覆盖"},
                     {"id": "manual-model", "context_window": 65536, "reasoning_efforts": [

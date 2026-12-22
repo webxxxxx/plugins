@@ -103,7 +103,6 @@ pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedMod
             models.push(model);
         }
     }
-    apply_profile_reasoning(&mut models, profile);
     CachedModels {
         models,
         warning: None,
@@ -154,19 +153,7 @@ fn manual_models_as_options(profile: &ProviderProfile) -> Vec<ModelOption> {
     for entry in &profile.models {
         options.push(model_option_from_manual(entry));
     }
-    apply_profile_reasoning(&mut options, profile);
     options
-}
-
-fn apply_profile_reasoning(models: &mut [ModelOption], profile: &ProviderProfile) {
-    let Some(reasoning) = profile.reasoning.as_deref() else {
-        return;
-    };
-    for model in models {
-        if model.effort_levels.iter().any(|level| level == reasoning) {
-            model.default_effort = Some(reasoning.to_string());
-        }
-    }
 }
 
 fn apply_manual_option(model: &mut ModelOption, entry: &ManualModel) {

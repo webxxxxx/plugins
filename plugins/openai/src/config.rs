@@ -34,7 +34,6 @@ const ALLOWED_PROVIDER_KEYS: &[&str] = &[
     "project",
     "headers",
     "timeout_ms",
-    "reasoning",
     "embedding_model",
     "image_model",
     "models",
@@ -85,8 +84,7 @@ pub struct ManualModel {
     pub api_capabilities: Option<Value>,
 }
 
-/// 一个 provider：连接信息、模型数组、默认推理档位；`default_model` 为标记了
-/// `default: true` 的模型 id。
+/// 一个 provider：连接信息与模型数组；`default_model` 为标记了 `default: true` 的模型 id。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub id: String,
@@ -99,8 +97,6 @@ pub struct Provider {
     pub headers: BTreeMap<String, String>,
     pub timeout_ms: u64,
     pub default_model: String,
-    /// 会话未选择推理档位时的默认档位（档位名，不是 API 参数值）。
-    pub reasoning: Option<String>,
     pub embedding_model: String,
     pub image_model: String,
     pub models: Vec<ManualModel>,
@@ -128,7 +124,6 @@ impl Provider {
             headers: BTreeMap::new(),
             timeout_ms: DEFAULT_TIMEOUT_MS,
             default_model: DEFAULT_MODEL.to_string(),
-            reasoning: None,
             embedding_model: DEFAULT_EMBEDDING_MODEL.to_string(),
             image_model: DEFAULT_IMAGE_MODEL.to_string(),
             models: vec![ManualModel {
@@ -267,7 +262,6 @@ fn parse_providers(value: Option<&Value>) -> Result<Vec<Provider>, String> {
             None | Some(Value::Null) => BTreeMap::new(),
             Some(value) => parse_headers(value, &format!("{path}.headers"))?,
         };
-        let reasoning = non_empty(optional_string(root, "reasoning")?);
         let models = parse_manual_models(root.get("models"), &format!("{path}.models"))?
             .unwrap_or_default();
         if models.is_empty() {
@@ -303,7 +297,6 @@ fn parse_providers(value: Option<&Value>) -> Result<Vec<Provider>, String> {
             headers,
             timeout_ms: timeout(root.get("timeout_ms"), &format!("{path}.timeout_ms"))?,
             default_model,
-            reasoning,
             embedding_model: model_name(root, "embedding_model", DEFAULT_EMBEDDING_MODEL, &path)?,
             image_model: model_name(root, "image_model", DEFAULT_IMAGE_MODEL, &path)?,
             models,
@@ -871,7 +864,7 @@ mod tests {
         parsed(json!({
             "providers": [
                 {"id": "ds", "base_url": "https://a.example/v1", "api_key": "sk-a",
-                 "api_format": "anthropic_messages", "reasoning": "high",
+                 "api_format": "anthropic_messages",
                  "models": [{"id": "a-model", "default": true, "context_window": 131072}]},
                 {"id": "oai", "base_url": "https://b.example/v1/", "api_key": "sk-b", "image_model": "b-image",
                  "models": [{"id": "b-model", "default": true}]}
@@ -893,7 +886,6 @@ mod tests {
         let a = config.provider(Some("ds")).expect("a");
         assert_eq!(a.api_format, ApiFormat::AnthropicMessages);
         assert_eq!(a.default_model, "a-model");
-        assert_eq!(a.reasoning.as_deref(), Some("high"));
         assert_eq!(a.models.len(), 1);
         assert_eq!(a.models[0].context_window, Some(131_072));
     }
@@ -1000,7 +992,6 @@ mod tests {
                      ]}
                  ]},
                 {"id": "other", "base_url": "https://x.example/v1", "api_format": "responses",
-                 "reasoning": "minimal",
                  "models": [{"id": "manual-model", "default": true, "reasoning_efforts": [{"level": "low", "value": "L"}]}]}
             ]
         }))
@@ -1021,7 +1012,6 @@ mod tests {
         assert_eq!(efforts[3].value, "max");
         let other = config.provider(Some("other")).expect("other");
         assert_eq!(other.api_format, ApiFormat::Responses);
-        assert_eq!(other.reasoning.as_deref(), Some("minimal"));
         assert_eq!(other.models[0].id, "manual-model");
     }
 

@@ -96,7 +96,6 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         "project",
         "headers",
         "timeout_ms",
-        "reasoning",
         "embedding_model",
         "image_model",
         "models",
@@ -114,7 +113,10 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     assert_eq!(provider_fields["models"]["minItems"], 1);
     assert_eq!(provider_fields["models"]["label"], "模型");
     assert_eq!(provider_fields["models"]["items"]["ref"], "Model");
-    assert_eq!(provider_fields["reasoning"]["type"], "string");
+    assert!(
+        !provider_fields.contains_key("reasoning"),
+        "推理等级只挂在模型下面，provider 外层不再有 reasoning 字段"
+    );
     let model_fields = field_list(&definitions["Model"]);
     for key in [
         "id",

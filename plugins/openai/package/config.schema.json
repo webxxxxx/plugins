@@ -96,13 +96,6 @@
           "minItems": 1
         },
         {
-          "key": "reasoning",
-          "label": "默认推理档位",
-          "type": "string",
-          "placeholder": "high",
-          "description": "会话没有选择推理档位时使用的档位名；不填则沿用模型或 /models 的默认档位。实际发送的 API 参数值在模型的推理等级数组中配置。"
-        },
-        {
           "key": "embedding_model",
           "label": "默认向量模型",
           "type": "string",

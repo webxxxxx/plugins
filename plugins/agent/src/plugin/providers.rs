@@ -48,7 +48,6 @@ pub(super) struct ProviderProfile {
     pub project: Option<String>,
     pub headers: Vec<(String, String)>,
     pub default_model: String,
-    pub reasoning: Option<String>,
     pub timeout_ms: u64,
     pub models: Vec<ManualModel>,
 }
@@ -74,16 +73,10 @@ impl ProviderProfile {
             .filter(|value| !value.is_empty())
     }
 
-    /// 模型目录缓存键：配置中的地址、默认模型、推理默认与手动模型变化时自动失效。
+    /// 模型目录缓存键：配置中的地址、默认模型与模型数组变化时自动失效。
     pub(super) fn cache_key(&self) -> String {
         let models = serde_json::to_string(&self.models).unwrap_or_default();
-        format!(
-            "{}|{}|{}|{}",
-            self.base_url,
-            self.default_model,
-            self.reasoning.as_deref().unwrap_or(""),
-            models
-        )
+        format!("{}|{}|{}", self.base_url, self.default_model, models)
     }
 }
 
@@ -147,7 +140,6 @@ impl ProviderRegistry {
             project: None,
             headers: Vec::new(),
             default_model: self.fallback.model.clone(),
-            reasoning: None,
             timeout_ms: DEFAULT_OPENAI_TIMEOUT_MS,
             models: vec![ManualModel {
                 id: self.fallback.model.clone(),
@@ -302,11 +294,6 @@ impl ProviderRegistry {
                 .as_ref()
                 .map_or(true, |levels| levels.iter().any(|item| item == level))
         };
-        if let Some(reasoning) = profile.reasoning.as_deref() {
-            if offered(reasoning) {
-                return Some(reasoning.to_string());
-            }
-        }
         self.cached_model(profile, model_id)
             .and_then(|model| model.default_effort)
             .filter(|level| offered(level))
@@ -329,7 +316,7 @@ impl ProviderRegistry {
 
     /// 把会话选择的推理档位解析成协议要发送的参数值。
     ///
-    /// - 未选择档位时使用 provider `reasoning`，再回退 `/models` 的默认等级；
+    /// - 未选择档位时回退 `/models` 的模型默认等级；
     /// - 模型显式声明 `reasoning_efforts` 时按其中的 value 映射，空值（通常是 off）不发送；
     /// - 未声明映射时按档位名原样发送，off 同样不发送。
     pub(super) fn reasoning_wire_value(

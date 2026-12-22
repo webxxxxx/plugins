@@ -71,7 +71,6 @@
       "api_format": "anthropic_messages",
       "base_url": "https://api.deepseek.com/anthropic",
       "api_key": "sk-…",
-      "reasoning": "high",
       "models": [
         {
           "id": "deepseek-flash",
@@ -107,7 +106,6 @@
 | provider.`organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
 | provider.`api_format` | `chat_completions`（默认）/ `anthropic_messages` / `responses`；描述该 provider 的协议格式，供 Agent 等流式调用方选择。 |
 | provider.`models` | 模型数组，必填且至少一项；每个 provider 必须恰好有一个模型标记 `default: true` 作为默认模型（`chat` / `responses` 未传 `model` 时和 Agent 新会话使用）。Agent 聊天框只列出这里配置的模型，`/models` 只用于按 `id` 补齐未填写的参数。字段：`id`（必填）、`default`（布尔，默认 false，恰好一个为 true）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
-| provider.`reasoning` | 可选默认推理档位名；Agent 会话未选档位时使用。档位名可自定义，实际发送的参数值由模型的 `reasoning_efforts` 映射。 |
 | model.`reasoning_efforts` | 推理等级数组，可添加、删除并修改档位名与 API 参数值，例如 `[{"level":"high","value":"xhigh"}]`。档位名不能为空且不能重复，常用 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，也可以填写自定义名称；只有 `off` 的 `value` 可留空（表示不发送推理参数）；声明时至少要有一个 `off` 以外的档位。不声明沿用 `/models` 的 `effort.supported_levels`（按档位名发送）；空数组表示该模型不提供推理等级。语义对齐 DSH 的 `reasoningEfforts` map；宿主 config schema v2 不支持动态键 map，因此这里用对象数组表达。 |
 | provider.`embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
 | provider.`image_model` | `image` 没有传 `model` 时使用；缺省 `gpt-image-1`。兼容服务填它自己的模型名。 |
@@ -239,14 +237,14 @@ Embeddings。必填 `input`（字符串或数组）；`model` 缺省用 `embeddi
 `https://api.deepseek.com/models`，其他提供方为 `<base_url>/models`），再把 `data` 归一化为
 `id`、`name`、`context_window`、`max_output_tokens`、`input_modalities`、`output_modalities`、
 `effort.supported_levels` / `effort.default_level`、`api_capabilities`，并与配置里的模型按
-`id` 合并/覆盖。配置模型的 `reasoning_efforts` 决定归一化后的 `effort.supported_levels`；
-`provider.reasoning` 若在该模型档位中则作为 `effort.default_level`。条目带 `source`：
+`id` 合并/覆盖。配置模型的 `reasoning_efforts` 决定归一化后的 `effort.supported_levels`，
+默认等级沿用 `/models` 返回的 `default_level`（若仍在配置档位中）。条目带 `source`：
 `api` / `manual` / `merged`；返回对象还带 `provider` 和 `api_format`。
 
 ### `openai.providers`
 
 无必填参数，不联网、不返回 API Key。返回 `default_provider`、`default_model`（默认 provider 标记 `default: true` 的模型 id）与 `providers`
-数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`、`reasoning`、
+数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`、
 `has_api_key`、`timeout_ms` 和 `models` 配置（含 `default` 与 `reasoning_efforts`）。
 
 ### `openai.responses`
