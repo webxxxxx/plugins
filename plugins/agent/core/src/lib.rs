@@ -22,6 +22,7 @@ mod session;
 mod skills;
 mod spill;
 mod store;
+mod store_message;
 mod subagent;
 mod tool;
 mod tool_loading;
@@ -57,8 +58,8 @@ pub use store::{
 };
 pub use subagent::{SubagentHandle, SubagentResult, SubagentSpawner, SubagentSpec};
 pub use tool::{
-    suggest_tool_names, SessionToolActivator, Tool, ToolActivation, ToolCall, ToolChoice,
-    ToolContext, ToolError, ToolOutput, ToolPermission, ToolRegistry, ToolSpec,
+    suggest_tool_names, Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput,
+    ToolPermission, ToolRegistry, ToolSpec,
 };
 pub use tool_loading::HostToolLoading;
 pub use tools::exec::ExecTool;

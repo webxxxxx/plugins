@@ -12,18 +12,6 @@ use crate::subagent::SubagentSpawner;
 
 pub use svcd_llm::{ToolCall, ToolChoice, ToolSpec};
 
-/// 一次运行期工具激活的结果；只由会话级激活器填充。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ToolActivation {
-    pub activated: Vec<String>,
-    pub limit_reached: bool,
-}
-
-/// 会话级动态工具激活接口：搜索工具把命中的宿主工具交给当前会话注册。
-pub trait SessionToolActivator: Send + Sync {
-    fn activate(&self, tools: Vec<Arc<dyn Tool>>) -> ToolActivation;
-}
-
 /// 工具调用的动作级权限分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,8 +48,6 @@ pub struct ToolContext {
     pub full_access: bool,
     /// 当前会话是否只读：模型工具列表与宿主工具目录据此过滤写能力。
     pub read_only: bool,
-    /// 当前会话的动态工具激活器；宿主工具搜索命中后用于注册到本会话。
-    pub tool_activator: Option<Arc<dyn SessionToolActivator>>,
     /// 当前会话的 spill 存储；未配置时工具回落为内联头尾截断。
     pub spill: Option<Arc<crate::spill::SpillStore>>,
     /// spill 预览保留的头部字符数。
@@ -89,7 +75,6 @@ impl std::fmt::Debug for ToolContext {
             .field("session_id", &self.session_id)
             .field("full_access", &self.full_access)
             .field("read_only", &self.read_only)
-            .field("tool_activator", &self.tool_activator.is_some())
             .field("spill", &self.spill.as_ref().map(|spill| spill.root()))
             .field("spill_preview_head_chars", &self.spill_preview_head_chars)
             .field("spill_preview_tail_chars", &self.spill_preview_tail_chars)

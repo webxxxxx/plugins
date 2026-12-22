@@ -128,6 +128,8 @@ pub(crate) struct SessionInner {
     host_tool_upfront: StdMutex<Option<bool>>,
     /// 是否按原生延迟工具协议声明全部宿主工具（defer_loading）。
     native_deferred_tools: StdMutex<bool>,
+    /// 已通过 tool_reference 加载（或搜索结果引用）的宿主工具名；原生模式下仅这些可直接调用。
+    loaded_host_tools: StdMutex<Vec<String>>,
     /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
     context_dir: Option<PathBuf>,
     /// 当前会话 spill 存储；未配置上下文存储时为 None。
@@ -461,14 +463,39 @@ impl SessionInner {
 
     /// 前置加载模式下按名称查找可延迟宿主工具。
     pub(super) fn deferred_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        if !self.host_tools_upfront() && !self.native_deferred_tools() {
-            return None;
+        let upfront = self.host_tools_upfront();
+        if !upfront {
+            if !self.native_deferred_tools() {
+                return None;
+            }
+            let loaded = self
+                .loaded_host_tools
+                .lock()
+                .expect("loaded host tools lock poisoned");
+            if !loaded.iter().any(|existing| existing == name) {
+                return None;
+            }
         }
         self.deps
             .deferred_host_tools
             .iter()
             .find(|tool| tool.spec().name == name)
             .cloned()
+    }
+
+    pub(super) fn remember_tool_references(&self, references: &[String]) {
+        if references.is_empty() {
+            return;
+        }
+        let mut loaded = self
+            .loaded_host_tools
+            .lock()
+            .expect("loaded host tools lock poisoned");
+        for reference in references {
+            if !loaded.iter().any(|existing| existing == reference) {
+                loaded.push(reference.clone());
+            }
+        }
     }
 
     fn close(&self) {

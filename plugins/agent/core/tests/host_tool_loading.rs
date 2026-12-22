@@ -325,3 +325,33 @@ async fn resident_tools_remain_directly_callable_in_search_mode() {
     assert!(content.contains("ok:\"webxui.list_pages\""), "{content}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn top_level_tools_stay_stable_across_compaction_in_meta_mode() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let client = host_client(Arc::clone(&calls));
+    let catalog = catalog(&temp, vec![entry("webxui.list_pages", "List pages")]);
+    let provider = Arc::new(StepProvider::new(vec![Step::Text("one".to_string())]));
+    let mut config = CoreConfig::new(provider.clone())
+        .with_data_dir(temp.path().join("data"))
+        .with_context_policy(ContextPolicy::new(100_000).with_min_reclaim_tokens(0))
+        .with_host_tool_loading(HostToolLoading::Search);
+    for tool in catalog.clone().meta_tools(client) {
+        config = config.with_tool(tool);
+    }
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _ = run_turn(&session, "first").await;
+    let _ = session.compact_context().await.expect("compact");
+    provider.push_text("after");
+    let _ = run_turn(&session, "second").await;
+    let requests = provider.requests.lock().unwrap();
+    let first = tool_names(&requests[0]);
+    assert!(first.contains(&"host_tools_search".to_string()));
+    assert!(requests.iter().all(|request| tool_names(request) == first));
+    assert!(requests.len() >= 2);
+}

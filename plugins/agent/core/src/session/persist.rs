@@ -289,6 +289,7 @@ impl SessionInner {
         if let Some(action) = action {
             self.emit_context_maintenance(turn_id, tx, action).await?;
         }
+        self.remember_tool_references(&tool_references);
         let mut message = Message::tool(tool_call_id, content);
         message.tool_references = tool_references;
         if is_error {

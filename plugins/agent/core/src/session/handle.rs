@@ -79,6 +79,14 @@ impl Session {
             0
         };
         let loaded_skills = collect_loaded_skills(&history[skill_scan_start..]);
+        let mut loaded_host_tools = Vec::new();
+        for message in &history {
+            for reference in &message.tool_references {
+                if !loaded_host_tools.contains(reference) {
+                    loaded_host_tools.push(reference.clone());
+                }
+            }
+        }
         let inner = Arc::new(SessionInner {
             id,
             root_session_id,
@@ -104,6 +112,7 @@ impl Session {
             system_messages,
             host_tool_upfront: StdMutex::new(None),
             native_deferred_tools: StdMutex::new(false),
+            loaded_host_tools: StdMutex::new(loaded_host_tools),
             context_dir,
             spill,
             notes_path,

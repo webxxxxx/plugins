@@ -261,3 +261,60 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
         .find(|tool| tool.name == "webxui_list_pages")
         .is_some_and(|tool| tool.defer_loading));
 }
+
+#[tokio::test]
+async fn tool_reference_limit_falls_back_to_host_tools_call() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let host_client = client(Arc::clone(&calls));
+    let entries: Vec<HostToolEntry> = (0..10)
+        .map(|index| entry(&format!("bulk.tool_{index}")))
+        .collect();
+    let catalog = Arc::new(HostToolCatalog::new(entries, temp.path()));
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "search-all",
+            "host_tools_search",
+            json!({"query": "bulk", "limit": 10}).to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let mut config = CoreConfig::new(provider.clone())
+        .with_data_dir(temp.path().join("data"))
+        .with_host_tool_loading(HostToolLoading::Search);
+    for tool in catalog.clone().meta_tools(Arc::clone(&host_client)) {
+        config = config.with_tool(tool);
+    }
+    let names: Vec<String> = catalog
+        .entries()
+        .iter()
+        .map(|entry| entry.name.clone())
+        .collect();
+    config = config.with_deferred_host_tools(catalog.resident_tools(host_client, &names));
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    session.set_native_deferred_tools(true);
+    let _events: Vec<AgentEvent> = session
+        .run("search many")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = provider.requests.lock().unwrap();
+    let result_message = requests[1]
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == agent_core::Role::Tool
+                && message.tool_call_id.as_deref() == Some("search-all")
+        })
+        .expect("search result");
+    assert_eq!(result_message.tool_references.len(), 8);
+    assert!(result_message.content.contains("host_tools_call"));
+    let tool_result: serde_json::Value =
+        serde_json::from_str(&result_message.content).expect("search json");
+    assert!(tool_result["hint"].as_str().unwrap().contains("host_tools_call"));
+}

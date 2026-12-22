@@ -21,13 +21,13 @@ pub(super) fn build_system_prompt(
     if host_tools_available {
         let guidance = match config.host_tool_loading {
             HostToolLoading::Search => {
-                "宿主工具目录：先 host_tools_search 搜索（结果携带命中工具的 input_schema，超出预算时用 host_tools_describe 查看），再用 host_tools_call 调用；不要猜 canonical 名。"
+                "宿主工具目录：先 host_tools_search 搜索（结果携带 input_schema；支持原生延迟加载时命中工具通过 tool_reference 加载，下一步可直接调用，已加载工具不要重复搜索/describe；未加载或超出预算时用 host_tools_describe 查看 inputSchema，再用 host_tools_call 调用）；不要猜 canonical 名。"
             }
             HostToolLoading::Upfront => {
                 "宿主工具已前置加载到工具列表，可直接按可读名调用；也可用 host_tools_search 查看目录、host_tools_describe 查看完整 inputSchema，或用 host_tools_call 兜底。"
             }
             HostToolLoading::Auto { .. } => {
-                "宿主工具按模型窗口自动选择加载方式：若工具列表已包含宿主工具则直接调用；否则先 host_tools_search 搜索（结果携带 input_schema，缺失时用 host_tools_describe 查看），再用 host_tools_call 调用；不要猜 canonical 名。"
+                "宿主工具按模型窗口自动选择加载方式：若工具列表已包含宿主工具（前置加载或原生延迟加载）则直接调用，已加载的延迟工具不要重复搜索/describe；否则先 host_tools_search 搜索（结果携带 input_schema，未加载或超出预算时用 host_tools_describe 查看），再用 host_tools_call 调用；不要猜 canonical 名。"
             }
         };
         prompt.push_str("\n\n");

@@ -556,6 +556,9 @@ struct SubagentReference {
 
 
 #[cfg(test)]
+mod host_tool_tests;
+
+#[cfg(test)]
 mod provider_tests;
 
 #[cfg(test)]

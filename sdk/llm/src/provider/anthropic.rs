@@ -173,9 +173,6 @@ fn build_headers(config: &ProviderConfig) -> Result<HeaderMap, ModelError> {
             .map_err(|error| ModelError::Provider(format!("额外 header 值不合法：{error}")))?;
         headers.insert(header_name, header_value);
     }
-    if config.organization.is_some() || config.project.is_some() {
-        // Anthropic 兼容路径不定义 organization/project；保留在 config 中不参与请求。
-    }
     Ok(headers)
 }
 
@@ -559,6 +556,7 @@ struct ToolState {
     name: String,
     arguments: String,
     started: bool,
+    emitted: usize,
 }
 
 struct StreamState {
@@ -665,6 +663,7 @@ impl StreamState {
                             name: name.clone(),
                             arguments,
                             started: false,
+                            emitted: 0,
                         };
                         self.tools.insert(index, state);
                         self.tool_order.push(index);
@@ -712,6 +711,7 @@ impl StreamState {
                             if let Some(tool) = self.tools.get_mut(&index) {
                                 tool.arguments.push_str(partial);
                                 if tool.started {
+                                    tool.emitted += partial.len();
                                     events.push(ModelEvent::ToolCallDelta {
                                         index,
                                         delta: partial.to_string(),
@@ -721,25 +721,6 @@ impl StreamState {
                         }
                     }
                     _ => {}
-                }
-            }
-            "content_block_stop" => {
-                let index = value
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
-                if let Some(tool) = self.tools.get(&index) {
-                    let arguments = if tool.arguments.is_empty() {
-                        "{}".to_string()
-                    } else {
-                        tool.arguments.clone()
-                    };
-                    events.push(ModelEvent::ToolCallFinished {
-                        index,
-                        id: tool.id.clone(),
-                        name: tool.name.clone(),
-                        arguments,
-                    });
                 }
             }
             "message_delta" => {
@@ -778,10 +759,11 @@ impl StreamState {
                     name: tool.name.clone(),
                 });
             }
-            if !tool.arguments.is_empty() {
+            if tool.emitted < tool.arguments.len() {
+                let delta = tool.arguments[tool.emitted..].to_string();
                 events.push(ModelEvent::ToolCallDelta {
                     index: *index,
-                    delta: tool.arguments.clone(),
+                    delta,
                 });
             }
             events.push(ModelEvent::ToolCallFinished {

@@ -175,7 +175,6 @@ impl SessionInner {
             session_id: Some(self.id),
             full_access,
             read_only,
-            tool_activator: None,
             spill: if policy.spill_enabled {
                 self.spill.clone()
             } else {
