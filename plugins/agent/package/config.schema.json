@@ -7,7 +7,7 @@
       "key": "workspace",
       "label": "工作区目录",
       "type": "string",
-      "description": "agent 读写文件和执行命令的工作区；留空使用插件 data/workspace。相对路径相对插件 data 目录解析。"
+      "description": "agent 读写文件和执行命令的工作区；留空使用插件 data/workspace。相对路径相对插件 data 目录解析。工作区根下只有包含 .scratch 目录的直接子目录才被识别为项目。"
     },
     {
       "key": "skills_root",

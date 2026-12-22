@@ -202,7 +202,7 @@ impl AgentPlugin {
     pub(super) fn read_active_project(&self) -> Option<String> {
         let text = std::fs::read_to_string(self.project_file()).ok()?;
         let name = validate_project_name(text.trim()).ok()?;
-        self.workspace.join(&name).is_dir().then_some(name)
+        is_project_dir(&self.workspace.join(&name)).then_some(name)
     }
 
 
@@ -228,16 +228,14 @@ impl AgentPlugin {
     ) -> Result<String, String> {
         if let Some(name) = explicit {
             let name = validate_project_name(name)?;
-            if !self.workspace.join(&name).is_dir() {
-                return Err(format!("项目不存在：{name}"));
+            if !is_workspace_project(&self.workspace, &name) {
+                return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
             }
             return Ok(name);
         }
         if let Some(name) = active_project {
-            if let Ok(name) = validate_project_name(name) {
-                if self.workspace.join(&name).is_dir() {
-                    return Ok(name);
-                }
+            if is_workspace_project(&self.workspace, name) {
+                return Ok(validate_project_name(name)?);
             }
         }
         if let Some(name) = self.read_active_project() {
@@ -248,7 +246,7 @@ impl AgentPlugin {
             return Ok(name);
         }
         let path = self.workspace.join(DEFAULT_PROJECT_NAME);
-        std::fs::create_dir_all(&path)
+        std::fs::create_dir_all(path.join(".scratch"))
             .map_err(|error| format!("创建默认项目失败 {}：{error}", path.display()))?;
         Ok(DEFAULT_PROJECT_NAME.to_string())
     }

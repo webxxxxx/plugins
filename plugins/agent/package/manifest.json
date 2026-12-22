@@ -758,7 +758,7 @@
     },
     {
       "name": "projects_list",
-      "desc": "列出工作空间下的项目文件夹、路径、会话数以及活动/选中项目",
+      "desc": "列出工作空间下包含 .scratch 目录的项目文件夹、路径、会话数以及活动/选中项目",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -768,7 +768,7 @@
     },
     {
       "name": "project_create",
-      "desc": "在工作空间根目录下新建项目文件夹；项目名会做路径穿越、非法字符与 Windows 保留名校验",
+      "desc": "在工作空间根目录下新建项目文件夹并初始化 .scratch 目录；项目名会做路径穿越、非法字符与 Windows 保留名校验",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -787,7 +787,7 @@
     },
     {
       "name": "project_rename",
-      "desc": "重命名项目文件夹并更新项目内会话工作区元数据；运行中拒绝",
+      "desc": "重命名包含 .scratch 的项目文件夹并更新项目内会话工作区元数据；运行中拒绝",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -808,7 +808,7 @@
     },
     {
       "name": "project_delete",
-      "desc": "删除项目文件夹及其下会话日志/元数据；运行中拒绝",
+      "desc": "删除包含 .scratch 的项目文件夹及其下会话日志/元数据；运行中拒绝",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -870,7 +870,7 @@
     },
     {
       "name": "session_new",
-      "desc": "新建会话；可传 project 指定工作空间下的项目文件夹，缺省使用当前会话项目/已有项目/默认 default 项目",
+      "desc": "新建会话；可传 project 指定工作空间下包含 .scratch 的项目文件夹，缺省使用当前会话项目/已有项目/默认 default 项目",
       "inputSchema": {
         "type": "object",
         "properties": {

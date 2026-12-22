@@ -1,5 +1,17 @@
 use super::*;
 
+/// 工作空间项目判定：目录本身存在且内部有 `.scratch` 目录。
+pub(super) fn is_project_dir(path: &Path) -> bool {
+    path.is_dir() && path.join(".scratch").is_dir()
+}
+
+
+/// 工作空间根下的指定名称项目判定（校验名称合法性并检查 `.scratch`）。
+pub(super) fn is_workspace_project(root: &Path, name: &str) -> bool {
+    validate_project_name(name).is_ok() && is_project_dir(&root.join(name))
+}
+
+
 impl AgentPlugin {
     pub(super) async fn projects_json(&self) -> Result<Value, String> {
         let names = project_names(&self.workspace)?;
@@ -71,6 +83,10 @@ impl AgentPlugin {
         }
         std::fs::create_dir(&path)
             .map_err(|error| format!("创建项目失败 {}：{error}", path.display()))?;
+        if let Err(error) = std::fs::create_dir(path.join(".scratch")) {
+            let _ = std::fs::remove_dir(&path);
+            return Err(format!("创建项目失败 {}：{error}", path.display()));
+        }
         self.persist_project(&name);
         Ok(json!({
             "ok": true,
@@ -98,8 +114,8 @@ impl AgentPlugin {
             .ok_or_else(|| "name must be a string".to_string())?;
         let name = validate_project_name(name)?;
         let path = self.workspace.join(&name);
-        if !path.is_dir() {
-            return Err(format!("项目不存在：{name}"));
+        if !is_project_dir(&path) {
+            return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         if !reveal_supported() {
             return Err("当前平台不支持在资源管理器中打开文件夹".to_string());
@@ -140,8 +156,8 @@ impl AgentPlugin {
         }
         let old_path = self.workspace.join(&name);
         let new_path = self.workspace.join(&new_name);
-        if !old_path.is_dir() {
-            return Err(format!("项目不存在：{name}"));
+        if !is_project_dir(&old_path) {
+            return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         if new_path.exists() {
             return Err(format!("目标项目已存在：{new_name}"));
@@ -243,8 +259,8 @@ impl AgentPlugin {
             .ok_or_else(|| "name must be a string".to_string())?;
         let name = validate_project_name(name)?;
         let path = self.workspace.join(&name);
-        if !path.is_dir() {
-            return Err(format!("项目不存在：{name}"));
+        if !is_project_dir(&path) {
+            return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         self.runtime.block_on(async {
             let mut active_in_project = false;
