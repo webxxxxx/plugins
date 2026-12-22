@@ -5,6 +5,22 @@ pub(super) fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(".scratch").is_dir()
 }
 
+/// 确保目录包含 `.scratch` 项目标记；返回本次是否新建。
+pub(super) fn ensure_scratch_marker(path: &Path) -> Result<bool, String> {
+    let marker = path.join(".scratch");
+    if marker.is_dir() {
+        return Ok(false);
+    }
+    std::fs::create_dir(&marker)
+        .map_err(|error| format!("初始化项目标记失败 {}：{error}", marker.display()))?;
+    Ok(true)
+}
+
+/// 回滚本次新建的 `.scratch` 标记；只删除空目录。
+pub(super) fn remove_empty_scratch_marker(path: &Path) {
+    let _ = std::fs::remove_dir(path.join(".scratch"));
+}
+
 pub(super) fn arguments_object<'a>(
     arguments: &'a Value,
     allowed: &[&str],
@@ -246,6 +262,7 @@ impl AgentPlugin {
         let path = normalize_project_path(requested)?;
         let projects = self.project_snapshot();
         if let Some(existing) = find_project_by_path(&projects, &path) {
+            ensure_scratch_marker(&path)?;
             self.persist_project(&existing.name);
             return Ok(json!({
                 "ok": true,
@@ -268,15 +285,7 @@ impl AgentPlugin {
                 existing.path.display()
             ));
         }
-        let marker = path.join(".scratch");
-        let created_marker = if marker.is_dir() {
-            false
-        } else {
-            std::fs::create_dir(&marker).map_err(|error| {
-                format!("初始化项目标记失败 {}：{error}", marker.display())
-            })?;
-            true
-        };
+        let created_marker = ensure_scratch_marker(&path)?;
         let project = Project {
             name: name.clone(),
             path: path.clone(),
@@ -285,7 +294,7 @@ impl AgentPlugin {
         next.push(project.clone());
         if let Err(error) = self.commit_projects(next) {
             if created_marker {
-                let _ = std::fs::remove_dir(&marker);
+                remove_empty_scratch_marker(&path);
             }
             return Err(error);
         }
