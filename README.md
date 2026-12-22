@@ -1447,7 +1447,7 @@ package/manifest.json       共享的 id/name/version/protocol/ui/capabilities
 
 ### 6.6 浏览器 UI
 
-页面放在 `package/payload/web/`，由宿主反代到 `/plugin-ui/<id>/<token>/`。用相对路径，不要写死 `/plugin-ui/<id>/`。
+页面放在 `package/payload/web/`，由宿主反代到 `/plugin-ui/<id>/<token>/`。用相对路径，不要写死 `/plugin-ui/<id>/`。页面 URL 里的 UI token 过期或随宿主重启失效时，`plugin-ui.mjs` 收到 RPC 的 HTTP 401 会通过 `POST /api/v1/plugins/<id>/ui-token` 重新申请 token 并重载当前页面（保留查询串与 hash）；token 申请失败时仍抛出原来的 HTTP 401。改 `sdk/web/plugin-ui.mjs` 后运行 `plugin-tools sync` 更新各插件副本。
 
 ```html
 <script type="module">
