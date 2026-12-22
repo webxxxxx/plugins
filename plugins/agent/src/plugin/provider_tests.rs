@@ -216,6 +216,87 @@ fn anthropic_provider_routing_and_native_capability_fallback() {
 }
 
 #[test]
+fn responses_provider_routing_and_native_capability_fallback() {
+    use std::io::Write;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind responses server");
+    let address = listener.local_addr().expect("address");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for stream in listener.incoming().take(1) {
+            let mut stream = stream.expect("accept");
+            let request = read_request(&mut stream);
+            let _ = sender.send(request);
+            let body = concat!(
+                "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+                "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"hello\"}\n\n",
+                "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}],\"usage\":{\"input_tokens\":5,\"output_tokens\":2,\"total_tokens\":7,\"input_tokens_details\":{\"cached_tokens\":1}}}}\n\n"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).expect("write response");
+            stream.flush().expect("flush");
+        }
+    });
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "api_key": "sk-test",
+            "base_url": format!("http://{address}"),
+            "api_format": "responses",
+            "default_model": "deepseek-flash",
+            "models": [
+                {"id": "deepseek-flash"},
+                {"id": "deepseek-v4-pro"},
+                {"id": "custom-native", "api_capabilities": {"responses": {"tool_search": true}}},
+                {"id": "custom-off", "api_capabilities": {"responses": false}}
+            ]
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
+    assert!(plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("deepseek-flash")));
+    assert!(!plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("deepseek-v4-pro")));
+    assert!(plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("custom-native")));
+    assert!(!plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("custom-off")));
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"].as_str().expect("session").to_string();
+    call_json(
+        &mut plugin,
+        "session_set_options",
+        &json!({
+            "session_id": session_id,
+            "provider": "default",
+            "model": "deepseek-flash"
+        }),
+    );
+    call_json(&mut plugin, "chat", &json!({"prompt": "hello responses"}));
+    let _ = wait_idle(&mut plugin);
+    let request = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("responses request");
+    assert!(request.starts_with("POST /responses "), "{request}");
+    assert!(request.contains("\"model\":\"deepseek-flash\""), "{request}");
+    assert!(request.contains("\"input\""), "{request}");
+}
+
+#[test]
 fn model_catalog_metadata_persists_across_restart() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");

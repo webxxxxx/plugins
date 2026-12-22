@@ -6,7 +6,7 @@ use std::time::Duration;
 use agent_core::{
     parse_model_list, AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider, JsonClient,
     JsonClientConfig, ModelError, ModelInfo, ModelProvider, ModelRequest, ModelStream,
-    OpenAiProviderConfig,
+    OpenAiProviderConfig, ResponsesProvider,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -272,10 +272,11 @@ impl ModelProvider for AgentModelProvider {
                     .map_err(|error| ModelError::Provider(error.to_string()))?;
                 provider.stream(request).await
             }
-            ApiFormat::Responses => Err(ModelError::Provider(format!(
-                "provider {} 的 api_format=responses 尚未支持流式调用",
-                request.provider.as_deref().unwrap_or("default")
-            ))),
+            ApiFormat::Responses => {
+                let provider = ResponsesProvider::new(config)
+                    .map_err(|error| ModelError::Provider(error.to_string()))?;
+                provider.stream(request).await
+            }
         }
     }
 }

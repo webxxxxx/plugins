@@ -388,7 +388,7 @@ impl SessionInner {
         let mut context = self.context_messages();
         if self.native_deferred_tools() {
             context.push(Message::system(
-                "宿主工具使用原生延迟加载：host_tools_search 命中工具会以 tool_reference 加载，下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 host_tools_call。",
+                "宿主工具使用原生延迟加载：host_tools_search 命中工具会按当前协议加载（tool_reference 或 tool_search_output），下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 host_tools_call。",
             ));
         }
         context.extend(assemble_context(
