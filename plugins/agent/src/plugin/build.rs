@@ -160,20 +160,25 @@ pub(super) fn build_core(
             host_tool_groups.clone(),
         ));
         host_tool_note = host_resident_note(config);
-        let resident_names = resident_host_tool_names(
-            config,
-            &catalog,
-            context.active_extension_plugins,
-        );
+        let resident_names = resident_host_tool_names(config);
         for tool in catalog
             .clone()
             .resident_tools(Arc::clone(&host_client), &resident_names)
         {
             core_config = core_config.with_tool(tool);
         }
+        let deferred_names: Vec<String> = catalog
+            .entries()
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        let deferred_tools = catalog
+            .clone()
+            .resident_tools(Arc::clone(&host_client), &deferred_names);
         for tool in catalog.meta_tools(Arc::clone(&host_client)) {
             core_config = core_config.with_tool(tool);
         }
+        core_config = core_config.with_deferred_host_tools(deferred_tools);
     }
     let mut system_prompt = build_system_prompt(config, preset, &skills_root, host_tools_available);
     let mut runtime_context = build_runtime_context(config, preset, host_tools_available);
@@ -222,7 +227,7 @@ pub(super) fn build_core(
         .with_shared_workspace(true)
         .with_context_storage(data_dir.join("context"))
         .with_context_policy(context_policy)
-        .with_host_tool_dynamic_activation(config.host_tool_dynamic_activation)
+        .with_host_tool_loading(config.host_tool_loading)
         .with_system_prompt(system_prompt)
         .with_runtime_context(runtime_context)
         .with_workspace_instructions(config.workspace_instructions);

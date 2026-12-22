@@ -543,7 +543,6 @@ impl AgentPlugin {
         let preset = self.current_preset();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let extension_prompt = self.extension_prompt();
-        let active_extension_plugins = self.active_extension_plugins();
         let core = build_core(
             &self.config,
             &self.data_dir,
@@ -559,7 +558,6 @@ impl AgentPlugin {
                 workspace: &self.workspace,
                 host_client: Arc::clone(&self.host_client),
                 extension_prompt: &extension_prompt,
-                active_extension_plugins: &active_extension_plugins,
             },
         )?;
         // 活动会话空闲时立即挂到新核心上，让启用/停用扩展后的语法提示在下一轮就生效；

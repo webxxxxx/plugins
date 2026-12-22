@@ -37,14 +37,6 @@ impl AgentPlugin {
             .unwrap_or_default()
     }
 
-    pub(super) fn active_extension_plugins(&self) -> Vec<String> {
-        self.extensions
-            .lock()
-            .expect("extension registry lock poisoned")
-            .active_host_plugin_ids()
-    }
-
-
     /// 从宿主 `svcd.services` 刷新外部扩展声明；返回模型语法提示是否变化。
     pub(super) fn refresh_extensions_from_host(&self) -> Result<bool, String> {
         let value = self.runtime.block_on(async {

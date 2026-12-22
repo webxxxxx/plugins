@@ -442,7 +442,7 @@ pub(super) fn compose_host_tool_description(
     };
     bound_description(
         &format!(
-            "[{plugin_display}] {purpose}。{effect}；生命周期操作已禁用；调用前先 host_tools_search / host_tools_describe{schema_note}。"
+            "[{plugin_display}] {purpose}。{effect}；生命周期操作已禁用{schema_note}。"
         ),
         400,
     )
@@ -549,29 +549,14 @@ pub(super) fn load_host_tool_catalog_with_client(
     Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))
 }
 
-/// 计算常驻宿主工具名：显式配置优先，其次是来源插件通过 Agent 扩展启用的宿主工具。
-pub(super) fn resident_host_tool_names(
-    config: &Config,
-    catalog: &HostToolCatalog,
-    active_extension_plugins: &[String],
-) -> Vec<String> {
-    let mut names: Vec<String> = config.resident_host_tools.clone();
-    for entry in catalog.entries() {
-        if !active_extension_plugins
-            .iter()
-            .any(|plugin| plugin.eq_ignore_ascii_case(&entry.plugin))
-        {
-            continue;
-        }
-        if names
-            .iter()
-            .any(|name| name == &entry.name || name == &entry.display_name)
-        {
-            continue;
-        }
-        names.push(entry.display_name.clone());
-    }
-    names.into_iter().take(HOST_RESIDENT_TOOL_LIMIT).collect()
+/// 计算常驻宿主工具名：只使用显式配置（默认仅 svcd.services），其余走加载策略。
+pub(super) fn resident_host_tool_names(config: &Config) -> Vec<String> {
+    config
+        .resident_host_tools
+        .iter()
+        .take(HOST_RESIDENT_TOOL_LIMIT)
+        .cloned()
+        .collect()
 }
 
 pub(super) fn host_resident_note(config: &Config) -> Option<String> {

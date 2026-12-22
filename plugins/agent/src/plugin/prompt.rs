@@ -15,11 +15,23 @@ pub(super) fn build_system_prompt(
 - 若你是被委派的子代理，最终回答会自动回传给父会话；父会话看不到完整转录、工具输出与推理。最终回答必须包含完整结果和证据；如需调用 suggest_next_steps，应在最终回答之前调用，不要把完整汇报只放在带工具调用的消息里再补一句收尾，否则父会话只能收到最后那句收尾。\n\
 - 文件与命令工具遵守运行时权限说明中的模式与路径限制。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
-- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，先搜索工具目录；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.call 不可用。\n\
+- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用目录搜索/描述/调用或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.call 不可用。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
     if host_tools_available {
-        prompt.push_str("\n\n宿主工具目录：先 host_tools_search 搜索，再 host_tools_describe 查看 inputSchema，最后 host_tools_call 调用；不要猜 canonical 名。");
+        let guidance = match config.host_tool_loading {
+            HostToolLoading::Search => {
+                "宿主工具目录：先 host_tools_search 搜索（结果携带命中工具的 input_schema，超出预算时用 host_tools_describe 查看），再用 host_tools_call 调用；不要猜 canonical 名。"
+            }
+            HostToolLoading::Upfront => {
+                "宿主工具已前置加载到工具列表，可直接按可读名调用；也可用 host_tools_search 查看目录、host_tools_describe 查看完整 inputSchema，或用 host_tools_call 兜底。"
+            }
+            HostToolLoading::Auto { .. } => {
+                "宿主工具按模型窗口自动选择加载方式：若工具列表已包含宿主工具则直接调用；否则先 host_tools_search 搜索（结果携带 input_schema，缺失时用 host_tools_describe 查看），再用 host_tools_call 调用；不要猜 canonical 名。"
+            }
+        };
+        prompt.push_str("\n\n");
+        prompt.push_str(guidance);
     }
     if skills_root.as_ref().is_some_and(|root| root.is_dir()) {
         prompt.push_str("\n\n可用技能见 Skill 工具描述中的技能目录；技能正文通过 Skill 工具按需加载。");
@@ -66,7 +78,17 @@ pub(super) fn build_runtime_context(
             "未启用"
         },
         if host_tools_available {
-            "已启用（host_tools_search / host_tools_describe / host_tools_call）"
+            match config.host_tool_loading {
+                HostToolLoading::Search => {
+                    "已启用（搜索加载：host_tools_search / host_tools_describe / host_tools_call）"
+                }
+                HostToolLoading::Upfront => {
+                    "已启用（全部前置加载；host_tools_search / host_tools_describe / host_tools_call 兜底）"
+                }
+                HostToolLoading::Auto { .. } => {
+                    "已启用（按模型窗口自动选择加载；host_tools_search / host_tools_describe / host_tools_call）"
+                }
+            }
         } else {
             "未启用"
         },

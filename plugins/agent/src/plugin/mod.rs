@@ -6,7 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput,
+    HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolLoading,
+    HostToolProjectRule, ImageInput,
     JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
     ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
@@ -439,8 +440,6 @@ struct CoreBuildContext<'a> {
     host_client: Arc<SvcdPluginClient>,
     /// 只来自 active 扩展的结构化语法贡献；由调用方算好后传入。
     extension_prompt: &'a str,
-    /// active 外部扩展的来源插件 id；其宿主工具自动作为常驻工具注册。
-    active_extension_plugins: &'a [String],
 }
 
 

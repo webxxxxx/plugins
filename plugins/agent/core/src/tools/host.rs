@@ -370,7 +370,6 @@ impl HostToolCatalog {
         vec![
             Arc::new(HostToolsSearchTool {
                 catalog: Arc::clone(&self),
-                client: Arc::clone(&client),
             }),
             Arc::new(HostToolsDescribeTool {
                 catalog: Arc::clone(&self),
@@ -436,7 +435,6 @@ fn normalized_target_name(arguments: &Value) -> Option<&str> {
 
 struct HostToolsSearchTool {
     catalog: Arc<HostToolCatalog>,
-    client: Arc<SvcdPluginClient>,
 }
 
 #[async_trait]
@@ -444,7 +442,7 @@ impl Tool for HostToolsSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_search",
-            "搜索宿主工具目录（插件能力、flow、svcd 管理工具），返回 canonical/可读名与摘要；找到后用 host_tools_describe 看 inputSchema，再 host_tools_call 调用。生命周期、agent 自身能力与 mcp.call 不在此目录。",
+            "搜索宿主工具目录（插件能力、flow、svcd 管理工具），返回 canonical/可读名、摘要与 input_schema（超出输出预算时标记 input_schema_omitted，改用 host_tools_describe）；调用统一使用 host_tools_call。生命周期、agent 自身能力与 mcp.call 不在此目录。",
             json!({
                 "type": "object",
                 "properties": {
@@ -550,7 +548,7 @@ impl Tool for HostToolsSearchTool {
             .iter()
             .take(limit)
             .map(|(entry, _)| {
-                json!({
+                let mut tool = json!({
                     "name": entry.name,
                     "display_name": entry.display_name,
                     "plugin": entry.plugin,
@@ -560,7 +558,13 @@ impl Tool for HostToolsSearchTool {
                     "effect": entry.effect(),
                     "has_schema": entry.schema_usable(),
                     "schema_degraded": entry.schema_degraded,
-                })
+                });
+                if entry.schema_usable() {
+                    if let Some(object) = tool.as_object_mut() {
+                        object.insert("input_schema".to_string(), entry.input_schema.clone());
+                    }
+                }
+                tool
             })
             .collect();
         let alternatives: Vec<Value> = self
@@ -577,23 +581,22 @@ impl Tool for HostToolsSearchTool {
             })
             .collect();
         let mut truncated = total_matched > tools.len();
-        let payload = |tools: &[Value], truncated: bool, activation: Option<&Value>| {
-            let activated_any = activation
-                .and_then(|activation| activation.get("activated"))
-                .and_then(Value::as_array)
-                .is_some_and(|items| !items.is_empty());
+        let payload = |tools: &[Value], truncated: bool| {
+            let missing_schema = tools.iter().any(|tool| tool.get("input_schema").is_none());
             let hint = if tools.is_empty() && !alternatives.is_empty() {
                 "没有匹配的宿主工具；其中部分宿主工具已由原生工具取代，请直接使用 alternatives 中的 replaced_by。"
             } else if tools.is_empty() {
                 "没有匹配的宿主工具；请尝试更短的关键词，或去掉 plugin/read_only 过滤后重试。"
-            } else if activated_any {
-                "命中工具已激活到当前会话，下一步可直接按 display_name 调用；也可用 host_tools_describe 查看 schema，或用 host_tools_call 兜底。"
+            } else if missing_schema && truncated {
+                "结果已截断，且部分命中未携带 input_schema；请缩小搜索范围，并用 host_tools_describe 查看 inputSchema，再用 host_tools_call 调用。"
+            } else if missing_schema {
+                "部分结果未携带 input_schema；请用 host_tools_describe 查看 inputSchema，再用 host_tools_call 调用。"
             } else if truncated {
-                "结果已截断；可用更具体的关键词或 plugin 过滤缩小范围。查看 schema 用 host_tools_describe，调用用 host_tools_call。"
+                "结果已截断；可用更具体的关键词或 plugin 过滤缩小范围。已返回结果可用 input_schema，调用使用 host_tools_call。"
             } else {
-                "使用 host_tools_describe 查看完整 inputSchema，再用 host_tools_call 调用。"
+                "命中工具已包含 input_schema；确认参数后用 host_tools_call 调用。"
             };
-            let mut body = json!({
+            json!({
                 "ok": true,
                 "query": query,
                 "plugin": plugin,
@@ -604,48 +607,33 @@ impl Tool for HostToolsSearchTool {
                 "tools": tools,
                 "alternatives": alternatives,
                 "hint": hint,
-            });
-            if let Some(activation) = activation {
-                if let Some(object) = body.as_object_mut() {
-                    object.insert("activation".to_string(), activation.clone());
-                }
-            }
-            body
+            })
         };
-        while tools.len() > 1
-            && serde_json::to_string(&payload(&tools, truncated, None))
-                .map(|text| text.len())
-                .unwrap_or(0)
-                > MAX_SEARCH_OUTPUT_BYTES
-        {
-            tools.pop();
-            truncated = true;
-        }
-        let mut activation = None;
-        if let Some(activator) = &context.tool_activator {
-            let names: Vec<String> = tools
-                .iter()
-                .filter_map(|item| item.get("name").and_then(Value::as_str).map(str::to_string))
-                .collect();
-            let candidates =
-                Arc::clone(&self.catalog).resident_tools(Arc::clone(&self.client), &names);
-            let outcome = activator.activate(candidates);
-            let activated: HashSet<String> = outcome.activated.iter().cloned().collect();
-            for item in &mut tools {
-                if let Some(object) = item.as_object_mut() {
-                    let is_activated = object
-                        .get("display_name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|name| activated.contains(name));
-                    object.insert("activated".to_string(), json!(is_activated));
-                }
+        loop {
+            let over_budget = serde_json::to_string(&payload(&tools, truncated))
+                .map(|text| text.len() > MAX_SEARCH_OUTPUT_BYTES)
+                .unwrap_or(false);
+            if !over_budget {
+                break;
             }
-            activation = Some(json!({
-                "activated": outcome.activated,
-                "limit_reached": outcome.limit_reached,
-            }));
+            if let Some(index) = tools
+                .iter()
+                .rposition(|tool| tool.get("input_schema").is_some())
+            {
+                if let Some(object) = tools[index].as_object_mut() {
+                    object.remove("input_schema");
+                    object.insert("input_schema_omitted".to_string(), json!(true));
+                }
+                continue;
+            }
+            if tools.len() > 1 {
+                tools.pop();
+                truncated = true;
+                continue;
+            }
+            break;
         }
-        let text = serde_json::to_string(&payload(&tools, truncated, activation.as_ref()))
+        let text = serde_json::to_string(&payload(&tools, truncated))
             .map_err(|error| ToolError::Failed(format!("搜索结果序列化失败：{error}")))?;
         Ok(ToolOutput::success(text))
     }
@@ -660,7 +648,7 @@ impl Tool for HostToolsDescribeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_describe",
-            "查看宿主工具的完整描述与 inputSchema；name 可用 canonical 名或 display_name。",
+            "查看宿主工具的完整描述与 inputSchema；搜索结果未带 input_schema 或需要完整描述时使用；name 可用 canonical 名或 display_name。",
             json!({
                 "type": "object",
                 "properties": {
@@ -728,7 +716,7 @@ impl Tool for HostToolsCallTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_call",
-            "调用宿主工具目录中允许的工具；name 可用 canonical 名或 display_name，arguments 必须是 JSON 对象。",
+            "调用宿主工具目录中允许的工具（也是搜索模式下的固定调用入口）；name 可用 canonical 名或 display_name，arguments 必须是 JSON 对象。",
             json!({
                 "type": "object",
                 "properties": {

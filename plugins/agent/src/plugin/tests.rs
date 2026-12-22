@@ -3498,7 +3498,7 @@
         assert!(read.description.contains("[WebXUI 页面管理]"));
         assert!(read.description.contains("只读，自动放行"));
         assert!(read.description.contains("生命周期操作"));
-        assert!(read.description.contains("host_tools_search"));
+        assert!(!read.description.contains("host_tools_search"));
         assert!(read.description.chars().count() <= 400);
         assert_eq!(read.input_schema["type"], "object");
         assert_eq!(read.input_schema["required"], json!(["project"]));
@@ -3730,35 +3730,11 @@
     }
 
     #[test]
-    fn active_extension_plugins_auto_resident_their_host_tools() {
-        let catalog = HostToolCatalog::new(
-            vec![
-                HostToolEntry::new(
-                    "deck.context",
-                    "deck",
-                    "Deck 上下文",
-                    json!({"type": "object"}),
-                    ToolPermission::ReadOnly,
-                    vec![],
-                ),
-                HostToolEntry::new(
-                    "other.run",
-                    "other",
-                    "其它插件工具",
-                    json!({"type": "object"}),
-                    ToolPermission::ReadOnly,
-                    vec![],
-                ),
-            ],
-            ".",
-        );
+    fn resident_host_tools_are_explicit_and_do_not_auto_add_extension_tools() {
         let config = Config::default();
-        let names = resident_host_tool_names(&config, &catalog, &["deck".to_string()]);
-        assert!(names.contains(&"svcd.services".to_string()));
-        assert!(names.iter().any(|name| name == "deck_context"));
-        assert!(!names.iter().any(|name| name.starts_with("other")));
-        let none = resident_host_tool_names(&config, &catalog, &[]);
-        assert!(!none.iter().any(|name| name.starts_with("deck_")));
+        let names = resident_host_tool_names(&config);
+        assert_eq!(names, vec!["svcd.services".to_string()]);
+        assert!(!names.iter().any(|name| name.starts_with("deck_")));
     }
 
     #[test]

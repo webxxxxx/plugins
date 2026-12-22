@@ -99,7 +99,6 @@ impl AgentPlugin {
         let host_tools_pending = defer_host_tools && config.host_tools;
         let extensions = ExtensionRegistry::load(data_dir)?;
         let extension_prompt = extensions.model_prompt().unwrap_or_default();
-        let active_extension_plugins = extensions.active_host_plugin_ids();
         let extension_host_pending = defer_host_tools;
         let initial_config = if host_tools_pending {
             let mut initial = config.clone();
@@ -123,7 +122,6 @@ impl AgentPlugin {
                 workspace: &workspace,
                 host_client: Arc::clone(&host_client),
                 extension_prompt: &extension_prompt,
-                active_extension_plugins: &active_extension_plugins,
             },
         )?;
         Ok(Self {

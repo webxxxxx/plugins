@@ -205,7 +205,6 @@ impl AgentPlugin {
         if is_active {
             let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
             let extension_prompt = self.extension_prompt();
-            let active_extension_plugins = self.active_extension_plugins();
             let new_core = build_core(
                 &self.config,
                 &self.data_dir,
@@ -221,7 +220,6 @@ impl AgentPlugin {
                     workspace: &self.workspace,
                     host_client: Arc::clone(&self.host_client),
                     extension_prompt: &extension_prompt,
-                    active_extension_plugins: &active_extension_plugins,
                 },
             )?;
             self.apply_active_preset(&mut state, &preset, new_core)?;
@@ -277,7 +275,6 @@ impl AgentPlugin {
         let preset = find_preset(&state, id).ok_or_else(|| format!("预设不存在：{id}"))?;
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let extension_prompt = self.extension_prompt();
-        let active_extension_plugins = self.active_extension_plugins();
         let core = build_core(
             &self.config,
             &self.data_dir,
@@ -293,7 +290,6 @@ impl AgentPlugin {
                 workspace: &self.workspace,
                 host_client: Arc::clone(&self.host_client),
                 extension_prompt: &extension_prompt,
-                active_extension_plugins: &active_extension_plugins,
             },
         )?;
         self.apply_active_preset(&mut state, &preset, core)?;

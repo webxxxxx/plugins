@@ -16,6 +16,7 @@ use crate::session::{Session, SessionDeps};
 use crate::skills::{DirectorySkillSource, SkillCatalogSource, SkillSource, SkillTool};
 use crate::store::{JsonlSessionStore, SessionMeta, SessionRecord, SessionStore};
 use crate::tool::{Tool, ToolRegistry};
+use crate::tool_loading::HostToolLoading;
 use crate::tools::plugin::{PluginTool, SvcdPluginClient};
 use crate::tools::subagent::SubagentTool;
 
@@ -55,8 +56,10 @@ pub struct CoreConfig {
     context_storage: Option<PathBuf>,
     /// 额外允许的子代理/文件工作区根目录（canonicalize 后生效）。
     workspace_roots: Vec<PathBuf>,
-    /// 是否允许 host_tools_search 动态激活工具（默认关闭以保持工具目录前缀稳定）。
-    host_tool_dynamic_activation: bool,
+    /// 宿主工具加载策略（搜索、前置加载或按窗口百分比自动）。
+    host_tool_loading: HostToolLoading,
+    /// 可按策略前置加载的宿主工具；搜索模式下只通过元工具访问。
+    deferred_host_tools: Vec<Arc<dyn Tool>>,
 }
 
 impl CoreConfig {
@@ -85,7 +88,8 @@ impl CoreConfig {
             tool_groups: Vec::new(),
             context_storage: None,
             workspace_roots: Vec::new(),
-            host_tool_dynamic_activation: false,
+            host_tool_loading: HostToolLoading::default(),
+            deferred_host_tools: Vec::new(),
         }
     }
 
@@ -95,9 +99,15 @@ impl CoreConfig {
         self
     }
 
-    /// 是否允许 host_tools_search 将命中工具动态激活进当前会话（默认关闭）。
-    pub fn with_host_tool_dynamic_activation(mut self, enabled: bool) -> Self {
-        self.host_tool_dynamic_activation = enabled;
+    /// 设置宿主工具加载策略。
+    pub fn with_host_tool_loading(mut self, loading: HostToolLoading) -> Self {
+        self.host_tool_loading = loading;
+        self
+    }
+
+    /// 设置可按加载策略前置暴露的宿主工具（搜索模式下不进入顶层工具列表）。
+    pub fn with_deferred_host_tools(mut self, tools: Vec<Arc<dyn Tool>>) -> Self {
+        self.deferred_host_tools = tools;
         self
     }
 
@@ -337,7 +347,8 @@ impl Core {
             workspace_instructions: config.workspace_instructions,
             shared_workspace: config.shared_workspace,
             tool_groups: config.tool_groups,
-            host_tool_dynamic_activation: config.host_tool_dynamic_activation,
+            host_tool_loading: config.host_tool_loading,
+            deferred_host_tools: config.deferred_host_tools,
             context_storage: config.context_storage,
             job_manager,
             workspace_roots: config.workspace_roots,

@@ -5,7 +5,7 @@
   "approval_timeout_secs": 300,
   "web_tools": true,
   "host_tools": true,
-  "host_tool_dynamic_activation": false,
+  "host_tool_loading": "search",
   "tool_groups": [],
   "resident_host_tools": ["svcd.services"],
   "host_tool_projects": [],

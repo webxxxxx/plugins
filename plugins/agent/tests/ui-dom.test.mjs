@@ -3317,6 +3317,8 @@ await runCheck(
         text.includes('host_tools_search') &&
         text.includes('host_tools_describe') &&
         text.includes('host_tools_call') &&
+        text.includes('host_tool_loading') &&
+        text.includes('auto:N%') &&
         text.includes('*.start') &&
         text.includes('mcp.call'),
     );

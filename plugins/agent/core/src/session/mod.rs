@@ -38,9 +38,10 @@ use crate::store::{
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
 use crate::tool::{
-    suggest_tool_names, SessionToolActivator, Tool, ToolActivation, ToolCall, ToolContext,
-    ToolError, ToolPermission, ToolRegistry, ToolSpec,
+    suggest_tool_names, Tool, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry,
+    ToolSpec,
 };
+use crate::tool_loading::HostToolLoading;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// 同一批并发安全工具调用同时在飞的上限。
@@ -87,8 +88,10 @@ pub(crate) struct SessionDeps {
     pub(crate) workspace_instructions: bool,
     pub(crate) shared_workspace: bool,
     pub(crate) tool_groups: Vec<String>,
-    /// 是否允许 host_tools_search 将命中工具动态激活到本会话（默认关闭）。
-    pub(crate) host_tool_dynamic_activation: bool,
+    /// 宿主工具加载策略。
+    pub(crate) host_tool_loading: HostToolLoading,
+    /// 可按策略前置加载的宿主工具（搜索模式下通过固定元工具访问）。
+    pub(crate) deferred_host_tools: Vec<Arc<dyn Tool>>,
     pub(crate) context_storage: Option<PathBuf>,
     pub(crate) job_manager: Arc<JobManager>,
     pub(crate) workspace_roots: Vec<PathBuf>,
@@ -121,8 +124,8 @@ pub(crate) struct SessionInner {
     request_anchor: StdMutex<Option<RequestAnchor>>,
     steering_queue: StdMutex<Vec<Message>>,
     system_messages: Vec<Message>,
-    /// 本会话运行期激活的宿主工具；不持久化、不影响其他会话。
-    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
+    /// 本会话解析后的宿主工具加载结果（true=全部前置）；首次解析后会话内固定。
+    host_tool_upfront: StdMutex<Option<bool>>,
     /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
     context_dir: Option<PathBuf>,
     /// 当前会话 spill 存储；未配置上下文存储时为 None。
@@ -135,7 +138,6 @@ pub(crate) struct SessionInner {
     recent_tool_outputs: StdMutex<VecDeque<RecentToolOutput>>,
 }
 
-const MAX_ACTIVATED_TOOLS: usize = 8;
 const RECENT_TOOL_OUTPUTS_LIMIT: usize = 64;
 
 #[derive(Clone)]
@@ -146,42 +148,6 @@ struct RecentToolOutput {
     spill_path: PathBuf,
     tool_call_id: String,
     recorded_at: Instant,
-}
-
-struct SessionDynamicActivator {
-    activated_tools: Arc<StdMutex<BTreeMap<String, Arc<dyn Tool>>>>,
-    registry: Arc<ToolRegistry>,
-    workspace: PathBuf,
-    read_only: bool,
-}
-
-impl SessionToolActivator for SessionDynamicActivator {
-    fn activate(&self, tools: Vec<Arc<dyn Tool>>) -> ToolActivation {
-        let mut activation = ToolActivation::default();
-        let mut store = self
-            .activated_tools
-            .lock()
-            .expect("activated tools lock poisoned");
-        for tool in tools {
-            let spec = tool.spec();
-            if self.read_only && tool.permission().requires_write() {
-                continue;
-            }
-            if !tool.applies_to(&self.workspace) {
-                continue;
-            }
-            if self.registry.get(&spec.name).is_some() || store.contains_key(&spec.name) {
-                continue;
-            }
-            if store.len() >= MAX_ACTIVATED_TOOLS {
-                activation.limit_reached = true;
-                break;
-            }
-            store.insert(spec.name.clone(), tool);
-            activation.activated.push(spec.name);
-        }
-        activation
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -410,11 +376,20 @@ impl SessionInner {
             self.deps
                 .tools
                 .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
-        let activated = self
-            .activated_tools
-            .lock()
-            .expect("activated tools lock poisoned");
-        for tool in activated.values() {
+        if self.host_tools_upfront() {
+            for spec in self.deferred_tool_specs(&specs) {
+                specs.push(spec);
+            }
+        }
+        specs.sort_by(|left, right| left.name.cmp(&right.name));
+        specs
+    }
+
+    /// 可延迟宿主工具定义：按当前会话工作区、只读与去重过滤，用于 token 估算和前置加载。
+    fn deferred_tool_specs(&self, base: &[ToolSpec]) -> Vec<ToolSpec> {
+        let read_only = self.effective_read_only();
+        let mut specs = Vec::new();
+        for tool in &self.deps.deferred_host_tools {
             if !tool.applies_to(&self.workspace) {
                 continue;
             }
@@ -422,12 +397,59 @@ impl SessionInner {
                 continue;
             }
             let spec = tool.spec();
-            if !specs.iter().any(|existing| existing.name == spec.name) {
-                specs.push(spec);
+            if base.iter().any(|existing| existing.name == spec.name)
+                || specs.iter().any(|existing: &ToolSpec| existing.name == spec.name)
+            {
+                continue;
             }
+            specs.push(spec);
         }
         specs.sort_by(|left, right| left.name.cmp(&right.name));
         specs
+    }
+
+    /// 按会话首次解析加载策略并在会话内固定，避免中途切换顶层工具列表。
+    pub(super) fn host_tools_upfront(&self) -> bool {
+        if self.deps.deferred_host_tools.is_empty() {
+            return false;
+        }
+        {
+            let resolved = self
+                .host_tool_upfront
+                .lock()
+                .expect("host tool loading lock poisoned");
+            if let Some(value) = *resolved {
+                return value;
+            }
+        }
+        let read_only = self.effective_read_only();
+        let base = self
+            .deps
+            .tools
+            .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
+        let deferred = self.deferred_tool_specs(&base);
+        let deferred_tokens = crate::context::estimate_request_tokens(&[], &deferred);
+        let upfront = self
+            .deps
+            .host_tool_loading
+            .should_load_upfront(deferred_tokens, self.context_policy().context_window);
+        *self
+            .host_tool_upfront
+            .lock()
+            .expect("host tool loading lock poisoned") = Some(upfront);
+        upfront
+    }
+
+    /// 前置加载模式下按名称查找可延迟宿主工具。
+    pub(super) fn deferred_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        if !self.host_tools_upfront() {
+            return None;
+        }
+        self.deps
+            .deferred_host_tools
+            .iter()
+            .find(|tool| tool.spec().name == name)
+            .cloned()
     }
 
     fn close(&self) {

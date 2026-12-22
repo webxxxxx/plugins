@@ -168,10 +168,15 @@ async fn host_tool_search_keeps_model_tool_catalog_stable() {
         serde_json::from_str(&tool_message_content(&requests[1], "search-1"))
             .expect("search result json");
     assert_eq!(search_content["tools"][0]["name"], "webxui.list_pages");
-    assert!(search_content["tools"][0].get("activated").is_none());
+    assert_eq!(
+        search_content["tools"][0]["input_schema"]["required"],
+        json!(["project"])
+    );
+    assert!(search_content["tools"][0].get("activation").is_none());
     assert!(search_content.get("activation").is_none());
+    assert!(search_content.get("activated").is_none());
     let hint = search_content["hint"].as_str().expect("search hint");
-    assert!(hint.contains("host_tools_describe"));
+    assert!(hint.contains("input_schema"));
     assert!(hint.contains("host_tools_call"));
     assert!(!hint.contains("已激活"));
 
@@ -180,5 +185,81 @@ async fn host_tool_search_keeps_model_tool_catalog_stable() {
         call_content.contains("ok:\"webxui.list_pages\""),
         "host_tools_call must execute through host mcp.call: {call_content}"
     );
+    assert_eq!(host_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn host_tool_search_keeps_schema_within_budget_and_can_still_call() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let host_calls = Arc::new(AtomicUsize::new(0));
+    let host_counter = Arc::clone(&host_calls);
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |_service, _capability, arguments| {
+            host_counter.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({
+                "content": [{
+                    "type": "text",
+                    "text": format!("ok:{}", arguments["tool"])
+                }],
+                "isError": false
+            }))
+        },
+    ));
+    let mut schema = json!({"type": "object", "properties": {}, "required": []});
+    for index in 0..120 {
+        schema["properties"][format!("field_{index}")] = json!({
+            "type": "string",
+            "description": "x".repeat(120)
+        });
+    }
+    let catalog = HostToolCatalog::new(
+        vec![HostToolEntry::new(
+            "huge.tool",
+            "huge",
+            "带大 schema 的工具",
+            schema,
+            ToolPermission::ReadOnly,
+            vec![],
+        )],
+        temp.path(),
+    );
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "search-1",
+            "host_tools_search",
+            json!({"query": "huge"}).to_string(),
+        )]),
+        Step::Tool(vec![ToolCall::new(
+            "call-1",
+            "host_tools_call",
+            json!({"name": "huge.tool", "arguments": {}}).to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let mut config = CoreConfig::new(provider.clone()).with_data_dir(temp.path().join("data"));
+    for tool in Arc::new(catalog).meta_tools(Arc::clone(&client)) {
+        config = config.with_tool(tool);
+    }
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events = run_turn(&session, "hello").await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let content = tool_message_content(&requests[1], "search-1");
+    assert!(content.len() <= 16 * 1024, "search output bytes: {}", content.len());
+    let search_content: Value = serde_json::from_str(&content).expect("search result json");
+    assert!(search_content["tools"][0].get("input_schema").is_none());
+    assert_eq!(search_content["tools"][0]["input_schema_omitted"], true);
+    let hint = search_content["hint"].as_str().expect("search hint");
+    assert!(hint.contains("host_tools_describe"));
+    assert!(hint.contains("host_tools_call"));
+    let call_content = tool_message_content(&requests[2], "call-1");
+    assert!(call_content.contains("ok:\"huge.tool\""), "{call_content}");
     assert_eq!(host_calls.load(Ordering::SeqCst), 1);
 }

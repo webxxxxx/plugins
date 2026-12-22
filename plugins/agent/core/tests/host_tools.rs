@@ -143,7 +143,8 @@ async fn search_ranks_filters_and_bounds_results() {
     assert_eq!(result["tools"][0]["read_only"], true);
     assert_eq!(result["tools"][0]["effect"], "read");
     assert_eq!(result["tools"][0]["has_schema"], true);
-    assert!(result["hint"].as_str().unwrap().contains("host_tools_describe"));
+    assert!(result["tools"][0].get("input_schema").is_some());
+    assert!(result["hint"].as_str().unwrap().contains("host_tools_call"));
 
     let result = search(&tools, &context, json!({"query": "pages"})).await;
     assert_eq!(result["total_matched"], 2);

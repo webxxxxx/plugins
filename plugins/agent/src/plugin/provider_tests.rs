@@ -103,6 +103,34 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
 }
 
 #[test]
+fn host_tool_loading_prompt_guidance_matches_mode() {
+    let preset = standard_preset();
+    let search = build_system_prompt(&Config::default(), &preset, &None, true);
+    assert!(search.contains("host_tools_search"));
+    assert!(search.contains("input_schema"));
+    let upfront = build_system_prompt(
+        &Config {
+            host_tool_loading: HostToolLoading::Upfront,
+            ..Config::default()
+        },
+        &preset,
+        &None,
+        true,
+    );
+    assert!(upfront.contains("前置加载"));
+    let auto = build_system_prompt(
+        &Config {
+            host_tool_loading: HostToolLoading::Auto { percent: 10 },
+            ..Config::default()
+        },
+        &preset,
+        &None,
+        true,
+    );
+    assert!(auto.contains("自动选择加载方式"));
+}
+
+#[test]
 fn model_catalog_metadata_persists_across_restart() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");

@@ -46,11 +46,11 @@
       "description": "启用后通过宿主 local MCP server 拉取宿主工具目录，并注册 host_tools_search / host_tools_describe / host_tools_call 元工具按需搜索与调用宿主插件能力、flow 与 svcd 管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.call。关闭后不加载任何宿主 local 工具。"
     },
     {
-      "key": "host_tool_dynamic_activation",
-      "label": "动态激活宿主工具",
-      "type": "bool",
-      "default": false,
-      "description": "开启后 host_tools_search 会把命中的宿主工具自动注册到当前会话的模型工具列表（按可读名直接调用，单会话上限 8 个、不持久化，搜索结果带 activated 与 activation 字段）；关闭时只搜索，统一通过 host_tools_describe / host_tools_call 调用，保持工具定义前缀稳定以复用 prompt cache。默认关闭。"
+      "key": "host_tool_loading",
+      "label": "宿主工具加载策略",
+      "type": "string",
+      "default": "search",
+      "description": "search（默认）：只注册常驻工具与固定 host_tools_search/describe/call 元工具，搜索返回 input_schema，顶层工具列表稳定；upfront：把可用宿主工具定义全部前置进顶层工具列表；auto / auto:N%（auto 等价 auto:10%）：按可延迟宿主工具定义估算 token 与当前会话模型 context_window 的百分比比较，低于阈值全部 upfront，达到阈值启用搜索，会话内固定。"
     },
     {
       "key": "tool_groups",
@@ -71,7 +71,7 @@
       },
       "maxItems": 16,
       "default": ["svcd.services"],
-      "description": "以可读名直接注册到模型工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认仅 svcd.services。来源插件通过 Agent 扩展启用后，其宿主工具（例如 Deck 启用后）会自动加入常驻列表，无需在这里硬编码工具名。上限 16 个，超出部分继续通过 host_tools_search 搜索调用。"
+      "description": "以可读名直接注册到模型工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认仅 svcd.services。Deck 等高频宿主工具需通过本配置或 Agent 预设显式常驻，其余通过 host_tool_loading 策略搜索/调用。上限 16 个，超出部分继续通过 host_tools_search 搜索调用。"
     },
     {
       "key": "host_tool_projects",
