@@ -2154,7 +2154,6 @@ await runCheck(
   browser,
   `setTimeout(async () => {
     const body = document.body;
-    localStorage.setItem('deck.panel.pinned.v1', '1');
     window.postMessage(
       {
         source: 'agent-host',
@@ -2164,6 +2163,7 @@ await runCheck(
         workspace: 'D:\\\\work\\\\proj',
         theme: 'light',
         locale: 'zh-CN',
+        pinned: true,
       },
       '*',
     );
@@ -2181,28 +2181,26 @@ await runCheck(
     const initialOn = Boolean(
       pin?.classList.contains('active') &&
         pin.getAttribute('aria-pressed') === 'true' &&
-        messages().some((message) => message.type === 'pin' && message.pinned === true),
+        !messages().some((message) => message.type === 'pin'),
     );
     pin?.click();
     await new Promise((r) => setTimeout(r, 50));
     const off = Boolean(
       !pin?.classList.contains('active') &&
         pin.getAttribute('aria-pressed') === 'false' &&
-        localStorage.getItem('deck.panel.pinned.v1') === '0' &&
         messages().some((message) => message.type === 'pin' && message.pinned === false),
     );
     pin?.click();
     await new Promise((r) => setTimeout(r, 50));
     const onAgain = Boolean(
       pin?.classList.contains('active') &&
-        localStorage.getItem('deck.panel.pinned.v1') === '1' &&
-        messages().filter((message) => message.type === 'pin' && message.pinned === true).length >= 2,
+        messages().filter((message) => message.type === 'pin' && message.pinned === true).length === 1,
     );
     document.getElementById('close_button')?.click();
     await new Promise((r) => setTimeout(r, 50));
     const closed = Boolean(
-      !pin?.classList.contains('active') &&
-        localStorage.getItem('deck.panel.pinned.v1') === '0' &&
+      pin?.classList.contains('active') &&
+        pin.getAttribute('aria-pressed') === 'true' &&
         messages().some((message) => message.type === 'close'),
     );
     body.dataset.pinbutton = String(

@@ -4270,7 +4270,7 @@ await runCheck(
     const manualClosed = Boolean(
       !document.querySelector('.agent-panel-overlay') &&
         !document.querySelector('.agent-panel-frame') &&
-        document.querySelector(
+        !document.querySelector(
           '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
         ) &&
         composer()?.querySelector(
@@ -5513,95 +5513,124 @@ await runCheck(
         '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
       );
     const input = () => document.querySelector('[data-a2ui-id="prompt_input"] textarea');
-    const summaryFrame = document.querySelector('.agent-panel-summary-frame');
-    const topbarWhenHidden = Boolean(topEntry() && composerEntry() && summaryFrame);
-    summaryFrame?.contentWindow?.__sendPanelMessage?.({
+    const initPinned = () => {
+      try {
+        const received = JSON.parse(
+          document.querySelector('.agent-panel-frame')?.contentDocument?.body?.dataset
+            .received ?? '[]',
+        );
+        return received.filter((item) => item.type === 'init').at(-1)?.pinned;
+      } catch {
+        return null;
+      }
+    };
+    const panelVisible = Boolean(
+      composerEntry() &&
+        document.querySelector('.agent-panel-summary-frame') &&
+        !topEntry(),
+    );
+    composerEntry()?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const drawerOpened = Boolean(
+      document.querySelector('.agent-panel-overlay') &&
+        document.querySelector('.agent-panel-frame') &&
+        composerEntry(),
+    );
+    document.querySelector('.agent-panel-frame')?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
       type: 'pin',
       pinned: true,
     });
+    await new Promise((r) => setTimeout(r, 100));
+    const pinKeepsPanel = Boolean(
+      document.querySelector('.agent-panel-overlay') && composerEntry() && !topEntry(),
+    );
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    const drawerClosedKeepsPanel = Boolean(
+      !document.querySelector('.agent-panel-overlay') &&
+        composerEntry() &&
+        !topEntry(),
+    );
+    composerEntry()?.click();
     await new Promise((r) => setTimeout(r, 650));
-    let iframe = document.querySelector('.agent-panel-frame');
-    const pinOpensPanel = Boolean(
-      document.querySelector('.agent-panel-overlay') && iframe && !topEntry(),
+    const pinSurvivesDrawerClose = Boolean(
+      document.querySelector('.agent-panel-overlay') && initPinned() === true,
     );
     input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     input()?.focus();
     await new Promise((r) => setTimeout(r, 180));
-    const pinnedStays = Boolean(document.querySelector('.agent-panel-overlay'));
-    const secondSession = [...document.querySelectorAll('.agent-session-row')].find((row) =>
-      row.textContent.includes('会话二'),
+    const focusClosesDrawer = Boolean(
+      !document.querySelector('.agent-panel-overlay') &&
+        composerEntry() &&
+        !topEntry(),
     );
-    secondSession?.click();
-    await new Promise((r) => setTimeout(r, 400));
-    const pinnedAcrossSession = Boolean(document.querySelector('.agent-panel-overlay'));
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    composerEntry()?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const pinSurvivesFocus = Boolean(
+      document.querySelector('.agent-panel-overlay') && initPinned() === true,
+    );
+    document.querySelector('.agent-panel-composer-close')?.click();
     await new Promise((r) => setTimeout(r, 180));
-    const closedKeepsPin = Boolean(
-      !document.querySelector('.agent-panel-overlay') && topEntry() && composerEntry(),
+    const panelCloseClearsPin = Boolean(
+      !document.querySelector('.agent-panel-overlay') &&
+        !composerEntry() &&
+        topEntry(),
     );
     topEntry()?.click();
     await new Promise((r) => setTimeout(r, 650));
-    iframe = document.querySelector('.agent-panel-frame');
-    const reopenedPinned = Boolean(document.querySelector('.agent-panel-overlay'));
-    input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 180));
-    const stillPinnedAfterReopen = Boolean(document.querySelector('.agent-panel-overlay'));
-    iframe?.contentWindow?.__sendPanelMessage?.({
-      source: 'agent-panel',
-      version: 1,
-      type: 'pin',
-      pinned: false,
-    });
-    await new Promise((r) => setTimeout(r, 100));
-    input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 180));
-    const unpinnedCloses = !document.querySelector('.agent-panel-overlay');
-    composerEntry()?.click();
-    await new Promise((r) => setTimeout(r, 650));
-    iframe = document.querySelector('.agent-panel-frame');
-    iframe?.contentWindow?.__sendPanelMessage?.({
+    const reopenedFromTop = Boolean(
+      document.querySelector('.agent-panel-overlay') && initPinned() === false,
+    );
+    document.querySelector('.agent-panel-frame')?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
       type: 'pin',
       pinned: true,
     });
-    await new Promise((r) => setTimeout(r, 80));
-    iframe?.contentWindow?.__sendPanelMessage?.({
+    await new Promise((r) => setTimeout(r, 120));
+    const pinShowsPanelImmediately = Boolean(
+      document.querySelector('.agent-panel-overlay') &&
+        composerEntry() &&
+        !topEntry(),
+    );
+    document.querySelector('.agent-panel-frame')?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
       type: 'close',
     });
     await new Promise((r) => setTimeout(r, 180));
-    const closedHidden = Boolean(
-      !document.querySelector('.agent-panel-overlay') && topEntry() && composerEntry(),
+    const drawerXKeepsPanel = Boolean(
+      !document.querySelector('.agent-panel-overlay') &&
+        composerEntry() &&
+        !topEntry(),
     );
-    topEntry()?.click();
+    composerEntry()?.click();
     await new Promise((r) => setTimeout(r, 650));
-    const reopenedAfterX = Boolean(document.querySelector('.agent-panel-overlay'));
-    input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 180));
-    const pinResetOnClose = Boolean(!document.querySelector('.agent-panel-overlay'));
+    const drawerXKeepsPin = Boolean(
+      document.querySelector('.agent-panel-overlay') && initPinned() === true,
+    );
     body.dataset.panelpin = String(
-      topbarWhenHidden &&
-        pinOpensPanel &&
-        pinnedStays &&
-        pinnedAcrossSession &&
-        closedKeepsPin &&
-        reopenedPinned &&
-        stillPinnedAfterReopen &&
-        unpinnedCloses &&
-        closedHidden &&
-        reopenedAfterX &&
-        pinResetOnClose,
+      panelVisible &&
+        drawerOpened &&
+        pinKeepsPanel &&
+        drawerClosedKeepsPanel &&
+        pinSurvivesDrawerClose &&
+        focusClosesDrawer &&
+        pinSurvivesFocus &&
+        panelCloseClearsPin &&
+        reopenedFromTop &&
+        pinShowsPanelImmediately &&
+        drawerXKeepsPanel &&
+        drawerXKeepsPin,
     );
   }, 900);`,
   { panelpin: 'true' },
-  9000,
+  12000,
   '1200,800',
 );
-console.log('ui-dom panel pin stay and reset test passed');
+console.log('ui-dom panel pin stays above input and drawer close keeps it test passed');
 
 await runCheck(
   browser,

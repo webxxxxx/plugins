@@ -148,6 +148,7 @@ export function createPanelHost({
     let changed = false;
     for (const panel of activePanels(extensionClient)) {
       if (panelPlacement(panel.placement) !== 'composer') continue;
+      pinnedExtensions.delete(panel.id);
       if (!collapsedComposer.has(panel.id)) {
         collapsedComposer.add(panel.id);
         changed = true;
@@ -372,18 +373,21 @@ export function createPanelHost({
       return;
     }
     if (message.type === 'pin') {
+      if (active !== state) return;
       const id = state.extension?.id;
       if (!id) return;
-      message.pinned ? pinnedExtensions.add(id) : pinnedExtensions.delete(id);
-      if (message.pinned && active === state && state.minimized) restore(state.extension);
-      if (message.pinned && !active) {
-        const panel = activePanels(extensionClient).find((item) => item.id === id);
-        if (panel) open(panel);
+      if (message.pinned) {
+        pinnedExtensions.add(id);
+        collapsedComposer.delete(id);
+        lastSignature = null;
+        sync();
+      } else {
+        pinnedExtensions.delete(id);
       }
       return;
     }
     if (message.type === 'close') {
-      if (active === state) { pinnedExtensions.delete(state.extension?.id); close('panel'); }
+      if (active === state) close('panel');
       return;
     }
     if (message.type === 'insertPrompt') {
@@ -583,6 +587,7 @@ export function createPanelHost({
       workspace: state.workspace,
       theme: extensionHost.theme,
       locale: extensionHost.locale ?? state.locale,
+      pinned: pinnedExtensions.has(state.extension?.id),
       ...(state.initialFilter ? { filter: state.initialFilter } : {}),
       ...(state.initialView ? { view: state.initialView } : {}),
     };
@@ -810,17 +815,6 @@ export function createPanelHost({
         else open(extension);
       });
       region.append(button);
-      if (rawPlacement === 'composer' && placement === 'composer' && visibleActive?.extension?.id !== extension.id) {
-        const topButton = el('button', 'agent-header-action agent-panel-entry');
-        topButton.type = 'button';
-        topButton.dataset.panelExtension = extension.id;
-        topButton.title = `打开面板 ${extension.title || extension.id}`;
-        topButton.setAttribute('aria-label', topButton.title);
-        if (renderIcon) topButton.append(renderIcon(extension.icon || 'layers', 14));
-        topButton.append(el('span', null, extension.title || extension.id));
-        topButton.addEventListener('click', () => open(extension));
-        lastTopbar?.append(topButton);
-      }
       if (placement === 'composer') {
         for (const item of summaryItems) {
           if (item.id === 'entry') continue;
@@ -861,12 +855,10 @@ export function createPanelHost({
     }
     if (kind === 'context') {
       if (active) {
-        const sessionChanged = snapshot.sessionId !== active.sessionId;
-        if (sessionChanged && !pinnedExtensions.has(active.extension?.id)) {
+        if (snapshot.sessionId !== active.sessionId) {
           close('session');
-        } else if (sessionChanged || snapshot.workspace !== active.workspace) {
-          active.sessionId = snapshot.sessionId ?? null;
-          active.workspace = snapshot.workspace ?? '';
+        } else if (snapshot.workspace !== active.workspace) {
+          active.workspace = snapshot.workspace;
           post(
             active,
             buildPanelMessage('context', snapshot, active.extension?.permissions ?? []),
@@ -910,9 +902,6 @@ export function createPanelHost({
     notifyPrompt,
     get activeId() {
       return active && !active.minimized ? active.extension?.id ?? null : null;
-    },
-    get pinned() {
-      return Boolean(active && !active.minimized && pinnedExtensions.has(active.extension?.id));
     },
     get protocolVersion() {
       return PANEL_PROTOCOL_VERSION;

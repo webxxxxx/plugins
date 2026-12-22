@@ -320,6 +320,7 @@ export function buildPanelMessage(type, snapshot = {}, permissions = []) {
       workspace: canReadContext ? String(snapshot.workspace ?? '') : '',
       theme,
       locale,
+      pinned: snapshot.pinned === true,
       ...(filter ? { filter } : {}),
       ...(typeof snapshot.view === 'string' && snapshot.view
         ? { view: snapshot.view.slice(0, 64) }

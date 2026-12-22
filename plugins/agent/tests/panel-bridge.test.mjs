@@ -203,6 +203,15 @@ assert.equal(init.source, 'agent-host');
 assert.equal(init.sessionId, 's1');
 assert.equal(init.workspace, 'D:/work');
 assert.equal(init.theme, 'dark');
+assert.equal(init.pinned, false);
+assert.equal(
+  buildPanelMessage(
+    'init',
+    { sessionId: 's1', workspace: 'D:/work', theme: 'dark', locale: 'zh-CN', pinned: true },
+    ['context.read'],
+  ).pinned,
+  true,
+);
 const noContext = buildPanelMessage(
   'init',
   { sessionId: 's1', workspace: 'D:/work', theme: 'light', locale: 'zh-CN' },
