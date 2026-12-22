@@ -3100,13 +3100,6 @@ await runCheck(
     const modelSelect = document.querySelector('.agent-model-select');
     const effortSelect = document.querySelector('.agent-effort-select');
     body.dataset.modelselectors = String(Boolean(modelSelect) && Boolean(effortSelect));
-    const effortOptions = [...(effortSelect?.options ?? [])];
-    body.dataset.effortlabels = String(
-      effortOptions.some((option) => option.textContent === 'Low') &&
-      effortOptions.some((option) => option.textContent === 'High') &&
-      effortOptions.some((option) => option.value === 'high') &&
-      effortOptions.every((option) => option.textContent !== 'low' && option.textContent !== 'high'),
-    );
     if (modelSelect) {
       modelSelect.value = ['default', 'mock-fast'].join('\\u001f');
       modelSelect.dispatchEvent(new Event('change'));
@@ -3118,7 +3111,7 @@ await runCheck(
       last.provider === 'default' && last.model === 'mock-fast' && modelSelect?.options.length >= 2,
     );
   }, 1200);`,
-  { modelnav: 'true', modelselectors: 'true', modelselect: 'true', effortlabels: 'true' },
+  { modelnav: 'true', modelselectors: 'true', modelselect: 'true' },
   4000,
 );
 console.log('ui-dom session model selector test passed');

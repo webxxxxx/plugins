@@ -1,22 +1,3 @@
-const EFFORT_LABELS = {
-  off: 'Off',
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'XHigh',
-  max: 'Max',
-};
-
-// 显示标签对齐 DSH；档位 id 与会话/请求参数保持配置里的原始字符串。
-export function formatEffortLabel(level) {
-  const text = String(level ?? '').trim();
-  if (!text) return '';
-  const known = EFFORT_LABELS[text.toLowerCase()];
-  if (known) return known;
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 export function createModelSelector({ view, ui, showError, onCatalogLoaded }) {
   function findCatalogModel(providerId, modelId) {
     const provider = (view.modelCatalog?.providers ?? []).find((item) => item.id === providerId);
@@ -87,14 +68,12 @@ export function createModelSelector({ view, ui, showError, onCatalogLoaded }) {
       const levels = Array.isArray(model?.effort_levels) ? model.effort_levels : [];
       const defaultOption = document.createElement('option');
       defaultOption.value = '';
-      defaultOption.textContent = model?.default_effort
-        ? `默认 (${formatEffortLabel(model.default_effort)})`
-        : '默认';
+      defaultOption.textContent = model?.default_effort ? `默认 (${model.default_effort})` : '默认';
       ui.effortSelect.append(defaultOption);
       for (const level of levels) {
         const option = document.createElement('option');
         option.value = level;
-        option.textContent = formatEffortLabel(level);
+        option.textContent = level;
         ui.effortSelect.append(option);
       }
       const currentEffort = selection.reasoning_effort ?? '';
