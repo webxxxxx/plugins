@@ -223,7 +223,7 @@
     {
       "name": "issue_create",
       "effect": "write",
-      "desc": "建一张票：kind=map/spec/map-ticket/spec-ticket/bug/issue；map/spec 是容器，工单用 parentKey；地图工单必须给 label；本地后端按 .scratch/<effort>/ 布局写 Markdown 文件；兼容旧的 effort/title/body/labels 调用",
+      "desc": "建一张票：kind=map/spec/map-ticket/spec-ticket/bug/issue；map/spec 是容器，工单用 parentKey；地图工单必须给 label；本地后端按 .scratch/<effort>/ 布局写 Markdown 文件；parentKey/partOf 支持规范 <effort>/spec、路径与别名，写入时归一化为规范父票并读回校验；兼容旧的 effort/title/body/labels 调用",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -675,7 +675,7 @@
     {
       "name": "context",
       "effect": "read",
-      "desc": "确认当前 Agent 工作区、Deck 后端、可写状态与地图清单；返回工具用法说明",
+      "desc": "确认当前 Agent 工作区、Deck 后端、可写状态与地图清单；返回工具用法说明（本地 Markdown 附带建票契约）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -819,7 +819,7 @@
     {
       "name": "issue_get",
       "effect": "read",
-      "desc": "读取一张票或地图/规格的正文、关系、label、assignee、进度与评论；支持摘要/full/节选",
+      "desc": "读取一张票或地图/规格的正文、关系、label、assignee、进度与评论；返回 parentKey，规格/地图返回 children；支持摘要/full/节选",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -900,7 +900,7 @@
     {
       "name": "issue_patch",
       "effect": "write",
-      "desc": "改一张票：评论、label、assignee、标题正文、progress、维护者原话、关闭；正文整段替换要带 bodyDigest",
+      "desc": "改一张票：评论、label、assignee、标题正文、progress、维护者原话、关闭；正文整段替换要带 bodyDigest；关闭规格要求实施票非空且全部关闭，并在同一次调用带 comment",
       "inputSchema": {
         "type": "object",
         "properties": {

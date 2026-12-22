@@ -13,7 +13,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 36] = [
+const CONFIG_KEYS: [&str; 35] = [
     "workspace",
     "skills_root",
     "auto_approve",
@@ -25,7 +25,6 @@ const CONFIG_KEYS: [&str; 36] = [
     "host_tool_projects",
     "host_tool_loading",
     "max_concurrent_sessions",
-    "context_window",
     "compaction_threshold",
     "keep_recent_messages",
     "keep_recent_tokens",
@@ -119,7 +118,6 @@ pub struct Config {
     /// 宿主工具加载策略：search / upfront / auto (=auto:10%) / auto:N%。
     pub host_tool_loading: HostToolLoading,
     pub max_concurrent_sessions: usize,
-    pub context_window: u64,
     /// 0 表示按窗口自动推导（`min(0.8W, W - output_reserve - headroom)`）。
     pub compaction_threshold: u64,
     /// 0 表示自动（默认保留最近 8 条）。
@@ -182,7 +180,6 @@ impl Default for Config {
             host_tool_projects: Vec::new(),
             host_tool_loading: HostToolLoading::default(),
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
-            context_window: 128_000,
             compaction_threshold: 0,
             keep_recent_messages: 0,
             keep_recent_tokens: 0,
@@ -347,15 +344,6 @@ impl Config {
                 return Err("max_concurrent_sessions must be between 1 and 16".to_string());
             }
             config.max_concurrent_sessions = max as usize;
-        }
-        if let Some(value) = object.get("context_window") {
-            let window = value
-                .as_u64()
-                .ok_or_else(|| "context_window must be an integer".to_string())?;
-            if !(4096..=2_000_000).contains(&window) {
-                return Err("context_window must be between 4096 and 2000000".to_string());
-            }
-            config.context_window = window;
         }
         if let Some(value) = object.get("compaction_threshold") {
             config.compaction_threshold = integer_value(
@@ -722,7 +710,6 @@ mod tests {
         assert!(Config::parse_value(&json!({"approval_timeout_secs": 1})).is_err());
 
         let context = Config::parse_value(&json!({
-            "context_window": 200000,
             "compaction_threshold": 120000,
             "keep_recent_messages": 6,
             "keep_recent_tokens": 24000,
@@ -747,7 +734,6 @@ mod tests {
             "mcp_trust_read_only_hints": true
         }))
         .expect("context config");
-        assert_eq!(context.context_window, 200_000);
         assert_eq!(context.compaction_threshold, 120_000);
         assert_eq!(context.keep_recent_messages, 6);
         assert_eq!(context.keep_recent_tokens, 24_000);
@@ -788,7 +774,10 @@ mod tests {
         assert_eq!(defaults.context_dedupe_ttl_secs, 600);
         assert!(Config::parse_value(&json!({"overflow_retries": 6})).is_err());
         assert!(Config::parse_value(&json!({"keep_recent_messages": 1001})).is_err());
-        assert!(Config::parse_value(&json!({"context_window": 1000})).is_err());
+        assert!(
+            Config::parse_value(&json!({"context_window": 128000})).is_err(),
+            "每个模型的上下文窗口来自 openai 配置，Agent 设置不再接受 context_window"
+        );
         assert!(Config::parse_value(&json!({"compaction_threshold": "auto"})).is_err());
         assert!(Config::parse_value(&json!({
             "tool_result_prune_threshold_chars": 100,

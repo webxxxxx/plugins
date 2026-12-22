@@ -329,10 +329,59 @@ fn read_issue(workspace: &Workspace, effort_slug: &str, path: &Path) -> Result<R
     })
 }
 
+fn normalize_part_of(
+    raw: &str,
+    effort_slug: &str,
+    map: Option<&Document>,
+    spec: Option<&Document>,
+) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches('#').replace('\\', "/");
+    if trimmed.is_empty() {
+        return None;
+    }
+    let base = effort_slug.rsplit('/').next().unwrap_or(effort_slug);
+    if let Some(spec) = spec {
+        let canonical = format!("{effort_slug}/spec");
+        let spec_id = spec
+            .frontmatter
+            .get("id")
+            .map(|value| value.trim())
+            .unwrap_or("");
+        if trimmed.eq_ignore_ascii_case(&canonical)
+            || trimmed.eq_ignore_ascii_case(&format!("{base}/spec"))
+            || trimmed.eq_ignore_ascii_case(&spec.path)
+            || (!spec_id.is_empty() && trimmed.eq_ignore_ascii_case(spec_id))
+            || (map.is_none()
+                && (trimmed == "00"
+                    || trimmed.eq_ignore_ascii_case(effort_slug)
+                    || trimmed.eq_ignore_ascii_case(base)))
+        {
+            return Some(canonical);
+        }
+    }
+    if let Some(map) = map {
+        let map_id = map
+            .frontmatter
+            .get("id")
+            .map(|value| value.trim())
+            .unwrap_or("");
+        if trimmed.eq_ignore_ascii_case(effort_slug)
+            || trimmed.eq_ignore_ascii_case(&map.path)
+            || (!map_id.is_empty() && trimmed.eq_ignore_ascii_case(map_id))
+            || (spec.is_none() && trimmed == "00")
+        {
+            return Some(effort_slug.to_string());
+        }
+    }
+    Some(trimmed)
+}
+
 fn issues_for_effort(
     workspace: &Workspace,
     effort_slug: &str,
     effort_path: &Path,
+    map: Option<&Document>,
+    spec: Option<&Document>,
 ) -> (Vec<RawIssue>, Vec<String>) {
     let mut warnings = Vec::new();
     let issues_dir = effort_path.join("issues");
@@ -358,7 +407,14 @@ fn issues_for_effort(
     let mut issues = Vec::new();
     for path in paths {
         match read_issue(workspace, effort_slug, &path) {
-            Ok(issue) => issues.push(issue),
+            Ok(mut issue) => {
+                issue.summary.part_of = issue
+                    .summary
+                    .part_of
+                    .as_deref()
+                    .and_then(|raw| normalize_part_of(raw, effort_slug, map, spec));
+                issues.push(issue);
+            }
             Err(error) => warnings.push(format!("跳过 {}：{error}", display_path(&path))),
         }
     }
@@ -508,7 +564,19 @@ impl LocalMarkdownBackend {
         effort: &EffortDir,
         path: &Path,
     ) -> Result<IssueDetail, String> {
-        let (issues, _) = issues_for_effort(&self.workspace, &effort.slug, &effort.path);
+        let map = read_document(&self.workspace, &effort.path.join("map.md"))
+            .ok()
+            .flatten();
+        let spec = read_document(&self.workspace, &effort.path.join("spec.md"))
+            .ok()
+            .flatten();
+        let (issues, _) = issues_for_effort(
+            &self.workspace,
+            &effort.slug,
+            &effort.path,
+            map.as_ref(),
+            spec.as_ref(),
+        );
         let raw = issues
             .into_iter()
             .find(|issue| issue.file_path == path)
@@ -675,8 +743,13 @@ impl TrackerBackend for LocalMarkdownBackend {
                     None
                 }
             };
-            let (issues, issue_warnings) =
-                issues_for_effort(&self.workspace, &effort_dir.slug, &effort_dir.path);
+            let (issues, issue_warnings) = issues_for_effort(
+                &self.workspace,
+                &effort_dir.slug,
+                &effort_dir.path,
+                map.as_ref(),
+                spec.as_ref(),
+            );
             warnings.extend(issue_warnings);
             let title = map
                 .as_ref()
@@ -718,7 +791,13 @@ impl TrackerBackend for LocalMarkdownBackend {
         let effort = self.find_effort(effort_slug)?;
         let map = read_document(&self.workspace, &effort.path.join("map.md"))?;
         let spec = read_document(&self.workspace, &effort.path.join("spec.md"))?;
-        let (raw_issues, _) = issues_for_effort(&self.workspace, &effort.slug, &effort.path);
+        let (raw_issues, _) = issues_for_effort(
+            &self.workspace,
+            &effort.slug,
+            &effort.path,
+            map.as_ref(),
+            spec.as_ref(),
+        );
         let open_by_id: BTreeMap<String, bool> = raw_issues
             .iter()
             .map(|issue| (issue.summary.id.clone(), issue.summary.is_open))
@@ -772,14 +851,18 @@ impl TrackerBackend for LocalMarkdownBackend {
             Some(value) if !value.trim().is_empty() => Some(validate_text(value, "type", 64)?),
             _ => None,
         };
-        let part_of = match &request.part_of {
+        let raw_part_of = match &request.part_of {
             Some(value) if !value.trim().is_empty() => Some(validate_text(value, "partOf", 128)?),
             _ => None,
+        };
+        let effort_slug_resolved = match &existing_effort {
+            Some(effort) => effort.slug.clone(),
+            None => validate_effort_slug(&request.effort)?,
         };
         let effort_path = if let Some(effort) = existing_effort {
             effort.path
         } else {
-            let effort_slug = validate_effort_slug(&request.effort)?;
+            let effort_slug = effort_slug_resolved.clone();
             // 单 effort 布局：tracker_root 自身有 issues 目录且名称匹配时直接写根部。
             let root_is_effort = has_effort_markers(&self.tracker_root);
             let root_slug = self
@@ -793,6 +876,20 @@ impl TrackerBackend for LocalMarkdownBackend {
                 self.tracker_root.join(&effort_slug)
             }
         };
+        let map_doc = read_document(&self.workspace, &effort_path.join("map.md"))
+            .ok()
+            .flatten();
+        let spec_doc = read_document(&self.workspace, &effort_path.join("spec.md"))
+            .ok()
+            .flatten();
+        let part_of = raw_part_of.and_then(|raw| {
+            normalize_part_of(
+                &raw,
+                &effort_slug_resolved,
+                map_doc.as_ref(),
+                spec_doc.as_ref(),
+            )
+        });
         let issues_dir = effort_path.join("issues");
         fs::create_dir_all(&issues_dir)
             .map_err(|error| format!("创建 issues 目录失败：{error}"))?;
@@ -910,10 +1007,19 @@ impl TrackerBackend for LocalMarkdownBackend {
         }
         if let Some(part_of) = &request.part_of {
             let part_of = validate_text(part_of, "partOf", 128)?;
+            let map_doc = read_document(&self.workspace, &effort.path.join("map.md"))
+                .ok()
+                .flatten();
+            let spec_doc = read_document(&self.workspace, &effort.path.join("spec.md"))
+                .ok()
+                .flatten();
+            let normalized =
+                normalize_part_of(&part_of, &effort.slug, map_doc.as_ref(), spec_doc.as_ref())
+                    .unwrap_or(part_of);
             updates.push(FieldUpdate {
                 key: "part_of",
                 label: "Part of",
-                value: Some(FieldValue::Text(part_of)),
+                value: Some(FieldValue::Text(normalized)),
             });
         }
         if updates.is_empty() {
@@ -1209,6 +1315,53 @@ mod tests {
             "中文文字字体路径"
         );
         assert!(nested.issues.is_empty());
+    }
+
+    #[test]
+    fn local_markdown_resolves_spec_aliases_and_canonicalizes_part_of() {
+        let workspace = TempWorkspace::new("spec-alias-merge");
+        workspace.write(
+            ".scratch/pdf-edit/zh-font-edit/spec.md",
+            "---\nid: zh-font-edit/spec\ntitle: 中文规格\nstatus: open\n---\n\n# 中文规格\n",
+        );
+        workspace.write(
+            ".scratch/pdf-edit/zh-font-edit/issues/01-handwritten.md",
+            "---\nid: 01-handwritten\ntitle: 手写票\nstatus: open\npart_of: zh-font-edit/spec\n---\n\n# 手写票\n",
+        );
+        let backend = workspace.backend(false);
+        let snapshot = backend.snapshot().expect("snapshot");
+        let nested = snapshot
+            .efforts
+            .iter()
+            .find(|effort| effort.slug == "pdf-edit/zh-font-edit")
+            .expect("nested effort");
+        assert_eq!(
+            nested.issues[0].part_of.as_deref(),
+            Some("pdf-edit/zh-font-edit/spec")
+        );
+        let detail = backend.issue_detail(&nested.issues[0].id).expect("detail");
+        assert_eq!(
+            detail.summary.part_of.as_deref(),
+            Some("pdf-edit/zh-font-edit/spec")
+        );
+        let created = backend
+            .issue_create(&IssueCreate {
+                effort: "pdf-edit/zh-font-edit".into(),
+                title: "新票".into(),
+                part_of: Some("zh-font-edit/spec".into()),
+                ..IssueCreate::default()
+            })
+            .expect("create");
+        assert_eq!(
+            created.part_of.as_deref(),
+            Some("pdf-edit/zh-font-edit/spec")
+        );
+        let text = fs::read_to_string(workspace.path.join(&created.id)).expect("ticket file");
+        assert!(
+            text.contains("part_of: pdf-edit/zh-font-edit/spec")
+                || text.contains("part_of: \"pdf-edit/zh-font-edit/spec\""),
+            "{text}"
+        );
     }
 
     #[test]

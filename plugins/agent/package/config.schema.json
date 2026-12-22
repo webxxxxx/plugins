@@ -124,15 +124,6 @@
       "description": "允许同时运行的会话数量上限（1–16，默认 4）；每个会话独立占用一个运行回合，切换会话不会中断后台会话。"
     },
     {
-      "key": "context_window",
-      "label": "上下文窗口（tokens）",
-      "type": "integer",
-      "min": 4096,
-      "max": 2000000,
-      "default": 128000,
-      "description": "模型上下文窗口回退值（tokens）：openai 配置或 /models 元数据提供模型 context_window 时以模型为准，都没有时用这里的值。默认压缩阈值为 min(0.8×窗口, 窗口 − 输出预留 − 安全余量)，近期保留预算为可用窗口的 16%。"
-    },
-    {
       "key": "compaction_threshold",
       "label": "压缩阈值覆盖（tokens）",
       "type": "integer",

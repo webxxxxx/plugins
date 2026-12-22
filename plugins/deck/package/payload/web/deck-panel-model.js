@@ -178,13 +178,21 @@ export function parentTicketOf(issue, items = []) {
     };
   }
   const maps = (items ?? []).filter((item) => item.mapItem);
+  const containerMatches = (item) => {
+    const effort = String(item.effort ?? '');
+    const base = effort.split('/').filter(Boolean).pop() ?? effort;
+    return (
+      item.effort === key ||
+      item.slug === key ||
+      item.id === key ||
+      item.path === raw ||
+      (item.containerKind === 'spec' &&
+        (key === `${effort}/spec` || key === `${base}/spec` || key === 'spec'))
+    );
+  };
   const mapParent =
-    (key
-      ? maps.find(
-          (item) =>
-            item.effort === key || item.slug === key || item.id === key || item.path === raw,
-        )
-      : null) ?? maps.find((item) => item.effort === issue.effort);
+    (key ? maps.find(containerMatches) : null) ??
+    maps.find((item) => item.effort === issue.effort);
   if (mapParent) {
     return {
       number: mapParent.effort || mapParent.slug || mapParent.id,

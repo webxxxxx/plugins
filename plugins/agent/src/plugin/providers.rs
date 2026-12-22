@@ -7,14 +7,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
-use agent_core::{ApiFormat, REASONING_LEVELS};
+use agent_core::ApiFormat;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::provider_config::{parse_snapshot, ProviderSnapshot};
 use super::provider_models::{load_provider_models, CachedModels};
 use super::Config;
-pub(super) const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 pub(super) const DEFAULT_OPENAI_TIMEOUT_MS: u64 = 120_000;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -148,7 +147,15 @@ impl ProviderRegistry {
             default_model: self.fallback.model.clone(),
             reasoning: None,
             timeout_ms: DEFAULT_OPENAI_TIMEOUT_MS,
-            models: Vec::new(),
+            models: vec![ManualModel {
+                id: self.fallback.model.clone(),
+                name: None,
+                context_window: None,
+                max_output_tokens: None,
+                input_modalities: None,
+                reasoning_efforts: None,
+                api_capabilities: None,
+            }],
         }
     }
 

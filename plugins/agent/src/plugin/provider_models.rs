@@ -87,15 +87,16 @@ pub(super) async fn load_provider_models(profile: &ProviderProfile) -> CachedMod
             }
         }
     };
-    let mut models: Vec<ModelOption> = catalog
-        .models
-        .into_iter()
-        .map(model_option_from_api)
-        .collect();
+    // 配置的模型数组是聊天框可选模型的唯一来源；`/models` 只用来补齐模型参数、
+    // 推理等级等元数据，不把 API 返回的其它模型塞进选择器。
+    let mut api_models = catalog.models;
+    let mut models: Vec<ModelOption> = Vec::with_capacity(profile.models.len());
     for entry in &profile.models {
-        if let Some(model) = models.iter_mut().find(|model| model.id == entry.id) {
-            apply_manual_option(model, entry);
+        if let Some(index) = api_models.iter().position(|model| model.id == entry.id) {
+            let mut model = model_option_from_api(api_models.remove(index));
+            apply_manual_option(&mut model, entry);
             model.source = "merged".to_string();
+            models.push(model);
         } else {
             let mut model = model_option_from_manual(entry);
             model.source = "manual".to_string();

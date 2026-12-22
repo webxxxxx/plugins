@@ -2,8 +2,8 @@
 
 宿主托管的 **core 包**：既作为统一的 provider 配置中心，也把 OpenAI API 暴露成宿主能力
 `openai.chat` / `openai.embed` / `openai.models` / `openai.providers` / `openai.responses` / `openai.image`。
-配置以 **provider** 为中心：顶层 `providers` 每项一套地址、协议、凭据、默认模型和模型目录，调用时用 `api` 参数选；
-每个模型可配置上下文窗口、最大输出、输入类型，以及「档位 → API 参数值」的推理等级映射。
+配置以 **provider** 为中心：顶层 `providers` 每项一套地址、协议、凭据和模型数组，调用时用 `api` 参数选；
+模型数组可添加多个模型，排在第一的模型是默认模型；每个模型可配置上下文窗口、最大输出、输入类型，以及可增删改的「档位 → API 参数值」推理等级数组。
 与普通插件同一种 `.spk`，但装进 `data/cores/openai`，只在「设置 → 系统组件」里看到与升级，
 不进插件列表。
 
@@ -42,17 +42,24 @@
       "project": "",
       "headers": "{}",
       "timeout_ms": 120000,
-      "default_model": "gpt-4o-mini",
       "embedding_model": "text-embedding-3-small",
       "image_model": "gpt-image-1",
-      "models": []
+      "models": [
+        {
+          "id": "gpt-4o-mini",
+          "name": "GPT-4o mini",
+          "context_window": 128000,
+          "max_output_tokens": 16384,
+          "input_modalities": ["text", "image"]
+        }
+      ]
     }
   ],
   "default_provider": "openai"
 }
 ```
 
-每个 provider 的模型目录独立配置：
+每个 provider 的模型数组独立配置，第一个模型是默认模型；Agent 聊天框按这个数组的顺序列出可选模型：
 
 ```json
 {
@@ -63,7 +70,6 @@
       "api_format": "anthropic_messages",
       "base_url": "https://api.deepseek.com/anthropic",
       "api_key": "sk-…",
-      "default_model": "deepseek-flash",
       "reasoning": "high",
       "models": [
         {
@@ -81,7 +87,8 @@
         }
       ]
     },
-    { "id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-…" }
+    { "id": "oai", "api_format": "responses", "base_url": "https://api.openai.com/v1", "api_key": "sk-…",
+      "models": [{ "id": "gpt-4o-mini", "context_window": 128000 }] }
   ],
   "default_provider": "ds"
 }
@@ -97,10 +104,9 @@
 | provider.`api_key` | 可留空；空时回退到环境变量 `OPENAI_API_KEY`。两处都没有时调用报错并点名这两个位置。 |
 | provider.`organization` / `project` | 可选；非空时作为 `OpenAI-Organization` / `OpenAI-Project` 请求头发送。 |
 | provider.`api_format` | `chat_completions`（默认）/ `anthropic_messages` / `responses`；描述该 provider 的协议格式，供 Agent 等流式调用方选择。 |
-| provider.`default_model` | `chat` / `responses` 没有传 `model` 时使用；缺省 `gpt-4o-mini`。也作为 Agent 新会话默认模型。 |
-| provider.`reasoning` | 可选默认推理档位（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）；Agent 会话未选档位时使用。实际发送的参数值由模型的 `reasoning_efforts` 映射。 |
-| provider.`models` | 模型数组；可按 `id` 覆盖 `/models` 返回的条目，也可补充 API 不返回的模型。字段：`id`（必填）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
-| model.`reasoning_efforts` | 档位与 API 参数值的数组 `[{"level":"high","value":"xhigh"}]`。档位取 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，不能重复；只有 `off` 的 `value` 可留空（表示不发送推理参数）；声明时至少要有一个 `off` 以外的档位。不声明沿用 `/models` 的 `effort.supported_levels`（按档位名发送）；空数组表示该模型不提供推理等级。语义对齐 DSH 的 `reasoningEfforts` map；宿主 config schema v2 不支持动态键 map，因此这里用对象数组表达。 |
+| provider.`models` | 模型数组，必填且至少一项；排在第一的模型是默认模型（`chat` / `responses` 未传 `model` 时和 Agent 新会话使用）。Agent 聊天框只列出这里配置的模型，`/models` 只用于按 `id` 补齐未填写的参数。字段：`id`（必填）、`name`、`context_window`、`max_output_tokens`、`input_modalities`（`text` / `image`）、`reasoning_efforts`、可选 `api_capabilities` 对象（或 JSON 对象字符串）。 |
+| provider.`reasoning` | 可选默认推理档位名；Agent 会话未选档位时使用。档位名可自定义，实际发送的参数值由模型的 `reasoning_efforts` 映射。 |
+| model.`reasoning_efforts` | 推理等级数组，可添加、删除并修改档位名与 API 参数值，例如 `[{"level":"high","value":"xhigh"}]`。档位名不能为空且不能重复，常用 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，也可以填写自定义名称；只有 `off` 的 `value` 可留空（表示不发送推理参数）；声明时至少要有一个 `off` 以外的档位。不声明沿用 `/models` 的 `effort.supported_levels`（按档位名发送）；空数组表示该模型不提供推理等级。语义对齐 DSH 的 `reasoningEfforts` map；宿主 config schema v2 不支持动态键 map，因此这里用对象数组表达。 |
 | provider.`embedding_model` | `embed` 没有传 `model` 时使用；缺省 `text-embedding-3-small`。 |
 | provider.`image_model` | `image` 没有传 `model` 时使用；缺省 `gpt-image-1`。兼容服务填它自己的模型名。 |
 | provider.`timeout_ms` | 单次调用上限，1..=300000，缺省 120000。能力参数里的 `timeout_ms` 可逐次覆盖。 |
@@ -156,7 +162,7 @@ unknown api "nope"; configured providers: ds, oai
 
 ### `openai.chat`
 
-Chat Completions（非流式）。必填 `messages`；`model` 缺省用 `default_model`。
+Chat Completions（非流式）。必填 `messages`；`model` 缺省用 `models` 数组第一项（默认模型）。
 其余字段（`temperature`、`tools`、`tool_choice`、`response_format` 等）原样透传，
 `stream` 会被强制改成 `false`。
 
@@ -230,20 +236,20 @@ Embeddings。必填 `input`（字符串或数组）；`model` 缺省用 `embeddi
 列出当前 key 可用的模型，无必填参数。先请求 `/models`（DeepSeek 根域名为
 `https://api.deepseek.com/models`，其他提供方为 `<base_url>/models`），再把 `data` 归一化为
 `id`、`name`、`context_window`、`max_output_tokens`、`input_modalities`、`output_modalities`、
-`effort.supported_levels` / `effort.default_level`、`api_capabilities`，并与配置里的手动模型按
-`id` 合并/覆盖。手动模型的 `reasoning_efforts` 决定归一化后的 `effort.supported_levels`；
+`effort.supported_levels` / `effort.default_level`、`api_capabilities`，并与配置里的模型按
+`id` 合并/覆盖。配置模型的 `reasoning_efforts` 决定归一化后的 `effort.supported_levels`；
 `provider.reasoning` 若在该模型档位中则作为 `effort.default_level`。条目带 `source`：
 `api` / `manual` / `merged`；返回对象还带 `provider` 和 `api_format`。
 
 ### `openai.providers`
 
-无必填参数，不联网、不返回 API Key。返回 `default_provider`、`default_model` 与 `providers`
-数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`、`reasoning`、
-`has_api_key`、`timeout_ms` 和手动 `models` 配置（含 `reasoning_efforts`）。
+无必填参数，不联网、不返回 API Key。返回 `default_provider`、`default_model`（默认 provider 的模型数组第一项）与 `providers`
+数组：每项包含 `id`、`name`、`api_format`、`base_url`、`default_model`（模型数组第一项）、`reasoning`、
+`has_api_key`、`timeout_ms` 和 `models` 配置（含 `reasoning_efforts`）。
 
 ### `openai.responses`
 
-Responses API（非流式）。必填 `input`（字符串或数组）；`model` 缺省用 `default_model`；
+Responses API（非流式）。必填 `input`（字符串或数组）；`model` 缺省用 `models` 数组第一项（默认模型）；
 `instructions`、`tools`、`text`、`reasoning`、`previous_response_id` 等字段原样透传，
 `stream` 同样强制为 `false`。
 

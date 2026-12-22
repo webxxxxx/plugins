@@ -1900,6 +1900,7 @@ await runCheck(
     const blockedRow = ticketRow('.scratch/specdemo/issues/02-b.md');
     const labelsOk =
       primaryOf(emptySpecRow)?.textContent.trim() === '拆票' &&
+      emptySpecRow?.querySelector('.deck-container-stats')?.textContent.includes('实施票 0/0') &&
       primaryOf(emptyMapRow)?.textContent.trim() === '检查' &&
       primaryOf(doneSpecRow)?.textContent.trim() === '完成' &&
       primaryOf(issueRow)?.textContent.trim() === '实施' &&
@@ -1944,9 +1945,9 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 120));
     body.dataset.specactions = String(
       labelsOk &&
-        splitMessage?.text.startsWith('/to-tickets\\n#empty-spec\\n') &&
+        splitMessage?.text.startsWith('/to-tickets\\n#empty-spec/spec\\n') &&
         splitMessage?.send === false &&
-        newSessionMessage?.text.startsWith('/to-tickets\\n#empty-spec\\n') &&
+        newSessionMessage?.text.startsWith('/to-tickets\\n#empty-spec/spec\\n') &&
         typeof newSessionMessage?.title === 'string' &&
         newSessionMessage.title.length > 0 &&
         openOriginalMessage?.path === 'D:\\\\work\\\\proj/.scratch/empty-spec/spec.md' &&
@@ -1978,7 +1979,7 @@ await runCheck(
         !card?.querySelector('.deck-doc-sections') &&
         !cardText.includes('问题正文') &&
         Boolean(document.querySelector('.deck-ticket')) &&
-        specPrompt?.text.startsWith('/implement-spec\\n#specdemo\\n') &&
+        specPrompt?.text.startsWith('/implement-spec\\n#specdemo/spec\\n') &&
         specPrompt?.send === false,
     );
   }, 900);`,

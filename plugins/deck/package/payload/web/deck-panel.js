@@ -1619,6 +1619,17 @@ function createPanel() {
     );
     row.append(top);
     const meta = el('div', 'deck-ticket-meta');
+    if (issue.mapItem && issue.stats) {
+      const total = Number(issue.stats.total ?? 0);
+      const closed = Number(issue.stats.closed ?? 0);
+      meta.append(
+        el(
+          'span',
+          'deck-container-stats',
+          `${issue.containerKind === 'spec' ? '实施票' : '子票'} ${closed}/${total}`,
+        ),
+      );
+    }
     let parent = issue.mapItem ? null : parentTicketOf(issue, tickets);
     if (!parent && !issue.mapItem && !state.global && state.activeEffort && state.mapView) {
       const kind =

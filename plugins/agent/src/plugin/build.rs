@@ -1,7 +1,10 @@
 use super::*;
 
+/// 模型没有配置 `context_window` 且 `/models` 未提供时的内置回退值；不是可配置项。
+pub(super) const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
+
 pub(super) fn context_policy_from_config(config: &Config) -> ContextPolicy {
-    context_policy_for_window(config, config.context_window)
+    context_policy_for_window(config, DEFAULT_CONTEXT_WINDOW)
 }
 
 pub(super) fn context_policy_for_window(config: &Config, context_window: u64) -> ContextPolicy {

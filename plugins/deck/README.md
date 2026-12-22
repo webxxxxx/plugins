@@ -60,6 +60,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   扫描会跳过隐藏目录、`issues/` 与指向工作区外的符号链接/联接，嵌套目录的 effort 以相对
   tracker 根的路径作为 slug（如 `pdf-edit/zh-font-edit`），其票的读写、评论与阻塞解析仍按
   该目录下的 `issues/` 工作。
+- 规格的规范引用是 `<effort>/spec`（如 `pdf-edit/zh-font-edit/spec`）；工具同时接受
+  `spec.md` 路径、`<目录 basename>/spec`（旧写法 `zh-font-edit/spec`）、frontmatter `id`
+  以及带 `effort`/`feature` 的 `00`，解析后统一回到规范引用。目录归属是本地 Markdown 父子
+  关系的事实来源：同一 `<effort>/issues/` 下的票自动归到该 effort 的规格/地图，手写票也
+  能被面板、详情和工具识别；`part_of` 在读取别名与写入时都会归一化为规范父票引用。
 - `map.md` / `spec.md` / issue 支持 YAML 风格 frontmatter：
   `id`、`title`、`status`、`type`、`labels`、`blocked_by`、`part_of`、`progress` 等；
   未知 frontmatter 字段在更新时原样保留。
@@ -130,10 +135,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   effort 对应容器详情与相关票（带返回按钮）。需求列表视图（`view=maps`）列出所有地图与
   规格容器，按最近活动时间（子票 `updatedAt`）倒序排列。
 - 容器主操作按 DSH 三态显示：规格无实施票时为「拆票」、有实施票时为「执行」、全部关闭时为
-  「完成」；地图无子票时为「检查」、有未关闭子票时为「执行」、全部关闭时为「完成」。容器
+  「完成」；地图无子票时为「检查」、有未关闭子票时为「执行」、全部关闭时为「完成」。容器行
+  同时显示子票计数（规格显示「实施票 已关闭/总数」，地图显示「子票 已关闭/总数」）。容器
   `closed/done/resolved/completed/cancelled/wontfix/fixed/archived` 等状态不显示主操作。
   列表每行的主操作、新会话与打开原票都在行内直接给出；被阻塞的任务不显示主操作，仍可新会话或
-  打开原票。
+  打开原票。规格注入的提示词引用规范 key `#<effort>/spec`。
 - 任务详情页的描述完整展开、不在卡片内部滚动（仅整页滚动）；顶部为「返回」，按进入路径返回上一页（列表/需求列表/地图或规格详情/上一个任务详情/环境配置），并恢复返回前列表的滚动位置；
   正文、阻塞跳转、动作按钮、评论列表与发送评论。详情顶部始终提供「打开原票」，按工作区解析为
   绝对路径交给 Agent 文件页；未完成任务还提供按标签选择的主动作与「新会话」。
@@ -145,8 +151,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 提示词统一使用 DSH Deck 同款中文模板（`deck-prompts.js`）：任务详情“实施/新会话”按任务标签
   选择 DSH 的 `/implement`、`/triage`、`/wayfinder` 等完整模板；地图/规格容器使用 DSH 的
   mapExecute/mapInspect/complete 与 specExecute/specComplete/specSplit（地图与规格共存时按当前
-  容器分别生成，不会把规格的 /to-tickets 混成地图提示词）；沉淀、交接、新建需求、新建 Bug 也
-  逐字复用 DSH 文案。
+  容器分别生成，不会把规格的 /to-tickets 混成地图提示词；规格提示词引用 `#<effort>/spec`）；
+  沉淀、交接、新建需求、新建 Bug 也逐字复用 DSH 文案。
 - 标签按类别着色：`bug` 红、`needs-triage` 黄、`ready-for-agent`/`wayfinder:task` 绿、
   `enhancement`/`feature` 青、`wayfinder:map` 紫、`wayfinder:grilling` 橙、`wayfinder:research` 蓝、
   `wayfinder:prototype` 橙，未知标签按稳定哈希取色；地图/任务列表与详情共用同一套颜色。
@@ -202,6 +208,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   `deck_issue_patch`、`deck_issue_report`、`deck_map_snapshot`、`deck_map_link`、
   `deck_map_plan_create`、`deck_work_route`、`deck_probe` 作为常驻宿主工具直接暴露；调用时
   Agent 自动注入当前 `workspace`/`sessionId`，Deck 再按该工作区偏好选择 tracker 位置与后端。
+  `deck_context` 的 `howto` 对本地 Markdown 后端附带建票契约（目录布局、规范引用、kind/parentKey、
+  `part_of` 归一化、不要手写票文件、关规格约束）；`deck_issue_create` 把 `part_of` 写成规范父票引用
+  并在写后读回校验，不一致时返回 `partial` 明确告警；`deck_issue_get` 返回 `parentKey`，规格详情
+  也返回实施票 `children`；`deck_issue_patch` 关闭规格时要求已有实施票、全部实施票已关闭，并在
+  同一次调用里带 `comment` 写入收口评论，否则拒绝关闭。
 - 当前工作区没有 effort 时显示单一“当前工作空间尚未初始化 tracker”说明与初始化表单；
   调用 `init_tracker` 创建 `map.md`/`spec.md`/`issues/` 骨架并刷新快照；只读后端禁用。
 - 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），

@@ -88,44 +88,8 @@
             "description": "这个 provider 的单次调用上限；能力参数里的 timeout_ms 可逐次覆盖。"
           },
           {
-            "key": "default_model",
-            "label": "默认模型",
-            "type": "string",
-            "default": "gpt-4o-mini",
-            "description": "调用没有传 model 时使用；也作为 Agent 新会话的默认模型。"
-          },
-          {
-            "key": "reasoning",
-            "label": "默认推理等级",
-            "type": "enum",
-            "options": [
-              "off",
-              "minimal",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ],
-            "description": "会话没有选择推理档位时使用的档位；模型对应的 API 参数值在模型的推理等级里配置。"
-          },
-          {
-            "key": "embedding_model",
-            "label": "默认向量模型",
-            "type": "string",
-            "default": "text-embedding-3-small",
-            "description": "embed 没有传 model 时使用。"
-          },
-          {
-            "key": "image_model",
-            "label": "默认生图模型",
-            "type": "string",
-            "default": "gpt-image-1",
-            "description": "image 没有传 model 时使用；OpenAI 兼容的生图服务按它自己的模型名填。"
-          },
-          {
             "key": "models",
-            "label": "模型目录",
+            "label": "模型",
             "type": "array",
             "items": {
               "type": "object",
@@ -135,7 +99,7 @@
                   "label": "模型 ID",
                   "type": "string",
                   "required": true,
-                  "description": "模型名；与 /models 返回的 id 相同则覆盖，否则作为手动模型加入。"
+                  "description": "模型名；Agent 聊天框按模型数组顺序列出模型，这里与 /models 同 id 时只用 /models 补齐未填写的参数。"
                 },
                 {
                   "key": "name",
@@ -188,36 +152,51 @@
                       {
                         "key": "level",
                         "label": "档位",
-                        "type": "enum",
+                        "type": "string",
                         "required": true,
-                        "options": [
-                          "off",
-                          "minimal",
-                          "low",
-                          "medium",
-                          "high",
-                          "xhigh",
-                          "max"
-                        ],
-                        "description": "Agent 模型选择器里显示的推理档位。"
+                        "placeholder": "high",
+                        "description": "Agent 模型选择器里显示的档位名，可自行修改；常用 off / minimal / low / medium / high / xhigh / max。"
                       },
                       {
                         "key": "value",
                         "label": "API 参数值",
                         "type": "string",
-                        "description": "该档位在协议请求中发送的推理参数值；只有 off 可以留空（表示不发送推理参数）。"
+                        "description": "该档位在协议请求中发送的 API 参数值，可修改；只有 off 可以留空（表示不发送推理参数）。"
                       }
                     ]
                   },
                   "titleKey": "level",
-                  "description": "会话可选档位与该档位在请求里发送的 API 参数值。例如档位 max 的值可以是 xhigh；off 留空表示不发送推理参数。不声明沿用 /models 返回的等级；空数组表示该模型不提供推理等级。"
+                  "description": "推理等级数组，可添加、删除并修改档位名与 API 参数值。例如档位 max 的值可以是 xhigh；off 留空表示不发送推理参数。不声明沿用 /models 返回的等级；空数组表示该模型不提供推理等级。"
                 }
               ]
             },
             "titleKey": "id",
-            "description": "模型与相关参数。Agent 会自动拉取 /models 并与这里按 id 合并：这里可覆盖 API 返回的上下文窗口、输入类型和推理等级，也可补充 API 不返回的模型；留空沿用 /models。"
+            "description": "模型数组，可添加多个；排在第一的模型是默认模型（调用未传 model 与 Agent 新会话使用）。Agent 聊天框按这里的顺序列出这些模型，并用 /models 的返回补齐未填写的参数。",
+            "minItems": 1
+          },
+          {
+            "key": "reasoning",
+            "label": "默认推理档位",
+            "type": "string",
+            "placeholder": "high",
+            "description": "会话没有选择推理档位时使用的档位名；不填则沿用模型或 /models 的默认档位。实际发送的 API 参数值在模型的推理等级数组中配置。"
+          },
+          {
+            "key": "embedding_model",
+            "label": "默认向量模型",
+            "type": "string",
+            "default": "text-embedding-3-small",
+            "description": "embed 没有传 model 时使用。"
+          },
+          {
+            "key": "image_model",
+            "label": "默认生图模型",
+            "type": "string",
+            "default": "gpt-image-1",
+            "description": "image 没有传 model 时使用；OpenAI 兼容的生图服务按它自己的模型名填。"
           }
-        ]
+        ],
+        "description": "每个 provider 一套地址、协议、凭据与模型数组；添加 provider 时在模型数组里配置模型、推理等级、上下文与输出参数。"
       },
       "titleKey": "id",
       "minItems": 1,

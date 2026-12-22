@@ -32,7 +32,7 @@
     {
       "name": "chat",
       "effect": "write",
-      "desc": "Chat Completions（非流式）；messages 必填，model 缺省用配置里的 default_model，其余字段原样透传。content 数组里的图片可以用 blob：{\"type\":\"image_url\",\"blob\":{\"$blob\":\"<id>\"}}——宿主把 $blob 物化成 {\"path\":…}，插件读文件转成 data URI 再发（视觉模型用）",
+      "desc": "Chat Completions（非流式）；messages 必填，model 缺省用配置里 models 数组第一项（默认模型），其余字段原样透传。content 数组里的图片可以用 blob：{\"type\":\"image_url\",\"blob\":{\"$blob\":\"<id>\"}}——宿主把 $blob 物化成 {\"path\":…}，插件读文件转成 data URI 再发（视觉模型用）",
       "hook": {
         "path": "payload/bin/openai",
         "args": [
@@ -53,7 +53,7 @@
           },
           "model": {
             "type": "string",
-            "description": "缺省用配置里的 default_model"
+            "description": "缺省用配置里 models 数组第一项（默认模型）"
           },
           "temperature": {
             "type": "number",
@@ -275,13 +275,13 @@
       },
       "outputSchema": {
         "type": "object",
-        "description": "providers 列表、default_provider、default_model 与每个 provider 的手动模型配置"
+        "description": "providers 列表、default_provider、default_model（模型数组第一项）与每个 provider 的模型配置"
       }
     },
     {
       "name": "responses",
       "effect": "write",
-      "desc": "Responses API（非流式）；input 必填，model 缺省用配置里的 default_model，其余字段原样透传。input 里的 content 也可以放 {\"type\":\"input_image\",\"blob\":{\"$blob\":\"<id>\"}}，插件转 data URI",
+      "desc": "Responses API（非流式）；input 必填，model 缺省用配置里 models 数组第一项（默认模型），其余字段原样透传。input 里的 content 也可以放 {\"type\":\"input_image\",\"blob\":{\"$blob\":\"<id>\"}}，插件转 data URI",
       "hook": {
         "path": "payload/bin/openai",
         "args": [
@@ -309,7 +309,7 @@
           },
           "model": {
             "type": "string",
-            "description": "缺省用配置里的 default_model"
+            "description": "缺省用配置里 models 数组第一项（默认模型）"
           },
           "instructions": {
             "type": "string"

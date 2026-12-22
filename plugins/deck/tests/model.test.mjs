@@ -117,7 +117,7 @@ const specOnlyPrompt = mapPrompt('x', {
   spec: { path: '.scratch/x/spec.md' },
   tickets: [tickets[0]],
 });
-assert.match(specOnlyPrompt, /^\/implement-spec\n#x\n\n/);
+assert.match(specOnlyPrompt, /^\/implement-spec\n#x\/spec\n\n/);
 const inspectPrompt = mapPrompt('x', {
   title: '空地图',
   map: { path: '.scratch/x/map.md' },
@@ -463,7 +463,7 @@ const specKindPrompt = mapPrompt(
   '',
   'spec',
 );
-assert.match(specKindPrompt, /^\/to-tickets\n#both\n/);
+assert.match(specKindPrompt, /^\/to-tickets\n#both\/spec\n/);
 const specKindDonePrompt = mapPrompt(
   'both',
   {
@@ -476,7 +476,7 @@ const specKindDonePrompt = mapPrompt(
   '',
   'spec',
 );
-assert.match(specKindDonePrompt, /这张规格 issue（#both）下面的实施 issue 已经全部关闭（1\/1）/);
+assert.match(specKindDonePrompt, /这张规格 issue（#both\/spec）下面的实施 issue 已经全部关闭（1\/1）/);
 const specParent = parentTicketOf(specOnly[1], specOnly);
 assert.equal(specParent.kind, 'spec');
 assert.equal(specParent.number, 'legacy');
@@ -504,6 +504,34 @@ const nestedParent = parentTicketOf(nested[1], nested);
 assert.equal(nestedParent.number, '1');
 assert.equal(nestedParent.title, '父票');
 assert.equal(nestedParent.kind, 'issue');
+const nestedSpecItems = unifiedListItems({
+  efforts: [
+    {
+      slug: 'pdf-edit/zh-font-edit',
+      title: '中文规格',
+      map: null,
+      spec: { path: '.scratch/pdf-edit/zh-font-edit/spec.md', title: '中文规格', status: 'open' },
+      issues: [
+        {
+          id: '.scratch/pdf-edit/zh-font-edit/issues/12-multi.md',
+          path: '.scratch/pdf-edit/zh-font-edit/issues/12-multi.md',
+          effort: 'pdf-edit/zh-font-edit',
+          number: 12,
+          title: '多 Tj 行匹配',
+          isOpen: true,
+          labels: [],
+          partOf: 'zh-font-edit/spec',
+        },
+      ],
+    },
+  ],
+});
+assert.deepEqual(nestedSpecItems[0].stats, { total: 1, closed: 0 });
+const nestedSpecParent = parentTicketOf(nestedSpecItems[1], nestedSpecItems);
+assert.equal(nestedSpecParent.kind, 'spec');
+assert.equal(nestedSpecParent.number, 'pdf-edit/zh-font-edit');
+assert.equal(parentTicketOf({ ...nestedSpecItems[1], partOf: 'pdf-edit/zh-font-edit/spec' }, nestedSpecItems).kind, 'spec');
+assert.equal(parentTicketOf({ ...nestedSpecItems[1], partOf: '00' }, nestedSpecItems).kind, 'spec');
 assert.deepEqual(
   filterAndSortTickets(tickets, { tickets, group: 'open' }).map((item) => item.id),
   ['a', 'b'],
