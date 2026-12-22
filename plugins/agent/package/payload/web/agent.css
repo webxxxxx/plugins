@@ -2740,7 +2740,16 @@ html[data-theme="dark"] .agent-session-row.active:hover {
 }
 .agent-effort-select { max-width: 110px; }
 .agent-model-select:hover:not(:disabled),
-.agent-effort-select:hover:not(:disabled) { background: #f1f5f9; color: #1d4ed8; }
+.agent-effort-select:hover:not(:disabled) { border-color: #b9cdf3; }
+.agent-model-select:focus-visible,
+.agent-effort-select:focus-visible { outline: none; border-color: #93b4ef; }
+.agent-model-select option,
+.agent-model-select optgroup,
+.agent-effort-select option,
+.agent-effort-select optgroup {
+  background: #ffffff;
+  color: #374151;
+}
 html[data-theme="dark"] .agent-model-select,
 html[data-theme="dark"] .agent-effort-select {
   border: 1px solid #2b3648;
@@ -2748,9 +2757,15 @@ html[data-theme="dark"] .agent-effort-select {
   color: #cbd5e1;
 }
 html[data-theme="dark"] .agent-model-select:hover:not(:disabled),
-html[data-theme="dark"] .agent-effort-select:hover:not(:disabled) {
-  background: #1c2634;
-  color: #7db0ff;
+html[data-theme="dark"] .agent-effort-select:hover:not(:disabled) { border-color: #3f5b8a; }
+html[data-theme="dark"] .agent-model-select:focus-visible,
+html[data-theme="dark"] .agent-effort-select:focus-visible { border-color: #4f8df7; }
+html[data-theme="dark"] .agent-model-select option,
+html[data-theme="dark"] .agent-model-select optgroup,
+html[data-theme="dark"] .agent-effort-select option,
+html[data-theme="dark"] .agent-effort-select optgroup {
+  background: #111827;
+  color: #cbd5e1;
 }
 
 /* ===== 项目管理对话框与目录选择器 ===== */
