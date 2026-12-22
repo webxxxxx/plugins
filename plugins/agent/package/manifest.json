@@ -560,7 +560,7 @@
     },
     {
       "name": "session_set_options",
-      "desc": "设置会话级 auto_approve、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖，跟随 openai core 默认配置）",
+      "desc": "设置会话级 auto_approve、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖，跟随 openai core 默认配置）；切换模型后响应同步返回最新 context_tokens/context_window/compaction_threshold",
       "inputSchema": {
         "type": "object",
         "properties": {

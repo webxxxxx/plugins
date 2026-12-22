@@ -7712,6 +7712,11 @@ async function updateSessionOptions(patch) {
     view.agentMode = data.mode || 'workspace_write';
     if (data.model_selection) view.modelSelection = data.model_selection;
     if (data.model !== undefined) view.model = data.model || view.model;
+    if (data.context_window !== undefined) {
+      applyContextUsage(data);
+    } else {
+      await refreshContextUsage();
+    }
     renderComposerToolbar();
     updateChrome();
   } catch (error) {
