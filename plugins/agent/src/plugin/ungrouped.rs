@@ -60,6 +60,12 @@ fn rollback_moves(plugin: &AgentPlugin, done: &[(PathBuf, PathBuf)]) {
     }
 }
 
+fn remove_created_markers(dirs: &[PathBuf]) {
+    for dir in dirs.iter().rev() {
+        let _ = std::fs::remove_dir(dir.join(".scratch"));
+    }
+}
+
 impl AgentPlugin {
     pub(super) fn ungrouped_migrate(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments_object(arguments, &["location"])?;
@@ -102,7 +108,7 @@ impl AgentPlugin {
             {
                 return Err(format!("多个未分组工作空间同名：{name}"));
             }
-            if is_project_dir(&root) && find_project(&projects, &name).is_some() {
+            if find_project(&projects, &name).is_some() {
                 return Err(format!("项目名已存在：{name}，请先重命名已有项目"));
             }
             let target = location.join(&name);
@@ -162,6 +168,7 @@ impl AgentPlugin {
 
         let mut next_projects = projects;
         let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut created_markers: Vec<PathBuf> = Vec::new();
         let mut moved_values = Vec::new();
         let mut migration: Result<(), String> = Ok(());
         for plan in &plans {
@@ -180,9 +187,18 @@ impl AgentPlugin {
                 }
                 done.push((plan.from.clone(), plan.normalized_to.clone()));
             }
-            if is_project_dir(&plan.normalized_to)
-                && find_project(&next_projects, &plan.name).is_none()
-            {
+            let marker = plan.normalized_to.join(".scratch");
+            if !marker.is_dir() {
+                if let Err(error) = std::fs::create_dir(&marker) {
+                    migration = Err(format!(
+                        "初始化项目标记失败 {}：{error}",
+                        marker.display()
+                    ));
+                    break;
+                }
+                created_markers.push(plan.normalized_to.clone());
+            }
+            if find_project(&next_projects, &plan.name).is_none() {
                 next_projects.push(Project {
                     name: plan.name.clone(),
                     path: plan.normalized_to.clone(),
@@ -194,10 +210,12 @@ impl AgentPlugin {
             }));
         }
         if let Err(error) = migration {
+            remove_created_markers(&created_markers);
             rollback_moves(self, &done);
             return Err(error);
         }
         if let Err(error) = self.commit_projects(next_projects.clone()) {
+            remove_created_markers(&created_markers);
             rollback_moves(self, &done);
             return Err(error);
         }
