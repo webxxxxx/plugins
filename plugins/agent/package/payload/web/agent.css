@@ -2748,6 +2748,7 @@ html[data-theme="dark"] .agent-session-row.active:hover {
   cursor: pointer;
 }
 .agent-effort-select { max-width: 110px; }
+.agent-effort-select[hidden] { display: none; }
 .agent-model-select:hover:not(:disabled),
 .agent-effort-select:hover:not(:disabled) { background: #f2f6ff; color: #3b7bea; }
 .agent-model-select:focus-visible,
