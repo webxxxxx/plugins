@@ -406,8 +406,8 @@ export function createProjectController({
     await picker.open({
       title: '打开项目',
       hint: defaultLocation
-        ? `选择包含 .scratch 目录的项目文件夹（不会移动或复制文件）。默认位置：${defaultLocation}`
-        : '选择包含 .scratch 目录的项目文件夹（不会移动或复制文件）。',
+        ? `选择项目文件夹；缺少 .scratch 时会自动创建（不会移动或复制文件）。默认位置：${defaultLocation}`
+        : '选择项目文件夹；缺少 .scratch 时会自动创建（不会移动或复制文件）。',
       initialPath: defaultLocation,
       shortcutLabel: '默认位置',
       shortcutPath: defaultLocation,

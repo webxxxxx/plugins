@@ -805,7 +805,7 @@
     },
     {
       "name": "project_open",
-      "desc": "登记一个已存在的包含 .scratch 目录的项目文件夹；不移动或复制文件，已有会话会按 workspace 路径自动归组",
+      "desc": "登记一个已存在的项目文件夹；缺少 .scratch 时自动创建；不移动或复制文件，已有会话会按 workspace 路径自动归组",
       "inputSchema": {
         "type": "object",
         "properties": {

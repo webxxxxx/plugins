@@ -243,9 +243,6 @@ impl AgentPlugin {
         if !requested.is_dir() {
             return Err(format!("项目目录不存在：{raw_path}"));
         }
-        if !requested.join(".scratch").is_dir() {
-            return Err(format!("不是项目目录（缺少 .scratch 目录）：{raw_path}"));
-        }
         let path = normalize_project_path(requested)?;
         let projects = self.project_snapshot();
         if let Some(existing) = find_project_by_path(&projects, &path) {
@@ -271,13 +268,27 @@ impl AgentPlugin {
                 existing.path.display()
             ));
         }
+        let marker = path.join(".scratch");
+        let created_marker = if marker.is_dir() {
+            false
+        } else {
+            std::fs::create_dir(&marker).map_err(|error| {
+                format!("初始化项目标记失败 {}：{error}", marker.display())
+            })?;
+            true
+        };
         let project = Project {
             name: name.clone(),
             path: path.clone(),
         };
         let mut next = projects;
         next.push(project.clone());
-        self.commit_projects(next)?;
+        if let Err(error) = self.commit_projects(next) {
+            if created_marker {
+                let _ = std::fs::remove_dir(&marker);
+            }
+            return Err(error);
+        }
         self.persist_project(&project.name);
         Ok(json!({
             "ok": true,
