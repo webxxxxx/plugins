@@ -1682,6 +1682,23 @@ function virtualAnchorFor(vl, scrollTop) {
   };
 }
 
+function virtualAnchorIndex(vl, anchor) {
+  if (!vl || !anchor) return -1;
+  if (anchor.firstMessage) {
+    const byMessage = vl.blocks.findIndex((block) =>
+      (block.messages ?? []).some((message) => message === anchor.firstMessage),
+    );
+    if (byMessage >= 0) return byMessage;
+  }
+  if (anchor.turnNumber != null && anchor.userTurn != null) {
+    return vl.blocks.findIndex(
+      (block) =>
+        block.turnNumber === anchor.turnNumber && block.userTurn === anchor.userTurn,
+    );
+  }
+  return -1;
+}
+
 function cacheInputDraft(sessionId = view.sessionId) {
   const key = sessionId ? String(sessionId) : '';
   if (!key) return;
@@ -1756,23 +1773,7 @@ function restoreTabScroll(key) {
     const vl = view.virtualList;
     const anchor = saved.anchor;
     if (vl && anchor) {
-      let index = -1;
-      if (anchor.firstMessage) {
-        index = vl.blocks.findIndex((block) =>
-          (block.messages ?? []).some((message) => message === anchor.firstMessage),
-        );
-      }
-      if (
-        index < 0 &&
-        anchor.turnNumber != null &&
-        anchor.userTurn != null
-      ) {
-        index = vl.blocks.findIndex(
-          (block) =>
-            block.turnNumber === anchor.turnNumber &&
-            block.userTurn === anchor.userTurn,
-        );
-      }
+      let index = virtualAnchorIndex(vl, anchor);
       if (
         index < 0 &&
         anchor.index >= 0 &&
@@ -3914,7 +3915,7 @@ async function loadOlderMessages() {
     if (older.length === 0) return false;
     const scroller = byId('messages_scroll');
     const previousScrollTop = scroller ? scroller.scrollTop : 0;
-    const previousHeight = scroller ? scroller.scrollHeight : 0;
+    const anchor = virtualAnchorFor(view.virtualList, previousScrollTop);
     view.mainMessages = [...older, ...view.mainMessages];
     view.mainMessagesOffset = Number(data.messages_offset ?? start);
     view.mainMessagesTotal = Number(
@@ -3929,10 +3930,16 @@ async function loadOlderMessages() {
     );
     paintMessages(view.mainMessages, null, { autoScroll: false });
     if (scroller) {
-      const added = Math.max(0, scroller.scrollHeight - previousHeight);
-      scroller.scrollTop = previousScrollTop + added;
+      const vl = view.virtualList;
+      const index = virtualAnchorIndex(vl, anchor);
+      const top =
+        index >= 0 && anchor
+          ? Math.max(0, (vl.offsets[index] ?? 0) + anchor.offset)
+          : previousScrollTop;
+      scroller.scrollTop = top;
       view.followBottom = false;
       updateScrollBottomButton();
+      if (vl) updateVirtualBlocks(vl);
       scheduleVirtualUpdate();
     }
     updateActiveTurn();

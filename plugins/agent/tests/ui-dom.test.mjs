@@ -25,7 +25,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView }) {
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
@@ -116,6 +116,7 @@ const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
 const status = ${JSON.stringify(status ?? null)};
 const presets = ${JSON.stringify(presets ?? null)};
 const historyOlder = ${JSON.stringify(historyOlder ?? null)};
+const historyOlderDelay = ${JSON.stringify(historyOlderDelay ?? 0)};
 const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
 const slashSuggestions = ${JSON.stringify(slashSuggestions ?? null)};
 const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
@@ -233,6 +234,7 @@ export function pluginUI() {
         }
         if (sessionViewDefault) return JSON.stringify(sessionViewDefault);
         if (historyOlder && args.session_id === state.session_id) {
+          if (historyOlderDelay) await new Promise((r) => setTimeout(r, historyOlderDelay));
           return JSON.stringify({
             ok: true,
             session_id: state.session_id,
@@ -5335,6 +5337,119 @@ await runCheck(
   '1400,900',
 );
 console.log('ui-dom turn rail click lands at user message start test passed');
+
+const scrollAnchorTurns = 30;
+const scrollAnchorOlderTurns = 4;
+const scrollAnchorLines = [1, 12, 3, 20, 2];
+const scrollAnchorMessagesFor = (turn) => {
+  const lines = scrollAnchorLines[(turn - 1) % scrollAnchorLines.length];
+  const answer = Array.from(
+    { length: lines },
+    (_, line) => `定位回答 ${turn} 第 ${line + 1} 行，用于制造不同的消息块高度。`,
+  ).join('\\n');
+  return [
+    {
+      role: 'user',
+      content: `定位问题 ${turn}`,
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+    {
+      role: 'assistant',
+      content: answer,
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ];
+};
+const stateScrollAnchor = {
+  ...stateMarkdown,
+  user_prompts: Array.from(
+    { length: scrollAnchorTurns },
+    (_, index) => `定位问题 ${index + 1}`,
+  ),
+  user_message_times: Array.from(
+    { length: scrollAnchorTurns },
+    (_, index) => Date.now() - (scrollAnchorTurns - index) * 60000,
+  ),
+  messages: Array.from(
+    { length: scrollAnchorTurns - scrollAnchorOlderTurns },
+    (_, index) => scrollAnchorMessagesFor(index + scrollAnchorOlderTurns + 1),
+  ).flat(),
+  messages_offset: scrollAnchorOlderTurns * 2,
+  messages_total: scrollAnchorTurns * 2,
+  user_turns_before: scrollAnchorOlderTurns,
+};
+const scrollAnchorRail = {
+  ok: true,
+  turns: Array.from({ length: scrollAnchorTurns }, (_, index) => ({
+    turn: index + 1,
+    prompt: `定位问题 ${index + 1}`,
+    response: `定位回答 ${index + 1}`,
+  })),
+  has_more: false,
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateScrollAnchor,
+    historyTurns: scrollAnchorRail,
+    historyOlderDelay: 400,
+    historyOlder: {
+      messages: Array.from(
+        { length: scrollAnchorOlderTurns },
+        (_, index) => scrollAnchorMessagesFor(index + 1),
+      ).flat(),
+      messages_offset: 0,
+      messages_total: scrollAnchorTurns * 2,
+      user_turns_before: 0,
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 800));
+    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const mark = document.querySelector('.agent-turn-mark[data-turn="5"]');
+    mark?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    scroller?.dispatchEvent(
+      new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    const targetBefore = document.querySelector('[data-agent-turn="5"]');
+    const offsetBefore = targetBefore
+      ? Math.round(
+          targetBefore.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top,
+        )
+      : -999;
+    await new Promise((r) => setTimeout(r, 650));
+    const targetAfter = document.querySelector('[data-agent-turn="5"]');
+    const offsetAfter = targetAfter
+      ? Math.round(
+          targetAfter.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top,
+        )
+      : -999;
+    const loadedOlder = (globalThis.__pluginArgs ?? []).some(
+      (call) => call.name === 'session_view' && Number(call.args?.offset) < 8,
+    );
+    body.dataset.scrollanchor = String(
+      Boolean(mark) &&
+        loadedOlder &&
+        Boolean(targetBefore) &&
+        Boolean(targetAfter) &&
+        Math.abs(offsetAfter - offsetBefore) <= 2,
+    );
+  }, 900);`,
+  { scrollanchor: 'true' },
+  7000,
+  '1400,900',
+);
+console.log('ui-dom older history load preserves jumped viewport test passed');
 
 const stateSidebarAlign = {
   ...stateBase,
